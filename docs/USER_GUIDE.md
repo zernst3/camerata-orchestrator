@@ -386,14 +386,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    contents by pattern, never by the model, so a token or key inside it is found and reported with
    its path and line, masked like any other. With "AI review only" the security floor is off, so
    the warning says the file is not searched for secrets in this run. Add the file to Excluded by agreement if you want it
-   left alone completely; it is then never opened. Searching holds for a file up to 20 MB. Coverage
+   left alone completely; it is then never opened. Searching holds for a file up to 20 MB, and for 200 MB of such files in all in one run (the secret search budget): files are searched in path order, and a file that does not fit in what is left of the budget is checked by name only, with its own warning before the start. Coverage
    counts these files in one sentence ("4 files were
    not read for the inspection: ...") and then says how many of them were still searched for
    secrets ("2 of these files were still searched for secrets."). Only the file name is checked
    for a file over 20 MB, a file beyond the 20,000-file limit and a file that is not UTF-8 text,
-   and Coverage says so: "2 files were not searched for secrets: 1 over 20 MB, 1 not UTF-8
-   text". A file excluded by agreement is never opened, so it is named there too ("3 excluded by
-   agreement"). A pattern that removed nothing is not a file: Coverage counts it in its own
+   and Coverage says so: "2 files were not searched for secrets: 1 over 20 MB, 1 past the 200 MB
+   search budget for one run". A file excluded by agreement is never opened, so it is named there too ("3 excluded by
+   agreement"). A hand-written file of a type the inspection does not read yet (Razor views,
+   project and solution files, schemas, some scripts and templates) is never silent either: it is not read, billed or
+   searched for secrets, and `camerata count`, the start warning and Coverage list it as "this file type is not
+   inspected yet" ("not billed" in Coverage). `camerata count` tallies them by type ("300 .cshtml, 12 .csproj")
+   beside the first 10 paths. A project file or `Gemfile` is still opened for its declared runtime and package
+   versions, so it is listed as "this file type is not inspected yet; only its declared runtime and package versions
+   are checked", never plainly not read. The report's method text says the same in one sentence. `camerata count
+   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. A pattern that removed nothing is not a file: Coverage counts it in its own
    sentence ("1 pattern is excluded by agreement; nothing here is read by default.").
 
    **Scan tools auto-install on first use.** Camerata auto-provisions Semgrep and ESLint into its
@@ -1609,7 +1616,7 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**447 rules across 22 domains** as of 2026-11-15: Rust,
+- **All rules**: the full corpus (**455 rules across 22 domains** as of 2026-11-15: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
   always-on security floor and the agentic governance rules), viewable even when unassigned. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
@@ -1642,7 +1649,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-447 corpus rules are emit-only.** For the operator, that means:
+455 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.

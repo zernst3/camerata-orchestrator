@@ -56,6 +56,7 @@ impl LlmPort for Counting {
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text: r#"{"findings":[],"real":"yes","reason":"ok"}"#.to_string(),
             model: req.model.clone(),
             backend: "api".to_string(),
@@ -109,6 +110,7 @@ fn git_repo() -> tempfile::TempDir {
 
 fn new_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
     RunStore::create(NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
         project_key: "proj-r5".to_string(),
         repos: vec![(REPO.to_string(), repo.path().to_path_buf())],
         models: crate::run_store::ModelsRecord {
@@ -397,6 +399,7 @@ fn reply(cost: f64) -> LlmResponse {
     LlmResponse {
         reported_model: None,
         cli_cost_usd: None,
+        elapsed_ms: None,
         text: String::new(),
         model: "m".into(),
         backend: "api".into(),
@@ -534,6 +537,7 @@ mod batches {
                         truncated: false,
                         reported_model: None,
                         cli_cost_usd: None,
+                        elapsed_ms: None,
                     }),
                     error: None,
                     billed: None,

@@ -12,6 +12,7 @@ fn response(text: &str, cost: f64) -> LlmResponse {
     LlmResponse {
         reported_model: None,
         cli_cost_usd: None,
+        elapsed_ms: None,
         text: text.to_string(),
         model: "stub".to_string(),
         backend: "api".to_string(),
@@ -134,6 +135,7 @@ fn key() -> AiScanKey {
 
 fn new_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
     RunStore::create(NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
         project_key: "proj-1".to_string(),
         repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
         models: models(),
@@ -533,6 +535,8 @@ fn a_resume_is_refused_in_plain_words_when_anything_it_depends_on_differs() {
             ai_scan_key: key,
             models,
             trees: t,
+            build: &engine_pin::BuildId::current(),
+            corpus_version: None,
         })
     };
     assert_eq!(ok(&record, &key(), &models(), trees(repo.path())), Ok(()));
@@ -593,12 +597,6 @@ fn a_resume_is_refused_in_plain_words_when_anything_it_depends_on_differs() {
         ok(&record, &other_prompt, &models(), trees(repo.path())),
         Err(RunStoreError::Refused(m)) if m.contains("scan asks the model")
     ));
-    let mut other_engine = record.clone();
-    other_engine.engine_version = "9.9.9+prompt1".to_string();
-    assert!(matches!(
-        ok(&other_engine, &key(), &models(), trees(repo.path())),
-        Err(RunStoreError::Refused(m)) if m.contains("another version")
-    ));
 }
 
 #[test]
@@ -627,6 +625,8 @@ fn the_tree_a_run_left_behind_is_accepted_and_a_complete_run_is_a_no_op() {
             ai_scan_key: &key(),
             models: &models(),
             trees: vec![("acme/api".to_string(), tree_state(repo.path()))],
+            build: &engine_pin::BuildId::current(),
+            corpus_version: None,
         })
     };
     assert_eq!(
@@ -767,6 +767,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         project_id: None,
         attempt: 1,
         engine_version: engine_version(),
+        pin: None,
         project_key: project.to_string(),
         repos: vec![RepoRecord {
             name: "a/b".to_string(),
@@ -785,6 +786,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         plan: Vec::new(),
         incomplete_reasons: Vec::new(),
         notes: Vec::new(),
+        segments: Vec::new(),
     };
     std::fs::write(dir.join("run.json"), serde_json::to_vec(&record).unwrap()).unwrap();
 }
@@ -1119,6 +1121,7 @@ fn the_preview_says_what_remains_and_why_a_resume_cannot_start() {
 /// A cockpit run made for the listing tests: `origin` Cockpit, the repo `repo` as "acme/api".
 fn cockpit_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
     RunStore::create(NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
         project_key: "proj-1".to_string(),
         repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
         models: models(),
@@ -1220,6 +1223,7 @@ fn the_listing_holds_only_the_runs_the_caller_says_belong_to_the_project() {
     let other = git_repo();
     drop(cockpit_run(&repo));
     let stranger = RunStore::create(NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
         project_key: "proj-2".to_string(),
         repos: vec![("acme/other".to_string(), other.path().to_path_buf())],
         models: models(),
@@ -1312,6 +1316,8 @@ fn a_changed_default_is_noticed_on_resume() {
             ai_scan_key: &key(),
             models: now,
             trees: trees(),
+            build: &engine_pin::BuildId::current(),
+            corpus_version: None,
         })
     };
     assert_eq!(check(&models()), Ok(()));
@@ -1674,6 +1680,8 @@ fn store_unusable(store: &RunStore, req: &LlmRequest, text: &str, truncated: boo
                 truncated,
                 reported_model: None,
                 cli_cost_usd: None,
+                elapsed_ms: None,
+                ended_unix_ms: None,
             }),
             error: None,
             class: None,
@@ -2136,6 +2144,64 @@ async fn the_estimate_and_the_store_name_the_whole_stored_spend() {
     .await;
 }
 
+/// Answers every call with a model refusal that carries what it was billed ($0.60 on Opus 5.5).
+struct BilledRefuser;
+
+#[async_trait::async_trait]
+impl LlmPort for BilledRefuser {
+    async fn complete(&self, _req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        Err(crate::llm::refusal_error_billed(
+            &serde_json::json!({
+                "model": "claude-opus-5-5",
+                "content": [],
+                "stop_reason": "refusal",
+                "usage": { "input_tokens": 100_000, "output_tokens": 10_000 }
+            }),
+            "claude-opus-5-5",
+            "api",
+            crate::llm::PriceBasis {
+                batch: false,
+                cache_ttl: crate::llm::CacheTtl::FiveMinutes,
+            },
+        )
+        .expect("a refusal stop_reason is an error"))
+    }
+    async fn complete_streaming(
+        &self,
+        req: LlmRequest,
+        _on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    ) -> anyhow::Result<LlmResponse> {
+        self.complete(req).await
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_billed_refusal_is_in_the_stored_spend_a_resume_starts_from() {
+    seeded(async {
+        let (_s, _g) = state_dir();
+        let repo = git_repo();
+        let store = new_run(&repo);
+        {
+            let j = JournalLlm::new(&BilledRefuser, store.clone());
+            assert!(j.complete(ask("calibrate this")).await.is_err());
+            assert!(j.complete(ask("judge this")).await.is_err());
+        }
+        let id = store.run_id();
+        drop(store);
+        let reopened = RunStore::open(&id).unwrap();
+        assert!(
+            (reopened.stored_usd() - 1.20).abs() < 1e-6,
+            "two refusals billed $0.60 each, so the resumed meter starts at $1.20: {}",
+            reopened.stored_usd()
+        );
+    })
+    .await;
+}
+
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_call_of_a_finished_part_is_not_counted_as_to_send_again() {
@@ -2554,5 +2620,448 @@ fn the_finder_model_hold_keeps_the_recorded_model_and_says_so() {
     assert_eq!(
         record("claude-fable-5-2").hold_finder_model(&mut e),
         Ok(None)
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_finished_session_leaves_one_segment_and_a_resume_appends_a_second() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    assert_eq!(
+        read_record(&id).unwrap().segments.len(),
+        1,
+        "the session's segment is on disk from the start"
+    );
+    store.finish(&FinishOutcome::default());
+    let first = read_record(&id).unwrap().segments;
+    assert_eq!(first.len(), 1, "finish closes the session's segment");
+    assert!(first[0].finished_unix_ms >= first[0].started_unix_ms);
+    assert!(first[0].started_unix_ms > 0);
+
+    // The process ends; a resume opens the run again and finishes it.
+    let resumed = reopen(store);
+    let opened = read_record(&id).unwrap().segments;
+    assert_eq!(
+        opened.len(),
+        2,
+        "the resume's own segment is on disk at once"
+    );
+    assert_eq!(
+        opened[0], first[0],
+        "opening a resume changes no earlier segment"
+    );
+    resumed.finish(&FinishOutcome::default());
+    let both = read_record(&id).unwrap().segments;
+    assert_eq!(both.len(), 2, "the resume appended its own segment");
+    assert_eq!(both[0], first[0], "the first segment is never overwritten");
+    assert!(both[1].started_unix_ms >= first[0].finished_unix_ms);
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_session_that_never_reaches_finish_still_records_its_segment_end() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    // A failed or cancelled job drops the store without `finish`.
+    drop(store);
+    let segments = read_record(&id).unwrap().segments;
+    assert_eq!(segments.len(), 1, "the drop closed the open segment");
+    assert!(segments[0].finished_unix_ms >= segments[0].started_unix_ms);
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_segment_is_closed_once_whichever_comes_first() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    store.end_segment();
+    store.end_segment();
+    store.finish(&FinishOutcome::default());
+    drop(store);
+    assert_eq!(read_record(&id).unwrap().segments.len(), 1);
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_saved_before_segments_existed_still_loads() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    store.finish(&FinishOutcome::default());
+    let path = runs_dir().join(&id).join("run.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(value.as_object_mut().unwrap().remove("segments").is_some());
+    std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(read_record(&id).unwrap().segments.is_empty());
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_killed_session_leaves_a_segment_with_the_end_of_its_last_save() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    let dir = store.dir().to_path_buf();
+    let at_create = read_record(&id).unwrap().segments[0].elapsed_ms;
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    store.persist().unwrap();
+    // What a kill leaves behind is run.json as the last save wrote it: no destructor runs.
+    let left_by_the_kill = std::fs::read(dir.join("run.json")).unwrap();
+    let killed = read_record(&id).unwrap().segments;
+    assert_eq!(killed.len(), 1, "{killed:?}");
+    assert!(
+        killed[0].elapsed_ms >= at_create + 30,
+        "the save moved the end: {at_create} then {killed:?}"
+    );
+    assert_eq!(
+        killed[0].finished_unix_ms,
+        killed[0].started_unix_ms + killed[0].elapsed_ms,
+        "the end is the last save's"
+    );
+
+    // In one process the only way to release the lock is to drop the holder (which would close
+    // the segment), so put the killed process's file and its dead lock back, then resume.
+    let dead = {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    };
+    drop(store);
+    std::fs::write(dir.join("run.json"), left_by_the_kill).unwrap();
+    let stale = serde_json::json!({"pid": dead, "started_at": now(), "heartbeat_at": now()});
+    std::fs::write(dir.join("lock.json"), stale.to_string()).unwrap();
+    let resumed = RunStore::open(&id).unwrap();
+    let two = read_record(&id).unwrap().segments;
+    assert_eq!(two.len(), 2, "{two:?}");
+    assert_eq!(
+        two[0], killed[0],
+        "the killed session's segment is kept as saved"
+    );
+    drop(resumed);
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_session_that_did_no_work_can_take_its_segment_back_and_earlier_ones_stay() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    store.finish(&FinishOutcome::default());
+    let first = read_record(&id).unwrap().segments;
+    let refused = reopen(store);
+    assert_eq!(read_record(&id).unwrap().segments.len(), 2);
+    refused.discard_segment();
+    drop(refused);
+    assert_eq!(read_record(&id).unwrap().segments, first);
+}
+
+#[test]
+fn the_saved_journal_keeps_a_calls_timing_and_an_older_line_still_loads() {
+    let mut timed = response("answer", 0.1);
+    timed.elapsed_ms = Some(1_234);
+    let stored = journal::StoredResponse::of(&timed);
+    assert_eq!(stored.elapsed_ms, Some(1_234));
+    assert!(stored.ended_unix_ms.is_some_and(|t| t > 0));
+    let back: journal::StoredResponse =
+        serde_json::from_str(&serde_json::to_string(&stored).unwrap()).unwrap();
+    assert_eq!(back.elapsed_ms, Some(1_234), "the timing survives the save");
+    // A replay adds nothing to the live telemetry of the resuming session.
+    assert_eq!(back.replayed().elapsed_ms, None);
+
+    // A journal line written before the fields existed.
+    let mut value = serde_json::to_value(&stored).unwrap();
+    let object = value.as_object_mut().unwrap();
+    assert!(object.remove("elapsed_ms").is_some());
+    assert!(object.remove("ended_unix_ms").is_some());
+    let old: journal::StoredResponse = serde_json::from_value(value).expect("an old line loads");
+    assert_eq!((old.elapsed_ms, old.ended_unix_ms), (None, None));
+}
+
+// ── The engine pin (V1 item 39) ──────────────────────────────────────────────────────────────
+
+fn build_with(commit: Option<&str>, dirty: bool) -> engine_pin::BuildId {
+    engine_pin::BuildId {
+        commit: commit.map(str::to_string),
+        dirty,
+        ..engine_pin::BuildId::clean_test_build()
+    }
+}
+
+/// A saved run on the test build, and the result of resuming it on `now` with `corpus` loaded.
+fn resume_on(
+    record: &RunRecord,
+    now: &engine_pin::BuildId,
+    corpus: Option<&str>,
+) -> Result<(), RunStoreError> {
+    check_resume(&ResumeCheck {
+        record,
+        ai_scan_key: &record.ai_scan_key,
+        models: &record.models,
+        trees: record
+            .repos
+            .iter()
+            .map(|r| (r.name.clone(), tree_state(std::path::Path::new(&r.dir))))
+            .collect(),
+        build: now,
+        corpus_version: corpus,
+    })
+}
+
+fn pinned_record() -> (
+    tempfile::TempDir,
+    camerata_test_env::EnvGuard,
+    tempfile::TempDir,
+    RunRecord,
+) {
+    let (s, g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    drop(store);
+    (s, g, repo, read_record(&id).unwrap())
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_run_saves_the_build_it_started_on() {
+    let (_s, _g, _repo, record) = pinned_record();
+    let pin = record.pin.expect("a new run records its pin");
+    assert_eq!(pin.build, engine_pin::BuildId::current());
+    assert!(pin.build.commit.is_some());
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_on_the_same_build_still_resumes() {
+    let (_s, _g, _repo, record) = pinned_record();
+    let pin = record.pin.clone().unwrap();
+    assert_eq!(
+        resume_on(&record, &pin.build, Some(&pin.corpus_version)),
+        Ok(())
+    );
+    assert_eq!(resume_on(&record, &pin.build, None), Ok(()));
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_on_another_commit_is_refused_naming_both_builds() {
+    let (_s, _g, _repo, record) = pinned_record();
+    let other = build_with(Some(&"b".repeat(40)), false);
+    let Err(RunStoreError::Refused(m)) = resume_on(&record, &other, None) else {
+        panic!("a different commit must refuse");
+    };
+    assert!(m.contains("must finish it"), "{m}");
+    assert!(
+        m.contains(&"a".repeat(12)) && m.contains(&"b".repeat(12)),
+        "{m}"
+    );
+    assert!(
+        !m.contains(&"a".repeat(13)),
+        "twelve characters, not the whole hash: {m}"
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_saved_without_a_pin_cannot_be_resumed() {
+    let (_s, _g, _repo, mut record) = pinned_record();
+    record.pin = None;
+    let Err(RunStoreError::Refused(m)) = resume_on(&record, &engine_pin::BuildId::current(), None)
+    else {
+        panic!("no pin must refuse");
+    };
+    assert!(
+        m.contains("before Camerata recorded which build ran it"),
+        "{m}"
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_build_with_no_commit_cannot_continue_a_saved_inspection() {
+    let (_s, _g, _repo, record) = pinned_record();
+    let Err(RunStoreError::Refused(m)) = resume_on(&record, &build_with(None, false), None) else {
+        panic!("no commit must refuse");
+    };
+    assert!(m.contains("does not know which build it is"), "{m}");
+    assert!(m.contains(&"a".repeat(12)), "{m}");
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_changed_rule_library_or_prompt_schema_refuses_a_resume() {
+    let (_s, _g, _repo, record) = pinned_record();
+    let now = engine_pin::BuildId::current();
+    let Err(RunStoreError::Refused(m)) = resume_on(&record, &now, Some("sha256:other")) else {
+        panic!("a different corpus must refuse");
+    };
+    assert!(m.contains("rule library changed"), "{m}");
+
+    let mut newer = now.clone();
+    newer.prompt_schema += 1;
+    let Err(RunStoreError::Refused(m)) = resume_on(&record, &newer, None) else {
+        panic!("a different prompt schema must refuse");
+    };
+    assert!(
+        m.contains("questions Camerata asks the model changed"),
+        "{m}"
+    );
+    let mut newer = now;
+    newer.clone_prompt_schema += 1;
+    assert!(matches!(
+        resume_on(&record, &newer, None),
+        Err(RunStoreError::Refused(m)) if m.contains("questions Camerata asks")
+    ));
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_clean_inspection_is_not_continued_on_a_dirty_build_of_the_same_commit() {
+    let (_s, _g, _repo, record) = pinned_record();
+    let dirty = build_with(Some(&"a".repeat(40)), true);
+    let Err(RunStoreError::Refused(m)) = resume_on(&record, &dirty, None) else {
+        panic!("a clean run on a dirty build must refuse");
+    };
+    assert!(m.contains("started on a clean build"), "{m}");
+    assert!(m.contains(&"a".repeat(12)), "{m}");
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_dirty_inspection_resumes_on_a_dirty_build_of_the_same_commit_and_says_so() {
+    let (_s, _g, repo, mut record) = pinned_record();
+    record.pin.as_mut().unwrap().build.dirty = true;
+    let dirty = build_with(Some(&"a".repeat(40)), true);
+    assert_eq!(resume_on(&record, &dirty, None), Ok(()));
+    let note = engine_pin::dirty_note(record.pin.as_ref(), &dirty).expect("a note");
+    assert!(note.contains("uncommitted changes"), "{note}");
+    // A clean saved build gets no note (it is refused on a dirty one instead).
+    let mut clean = record.clone();
+    clean.pin.as_mut().unwrap().build.dirty = false;
+    assert_eq!(engine_pin::dirty_note(clean.pin.as_ref(), &dirty), None);
+    // Through the one implementation of resume: the note lands on the run.
+    let mut saved = read_record(&record.run_id).unwrap();
+    saved.pin.as_mut().unwrap().build.dirty = true;
+    std::fs::write(
+        runs_dir().join(&record.run_id).join("run.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let pin = engine_pin::EnginePin {
+        build: dirty,
+        ..record.pin.clone().unwrap()
+    };
+    let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
+    let (store, _) = open_for_resume(&record.run_id, &sources, &key(), &models(), &pin).unwrap();
+    assert!(store
+        .record()
+        .notes
+        .iter()
+        .any(|n| n.contains("uncommitted changes")));
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_saved_run_with_no_commit_says_to_start_again_not_to_open_an_unknown_build() {
+    let (_s, _g, _repo, mut record) = pinned_record();
+    record.pin.as_mut().unwrap().build.commit = None;
+    let Err(RunStoreError::Refused(m)) = resume_on(&record, &engine_pin::BuildId::current(), None)
+    else {
+        panic!("a saved run with no commit must refuse");
+    };
+    assert!(m.contains("did not record its commit"), "{m}");
+    assert!(m.contains("Start it again"), "{m}");
+    assert!(!m.contains("(unknown)"), "{m}");
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn open_for_resume_refuses_another_build_before_opening_the_run() {
+    let (_s, _g, repo, record) = pinned_record();
+    let pin = engine_pin::EnginePin {
+        build: build_with(Some(&"c".repeat(40)), false),
+        ..record.pin.clone().unwrap()
+    };
+    let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
+    let result = open_for_resume(&record.run_id, &sources, &key(), &models(), &pin);
+    assert!(
+        matches!(&result, Err(RunStoreError::Refused(m)) if m.contains("must finish it")),
+        "{:?}",
+        result.err()
+    );
+    // The preview runs the build checks too, on the running build.
+    let mut stored = read_record(&record.run_id).unwrap();
+    stored.pin.as_mut().unwrap().build.commit = Some("d".repeat(40));
+    std::fs::write(
+        runs_dir().join(&record.run_id).join("run.json"),
+        serde_json::to_vec(&stored).unwrap(),
+    )
+    .unwrap();
+    let preview = preview_resume(&record.run_id).unwrap();
+    assert!(preview
+        .refusal
+        .is_some_and(|m| m.contains("must finish it")));
+}
+
+#[test]
+fn a_changed_clone_judge_pick_is_put_back_to_the_saved_one_with_a_note() {
+    let pin = engine_pin::EnginePin {
+        build: engine_pin::BuildId::clean_test_build(),
+        corpus_version: String::new(),
+        clone_judge_model: "judge-a".to_string(),
+    };
+    let mut none = crate::cost_cap::RunControls::default();
+    assert!(pin.hold_clone_judge_model(&mut none).is_some());
+    assert_eq!(none.clone_judge_model.as_deref(), Some("judge-a"));
+    let mut same = crate::cost_cap::RunControls {
+        clone_judge_model: Some("judge-a".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(pin.hold_clone_judge_model(&mut same), None);
+    let mut other = crate::cost_cap::RunControls {
+        clone_judge_model: Some("judge-b".to_string()),
+        ..Default::default()
+    };
+    let note = pin.hold_clone_judge_model(&mut other).expect("a note");
+    assert!(
+        note.contains("judge-a") && note.contains("judge-b"),
+        "{note}"
+    );
+    assert_eq!(other.clone_judge_model.as_deref(), Some("judge-a"));
+}
+
+#[test]
+fn a_client_inspection_does_not_start_on_a_dirty_or_commitless_build() {
+    let clean = build_with(Some(&"a".repeat(40)), false);
+    assert_eq!(engine_pin::client_start_refusal(true, &clean), None);
+    let dirty = engine_pin::client_start_refusal(true, &build_with(Some(&"a".repeat(40)), true))
+        .expect("dirty refuses");
+    assert!(dirty.contains("changes that are not committed"), "{dirty}");
+    let none = engine_pin::client_start_refusal(true, &build_with(None, false))
+        .expect("no commit refuses");
+    assert!(none.contains("does not know which build it is"), "{none}");
+    // Internal runs still start on any build.
+    assert_eq!(
+        engine_pin::client_start_refusal(false, &build_with(Some(&"a".repeat(40)), true)),
+        None
+    );
+    assert_eq!(
+        engine_pin::client_start_refusal(false, &build_with(None, false)),
+        None
     );
 }

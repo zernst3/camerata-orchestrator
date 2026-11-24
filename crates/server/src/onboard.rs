@@ -819,6 +819,16 @@ pub struct CoverageNote {
 /// carries it.
 pub const REPOSITORY_READ_PASS: &str = "repository read";
 
+/// Split a repo's generated files into the ones the secret checks searched and the ones they did
+/// not: with the floor off `searched` is empty, and a file over the search ceiling or not text
+/// never got into it. Coverage words each group for what actually ran.
+pub(crate) fn split_generated_by_search(
+    generated: Vec<String>,
+    searched: &std::collections::HashSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    generated.into_iter().partition(|p| searched.contains(p))
+}
+
 /// What a repo that could not be inspected leaves behind: see
 /// [`ScanReport::note_repo_not_inspected`]. Split into its three destinations so the scan loop,
 /// which holds them as separate locals, and the report method share one implementation.
@@ -2376,7 +2386,10 @@ pub async fn audit_repos_with_llm_controlled(
     let mut skipped_files_total = crate::scan_ledger::SkippedFileList::default();
     // Per repo whose floor ran: (files searched for secrets only, over the secret search ceiling,
     // over the size limit but not text). Recorded into the ledger beside the skipped files.
-    let mut secret_search_totals: Vec<(usize, usize, usize)> = Vec::new();
+    // The fourth figure is the files the run's secret search budget left unsearched.
+    let mut secret_search_totals: Vec<(usize, usize, usize, usize)> = Vec::new();
+    // Bytes of over-limit files the secret search has opened so far in this run, all repos.
+    let mut secret_search_bytes_used: u64 = 0;
     let mut code_chars_total = 0usize;
     let mut code_lines_total = 0usize;
     let mut lang_lines_total: std::collections::BTreeMap<String, usize> =
@@ -2577,6 +2590,9 @@ pub async fn audit_repos_with_llm_controlled(
                     excluded_noise,
                     excluded_noise_paths: _,
                     excluded_by_agreement,
+                    generated,
+                    not_inspected,
+                    unclassified_types: _,
                 },
                 noise_lines,
             )) => {
@@ -2596,7 +2612,28 @@ pub async fn audit_repos_with_llm_controlled(
                 let mut oversize_not_text = 0usize;
                 let mut oversize_grown = 0usize;
                 if run_deterministic {
-                    for rel in &secret_searchable {
+                    // A file that declares itself generated is searched the same way: its
+                    // contents are never read for the inspection, but a key baked into it is
+                    // a normal finding. Both kinds spend the run's one byte budget, in path
+                    // order; what does not fit is checked by name only.
+                    let candidates: Vec<String> = secret_searchable
+                        .iter()
+                        .chain(&generated)
+                        .cloned()
+                        .collect();
+                    let (to_search, over_budget) = files::plan_secret_search(
+                        &candidates,
+                        &skipped_sizes,
+                        &mut secret_search_bytes_used,
+                        files::MAX_SECRET_SEARCH_TOTAL_BYTES,
+                    );
+                    // The ledger's over-budget count is over-limit files; a generated file left
+                    // unsearched is counted by its own line (`split_generated_by_search`).
+                    let oversize_over_budget = over_budget
+                        .iter()
+                        .filter(|p| secret_searchable.contains(p))
+                        .count();
+                    for rel in &to_search {
                         let (root, path) = (repo_root_for_history.clone(), rel.clone());
                         let repo_name = spec.to_string();
                         let read =
@@ -2625,11 +2662,17 @@ pub async fn audit_repos_with_llm_controlled(
                         secret_searched_oversize.len() + skipped_long_line.len(),
                         skipped_oversize.len() - secret_searchable.len() + oversize_grown,
                         oversize_not_text,
+                        oversize_over_budget,
                     ));
                 }
                 let unread_paths: Vec<String> = skipped_oversize
                     .iter()
                     .filter(|p| !secret_searched_oversize.contains(*p))
+                    .chain(
+                        generated
+                            .iter()
+                            .filter(|p| !secret_searched_oversize.contains(*p)),
+                    )
                     .chain(&skipped_beyond_cap)
                     .chain(&skipped_unreadable)
                     .cloned()
@@ -2655,15 +2698,22 @@ pub async fn audit_repos_with_llm_controlled(
                     })
                     .map(|(_, p)| p.clone())
                     .collect();
+                // A generated file is "searched" only when the secret pass opened it; with the
+                // floor off, over the search ceiling or not text it is named, not searched.
+                let (generated, generated_unsearched) =
+                    split_generated_by_search(generated, &secret_searched_oversize);
                 skipped_files_total.record_repo(
                     spec,
                     crate::scan_ledger::RepoSkips {
+                        generated_unsearched,
+                        not_inspected_type: not_inspected,
                         excluded_never_read: never_read_patterns,
                         oversize: skipped_oversize,
                         beyond_cap: skipped_beyond_cap,
                         not_text: skipped_unreadable,
                         excluded_by_agreement,
                         long_line: skipped_long_line,
+                        generated,
                         sizes: &skipped_sizes,
                         file_cap,
                     },
@@ -2833,7 +2883,7 @@ pub async fn audit_repos_with_llm_controlled(
                             &crate::jobs::progress_tool_key(spec, "architectural", multi_repo),
                         );
                     }
-                    // Reference text (HTML, components, docs) is handed to the architectural
+                    // Reference text (generated code) is handed to the architectural
                     // tier ONLY, and only when an armed rule needs it: the AI digest and the
                     // secrets floor above and below keep reading `files` alone.
                     let arch_armed = architectural::withhold_on_incomplete_scan(
@@ -3495,7 +3545,8 @@ pub async fn audit_repos_with_llm_controlled(
                                     let kind = match group.scope {
                                         crate::scan_routing::Scope::Language(_) => "language",
                                         crate::scan_routing::Scope::Declared { .. } => "declared",
-                                        crate::scan_routing::Scope::All => continue,
+                                        crate::scan_routing::Scope::All
+                                        | crate::scan_routing::Scope::AllWith(_) => continue,
                                     };
                                     let evaluated = crate::scan_routing::files_in_scope(
                                         &part.changed,
@@ -4014,8 +4065,8 @@ pub async fn audit_repos_with_llm_controlled(
     // Computed once and shared with provenance below, so the gate and the export can never
     // disagree about whether a model ran.
     let ai_ran_for_ledger = report.actual_usage.as_ref().is_some_and(|u| u.calls > 0);
-    for (searched, over_ceiling, not_text) in &secret_search_totals {
-        skipped_files_total.record_secret_search(*searched, *over_ceiling, *not_text);
+    for (searched, over_ceiling, not_text, over_budget) in &secret_search_totals {
+        skipped_files_total.record_secret_search(*searched, *over_ceiling, *not_text, *over_budget);
     }
     let skipped_totals = skipped_files_total.totals();
     let file_cap_hits = skipped_files_total.file_cap_hits();
@@ -4299,6 +4350,7 @@ mod tests {
             crate::llm::LlmResponse {
                 reported_model: None,
                 cli_cost_usd: None,
+                elapsed_ms: None,
                 text: String::new(),
                 model: model.to_string(),
                 backend: "api".to_string(),
@@ -4944,7 +4996,7 @@ mod tests {
         fs::create_dir_all(base.join("src")).unwrap();
         fs::create_dir_all(base.join("node_modules/x")).unwrap();
         fs::write(base.join("src/main.rs"), "fn main() {}\n").unwrap();
-        fs::write(base.join("README.md"), "# readme").unwrap(); // not a code ext -> skipped
+        fs::write(base.join("logo.png"), "# readme").unwrap(); // not an inspected type -> skipped
         fs::write(base.join("node_modules/x/index.js"), "noise").unwrap(); // noise dir -> skipped
 
         let extracted =
@@ -6635,6 +6687,65 @@ mod tests {
              2 of these files were still searched for secrets. \
              2 files were not searched for secrets: 1 over 20 MB, 1 not UTF-8 text."
         );
+    }
+
+    /// The secret search has a total byte budget per run. Eleven 19 MB files (sparse, so the test
+    /// writes almost nothing) are 209 MB: ten are searched in path order (190 MB) and the last is
+    /// not, so a token planted in it is NOT found, and the ledger counts it as not searched.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn the_secret_search_stops_at_the_run_budget_and_says_which_files_it_left() {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        std::fs::write(dir.path().join("lib.rs"), "fn ok() {}\n").unwrap();
+        let token = "ghp_0123456789012345678901234567890123456";
+        for i in 0..=10 {
+            let path = dir.path().join(format!("d{i:02}.js"));
+            std::fs::write(&path, format!("var t = \"{token}\";\n")).unwrap();
+            let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            f.set_len(19 * 1024 * 1024).unwrap();
+        }
+        let sources = vec![("me/api".to_string(), dir.path().to_path_buf())];
+        let (report, _manifest) = audit_repos(
+            &crate::credentials::MemoryCredentialStore::new(),
+            &sources,
+            &[],
+            Vec::new(),
+            None,
+            None,
+            crate::ai_audit::ScanMode::Parallel,
+            false,
+            None,
+            None,
+            None,
+            false,
+            true,
+            false,
+            true,
+            None,
+            crate::llm::BackendResolution::Api,
+            None,
+            &std::collections::HashMap::new(),
+        )
+        .await;
+        let token_rule = |path: &str| {
+            report
+                .findings
+                .iter()
+                .any(|f| f.path == path && f.rule_id == "SEC-NO-VENDOR-TOKEN-1")
+        };
+        assert!(
+            token_rule("d09.js"),
+            "the tenth file in path order is searched"
+        );
+        assert!(
+            !token_rule("d10.js"),
+            "the eleventh is past the budget: not searched"
+        );
+        let ledger = serde_json::to_string(&report.ledger).unwrap();
+        assert!(ledger.contains("\"secret_over_budget\":1"), "{ledger}");
+        assert!(ledger.contains("\"secret_searched\":10"), "{ledger}");
     }
 
     /// An agreed exclusion wins over the secret search too: an excluded over-limit file is never

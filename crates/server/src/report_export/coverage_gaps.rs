@@ -168,7 +168,7 @@ pub fn format_size(bytes: u64) -> String {
 }
 
 /// `n` with a comma between each group of three digits ("20,000").
-fn group_digits(n: usize) -> String {
+pub(crate) fn group_digits(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -249,14 +249,28 @@ pub(super) fn skipped_summary_sentence(
         SkipReason::NotText,
         SkipReason::ExcludedByAgreement,
         SkipReason::LongLine,
+        SkipReason::Generated,
+        SkipReason::GeneratedUnsearched,
+        SkipReason::NotInspectedType,
+        SkipReason::NotInspectedVersionsOnly,
     ]
     .into_iter()
     .filter(|r| totals.of(*r) > 0)
     .map(|r| {
-        let label = if r == SkipReason::BeyondFileCap {
-            beyond.clone()
-        } else {
-            r.label()
+        let label = match r {
+            SkipReason::BeyondFileCap => beyond.clone(),
+            // These files are never billed, said here as the generated labels say it.
+            SkipReason::NotInspectedType => {
+                format!(
+                    "{} (not billed)",
+                    crate::onboard::files::not_inspected_in_a_list()
+                )
+            }
+            SkipReason::NotInspectedVersionsOnly => format!(
+                "{} (not billed)",
+                crate::onboard::files::not_inspected_versions_in_a_list()
+            ),
+            _ => in_a_list(&r.label()),
         };
         format!("{} {label}", totals.of(r))
     })
@@ -275,6 +289,16 @@ pub(super) fn skipped_summary_sentence(
         sentence.push_str(&patterns);
     }
     Some(sentence)
+}
+
+/// A reason that carries its own colon ("generated: searched for secrets only, not billed"),
+/// worded for the middle of the summary line, where a second colon would read badly:
+/// "generated (searched for secrets only, not billed)".
+fn in_a_list(label: &str) -> String {
+    match label.split_once(": ") {
+        Some((head, rest)) => format!("{head} ({rest})"),
+        None => label.to_string(),
+    }
 }
 
 /// The sentence for Excluded by agreement patterns that match only files never read: patterns,
@@ -302,6 +326,13 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
     if totals.secret_over_ceiling > 0 {
         parts.push(format!("{} over {ceiling}", totals.secret_over_ceiling));
     }
+    if totals.secret_over_budget > 0 {
+        parts.push(format!(
+            "{} past the {} search budget for one run",
+            totals.secret_over_budget,
+            crate::onboard::files::secret_search_budget_label()
+        ));
+    }
     if totals.beyond_file_cap > 0 {
         parts.push(format!("{} {beyond}", totals.beyond_file_cap));
     }
@@ -316,10 +347,28 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
             totals.excluded_by_agreement
         ));
     }
+    // A file of a type not inspected yet is never opened, so it is not searched either.
+    if totals.not_inspected_type > 0 {
+        parts.push(format!(
+            "{} {}",
+            totals.not_inspected_type,
+            crate::onboard::files::not_inspected_in_a_list()
+        ));
+    }
+    if totals.not_inspected_versions_only > 0 {
+        parts.push(format!(
+            "{} {}",
+            totals.not_inspected_versions_only,
+            crate::onboard::files::not_inspected_versions_in_a_list()
+        ));
+    }
     let unsearched = totals.secret_over_ceiling
+        + totals.secret_over_budget
         + totals.beyond_file_cap
         + not_text
-        + totals.excluded_by_agreement;
+        + totals.excluded_by_agreement
+        + totals.not_inspected_type
+        + totals.not_inspected_versions_only;
     let mut out: Vec<String> = Vec::new();
     if totals.secret_searched > 0 {
         out.push(format!(

@@ -1101,6 +1101,22 @@ pub struct SkippedTotals {
     /// Files with a line longer than the room's read page: not read.
     #[serde(default)]
     pub long_line: usize,
+    /// Files that declare themselves generated: not read, billed or counted; the secret checks
+    /// searched each. The one stated exception to read equals billed.
+    #[serde(default)]
+    pub generated: usize,
+    /// Generated files the secret checks did NOT search (the floor was off, the file is over the
+    /// secret search ceiling or is not text): not read, billed or counted either.
+    #[serde(default)]
+    pub generated_unsearched: usize,
+    /// Hand-written files of a type the inspection does not read yet
+    /// (`onboard::files::NOT_INSPECTED_TYPES`): not read, billed or searched for secrets.
+    #[serde(default)]
+    pub not_inspected_type: usize,
+    /// The same, for the files the engine still opens to read their declared runtime or package
+    /// versions ([`SkipReason::NotInspectedVersionsOnly`]): not billed or searched for secrets.
+    #[serde(default)]
+    pub not_inspected_versions_only: usize,
     /// Patterns in Excluded by agreement that match only files never read anyway. Patterns, not
     /// files: each is counted once per run, however many repos it was recorded for.
     #[serde(default)]
@@ -1121,6 +1137,11 @@ pub struct SkippedTotals {
     /// decode: file-name checks only. These are also counted in `oversize`.
     #[serde(default)]
     pub secret_oversize_not_text: usize,
+    /// Files over the file size limit and under the ceiling that the run's total secret search
+    /// budget (`onboard::files::MAX_SECRET_SEARCH_TOTAL_BYTES`) left unsearched: file-name checks
+    /// only. These are also counted in `oversize`.
+    #[serde(default)]
+    pub secret_over_budget: usize,
 }
 
 impl SkippedTotals {
@@ -1132,6 +1153,10 @@ impl SkippedTotals {
             SkipReason::NotText => self.not_text,
             SkipReason::ExcludedByAgreement => self.excluded_by_agreement,
             SkipReason::LongLine => self.long_line,
+            SkipReason::Generated => self.generated,
+            SkipReason::GeneratedUnsearched => self.generated_unsearched,
+            SkipReason::NotInspectedType => self.not_inspected_type,
+            SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only,
             SkipReason::ExcludedNeverRead => self.excluded_never_read,
         }
     }
@@ -1144,6 +1169,10 @@ impl SkippedTotals {
             + self.not_text
             + self.excluded_by_agreement
             + self.long_line
+            + self.generated
+            + self.generated_unsearched
+            + self.not_inspected_type
+            + self.not_inspected_versions_only
     }
 
     fn add(&mut self, reason: SkipReason) {
@@ -1153,6 +1182,10 @@ impl SkippedTotals {
             SkipReason::NotText => self.not_text += 1,
             SkipReason::ExcludedByAgreement => self.excluded_by_agreement += 1,
             SkipReason::LongLine => self.long_line += 1,
+            SkipReason::Generated => self.generated += 1,
+            SkipReason::GeneratedUnsearched => self.generated_unsearched += 1,
+            SkipReason::NotInspectedType => self.not_inspected_type += 1,
+            SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only += 1,
             SkipReason::ExcludedNeverRead => self.excluded_never_read += 1,
         }
     }
@@ -1310,6 +1343,15 @@ pub struct RepoSkips<'a> {
     pub excluded_by_agreement: Vec<String>,
     /// Files with a line longer than the room's read page.
     pub long_line: Vec<String>,
+    /// Files that declare themselves generated (`onboard::files::declares_generated`) and whose
+    /// contents the secret checks searched.
+    pub generated: Vec<String>,
+    /// Files that declare themselves generated and were NOT searched for secrets (floor off, over
+    /// the secret search ceiling, or not text).
+    pub generated_unsearched: Vec<String>,
+    /// Hand-written files of a type the inspection does not read yet
+    /// (`onboard::files::NOT_INSPECTED_TYPES`).
+    pub not_inspected_type: Vec<String>,
     /// Excluded by agreement patterns that match only files never read anyway: listed by the
     /// pattern, so the client sees the exclusion removed nothing that would have been read.
     pub excluded_never_read: Vec<String>,
@@ -1348,12 +1390,20 @@ impl SkippedFileList {
     /// file limit. The one call the scan makes per repo.
     pub fn record_repo(&mut self, repo: &str, skips: RepoSkips<'_>) {
         let not_scanned = skips.beyond_cap.len();
+        // The files of a type not inspected yet that the engine still opens for declared
+        // versions carry their own reason: never plainly "not read".
+        let (not_inspected_plain, not_inspected_versions) =
+            crate::onboard::files::split_not_inspected(&skips.not_inspected_type);
         for (paths, reason) in [
             (skips.oversize, SkipReason::Oversize),
             (skips.beyond_cap, SkipReason::BeyondFileCap),
             (skips.not_text, SkipReason::NotText),
             (skips.excluded_by_agreement, SkipReason::ExcludedByAgreement),
             (skips.long_line, SkipReason::LongLine),
+            (skips.generated, SkipReason::Generated),
+            (skips.generated_unsearched, SkipReason::GeneratedUnsearched),
+            (not_inspected_plain, SkipReason::NotInspectedType),
+            (not_inspected_versions, SkipReason::NotInspectedVersionsOnly),
             (skips.excluded_never_read, SkipReason::ExcludedNeverRead),
         ] {
             for path in paths {
@@ -1381,9 +1431,16 @@ impl SkippedFileList {
     }
 
     /// Record what the secret checks did over the files not read for the inspection: `searched`
-    /// had their contents searched, `over_ceiling` and `not_text` (over-limit files) got file-name
-    /// checks only. Called once per repo when the deterministic floor ran.
-    pub fn record_secret_search(&mut self, searched: usize, over_ceiling: usize, not_text: usize) {
+    /// had their contents searched, `over_ceiling`, `not_text` and `over_budget` (over-limit files)
+    /// got file-name checks only. Called once per repo when the deterministic floor ran.
+    pub fn record_secret_search(
+        &mut self,
+        searched: usize,
+        over_ceiling: usize,
+        not_text: usize,
+        over_budget: usize,
+    ) {
+        self.totals.secret_over_budget += over_budget;
         self.totals.secret_search_ran = true;
         self.totals.secret_searched += searched;
         self.totals.secret_over_ceiling += over_ceiling;
@@ -1431,6 +1488,20 @@ pub enum SkipReason {
     ExcludedByAgreement,
     /// A line longer than the room's read page: the file cannot be read in full.
     LongLine,
+    /// The file declares itself generated in a comment near its top (a tool's own marker): it is
+    /// not read for the inspection, billed or counted, but the secret checks searched it.
+    Generated,
+    /// A generated file the secret checks did not search: the deterministic floor was off, the
+    /// file is over the secret search ceiling, or it is not text.
+    GeneratedUnsearched,
+    /// A hand-written file of a type the inspection does not read yet
+    /// (`onboard::files::NOT_INSPECTED_TYPES`, GitHub #338): never opened, so not read, billed or
+    /// searched for secrets. Listed so Coverage is never silent about a hand-written file.
+    NotInspectedType,
+    /// A file of a type not inspected yet that the engine still opens to read its declared runtime
+    /// or package versions (a project file, a `Gemfile`): not billed or searched for secrets, and
+    /// never called plainly not read.
+    NotInspectedVersionsOnly,
     /// An Excluded by agreement pattern that matches only files Camerata never reads anyway: the
     /// exclusion removed nothing that would have been read or billed.
     ExcludedNeverRead,
@@ -1448,6 +1519,12 @@ impl SkipReason {
             SkipReason::NotText => "not UTF-8 text".to_string(),
             SkipReason::ExcludedByAgreement => "excluded by agreement".to_string(),
             SkipReason::LongLine => crate::onboard::files::long_line_label(),
+            SkipReason::Generated => crate::onboard::files::generated_label(),
+            SkipReason::GeneratedUnsearched => crate::onboard::files::generated_unsearched_label(),
+            SkipReason::NotInspectedType => crate::onboard::files::not_inspected_label(),
+            SkipReason::NotInspectedVersionsOnly => {
+                crate::onboard::files::not_inspected_versions_label()
+            }
             SkipReason::ExcludedNeverRead => {
                 "excluded by agreement; nothing here is read by default".to_string()
             }
@@ -4512,6 +4589,9 @@ mod tests {
                 not_text: Vec::new(),
                 excluded_by_agreement: vec!["seeds/data.js".to_string()],
                 long_line: Vec::new(),
+                generated: Vec::new(),
+                generated_unsearched: Vec::new(),
+                not_inspected_type: Vec::new(),
                 excluded_never_read: Vec::new(),
                 sizes: &sizes,
                 file_cap: 20_000,

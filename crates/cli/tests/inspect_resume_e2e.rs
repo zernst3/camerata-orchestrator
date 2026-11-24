@@ -165,6 +165,7 @@ impl Scripted {
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text,
             model: req.model.clone(),
             backend: "stub".to_string(),
@@ -774,6 +775,11 @@ async fn a_resume_after_a_failed_sub_pass_equals_the_uninterrupted_run() {
         record.status,
         camerata_server::run_store::RunStatus::Incomplete
     );
+    // `camerata inspect` records the wall-clock segment of its session (run figures), even for
+    // a run that ended on an error.
+    let first_segments = record.segments.clone();
+    assert_eq!(first_segments.len(), 1, "{first_segments:?}");
+    assert!(first_segments[0].finished_unix_ms >= first_segments[0].started_unix_ms);
     let remaining: Vec<PartKind> = record.remaining_parts().iter().map(|p| p.kind).collect();
     assert!(remaining.contains(&PartKind::Fix), "{remaining:?}");
     assert!(!remaining.contains(&PartKind::Scan), "{remaining:?}");
@@ -851,6 +857,11 @@ async fn a_resume_after_a_failed_sub_pass_equals_the_uninterrupted_run() {
     let done = camerata_server::run_store::read_record(&run_id).unwrap();
     assert_eq!(done.status, camerata_server::run_store::RunStatus::Complete);
     assert!(done.attempt >= 2);
+    assert_eq!(done.segments.len(), 2, "the resume appended a segment");
+    assert_eq!(
+        done.segments[0], first_segments[0],
+        "the first is kept as it was"
+    );
     assert_same_exports(&export, &baseline_export);
     // The resume rewrote the note for the completed run, and the released zip carries none of it.
     let resumed_note = advisory_beside(&ledger);
@@ -1072,6 +1083,10 @@ mod batch {
     pub struct FakeBatchApi {
         pub model: Scripted,
         pub submits: AtomicUsize,
+        /// Requests across every batch submitted.
+        pub submitted_items: AtomicUsize,
+        /// Each submitted request as its custom id and a hash of its content.
+        pub submitted_ids: Mutex<Vec<String>>,
         pub fetches: AtomicUsize,
         pub poll_down: AtomicBool,
         items: Mutex<HashMap<String, Vec<BatchItem>>>,
@@ -1082,6 +1097,8 @@ mod batch {
             Self {
                 model: Scripted::new(Outage::default()),
                 submits: AtomicUsize::new(0),
+                submitted_items: AtomicUsize::new(0),
+                submitted_ids: Mutex::new(Vec::new()),
                 fetches: AtomicUsize::new(0),
                 poll_down: AtomicBool::new(false),
                 items: Mutex::new(HashMap::new()),
@@ -1121,6 +1138,19 @@ mod batch {
         async fn submit(&self, items: Vec<BatchItem>) -> anyhow::Result<String> {
             let n = self.0.submits.fetch_add(1, Ordering::SeqCst);
             let id = format!("msgbatch_{n}");
+            self.0
+                .submitted_items
+                .fetch_add(items.len(), Ordering::SeqCst);
+            {
+                use std::hash::{Hash, Hasher};
+                let mut ids = self.0.submitted_ids.lock().unwrap();
+                for item in &items {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    request_of(item).prompt.hash(&mut h);
+                    item.params.system.hash(&mut h);
+                    ids.push(format!("{}#{:x}", item.custom_id, h.finish()));
+                }
+            }
             self.0.items.lock().unwrap().insert(id.clone(), items);
             Ok(id)
         }
@@ -1257,13 +1287,22 @@ mod batch {
             "{:?}",
             outcome.incomplete_reasons
         );
-        // The first batch was not submitted a second time: across both attempts the batches
-        // submitted are exactly those an uninterrupted run submits (its second round follows the
-        // first round's results, so the interrupted attempt never got to it).
+        // Nothing submitted before the interruption was submitted a second time: across both
+        // attempts the requests sent are exactly those an uninterrupted run sends. They are
+        // counted as requests, not batches: the group review reads the report as it stands, so
+        // the interrupted attempt sent its one rule group in a batch of its own and the resume
+        // sent the other, where the uninterrupted run sent both in one.
         assert_eq!(
-            api.submits.load(Ordering::SeqCst),
-            healthy.submits.load(Ordering::SeqCst),
-            "the batch submitted before the interruption was not submitted again"
+            api.submitted_items.load(Ordering::SeqCst),
+            healthy.submitted_items.load(Ordering::SeqCst),
+            "the requests submitted before the interruption were not submitted again"
+        );
+        let ids = api.submitted_ids.lock().unwrap().clone();
+        let distinct: std::collections::BTreeSet<&String> = ids.iter().collect();
+        assert_eq!(
+            distinct.len(),
+            ids.len(),
+            "no request (custom id and content) was submitted twice across the attempts: {ids:?}"
         );
         assert!(
             api.fetches.load(Ordering::SeqCst) >= 1,
@@ -1318,6 +1357,10 @@ async fn a_cockpit_run_is_refused_by_the_command_line_with_words_naming_the_cock
     stage_fixture(repo.path());
     let run_id = {
         let store = rs::RunStore::create(rs::NewRun {
+            pin: camerata_server::run_store::engine_pin::EnginePin::for_run(
+                None,
+                &Default::default(),
+            ),
             project_key: camerata_server::scan_cache::state_dir::repo_state_key(repo.path()),
             repos: vec![("acme/one".to_string(), repo.path().to_path_buf())],
             models: rs::ModelsRecord {
@@ -1555,4 +1598,177 @@ async fn a_resume_with_a_different_explicit_group_review_model_is_refused() {
     });
     let (result, _) = resume_with_preflight(&llm, &run_id, export.clone()).await;
     result.expect("the same model is accepted");
+}
+
+// ── The engine pin (V1 item 39): the build that starts an inspection finishes it ─────────────
+
+/// The refusal a resume gives for a saved record patched by `patch`: the plain text, with no
+/// model call made and no export written.
+async fn refused_resume_after(
+    test: &str,
+    patch: impl FnOnce(&mut serde_json::Value),
+) -> Option<String> {
+    if !typst_available(test) {
+        return None;
+    }
+    let _env = env();
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("resumed.zip");
+    let down = Outage {
+        group_review: true,
+        ..Outage::default()
+    };
+    let (llm, run_id) = interrupted_run(repo.path(), &export, down).await;
+    patch_saved_run(&run_id, patch);
+    let calls_before = llm.calls();
+    let (result, _) = resume_with_preflight(&llm, &run_id, export.clone()).await;
+    let Err(InspectError::Failed(why)) = result else {
+        panic!("this resume must be refused in plain words");
+    };
+    assert_eq!(llm.calls(), calls_before, "no model call was made");
+    assert!(!export.exists());
+    Some(why)
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_resume_on_another_build_is_refused_with_no_model_call() {
+    let patch = |v: &mut serde_json::Value| {
+        v["pin"]["build"]["commit"] = serde_json::json!("1234567890abcdef1234567890abcdef12345678");
+    };
+    let Some(why) = refused_resume_after("a_resume_on_another_build", patch).await else {
+        return;
+    };
+    assert!(why.contains("started on build 1234567890ab"), "{why}");
+    assert!(why.contains("must finish it"), "{why}");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_saved_run_with_no_pin_is_refused_at_resume() {
+    let Some(why) = refused_resume_after("a_saved_run_with_no_pin", |v| {
+        v["pin"] = serde_json::Value::Null;
+    })
+    .await
+    else {
+        return;
+    };
+    assert!(
+        why.contains("before Camerata recorded which build ran it"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_resume_after_the_rule_library_changed_is_refused() {
+    let Some(why) = refused_resume_after("a_resume_after_the_rule_library_changed", |v| {
+        v["pin"]["corpus_version"] = serde_json::json!("sha256:not-this-library");
+    })
+    .await
+    else {
+        return;
+    };
+    assert!(why.contains("rule library changed"), "{why}");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_resume_after_the_prompt_schema_changed_is_refused() {
+    let Some(why) = refused_resume_after("a_resume_after_the_prompt_schema_changed", |v| {
+        v["pin"]["build"]["prompt_schema"] = serde_json::json!(9999);
+    })
+    .await
+    else {
+        return;
+    };
+    assert!(
+        why.contains("questions Camerata asks the model changed"),
+        "{why}"
+    );
+}
+
+/// A resume that names another clone judge than the run started on stays on the saved one, and
+/// the pre-flight says so.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_resume_naming_another_clone_judge_than_the_run_started_on_keeps_the_saved_one() {
+    if !typst_available("a_resume_naming_another_clone_judge") {
+        return;
+    }
+    let _env = env();
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("resumed.zip");
+    let down = Outage {
+        group_review: true,
+        ..Outage::default()
+    };
+    let (llm, run_id) = interrupted_run(repo.path(), &export, down).await;
+    patch_saved_run(&run_id, |v| {
+        v["pin"]["clone_judge_model"] = serde_json::json!("claude-haiku-5-5");
+        v["args"]["clone_judge_model"] = serde_json::json!("claude-sonnet-5-5");
+    });
+    let (result, text) = resume_with_preflight(&llm, &run_id, export.clone()).await;
+    result.expect("the resume goes on, on the saved clone judge");
+    assert!(
+        text.contains("The clone check stays on claude-haiku-5-5"),
+        "{text}"
+    );
+}
+
+/// The start check, directly: dirty and commit-less builds are refused for a client inspection,
+/// an internal one is not, a clean build is not.
+#[test]
+fn the_client_start_check_refuses_a_dirty_or_commitless_build_and_never_an_internal_run() {
+    use camerata::inspect_cmd::refuse_unfit_build_for_client as check;
+    use camerata_server::run_store::engine_pin::BuildId;
+    let build = |commit: Option<&str>, dirty: bool| BuildId {
+        version: "0".to_string(),
+        commit: commit.map(str::to_string),
+        dirty,
+        prompt_schema: 1,
+        clone_prompt_schema: 1,
+    };
+    let sha = "a".repeat(40);
+    assert!(check(true, &build(Some(&sha), false)).is_ok());
+    let dirty = check(true, &build(Some(&sha), true))
+        .unwrap_err()
+        .to_string();
+    assert!(dirty.contains("changes that are not committed"), "{dirty}");
+    let none = check(true, &build(None, false)).unwrap_err().to_string();
+    assert!(none.contains("does not know which build it is"), "{none}");
+    assert!(check(false, &build(Some(&sha), true)).is_ok());
+    assert!(check(false, &build(None, false)).is_ok());
+}
+
+/// A client inspection started through the production entry is refused at once on a build that
+/// has uncommitted changes or no commit, before any key lookup or model call; on a clean build it
+/// goes on, so this only asserts the refusal when the running build is one of those.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_client_inspection_is_refused_at_start_on_a_dirty_or_commitless_build() {
+    let _env = env();
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let out = tempfile::tempdir().unwrap();
+    if camerata_server::ENGINE_COMMIT.is_some() && !camerata_server::ENGINE_DIRTY {
+        return;
+    }
+    // A made-up key, so the key check (which comes first) passes and the build check is reached.
+    let _key = camerata_test_env::EnvGuard::set("ANTHROPIC_API_KEY", "sk-ant-test-not-a-real-key");
+    let err = camerata::inspect_cmd::run_inspect_with_store(
+        args(&[repo.path()], &["acme/one"], &out.path().join("x.zip")),
+        &store(),
+    )
+    .await
+    .expect_err("refused");
+    assert!(
+        err.to_string()
+            .contains("cannot start an inspection for a client"),
+        "{err}"
+    );
 }

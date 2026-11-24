@@ -196,7 +196,7 @@ pub struct OverLimitFile {
 /// (a warning, never a hold), and patterns of Excluded by agreement that match no file (a hold: a
 /// pattern that names nothing is fixed or removed, so an intended exclusion is never silently
 /// void). A second source for the same Start button as [`ScanBlock`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OverLimitBlock {
     /// The limit as a person reads it ("1 MB"), as the server states it.
     pub limit: String,
@@ -214,9 +214,50 @@ pub struct OverLimitBlock {
     /// The largest over-limit file the secret checks still search, as a person reads it ("20 MB"),
     /// as the server states it. Empty when the server did not say.
     pub secret_limit: String,
+    /// Files that declare themselves generated, over every repo, and the non-blank lines in them:
+    /// not read, not billed, searched for secrets only. A statement, never a hold.
+    pub generated_files: usize,
+    pub generated_lines: usize,
+    /// The generated files' paths (repo-qualified when several repos are read), for the list.
+    pub generated_paths: Vec<String>,
+    /// Hand-written files of a type the inspection does not read yet (repo-qualified when several
+    /// repos are read): not read, billed or searched for secrets. A statement, never a hold.
+    pub not_inspected_paths: Vec<String>,
+    /// Files of a type not inspected yet that the engine still opens for their declared runtime
+    /// and package versions: not billed or searched for secrets. Never called plainly not read.
+    pub not_inspected_versions_only_paths: Vec<String>,
 }
 
+/// How many generated paths the pre-start check names before it says how many more there are.
+pub const GENERATED_PATHS_SHOWN: usize = 10;
+
 impl OverLimitBlock {
+    /// This block with the files of a type not inspected yet the server named.
+    pub fn with_not_inspected_paths(mut self, paths: Vec<String>) -> Self {
+        self.not_inspected_paths = paths;
+        self
+    }
+
+    /// This block with the files of a type not inspected yet that are opened for declared
+    /// versions, as the server named them.
+    pub fn with_not_inspected_versions_only_paths(mut self, paths: Vec<String>) -> Self {
+        self.not_inspected_versions_only_paths = paths;
+        self
+    }
+
+    /// This block with the generated files' paths the server named.
+    pub fn with_generated_paths(mut self, paths: Vec<String>) -> Self {
+        self.generated_paths = paths;
+        self
+    }
+
+    /// This block with the generated files and lines the server counted.
+    pub fn with_generated(mut self, files: usize, lines: usize) -> Self {
+        self.generated_files = files;
+        self.generated_lines = lines;
+        self
+    }
+
     /// This block with the secret search ceiling the server stated.
     pub fn with_secret_limit(mut self, limit: &str) -> Self {
         self.secret_limit = limit.trim().to_string();
@@ -248,7 +289,126 @@ pub fn over_limit_block(
             unchecked,
             warned,
             secret_limit: String::new(),
+            generated_files: 0,
+            generated_lines: 0,
+            generated_paths: Vec::new(),
+            not_inspected_paths: Vec::new(),
+            not_inspected_versions_only_paths: Vec::new(),
         })
+}
+
+/// The sentence for the generated files of the block: how many and how many lines are not read or
+/// billed, in the one phrase every surface uses ([`GENERATED_FILES_LABEL`]). With the security
+/// floor off (AI review only) nothing searches them, and the sentence says so. Empty when there
+/// are none.
+pub fn generated_text(block: &OverLimitBlock, floor_on: bool) -> String {
+    let n = block.generated_files;
+    if n == 0 {
+        return String::new();
+    }
+    let what = format!(
+        "{n} {} ({} {}) will not be read for the inspection",
+        if n == 1 { "file" } else { "files" },
+        group_thousands(block.generated_lines),
+        if block.generated_lines == 1 {
+            "line"
+        } else {
+            "lines"
+        },
+    );
+    if floor_on {
+        format!(
+            "{what}, {}.",
+            camerata_api_types::audit::GENERATED_FILES_LABEL
+        )
+    } else {
+        format!("{what} or billed, and are not searched for secrets in this run: the security floor is off.")
+    }
+}
+
+/// `paths` joined with "; ", up to [`GENERATED_PATHS_SHOWN`] and then how many more ("a; b; and
+/// 3 more"). The one cap every pre-start and count path list uses. Empty when there are none.
+pub fn capped_paths(paths: &[String]) -> String {
+    let shown = paths
+        .iter()
+        .take(GENERATED_PATHS_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ");
+    match paths.len().saturating_sub(GENERATED_PATHS_SHOWN) {
+        0 => shown,
+        more => format!("{shown}; and {more} more"),
+    }
+}
+
+/// The sentence for `n` hand-written files of a type the inspection does not read yet, as the
+/// command line's warning and the app's pre-start check state it. Empty when there are none.
+pub fn not_inspected_note(n: usize) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    format!(
+        "{n} {} will not be read for the inspection, billed or searched for secrets: {}.",
+        if n == 1 { "file" } else { "files" },
+        camerata_api_types::audit::NOT_INSPECTED_TYPE_LABEL
+    )
+}
+
+/// The sentence for `n` files of a type not inspected yet that the engine still opens for their
+/// declared runtime and package versions. Empty when there are none.
+pub fn not_inspected_versions_note(n: usize) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    format!(
+        "{n} {} not billed or searched for secrets: {}.",
+        if n == 1 { "file is" } else { "files are" },
+        camerata_api_types::audit::NOT_INSPECTED_VERSIONS_LABEL
+    )
+}
+
+/// The files of a type not inspected yet by path, capped by [`capped_paths`]. Empty when none.
+pub fn not_inspected_paths_line(paths: &[String]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    format!("Not inspected yet: {}.", capped_paths(paths))
+}
+
+/// The generated files by path, as `camerata count` and the command line's warning name them, up
+/// to [`GENERATED_PATHS_SHOWN`] and then how many more. Empty when there are none.
+pub fn generated_paths_text(block: &OverLimitBlock) -> String {
+    if block.generated_paths.is_empty() {
+        return String::new();
+    }
+    let shown = block
+        .generated_paths
+        .iter()
+        .take(GENERATED_PATHS_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ");
+    match block
+        .generated_paths
+        .len()
+        .saturating_sub(GENERATED_PATHS_SHOWN)
+    {
+        0 => format!("Generated: {shown}."),
+        more => format!("Generated: {shown}; and {more} more."),
+    }
+}
+
+/// `n` with a comma between thousands (1,234).
+fn group_thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A size as the pre-start check prints it, in the base the limit is written in (1 MB is
@@ -300,7 +460,7 @@ pub fn over_limit_text(block: &OverLimitBlock, floor_on: bool) -> String {
             format!("over {}", block.secret_limit)
         };
         format!(
-            "{it} still searched for secrets by pattern checks, never by the model; one {ceiling} or not text is checked by name only."
+            "{it} still searched for secrets by pattern checks, never by the model; one {ceiling} or not text is checked by name only, and so is one that does not fit in what is left of the run's secret search budget."
         )
     } else {
         format!(
@@ -596,7 +756,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             over_limit_text(&block, true),
-            "2 files will not be read for the inspection (over the 1 MB file size limit). Each one is still searched for secrets by pattern checks, never by the model; one that is too large or not text is checked by name only. A start is not held."
+            "2 files will not be read for the inspection (over the 1 MB file size limit). Each one is still searched for secrets by pattern checks, never by the model; one that is too large or not text is checked by name only, and so is one that does not fit in what is left of the run's secret search budget. A start is not held."
         );
         assert_eq!(
             over_limit_file_line(&files[0]),
@@ -669,7 +829,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             over_limit_text(&block, true),
-            "1 file will not be read for the inspection (over the 1 MB file size limit or has a line longer than 97 KB). It is still searched for secrets by pattern checks, never by the model; one that is too large or not text is checked by name only. A start is not held."
+            "1 file will not be read for the inspection (over the 1 MB file size limit or has a line longer than 97 KB). It is still searched for secrets by pattern checks, never by the model; one that is too large or not text is checked by name only, and so is one that does not fit in what is left of the run's secret search budget. A start is not held."
         );
     }
 
@@ -719,6 +879,58 @@ mod tests {
         assert!(with_unmatched.blocks());
     }
 
+    /// Round 1: the generated files are named by path, capped, with how many more.
+    #[test]
+    fn the_generated_paths_are_listed_up_to_the_cap_and_then_counted() {
+        assert!(generated_paths_text(&OverLimitBlock::default()).is_empty());
+        let few = OverLimitBlock::default()
+            .with_generated(2, 5)
+            .with_generated_paths(vec!["a/One.Designer.cs".into(), "b/two.go".into()]);
+        assert_eq!(
+            generated_paths_text(&few),
+            "Generated: a/One.Designer.cs; b/two.go."
+        );
+        let many: Vec<String> = (0..13).map(|i| format!("g/f{i}.cs")).collect();
+        let text = generated_paths_text(&OverLimitBlock::default().with_generated_paths(many));
+        assert!(text.contains("g/f9.cs"), "{text}");
+        assert!(!text.contains("g/f10.cs"), "{text}");
+        assert!(text.ends_with("; and 3 more."), "{text}");
+    }
+
+    #[test]
+    fn files_opened_for_versions_are_never_called_not_read() {
+        assert!(not_inspected_versions_note(0).is_empty());
+        let note = not_inspected_versions_note(2);
+        assert_eq!(
+            note,
+            "2 files are not billed or searched for secrets: this file type is not inspected yet; \
+             only its declared runtime and package versions are checked."
+        );
+        assert!(!note.contains("not read"), "{note}");
+    }
+
+    /// GitHub #338: files of a type not inspected yet are stated with the reason and listed with
+    /// the same cap as the generated files.
+    #[test]
+    fn files_of_a_type_not_inspected_yet_are_stated_and_capped() {
+        assert!(not_inspected_note(0).is_empty());
+        assert!(not_inspected_paths_line(&[]).is_empty());
+        assert_eq!(
+            not_inspected_note(1),
+            "1 file will not be read for the inspection, billed or searched for secrets: this \
+             file type is not inspected yet."
+        );
+        let many: Vec<String> = (0..12).map(|i| format!("app/v{i}.cshtml")).collect();
+        let line = not_inspected_paths_line(&many);
+        assert!(
+            line.starts_with("Not inspected yet: app/v0.cshtml; "),
+            "{line}"
+        );
+        assert!(line.contains("app/v9.cshtml"), "{line}");
+        assert!(!line.contains("app/v10.cshtml"), "{line}");
+        assert!(line.ends_with("; and 2 more."), "{line}");
+    }
+
     /// With the security floor off the warning must not say the file is searched; and the ceiling
     /// is the one the server sends, printed as "over 20 MB".
     #[test]
@@ -745,5 +957,17 @@ mod tests {
             "{off}"
         );
         assert!(!off.contains("still searched"), "{off}");
+    }
+    #[test]
+    fn the_generated_sentence_counts_files_and_lines_in_the_one_coverage_phrase() {
+        let block = OverLimitBlock::default().with_generated(1, 1);
+        assert_eq!(
+            generated_text(&block, true),
+            "1 file (1 line) will not be read for the inspection, generated: searched for secrets only, not billed."
+        );
+        let block = OverLimitBlock::default().with_generated(4, 1_234_567);
+        assert!(generated_text(&block, true).starts_with("4 files (1,234,567 lines)"));
+        assert!(generated_text(&block, false).contains("not searched for secrets in this run"));
+        assert!(generated_text(&OverLimitBlock::default(), true).is_empty());
     }
 }

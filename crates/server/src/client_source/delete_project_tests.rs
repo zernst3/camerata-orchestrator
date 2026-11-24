@@ -225,6 +225,7 @@ fn seed(
         project_id: Some(pid.to_string()),
         attempt: 1,
         engine_version: "9.9.9".to_string(),
+        pin: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: repo.to_string(),
@@ -254,6 +255,7 @@ fn seed(
         plan: Vec::new(),
         incomplete_reasons: Vec::new(),
         notes: Vec::new(),
+        segments: Vec::new(),
     };
     put(
         run_dir.join("run.json"),
@@ -1547,6 +1549,7 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         project_id: project_id.map(str::to_string),
         attempt: 1,
         engine_version: "9.9.9".to_string(),
+        pin: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: REPO.to_string(),
@@ -1576,6 +1579,7 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         plan: Vec::new(),
         incomplete_reasons: Vec::new(),
         notes: Vec::new(),
+        segments: Vec::new(),
     };
     let run_json = run_dir.join("run.json");
     write(&run_json, &serde_json::to_string(&record).unwrap());

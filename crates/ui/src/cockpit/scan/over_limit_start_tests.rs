@@ -169,7 +169,7 @@ async fn a_planted_file_over_the_limit_warns_and_can_still_be_excluded_by_agreem
     // The file is listed with its repo, path and size, in the words the check uses, and Start is off.
     let html = dioxus_ssr::render(&vdom);
     assert!(
-        html.contains("1 file will not be read for the inspection (over the 1 MB file size limit). It is still searched for secrets by pattern checks, never by the model; one over 20 MB or not text is checked by name only. A start is not held."),
+        html.contains("1 file will not be read for the inspection (over the 1 MB file size limit). It is still searched for secrets by pattern checks, never by the model; one over 20 MB or not text is checked by name only, and so is one that does not fit in what is left of the run&#39;s secret search budget. A start is not held."),
         "{html}"
     );
     assert!(html.contains("api/seeds/data.js (1.2 MB)"), "{html}");
@@ -468,6 +468,86 @@ async fn a_file_with_a_long_line_is_listed_with_its_reason_and_start_stays_on() 
     );
     assert!(
         html.contains("will not be read for the inspection"),
+        "{html}"
+    );
+    assert!(
+        !start_button_tag(&html).contains("disabled"),
+        "{}",
+        start_button_tag(&html)
+    );
+}
+
+/// V1 item 32: files that declare themselves generated are counted with their lines in the
+/// pre-start check, in the one phrase Coverage uses, and Start stays on. The numbers come from the
+/// preflight wire exactly as the server sends them.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn generated_files_are_counted_with_their_lines_before_the_start_and_start_stays_on() {
+    let server = MockServer::start().await;
+    stub_screen(&server).await;
+    let mut body = sizes(serde_json::json!([]));
+    body[0]["generated_files"] = serde_json::json!(3);
+    body[0]["generated_lines"] = serde_json::json!(12_345);
+    body[0]["generated_paths"] = serde_json::json!([
+        "Migrations/Init.Designer.cs",
+        "Migrations/AppDbContextModelSnapshot.cs",
+        "web/schema.ts"
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/preflight"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut vdom = VirtualDom::new(results);
+    let mut seen = Seen::default();
+    seen.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut seen, 1_200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("3 files (12,345 lines) will not be read for the inspection, generated: searched for secrets only, not billed."),
+        "{html}"
+    );
+    // Round 1: the pre-start check names the files, as the command line does.
+    assert!(
+        html.contains("Generated: Migrations/Init.Designer.cs; Migrations/AppDbContextModelSnapshot.cs; web/schema.ts."),
+        "{html}"
+    );
+    assert!(
+        !start_button_tag(&html).contains("disabled"),
+        "{}",
+        start_button_tag(&html)
+    );
+}
+
+/// GitHub #338, "list now, inspect later": hand-written files of a type the inspection does not
+/// read yet are listed in the pre-start check with the reason, as the command line lists them,
+/// and Start stays on. The paths come from the preflight wire exactly as the server sends them.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn files_of_a_type_not_inspected_yet_are_listed_before_the_start_and_start_stays_on() {
+    let server = MockServer::start().await;
+    stub_screen(&server).await;
+    let mut body = sizes(serde_json::json!([]));
+    body[0]["not_inspected_paths"] =
+        serde_json::json!(["app/Views/Home/Index.cshtml", "app/schema.graphql"]);
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/preflight"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut vdom = VirtualDom::new(results);
+    let mut seen = Seen::default();
+    seen.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut seen, 1_200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("2 files will not be read for the inspection, billed or searched for secrets: this file type is not inspected yet."),
+        "{html}"
+    );
+    assert!(
+        html.contains("Not inspected yet: app/Views/Home/Index.cshtml; app/schema.graphql."),
         "{html}"
     );
     assert!(

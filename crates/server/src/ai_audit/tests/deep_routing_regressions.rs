@@ -381,6 +381,7 @@ fn advisory_disabled_only_in_language_groups_not_in_all_group() {
             Scope::Declared { .. } => {
                 unreachable!("no rule in this fixture declares applies_to")
             }
+            Scope::AllWith(_) => unreachable!("no rule in this fixture is routed to text kinds"),
         }
     }
 }
@@ -825,6 +826,7 @@ async fn an_uncosted_call_under_a_limit_stops_admission_and_is_disclosed_as_unen
         &LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text: String::new(),
             model: "claude-sonnet-4-6".to_string(),
             backend: "api".to_string(),

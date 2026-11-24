@@ -478,6 +478,7 @@ pub const GAP_LEFT_TO_CI: &str = "Rule left to your CI";
 
 pub const P_REPOS_INSPECTED: &str = "Repos inspected";
 pub const P_FILES_SCANNED: &str = "Files scanned";
+pub const P_FILE_TYPES: &str = "File types inspected";
 pub const P_CODE_VOLUME: &str = "Code volume";
 pub const P_GENERATED: &str = "Generated";
 pub const P_WHAT_WE_CHECKED: &str = "What we checked";
@@ -1780,6 +1781,10 @@ mod tests {
             crate::scan_ledger::SkipReason::ExcludedByAgreement.label(),
             crate::scan_ledger::SkipReason::Oversize.label(),
             crate::scan_ledger::SkipReason::ExcludedNeverRead.label(),
+            crate::scan_ledger::SkipReason::NotInspectedType.label(),
+            crate::onboard::files::not_inspected_in_a_list(),
+            crate::scan_ledger::SkipReason::NotInspectedVersionsOnly.label(),
+            crate::onboard::files::not_inspected_versions_in_a_list(),
             closes_rules(&["A".to_string(), "B".to_string()]),
             places_count(3),
             more_in_sheet(4, FIX_PLAN),
