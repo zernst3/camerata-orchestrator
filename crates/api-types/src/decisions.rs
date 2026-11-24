@@ -44,6 +44,24 @@ pub enum DecisionState {
     EngineRestored,
 }
 
+impl DecisionState {
+    /// A state that takes the problem off the client's action list: False positive or Ignored.
+    pub fn is_closing(&self) -> bool {
+        matches!(self, DecisionState::FalsePositive | DecisionState::Ignored)
+    }
+}
+
+/// What a closing ruling (False positive or Ignored) is about. A record with no value is a
+/// legacy record, written before the field existed, and is read exactly as it was then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RulingScope {
+    /// Only the rule the ruling names, at its place. Other rules at the place stay open.
+    ThisRule,
+    /// Nothing is wrong at this place, for any rule. Chosen on purpose, with its own reason.
+    WholePlace,
+}
+
 /// Whether a decision was made on one site or at a tree node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -154,6 +172,10 @@ pub struct Decision {
     pub confirmed_by_client: Option<ClientAck>,
     #[serde(default)]
     pub revoked_at: Option<String>,
+    /// Closing rulings only: what the ruling is about. `None` on a record that predates the
+    /// field (a legacy record) and on every state that does not close the problem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ruling_scope: Option<RulingScope>,
 }
 
 impl Decision {
@@ -278,6 +300,10 @@ pub struct NewDecisionReq {
     /// not a time, means "now".
     #[serde(default)]
     pub decided_at: String,
+    /// Closing states only: what the ruling is about. Blank is stored as `this_rule`. A place
+    /// decision that closes more than one rule needs `whole_place`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ruling_scope: Option<RulingScope>,
 }
 
 /// One disposition as the UI's onboarding draft held it. The states and buckets are the strings
@@ -456,7 +482,7 @@ mod tests {
     use super::*;
 
     fn sample() -> Decision {
-        Decision {
+        Decision { ruling_scope: None,
             id: "dec-000001".into(),
             key: "sub:SEC-1/0".into(),
             state: DecisionState::TechDebtLater,
@@ -560,7 +586,7 @@ mod tests {
     /// is a change to what the UI sends and reads and must be made on purpose.
     #[test]
     fn the_route_bodies_wire_shapes_are_pinned() {
-        let new = NewDecisionReq {
+        let new = NewDecisionReq { ruling_scope: None,
             scope: Scope::Node("rule:SEC-1".into()),
             key: String::new(),
             state: DecisionState::Confirmed,

@@ -78,7 +78,7 @@ fn ctx(run_id: &str) -> DecisionCtx<'_> {
 }
 
 fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
-    NewDecisionReq {
+    NewDecisionReq { ruling_scope: None,
         scope: Scope::Node(node_id.to_string()),
         key: String::new(),
         state,
@@ -93,7 +93,7 @@ fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq
 }
 
 fn site_req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
-    NewDecisionReq {
+    NewDecisionReq { ruling_scope: None,
         scope: Scope::Site,
         key: key.to_string(),
         state,
@@ -351,7 +351,7 @@ fn decision_applies_only_to_an_exact_key_match() {
 
     // An inherited record whose key is not in its node decision's applies_to is not applied.
     let node = rule_node(&tree, "SEC-1");
-    let blank = |id: &str, key: &str| Decision {
+    let blank = |id: &str, key: &str| Decision { ruling_scope: None,
         id: id.into(),
         key: key.into(),
         state: DecisionState::Confirmed,

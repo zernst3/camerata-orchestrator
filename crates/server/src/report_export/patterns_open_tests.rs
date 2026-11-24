@@ -66,7 +66,7 @@ fn convention(repo: &str) -> Finding {
 }
 
 fn decision(key: &str, state: DecisionState) -> Decision {
-    Decision {
+    Decision { ruling_scope: None,
         id: "dec-000001".to_string(),
         key: key.to_string(),
         state,

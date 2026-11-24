@@ -297,7 +297,7 @@ impl DecisionStore {
         }
         self.mutate(project_id, |pd| {
             let id = next_top_level_id(&pd.decisions);
-            let decision = Decision {
+            let decision = Decision { ruling_scope: stored_scope(req),
                 id,
                 key: key.to_string(),
                 state: req.state.clone(),
@@ -369,7 +369,7 @@ impl DecisionStore {
             let id = next_top_level_id(&pd.decisions);
             let reason = req.reason.trim().to_string();
             let decided_by = decider(&req.decided_by);
-            let node = Decision {
+            let node = Decision { ruling_scope: stored_scope(req),
                 id: id.clone(),
                 key: node_id.to_string(),
                 state: req.state.clone(),
@@ -391,7 +391,7 @@ impl DecisionStore {
             pd.decisions.push(node.clone());
             // One record per member, so every site holds the decision and its reason in the file.
             for (i, key) in covered.iter().enumerate() {
-                pd.decisions.push(Decision {
+                pd.decisions.push(Decision { ruling_scope: stored_scope(req),
                     id: format!("{id}.{i:05}"),
                     key: key.clone(),
                     state: req.state.clone(),
@@ -766,6 +766,15 @@ fn stamp_time(decided_at: &str, now: &str) -> String {
     } else {
         now.to_string()
     }
+}
+
+/// What a new record stores as its ruling scope: for a closing state the one the request named,
+/// `this_rule` when it named none; `None` for every other state (the field means nothing there).
+fn stored_scope(req: &NewDecisionReq) -> Option<camerata_api_types::decisions::RulingScope> {
+    use camerata_api_types::decisions::RulingScope;
+    req.state
+        .is_closing()
+        .then(|| req.ruling_scope.unwrap_or(RulingScope::ThisRule))
 }
 
 fn decider(by: &str) -> String {

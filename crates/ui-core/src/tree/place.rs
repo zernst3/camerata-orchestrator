@@ -153,6 +153,7 @@ pub fn place_plan(
         left_out: Vec::new(),
         excluded_unticked: Vec::new(),
         carried_elsewhere: 0,
+        ruling_scope: None,
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {
@@ -205,6 +206,90 @@ pub fn place_plan(
         }
     }
     plan
+}
+
+/// Whether a carried rule is rated High or Critical: a ruling on the whole place may not close it.
+fn is_high_or_critical(rule: &CarriedRuleView) -> bool {
+    matches!(
+        rule.severity.to_ascii_lowercase().as_str(),
+        "high" | "critical"
+    )
+}
+
+/// The plan for a ruling at the place `carrier` heads, with what the ruling is about.
+///
+/// For a closing state (False positive, Ignored) a ruling is about ONE rule unless the reviewer
+/// chose, on purpose, "nothing is wrong at this place for any rule" (`whole_place`):
+///
+/// * `whole_place == false`: every carried rule starts unticked, so only the carrier's record is
+///   written and the other rules stay open (the request says `this_rule`);
+/// * `whole_place == true`: the reviewer's ticks apply, except that a carried rule rated High or
+///   Critical is left out whatever the ticks say (it needs a ruling by name); the request says
+///   `whole_place`.
+///
+/// Any other state (Confirm, tech debt) leaves nothing unremediated and keeps the old ticks and
+/// no scope.
+pub fn place_plan_ruling(
+    carrier: &SiteRow,
+    state: &DecisionState,
+    unticked: &BTreeSet<String>,
+    whole_place: bool,
+) -> BatchPlan {
+    use camerata_api_types::decisions::RulingScope;
+    if !state.is_closing() {
+        return place_plan(carrier, state, unticked);
+    }
+    let (effective, scope): (BTreeSet<String>, RulingScope) = if whole_place {
+        let mut left = unticked.clone();
+        left.extend(
+            carrier
+                .carries
+                .iter()
+                .filter(|c| is_high_or_critical(c))
+                .map(|c| c.site_key.clone()),
+        );
+        (left, RulingScope::WholePlace)
+    } else {
+        (
+            carrier.carries.iter().map(|c| c.site_key.clone()).collect(),
+            RulingScope::ThisRule,
+        )
+    };
+    let mut plan = place_plan(carrier, state, &effective);
+    plan.ruling_scope = Some(scope);
+    plan
+}
+
+/// The one question a closing ruling at a place that carries other rules asks, or `None` when
+/// there is nothing to ask (a state that does not close, or a row that carries no rule).
+pub fn ruling_question(carrier: &SiteRow, state: &DecisionState) -> Option<RulingQuestion> {
+    if !state.is_closing() || carrier.carries.is_empty() {
+        return None;
+    }
+    let others = carrier.carries.len();
+    Some(RulingQuestion {
+        heading: "What are you ruling out?".to_string(),
+        this_rule: format!(
+            "Only this rule here: \"{}\". The problem stays open under the other {others} {}.",
+            carrier.rule_id,
+            if others == 1 { "rule" } else { "rules" }
+        ),
+        whole_place: format!(
+            "Nothing is wrong at this place, for any rule. This closes all {} rules.",
+            others + 1
+        ),
+        whole_place_reason_label: "Why is this code not a problem at all?".to_string(),
+    })
+}
+
+/// The words of the ruling question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RulingQuestion {
+    pub heading: String,
+    pub this_rule: String,
+    pub whole_place: String,
+    /// The reason label once the second choice is picked.
+    pub whole_place_reason_label: String,
 }
 
 fn rule_text(r: &PlanRule) -> String {

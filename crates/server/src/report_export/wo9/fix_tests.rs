@@ -309,7 +309,7 @@ fn a_fix_decision_writes_one_record_per_member_and_the_merge_gate_accepts_it() {
     assert_eq!(members.len(), 7, "every site of every rule group");
 
     let store = DecisionStore::new();
-    let req = NewDecisionReq {
+    let req = NewDecisionReq { ruling_scope: None,
         key: node_id.clone(),
         scope: Scope::Node(node_id.clone()),
         state: DecisionState::Confirmed,

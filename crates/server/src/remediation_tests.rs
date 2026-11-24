@@ -688,7 +688,7 @@ fn site_decision(
     state: camerata_api_types::decisions::DecisionState,
     reason: &str,
 ) -> crate::decisions::NewDecisionReq {
-    crate::decisions::NewDecisionReq {
+    crate::decisions::NewDecisionReq { ruling_scope: None,
         scope: camerata_api_types::decisions::Scope::Site,
         key: key.to_string(),
         state,

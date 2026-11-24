@@ -40,7 +40,7 @@ fn map(entries: &[(&str, Disposition)]) -> HashMap<String, Disposition> {
 }
 
 fn record(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
-    Decision {
+    Decision { ruling_scope: None,
         id: id.into(),
         key: key.into(),
         state,

@@ -364,7 +364,7 @@ fn node_record(
     parent: Option<&str>,
 ) -> camerata_api_types::decisions::Decision {
     use camerata_api_types::decisions::{Decision, Scope};
-    Decision {
+    Decision { ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state,

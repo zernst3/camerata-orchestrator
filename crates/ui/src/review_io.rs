@@ -564,7 +564,7 @@ impl ReviewWrites for RecordingWrites {
             Some(e) => Err(e),
             None => {
                 let id = self.next_id();
-                let decision = Decision {
+                let decision = Decision { ruling_scope: None,
                     id,
                     key: req.key.clone(),
                     state: req.state.clone(),
@@ -695,7 +695,7 @@ impl ReviewWrites for RecordingWrites {
         let result = match self.refused() {
             Some(e) => Err(e),
             None => {
-                let decision = Decision {
+                let decision = Decision { ruling_scope: None,
                     id: decision_id.to_string(),
                     key: "k".to_string(),
                     state: DecisionState::Ignored,
@@ -832,7 +832,7 @@ impl RecordingWrites {
         self.log
             .borrow_mut()
             .push(Written::NeededMe(decision_id.to_string(), needed_me));
-        Ok(Decision {
+        Ok(Decision { ruling_scope: None,
             id: decision_id.to_string(),
             key: String::new(),
             state: DecisionState::Confirmed,

@@ -256,6 +256,9 @@ fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                     .filter(|m| held.contains(m.as_str()))
                     .cloned(),
             );
+            if let Some(refused) = place_ruling_refusal(&latest, tree, node_id, &members, &with_held) {
+                return refused;
+            }
             state
                 .decisions
                 .record_node(id, node_id, &members, &with_held, ctx)
@@ -269,6 +272,66 @@ fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         Ok(done) => (StatusCode::OK, Json(done)).into_response(),
         Err(e) => store_refusal(&e),
     }
+}
+
+/// A closing ruling at a place closes exactly the rule it names, unless the reviewer chose, on
+/// purpose, to say nothing is wrong at the place for any rule (`whole_place`). Refused here:
+///
+/// * a closing place ruling that would write records for more than one rule and is not
+///   `whole_place` (the old one-click ruling that carried every ticked rule away);
+/// * a `whole_place` ruling that would close a carried rule rated High or Critical, which needs a
+///   ruling by name, as a held row does.
+///
+/// Confirm and tech debt are not closing and keep covering every ticked rule.
+fn place_ruling_refusal(
+    latest: &crate::inspections::InspectionEntry,
+    tree: &crate::review_tree::ReviewTree,
+    node_id: &str,
+    members: &[String],
+    req: &NewDecisionReq,
+) -> Option<Response> {
+    use camerata_api_types::decisions::RulingScope;
+    if !node_id.starts_with(crate::review_tree::PLACE_PREFIX) || !req.state.is_closing() {
+        return None;
+    }
+    let left_out: std::collections::HashSet<&str> = req.except.iter().map(String::as_str).collect();
+    let covered: Vec<&String> = members
+        .iter()
+        .filter(|m| !left_out.contains(m.as_str()))
+        .collect();
+    let scope = req.ruling_scope.unwrap_or(RulingScope::ThisRule);
+    if scope != RulingScope::WholePlace {
+        if covered.len() > 1 {
+            return Some(refusal(
+                StatusCode::CONFLICT,
+                "whole_place_required",
+                "A false positive or an ignore rules out one rule at a place. To close several \
+                 rules at once, say that nothing is wrong at this place for any rule, and give \
+                 the reason for that.",
+            ));
+        }
+        return None;
+    }
+    let carrier = tree.place(node_id).map(|p| p.carrier.as_str());
+    let high = covered.iter().any(|key| {
+        Some(key.as_str()) != carrier
+            && latest
+                .report
+                .findings
+                .iter()
+                .find(|f| f.site_key == **key)
+                .is_some_and(|f| {
+                    matches!(f.severity.to_ascii_lowercase().as_str(), "high" | "critical")
+                })
+    });
+    high.then(|| {
+        refusal(
+            StatusCode::CONFLICT,
+            "whole_place_high_severity",
+            "A ruling on the whole place cannot close another rule rated High or Critical. Rule \
+             each of those out by name, or leave them out of this ruling.",
+        )
+    })
 }
 
 fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
@@ -316,7 +379,7 @@ fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
     let translation = translate_draft(&rows, &req.dispositions);
     let when = now();
     let record = |key: &str, d: &DraftDisposition| -> Option<Decision> {
-        Some(Decision {
+        Some(Decision { ruling_scope: None,
             id: String::new(),
             key: key.to_string(),
             state: disposition_state(d)?,

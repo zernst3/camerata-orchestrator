@@ -431,7 +431,7 @@ impl DecisionBridge {
             ops.push(BridgeOp::Post {
                 key: key.clone(),
                 disposition: d.clone(),
-                request: Box::new(NewDecisionReq {
+                request: Box::new(NewDecisionReq { ruling_scope: None,
                     scope: Scope::Site,
                     key: key.clone(),
                     state,
@@ -634,7 +634,7 @@ mod tests {
     use camerata_api_types::decisions::Scope;
 
     fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
-        Decision {
+        Decision { ruling_scope: None,
             id: id.into(),
             key: key.into(),
             state,

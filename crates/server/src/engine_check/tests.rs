@@ -172,7 +172,7 @@ fn verdict(
 }
 
 fn decision(id: &str, key: &str, at: &str) -> Decision {
-    Decision {
+    Decision { ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state: DecisionState::Confirmed,

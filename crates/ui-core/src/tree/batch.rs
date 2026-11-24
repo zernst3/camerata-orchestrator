@@ -55,6 +55,10 @@ pub struct BatchPlan {
     /// A node decision only: rows of the node that another row at their place carries. The
     /// batch still covers them; the sentence says so.
     pub carried_elsewhere: usize,
+    /// A place decision only, for a closing state: what the ruling is about. The request carries
+    /// it, and the server refuses a closing place ruling over several rules without
+    /// `whole_place`.
+    pub ruling_scope: Option<camerata_api_types::decisions::RulingScope>,
 }
 
 /// One rule of a place decision as the prompt names it.
@@ -128,6 +132,7 @@ pub fn batch_plan(
         left_out: Vec::new(),
         excluded_unticked: Vec::new(),
         carried_elsewhere: rows.iter().filter(|r| r.carried_by.is_some()).count(),
+        ruling_scope: None,
     };
     for row in rows {
         if row.held.is_some() {
@@ -274,6 +279,7 @@ pub fn decision_request(
         return Err(BatchError::NothingToWrite);
     }
     Ok(NewDecisionReq {
+        ruling_scope: plan.ruling_scope,
         scope: Scope::Node(plan.node.clone()),
         key: String::new(),
         state: plan.state.clone(),
@@ -294,7 +300,7 @@ pub fn site_decision_request(
     reason: &str,
     run_id: &str,
 ) -> NewDecisionReq {
-    NewDecisionReq {
+    NewDecisionReq { ruling_scope: None,
         scope: Scope::Site,
         key: key.to_string(),
         state,
