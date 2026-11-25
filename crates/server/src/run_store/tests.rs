@@ -4166,3 +4166,8 @@ fn cleanup_never_treats_a_held_run_as_complete() {
     assert!(deleted.is_empty(), "held is not complete: {deleted:?}");
     assert!(root.join("20261001").exists());
 }
+
+/// Issue 342: saved runs move out of the platform cache folder into the app data folder, and a
+/// run saved in the old place still resumes from the new one.
+#[path = "tests/state_dir_migration.rs"]
+mod state_dir_migration;
