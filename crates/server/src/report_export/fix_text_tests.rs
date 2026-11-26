@@ -15,6 +15,40 @@ async fn corpus() -> camerata_rules::RuleSet {
     corpus
 }
 
+/// The ONE normalization the PDF text tests allow. Code runs are set in a mono font, and
+/// `pdf_extract` (the text reader these tests use) puts a space where the font changes, so a code
+/// run followed by punctuation reads "VITE_KEY ." in its output. Evidence that the PDF itself is
+/// right: the rendered page (PNG) shows the period flush against the code, and `pypdf`'s copy of
+/// the same page reads "VITE_KEY." with no space. So only `pdf_extract` adds it. This removes
+/// exactly that space (before . , ; : ) right after a given code run) and nothing else: two prose
+/// words that lost their space still fail a strict comparison.
+fn undo_extraction_space(flat: &str, codes: &[&str]) -> String {
+    let mut out = flat.to_string();
+    for code in codes {
+        for p in ['.', ',', ';', ':', ')'] {
+            out = out.replace(&format!("{code} {p}"), &format!("{code}{p}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_extraction_normalization_hides_only_the_space_after_a_code_run() {
+    // The artifact: removed.
+    assert_eq!(
+        undo_extraction_space("rename VITE_KEY . Redeploy", &["VITE_KEY"]),
+        "rename VITE_KEY. Redeploy"
+    );
+    // Guard: a space lost between two prose words is NOT restored, so a strict comparison fails.
+    let lost = undo_extraction_space("rename VITE_KEY . Redeployafterwards.", &["VITE_KEY"]);
+    assert!(!lost.contains("Redeploy afterwards."), "{lost}");
+    // Guard: a space before punctuation that does not follow a code run is left alone.
+    assert_eq!(
+        undo_extraction_space("two words . later", &["VITE_KEY"]),
+        "two words . later"
+    );
+}
+
 /// The shipped rule's remediation is hard-wrapped in its TOML, with backtick spans.
 #[tokio::test]
 async fn resolve_fix_returns_the_authored_remediation_as_one_paragraph() {
@@ -99,12 +133,17 @@ async fn a_code_span_in_fix_text_prints_without_its_backticks() {
     let pdf = crate::report_export::compile_pdf_from_data(&data)
         .await
         .expect("the PDF compiles");
+    // Test-only hook, the same one `addition_tests` documents: keep the PDF for a look.
+    if let Ok(out) = std::env::var("CAMERATA_RENDER_OUT") {
+        std::fs::write(out, &pdf).expect("write the PDF for a look");
+    }
     let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
     let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         !flat.contains('`'),
         "a literal backtick reached the document"
     );
+    let flat = undo_extraction_space(&flat, &["apps/web/.env.production", "VITE_KEY"]);
     assert!(
         flat.contains("rename VITE_KEY. Redeploy afterwards."),
         "the fix is printed in two sentences: {flat}"
@@ -113,83 +152,70 @@ async fn a_code_span_in_fix_text_prints_without_its_backticks() {
 
 const REAL_SQL: &str = "Replace the sql.unsafe call with a tagged template so the search term is sent as bound parameters, for example: const rows = await sql`select id, title, price_cents, category from public.listings where status = 'active' and (title ilike ${'%' + q + '%'} or category ilike ${'%' + q + '%'}) order by created_at desc limit 30`; also escape percent and underscore characters in q as in the other search route.";
 
-/// Raw fix strings (prepared text, backticks intact) and the plain text every renderer must show.
-/// The first two are the stored shapes of the sample report; the rest are the shapes #391 names.
-const BACKTICK_CASES: &[(&str, &str)] = &[
-    // The REAL stored text of the sample SQL finding (from the sample package's PDF): exactly
-    // one backtick after "sql" and one after "limit 30". Both must survive.
-    (REAL_SQL, REAL_SQL),
-    // The stored tagged template: single backticks glued to an identifier. Nothing is dropped.
-    (
-        "Replace it with const rows = await sql`select id, title from posts where owner = ${owner} limit 30`; and verify.",
-        "Replace it with const rows = await sql`select id, title from posts where owner = ${owner} limit 30`; and verify.",
-    ),
-    // Stored single-backtick prose spans: delimiters go, the code stays whole.
-    (
-        "set it to private (`update storage.buckets set public = false where id = 'member-documents'`) and add policies",
-        "set it to private (update storage.buckets set public = false where id = 'member-documents') and add policies",
-    ),
-    (
-        "for example `using (auth.uid() = user_id)` instead of `using (true)` and `NEXT_PUBLIC_`, `VITE_`.",
-        "for example using (auth.uid() = user_id) instead of using (true) and NEXT_PUBLIC_, VITE_.",
-    ),
-    // Ordinary prose.
-    ("set `x` to 1", "set x to 1"),
-    // A shell command substitution, wrapped in a longer run.
-    ("Run `` echo `date` `` to stamp it", "Run echo `date` to stamp it"),
-    // A Markdown example, wrapped in a longer run.
-    ("Open with `` ```rust `` as the fence", "Open with ```rust as the fence"),
-    // Unmatched runs print literally and later spans still work.
-    ("a ``` b `c` d", "a ``` b c d"),
-    ("a ` b", "a ` b"),
-];
+/// The cases every surface must agree on: the raw (prepared) text, the plain text the workbook,
+/// CSV and JSON print, and the code runs the PDF sets in mono. The first row is the sample
+/// report's SQL finding (see `REAL_SQL`); the next two are stored single-backtick prose spans;
+/// the rest are the shapes #391 names.
+fn backtick_cases() -> Vec<(String, String, Vec<String>)> {
+    let sql_code =
+        REAL_SQL[REAL_SQL.find("sql`").unwrap()..REAL_SQL.rfind('`').unwrap() + 1].to_string();
+    let c = |raw: &str, plain: &str, codes: &[&str]| {
+        (
+            raw.to_string(),
+            plain.to_string(),
+            codes.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    vec![
+        // The tagged template: single backticks glued to an identifier. Nothing is dropped.
+        (REAL_SQL.to_string(), REAL_SQL.to_string(), vec![sql_code]),
+        c(
+            "set it to private (`update storage.buckets set public = false where id = 'member-documents'`) and add policies",
+            "set it to private (update storage.buckets set public = false where id = 'member-documents') and add policies",
+            &["update storage.buckets set public = false where id = 'member-documents'"],
+        ),
+        c(
+            "for example `using (auth.uid() = user_id)` instead of `using (true)` and `NEXT_PUBLIC_`, `VITE_`.",
+            "for example using (auth.uid() = user_id) instead of using (true) and NEXT_PUBLIC_, VITE_.",
+            &["using (auth.uid() = user_id)", "using (true)", "NEXT_PUBLIC_", "VITE_"],
+        ),
+        c("set `x` to 1", "set x to 1", &["x"]),
+        // A shell command substitution, wrapped in a longer run: the inner backticks are code.
+        c("Run `` echo `date` `` to stamp it", "Run echo `date` to stamp it", &["echo `date`"]),
+        // A Markdown example, wrapped in a longer run.
+        c("Open with `` ```rust `` as the fence", "Open with ```rust as the fence", &["```rust"]),
+        // Unmatched runs print literally and later spans still work.
+        c("a ``` b `c` d", "a ``` b c d", &["c"]),
+        c("a ` b", "a ` b", &[]),
+        // Words glued to a one-word span are not templates: they read as they always did.
+        c("the`foo` call", "thefoo call", &["foo"]),
+        c("`a`or`b`", "aorb", &["a", "b"]),
+        c("don`t use `foo`", "dont use foo`", &["t use "]),
+    ]
+}
 
 #[test]
-fn plain_keeps_every_backtick_that_belongs_to_code() {
-    for (raw, want) in BACKTICK_CASES {
-        assert_eq!(&fix_text::plain(raw), want, "raw: {raw}");
+fn plain_and_segments_agree_on_every_case() {
+    for (raw, plain, codes) in backtick_cases() {
+        assert_eq!(fix_text::plain(&raw), plain, "raw: {raw}");
+        let segs = fix_text::segments(&fix_text::prepare(&raw));
+        let got: Vec<String> = segs
+            .iter()
+            .filter_map(|s| match s {
+                fix_text::Seg::Code(t) => Some(t.clone()),
+                fix_text::Seg::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(got, codes, "raw: {raw}");
+        assert_eq!(fix_text::join_plain(&segs), plain, "raw: {raw}");
     }
 }
 
 #[test]
 fn plain_never_loses_a_backtick_inside_code() {
-    // Backtick count out = backticks in the input minus the span delimiters only.
-    let raw = "x `` a`b `` y `c` z sql`q`";
-    assert_eq!(fix_text::plain(raw), "x a`b y c z sql`q`");
-}
-
-/// The Typst path and `plain()` agree: the same raw text, rendered by `fix_runs` in the template
-/// and by `plain()`, reads the same in the PDF's text layer (code text, backticks and all).
-#[tokio::test]
-async fn the_pdf_and_plain_agree_on_every_backtick_case() {
-    if which_typst().is_none() {
-        eprintln!("skipping: typst is not on PATH");
-        return;
-    }
-    let corpus = corpus().await;
-    for (raw, want) in BACKTICK_CASES {
-        let mut f = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
-        f.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
-        let report = report_with(vec![f], vec![SERVICE_ROLE]).seal();
-        let mut json = build_report_json(
-            &crate::report_export::ReviewedReport::unreviewed(&report, &HashMap::new()),
-            Some(&corpus),
-            &empty_opts(),
-        );
-        // The raw (prepared) text reaches the template's `fix_body`.
-        json.escalations.items[0].what_to_do = fix_text::prepare(raw);
-        let data = render_data_json(&json).unwrap();
-        let pdf = crate::report_export::compile_pdf_from_data(&data)
-            .await
-            .expect("the PDF compiles");
-        let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
-        let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join("");
-        let flat = squash(&text);
-        assert!(
-            flat.contains(&squash(want)),
-            "PDF text lacks {want:?} (raw {raw:?}): {flat}"
-        );
-    }
+    // Backticks out = backticks in, minus the span delimiters only.
+    let raw = "x `` a`b `` y `c` z sql`q r`";
+    assert_eq!(fix_text::plain(raw), "x a`b y c z sql`q r`");
 }
 
 #[test]
@@ -200,16 +226,265 @@ fn plain_keeps_both_backticks_of_the_real_sql_template() {
     assert!(out.contains("limit 30`; also escape"), "{out}");
 }
 
-/// The escalation section cuts a fix to two sentences and 400 characters
-/// (`first_sentences`, as `xlsx_export/subgroups.rs` calls it). The cut must not land inside the
-/// tagged template: the "." in sql.unsafe and the ";" after it are not sentence ends.
+/// M2: a run of three or more backticks (a fence) keeps the old behavior: it prints literally,
+/// and the language tag is not glued into code.
+#[test]
+fn a_fence_prints_literally() {
+    assert_eq!(
+        fix_text::plain("```ts const x = 1 ```"),
+        "```ts const x = 1 ```"
+    );
+    assert!(fix_text::segments("```ts const x = 1 ```")
+        .iter()
+        .all(|s| matches!(s, fix_text::Seg::Text(_))));
+    // A longer run inside a double-backtick span is body text.
+    assert_eq!(fix_text::plain("a `` x ``` y `` b"), "a x ``` y b");
+}
+
+/// The escalation cut reads the RAW text: the "." in sql.unsafe and the ";" are not sentence
+/// ends, and the cut lands after the template for the real string.
 #[test]
 fn the_escalation_cut_keeps_the_real_sql_template_whole() {
-    let cut = crate::report_export::first_sentences(REAL_SQL, 2, 400);
-    assert!(cut.contains("await sql`select id, title"), "{cut}");
-    assert!(cut.contains("limit 30`;"), "{cut}");
-    assert_eq!(cut.matches('`').count(), 2, "{cut}");
-    // The same text after plain(), as the escalation rows carry it, keeps the template too.
-    let after_plain = crate::report_export::first_sentences(&fix_text::plain(REAL_SQL), 2, 400);
-    assert_eq!(after_plain.matches('`').count(), 2, "{after_plain}");
+    let segs = crate::report_export::first_sentences_raw(&fix_text::prepare(REAL_SQL), 2, 400);
+    let plain = fix_text::join_plain(&segs);
+    assert!(plain.contains("await sql`select id, title"), "{plain}");
+    assert!(plain.contains("limit 30`;"), "{plain}");
+    assert_eq!(plain.matches('`').count(), 2, "{plain}");
+    assert!(segs
+        .iter()
+        .any(|s| matches!(s, fix_text::Seg::Code(t) if t.starts_with("sql`") && t.ends_with('`'))));
+}
+
+/// LOW: the character limit never cuts inside a code span or a tagged template. A template about
+/// 100 characters longer than the real one puts the limit inside it: the cut moves before it.
+#[test]
+fn the_character_limit_never_cuts_inside_a_template() {
+    let body = "select id, title, price_cents, category from public.listings where status = 'active' and (title ilike ${'%' + q + '%'} or category ilike ${'%' + q + '%'}) order by created_at desc, id desc, price_cents asc, category asc, title asc, updated_at desc, owner_id asc, status asc, slug asc, region asc limit 30";
+    let raw = format!(
+        "Replace the sql.unsafe call with a tagged template so the search term is sent as bound parameters, for example: const rows = await sql`{body}`; also escape percent and underscore characters in q as in the other search route."
+    );
+    let segs = crate::report_export::first_sentences_raw(&raw, 2, 400);
+    let plain = fix_text::join_plain(&segs);
+    // The template starts before the limit and ends after it.
+    let start = raw.find("sql`").unwrap();
+    let end = raw.rfind('`').unwrap() + 1;
+    assert!(start < 400 && end > 400, "fixture: {start} {end}");
+    assert_eq!(
+        plain.matches('`').count(),
+        0,
+        "cut before the template: {plain}"
+    );
+    assert!(plain.ends_with("await..."), "{plain}");
+    assert!(plain.chars().count() <= 403, "{plain}");
+    // A span that fits is kept whole.
+    let fits = crate::report_export::first_sentences_raw(&raw, 2, 900);
+    assert!(fix_text::join_plain(&fits).contains(&format!("sql`{body}`;")));
+}
+
+#[test]
+fn a_dot_inside_code_is_not_a_sentence_end() {
+    let segs = crate::report_export::first_sentences_raw(
+        "Use `a.b. Next` here. Then more. Third one.",
+        2,
+        400,
+    );
+    assert_eq!(
+        fix_text::join_plain(&segs),
+        "Use a.b. Next here. Then more."
+    );
+}
+
+/// ONE parser (H1): the production path (`build_report_json`, `first_sentences` and all) hands
+/// the template text and code runs, and `render_data_json` carries them. The PDF text agrees with
+/// the workbook's `plain()` text, and the code runs are the ones in the case table, so mono
+/// against prose is checked on the data the template renders. A missing typst fails the test.
+#[tokio::test]
+async fn the_production_path_sends_the_same_text_and_code_runs_to_every_surface() {
+    assert!(
+        which_typst().is_some(),
+        "typst must be on PATH: this test compiles the PDF"
+    );
+    let corpus = corpus().await;
+    for (raw, plain, codes) in backtick_cases() {
+        let mut f = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
+        f.fix_specific = Some(raw.clone());
+        f.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
+        let report = report_with(vec![f], vec![SERVICE_ROLE]).seal();
+        let json = build_report_json(
+            &crate::report_export::ReviewedReport::unreviewed(&report, &HashMap::new()),
+            Some(&corpus),
+            &empty_opts(),
+        );
+        let item = &json.escalations.items[0];
+        // The surfaces: plain text and runs are the same text; the runs hold the code.
+        assert_eq!(
+            item.what_to_do,
+            fix_text::join_plain(&item.what_to_do_segments),
+            "{raw}"
+        );
+        let got_codes: Vec<String> = item
+            .what_to_do_segments
+            .iter()
+            .filter_map(|s| match s {
+                fix_text::Seg::Code(t) => Some(t.clone()),
+                fix_text::Seg::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(got_codes, codes, "{raw}");
+        if plain.chars().count() <= 400 {
+            assert_eq!(item.what_to_do, plain, "{raw}");
+        } else {
+            assert!(
+                plain.starts_with(item.what_to_do.trim_end_matches("...")),
+                "{raw}"
+            );
+        }
+        // The data the template reads carries the same runs.
+        let data = render_data_json(&json).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&data).unwrap();
+        let sent: Vec<String> = value["escalations"]["items"][0]["what_to_do_segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["code"].as_bool() == Some(true))
+            .map(|s| s["text"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(sent, codes, "{raw}");
+        // And the PDF prints that text.
+        let pdf = crate::report_export::compile_pdf_from_data(&data)
+            .await
+            .expect("the PDF compiles");
+        let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
+        // Prose is compared strictly (a lost space between words fails), after the one allowed
+        // extraction normalization. A long code run wraps in the PDF (`breakable` chunks it), so
+        // the text layer may break it at a line end: code is compared without whitespace.
+        let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let flat = norm(&text);
+        let flat_nospace: String = flat.split_whitespace().collect();
+        for seg in &item.what_to_do_segments {
+            match seg {
+                // A prose run is searched without its edge spaces, so the extraction's one
+                // artifact (a space before punctuation that follows a code run) cannot matter,
+                // while a space lost INSIDE the prose fails.
+                fix_text::Seg::Text(t) => assert!(
+                    flat.contains(&norm(t)),
+                    "PDF text lacks the prose {t:?} (raw {raw:?}): {flat}"
+                ),
+                fix_text::Seg::Code(t) => assert!(
+                    flat_nospace.contains(&t.split_whitespace().collect::<String>()),
+                    "PDF text lacks the code {t:?} (raw {raw:?})"
+                ),
+            }
+        }
+    }
+}
+
+/// The export wire contract is unchanged: the raw fix fields the PDF reads are `serde(skip)`, so
+/// json/inspection.json (the serialized rows) gains no key, and the fix keys carry plain text.
+#[test]
+fn the_exported_rows_gain_no_key_and_carry_plain_fix_text() {
+    let mut f = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
+    f.fix_specific = Some(REAL_SQL.to_string());
+    let report = report_with(vec![f], vec![SERVICE_ROLE]).seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&report, &HashMap::new());
+    let json = build_report_json(&reviewed, None, &empty_opts());
+    let fe = crate::xlsx_export::build_findings_export(&reviewed, None, &json, &HashMap::new());
+    let row = serde_json::to_value(&fe.findings[0]).expect("row serializes");
+    let keys: Vec<&str> = row
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(
+        !keys.iter().any(|k| k.contains("raw")),
+        "a raw field leaked into the export: {keys:?}"
+    );
+    // The keys the export had before this change are all still there.
+    for before in [
+        "severity",
+        "headline",
+        "repo",
+        "path",
+        "line",
+        "rule_id",
+        "category",
+        "bucket",
+        "disposition_kind",
+        "disposition_label",
+        "effort",
+        "est_hours",
+        "confidence",
+        "needs_review",
+        "in_test",
+        "provenance",
+        "citation_label",
+        "citation_urls",
+        "also_matches",
+        "status",
+        "snippet",
+        "detail",
+        "fix_specific",
+        "fix",
+        "fix_type",
+        "is_fp",
+        "fp_reason",
+        "also_locations",
+        "flagged_by",
+        "site_count",
+    ] {
+        assert!(keys.contains(&before), "{before} is missing: {keys:?}");
+    }
+    // The plain text keeps the template's backticks (the datasets are copy-paste ready).
+    assert_eq!(row["fix_specific"].as_str(), Some(REAL_SQL));
+}
+
+/// Escalated fix text through the production path, using only API the code had before the
+/// one-parser change (so the same test runs red against it).
+async fn escalation_json_for(raw: &str) -> crate::report_export::AuditReportJson {
+    let corpus = corpus().await;
+    let mut f = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
+    f.fix_specific = Some(raw.to_string());
+    f.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
+    let report = report_with(vec![f], vec![SERVICE_ROLE]).seal();
+    build_report_json(
+        &crate::report_export::ReviewedReport::unreviewed(&report, &HashMap::new()),
+        Some(&corpus),
+        &empty_opts(),
+    )
+}
+
+/// H1: the PDF used to parse the text twice, so a command substitution inside a longer run lost
+/// its backticks ("echo date"). The PDF text must carry `date` with its backticks.
+#[tokio::test]
+async fn the_pdf_keeps_the_backticks_of_a_command_substitution() {
+    assert!(which_typst().is_some(), "typst must be on PATH");
+    let json = escalation_json_for("Run `` echo `date` `` to stamp it").await;
+    let data = render_data_json(&json).unwrap();
+    let pdf = crate::report_export::compile_pdf_from_data(&data)
+        .await
+        .expect("the PDF compiles");
+    let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("echo"), "{flat}");
+    assert!(
+        flat.contains("`date`"),
+        "the PDF lost the code's backticks: {flat}"
+    );
+}
+
+/// The escalation cut never lands inside a template: a fix whose template runs past the 400
+/// character limit is cut before it, never in the middle of its select.
+#[tokio::test]
+async fn the_escalation_cut_does_not_land_inside_a_long_template() {
+    let body = "select id, title, price_cents, category from public.listings where status = 'active' and (title ilike ${'%' + q + '%'} or category ilike ${'%' + q + '%'}) order by created_at desc, id desc, price_cents asc, category asc, title asc, updated_at desc, owner_id asc, status asc, slug asc, region asc limit 30";
+    let raw = format!(
+        "Replace the sql.unsafe call with a tagged template so the search term is sent as bound parameters, for example: const rows = await sql`{body}`; also escape percent and underscore characters in q as in the other search route."
+    );
+    let json = escalation_json_for(&raw).await;
+    let what = &json.escalations.items[0].what_to_do;
+    assert!(
+        !(what.contains("select id") && !what.contains("limit 30")),
+        "the cut landed inside the template: {what}"
+    );
 }

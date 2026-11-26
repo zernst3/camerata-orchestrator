@@ -7,11 +7,12 @@
 //!
 //! The contract:
 //! - [`prepare`] joins every single newline into one space and keeps a blank line as a
-//!   paragraph break (normalised to exactly `"\n\n"`). Backtick spans survive, so the PDF
-//!   template (`fix_body` in `audit_report.typ`) can set them as inline mono.
-//! - [`plain`] is [`prepare`] plus the backticks of well-formed single-backtick spans removed,
-//!   for the plain-text artifacts (xlsx cells, CSV, json/inspection.json) where backticks would read
-//!   as stray punctuation.
+//!   paragraph break (normalised to exactly `"\n\n"`). Code-span backticks survive.
+//! - [`segments`] is the ONE parser of code spans. The PDF template never parses backticks: Rust
+//!   sends it the text and code runs, so the PDF and the plain-text artifacts cannot disagree.
+//! - [`plain`] is [`segments`] joined with the span delimiters dropped, for the plain-text
+//!   artifacts (xlsx cells, CSV, json/inspection.json) where delimiters would read as stray
+//!   punctuation.
 
 /// Join hard line wraps into spaces, keep blank-line paragraph breaks, trim the ends.
 pub(crate) fn prepare(text: &str) -> String {
@@ -36,9 +37,11 @@ pub(crate) fn prepare(text: &str) -> String {
 }
 
 /// One piece of fix text: prose, or code (a span set in mono by the PDF).
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Seg {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seg {
+    /// Prose.
     Text(String),
+    /// Code, set in mono; its own backticks, if any, are part of the text.
     Code(String),
 }
 
@@ -46,16 +49,32 @@ fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
 }
 
-/// Split prepared text into prose and code segments. The rule (mirrored exactly by `fix_runs`
-/// in `audit_report.typ`):
+/// True when a template body reads as code: it starts and ends with a non-space and holds a
+/// space or a code separator. One plain word ("the`foo` call") does not.
+fn looks_like_code(body: &str) -> bool {
+    let (Some(first), Some(last)) = (body.chars().next(), body.chars().next_back()) else {
+        return false;
+    };
+    !first.is_whitespace()
+        && !last.is_whitespace()
+        && body
+            .chars()
+            .any(|c| c.is_whitespace() || "()[]{}<>=;,$+*/\\\"'|&%".contains(c))
+}
+
+/// Split prepared text into prose and code segments. The rule, and the only place it lives:
 /// - A code span opened by a run of N backticks closes at the next run of exactly N. One leading
 ///   and one trailing space are stripped when both are present and the body is not all spaces.
 ///   The delimiters are not part of the code.
 /// - A run with no matching closer is literal prose, and the scan goes on after it.
+/// - A run of three or more backticks (a fence) is never a span: it prints literally, and a
+///   longer run inside a span is body text.
 /// - A single backtick that directly follows an identifier character (a tagged template such as
-///   sql`select 1`) is part of the code itself: the code is the attached identifier, the opening
-///   backtick, the body and the closing backtick, all kept. An ordinary prose span opens after a
-///   space or punctuation, so it is unaffected.
+///   sql`select 1`) is part of the code itself when its body looks like code (see
+///   [`looks_like_code`]): the code is the attached identifier, the opening backtick, the body
+///   and the closing backtick, all kept. An ordinary prose span opens after a space or
+///   punctuation, and a word glued to a one-word span ("the`foo` call") is not a template, so
+///   both read as they did before.
 /// A backtick inside code is never dropped.
 pub(crate) fn segments(text: &str) -> Vec<Seg> {
     let bytes = text.as_bytes();
@@ -68,7 +87,9 @@ pub(crate) fn segments(text: &str) -> Vec<Seg> {
             while i < bytes.len() && bytes[i] == b'`' {
                 i += 1;
             }
-            runs.push((st, i - st));
+            if i - st <= 2 {
+                runs.push((st, i - st));
+            }
         } else {
             i += 1;
         }
@@ -85,7 +106,9 @@ pub(crate) fn segments(text: &str) -> Vec<Seg> {
         let (cstart, _) = runs[j];
         let cend = cstart + n;
         let prefix = &text[pos..start];
-        let tagged = n == 1 && prefix.as_bytes().last().is_some_and(|b| is_ident(*b));
+        let tagged = n == 1
+            && prefix.as_bytes().last().is_some_and(|b| is_ident(*b))
+            && looks_like_code(&text[start + n..cstart]);
         if tagged {
             // Back up over the attached identifier (letters, digits, `_`, `$`, inner dots).
             let pb = prefix.as_bytes();
@@ -128,10 +151,14 @@ pub(crate) fn segments(text: &str) -> Vec<Seg> {
 /// [`prepare`], then drop the backtick delimiters around each code span (see [`segments`]); the
 /// backticks that belong to the code, and unmatched runs, stay.
 pub(crate) fn plain(text: &str) -> String {
-    segments(&prepare(text))
-        .into_iter()
+    join_plain(&segments(&prepare(text)))
+}
+
+/// The text of `segs` with the span delimiters already dropped, as one string.
+pub(crate) fn join_plain(segs: &[Seg]) -> String {
+    segs.iter()
         .map(|s| match s {
-            Seg::Text(t) | Seg::Code(t) => t,
+            Seg::Text(t) | Seg::Code(t) => t.as_str(),
         })
         .collect()
 }
@@ -176,7 +203,7 @@ mod tests {
 
     #[test]
     fn plain_text_keeps_backticks_that_are_not_a_span() {
-        // Unclosed, empty and triple runs are not spans, and the template leaves them literal.
+        // Unclosed, empty and triple runs are not spans: they print literally.
         assert_eq!(plain("a ` b"), "a ` b");
         assert_eq!(plain("a `` b"), "a `` b");
         assert_eq!(plain("add ```rust fence"), "add ```rust fence");

@@ -99,54 +99,12 @@
   out.intersperse(h(0pt, weak: true)).join()
 }
 
-// Fix text (a rule's authored remediation, or the model's codebase-specific fix). Rust has
-// already joined the source's hard line wraps (`report_export::fix_text::prepare`), so a
-// single newline never reaches here; a blank line ("\n\n") is a paragraph break. Code spans
-// are set as inline mono (raw), the way the authored text marks code, instead of printing the
-// backticks. The rule mirrors `report_export::fix_text::segments` exactly:
-// - a span opened by a run of N backticks closes at the next run of exactly N; one leading and
-//   one trailing space are stripped when both are present (and the body is not all spaces);
-// - a run with no matching closer is literal text;
-// - a single backtick directly after an identifier character (a tagged template, sql`select 1`)
-//   keeps the attached identifier and both backticks as part of the code.
-// A backtick inside code is never dropped. `breakable` keeps a long path from running off the page.
-#let fix_runs(s) = {
-  let out = ()
-  let runs = s.matches(regex("`+"))
-  let pos = 0
-  let k = 0
-  while k < runs.len() {
-    let r = runs.at(k)
-    let run_len = r.text.len()
-    let j = k + 1
-    while j < runs.len() and runs.at(j).text.len() != run_len { j += 1 }
-    if j >= runs.len() {
-      k += 1
-      continue
-    }
-    let c = runs.at(j)
-    let prefix = s.slice(pos, r.start)
-    let tag = if run_len == 1 {
-      prefix.match(regex("[A-Za-z0-9_$](?:[A-Za-z0-9_$.]*[A-Za-z0-9_$])?$"))
-    } else { none }
-    if tag != none {
-      if tag.start > 0 { out.push(prefix.slice(0, tag.start)) }
-      out.push(breakable(s.slice(pos + tag.start, c.end)))
-    } else {
-      if prefix != "" { out.push(prefix) }
-      let body = s.slice(r.end, c.start)
-      if body.len() >= 2 and body.starts-with(" ") and body.ends-with(" ") and body.trim(" ") != "" {
-        body = body.slice(1, -1)
-      }
-      out.push(breakable(body))
-    }
-    pos = c.end
-    k = j + 1
-  }
-  if pos < s.len() { out.push(s.slice(pos)) }
-  out.join()
-}
-#let fix_body(s) = s.split("\n\n").map(fix_runs).join(parbreak())
+// Fix text (a rule's authored remediation, or the model's codebase-specific fix) and headlines.
+// This template parses NO backticks: Rust (`report_export::fix_text::segments`) splits the text
+// into runs, each `(code: bool, text: str)`, so the PDF and the plain-text artifacts read the same
+// code. A code run is set as inline mono (raw); `breakable` keeps a long path from running off the
+// page. A prose run is printed as it is.
+#let fix_runs(segs) = segs.map(sg => if sg.code { breakable(sg.text) } else { sg.text }).join()
 
 // Branding (2026-09-13 review, owner's hard constraint): Camerata is the licensable
 // APPLICATION; the auditing agency running it is not Camerata's to name. `d.cover.brand` is
@@ -513,7 +471,7 @@
   #panel[
     #for item in d.three_things.items [
       #block(above: 4pt, below: 10pt)[
-        #severity_chip(item.severity) #h(2pt) #text(weight: 600, fill: ink)[#fix_runs(item.headline)]
+        #severity_chip(item.severity) #h(2pt) #text(weight: 600, fill: ink)[#fix_runs(item.headline_segments)]
         #linebreak()
         #text(font: mono, size: 8pt, fill: ink_faint)[#breakable(item.place, n: 60)]
         #if item.closes_line != "" [
@@ -643,14 +601,14 @@
   #v(4pt)
   #for item in d.escalations.items.slice(0, calc.min(d.escalations.items.len(), d.escalations.cap)) [
     #block(breakable: false, above: 6pt, below: 8pt)[
-      #severity_chip(lower(item.severity)) #h(2pt) #text(weight: 600, fill: ink)[#fix_runs(item.headline)]
+      #severity_chip(lower(item.severity)) #h(2pt) #text(weight: 600, fill: ink)[#fix_runs(item.headline_segments)]
       #linebreak()
       #text(font: mono, size: 8pt, fill: ink_faint)[#breakable(item.place, n: 60)]
       #linebreak()
       #text(size: 8.5pt, fill: ink_soft)[#item.rules_line]
       #if item.what_to_do != "" [
         #linebreak()
-        #text(weight: 600, size: 9pt, fill: accent)[#W.what_to_do: ]#text(size: 9pt)[#fix_body(item.what_to_do)]
+        #text(weight: 600, size: 9pt, fill: accent)[#W.what_to_do: ]#text(size: 9pt)[#fix_runs(item.what_to_do_segments)]
       ]
       #linebreak()
       #text(font: mono, size: 8pt, fill: ink_faint)[#W.effort: #or_not_estimated(item.effort) · #W.decision_so_far: #item.decision]

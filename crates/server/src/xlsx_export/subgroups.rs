@@ -1099,19 +1099,22 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
                 decisions.push(state);
             }
         }
+        // The fix written for this place (its head row's own), else the rule's, cut from the RAW
+        // text so the code runs survive; `what_to_do` is the same runs as plain text.
+        let what_to_do_segments = crate::report_export::first_sentences_raw(
+            head.fix_specific_raw
+                .as_deref()
+                .filter(|t| !t.trim().is_empty())
+                .or(head.fix_raw.as_deref())
+                .unwrap_or_default(),
+            2,
+            400,
+        );
         out.push(crate::report_export::EscalatedSiteJson {
             place: vocabulary::place_text(&head.repo, &head.path, head.line),
             rules_line: format!("{}: {}", vocabulary::H_RULES, rules.join(", ")),
-            // The fix written for this place (its head row's own), else the rule's.
-            what_to_do: crate::report_export::first_sentences(
-                head.fix_specific
-                    .as_deref()
-                    .filter(|t| !t.trim().is_empty())
-                    .or(head.fix.as_deref())
-                    .unwrap_or_default(),
-                2,
-                400,
-            ),
+            what_to_do: crate::report_export::fix_text::join_plain(&what_to_do_segments),
+            what_to_do_segments,
             effort: String::new(),
             group: head.facts.group.clone(),
             fix_id: head.facts.fix_id.clone(),
@@ -1175,6 +1178,10 @@ pub(crate) fn pdf_sections(
                     &g.worked_example
                 };
                 entry.what_to_do = crate::report_export::first_sentences(text, 2, 400);
+                // Plain text here (no raw form): one prose run, never parsed again.
+                entry.what_to_do_segments = vec![crate::report_export::fix_text::Seg::Text(
+                    entry.what_to_do.clone(),
+                )];
             }
             entry.effort = g.effort.clone();
         }
