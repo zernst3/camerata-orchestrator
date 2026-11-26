@@ -255,6 +255,19 @@ fn backtick_cases() -> Vec<(String, String, Vec<String>)> {
         c("`a`or`b`", "`a`or`b`", &[]),
         c("don`t use `foo`", "don`t use `foo`", &[]),
         c("use t`Hello` now", "use t`Hello` now", &[]),
+        // Brackets inside quotes or a character class do not count, and a bracket-only body is
+        // code: these stay ordinary spans.
+        c(
+            "call `split(')')` here",
+            "call split(')') here",
+            &["split(')')"],
+        ),
+        c("regex `[^)]*` here", "regex [^)]* here", &["[^)]*"]),
+        c(
+            "use `{` and `(` and `)` here",
+            "use { and ( and ) here",
+            &["{", "(", ")"],
+        ),
         // A wrapped template whose inner backtick touches punctuation: literal, nothing dropped.
         c(
             "use `fetch(`/api/users/${id}`)` here",
@@ -1156,9 +1169,53 @@ fn a_cut_never_lands_inside_a_literal_texts_code() {
     // A wrapped template over the limit: cut before it, so no partial code shows.
     let body = "select id, title, price_cents, category from public.listings where status = 'active' and (title ilike ${'%' + q + '%'}) order by created_at desc, id desc, price_cents asc, category asc, title asc, updated_at desc, owner_id asc, status asc, slug asc, region asc, extra_one asc, extra_two asc, extra_three asc, extra_four asc, extra_five asc, extra_six asc, extra_seven asc, extra_eight asc limit 30";
     let raw = format!("Use `const r = await sql`{body}`;` and keep it.");
+    // The code ends within twice the cap: the sentence that holds the last backtick is shown whole.
     let plain = fix_text::join_plain(&crate::report_export::first_sentences_raw(&raw, 2, 400));
-    assert_eq!(plain.matches('`').count(), 0, "no partial code: {plain}");
-    assert!(plain.ends_with("Use..."), "{plain}");
+    assert_eq!(plain.matches('`').count(), 4, "{plain}");
+    assert!(plain.ends_with("and keep it."), "{plain}");
+}
+
+/// The advisory path (`first_sentences`, plain text) never takes the literal cut: it behaves as it
+/// always did, even when the advisory holds backticks.
+#[test]
+fn an_advisory_with_backticks_is_cut_like_any_plain_text() {
+    let advisory = "Versions of `lodash` before 4.17 are vulnerable. Use `_.merge` with a trusted source only, and upgrade as soon as a fixed release is available to you, because the merge helper can be abused to change object prototypes in your application.";
+    assert!(advisory.chars().count() > 160);
+    assert_eq!(
+        crate::report_export::first_sentences(advisory, 1, 160),
+        "Versions of `lodash` before 4.17 are vulnerable."
+    );
+    let starts = format!("`lodash` before 4.17 is vulnerable. {}", &advisory[49..]);
+    assert_eq!(
+        crate::report_export::first_sentences(&starts, 1, 160),
+        "`lodash` before 4.17 is vulnerable."
+    );
+}
+
+/// A literal text is never emitted beyond twice the cap (the PDF card; the workbook keeps the
+/// full text). Code ending beyond that is cut before the first backtick.
+#[test]
+fn a_literal_cut_is_bounded() {
+    let pad = "col, ".repeat(600);
+    // First backtick at index 0, 3000 characters: nothing to show but "...".
+    let raw = format!("`const r = await sql`select {pad} limit 30`;` done.");
+    assert!(raw.chars().count() > 2500);
+    let plain = fix_text::join_plain(&crate::report_export::first_sentences_raw(&raw, 2, 400));
+    assert_eq!(plain, "...");
+    // First backtick at character 2: only the prose before it.
+    let raw = format!("A:`const r = await sql`select {pad} limit 30`;` done.");
+    let plain = fix_text::join_plain(&crate::report_export::first_sentences_raw(&raw, 2, 400));
+    assert_eq!(plain, "A...");
+    // Code that ends within twice the cap but a sentence that runs past it: cut at a word after
+    // the code, no further than twice the cap.
+    let raw = format!(
+        "Use `const r = await sql`select 1`; {}",
+        "word ".repeat(400)
+    );
+    let plain = fix_text::join_plain(&crate::report_export::first_sentences_raw(&raw, 2, 400));
+    assert!(plain.chars().count() <= 803, "{}", plain.chars().count());
+    assert!(plain.ends_with("..."), "{plain}");
+    assert!(plain.contains("select 1`;"), "{plain}");
 }
 
 /// Each wrapped template whose inner backtick touches punctuation is literal: every backtick is

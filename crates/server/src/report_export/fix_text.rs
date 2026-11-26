@@ -70,24 +70,46 @@ fn looks_like_code(body: &str) -> bool {
 }
 
 /// True when the brackets and parentheses of `body` do not balance (an opener never closed, or a
-/// closer with no opener). A span like "fetch(" is a template cut short, not code.
+/// closer with no opener): "fetch(" is a template cut short. Brackets inside single or double
+/// quotes (`split(')')`) and inside a `[...]` character class (`[^)]*`) are not counted, and a
+/// body with no letter or digit (`{`, `(`, `)`) never counts as unbalanced.
 fn unbalanced_brackets(body: &str) -> bool {
+    if !body.chars().any(char::is_alphanumeric) {
+        return false;
+    }
+    let chars: Vec<char> = body.chars().collect();
     let mut stack: Vec<char> = Vec::new();
-    for c in body.chars() {
-        match c {
-            '(' | '[' | '{' => stack.push(c),
-            ')' | ']' | '}' => {
-                let want = match c {
-                    ')' => '(',
-                    ']' => '[',
-                    _ => '{',
-                };
-                if stack.pop() != Some(want) {
-                    return true;
+    let mut quote: Option<char> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                if c == '\\' {
+                    i += 1;
+                } else if c == q {
+                    quote = None;
                 }
             }
-            _ => {}
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '[' => match chars[i + 1..].iter().position(|x| *x == ']') {
+                    // A character class or index: its contents are opaque.
+                    Some(off) => i += off + 1,
+                    None => return true,
+                },
+                '(' | '{' => stack.push(c),
+                ')' | '}' => {
+                    let want = if c == ')' { '(' } else { '{' };
+                    if stack.pop() != Some(want) {
+                        return true;
+                    }
+                }
+                ']' => return true,
+                _ => {}
+            },
         }
+        i += 1;
     }
     !stack.is_empty()
 }

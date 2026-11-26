@@ -2250,7 +2250,79 @@ pub(crate) fn first_sentences_raw(
     max_chars: usize,
 ) -> Vec<fix_text::Seg> {
     let flat = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    cut_segments(fix_text::segments(&flat), sentences, max_chars)
+    let segs = fix_text::segments(&flat);
+    // An ambiguous text is ONE prose run that holds backticks: the literal cut applies. Every
+    // other caller of `cut_segments` behaves as before.
+    if let [fix_text::Seg::Text(t)] = segs.as_slice() {
+        if t.contains('`') {
+            return cut_literal(t, sentences, max_chars);
+        }
+    }
+    cut_segments(segs, sentences, max_chars)
+}
+
+/// The cut of a LITERAL fix text (the ambiguity rule's one prose run), for the PDF card only: the
+/// workbook keeps the full text. The code between the first and the last backtick is never cut
+/// inside, and no more than twice the cap is ever emitted.
+/// - The region (first to last backtick) ends within twice the cap: show through the end of the
+///   sentence that holds the last backtick (a "." or "?" inside the region is not a sentence end);
+///   if that passes twice the cap, cut at a word after the region and add "...".
+/// - The region ends beyond twice the cap: cut BEFORE the first backtick, at a word within the
+///   cap, with "..." (even if only a few words remain). A first backtick at the very start leaves
+///   nothing to show: the result is "..." alone.
+fn cut_literal(t: &str, sentences: usize, max_chars: usize) -> Vec<fix_text::Seg> {
+    let chars: Vec<char> = t.chars().collect();
+    let first = chars.iter().position(|c| *c == '`').unwrap_or(0);
+    let last = chars.iter().rposition(|c| *c == '`').unwrap_or(0);
+    let hard = max_chars * 2;
+    let ends_sentence = |i: usize| {
+        matches!(chars[i], '.' | '!' | '?')
+            && chars.get(i + 1).is_none_or(|n| n.is_whitespace())
+            && chars
+                .get(i + 2)
+                .is_none_or(|n| n.is_uppercase() || !n.is_alphabetic())
+    };
+    let trim = |s: String| s.trim_end_matches([',', ';', ':', ' ']).to_string();
+    let text = if last < hard {
+        let mut end = chars.len();
+        let mut seen = 0;
+        for i in (0..chars.len()).filter(|i| *i < first || *i > last) {
+            if ends_sentence(i) {
+                seen += 1;
+                if seen == sentences {
+                    end = i + 1;
+                    break;
+                }
+            }
+        }
+        let after_last = (last + 1..chars.len())
+            .find(|&i| ends_sentence(i))
+            .map_or(chars.len(), |i| i + 1);
+        end = end.max(after_last);
+        if end > hard {
+            let at = (last + 1..hard)
+                .rev()
+                .find(|&i| chars[i] == ' ')
+                .unwrap_or(hard);
+            trim(chars[..at].iter().collect()) + "..."
+        } else {
+            chars[..end].iter().collect()
+        }
+    } else if first == 0 {
+        "...".to_string()
+    } else {
+        let head = &chars[..first];
+        let cut = if head.len() > max_chars {
+            head[..max_chars]
+                .iter()
+                .rposition(|c| *c == ' ')
+                .unwrap_or(max_chars)
+        } else {
+            head.len()
+        };
+        trim(head[..cut].iter().collect()) + "..."
+    };
+    vec![fix_text::Seg::Text(text)]
 }
 
 fn cut_segments(
@@ -2268,23 +2340,10 @@ fn cut_segments(
         };
         chars.extend(t.chars().map(|c| (c, code, si)));
     }
-    // Guarded characters are never cut inside and never end a sentence: code runs, and, in a
-    // literal text (one prose run that holds backticks, the ambiguity rule's output), everything
-    // from the first backtick to the last. `gid` says which guarded span a character belongs to.
-    let mut guard: Vec<bool> = chars.iter().map(|c| c.1).collect();
-    let mut gid: Vec<usize> = chars.iter().map(|c| c.2).collect();
-    if let [Seg::Text(t)] = segs.as_slice() {
-        if t.contains('`') {
-            let first = chars.iter().position(|c| c.0 == '`');
-            let last = chars.iter().rposition(|c| c.0 == '`');
-            if let (Some(first), Some(last)) = (first, last) {
-                for i in first..=last {
-                    guard[i] = true;
-                    gid[i] = usize::MAX;
-                }
-            }
-        }
-    }
+    // Guarded characters are never cut inside and never end a sentence: the code runs. `gid` says
+    // which guarded span a character belongs to.
+    let guard: Vec<bool> = chars.iter().map(|c| c.1).collect();
+    let gid: Vec<usize> = chars.iter().map(|c| c.2).collect();
     let mut end = chars.len();
     let mut seen = 0;
     for (i, (c, _, _)) in chars.iter().enumerate() {
