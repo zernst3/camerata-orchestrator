@@ -69,6 +69,29 @@ fn looks_like_code(body: &str) -> bool {
     }
 }
 
+/// True when the brackets and parentheses of `body` do not balance (an opener never closed, or a
+/// closer with no opener). A span like "fetch(" is a template cut short, not code.
+fn unbalanced_brackets(body: &str) -> bool {
+    let mut stack: Vec<char> = Vec::new();
+    for c in body.chars() {
+        match c {
+            '(' | '[' | '{' => stack.push(c),
+            ')' | ']' | '}' => {
+                let want = match c {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+                if stack.pop() != Some(want) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    !stack.is_empty()
+}
+
 /// A word character, for the ambiguity check: a letter, digit or underscore.
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -90,8 +113,10 @@ fn is_word_char(c: char) -> bool {
 ///   directly before it, a span closer with one directly after it, or an unmatched run with one
 ///   on either side), the whole text is ONE prose run with every backtick printed literally.
 ///   Nothing is dropped, the text is still copy-paste ready, and none of it is set in mono.
-///   Ordinary prose spans ("(`A`) and (`B`)", "`a`=`b`", "`GET`/`POST`") open after a space or
-///   punctuation and close before punctuation, so they are never ambiguous.
+///   The same holds for a span whose body has unbalanced brackets, or whose closer is directly
+///   followed by '$', '<' or '{'. Ordinary prose spans ("(`A`) and (`B`)", "`a`=`b`",
+///   "`GET`/`POST`") open after a space or punctuation and close before punctuation, so they are
+///   never ambiguous.
 ///
 /// A backtick inside code is never dropped.
 pub(crate) fn segments(text: &str) -> Vec<Seg> {
@@ -147,8 +172,15 @@ pub(crate) fn segments(text: &str) -> Vec<Seg> {
             }
             out.push(Seg::Code(format!("{}{}", &prefix[s..], &text[start..cend])));
         } else {
-            // An ordinary span: a word glued to the outside of a delimiter is ambiguous.
-            ambiguous |= word_before(start) || word_after(cend);
+            // An ordinary span: a word glued to the outside of a delimiter is ambiguous, and so is
+            // a body with unbalanced brackets (a template's backtick ended it early) or a closer
+            // directly followed by '$', '<' or '{' (an expression or markup follows it). These
+            // triggers only ever turn a parse into the literal text, never into more code.
+            let body_text = &text[start + n..cstart];
+            ambiguous |= word_before(start)
+                || word_after(cend)
+                || unbalanced_brackets(body_text)
+                || text[cend..].starts_with(['$', '<', '{']);
             if !prefix.is_empty() {
                 out.push(Seg::Text(prefix.to_string()));
             }

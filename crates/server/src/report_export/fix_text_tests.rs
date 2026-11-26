@@ -255,6 +255,22 @@ fn backtick_cases() -> Vec<(String, String, Vec<String>)> {
         c("`a`or`b`", "`a`or`b`", &[]),
         c("don`t use `foo`", "don`t use `foo`", &[]),
         c("use t`Hello` now", "use t`Hello` now", &[]),
+        // A wrapped template whose inner backtick touches punctuation: literal, nothing dropped.
+        c(
+            "use `fetch(`/api/users/${id}`)` here",
+            "use `fetch(`/api/users/${id}`)` here",
+            &[],
+        ),
+        c(
+            "use `db.query(sql`${cols} from t`)` here",
+            "use `db.query(sql`${cols} from t`)` here",
+            &[],
+        ),
+        c(
+            "Use `html`<div>hi</div>`` now",
+            "Use `html`<div>hi</div>`` now",
+            &[],
+        ),
         // "call `foo`s": a closer glued to a word is ambiguous, so it goes literal.
         c("call `foo`s", "call `foo`s", &[]),
     ]
@@ -977,6 +993,18 @@ const EXPECTED_CHANGES: &[(&str, &str)] = &[
     ("`a`or`b`", "ambiguous (closer glued to a word): literal; round 0 mixed spans and a template"),
     ("don`t use `foo`", "ambiguous (opener glued to a word): literal; round 0 dropped delimiters"),
     ("use t`Hello` now", "ambiguous (one-word glued body): literal; round 0 kept it as a template"),
+    (
+        "use `fetch(`/api/users/${id}`)` here",
+        "ambiguous (unbalanced brackets in a span): literal; round 0 dropped the template's backticks",
+    ),
+    (
+        "use `db.query(sql`${cols} from t`)` here",
+        "ambiguous (unbalanced brackets, closer before '$'): literal; round 0 dropped backticks",
+    ),
+    (
+        "Use `html`<div>hi</div>`` now",
+        "ambiguous (closer before '<'): literal; round 0 dropped backticks",
+    ),
     ("call `foo`s", "ambiguous (closer glued to a word): literal; round 0 set `foo` in mono and ran the s on"),
     ("Use sql`a ${b`c`} d` now", "adjacent template runs are one code run; the text is the same"),
 ];
@@ -1113,4 +1141,40 @@ fn an_ambiguous_text_is_one_literal_prose_run() {
     // An ordinary prose text is split into spans as plain CommonMark would.
     assert!(fix_text::segments("the anon key (`A_KEY`) and (`A_URL`)")
         .contains(&fix_text::Seg::Code("A_URL".to_string())));
+}
+
+/// In a literal (ambiguous) text the cut never lands between the first and the last backtick: a
+/// "? AND" inside SQL is not a sentence end, and a limit inside the code cuts before it.
+#[test]
+fn a_cut_never_lands_inside_a_literal_texts_code() {
+    // "? AND" inside the code is not a sentence end.
+    let raw =
+        "Use `const r = await sql`select 1 where a = ? AND b = 2`;` first. Then more. Third one.";
+    let plain = fix_text::join_plain(&crate::report_export::first_sentences_raw(raw, 1, 400));
+    assert!(plain.contains("AND b = 2"), "{plain}");
+    assert!(plain.ends_with("first."), "{plain}");
+    // A wrapped template over the limit: cut before it, so no partial code shows.
+    let body = "select id, title, price_cents, category from public.listings where status = 'active' and (title ilike ${'%' + q + '%'}) order by created_at desc, id desc, price_cents asc, category asc, title asc, updated_at desc, owner_id asc, status asc, slug asc, region asc, extra_one asc, extra_two asc, extra_three asc, extra_four asc, extra_five asc, extra_six asc, extra_seven asc, extra_eight asc limit 30";
+    let raw = format!("Use `const r = await sql`{body}`;` and keep it.");
+    let plain = fix_text::join_plain(&crate::report_export::first_sentences_raw(&raw, 2, 400));
+    assert_eq!(plain.matches('`').count(), 0, "no partial code: {plain}");
+    assert!(plain.ends_with("Use..."), "{plain}");
+}
+
+/// Each wrapped template whose inner backtick touches punctuation is literal: every backtick is
+/// printed and nothing is set in mono. All three are checked, and all failures listed.
+#[test]
+fn wrapped_templates_with_punctuation_go_literal() {
+    let bad: Vec<String> = [
+        "use `fetch(`/api/users/${id}`)` here",
+        "use `db.query(sql`${cols} from t`)` here",
+        "Use `html`<div>hi</div>`` now",
+    ]
+    .iter()
+    .filter(|raw| {
+        fix_text::segments(&fix_text::prepare(raw)) != vec![fix_text::Seg::Text(raw.to_string())]
+    })
+    .map(|raw| format!("{raw} -> {:?}", fix_text::plain(raw)))
+    .collect();
+    assert!(bad.is_empty(), "not literal: {bad:?}");
 }

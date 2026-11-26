@@ -2268,10 +2268,27 @@ fn cut_segments(
         };
         chars.extend(t.chars().map(|c| (c, code, si)));
     }
+    // Guarded characters are never cut inside and never end a sentence: code runs, and, in a
+    // literal text (one prose run that holds backticks, the ambiguity rule's output), everything
+    // from the first backtick to the last. `gid` says which guarded span a character belongs to.
+    let mut guard: Vec<bool> = chars.iter().map(|c| c.1).collect();
+    let mut gid: Vec<usize> = chars.iter().map(|c| c.2).collect();
+    if let [Seg::Text(t)] = segs.as_slice() {
+        if t.contains('`') {
+            let first = chars.iter().position(|c| c.0 == '`');
+            let last = chars.iter().rposition(|c| c.0 == '`');
+            if let (Some(first), Some(last)) = (first, last) {
+                for i in first..=last {
+                    guard[i] = true;
+                    gid[i] = usize::MAX;
+                }
+            }
+        }
+    }
     let mut end = chars.len();
     let mut seen = 0;
-    for (i, (c, code, _)) in chars.iter().enumerate() {
-        let ends_sentence = !code
+    for (i, (c, _, _)) in chars.iter().enumerate() {
+        let ends_sentence = !guard[i]
             && matches!(c, '.' | '!' | '?')
             && chars.get(i + 1).is_none_or(|n| n.0.is_whitespace())
             && chars
@@ -2292,9 +2309,9 @@ fn cut_segments(
         ellipsis = true;
         let mut limit = max_chars;
         // A limit inside a code span backs up to before the span (the whole span when it is first).
-        if limit < chars.len() && chars[limit].1 && chars[limit - 1].2 == chars[limit].2 {
-            let si = chars[limit].2;
-            let span_start = chars.iter().position(|c| c.2 == si).unwrap_or(0);
+        if limit < chars.len() && guard[limit] && gid[limit - 1] == gid[limit] {
+            let id = gid[limit];
+            let span_start = gid.iter().position(|g| *g == id).unwrap_or(0);
             if span_start > 0 {
                 limit = span_start;
             } else {
@@ -2304,7 +2321,7 @@ fn cut_segments(
         }
         if ellipsis {
             // Cut at the last space outside code before the limit, else at the limit.
-            let space = chars[..limit].iter().rposition(|c| c.0 == ' ' && !c.1);
+            let space = (0..limit).rev().find(|&i| chars[i].0 == ' ' && !guard[i]);
             at_word = space.is_some();
             chars.truncate(space.unwrap_or(limit));
         }
