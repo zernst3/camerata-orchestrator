@@ -354,6 +354,13 @@ async fn the_production_path_sends_the_same_text_and_code_runs_to_every_surface(
         let pdf = crate::report_export::compile_pdf_from_data(&data)
             .await
             .expect("the PDF compiles");
+        // Test-only hook (like CAMERATA_RENDER_OUT in `addition_tests`): keep each case's PDF
+        // in this directory for a look.
+        if let Ok(dir) = std::env::var("CAMERATA_RENDER_OUT_DIR") {
+            let n = codes.len();
+            std::fs::write(format!("{dir}/case-{}-{n}.pdf", raw.len()), &pdf)
+                .expect("write the PDF for a look");
+        }
         let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
         // Prose is compared strictly (a lost space between words fails), after the one allowed
         // extraction normalization. A long code run wraps in the PDF (`breakable` chunks it), so
