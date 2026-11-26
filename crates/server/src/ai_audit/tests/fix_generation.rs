@@ -283,6 +283,17 @@ fn the_fix_prompt_and_the_checker_agree_on_snippets() {
     );
 }
 
+#[test]
+fn the_fix_prompt_tells_the_model_how_to_write_code_that_holds_backticks() {
+    let prompt = fix_specific_system_prompt();
+    assert!(prompt.contains("LONGER run of backticks"), "{prompt}");
+    assert!(prompt.contains("`` echo `date` ``"), "{prompt}");
+    assert!(
+        prompt.contains("sql`select id from posts limit 30`"),
+        "{prompt}"
+    );
+}
+
 // ── fix_contradicts_detail (pure, rule-based) ───────────────────────────────────────
 
 #[test]

@@ -99,6 +99,10 @@ Rules, every fix:
   app/auth/signout/route.ts does") instead of describing the pattern generically.
 - 1-4 sentences. A short, repo-style code snippet is fine when it helps, but keep it tight;
   the snippet is yours to write, only the existing names it uses must come from the evidence.
+- Code that itself contains a backtick (a shell command substitution, a Markdown fence) goes
+  inside a LONGER run of backticks, with a space inside each end: `` echo `date` ``. A
+  JavaScript tagged template is written as it is in code, with its tag glued to the opening
+  backtick: sql`select id from posts limit 30`.
 - Say WHAT to change and WHERE — NEVER how this finding was detected. Do not mention
   Camerata, a scanner, a linter, a rule id, a regex, "the audit", or any detection mechanism.
 - NEVER assert something about the codebase's current state that contradicts the finding's own
