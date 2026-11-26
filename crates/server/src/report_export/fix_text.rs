@@ -75,6 +75,7 @@ fn looks_like_code(body: &str) -> bool {
 ///   and the closing backtick, all kept. An ordinary prose span opens after a space or
 ///   punctuation, and a word glued to a one-word span ("the`foo` call") is not a template, so
 ///   both read as they did before.
+///
 /// A backtick inside code is never dropped.
 pub(crate) fn segments(text: &str) -> Vec<Seg> {
     let bytes = text.as_bytes();

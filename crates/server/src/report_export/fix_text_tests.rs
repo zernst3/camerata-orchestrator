@@ -484,7 +484,94 @@ async fn the_escalation_cut_does_not_land_inside_a_long_template() {
     let json = escalation_json_for(&raw).await;
     let what = &json.escalations.items[0].what_to_do;
     assert!(
-        !(what.contains("select id") && !what.contains("limit 30")),
+        !what.contains("select id") || what.contains("limit 30"),
         "the cut landed inside the template: {what}"
     );
+}
+
+/// The runs the PDF sets come from the FINAL client text: the sealed finding (secrets redacted)
+/// after the reviewer's edits, the same `fix_specific` the data.json row and the workbook read.
+/// A planted secret never appears in the runs, the plain text or the PDF, and a reviewer's edit
+/// replaces the model's text everywhere.
+#[tokio::test]
+async fn the_segments_come_from_the_redacted_and_reviewed_fix_text() {
+    use camerata_api_types::edits::{Edit, EditField};
+    assert!(which_typst().is_some(), "typst must be on PATH");
+    let corpus = corpus().await;
+    let secret =
+        camerata_secrets::fixtures::planted(camerata_secrets::SecretShape::StripeLiveSecretKey)
+            .value;
+    let model_text = format!("Zorble `{secret}` now. Then redeploy the service.");
+    let mut f = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
+    f.fix_specific = Some(model_text.clone());
+    f.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
+    let sealed = report_with(vec![f], vec![SERVICE_ROLE]).seal();
+
+    let render = |reviewed: &crate::report_export::ReviewedReport| {
+        let json = build_report_json(reviewed, Some(&corpus), &empty_opts());
+        let data = render_data_json(&json).unwrap();
+        (json, data)
+    };
+    let pdf_text = |data: String| async move {
+        let pdf = crate::report_export::compile_pdf_from_data(&data)
+            .await
+            .expect("the PDF compiles");
+        pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts")
+    };
+
+    // 1. Redaction: no raw secret in the runs, the plain text, the data, or the PDF.
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let (json, data) = render(&reviewed);
+    let item = &json.escalations.items[0];
+    let runs = fix_text::join_plain(&item.what_to_do_segments);
+    assert!(!runs.contains(&secret), "the runs carry the secret: {runs}");
+    assert!(!item.what_to_do.contains(&secret), "{}", item.what_to_do);
+    assert!(
+        !data.contains(&secret),
+        "the data sent to Typst carries the secret"
+    );
+    let text = pdf_text(data).await;
+    assert!(!text.contains(&secret), "the PDF carries the secret");
+    assert!(
+        runs.contains("Zorble"),
+        "anti-vacuity: the fix is rendered: {runs}"
+    );
+
+    // 2. The reviewer's edit replaces the model's text in the runs and in the PDF.
+    let site_key = sealed.findings[0].site_key.clone();
+    let edit = Edit {
+        id: "edit-000001".to_string(),
+        key: site_key,
+        field: EditField::Fix,
+        old: String::new(),
+        new: "Use the `safe_read` helper in src/lib.rs. Then redeploy.".to_string(),
+        reason: "the engine was wrong".to_string(),
+        by: "reviewer".to_string(),
+        at: "2026-11-04T09:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        fingerprint_at_edit: camerata_api_types::fingerprint::fingerprint(
+            &sealed.findings[0].rule_id,
+            &sealed.findings[0].snippet,
+        ),
+        stale: false,
+        discarded_at: None,
+        reapplied_from: None,
+    };
+    let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[edit], &[]);
+    let (json, data) = render(&reviewed);
+    let item = &json.escalations.items[0];
+    assert_eq!(
+        item.what_to_do,
+        "Use the safe_read helper in src/lib.rs. Then redeploy."
+    );
+    assert!(item
+        .what_to_do_segments
+        .contains(&fix_text::Seg::Code("safe_read".to_string())));
+    assert!(
+        !data.contains("Zorble"),
+        "the model's text is still in the data"
+    );
+    let text = pdf_text(data).await;
+    assert!(!text.contains("Zorble"), "the model's text reached the PDF");
+    assert!(text.contains("safe_read"), "the edit did not reach the PDF");
 }
