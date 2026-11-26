@@ -191,6 +191,27 @@ fn backtick_cases() -> Vec<(String, String, Vec<String>)> {
         c("the`foo` call", "thefoo call", &["foo"]),
         c("`a`or`b`", "aorb", &["a", "b"]),
         c("don`t use `foo`", "dont use foo`", &["t use "]),
+        // A tagged template the model wrapped in single backticks: ONE code run that keeps both
+        // template backticks (A).
+        c(
+            "`const rows = await sql`select id limit 30`;`",
+            "const rows = await sql`select id limit 30`;",
+            &["const rows = await sql`select id limit 30`;"],
+        ),
+        c(
+            "Use `const q = await sql`select a, b from t`;` then `x`.",
+            "Use const q = await sql`select a, b from t`; then x.",
+            &["const q = await sql`select a, b from t`;", "x"],
+        ),
+        // A separator in a one-word body is code (C): the template keeps its backticks.
+        c(
+            "Set css`color:red` here",
+            "Set css`color:red` here",
+            &["css`color:red`"],
+        ),
+        c("Use a.b`x-y` now", "Use a.b`x-y` now", &["a.b`x-y`"]),
+        // A one-word body stays the CommonMark reading (C).
+        c("use t`Hello` now", "use tHello now", &["Hello"]),
     ]
 }
 
@@ -581,4 +602,180 @@ async fn the_segments_come_from_the_redacted_and_reviewed_fix_text() {
     let text = pdf_text(data).await;
     assert!(!text.contains("Zorble"), "the model's text reached the PDF");
     assert!(text.contains("safe_read"), "the edit did not reach the PDF");
+}
+
+/// B: when the place's own row has no fix text, the Fix's own text is used (the fallback in
+/// `xlsx_export/subgroups.rs`). It goes through the same runs and span-safe cut: a "." inside a
+/// template is not a sentence end, the cut never lands inside it, and the code stays code.
+#[tokio::test]
+async fn the_fallback_fix_text_is_cut_like_the_main_path() {
+    let sentence_in_code =
+        "Call await sql`select a from t where b = 1. Order by id limit 30` and keep it.";
+    let long_body = "select id, title, price_cents, category from public.listings where status = 'active' and (title ilike ${'%' + q + '%'} or category ilike ${'%' + q + '%'}) order by created_at desc, id desc, price_cents asc, category asc, title asc, updated_at desc, owner_id asc, status asc, slug asc, region asc, extra_one asc, extra_two asc, extra_three asc limit 30";
+    let long = format!("Call await sql`{long_body}` and keep it.");
+    for (fix, tag) in [(sentence_in_code.to_string(), "short"), (long, "long")] {
+        // Place A has no fix text of its own (no corpus, no specific fix); place B, in the same
+        // Fix, carries the example. A is the escalated place, so its text is the fallback.
+        let mut a = finding("AI-CUSTOM-RULE-1", "src/a.ts", 3, "high");
+        a.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
+        let mut b = finding("AI-CUSTOM-RULE-1", "src/a.ts", 9, "critical");
+        b.fix_specific = Some(fix.clone());
+        let report = report_with(vec![a, b], vec!["AI-CUSTOM-RULE-1"]).seal();
+        let json = build_report_json(
+            &crate::report_export::ReviewedReport::unreviewed(&report, &HashMap::new()),
+            None,
+            &empty_opts(),
+        );
+        let item = json
+            .escalations
+            .items
+            .iter()
+            .find(|i| i.path == "src/a.ts" && i.line == 3)
+            .unwrap_or_else(|| panic!("{tag}: the escalated place is listed"));
+        assert!(
+            !item.what_to_do.is_empty(),
+            "{tag}: the fallback text is used"
+        );
+        assert_eq!(
+            item.what_to_do.matches('`').count() % 2,
+            0,
+            "{tag}: the cut left an unbalanced backtick: {}",
+            item.what_to_do
+        );
+        assert!(
+            item.what_to_do_segments.iter().any(
+                |s| matches!(s, fix_text::Seg::Code(t) if t.starts_with("sql`") && t.ends_with('`'))
+            ),
+            "{tag}: the template is one code run: {:?}",
+            item.what_to_do_segments
+        );
+        assert_eq!(
+            item.what_to_do,
+            fix_text::join_plain(&item.what_to_do_segments)
+        );
+    }
+}
+
+/// D1: a secret placed in a REVIEWER'S EDIT (applied after the seal, so the seal's redaction never
+/// saw it) must not reach the runs, the plain text, the data sent to Typst or the PDF.
+#[tokio::test]
+async fn a_secret_in_a_reviewers_edit_never_reaches_the_runs() {
+    use camerata_api_types::edits::{Edit, EditField};
+    assert!(which_typst().is_some(), "typst must be on PATH");
+    let corpus = corpus().await;
+    let secret =
+        camerata_secrets::fixtures::planted(camerata_secrets::SecretShape::StripeLiveSecretKey)
+            .value;
+    let mut f = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
+    f.fix_specific = Some("Move it out.".to_string());
+    f.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
+    let sealed = report_with(vec![f], vec![SERVICE_ROLE]).seal();
+    let edit = Edit {
+        id: "edit-000001".to_string(),
+        key: sealed.findings[0].site_key.clone(),
+        field: EditField::Fix,
+        old: String::new(),
+        new: format!("Replace `{secret}` with the `safe_read` helper. Then redeploy."),
+        reason: "the engine was wrong".to_string(),
+        by: "reviewer".to_string(),
+        at: "2026-11-04T09:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        fingerprint_at_edit: camerata_api_types::fingerprint::fingerprint(
+            &sealed.findings[0].rule_id,
+            &sealed.findings[0].snippet,
+        ),
+        stale: false,
+        discarded_at: None,
+        reapplied_from: None,
+    };
+    let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[edit], &[]);
+    let json = build_report_json(&reviewed, Some(&corpus), &empty_opts());
+    let item = &json.escalations.items[0];
+    assert!(
+        !fix_text::join_plain(&item.what_to_do_segments).contains(&secret),
+        "the runs carry the reviewer's secret"
+    );
+    assert!(!item.what_to_do.contains(&secret), "{}", item.what_to_do);
+    let data = render_data_json(&json).unwrap();
+    assert!(
+        !data.contains(&secret),
+        "the data sent to Typst carries the secret"
+    );
+    let pdf = crate::report_export::compile_pdf_from_data(&data)
+        .await
+        .expect("the PDF compiles");
+    let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
+    assert!(!text.contains(&secret), "the PDF carries the secret");
+    // The rest of the edit is rendered (anti-vacuity).
+    assert!(item.what_to_do.contains("safe_read"), "{}", item.what_to_do);
+    // The workbook and CSV text read the same redacted text.
+    let fe =
+        crate::xlsx_export::build_findings_export(&reviewed, Some(&corpus), &json, &HashMap::new());
+    let row = serde_json::to_string(&fe.findings[0]).unwrap();
+    assert!(
+        !row.contains(&secret),
+        "the exported row carries the secret"
+    );
+}
+
+/// D2: a code span in a headline reaches the template as a code run.
+#[tokio::test]
+async fn a_code_span_in_a_headline_is_a_code_run_in_the_data() {
+    let corpus = corpus().await;
+    let mut f = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
+    f.detail = format!(
+        "Calls `getSession()` for the identity check.{}It trusts the cookie.",
+        crate::ai_audit::HEADLINE_SEP
+    );
+    f.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
+    let report = report_with(vec![f], vec![SERVICE_ROLE]).seal();
+    let json = build_report_json(
+        &crate::report_export::ReviewedReport::unreviewed(&report, &HashMap::new()),
+        Some(&corpus),
+        &empty_opts(),
+    );
+    let data: serde_json::Value = serde_json::from_str(&render_data_json(&json).unwrap()).unwrap();
+    let runs = data["escalations"]["items"][0]["headline_segments"]
+        .as_array()
+        .expect("the headline runs are sent");
+    assert!(
+        runs.iter()
+            .any(|s| s["code"] == true && s["text"] == "getSession()"),
+        "the span is a code run: {runs:?}"
+    );
+    assert!(
+        runs.iter()
+            .all(|s| !s["text"].as_str().unwrap().contains('`')),
+        "no delimiter backtick reaches the template: {runs:?}"
+    );
+}
+
+/// D3: the two fallbacks in `render_data_json`. Runs missing for a non-empty `what_to_do` become
+/// ONE prose run (the text is never parsed again); an empty `what_to_do` has no runs.
+#[tokio::test]
+async fn render_data_json_falls_back_to_one_prose_run_and_to_none() {
+    let corpus = corpus().await;
+    let mut f = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
+    f.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
+    let report = report_with(vec![f], vec![SERVICE_ROLE]).seal();
+    let mut json = build_report_json(
+        &crate::report_export::ReviewedReport::unreviewed(&report, &HashMap::new()),
+        Some(&corpus),
+        &empty_opts(),
+    );
+    let item = &mut json.escalations.items[0];
+    item.what_to_do = "Move `x` now.".to_string();
+    item.what_to_do_segments.clear();
+    let data: serde_json::Value = serde_json::from_str(&render_data_json(&json).unwrap()).unwrap();
+    assert_eq!(
+        data["escalations"]["items"][0]["what_to_do_segments"],
+        serde_json::json!([{"code": false, "text": "Move `x` now."}])
+    );
+    let item = &mut json.escalations.items[0];
+    item.what_to_do = String::new();
+    let data: serde_json::Value = serde_json::from_str(&render_data_json(&json).unwrap()).unwrap();
+    assert_eq!(
+        data["escalations"]["items"][0]["what_to_do_segments"],
+        serde_json::json!([])
+    );
 }

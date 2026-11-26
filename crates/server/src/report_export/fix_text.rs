@@ -59,7 +59,41 @@ fn looks_like_code(body: &str) -> bool {
         && !last.is_whitespace()
         && body
             .chars()
-            .any(|c| c.is_whitespace() || "()[]{}<>=;,$+*/\\\"'|&%".contains(c))
+            .any(|c| c.is_whitespace() || "()[]{}<>=;,$+*/\\\"'|&%:.-".contains(c))
+}
+
+/// True when run `j` opens a tagged template NESTED inside an outer single-backtick span: it is
+/// glued to an identifier, the next run is a single backtick too, and the text between them reads
+/// as code. Such a pair is balanced inside the outer span and is not its closer.
+fn opens_nested_template(text: &str, runs: &[(usize, usize)], j: usize) -> bool {
+    let (start, len) = runs[j];
+    let Some(&(next, next_len)) = runs.get(j + 1) else {
+        return false;
+    };
+    len == 1
+        && next_len == 1
+        && start > 0
+        && is_ident(text.as_bytes()[start - 1])
+        && looks_like_code(&text[start + 1..next])
+}
+
+/// The run that closes the span opened at run `k`: the next run of the same length, skipping a
+/// balanced tagged-template pair when the span is a single backtick (so a template the model
+/// wrapped in single backticks, `` `const r = await sql`select 1`;` ``, is ONE span).
+fn closer_of(text: &str, runs: &[(usize, usize)], k: usize) -> Option<usize> {
+    let n = runs[k].1;
+    let mut j = k + 1;
+    while j < runs.len() {
+        if runs[j].1 == n {
+            if n == 1 && opens_nested_template(text, runs, j) {
+                j += 2;
+                continue;
+            }
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
 }
 
 /// Split prepared text into prose and code segments. The rule, and the only place it lives:
@@ -69,12 +103,15 @@ fn looks_like_code(body: &str) -> bool {
 /// - A run with no matching closer is literal prose, and the scan goes on after it.
 /// - A run of three or more backticks (a fence) is never a span: it prints literally, and a
 ///   longer run inside a span is body text.
+/// - A single-backtick span may hold balanced tagged templates: `` `const r = await sql`select 1`;` ``
+///   is ONE code run that keeps both template backticks.
 /// - A single backtick that directly follows an identifier character (a tagged template such as
 ///   sql`select 1`) is part of the code itself when its body looks like code (see
-///   [`looks_like_code`]): the code is the attached identifier, the opening backtick, the body
-///   and the closing backtick, all kept. An ordinary prose span opens after a space or
-///   punctuation, and a word glued to a one-word span ("the`foo` call") is not a template, so
-///   both read as they did before.
+///   [`looks_like_code`], which counts whitespace and the separators `()[]{}<>=;,$+*/\"'|&%:.-`):
+///   the code is the attached identifier, the opening backtick, the body and the closing
+///   backtick, all kept. A one-word body such as t`Hello` keeps the CommonMark reading, a span.
+///   An ordinary prose span opens after a space or punctuation, and a word glued to a one-word
+///   span ("the`foo` call") is not a template, so both read as they did before.
 ///
 /// A backtick inside code is never dropped.
 pub(crate) fn segments(text: &str) -> Vec<Seg> {
@@ -100,16 +137,27 @@ pub(crate) fn segments(text: &str) -> Vec<Seg> {
     let mut k = 0usize;
     while k < runs.len() {
         let (start, n) = runs[k];
-        let Some(j) = (k + 1..runs.len()).find(|&j| runs[j].1 == n) else {
+        let Some(j0) = (k + 1..runs.len()).find(|&j| runs[j].1 == n) else {
             k += 1;
             continue;
         };
-        let (cstart, _) = runs[j];
-        let cend = cstart + n;
         let prefix = &text[pos..start];
         let tagged = n == 1
             && prefix.as_bytes().last().is_some_and(|b| is_ident(*b))
-            && looks_like_code(&text[start + n..cstart]);
+            && looks_like_code(&text[start + n..runs[j0].0]);
+        // A tagged template closes at the next backtick. Any other span may hold balanced tagged
+        // templates; with no closer after them the run is literal (every backtick prints).
+        let j = if tagged {
+            j0
+        } else {
+            let Some(j) = closer_of(text, &runs, k) else {
+                k += 1;
+                continue;
+            };
+            j
+        };
+        let (cstart, _) = runs[j];
+        let cend = cstart + n;
         if tagged {
             // Back up over the attached identifier (letters, digits, `_`, `$`, inner dots).
             let pb = prefix.as_bytes();
