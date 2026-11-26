@@ -212,6 +212,30 @@ fn backtick_cases() -> Vec<(String, String, Vec<String>)> {
         c("Use a.b`x-y` now", "Use a.b`x-y` now", &["a.b`x-y`"]),
         // A one-word body stays the CommonMark reading (C).
         c("use t`Hello` now", "use tHello now", &["Hello"]),
+        // Ordinary prose between two spans is never swallowed as a nested template: each span
+        // stays its own code run, exactly as in round 0.
+        c(
+            "the anon key (`A_KEY`) and the URL (`A_URL`) are public",
+            "the anon key (A_KEY) and the URL (A_URL) are public",
+            &["A_KEY", "A_URL"],
+        ),
+        c("set `NODE_ENV`=`production`", "set NODE_ENV=production", &["NODE_ENV", "production"]),
+        c("`GET`/`POST`", "GET/POST", &["GET", "POST"]),
+        c("`db`.`table`", "db.table", &["db", "table"]),
+        c(
+            "Move `KEY`, the secret, to (`api/keys.ts`)",
+            "Move KEY, the secret, to (api/keys.ts)",
+            &["KEY", "api/keys.ts"],
+        ),
+        c("`a`b c`d`", "ab cd", &["a", "d"]),
+        // A wrapped template at the END of its wrapper: the template closer and the wrapper closer
+        // fuse into one run of two, and the code keeps the template's backticks.
+        c(
+            "Run `const q = sql`select 1`` now.",
+            "Run const q = sql`select 1` now.",
+            &["const q = sql`select 1`"],
+        ),
+        c("Run `echo `date`` now", "Run echo `date` now", &["echo `date`"]),
     ]
 }
 
@@ -778,4 +802,186 @@ async fn render_data_json_falls_back_to_one_prose_run_and_to_none() {
         data["escalations"]["items"][0]["what_to_do_segments"],
         serde_json::json!([])
     );
+}
+
+/// The round 0 parser (875aa6b7), reproduced as a small reference: code spans of any run length,
+/// a single backtick glued to an identifier is a tagged template. Returns the plain text.
+fn round0_plain(text: &str) -> String {
+    let prepared = fix_text::prepare(text);
+    let bytes = prepared.as_bytes();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let st = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            runs.push((st, i - st));
+        } else {
+            i += 1;
+        }
+    }
+    let mut out = String::new();
+    let mut pos = 0usize;
+    let mut k = 0usize;
+    while k < runs.len() {
+        let (start, n) = runs[k];
+        let Some(j) = (k + 1..runs.len()).find(|&j| runs[j].1 == n) else {
+            k += 1;
+            continue;
+        };
+        let (cstart, _) = runs[j];
+        let cend = cstart + n;
+        let prefix = &prepared[pos..start];
+        if n == 1 && prefix.as_bytes().last().is_some_and(|b| is_ident(*b)) {
+            out.push_str(prefix);
+            out.push_str(&prepared[start..cend]);
+        } else {
+            out.push_str(prefix);
+            let body = &prepared[start + n..cstart];
+            let stripped = if body.len() >= 2
+                && body.starts_with(' ')
+                && body.ends_with(' ')
+                && !body.bytes().all(|b| b == b' ')
+            {
+                &body[1..body.len() - 1]
+            } else {
+                body
+            };
+            out.push_str(stripped);
+        }
+        pos = cend;
+        k = j + 1;
+    }
+    out.push_str(&prepared[pos..]);
+    out
+}
+
+/// Texts whose output differs between round 0 and the current parser, each with the reason. Every
+/// entry must be a backtick-inside-code case: the current output keeps (or correctly shows)
+/// backticks that belong to code, or leaves a one-word glued span as a span. The key is a
+/// substring that is unique to the text.
+const EXPECTED_CHANGES: &[(&str, &str)] = &[
+    (
+        "`const rows = await sql`select id limit 30`;`",
+        "a wrapped template keeps its template backticks (A); round 0 dropped the opening one",
+    ),
+    (
+        "Use `const q = await sql`select a, b from t`;` then `x`.",
+        "a wrapped template keeps its template backticks (A)",
+    ),
+    (
+        "Run `const q = sql`select 1`` now.",
+        "a wrapped template at the end of its wrapper keeps its backticks (fused closer)",
+    ),
+    (
+        "Run `echo `date`` now",
+        "code that holds a backtick inside a wrapper keeps it (fused closer)",
+    ),
+    (
+        "the`foo` call",
+        "a one-word body glued to a word is a span, the CommonMark reading (M1), not a template",
+    ),
+    ("`a`or`b`", "one-word glued bodies are spans (M1)"),
+    (
+        "don`t use `foo`",
+        "a body ending in a space is no template (M1)",
+    ),
+    ("use t`Hello` now", "a one-word body is a span (C)"),
+    (
+        "`a`b c`d`",
+        "a closer glued to a word is no template closer (M1)",
+    ),
+];
+
+/// Safety net: every fix text the repo ships (the rule library's remediation texts, plus the
+/// shapes in `backtick_cases`) goes through round 0 and the current parser. Any text whose output
+/// differs must be listed in `EXPECTED_CHANGES` with a reason.
+#[tokio::test]
+async fn the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases() {
+    let corpus = corpus().await;
+    let mut texts: Vec<String> = Vec::new();
+    for rule in corpus.iter() {
+        for option in &rule.options {
+            if let Some(r) = &option.remediation {
+                texts.push(r.clone());
+            }
+        }
+    }
+    let from_rules = texts.len();
+    texts.extend(backtick_cases().into_iter().map(|(raw, _, _)| raw));
+    assert!(
+        from_rules > 50,
+        "anti-vacuity: the corpus holds fix texts ({from_rules})"
+    );
+    let mut differing: Vec<(String, String, String)> = Vec::new();
+    for t in &texts {
+        let (old, new) = (round0_plain(t), fix_text::plain(t));
+        if old != new {
+            differing.push((t.clone(), old, new));
+        }
+    }
+    // The rule library's own texts do not change at all.
+    assert!(
+        differing
+            .iter()
+            .all(|(t, _, _)| !texts[..from_rules].contains(t)),
+        "a rule library text changed"
+    );
+    eprintln!(
+        "differential: {} texts checked ({from_rules} from the rule library), {} differ",
+        texts.len(),
+        differing.len()
+    );
+    let unexpected: Vec<String> = differing
+        .iter()
+        .filter(|(t, _, _)| !EXPECTED_CHANGES.iter().any(|(key, _)| t.contains(key)))
+        .map(|(t, old, new)| format!("TEXT {t:?}\n  round0 {old:?}\n  now    {new:?}"))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "unlisted parser changes:\n{}",
+        unexpected.join("\n")
+    );
+    // Every listed change still applies (no stale entry).
+    for (key, reason) in EXPECTED_CHANGES {
+        assert!(
+            differing.iter().any(|(t, _, _)| t.contains(key)),
+            "stale expected change {key:?} ({reason})"
+        );
+    }
+}
+
+/// The fallback path reads the Fix's raw text (`worked_example_raw`): a planted secret in the
+/// other place's fix text never reaches the escalated place's runs, plain text or data.
+#[tokio::test]
+async fn the_fallback_runs_carry_no_secret() {
+    let secret =
+        camerata_secrets::fixtures::planted(camerata_secrets::SecretShape::StripeLiveSecretKey)
+            .value;
+    let mut a = finding("AI-CUSTOM-RULE-1", "src/a.ts", 3, "high");
+    a.review.escalation_state = camerata_api_types::review::EscalationState::Escalated;
+    let mut b = finding("AI-CUSTOM-RULE-1", "src/a.ts", 9, "critical");
+    b.fix_specific = Some(format!("Replace `{secret}` with the `safe_read` helper."));
+    let report = report_with(vec![a, b], vec!["AI-CUSTOM-RULE-1"]).seal();
+    let json = build_report_json(
+        &crate::report_export::ReviewedReport::unreviewed(&report, &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    let item = json
+        .escalations
+        .items
+        .iter()
+        .find(|i| i.line == 3)
+        .expect("the escalated place is listed");
+    assert!(
+        item.what_to_do.contains("safe_read"),
+        "anti-vacuity: the fallback text is used: {}",
+        item.what_to_do
+    );
+    assert!(!fix_text::join_plain(&item.what_to_do_segments).contains(&secret));
+    assert!(!render_data_json(&json).unwrap().contains(&secret));
 }

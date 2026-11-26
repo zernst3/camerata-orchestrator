@@ -62,19 +62,57 @@ fn looks_like_code(body: &str) -> bool {
             .any(|c| c.is_whitespace() || "()[]{}<>=;,$+*/\\\"'|&%:.-".contains(c))
 }
 
-/// True when run `j` opens a tagged template NESTED inside an outer single-backtick span: it is
-/// glued to an identifier, the next run is a single backtick too, and the text between them reads
-/// as code. Such a pair is balanced inside the outer span and is not its closer.
+/// A byte after a backtick that says the backtick CLOSES something (prose such as
+/// "(`A`) and", "`A`=`b`", "`GET`/`POST`", "`db`.`t`", "`KEY`, the"): whitespace or closing
+/// punctuation. A backtick followed by one of these is never a template opener.
+fn closes_something(b: u8) -> bool {
+    b.is_ascii_whitespace() || b")]}=/.,;:'\"`!?>|&".contains(&b)
+}
+
+/// True when run `j` opens a tagged template NESTED inside an outer single-backtick span. It needs
+/// a real tag: the backtick is glued to an identifier on its left, is not followed by closing
+/// punctuation, `=`, `/`, `.`, `,`, `;`, `:` or whitespace, the next run is a single backtick,
+/// the text between them reads as code, and that closing backtick is not glued to a word. When it
+/// is still ambiguous the plain CommonMark reading (separate spans) wins, which keeps every
+/// backtick as the delimiter of a span the reader sees as code.
 fn opens_nested_template(text: &str, runs: &[(usize, usize)], j: usize) -> bool {
     let (start, len) = runs[j];
     let Some(&(next, next_len)) = runs.get(j + 1) else {
         return false;
     };
+    let bytes = text.as_bytes();
     len == 1
         && next_len == 1
         && start > 0
-        && is_ident(text.as_bytes()[start - 1])
+        && is_ident(bytes[start - 1])
+        && bytes.get(start + 1).is_some_and(|b| !closes_something(*b))
+        && bytes.get(next + 1).is_none_or(|b| !is_ident(*b))
         && looks_like_code(&text[start + 1..next])
+}
+
+/// The wrapped-template-at-the-end shape: a single backtick opens run `k`, a single backtick (the
+/// template or inner span) is run `k + 1`, and ONE run of two (the inner closer and the wrapper's
+/// closer fused) is run `k + 2`, with no other run of two anywhere (so it cannot be a double
+/// delimiter) and no word glued to its end. Returns the fused run's index. The code is then
+/// everything between the opener and the first backtick of the fused run:
+/// `` `echo `date`` ``, `` `const q = sql`select 1`` ``.
+fn fused_closer(text: &str, runs: &[(usize, usize)], k: usize) -> Option<usize> {
+    let (start, n) = runs[k];
+    let (single, fused) = (runs.get(k + 1)?, runs.get(k + 2)?);
+    if n != 1 || single.1 != 1 || fused.1 != 2 {
+        return None;
+    }
+    if runs.iter().filter(|r| r.1 == 2).count() != 1 {
+        return None;
+    }
+    if text
+        .as_bytes()
+        .get(fused.0 + 2)
+        .is_some_and(|b| is_ident(*b))
+    {
+        return None;
+    }
+    looks_like_code(&text[start + 1..fused.0 + 1]).then_some(k + 2)
 }
 
 /// The run that closes the span opened at run `k`: the next run of the same length, skipping a
@@ -142,6 +180,18 @@ pub(crate) fn segments(text: &str) -> Vec<Seg> {
             continue;
         };
         let prefix = &text[pos..start];
+        if let Some(f) = fused_closer(text, &runs, k)
+            .filter(|_| !(prefix.as_bytes().last().is_some_and(|b| is_ident(*b))))
+        {
+            // The fused run closes the inner backtick and the wrapper at once.
+            if !prefix.is_empty() {
+                out.push(Seg::Text(prefix.to_string()));
+            }
+            out.push(Seg::Code(text[start + 1..runs[f].0 + 1].to_string()));
+            pos = runs[f].0 + 2;
+            k = f + 1;
+            continue;
+        }
         let tagged = n == 1
             && prefix.as_bytes().last().is_some_and(|b| is_ident(*b))
             && looks_like_code(&text[start + n..runs[j0].0]);
