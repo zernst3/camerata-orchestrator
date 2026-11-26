@@ -642,21 +642,26 @@ pub(crate) fn find_ungrounded_identifier_in(
     evidence: &str,
     repo: Option<&RepoNames<'_>>,
 ) -> Option<String> {
-    let backtick_re = regex::Regex::new(r"`([^`]+)`").expect("static regex");
     let path_re = regex::Regex::new(r"[A-Za-z0-9_.\-/]+\.[A-Za-z]{1,6}\b").expect("static regex");
 
     let mut candidates: Vec<String> = Vec::new();
     // The fix with its snippet spans blanked: a `console.error` or `process.exit` inside a
     // snippet is code, not a file name, and the snippet's own file names are collected from
-    // the snippet itself.
-    let mut prose = fix.to_string();
-    for cap in backtick_re.captures_iter(fix) {
-        let span = &cap[1];
-        if is_code_snippet(span) {
-            candidates.extend(snippet_names(span));
-            prose = prose.replace(&cap[0], " ");
-        } else {
-            candidates.push(span.to_string());
+    // the snippet itself. The spans come from the one code-span parser (`fix_text::segments`),
+    // so double-backtick code and a tagged template are grounded like any other span.
+    let mut prose = String::new();
+    for seg in crate::report_export::fix_text::segments(fix) {
+        match seg {
+            crate::report_export::fix_text::Seg::Text(t) => prose.push_str(&t),
+            crate::report_export::fix_text::Seg::Code(span) => {
+                if is_code_snippet(&span) {
+                    candidates.extend(snippet_names(&span));
+                    prose.push(' ');
+                } else {
+                    candidates.push(span.clone());
+                    prose.push_str(&span);
+                }
+            }
         }
     }
     for m in path_re.find_iter(&prose) {

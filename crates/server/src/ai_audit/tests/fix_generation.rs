@@ -294,6 +294,27 @@ fn the_fix_prompt_tells_the_model_how_to_write_code_that_holds_backticks() {
     );
 }
 
+/// M4: the grounding check reads code spans with the one parser, so a fix that wraps code in a
+/// longer run of backticks is grounded like any other. The old single-backtick regex paired the
+/// backticks of `` echo `date` `` wrongly and read the name after it as prose.
+#[test]
+fn find_ungrounded_identifier_reads_double_backtick_code_with_the_one_parser() {
+    let fix = "Run `` echo `date` `` and then `real_one`.";
+    assert_eq!(
+        find_ungrounded_identifier(fix, "x"),
+        Some("real_one".to_string())
+    );
+    // The same name in the evidence is grounded.
+    assert_eq!(find_ungrounded_identifier(fix, "real_one"), None);
+    // A tagged template is code: its table is checked, and a grounded one passes.
+    let tagged = "Use sql`select id from ghost_table limit 30` here.";
+    assert_eq!(
+        find_ungrounded_identifier(tagged, "x"),
+        Some("ghost_table".to_string())
+    );
+    assert_eq!(find_ungrounded_identifier(tagged, "ghost_table"), None);
+}
+
 // ── fix_contradicts_detail (pure, rule-based) ───────────────────────────────────────
 
 #[test]
