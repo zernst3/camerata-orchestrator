@@ -187,33 +187,25 @@ fn backtick_cases() -> Vec<(String, String, Vec<String>)> {
         // Unmatched runs print literally and later spans still work.
         c("a ``` b `c` d", "a ``` b c d", &["c"]),
         c("a ` b", "a ` b", &[]),
-        // Words glued to a one-word span are not templates: they read as they always did.
-        c("the`foo` call", "thefoo call", &["foo"]),
-        c("`a`or`b`", "aorb", &["a", "b"]),
-        c("don`t use `foo`", "dont use foo`", &["t use "]),
-        // A tagged template the model wrapped in single backticks: ONE code run that keeps both
-        // template backticks (A).
-        c(
-            "`const rows = await sql`select id limit 30`;`",
-            "const rows = await sql`select id limit 30`;",
-            &["const rows = await sql`select id limit 30`;"],
-        ),
-        c(
-            "Use `const q = await sql`select a, b from t`;` then `x`.",
-            "Use const q = await sql`select a, b from t`; then x.",
-            &["const q = await sql`select a, b from t`;", "x"],
-        ),
-        // A separator in a one-word body is code (C): the template keeps its backticks.
+        // Bare tagged templates stay mono with both backticks.
         c(
             "Set css`color:red` here",
             "Set css`color:red` here",
             &["css`color:red`"],
         ),
         c("Use a.b`x-y` now", "Use a.b`x-y` now", &["a.b`x-y`"]),
-        // A one-word body stays the CommonMark reading (C).
-        c("use t`Hello` now", "use tHello now", &["Hello"]),
-        // Ordinary prose between two spans is never swallowed as a nested template: each span
-        // stays its own code run, exactly as in round 0.
+        c(
+            "Use sql`a ${b`c`} d` now",
+            "Use sql`a ${b`c`} d` now",
+            &["sql`a ${b`c`} d`"],
+        ),
+        // A multi-line template: `prepare` joins the lines, the backticks stay.
+        c(
+            "Use sql`\n select 1\n`; now",
+            "Use sql` select 1 `; now",
+            &["sql` select 1 `"],
+        ),
+        // Ordinary prose spans parse exactly as plain CommonMark: separate spans, prose between.
         c(
             "the anon key (`A_KEY`) and the URL (`A_URL`) are public",
             "the anon key (A_KEY) and the URL (A_URL) are public",
@@ -227,15 +219,44 @@ fn backtick_cases() -> Vec<(String, String, Vec<String>)> {
             "Move KEY, the secret, to (api/keys.ts)",
             &["KEY", "api/keys.ts"],
         ),
-        c("`a`b c`d`", "ab cd", &["a", "d"]),
-        // A wrapped template at the END of its wrapper: the template closer and the wrapper closer
-        // fuse into one run of two, and the code keeps the template's backticks.
+        c(
+            "the `VITE_`-prefixed variables (`.env`) are public",
+            "the VITE_-prefixed variables (.env) are public",
+            &["VITE_", ".env"],
+        ),
+        c("call `fetch`(`/api/users`)", "call fetch(/api/users)", &["fetch", "/api/users"]),
+        c("**`foo`** and **`.env`**", "**foo** and **.env**", &["foo", ".env"]),
+        c("the `user`\u{2019}s file (`.env`)", "the user\u{2019}s file (.env)", &["user", ".env"]),
+        c("`env`/`printenv`", "env/printenv", &["env", "printenv"]),
+        c(
+            "Set `timeout` to 30. Replace the empty string (``) with a default.",
+            "Set timeout to 30. Replace the empty string (``) with a default.",
+            &["timeout"],
+        ),
+        // AMBIGUOUS texts (a backtick glued to a word on its outside) are ONE prose run with every
+        // backtick printed: nothing dropped, still copy-paste ready, none of it in mono.
+        c(
+            "`const rows = await sql`select id limit 30`;`",
+            "`const rows = await sql`select id limit 30`;`",
+            &[],
+        ),
         c(
             "Run `const q = sql`select 1`` now.",
-            "Run const q = sql`select 1` now.",
-            &["const q = sql`select 1`"],
+            "Run `const q = sql`select 1`` now.",
+            &[],
         ),
-        c("Run `echo `date`` now", "Run echo `date` now", &["echo `date`"]),
+        c("Run `echo `date`` now", "Run `echo `date`` now", &[]),
+        c(
+            "Run `echo `date`` and `echo `pwd``",
+            "Run `echo `date`` and `echo `pwd``",
+            &[],
+        ),
+        c("the`foo` call", "the`foo` call", &[]),
+        c("`a`or`b`", "`a`or`b`", &[]),
+        c("don`t use `foo`", "don`t use `foo`", &[]),
+        c("use t`Hello` now", "use t`Hello` now", &[]),
+        // "call `foo`s": a closer glued to a word is ambiguous, so it goes literal.
+        c("call `foo`s", "call `foo`s", &[]),
     ]
 }
 
@@ -805,8 +826,9 @@ async fn render_data_json_falls_back_to_one_prose_run_and_to_none() {
 }
 
 /// The round 0 parser (875aa6b7), reproduced as a small reference: code spans of any run length,
-/// a single backtick glued to an identifier is a tagged template. Returns the plain text.
-fn round0_plain(text: &str) -> String {
+/// a single backtick glued to an identifier is a tagged template. Returns the runs as
+/// `(is_code, text)`.
+fn round0_runs(text: &str) -> Vec<(bool, String)> {
     let prepared = fix_text::prepare(text);
     let bytes = prepared.as_bytes();
     let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
@@ -823,7 +845,7 @@ fn round0_plain(text: &str) -> String {
             i += 1;
         }
     }
-    let mut out = String::new();
+    let mut out: Vec<(bool, String)> = Vec::new();
     let mut pos = 0usize;
     let mut k = 0usize;
     while k < runs.len() {
@@ -836,10 +858,22 @@ fn round0_plain(text: &str) -> String {
         let cend = cstart + n;
         let prefix = &prepared[pos..start];
         if n == 1 && prefix.as_bytes().last().is_some_and(|b| is_ident(*b)) {
-            out.push_str(prefix);
-            out.push_str(&prepared[start..cend]);
+            let pb = prefix.as_bytes();
+            let mut s = pb.len();
+            while s > 0 && (is_ident(pb[s - 1]) || pb[s - 1] == b'.') {
+                s -= 1;
+            }
+            while s < pb.len() && !is_ident(pb[s]) {
+                s += 1;
+            }
+            if s > 0 {
+                out.push((false, prefix[..s].to_string()));
+            }
+            out.push((true, format!("{}{}", &prefix[s..], &prepared[start..cend])));
         } else {
-            out.push_str(prefix);
+            if !prefix.is_empty() {
+                out.push((false, prefix.to_string()));
+            }
             let body = &prepared[start + n..cstart];
             let stripped = if body.len() >= 2
                 && body.starts_with(' ')
@@ -850,55 +884,112 @@ fn round0_plain(text: &str) -> String {
             } else {
                 body
             };
-            out.push_str(stripped);
+            out.push((true, stripped.to_string()));
         }
         pos = cend;
         k = j + 1;
     }
-    out.push_str(&prepared[pos..]);
+    if pos < prepared.len() {
+        out.push((false, prepared[pos..].to_string()));
+    }
+    out
+}
+
+fn current_runs(text: &str) -> Vec<(bool, String)> {
+    fix_text::segments(&fix_text::prepare(text))
+        .into_iter()
+        .map(|s| match s {
+            fix_text::Seg::Text(t) => (false, t),
+            fix_text::Seg::Code(t) => (true, t),
+        })
+        .collect()
+}
+
+/// The model-written fix texts the repo's own test fixtures and the sample generator hold: the
+/// string literal given to `fix_specific = Some(...)` or `fix_specific: Some(...)` (also inside
+/// `format!`), read from the Rust sources. Synthetic fixtures only, never client data.
+fn fixture_fix_texts() -> Vec<String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let re = regex::Regex::new(
+        r#"fix_specific[^;{}]{0,12}?(?:=|:)\s*Some\(\s*(?:format!\(\s*)?"((?:[^"\\]|\\.)*)""#,
+    )
+    .unwrap();
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    let mut stack = vec![root];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let path = e.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if !matches!(name, "target" | ".git" | "node_modules") {
+                    stack.push(path);
+                }
+            } else if name.ends_with(".rs") && !name.ends_with("fix_text_tests.rs") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    let mut out: Vec<String> = Vec::new();
+    for f in files {
+        let Ok(src) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        for cap in re.captures_iter(&src) {
+            let mut text = String::new();
+            let mut chars = cap[1].chars().peekable();
+            while let Some(c) = chars.next() {
+                if c != '\\' {
+                    text.push(c);
+                    continue;
+                }
+                match chars.next() {
+                    Some('n') => text.push('\n'),
+                    Some('t') => text.push('\t'),
+                    Some('\n') => {
+                        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                            chars.next();
+                        }
+                    }
+                    Some(other) => text.push(other),
+                    None => {}
+                }
+            }
+            out.push(text);
+        }
+    }
     out
 }
 
 /// Texts whose output differs between round 0 and the current parser, each with the reason. Every
-/// entry must be a backtick-inside-code case: the current output keeps (or correctly shows)
-/// backticks that belong to code, or leaves a one-word glued span as a span. The key is a
-/// substring that is unique to the text.
+/// entry is a case where the current parser prints a backtick that belongs to code, or prints a
+/// text with a backtick glued to a word literally (one prose run) instead of guessing. The key is
+/// a substring unique to the text.
 const EXPECTED_CHANGES: &[(&str, &str)] = &[
-    (
-        "`const rows = await sql`select id limit 30`;`",
-        "a wrapped template keeps its template backticks (A); round 0 dropped the opening one",
-    ),
-    (
-        "Use `const q = await sql`select a, b from t`;` then `x`.",
-        "a wrapped template keeps its template backticks (A)",
-    ),
-    (
-        "Run `const q = sql`select 1`` now.",
-        "a wrapped template at the end of its wrapper keeps its backticks (fused closer)",
-    ),
-    (
-        "Run `echo `date`` now",
-        "code that holds a backtick inside a wrapper keeps it (fused closer)",
-    ),
-    (
-        "the`foo` call",
-        "a one-word body glued to a word is a span, the CommonMark reading (M1), not a template",
-    ),
-    ("`a`or`b`", "one-word glued bodies are spans (M1)"),
-    (
-        "don`t use `foo`",
-        "a body ending in a space is no template (M1)",
-    ),
-    ("use t`Hello` now", "a one-word body is a span (C)"),
-    (
-        "`a`b c`d`",
-        "a closer glued to a word is no template closer (M1)",
-    ),
+    ("`const rows = await sql`select id limit 30`;`", "ambiguous: a backtick glued to a word on its outside, so literal; round 0 dropped the template's opening backtick"),
+    ("Run `const q = sql`select 1`` now.", "ambiguous: literal; round 0 dropped the template's opening backtick"),
+    ("Run `echo `date`` now", "ambiguous: literal; round 0 dropped the inner backticks"),
+    ("Run `echo `date`` and `echo `pwd``", "ambiguous: literal; round 0 dropped the inner backticks"),
+    ("the`foo` call", "ambiguous (glued word): literal; round 0 kept it as a tagged template"),
+    ("`a`or`b`", "ambiguous (closer glued to a word): literal; round 0 mixed spans and a template"),
+    ("don`t use `foo`", "ambiguous (opener glued to a word): literal; round 0 dropped delimiters"),
+    ("use t`Hello` now", "ambiguous (one-word glued body): literal; round 0 kept it as a template"),
+    ("call `foo`s", "ambiguous (closer glued to a word): literal; round 0 set `foo` in mono and ran the s on"),
+    ("Use sql`a ${b`c`} d` now", "adjacent template runs are one code run; the text is the same"),
 ];
 
-/// Safety net: every fix text the repo ships (the rule library's remediation texts, plus the
-/// shapes in `backtick_cases`) goes through round 0 and the current parser. Any text whose output
-/// differs must be listed in `EXPECTED_CHANGES` with a reason.
+/// The number of option remediation texts in the shipped rule library. Update with the corpus.
+const EXPECTED_CORPUS_TEXTS: usize = 537;
+/// The number of fixture fix texts found in the repo's Rust sources. Update when fixtures change.
+const EXPECTED_FIXTURE_TEXTS: usize = 26;
+
+/// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
+/// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the
+/// current parser, in plain text AND in the runs the PDF sets. Any text whose output differs
+/// must be listed in `EXPECTED_CHANGES` with a reason.
 #[tokio::test]
 async fn the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases() {
     let corpus = corpus().await;
@@ -911,18 +1002,33 @@ async fn the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases() {
         }
     }
     let from_rules = texts.len();
+    let fixtures = fixture_fix_texts();
+    let from_fixtures = fixtures.len();
+    texts.extend(fixtures);
+    let from_cases = backtick_cases().len();
     texts.extend(backtick_cases().into_iter().map(|(raw, _, _)| raw));
-    assert!(
-        from_rules > 50,
-        "anti-vacuity: the corpus holds fix texts ({from_rules})"
+    assert_eq!(
+        from_rules, EXPECTED_CORPUS_TEXTS,
+        "the corpus count changed"
+    );
+    assert_eq!(
+        from_fixtures, EXPECTED_FIXTURE_TEXTS,
+        "the fixture count changed"
     );
     let mut differing: Vec<(String, String, String)> = Vec::new();
     for t in &texts {
-        let (old, new) = (round0_plain(t), fix_text::plain(t));
-        if old != new {
-            differing.push((t.clone(), old, new));
+        let (old_runs, new_runs) = (round0_runs(t), current_runs(t));
+        let old_plain: String = old_runs.iter().map(|(_, x)| x.as_str()).collect();
+        let new_plain = fix_text::plain(t);
+        if old_plain != new_plain || old_runs != new_runs {
+            differing.push((t.clone(), format!("{old_runs:?}"), format!("{new_runs:?}")));
         }
     }
+    eprintln!(
+        "differential: {} texts checked ({from_rules} rule library, {from_fixtures} fixtures, {from_cases} cases), {} differ",
+        texts.len(),
+        differing.len()
+    );
     // The rule library's own texts do not change at all.
     assert!(
         differing
@@ -930,22 +1036,16 @@ async fn the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases() {
             .all(|(t, _, _)| !texts[..from_rules].contains(t)),
         "a rule library text changed"
     );
-    eprintln!(
-        "differential: {} texts checked ({from_rules} from the rule library), {} differ",
-        texts.len(),
-        differing.len()
-    );
     let unexpected: Vec<String> = differing
         .iter()
         .filter(|(t, _, _)| !EXPECTED_CHANGES.iter().any(|(key, _)| t.contains(key)))
-        .map(|(t, old, new)| format!("TEXT {t:?}\n  round0 {old:?}\n  now    {new:?}"))
+        .map(|(t, old, new)| format!("TEXT {t:?}\n  round0 {old}\n  now    {new}"))
         .collect();
     assert!(
         unexpected.is_empty(),
         "unlisted parser changes:\n{}",
         unexpected.join("\n")
     );
-    // Every listed change still applies (no stale entry).
     for (key, reason) in EXPECTED_CHANGES {
         assert!(
             differing.iter().any(|(t, _, _)| t.contains(key)),
@@ -984,4 +1084,33 @@ async fn the_fallback_runs_carry_no_secret() {
     );
     assert!(!fix_text::join_plain(&item.what_to_do_segments).contains(&secret));
     assert!(!render_data_json(&json).unwrap().contains(&secret));
+}
+
+/// Finding 3: `prepare` joins the lines of a multi-line template, which must keep its backticks.
+#[test]
+fn a_multi_line_template_keeps_its_backticks() {
+    assert_eq!(
+        fix_text::plain("Run sql`\n select 1\n`; now"),
+        "Run sql` select 1 `; now"
+    );
+}
+
+/// The ambiguity rule: a backtick glued to a word on its outside makes the text ONE prose run
+/// with every backtick printed, and ordinary prose spans around it are not touched.
+#[test]
+fn an_ambiguous_text_is_one_literal_prose_run() {
+    for raw in [
+        "`const rows = await sql`select id limit 30`;`",
+        "Run `echo `date`` and `echo `pwd``",
+        "call `foo`s",
+    ] {
+        assert_eq!(
+            fix_text::segments(&fix_text::prepare(raw)),
+            vec![fix_text::Seg::Text(raw.to_string())],
+            "{raw}"
+        );
+    }
+    // An ordinary prose text is split into spans as plain CommonMark would.
+    assert!(fix_text::segments("the anon key (`A_KEY`) and (`A_URL`)")
+        .contains(&fix_text::Seg::Code("A_URL".to_string())));
 }
