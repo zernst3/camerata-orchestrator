@@ -315,6 +315,22 @@ fn find_ungrounded_identifier_reads_double_backtick_code_with_the_one_parser() {
     assert_eq!(find_ungrounded_identifier(tagged, "ghost_table"), None);
 }
 
+/// The grounding check reads code spans with the one parser. When the parser calls a text
+/// ambiguous (ONE literal prose run), the check must still treat the backtick-delimited regions
+/// as code: a platform name in a snippet (`req.json()`) must not be read as a file name in prose.
+#[test]
+fn a_literal_text_is_still_grounded_by_its_backtick_regions() {
+    // "helper`x`" is ambiguous (a backtick glued to a word), so the parser keeps the whole text
+    // as prose. `await req.json()` is code and must not reach the file-name scan.
+    let fix = "Call the helper`x` and then `await req.json()` first.";
+    assert_eq!(find_ungrounded_identifier(fix, "x"), None);
+    // A name that is not in the evidence is still found inside such a text.
+    assert_eq!(
+        find_ungrounded_identifier("Call the helper`x` and then `ghost_name` first.", "x"),
+        Some("ghost_name".to_string())
+    );
+}
+
 // ── fix_contradicts_detail (pure, rule-based) ───────────────────────────────────────
 
 #[test]

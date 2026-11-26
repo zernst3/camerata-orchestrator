@@ -635,6 +635,31 @@ impl<'a> RepoNames<'a> {
     }
 }
 
+/// The text and code runs the grounding check reads. The one code-span parser may call a text
+/// ambiguous (a backtick glued to a word) and return it as ONE literal prose run; for grounding
+/// that would hide every code span and let a platform name in a snippet (`req.json()`) hit the
+/// file-name scan as prose. So a literal text is read by its backtick-delimited regions: the
+/// pieces between backticks alternate prose, code. Nothing is rendered from this.
+fn grounding_segments(fix: &str) -> Vec<crate::report_export::fix_text::Seg> {
+    use crate::report_export::fix_text::Seg;
+    let segs = crate::report_export::fix_text::segments(fix);
+    match segs.as_slice() {
+        [Seg::Text(t)] if t.contains('`') => t
+            .split('`')
+            .enumerate()
+            .filter(|(_, piece)| !piece.is_empty())
+            .map(|(i, piece)| {
+                if i % 2 == 1 {
+                    Seg::Code(piece.to_string())
+                } else {
+                    Seg::Text(piece.to_string())
+                }
+            })
+            .collect(),
+        _ => segs,
+    }
+}
+
 /// [`find_ungrounded_identifier`] with the repository to look a name up in when the finding's
 /// evidence does not hold it. `None` is the evidence alone.
 pub(crate) fn find_ungrounded_identifier_in(
@@ -650,7 +675,7 @@ pub(crate) fn find_ungrounded_identifier_in(
     // the snippet itself. The spans come from the one code-span parser (`fix_text::segments`),
     // so double-backtick code and a tagged template are grounded like any other span.
     let mut prose = String::new();
-    for seg in crate::report_export::fix_text::segments(fix) {
+    for seg in grounding_segments(fix) {
         match seg {
             crate::report_export::fix_text::Seg::Text(t) => prose.push_str(&t),
             crate::report_export::fix_text::Seg::Code(span) => {
