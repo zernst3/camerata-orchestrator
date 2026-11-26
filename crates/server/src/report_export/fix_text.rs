@@ -35,32 +35,105 @@ pub(crate) fn prepare(text: &str) -> String {
     paragraphs.join("\n\n")
 }
 
-/// [`prepare`], then drop the backticks around each single-backtick code span. A backtick that
-/// is not part of a well-formed span (an unclosed one, or a run of two or more) is left alone,
-/// mirroring exactly which spans the PDF template sets as mono.
-pub(crate) fn plain(text: &str) -> String {
-    let prepared = prepare(text);
-    let mut out = String::with_capacity(prepared.len());
-    let mut rest = prepared.as_str();
-    while let Some(open) = rest.find('`') {
-        let after = &rest[open + 1..];
-        // A span is a non-empty run of non-backticks closed by the very next backtick.
-        match after.find('`') {
-            Some(n) if n > 0 => {
-                out.push_str(&rest[..open]);
-                out.push_str(&after[..n]);
-                rest = &after[n + 1..];
+/// One piece of fix text: prose, or code (a span set in mono by the PDF).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Seg {
+    Text(String),
+    Code(String),
+}
+
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// Split prepared text into prose and code segments. The rule (mirrored exactly by `fix_runs`
+/// in `audit_report.typ`):
+/// - A code span opened by a run of N backticks closes at the next run of exactly N. One leading
+///   and one trailing space are stripped when both are present and the body is not all spaces.
+///   The delimiters are not part of the code.
+/// - A run with no matching closer is literal prose, and the scan goes on after it.
+/// - A single backtick that directly follows an identifier character (a tagged template such as
+///   sql`select 1`) is part of the code itself: the code is the attached identifier, the opening
+///   backtick, the body and the closing backtick, all kept. An ordinary prose span opens after a
+///   space or punctuation, so it is unaffected.
+/// A backtick inside code is never dropped.
+pub(crate) fn segments(text: &str) -> Vec<Seg> {
+    let bytes = text.as_bytes();
+    // Maximal backtick runs as (start, len).
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let st = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
             }
-            _ => {
-                // Empty span or no closer: keep this backtick run verbatim.
-                let run = rest[open..].chars().take_while(|c| *c == '`').count();
-                out.push_str(&rest[..open + run]);
-                rest = &rest[open + run..];
-            }
+            runs.push((st, i - st));
+        } else {
+            i += 1;
         }
     }
-    out.push_str(rest);
+    let mut out: Vec<Seg> = Vec::new();
+    let mut pos = 0usize;
+    let mut k = 0usize;
+    while k < runs.len() {
+        let (start, n) = runs[k];
+        let Some(j) = (k + 1..runs.len()).find(|&j| runs[j].1 == n) else {
+            k += 1;
+            continue;
+        };
+        let (cstart, _) = runs[j];
+        let cend = cstart + n;
+        let prefix = &text[pos..start];
+        let tagged = n == 1 && prefix.as_bytes().last().is_some_and(|b| is_ident(*b));
+        if tagged {
+            // Back up over the attached identifier (letters, digits, `_`, `$`, inner dots).
+            let pb = prefix.as_bytes();
+            let mut s = pb.len();
+            while s > 0 && (is_ident(pb[s - 1]) || pb[s - 1] == b'.') {
+                s -= 1;
+            }
+            while s < pb.len() && !is_ident(pb[s]) {
+                s += 1;
+            }
+            if s > 0 {
+                out.push(Seg::Text(prefix[..s].to_string()));
+            }
+            out.push(Seg::Code(format!("{}{}", &prefix[s..], &text[start..cend])));
+        } else {
+            if !prefix.is_empty() {
+                out.push(Seg::Text(prefix.to_string()));
+            }
+            let body = &text[start + n..cstart];
+            let stripped = if body.len() >= 2
+                && body.starts_with(' ')
+                && body.ends_with(' ')
+                && !body.bytes().all(|b| b == b' ')
+            {
+                &body[1..body.len() - 1]
+            } else {
+                body
+            };
+            out.push(Seg::Code(stripped.to_string()));
+        }
+        pos = cend;
+        k = j + 1;
+    }
+    if pos < text.len() {
+        out.push(Seg::Text(text[pos..].to_string()));
+    }
     out
+}
+
+/// [`prepare`], then drop the backtick delimiters around each code span (see [`segments`]); the
+/// backticks that belong to the code, and unmatched runs, stay.
+pub(crate) fn plain(text: &str) -> String {
+    segments(&prepare(text))
+        .into_iter()
+        .map(|s| match s {
+            Seg::Text(t) | Seg::Code(t) => t,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -115,5 +188,32 @@ mod tests {
         let out = plain(src);
         assert!(!out.contains('`'), "{out}");
         assert!(!out.contains('\n'), "{out}");
+    }
+
+    #[test]
+    fn a_tagged_template_is_one_code_segment_with_its_backticks() {
+        let segs = segments("Run const rows = await sql`select id limit 30`; then set `x` to 1.");
+        assert_eq!(
+            segs,
+            vec![
+                Seg::Text("Run const rows = await ".to_string()),
+                Seg::Code("sql`select id limit 30`".to_string()),
+                Seg::Text("; then set ".to_string()),
+                Seg::Code("x".to_string()),
+                Seg::Text(" to 1.".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_longer_run_wraps_code_that_holds_backticks() {
+        assert_eq!(
+            segments("Use `` echo `date` `` now"),
+            vec![
+                Seg::Text("Use ".to_string()),
+                Seg::Code("echo `date`".to_string()),
+                Seg::Text(" now".to_string()),
+            ]
+        );
     }
 }
