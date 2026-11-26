@@ -1,0 +1,850 @@
+//! The client-export evidence re-check (#559), against real git repositories.
+//!
+//! Every fixture is a throwaway repository with one commit; the stored report records that commit
+//! in `provenance.audited_refs`, the way a scan does. Names are neutral (`acme/portal`).
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use super::*;
+use crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE;
+use crate::onboard::{AuditedRef, Finding, MergedLocation, ScanReport};
+use crate::release_gate::tests::scan_report;
+use crate::report_export::{finding_key, DispositionWire, ReportOptions, ReviewedReport};
+use crate::scan_ledger::{FinderPieceCoverage, RuleTier};
+
+const REPO: &str = "acme/portal";
+const DET_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+
+/// A repository holding `src/db.ts` and `src/app.ts`; the commit's sha.
+fn fixture() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sha = crate::test_git::init_repo(
+        dir.path(),
+        &[
+            ("src/db.ts", "export const q = db.query(sql);\n"),
+            ("src/app.ts", "export const app = 1;\n"),
+            ("src/skipped.ts", "export const skipped = 1;\n"),
+        ],
+    );
+    (dir, sha)
+}
+
+fn model_row(path: &str, line: usize, snippet: &str) -> Finding {
+    Finding {
+        repo: REPO.to_string(),
+        path: path.to_string(),
+        line,
+        rule_id: "AI-RAW-SQL".to_string(),
+        severity: "low".to_string(),
+        snippet: snippet.to_string(),
+        detail: "Raw SQL \u{2014} Built from input.".to_string(),
+        ..Finding::default()
+    }
+}
+
+fn det_row(path: &str, line: usize, snippet: &str) -> Finding {
+    Finding {
+        rule_id: DET_RULE.to_string(),
+        severity: "high".to_string(),
+        ..model_row(path, line, snippet)
+    }
+}
+
+/// A sealed report of `rows` whose inspection read `sha`.
+fn sealed_with(rows: Vec<Finding>, sha: Option<&str>, dirty: bool) -> SealedReport {
+    let mut report: ScanReport = scan_report();
+    report.findings = rows;
+    report.provenance.audited_refs = vec![AuditedRef {
+        repo: REPO.to_string(),
+        sha: sha.map(str::to_string),
+        branch: Some("main".to_string()),
+        dirty,
+        ..AuditedRef::default()
+    }];
+    report
+        .ledger
+        .record_rule(REPO, DET_RULE, RuleTier::Deterministic, true, None, 1, 1);
+    report.ledger.record_finder_coverage(
+        REPO,
+        [FinderPieceCoverage {
+            piece: "p1".to_string(),
+            not_reviewed: 1,
+            not_reviewed_files: vec!["src/skipped.ts".to_string()],
+            ..FinderPieceCoverage::default()
+        }],
+    );
+    report.seal()
+}
+
+fn clones(dir: &Path) -> RepoClones {
+    RepoClones::from_sources([(REPO.to_string(), dir.to_path_buf())])
+}
+
+fn row<'a>(report: &'a SealedReport, path: &str, rule: &str) -> &'a Finding {
+    report
+        .findings
+        .iter()
+        .find(|f| f.path == path && f.rule_id == rule)
+        .unwrap_or_else(|| panic!("no {rule} row on {path} in the sealed report"))
+}
+
+fn hold_reason<'a>(report: &'a SealedReport, path: &str, rule: &str) -> Option<&'a str> {
+    row(report, path, rule)
+        .captures
+        .get(EVIDENCE_UNVERIFIED_CAPTURE)
+        .map(String::as_str)
+}
+
+async fn refusal(report: &SealedReport, clones: &RepoClones) -> RecheckRefusal {
+    recheck_for_client_export(report, clones)
+        .await
+        .expect_err("the re-check must refuse")
+}
+
+// ── The hold on a file that is absent at the commit ────────────────────────────────────────
+
+#[tokio::test]
+async fn a_model_row_on_a_file_absent_at_the_commit_is_held_with_the_path_and_commit() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/gone.ts", 4, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("the clone is at the commit");
+    let reason = hold_reason(&out, "src/gone.ts", "AI-RAW-SQL").expect("the row is held");
+    assert!(reason.contains("src/gone.ts"), "{reason}");
+    assert!(reason.contains(&sha[..12]), "{reason}");
+    assert!(
+        !reason.contains("missing file or setting"),
+        "a row that is not an absence finding gets the plain reason: {reason}"
+    );
+}
+
+#[tokio::test]
+async fn a_row_on_a_file_present_at_the_commit_is_not_held() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![
+            model_row("src/db.ts", 1, "db.query(sql)"),
+            det_row("src/app.ts", 1, "export const app = 1;"),
+        ],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(hold_reason(&out, "src/db.ts", "AI-RAW-SQL"), None);
+    assert_eq!(hold_reason(&out, "src/app.ts", DET_RULE), None);
+}
+
+#[tokio::test]
+async fn the_hold_adds_a_mark_and_changes_nothing_else_in_the_report() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![
+            model_row("src/gone.ts", 4, "db.query(sql)"),
+            model_row("src/db.ts", 1, "db.query(sql)"),
+        ],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(
+        out.findings.len(),
+        sealed.findings.len(),
+        "no row is dropped"
+    );
+    let strip = |findings: &[Finding]| {
+        let mut rows = findings.to_vec();
+        for f in &mut rows {
+            f.captures.remove(EVIDENCE_UNVERIFIED_CAPTURE);
+        }
+        serde_json::to_value(&rows).expect("rows serialize")
+    };
+    assert_eq!(
+        strip(&out.findings),
+        strip(&sealed.findings),
+        "line, quote, text and every other field are unchanged"
+    );
+    assert_eq!(
+        serde_json::to_value(&out.discarded).unwrap(),
+        serde_json::to_value(&sealed.discarded).unwrap()
+    );
+    assert_eq!(out.provenance, sealed.provenance);
+}
+
+#[tokio::test]
+async fn a_hold_the_stored_row_already_carries_keeps_its_own_reason() {
+    let (dir, sha) = fixture();
+    let mut stored = model_row("src/gone.ts", 4, "db.query(sql)");
+    stored.captures.insert(
+        EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
+        "the scan's own reason".to_string(),
+    );
+    let sealed = sealed_with(vec![stored], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(
+        hold_reason(&out, "src/gone.ts", "AI-RAW-SQL"),
+        Some("the scan's own reason")
+    );
+}
+
+#[tokio::test]
+async fn a_deterministic_row_on_an_absent_file_is_held_too() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![det_row("src/gone.ts", 4, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert!(hold_reason(&out, "src/gone.ts", DET_RULE).is_some());
+}
+
+#[tokio::test]
+async fn the_file_is_read_at_the_commit_not_in_the_working_tree() {
+    let (dir, sha) = fixture();
+    // Untracked, never committed: absent at the commit although it is on disk.
+    crate::test_git::write_file(dir.path(), "src/untracked.ts", "export const u = 1;\n");
+    // Committed, then deleted from the working tree: present at the commit.
+    std::fs::remove_file(dir.path().join("src/app.ts")).expect("delete in the working tree");
+    let sealed = sealed_with(
+        vec![
+            model_row("src/untracked.ts", 1, "export const u = 1;"),
+            model_row("src/app.ts", 1, "export const app = 1;"),
+        ],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("a clone dirty now is read at the commit, so it does not refuse");
+    assert!(hold_reason(&out, "src/untracked.ts", "AI-RAW-SQL").is_some());
+    assert_eq!(hold_reason(&out, "src/app.ts", "AI-RAW-SQL"), None);
+}
+
+#[tokio::test]
+async fn a_path_the_row_writes_with_dot_segments_is_read_as_the_file_it_names() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![
+            model_row("./src//db.ts", 1, "db.query(sql)"),
+            model_row("../outside.ts", 1, "db.query(sql)"),
+            model_row("/etc/passwd", 1, "db.query(sql)"),
+        ],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(hold_reason(&out, "./src//db.ts", "AI-RAW-SQL"), None);
+    assert!(hold_reason(&out, "../outside.ts", "AI-RAW-SQL").is_some());
+    assert!(hold_reason(&out, "/etc/passwd", "AI-RAW-SQL").is_some());
+}
+
+#[tokio::test]
+async fn a_placeholder_path_names_no_file_and_needs_no_clone() {
+    let sealed = sealed_with(vec![model_row("(repo)", 0, "no lockfile")], None, false);
+    let out = recheck_for_client_export(&sealed, &RepoClones::none())
+        .await
+        .expect("a row on no file is not checked");
+    assert_eq!(hold_reason(&out, "(repo)", "AI-RAW-SQL"), None);
+}
+
+// ── Absence findings ─────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn an_absence_finding_is_held_and_the_reason_says_the_finding_is_about_a_missing_file() {
+    let (dir, sha) = fixture();
+    let mut absent = model_row(
+        ".github/workflows/ci.yml",
+        0,
+        "no CI configuration committed",
+    );
+    absent.located = false;
+    let sealed = sealed_with(vec![absent], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    let reason = hold_reason(&out, ".github/workflows/ci.yml", "AI-RAW-SQL").expect("held");
+    assert!(reason.contains("missing file or setting"), "{reason}");
+    assert!(reason.contains(".github/workflows/ci.yml"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_row_with_no_cited_line_on_an_absent_file_reads_as_an_absence_finding() {
+    let (dir, sha) = fixture();
+    // `located` is true by default; the missing line alone marks it.
+    let absent = model_row("package-lock.json", 0, "no lockfile committed");
+    let sealed = sealed_with(vec![absent], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    let reason = hold_reason(&out, "package-lock.json", "AI-RAW-SQL").expect("held");
+    assert!(reason.contains("missing file or setting"), "{reason}");
+}
+
+// ── Absorbed places ──────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn an_absorbed_place_on_an_absent_file_holds_the_row_and_names_the_place() {
+    let (dir, sha) = fixture();
+    let mut merged = model_row("src/db.ts", 1, "db.query(sql)");
+    merged.also_locations = vec![
+        MergedLocation::site(
+            REPO,
+            "src/app.ts",
+            1,
+            "AI-RAW-SQL",
+            "export const app = 1;",
+            false,
+        ),
+        MergedLocation::site(REPO, "src/gone.ts", 7, "AI-RAW-SQL", "db.query(sql)", false),
+    ];
+    let sealed = sealed_with(vec![merged], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    let held = row(&out, "src/db.ts", "AI-RAW-SQL");
+    assert!(held.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE));
+    assert_eq!(
+        held.captures
+            .get(EVIDENCE_UNVERIFIED_SITES_CAPTURE)
+            .map(String::as_str),
+        Some("src/gone.ts:7"),
+        "only the absent place is named"
+    );
+}
+
+// ── Not-reviewed files: the approximation of "outside the admitted set" ──────────────────
+
+#[tokio::test]
+async fn a_model_row_on_a_not_reviewed_file_is_held_with_the_approximation_reason() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/skipped.ts", 1, "export const skipped = 1;")],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    let reason = hold_reason(&out, "src/skipped.ts", "AI-RAW-SQL").expect("held");
+    assert!(reason.contains("approximate"), "{reason}");
+    assert!(reason.contains("not reviewed"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_deterministic_row_on_the_same_not_reviewed_file_is_unchanged() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![
+            model_row("src/skipped.ts", 1, "export const skipped = 1;"),
+            det_row("src/skipped.ts", 1, "export const skipped = 1;"),
+        ],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert!(hold_reason(&out, "src/skipped.ts", "AI-RAW-SQL").is_some());
+    assert_eq!(
+        hold_reason(&out, "src/skipped.ts", DET_RULE),
+        None,
+        "a deterministic row keeps today's behavior on a not-reviewed file"
+    );
+}
+
+#[tokio::test]
+async fn a_model_row_on_a_reviewed_file_is_not_held_by_another_files_not_reviewed_entry() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(hold_reason(&out, "src/db.ts", "AI-RAW-SQL"), None);
+}
+
+#[tokio::test]
+async fn a_reviewer_written_row_counts_as_deterministic_for_the_not_reviewed_check() {
+    let (dir, sha) = fixture();
+    let mut by_hand = model_row("src/skipped.ts", 1, "export const skipped = 1;");
+    by_hand.rule_id = "AI-BY-HAND".to_string();
+    by_hand.captures.insert(
+        crate::report_export::overlay::PROVENANCE_CAPTURE.to_string(),
+        crate::report_export::overlay::REVIEWER_PROVENANCE.to_string(),
+    );
+    let sealed = sealed_with(vec![by_hand], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(hold_reason(&out, "src/skipped.ts", "AI-BY-HAND"), None);
+}
+
+// ── The clone is a precondition ──────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_missing_clone_refuses_naming_the_repository() {
+    let (_dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let refused = refusal(
+        &sealed,
+        &RepoClones::none().with_missing(REPO, "no local folder is set"),
+    )
+    .await;
+    assert_eq!(refused.reasons.len(), 1, "{refused}");
+    assert!(refused.reasons[0].starts_with(REPO), "{refused}");
+    assert!(refused.reasons[0].contains("no clone"), "{refused}");
+    assert!(
+        refused.reasons[0].contains("no local folder is set"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn a_folder_that_is_not_a_git_clone_refuses() {
+    let (_dir, sha) = fixture();
+    let plain = tempfile::tempdir().expect("temp dir");
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let refused = refusal(&sealed, &clones(plain.path())).await;
+    assert!(refused.reasons[0].contains("not a git clone"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_clone_at_another_commit_refuses_naming_both_commits() {
+    let (dir, sha) = fixture();
+    crate::test_git::write_file(dir.path(), "src/new.ts", "export const n = 1;\n");
+    let later = crate::test_git::commit_all(dir.path(), "later");
+    assert_ne!(later, sha);
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let refused = refusal(&sealed, &clones(dir.path())).await;
+    assert!(refused.reasons[0].contains("the clone is at"), "{refused}");
+    assert!(refused.reasons[0].contains(&later[..12]), "{refused}");
+    assert!(refused.reasons[0].contains(&sha[..12]), "{refused}");
+}
+
+#[tokio::test]
+async fn an_inspection_of_a_dirty_tree_refuses_with_that_reason() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        true,
+    );
+    let refused = refusal(&sealed, &clones(dir.path())).await;
+    assert!(
+        refused.reasons[0].contains("uncommitted changes"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn a_report_with_no_recorded_commit_refuses() {
+    let (dir, _sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        None,
+        false,
+    );
+    let refused = refusal(&sealed, &clones(dir.path())).await;
+    assert!(
+        refused.reasons[0].contains("no inspected commit"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn every_unreadable_repository_is_named_in_one_refusal() {
+    let (dir, sha) = fixture();
+    let mut other = model_row("src/x.ts", 1, "x");
+    other.repo = "acme/billing".to_string();
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)"), other],
+        Some(&sha),
+        false,
+    );
+    let refused = refusal(&sealed, &clones(dir.path())).await;
+    assert_eq!(refused.reasons.len(), 1, "{refused}");
+    assert!(refused.reasons[0].starts_with("acme/billing"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_dirty_clone_now_does_not_refuse_because_the_read_is_at_the_commit() {
+    let (dir, sha) = fixture();
+    crate::test_git::write_file(dir.path(), "src/db.ts", "export const changed = 1;\n");
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    assert!(recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .is_ok());
+}
+
+// ── The release gate: refused, then passes after a reviewer decision ─────────────────────
+
+fn client_options() -> ReportOptions {
+    ReportOptions {
+        client_name: "Example Client Ltd".to_string(),
+        ..ReportOptions::default()
+    }
+}
+
+fn gate_result(
+    sealed: &SealedReport,
+    dispositions: &HashMap<String, DispositionWire>,
+) -> Result<crate::release_gate::ReleasedZip, crate::release_gate::ReleaseError> {
+    let reviewed = ReviewedReport::unreviewed(sealed, dispositions);
+    let options = client_options();
+    let json = crate::report_export::build_report_json(&reviewed, None, &options);
+    let data = crate::report_export::render_data_json(&json).expect("data.json renders");
+    let package = crate::release_gate::assemble_package(
+        &reviewed,
+        None,
+        &options,
+        "acme-inspection",
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    crate::release_gate::release(package)
+}
+
+fn decided(sealed: &SealedReport, path: &str) -> HashMap<String, DispositionWire> {
+    HashMap::from([(
+        finding_key(row(sealed, path, "AI-RAW-SQL")),
+        DispositionWire {
+            state: "Confirmed".to_string(),
+            reason: "read it".to_string(),
+            ..DispositionWire::default()
+        },
+    )])
+}
+
+#[tokio::test]
+async fn a_held_row_refuses_the_client_export_and_a_reviewer_decision_releases_it() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/gone.ts", 4, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    // Before the re-check, the stored row carries no mark: the gate passes it.
+    assert!(
+        gate_result(&sealed, &HashMap::new()).is_ok(),
+        "the stored report passes the gate"
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    match gate_result(&out, &HashMap::new()) {
+        Err(crate::release_gate::ReleaseError::Blocked(failure)) => {
+            assert!(
+                failure.to_string().contains("src/gone.ts line 4"),
+                "{failure}"
+            );
+        }
+        other => panic!("a row on an absent file must refuse the client export: {other:?}"),
+    }
+    let released = gate_result(&out, &decided(&out, "src/gone.ts"));
+    assert!(
+        released.is_ok(),
+        "a reviewer decision releases the row: {:?}",
+        released.err()
+    );
+}
+
+#[tokio::test]
+async fn an_absence_finding_is_released_by_a_reviewer_decision() {
+    let (dir, sha) = fixture();
+    let mut absent = model_row("package-lock.json", 0, "no lockfile committed");
+    absent.located = false;
+    let sealed = sealed_with(vec![absent], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert!(matches!(
+        gate_result(&out, &HashMap::new()),
+        Err(crate::release_gate::ReleaseError::Blocked(_))
+    ));
+    assert!(gate_result(&out, &decided(&out, "package-lock.json")).is_ok());
+}
+
+// ── The server routes and the internal export ────────────────────────────────────────────
+
+fn route_state(sealed_report: ScanReport, clone: Option<&Path>) -> (crate::AppState, String) {
+    let state = crate::AppState::new(std::sync::Arc::new(crate::InMemoryStoryStore::new()))
+        .with_export_recheck(true);
+    let project = state
+        .projects
+        .create("Acme", vec![REPO.to_string()])
+        .expect("project created");
+    let project = state
+        .projects
+        .update(&project.id, |p| {
+            p.client_name = "Example Client Ltd".to_string()
+        })
+        .expect("project exists");
+    if let Some(dir) = clone {
+        state
+            .settings
+            .set_repo_path(REPO, Some(dir.display().to_string()));
+    }
+    state.set_last_scan(project.id.clone(), sealed_report);
+    (state, project.id)
+}
+
+fn stored_report(rows: Vec<Finding>, sha: &str) -> ScanReport {
+    let sealed = sealed_with(rows, Some(sha), false);
+    sealed.as_scan_report().clone()
+}
+
+async fn body_json(resp: axum::response::Response) -> (axum::http::StatusCode, serde_json::Value) {
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+fn request(dispositions: HashMap<String, DispositionWire>) -> axum::Json<crate::AuditReportReq> {
+    axum::Json(crate::AuditReportReq {
+        dispositions,
+        options: ReportOptions::default(),
+    })
+}
+
+async fn without_typst<F: std::future::Future>(fut: F) -> F::Output {
+    crate::report_export::TYPST_PROGRAM
+        .scope(std::path::PathBuf::from("/nonexistent/typst"), fut)
+        .await
+}
+
+#[tokio::test]
+async fn the_package_route_refuses_when_the_project_has_no_clone() {
+    let (_dir, sha) = fixture();
+    let (state, id) = route_state(
+        stored_report(vec![model_row("src/db.ts", 1, "db.query(sql)")], &sha),
+        None,
+    );
+    let resp = crate::export_product(
+        axum::extract::State(state),
+        axum::extract::Path(id),
+        request(HashMap::new()),
+    )
+    .await;
+    let (status, body) = body_json(resp).await;
+    assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["gate"], "evidence_recheck", "{body}");
+    assert!(body["message"].as_str().unwrap().contains(REPO), "{body}");
+}
+
+#[tokio::test]
+async fn the_package_route_refuses_a_row_on_an_absent_file_and_passes_it_once_decided() {
+    let (dir, sha) = fixture();
+    let rows = || vec![model_row("src/gone.ts", 4, "db.query(sql)")];
+    let (state, id) = route_state(stored_report(rows(), &sha), Some(dir.path()));
+    let resp = crate::export_product(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.clone()),
+        request(HashMap::new()),
+    )
+    .await;
+    let (status, body) = body_json(resp).await;
+    assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["gate"], "release", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("src/gone.ts line 4"),
+        "{body}"
+    );
+
+    // Decided: the route goes on to compile the PDF, which a missing Typst turns into a 500, never
+    // a 422 from the gate.
+    let sealed = sealed_with(rows(), Some(&sha), false);
+    let resp = without_typst(crate::export_product(
+        axum::extract::State(state),
+        axum::extract::Path(id),
+        request(decided(&sealed, "src/gone.ts")),
+    ))
+    .await;
+    assert_eq!(
+        resp.status(),
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        "a decided row passes the gate and reaches the PDF compile"
+    );
+}
+
+#[tokio::test]
+async fn the_pdf_route_refuses_when_the_project_has_no_clone() {
+    let (_dir, sha) = fixture();
+    let (state, id) = route_state(
+        stored_report(vec![model_row("src/db.ts", 1, "db.query(sql)")], &sha),
+        None,
+    );
+    let resp = crate::export_audit_report(
+        axum::extract::State(state),
+        axum::extract::Path(id),
+        request(HashMap::new()),
+    )
+    .await;
+    let (status, body) = body_json(resp).await;
+    assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["gate"], "evidence_recheck", "{body}");
+}
+
+#[tokio::test]
+async fn an_internal_export_is_not_rechecked() {
+    let (_dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/gone.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let (state, _id) = route_state(sealed.as_scan_report().clone(), None);
+    let options = ReportOptions {
+        internal: true,
+        ..client_options()
+    };
+    let out = crate::rechecked_for_client(&state, sealed.clone(), &options)
+        .await
+        .expect("an internal export needs no clone");
+    assert_eq!(
+        serde_json::to_value(&out.findings).unwrap(),
+        serde_json::to_value(&sealed.findings).unwrap(),
+        "an internal export is exactly the stored report"
+    );
+}
+
+#[tokio::test]
+async fn a_client_export_through_the_helper_is_rechecked_and_a_state_with_the_check_off_is_not() {
+    let (_dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let (state, _id) = route_state(sealed.as_scan_report().clone(), None);
+    assert!(
+        crate::rechecked_for_client(&state, sealed.clone(), &client_options())
+            .await
+            .is_err(),
+        "no clone refuses a client export"
+    );
+    assert!(crate::rechecked_for_client(
+        &state.clone().with_export_recheck(false),
+        sealed,
+        &client_options()
+    )
+    .await
+    .is_ok());
+}
+
+#[tokio::test]
+async fn a_semantic_row_under_a_floor_rule_id_is_model_written_for_the_not_reviewed_check() {
+    let (dir, sha) = fixture();
+    // The ledger records DET_RULE as Deterministic, but this row says the model produced it.
+    let mut engine_row = det_row("src/skipped.ts", 1, "export const skipped = 1;");
+    engine_row.captures.insert(
+        crate::onboard::PRODUCED_TIER_CAPTURE.to_string(),
+        "semantic".to_string(),
+    );
+    let sealed = sealed_with(vec![engine_row], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    let reason = hold_reason(&out, "src/skipped.ts", DET_RULE).expect("held");
+    assert!(reason.contains("approximate"), "{reason}");
+}
+
+#[tokio::test]
+async fn an_agent_finder_row_is_model_written_even_under_a_deterministic_rule_id() {
+    let (dir, sha) = fixture();
+    let mut finder_row = det_row("src/skipped.ts", 1, "export const skipped = 1;");
+    finder_row.captures.insert(
+        crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE.to_string(),
+        "p1".to_string(),
+    );
+    let sealed = sealed_with(vec![finder_row], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert!(hold_reason(&out, "src/skipped.ts", DET_RULE).is_some());
+}
+
+#[tokio::test]
+async fn an_absorbed_place_on_a_not_reviewed_file_holds_a_model_row() {
+    let (dir, sha) = fixture();
+    let mut merged = model_row("src/db.ts", 1, "db.query(sql)");
+    merged.also_locations = vec![MergedLocation::site(
+        REPO,
+        "src/skipped.ts",
+        1,
+        "AI-RAW-SQL",
+        "export const skipped = 1;",
+        false,
+    )];
+    let sealed = sealed_with(vec![merged], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    let held = row(&out, "src/db.ts", "AI-RAW-SQL");
+    assert!(held.captures[EVIDENCE_UNVERIFIED_CAPTURE].contains("approximate"));
+    assert_eq!(
+        held.captures[EVIDENCE_UNVERIFIED_SITES_CAPTURE],
+        "src/skipped.ts:1"
+    );
+}
+
+#[tokio::test]
+async fn an_absorbed_place_on_a_not_reviewed_file_leaves_a_deterministic_row_alone() {
+    let (dir, sha) = fixture();
+    let mut merged = det_row("src/db.ts", 1, "db.query(sql)");
+    merged.also_locations = vec![MergedLocation::site(
+        REPO,
+        "src/skipped.ts",
+        1,
+        DET_RULE,
+        "export const skipped = 1;",
+        false,
+    )];
+    let sealed = sealed_with(vec![merged], Some(&sha), false);
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(hold_reason(&out, "src/db.ts", DET_RULE), None);
+}

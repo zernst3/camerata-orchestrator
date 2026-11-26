@@ -153,6 +153,7 @@ pub mod credentials;
 /// A10: a finding the engine throws out is kept, marked and left out of the client export, never
 /// deleted. See the module doc comment.
 pub mod engine_discard;
+pub mod export_recheck;
 /// D3: the standard JavaScript, Web and Node API names and the ESLint rule names a fix may use
 /// without them being in the finding's evidence.
 pub(crate) mod fix_standard_names;
@@ -382,6 +383,11 @@ pub struct AppState {
     /// request. Only a successful login is cached; a token-less / failed lookup leaves it
     /// `None` so a later request (after a token is set) can still resolve it.
     github_login_cache: Arc<std::sync::Mutex<Option<String>>>,
+    /// Test-only switch: the client-export evidence re-check ([`crate::export_recheck`], #559) is
+    /// off by default in the server crate's own unit tests, whose fixtures carry no clone. The
+    /// field does not exist outside `cfg(test)`, so a build that ships always re-checks.
+    #[cfg(test)]
+    export_recheck: bool,
 }
 
 impl AppState {
@@ -438,7 +444,17 @@ impl AppState {
             rate_limiter: Arc::new(crate::rate_limit::ProviderRateLimiter::new()),
             // The authenticated login is resolved lazily on the first `/api/me`.
             github_login_cache: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(test)]
+            export_recheck: false,
         }
+    }
+
+    /// This state with the client-export evidence re-check on or off. Unit tests only.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_export_recheck(mut self, on: bool) -> Self {
+        self.export_recheck = on;
+        self
     }
 
     /// The keyless CLI-transport FLOOR `Llm` (kept for hermetic tests and label-only probes).
@@ -4024,6 +4040,12 @@ async fn export_audit_report(
     // carries, built by the same code (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
 
+    // A client export re-checks each row's evidence against the clone at the inspected commit.
+    let report = match rechecked_for_client(&state, report, &req.options).await {
+        Ok(report) => report,
+        Err(response) => return response,
+    };
+
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
     let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
@@ -4160,6 +4182,55 @@ async fn gated_release(
         }
     };
     Ok(GatedExport { released, pdf })
+}
+
+/// The client-export evidence re-check ([`crate::export_recheck`]): the report with the hold marks
+/// added, or the 422 `{ ok: false, gate: "evidence_recheck", message, reasons }` when a repository
+/// could not be read. An internal export, and a state with the re-check off, get the report back
+/// unchanged.
+async fn rechecked_for_client(
+    state: &AppState,
+    report: crate::onboard::SealedReport,
+    options: &crate::report_export::ReportOptions,
+) -> Result<crate::onboard::SealedReport, Response> {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+
+    #[cfg(test)]
+    {
+        if !state.export_recheck {
+            return Ok(report);
+        }
+    }
+    if options.internal {
+        return Ok(report);
+    }
+    let mut repos: Vec<String> = report.repos.clone();
+    for f in &report.findings {
+        repos.push(f.repo.clone());
+        repos.extend(f.also_locations.iter().map(|s| s.repo.clone()));
+    }
+    repos.retain(|r| !r.is_empty());
+    repos.sort();
+    repos.dedup();
+    let found = resolve_local_sources(state, &repos);
+    let mut clones = crate::export_recheck::RepoClones::from_sources(found.sources);
+    for (repo, why) in &found.unresolved {
+        clones = clones.with_missing(repo, why);
+    }
+    match crate::export_recheck::recheck_for_client_export(&report, &clones).await {
+        Ok(rechecked) => Ok(rechecked),
+        Err(refusal) => Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({
+                "ok": false,
+                "gate": "evidence_recheck",
+                "message": refusal.to_string(),
+                "reasons": refusal.reasons,
+            })),
+        )
+            .into_response()),
+    }
 }
 
 /// The reviewer's overlay over a sealed report, for an export: the decisions and edits of the
@@ -4361,6 +4432,11 @@ async fn export_product(
     // --export` and the sample generator: see `gated_release`.
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
+    // A client export re-checks each row's evidence against the clone at the inspected commit.
+    let report = match rechecked_for_client(&state, report, &req.options).await {
+        Ok(report) => report,
+        Err(response) => return response,
+    };
     let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
     let released = match gated_release(&reviewed, corpus.as_ref(), &req.options).await {
         Ok(gated) => gated.released,
