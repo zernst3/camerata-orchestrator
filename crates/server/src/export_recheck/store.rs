@@ -103,7 +103,8 @@ impl RecheckHoldStore {
     }
 
     /// Make the recorded holds of `project` exactly `found`: a hold the store already had keeps
-    /// the time it was first recorded; a new one is recorded at `now`; one no longer found is
+    /// the time it was first recorded unless its reason changed or it grew an absent place (it
+    /// then counts as new); a new one is recorded at `now`; one no longer found is
     /// dropped. Persisted before the mirror changes; an error leaves the store as it was.
     pub fn sync(
         &self,
@@ -120,8 +121,15 @@ impl RecheckHoldStore {
         let mut newly_held = Vec::new();
         for hold in found {
             let since = match old.get(&hold.key) {
-                Some(existing) => existing.since.clone(),
-                None => {
+                // A hold that grew a place or changed its reason is a new finding about the row:
+                // the decisions made before it did not know of it.
+                Some(existing)
+                    if existing.reason == hold.reason
+                        && hold.sites.iter().all(|s| existing.sites.contains(s)) =>
+                {
+                    existing.since.clone()
+                }
+                _ => {
                     newly_held.push(hold.clone());
                     now.to_string()
                 }

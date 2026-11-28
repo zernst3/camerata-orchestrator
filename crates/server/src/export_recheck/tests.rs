@@ -1363,6 +1363,40 @@ fn a_hold_keeps_the_time_it_was_first_recorded_and_a_new_one_is_reported() {
 }
 
 #[test]
+fn a_hold_that_grows_a_new_place_or_a_new_reason_is_a_new_hold_with_a_new_time() {
+    let store = RecheckHoldStore::new();
+    store
+        .sync("p", &[found("k1")], "2026-11-26T09:00:00Z")
+        .unwrap();
+    // A new absent absorbed place on the same row.
+    let mut grown = found("k1");
+    grown.sites = vec!["src/gone.ts:7".to_string()];
+    let out = store
+        .sync("p", &[grown.clone()], "2026-11-26T10:00:00Z")
+        .unwrap();
+    assert_eq!(out.newly_held.len(), 1, "a grown hold is reported as new");
+    assert_eq!(store.get("p")["k1"].since, "2026-11-26T10:00:00Z");
+    // The same again: nothing grew, the time stays.
+    let out = store
+        .sync("p", &[grown.clone()], "2026-11-26T11:00:00Z")
+        .unwrap();
+    assert!(out.newly_held.is_empty());
+    assert_eq!(store.get("p")["k1"].since, "2026-11-26T10:00:00Z");
+    // A place dropped from the hold is not growth.
+    let out = store
+        .sync("p", &[found("k1")], "2026-11-26T12:00:00Z")
+        .unwrap();
+    assert!(out.newly_held.is_empty());
+    assert_eq!(store.get("p")["k1"].since, "2026-11-26T10:00:00Z");
+    // A different reason is a different hold.
+    let mut other = found("k1");
+    other.reason = "another reason".to_string();
+    let out = store.sync("p", &[other], "2026-11-26T13:00:00Z").unwrap();
+    assert_eq!(out.newly_held.len(), 1);
+    assert_eq!(store.get("p")["k1"].since, "2026-11-26T13:00:00Z");
+}
+
+#[test]
 fn recorded_holds_survive_a_restart() {
     let dir = tempfile::tempdir().expect("temp dir");
     let store = RecheckHoldStore::at(dir.path().join("holds"));
