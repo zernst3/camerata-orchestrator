@@ -41,8 +41,10 @@
 //! closed: structural cases first (a tool preview, a reviewer's own row), then a row the model
 //! wrote (a stored `produced_tier` of `semantic`, or an agent-finder row), then the dependency and
 //! runtime rule ids, then the tier the ledger records for the rule, and anything else is
-//! model-written. Confidence is never read. The model-row birth mark #546 adds
-//! (`model_written`) belongs in the second step; it is not on this base, so merge it there.
+//! model-written. Confidence is never read. The model-row birth mark (`model_written`, #546), an
+//! `AI-` rule id and an agent row count in the second step, so this and the scan's evidence check
+//! (#546) read a row the same way. A row the scan already marked is not marked again: one rule,
+//! one hold, released by the same decision.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -62,10 +64,6 @@ pub use store::{HoldRecord, RecheckHoldStore, SyncOutcome};
 /// re-check hold; the row also carries [`EVIDENCE_UNVERIFIED_CAPTURE`]. A bookkeeping key
 /// (`ai_audit::BOOKKEEPING_CAPTURE_KEYS`).
 pub const RECHECK_SINCE_CAPTURE: &str = "evidence_recheck_since";
-
-/// The paths a row carries when it is about no file. Only these (and an empty path) skip the
-/// check; any other parenthesised path is checked like a file.
-pub const PLACEHOLDER_PATHS: [&str; 3] = ["(repo)", "(scan preview)", "(unknown lockfile)"];
 
 /// Where each repository's clone is on this machine, for the repositories that have one, and why
 /// the others do not.
@@ -181,8 +179,7 @@ fn short(sha: &str) -> &str {
 
 /// Whether `path` names no file: empty, or one of the defined placeholders.
 fn is_placeholder(path: &str) -> bool {
-    let p = path.trim();
-    p.is_empty() || PLACEHOLDER_PATHS.contains(&p)
+    crate::onboard::placeholder_paths::is_placeholder(path)
 }
 
 /// `path` with leading `./` segments, doubled and trailing slashes removed. `None` when it is
@@ -223,8 +220,12 @@ fn deterministic_rules(sealed: &SealedReport) -> BTreeSet<String> {
 /// itself carries.
 fn model_marked(f: &Finding) -> bool {
     f.captures
-        .get(crate::onboard::PRODUCED_TIER_CAPTURE)
-        .is_some_and(|v| v == "semantic")
+        .contains_key(crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE)
+        || f.rule_id.starts_with("AI-")
+        || crate::possible_false_positive::is_agent_row(f)
+        || f.captures
+            .get(crate::onboard::PRODUCED_TIER_CAPTURE)
+            .is_some_and(|v| v == "semantic")
         || f.captures
             .contains_key(crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE)
         || f.captures
@@ -412,10 +413,20 @@ fn not_reviewed_by_repo(sealed: &SealedReport) -> HashMap<&str, BTreeSet<String>
 /// What the not-reviewed approximation says about a model-written row's place, if anything.
 fn outside_admitted(
     coverage: &HashMap<&str, BTreeSet<String>>,
+    f: &Finding,
     repo: &str,
     path: &str,
 ) -> Option<String> {
     match coverage.get(repo) {
+        // A row the model run marked at birth (#546) went through the scan's own admitted-file
+        // check, which holds an unadmitted file with its own mark; with no finder coverage there
+        // is nothing more to approximate from. Older rows carry no mark, so they are held.
+        None if f
+            .captures
+            .contains_key(crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE) =>
+        {
+            None
+        }
         None => Some(no_coverage_reason(path)),
         Some(set) => clean_path(path)
             .is_some_and(|c| set.contains(&c))
@@ -475,7 +486,7 @@ pub async fn find_holds(
                     absent_reason(place.path, &repo_ready.sha)
                 });
             } else if model_written {
-                reason = outside_admitted(&coverage, place.repo, place.path);
+                reason = outside_admitted(&coverage, f, place.repo, place.path);
             }
         }
         for (i, place) in site_places(f) {
@@ -485,19 +496,35 @@ pub async fn find_holds(
                 .map_err(|e| read_failed(place.repo, e))?;
             let outside = present
                 && model_written
-                && outside_admitted(&coverage, place.repo, place.path).is_some();
+                && outside_admitted(&coverage, f, place.repo, place.path).is_some();
             if !present || outside {
                 let site = &f.also_locations[i];
                 sites.push(format!("{}:{}", site.path, site.line));
                 if reason.is_none() {
                     reason = Some(if outside {
-                        outside_admitted(&coverage, place.repo, place.path)
+                        outside_admitted(&coverage, f, place.repo, place.path)
                             .unwrap_or_else(|| ABSORBED_ABSENT_REASON.to_string())
                     } else {
                         ABSORBED_ABSENT_REASON.to_string()
                     });
                 }
             }
+        }
+        // One rule with the scan's own mark (#546): a row the scan already holds (marked, and not
+        // by an earlier re-check) is released by any reviewer decision, so the re-check adds no
+        // second hold on it, unless it names an absorbed place the scan's mark does not list.
+        let scan_marked = f.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE)
+            && !f.captures.contains_key(RECHECK_SINCE_CAPTURE);
+        let sites_listed = {
+            let listed = f
+                .captures
+                .get(EVIDENCE_UNVERIFIED_SITES_CAPTURE)
+                .map(String::as_str)
+                .unwrap_or("");
+            sites.iter().all(|s| listed.lines().any(|l| l == s))
+        };
+        if scan_marked && sites_listed {
+            continue;
         }
         if let Some(reason) = reason {
             found.push(FoundHold {

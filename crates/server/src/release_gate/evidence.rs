@@ -100,10 +100,7 @@ pub fn unverified_without_decision(
                          Open it, then confirm it, correct it or mark it a false positive",
                         f.captures
                             .get(EVIDENCE_UNVERIFIED_SITES_CAPTURE)
-                            .map(|sites| format!(
-                                "; places held: {}",
-                                sites.replace('\n', ", ")
-                            ))
+                            .map(|sites| format!("; places held: {}", sites.replace('\n', ", ")))
                             .unwrap_or_default(),
                     ),
                     Some(f.rule_id.clone()),

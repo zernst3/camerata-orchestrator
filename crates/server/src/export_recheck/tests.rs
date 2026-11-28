@@ -208,6 +208,42 @@ async fn a_hold_the_stored_row_already_carries_keeps_its_own_reason() {
         hold_reason(&out, "src/gone.ts", "AI-RAW-SQL"),
         Some("the scan's own reason")
     );
+    // One rule with the scan's mark (#546): the scan already holds the row, so any reviewer
+    // decision releases it and the re-check records no second hold with a later time.
+    assert!(
+        !row(&out, "src/gone.ts", "AI-RAW-SQL")
+            .captures
+            .contains_key(RECHECK_SINCE_CAPTURE),
+        "a row the scan already holds gets no re-check hold"
+    );
+    let found = find_holds(&sealed, &sealed.findings, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[tokio::test]
+async fn a_scan_marked_row_with_an_absorbed_place_the_scan_did_not_list_is_still_held() {
+    let (dir, sha) = fixture();
+    let mut stored = model_row("src/app.ts", 1, "app");
+    stored.captures.insert(
+        EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
+        "the scan's own reason".to_string(),
+    );
+    stored.also_locations.push(MergedLocation::site(
+        REPO,
+        "src/gone.ts",
+        2,
+        "AI-RAW-SQL",
+        "db.query(sql)",
+        false,
+    ));
+    let sealed = sealed_with(vec![stored], Some(&sha), false);
+    let found = find_holds(&sealed, &sealed.findings, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].sites, vec!["src/gone.ts:2".to_string()]);
 }
 
 #[tokio::test]
@@ -1356,4 +1392,26 @@ fn marking_extends_the_absorbed_places_a_row_already_carries() {
         "src/a.ts:1\nsrc/gone.ts:7"
     );
     assert_eq!(rows[0].captures[RECHECK_SINCE_CAPTURE], HOLD_TIME);
+}
+
+#[tokio::test]
+async fn a_birth_marked_model_row_with_no_finder_coverage_is_left_to_the_scans_own_check() {
+    let (dir, sha) = fixture();
+    let mut marked = model_row("src/app.ts", 1, "app");
+    marked.captures.insert(
+        crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE.to_string(),
+        "1".to_string(),
+    );
+    let unmarked = model_row("src/db.ts", 1, "db.query(sql)");
+    let sealed = sealed_with(vec![marked, unmarked], Some(&sha), false);
+    let sealed = sealed.overlaid(|r| {
+        let mut ledger = crate::scan_ledger::ScanLedger::new();
+        ledger.record_rule(REPO, DET_RULE, RuleTier::Deterministic, true, None, 1, 1);
+        r.ledger = ledger;
+    });
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    assert_eq!(hold_reason(&out, "src/app.ts", "AI-RAW-SQL"), None);
+    assert!(hold_reason(&out, "src/db.ts", "AI-RAW-SQL").is_some());
 }

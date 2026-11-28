@@ -59,7 +59,7 @@ fn clone_with_commit() -> (tempfile::TempDir, String) {
 async fn a_client_export_with_no_clone_is_refused_naming_the_repository() {
     let (_dir, sha) = clone_with_commit();
     let sealed = report(vec![row("src/db.ts", 1)], &sha);
-    let err = release_product_export(&sealed, None, None, CLIENT, false, &RepoClones::none())
+    let err = release_product_export(&sealed, None, None, CLIENT, false, &RepoClones::none(), &[])
         .await
         .expect_err("no clone must refuse a client export");
     match err {
@@ -78,7 +78,7 @@ async fn a_client_export_with_the_clone_at_another_commit_is_refused() {
     camerata_server::test_git::commit_all(dir.path(), "later");
     let sealed = report(vec![row("src/db.ts", 1)], &sha);
     let clones = RepoClones::from_sources([(REPO.to_string(), dir.path().to_path_buf())]);
-    let err = release_product_export(&sealed, None, None, CLIENT, false, &clones)
+    let err = release_product_export(&sealed, None, None, CLIENT, false, &clones, &[])
         .await
         .expect_err("a clone at another commit must refuse");
     assert!(err.to_string().contains("the clone is at"), "{err}");
@@ -89,7 +89,7 @@ async fn a_client_export_holds_a_row_on_a_file_absent_at_the_commit() {
     let (dir, sha) = clone_with_commit();
     let sealed = report(vec![row("src/gone.ts", 4)], &sha);
     let clones = RepoClones::from_sources([(REPO.to_string(), dir.path().to_path_buf())]);
-    let err = release_product_export(&sealed, None, None, CLIENT, false, &clones)
+    let err = release_product_export(&sealed, None, None, CLIENT, false, &clones, &[])
         .await
         .expect_err("a held row with no reviewer decision must refuse the export");
     match err {
@@ -110,7 +110,7 @@ async fn an_internal_export_is_not_rechecked() {
     // No clone at all: a client export would be refused. An internal one is not re-checked, so
     // whatever it returns (a zip, or a Typst error on a machine without Typst) is not the refusal.
     let result =
-        release_product_export(&sealed, None, None, CLIENT, true, &RepoClones::none()).await;
+        release_product_export(&sealed, None, None, CLIENT, true, &RepoClones::none(), &[]).await;
     if let Err(e) = result {
         assert!(!e.to_string().contains("could not be re-checked"), "{e}");
     }
