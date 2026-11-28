@@ -150,6 +150,12 @@ pub fn review_fixture(n_sql: usize) -> ReviewFixture {
     let files: Vec<(&str, &str)> = paths.iter().map(|p| (*p, "fn main() {}\n")).collect();
     let sha = camerata_server::test_git::init_repo(clone_dir.path(), &files);
     report.provenance.audited_refs[0].sha = Some(sha);
+    // The run reviewed every file the rows cite (an empty not-reviewed list): the re-check reads a
+    // model-written row of a report with no finder coverage as outside the admitted set.
+    report.ledger.record_finder_coverage(
+        REPO,
+        [camerata_server::scan_ledger::FinderPieceCoverage::default()],
+    );
     state
         .settings()
         .set_repo_path(REPO, Some(clone_dir.path().display().to_string()));

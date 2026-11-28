@@ -847,42 +847,46 @@ pub async fn build_product_export_bytes(
     report: &camerata_server::onboard::SealedReport,
     corpus: Option<&camerata_rules::RuleSet>,
     client: &str,
+    clones: &camerata_server::export_recheck::RepoClones,
 ) -> Result<(String, Vec<u8>), InspectError> {
-    // The fixture and equivalence entry point: it holds no clones, so it does not re-check the
-    // evidence against the inspected code. The real export (`run_inspect_with_key_presence`)
-    // always passes its clones to `release_product_export`.
-    let released = release_product_export(report, corpus, None, client, false, None).await?;
+    let released = release_product_export(report, corpus, None, client, false, clones).await?;
     Ok((released.stem, released.bytes))
 }
 
 /// [`build_product_export_bytes`] with the gate's record of what it checked kept, for the
-/// operator-facing summary line. `clones` are the inspected repositories' folders: a client export
-/// (`internal` false) re-checks each row's evidence against them and is refused when one cannot be
-/// read (`None` skips the re-check, for the fixture entry point only). `pub` so the integration
-/// tests can drive the export without a scan.
+/// operator-facing summary line. `clones` are the inspected repositories' folders and are always
+/// required: a client export (`internal` false) re-checks each row's evidence against them and is
+/// refused when one cannot be read. There is no way to skip the re-check on a client export. `pub`
+/// so the integration tests can drive the export without a scan.
 pub async fn release_product_export(
     report: &camerata_server::onboard::SealedReport,
     corpus: Option<&camerata_rules::RuleSet>,
     model: Option<camerata_server::ModelRecord>,
     client: &str,
     internal: bool,
-    clones: Option<&camerata_server::export_recheck::RepoClones>,
+    clones: &camerata_server::export_recheck::RepoClones,
 ) -> Result<camerata_server::release_gate::ReleasedZip, InspectError> {
-    // A client export re-checks each row's evidence against the clone at the inspected commit
-    // (#559); a clone that cannot be read refuses the export. The operator's own (internal)
-    // review is not re-checked.
-    let rechecked;
-    let report = match clones.filter(|_| !internal) {
-        Some(clones) => {
-            rechecked = camerata_server::export_recheck::recheck_for_client_export(report, clones)
-                .await
-                .map_err(|refusal| InspectError::Failed(refusal.to_string()))?;
-            &rechecked
-        }
-        None => report,
-    };
     let dispositions: HashMap<String, camerata_server::report_export::DispositionWire> =
         HashMap::new();
+    let mut reviewed =
+        camerata_server::report_export::ReviewedReport::unreviewed(report, &dispositions);
+    // A client export re-checks each row's evidence against the clone at the inspected commit
+    // (#559); a clone that cannot be read refuses the export, and a row it holds has no reviewer
+    // decision here, so the release gate refuses the export naming it. The operator's own
+    // (internal) review is not re-checked.
+    if !internal {
+        let holds = camerata_server::export_recheck::find_holds(
+            report,
+            &reviewed.report().findings,
+            clones,
+        )
+        .await
+        .map_err(|refusal| InspectError::Failed(refusal.to_string()))?;
+        reviewed = reviewed.with_recheck_holds(&camerata_server::export_recheck::records_at(
+            &holds,
+            &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        ));
+    }
     let mut options = ReportOptions::default();
     options.apply_env_defaults();
     options.model = model;
@@ -892,7 +896,7 @@ pub async fn release_product_export(
     options.internal = internal;
 
     let package = camerata_server::release_gate::build_product_package(
-        &camerata_server::report_export::ReviewedReport::unreviewed(report, &dispositions),
+        &reviewed,
         corpus,
         &options,
     )
@@ -1771,9 +1775,7 @@ pub async fn run_inspect_pipeline_with(
         Some(model_record),
         &args.client,
         !args.client_engagement,
-        Some(&camerata_server::export_recheck::RepoClones::from_sources(
-            sources.iter().cloned(),
-        )),
+        &camerata_server::export_recheck::RepoClones::from_sources(sources.iter().cloned()),
     )
     .await
     {

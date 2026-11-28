@@ -179,10 +179,16 @@ fn the_check_takes_its_decisions_from_any_store() {
         fn has_decision(&self, _: &Finding) -> bool {
             true
         }
+        fn has_decision_since(&self, _: &Finding, _: &str) -> bool {
+            true
+        }
     }
     struct DecidesNothing;
     impl ReviewerDecisions for DecidesNothing {
         fn has_decision(&self, _: &Finding) -> bool {
+            false
+        }
+        fn has_decision_since(&self, _: &Finding, _: &str) -> bool {
             false
         }
     }

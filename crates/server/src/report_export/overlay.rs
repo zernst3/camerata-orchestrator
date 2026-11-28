@@ -172,6 +172,31 @@ impl ReviewedReport {
         self
     }
 
+    /// This report with the export re-check's recorded holds marked on the rows they name
+    /// ([`crate::export_recheck::mark_rows`]) and the review levels worked out again: a held row
+    /// is not "engine verified". Every caller that holds the hold store applies it before the gate
+    /// or the read model looks at the report, so the review screens, the export panel, the batch
+    /// exclusion and the gate all see the same holds.
+    #[must_use]
+    pub fn with_recheck_holds(
+        mut self,
+        holds: &std::collections::BTreeMap<String, crate::export_recheck::HoldRecord>,
+    ) -> Self {
+        if holds.is_empty() {
+            return self;
+        }
+        self.report = self
+            .report
+            .overlaid(|r| crate::export_recheck::mark_rows(&mut r.findings, holds));
+        self.levels = compute_levels(
+            self.report.as_scan_report(),
+            &self.records,
+            &self.applied,
+            self.legacy.then_some(&self.dispositions),
+        );
+        self
+    }
+
     /// The reviewer's decisions as the exporters read them, by site key.
     pub fn dispositions(&self) -> &HashMap<String, DispositionWire> {
         &self.dispositions
@@ -269,6 +294,11 @@ impl ReviewerDecisions for ReviewedReport {
     fn has_decision(&self, finding: &Finding) -> bool {
         self.decided.has_decision(finding)
             || (self.legacy && self.dispositions.has_decision(finding))
+    }
+
+    fn has_decision_since(&self, finding: &Finding, since: &str) -> bool {
+        self.decided.has_decision_since(finding, since)
+            || (self.legacy && self.dispositions.has_decision_since(finding, since))
     }
 }
 

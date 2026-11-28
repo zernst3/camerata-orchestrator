@@ -150,7 +150,9 @@ pub(crate) fn review_of(
         state
             .engine_check
             .evidence_for(id, &latest.id, state.edits.active(id)),
-    );
+    )
+    // The holds the export re-check recorded, so the screen shows what the export refuses.
+    .with_recheck_holds(&state.recheck_holds().get(id));
     (sealed, reviewed)
 }
 

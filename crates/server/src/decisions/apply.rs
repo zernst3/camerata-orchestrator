@@ -172,7 +172,8 @@ fn blank(key: &str) -> SiteStanding {
 /// row is decided when a decision applies to its site key. The gate does not read this yet.
 #[derive(Debug, Clone)]
 pub struct StoreDecisions {
-    decided: HashSet<String>,
+    /// Each decided key with the time its effective record was made.
+    decided: BTreeMap<String, String>,
 }
 
 impl StoreDecisions {
@@ -185,8 +186,8 @@ impl StoreDecisions {
     /// finding decides nothing; a merge does.
     pub fn from_records(records: &[Decision]) -> Self {
         let decided = effective_by_key(records)
-            .keys()
-            .map(|k| (*k).to_string())
+            .iter()
+            .map(|(k, d)| ((*k).to_string(), d.decided_at.clone()))
             .collect();
         Self { decided }
     }
@@ -194,7 +195,13 @@ impl StoreDecisions {
 
 impl ReviewerDecisions for StoreDecisions {
     fn has_decision(&self, finding: &Finding) -> bool {
-        self.decided.contains(&finding_key(finding))
+        self.decided.contains_key(&finding_key(finding))
+    }
+
+    fn has_decision_since(&self, finding: &Finding, since: &str) -> bool {
+        self.decided
+            .get(&finding_key(finding))
+            .is_some_and(|at| at.as_str() > since)
     }
 }
 

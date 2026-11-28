@@ -88,7 +88,7 @@ fn finding(rule_id: &str, repo: &str, path: &str, line: usize, severity: &str) -
 /// constructor via struct mutation, the same pattern several HTTP handlers in
 /// `crates/server/src/lib.rs` already use (`let mut r = ScanReport::gated(&repos); r.gated =
 /// false; ...`).
-fn fixture_report() -> ScanReport {
+fn fixture_report(sha: &str) -> ScanReport {
     let repos = vec!["fixture/inspect-equivalence".to_string()];
     let mut report = ScanReport::gated(&repos);
     report.gated = false;
@@ -113,7 +113,7 @@ fn fixture_report() -> ScanReport {
     report.provenance = ScanProvenance {
         audited_refs: vec![AuditedRef {
             repo: repos[0].clone(),
-            sha: Some("abc1234567890abc1234567890abc1234567890".to_string()),
+            sha: Some(sha.to_string()),
             branch: Some("main".to_string()),
             dirty: false,
             ..AuditedRef::default()
@@ -127,7 +127,34 @@ fn fixture_report() -> ScanReport {
         finished_at: "2026-01-01T00:05:00Z".to_string(),
         ..Default::default()
     };
+    // The two rules are the engine's own (deterministic), so the client export's evidence
+    // re-check does not read these rows as the model's.
+    for rule in ["SEC-NO-HARDCODED-SECRETS-1", "ARCH-NO-SECRETS-IN-URL-1"] {
+        report.ledger.record_rule(
+            &repos[0],
+            rule,
+            camerata_server::scan_ledger::RuleTier::Deterministic,
+            true,
+            None,
+            1,
+            1,
+        );
+    }
     report
+}
+
+/// A real clone at a real commit holding the files the fixture's rows cite, so the CLI's client
+/// export can re-check them. Returns the folder and the commit.
+fn fixture_clone() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sha = camerata_server::test_git::init_repo(
+        dir.path(),
+        &[
+            ("src/config.rs", "let secret = \"literal\";\n"),
+            ("src/client.rs", "let secret = \"literal\";\n"),
+        ],
+    );
+    (dir, sha)
 }
 
 /// The server path: `export_product`'s HTTP handler body (`crates/server/src/lib.rs`) is
@@ -289,11 +316,17 @@ async fn cli_export_assembly_matches_the_server_product_export_path_byte_for_byt
         return;
     }
 
-    let report = fixture_report();
+    let (clone, sha) = fixture_clone();
+    let report = fixture_report(&sha);
+    let clones = camerata_server::export_recheck::RepoClones::from_sources([(
+        "fixture/inspect-equivalence".to_string(),
+        clone.path().to_path_buf(),
+    )]);
 
-    let (cli_stem, cli_zip) = build_product_export_bytes(&report.clone().seal(), None, CLIENT)
-        .await
-        .expect("the CLI's export assembly must succeed");
+    let (cli_stem, cli_zip) =
+        build_product_export_bytes(&report.clone().seal(), None, CLIENT, &clones)
+            .await
+            .expect("the CLI's export assembly must succeed");
     let (server_stem, server_zip) = server_path_export(&report).await;
 
     assert_eq!(

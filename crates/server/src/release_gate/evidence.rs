@@ -29,6 +29,12 @@ pub trait ReviewerDecisions {
     /// marked it a false positive. A row nobody has touched is not decided, and neither is one
     /// whose recorded state this build cannot read.
     fn has_decision(&self, finding: &Finding) -> bool;
+
+    /// Whether the reviewer decided `finding` AFTER `since` (an RFC 3339 time). A hold the export
+    /// re-check recorded (#559) is released only by a decision made after the hold was first
+    /// recorded: an earlier decision was made without knowing the cited file is not in the code.
+    /// A store that cannot say when a decision was made answers `false`, never `true`.
+    fn has_decision_since(&self, finding: &Finding, since: &str) -> bool;
 }
 
 /// The dispositions states that are a decision. These are the states `report_export::classify`
@@ -40,6 +46,22 @@ impl ReviewerDecisions for HashMap<String, DispositionWire> {
     fn has_decision(&self, finding: &Finding) -> bool {
         self.get(&crate::report_export::finding_key(finding))
             .is_some_and(|d| DECISION_STATES.contains(&d.state.as_str()))
+    }
+
+    /// The map is the export request's own dispositions: made when the request was, which is after
+    /// any hold the same export recorded.
+    fn has_decision_since(&self, finding: &Finding, _since: &str) -> bool {
+        self.has_decision(finding)
+    }
+}
+
+/// Whether `decisions` has decided `f` in a way that releases its evidence hold: any decision for
+/// a row the scan marked, a decision after the hold was first recorded for a row the export
+/// re-check held.
+fn is_decided(f: &Finding, decisions: &dyn ReviewerDecisions) -> bool {
+    match f.captures.get(crate::export_recheck::RECHECK_SINCE_CAPTURE) {
+        Some(since) => decisions.has_decision_since(f, since),
+        None => decisions.has_decision(f),
     }
 }
 
@@ -53,7 +75,7 @@ pub fn undecided_unverified<'a>(
     findings
         .iter()
         .filter(|f| f.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE))
-        .filter(|f| !decisions.has_decision(f))
+        .filter(|f| !is_decided(f, decisions))
 }
 
 /// One problem per row marked `evidence_unverified` that `decisions` has not decided.
@@ -63,6 +85,30 @@ pub fn unverified_without_decision(
 ) -> Vec<Problem> {
     undecided_unverified(findings, decisions)
         .map(|f| {
+            let reason = f
+                .captures
+                .get(EVIDENCE_UNVERIFIED_CAPTURE)
+                .map(String::as_str)
+                .unwrap_or("unverified");
+            if let Some(since) = f.captures.get(crate::export_recheck::RECHECK_SINCE_CAPTURE) {
+                return Problem::new(
+                    INSPECTION_JSON,
+                    format!("{} line {}", f.path, f.line),
+                    format!(
+                        "the re-check at export held this finding: {reason}{}. It was first \
+                         held at {since}, and no reviewer decision has been recorded since. \
+                         Open it, then confirm it, correct it or mark it a false positive",
+                        f.captures
+                            .get(EVIDENCE_UNVERIFIED_SITES_CAPTURE)
+                            .map(|sites| format!(
+                                "; places held: {}",
+                                sites.replace('\n', ", ")
+                            ))
+                            .unwrap_or_default(),
+                    ),
+                    Some(f.rule_id.clone()),
+                );
+            }
             Problem::new(
                 INSPECTION_JSON,
                 format!("{} line {}", f.path, f.line),

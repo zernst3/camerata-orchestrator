@@ -3,7 +3,7 @@
 //! Every fixture is a throwaway repository with one commit; the stored report records that commit
 //! in `provenance.audited_refs`, the way a scan does. Names are neutral (`acme/portal`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use super::*;
@@ -14,6 +14,8 @@ use crate::report_export::{finding_key, DispositionWire, ReportOptions, Reviewed
 use crate::scan_ledger::{FinderPieceCoverage, RuleTier};
 
 const REPO: &str = "acme/portal";
+/// When the holds of these tests were first recorded.
+const HOLD_TIME: &str = "2026-11-26T09:00:00Z";
 const DET_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
 
 /// A repository holding `src/db.ts` and `src/app.ts`; the commit's sha.
@@ -96,6 +98,15 @@ fn hold_reason<'a>(report: &'a SealedReport, path: &str, rule: &str) -> Option<&
         .map(String::as_str)
 }
 
+/// The re-check over the sealed report's own rows, marked as an export would mark them.
+async fn recheck_for_client_export(
+    sealed: &SealedReport,
+    clones: &RepoClones,
+) -> Result<SealedReport, RecheckRefusal> {
+    let found = find_holds(sealed, &sealed.findings, clones).await?;
+    Ok(sealed.overlaid(|r| mark_rows(&mut r.findings, &records_at(&found, HOLD_TIME))))
+}
+
 async fn refusal(report: &SealedReport, clones: &RepoClones) -> RecheckRefusal {
     recheck_for_client_export(report, clones)
         .await
@@ -165,6 +176,7 @@ async fn the_hold_adds_a_mark_and_changes_nothing_else_in_the_report() {
         let mut rows = findings.to_vec();
         for f in &mut rows {
             f.captures.remove(EVIDENCE_UNVERIFIED_CAPTURE);
+            f.captures.remove(RECHECK_SINCE_CAPTURE);
         }
         serde_json::to_value(&rows).expect("rows serialize")
     };
@@ -646,12 +658,6 @@ fn request(dispositions: HashMap<String, DispositionWire>) -> axum::Json<crate::
     })
 }
 
-async fn without_typst<F: std::future::Future>(fut: F) -> F::Output {
-    crate::report_export::TYPST_PROGRAM
-        .scope(std::path::PathBuf::from("/nonexistent/typst"), fut)
-        .await
-}
-
 #[tokio::test]
 async fn the_package_route_refuses_when_the_project_has_no_clone() {
     let (_dir, sha) = fixture();
@@ -672,10 +678,25 @@ async fn the_package_route_refuses_when_the_project_has_no_clone() {
 }
 
 #[tokio::test]
-async fn the_package_route_refuses_a_row_on_an_absent_file_and_passes_it_once_decided() {
+async fn the_package_route_records_a_new_hold_refuses_it_and_releases_it_once_decided() {
     let (dir, sha) = fixture();
     let rows = || vec![model_row("src/gone.ts", 4, "db.query(sql)")];
     let (state, id) = route_state(stored_report(rows(), &sha), Some(dir.path()));
+    // First attempt: the hold is new, so the attempt is refused and the hold is recorded.
+    let resp = crate::export_product(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.clone()),
+        request(HashMap::new()),
+    )
+    .await;
+    let (status, body) = body_json(resp).await;
+    assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["gate"], "evidence_recheck_hold", "{body}");
+    assert_eq!(body["holds"][0]["path"], "src/gone.ts", "{body}");
+    let recorded = state.recheck_holds().get(&id);
+    assert_eq!(recorded.len(), 1, "the hold is recorded: {recorded:?}");
+
+    // Second attempt: nothing new, so the release gate holds the undecided row.
     let resp = crate::export_product(
         axum::extract::State(state.clone()),
         axum::extract::Path(id.clone()),
@@ -685,28 +706,50 @@ async fn the_package_route_refuses_a_row_on_an_absent_file_and_passes_it_once_de
     let (status, body) = body_json(resp).await;
     assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["gate"], "release", "{body}");
-    assert!(
-        body["message"]
-            .as_str()
-            .unwrap()
-            .contains("src/gone.ts line 4"),
-        "{body}"
-    );
+    let message = body["message"].as_str().unwrap();
+    assert!(message.contains("src/gone.ts line 4"), "{body}");
+    assert!(message.contains("first held at"), "{body}");
 
-    // Decided: the route goes on to compile the PDF, which a missing Typst turns into a 500, never
-    // a 422 from the gate.
+    // Decided: the gate passes. With Typst the export is the zip; without it the route reaches
+    // the PDF compile and fails there, never at the gate.
     let sealed = sealed_with(rows(), Some(&sha), false);
-    let resp = without_typst(crate::export_product(
+    let resp = crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(id),
         request(decided(&sealed, "src/gone.ts")),
-    ))
+    )
     .await;
-    assert_eq!(
-        resp.status(),
-        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-        "a decided row passes the gate and reaches the PDF compile"
-    );
+    assert_exported_or_stopped_at_typst(resp).await;
+}
+
+/// The exact success of a decided export: a 200 with a zip when Typst is installed; otherwise the
+/// compile's own 500 naming Typst (the gate cleared, the PDF could not be made).
+async fn assert_exported_or_stopped_at_typst(resp: axum::response::Response) {
+    if camerata_test_env::typst_on_path() {
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/zip")
+        );
+    } else {
+        let (status, body) = body_json(resp).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "{body}"
+        );
+        assert!(body["gate"].is_null(), "not a gate refusal: {body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .contains("typst"),
+            "{body}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -728,6 +771,53 @@ async fn the_pdf_route_refuses_when_the_project_has_no_clone() {
 }
 
 #[tokio::test]
+async fn the_pdf_route_records_a_new_hold_then_holds_it_at_the_gate_until_decided() {
+    let (dir, sha) = fixture();
+    let rows = || vec![model_row("src/gone.ts", 4, "db.query(sql)")];
+    let (state, id) = route_state(stored_report(rows(), &sha), Some(dir.path()));
+    let resp = crate::export_audit_report(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.clone()),
+        request(HashMap::new()),
+    )
+    .await;
+    let (status, body) = body_json(resp).await;
+    assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["gate"], "evidence_recheck_hold", "{body}");
+
+    let resp = crate::export_audit_report(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.clone()),
+        request(HashMap::new()),
+    )
+    .await;
+    let (status, body) = body_json(resp).await;
+    assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["gate"], "release", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("src/gone.ts line 4"),
+        "{body}"
+    );
+}
+
+fn reviewed_of(state: &crate::AppState, id: &str, sealed: &SealedReport) -> ReviewedReport {
+    crate::reviewed_for_export(state, id, sealed, &HashMap::new())
+}
+
+fn audit_req(internal: bool) -> crate::AuditReportReq {
+    crate::AuditReportReq {
+        dispositions: HashMap::new(),
+        options: ReportOptions {
+            internal,
+            ..client_options()
+        },
+    }
+}
+
+#[tokio::test]
 async fn an_internal_export_is_not_rechecked() {
     let (_dir, sha) = fixture();
     let sealed = sealed_with(
@@ -735,40 +825,45 @@ async fn an_internal_export_is_not_rechecked() {
         Some(&sha),
         false,
     );
-    let (state, _id) = route_state(sealed.as_scan_report().clone(), None);
-    let options = ReportOptions {
-        internal: true,
-        ..client_options()
-    };
-    let out = crate::rechecked_for_client(&state, sealed.clone(), &options)
+    let (state, id) = route_state(sealed.as_scan_report().clone(), None);
+    let reviewed = reviewed_of(&state, &id, &sealed);
+    let before = serde_json::to_value(&reviewed.report().findings).unwrap();
+    let out = crate::recheck_reviewed(&state, &id, &sealed, reviewed, &audit_req(true))
         .await
         .expect("an internal export needs no clone");
     assert_eq!(
-        serde_json::to_value(&out.findings).unwrap(),
-        serde_json::to_value(&sealed.findings).unwrap(),
+        serde_json::to_value(&out.report().findings).unwrap(),
+        before,
         "an internal export is exactly the stored report"
+    );
+    assert!(
+        state.recheck_holds().get(&id).is_empty(),
+        "nothing is recorded"
     );
 }
 
 #[tokio::test]
-async fn a_client_export_through_the_helper_is_rechecked_and_a_state_with_the_check_off_is_not() {
+async fn a_client_export_is_rechecked_and_a_state_with_the_check_off_is_not() {
     let (_dir, sha) = fixture();
     let sealed = sealed_with(
         vec![model_row("src/db.ts", 1, "db.query(sql)")],
         Some(&sha),
         false,
     );
-    let (state, _id) = route_state(sealed.as_scan_report().clone(), None);
+    let (state, id) = route_state(sealed.as_scan_report().clone(), None);
+    let reviewed = reviewed_of(&state, &id, &sealed);
     assert!(
-        crate::rechecked_for_client(&state, sealed.clone(), &client_options())
+        crate::recheck_reviewed(&state, &id, &sealed, reviewed.clone(), &audit_req(false))
             .await
             .is_err(),
         "no clone refuses a client export"
     );
-    assert!(crate::rechecked_for_client(
+    assert!(crate::recheck_reviewed(
         &state.clone().with_export_recheck(false),
-        sealed,
-        &client_options()
+        &id,
+        &sealed,
+        reviewed,
+        &audit_req(false)
     )
     .await
     .is_ok());
@@ -847,4 +942,418 @@ async fn an_absorbed_place_on_a_not_reviewed_file_leaves_a_deterministic_row_alo
         .await
         .expect("ok");
     assert_eq!(hold_reason(&out, "src/db.ts", DET_RULE), None);
+}
+
+// ── A hold outlives the export: decisions before it do not release it ────────────────────
+
+fn decision(
+    key: &str,
+    at: &str,
+    scope: camerata_api_types::decisions::Scope,
+    inherited_from: Option<&str>,
+    applies_to: Vec<String>,
+) -> camerata_api_types::decisions::Decision {
+    camerata_api_types::decisions::Decision {
+        id: format!("d-{key}-{at}"),
+        key: key.to_string(),
+        state: camerata_api_types::decisions::DecisionState::Confirmed,
+        reason: "read it".to_string(),
+        scope,
+        applies_to,
+        except: Vec::new(),
+        inherited_from: inherited_from.map(str::to_string),
+        decided_by: "reviewer".to_string(),
+        decided_at: at.to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: "0.0.0-test".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        revoked_at: None,
+    }
+}
+
+const BEFORE: &str = "2026-11-25T10:00:00Z";
+const AFTER: &str = "2026-11-27T10:00:00Z";
+
+/// A sealed report with one model row on an absent file, and the hold the re-check recorded for it
+/// at [`HOLD_TIME`].
+fn held_sealed() -> (SealedReport, String, BTreeMap<String, HoldRecord>) {
+    let sealed = sealed_with(
+        vec![model_row("src/gone.ts", 4, "db.query(sql)")],
+        Some("0123456789abcdef0123456789abcdef01234567"),
+        false,
+    );
+    let key = finding_key(row(&sealed, "src/gone.ts", "AI-RAW-SQL"));
+    let holds = BTreeMap::from([(
+        key.clone(),
+        HoldRecord {
+            since: HOLD_TIME.to_string(),
+            path: "src/gone.ts".to_string(),
+            reason: "the cited file src/gone.ts is not a regular file at the inspected commit"
+                .to_string(),
+            sites: Vec::new(),
+        },
+    )]);
+    (sealed, key, holds)
+}
+
+fn reviewed_with(
+    sealed: &SealedReport,
+    decisions: &[camerata_api_types::decisions::Decision],
+    holds: &BTreeMap<String, HoldRecord>,
+) -> ReviewedReport {
+    crate::report_export::apply_overlay(sealed, decisions, &[], &[]).with_recheck_holds(holds)
+}
+
+fn undecided_count(reviewed: &ReviewedReport) -> usize {
+    crate::release_gate::evidence::undecided_unverified(&reviewed.report().findings, reviewed)
+        .count()
+}
+
+#[test]
+fn a_decision_made_before_the_hold_does_not_release_it() {
+    let (sealed, key, holds) = held_sealed();
+    let early = decision(
+        &key,
+        BEFORE,
+        camerata_api_types::decisions::Scope::Site,
+        None,
+        Vec::new(),
+    );
+    let reviewed = reviewed_with(&sealed, &[early], &holds);
+    assert_eq!(undecided_count(&reviewed), 1);
+    let problems = crate::release_gate::evidence::unverified_without_decision(
+        &reviewed.report().findings,
+        &reviewed,
+    );
+    let message = &problems[0].message;
+    assert!(message.contains("re-check at export"), "{message}");
+    assert!(message.contains(HOLD_TIME), "{message}");
+    assert!(!message.contains("quoted evidence"), "{message}");
+}
+
+#[test]
+fn a_decision_made_after_the_hold_releases_it() {
+    let (sealed, key, holds) = held_sealed();
+    let late = decision(
+        &key,
+        AFTER,
+        camerata_api_types::decisions::Scope::Site,
+        None,
+        Vec::new(),
+    );
+    assert_eq!(undecided_count(&reviewed_with(&sealed, &[late], &holds)), 0);
+}
+
+#[test]
+fn a_decision_made_at_the_moment_of_the_hold_does_not_release_it() {
+    let (sealed, key, holds) = held_sealed();
+    let same = decision(
+        &key,
+        HOLD_TIME,
+        camerata_api_types::decisions::Scope::Site,
+        None,
+        Vec::new(),
+    );
+    assert_eq!(undecided_count(&reviewed_with(&sealed, &[same], &holds)), 1);
+}
+
+fn group_decisions(key: &str, at: &str) -> Vec<camerata_api_types::decisions::Decision> {
+    use camerata_api_types::decisions::Scope;
+    let node = "rule:AI-RAW-SQL";
+    vec![
+        decision(
+            node,
+            at,
+            Scope::Node(node.to_string()),
+            None,
+            vec![key.to_string()],
+        ),
+        decision(
+            key,
+            at,
+            Scope::Site,
+            Some(&format!("d-{node}-{at}")),
+            Vec::new(),
+        ),
+    ]
+}
+
+#[test]
+fn a_group_decision_made_before_the_hold_does_not_release_it() {
+    let (sealed, key, holds) = held_sealed();
+    let reviewed = reviewed_with(&sealed, &group_decisions(&key, BEFORE), &holds);
+    assert_eq!(undecided_count(&reviewed), 1);
+}
+
+#[test]
+fn a_group_decision_made_after_the_hold_releases_it() {
+    let (sealed, key, holds) = held_sealed();
+    let reviewed = reviewed_with(&sealed, &group_decisions(&key, AFTER), &holds);
+    assert_eq!(undecided_count(&reviewed), 0);
+}
+
+#[test]
+fn a_recorded_hold_shows_on_the_review_data_and_keeps_the_row_out_of_a_batch() {
+    let (sealed, key, holds) = held_sealed();
+    let reviewed = reviewed_with(&sealed, &[], &holds);
+    let held = crate::release_gate::holds::hold_set(&reviewed);
+    assert!(held.awaiting_a_ruling.contains(&key), "{held:?}");
+    assert!(held.kept_out_of_a_batch.contains(&key), "{held:?}");
+    assert!(held.reasons.contains_key(&key), "{held:?}");
+    assert!(
+        reviewed
+            .review_level(row(reviewed.report(), "src/gone.ts", "AI-RAW-SQL"))
+            .is_none(),
+        "a held row is not engine verified"
+    );
+    // The same report with no hold: nothing is held.
+    let clear = reviewed_with(&sealed, &[], &BTreeMap::new());
+    assert!(crate::release_gate::holds::hold_set(&clear)
+        .awaiting_a_ruling
+        .is_empty());
+}
+
+#[test]
+fn a_pre_hold_decision_keeps_the_row_out_of_the_batch_too() {
+    let (sealed, key, holds) = held_sealed();
+    let early = decision(
+        &key,
+        BEFORE,
+        camerata_api_types::decisions::Scope::Site,
+        None,
+        Vec::new(),
+    );
+    let reviewed = reviewed_with(&sealed, &[early], &holds);
+    let held = crate::release_gate::holds::hold_set(&reviewed);
+    assert!(held.awaiting_a_ruling.contains(&key), "{held:?}");
+}
+
+#[tokio::test]
+async fn the_review_data_of_a_project_reads_the_recorded_holds_without_a_clone() {
+    let (sealed, key, _holds) = held_sealed();
+    // No clone anywhere: the review screens read the store, not the source.
+    let (state, id) = route_state(sealed.as_scan_report().clone(), None);
+    let found = FoundHold {
+        key: key.clone(),
+        path: "src/gone.ts".to_string(),
+        reason: "the cited file src/gone.ts is not a regular file at the inspected commit"
+            .to_string(),
+        sites: Vec::new(),
+    };
+    state
+        .recheck_holds()
+        .sync(&id, &[found], HOLD_TIME)
+        .expect("recorded");
+    let reviewed = reviewed_of(&state, &id, &sealed);
+    let held = crate::release_gate::holds::hold_set(&reviewed);
+    assert!(held.awaiting_a_ruling.contains(&key), "{held:?}");
+}
+
+// ── The hold store ───────────────────────────────────────────────────────────────────────
+
+fn found(key: &str) -> FoundHold {
+    FoundHold {
+        key: key.to_string(),
+        path: "src/gone.ts".to_string(),
+        reason: "the cited file is not a regular file".to_string(),
+        sites: Vec::new(),
+    }
+}
+
+#[test]
+fn a_hold_keeps_the_time_it_was_first_recorded_and_a_new_one_is_reported() {
+    let store = RecheckHoldStore::new();
+    let first = store
+        .sync("p", &[found("k1")], "2026-11-26T09:00:00Z")
+        .unwrap();
+    assert_eq!(first.newly_held.len(), 1);
+    let second = store
+        .sync("p", &[found("k1"), found("k2")], "2026-11-26T10:00:00Z")
+        .unwrap();
+    assert_eq!(second.newly_held.len(), 1, "only the new key is new");
+    assert_eq!(store.get("p")["k1"].since, "2026-11-26T09:00:00Z");
+    assert_eq!(store.get("p")["k2"].since, "2026-11-26T10:00:00Z");
+    let third = store
+        .sync("p", &[found("k2")], "2026-11-26T11:00:00Z")
+        .unwrap();
+    assert_eq!(third.released, 1);
+    assert!(!store.get("p").contains_key("k1"));
+}
+
+#[test]
+fn recorded_holds_survive_a_restart() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = RecheckHoldStore::at(dir.path().join("holds"));
+    store.sync("proj-1", &[found("k1")], HOLD_TIME).unwrap();
+    let reopened = RecheckHoldStore::at(dir.path().join("holds"));
+    assert_eq!(reopened.get("proj-1")["k1"].since, HOLD_TIME);
+    assert!(reopened.get("other").is_empty());
+}
+
+// ── Rows added by the reviewer are re-checked ────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_finding_the_reviewer_added_is_rechecked_after_the_overlay() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/db.ts", 1, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let added = crate::edits::AddedFinding {
+        finding: model_row("src/ghost.ts", 2, "ghost()"),
+        reason: "the engine missed it".to_string(),
+        by: "reviewer".to_string(),
+        at: BEFORE.to_string(),
+        run_id: "insp-1".to_string(),
+    };
+    let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[], &[added]);
+    // The sealed rows alone are clean; the overlay's rows are not.
+    assert!(find_holds(&sealed, &sealed.findings, &clones(dir.path()))
+        .await
+        .unwrap()
+        .is_empty());
+    let holds = find_holds(&sealed, &reviewed.report().findings, &clones(dir.path()))
+        .await
+        .unwrap();
+    assert_eq!(holds.len(), 1);
+    assert_eq!(holds[0].path, "src/ghost.ts");
+}
+
+// ── Classification, files, paths, coverage ───────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_finder_row_under_the_dependency_rule_id_is_model_written() {
+    let (dir, sha) = fixture();
+    let mut finder_row = model_row("src/skipped.ts", 1, "export const skipped = 1;");
+    finder_row.rule_id = crate::dep_audit::DEP_AUDIT_RULE_ID.to_string();
+    finder_row.captures.insert(
+        crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE.to_string(),
+        "p1".to_string(),
+    );
+    let mut dep_row = model_row("src/skipped.ts", 1, "export const skipped = 1;");
+    dep_row.rule_id = crate::dep_audit::DEP_AUDIT_RULE_ID.to_string();
+    let sealed = sealed_with(vec![finder_row, dep_row], Some(&sha), false);
+    let found = find_holds(&sealed, &sealed.findings, &clones(dir.path()))
+        .await
+        .unwrap();
+    assert_eq!(
+        found.len(),
+        1,
+        "only the finder row is held; the dependency pass's own row is not: {found:?}"
+    );
+    assert!(found[0].reason.contains("approximate"));
+}
+
+fn fixture_with_link() -> (tempfile::TempDir, String) {
+    let (dir, _sha) = fixture();
+    std::os::unix::fs::symlink("app.ts", dir.path().join("src/link.ts")).expect("symlink");
+    let sha = crate::test_git::commit_all(dir.path(), "add a link");
+    (dir, sha)
+}
+
+#[tokio::test]
+async fn a_link_a_directory_and_a_trailing_slash_directory_are_not_files() {
+    let (dir, sha) = fixture_with_link();
+    let sealed = sealed_with(
+        vec![
+            model_row("src/link.ts", 1, "x"),
+            model_row("src", 1, "x"),
+            model_row("src/", 1, "x"),
+            model_row("src/app.ts", 1, "export const app = 1;"),
+        ],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    for path in ["src/link.ts", "src", "src/"] {
+        let reason = hold_reason(&out, path, "AI-RAW-SQL").unwrap_or_else(|| panic!("{path}"));
+        assert!(reason.contains("not a regular file"), "{path}: {reason}");
+    }
+    assert_eq!(hold_reason(&out, "src/app.ts", "AI-RAW-SQL"), None);
+}
+
+#[tokio::test]
+async fn only_the_defined_placeholders_skip_the_check() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![
+            model_row("(repo)", 0, "a"),
+            model_row("(scan preview)", 0, "b"),
+            model_row("(unknown lockfile)", 0, "c"),
+            model_row("(somewhere else)", 0, "d"),
+        ],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    for path in ["(repo)", "(scan preview)", "(unknown lockfile)"] {
+        assert_eq!(hold_reason(&out, path, "AI-RAW-SQL"), None, "{path}");
+    }
+    assert!(
+        hold_reason(&out, "(somewhere else)", "AI-RAW-SQL").is_some(),
+        "any other parenthesised path is checked like a file"
+    );
+}
+
+#[tokio::test]
+async fn a_report_with_no_finder_coverage_holds_its_model_rows_with_the_approximation_reason() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![
+            model_row("src/db.ts", 1, "db.query(sql)"),
+            det_row("src/app.ts", 1, "export const app = 1;"),
+        ],
+        Some(&sha),
+        false,
+    );
+    // The same report as an Engine-finder run leaves it: rules recorded, no finder coverage.
+    let sealed = sealed.overlaid(|r| {
+        let mut ledger = crate::scan_ledger::ScanLedger::new();
+        ledger.record_rule(REPO, DET_RULE, RuleTier::Deterministic, true, None, 1, 1);
+        r.ledger = ledger;
+    });
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    let reason = hold_reason(&out, "src/db.ts", "AI-RAW-SQL").expect("held, never skipped");
+    assert!(reason.contains("approximate"), "{reason}");
+    assert!(reason.contains("no record of which files"), "{reason}");
+    assert_eq!(
+        hold_reason(&out, "src/app.ts", DET_RULE),
+        None,
+        "a deterministic row is not held for the missing coverage"
+    );
+}
+
+#[test]
+fn marking_extends_the_absorbed_places_a_row_already_carries() {
+    let mut row = model_row("src/db.ts", 1, "db.query(sql)");
+    row.captures.insert(
+        EVIDENCE_UNVERIFIED_SITES_CAPTURE.to_string(),
+        "src/a.ts:1".to_string(),
+    );
+    let key = finding_key(&row);
+    let holds = BTreeMap::from([(
+        key,
+        HoldRecord {
+            since: HOLD_TIME.to_string(),
+            path: "src/db.ts".to_string(),
+            reason: "why".to_string(),
+            sites: vec!["src/gone.ts:7".to_string()],
+        },
+    )]);
+    let mut rows = vec![row];
+    mark_rows(&mut rows, &holds);
+    assert_eq!(
+        rows[0].captures[EVIDENCE_UNVERIFIED_SITES_CAPTURE],
+        "src/a.ts:1\nsrc/gone.ts:7"
+    );
+    assert_eq!(rows[0].captures[RECHECK_SINCE_CAPTURE], HOLD_TIME);
 }

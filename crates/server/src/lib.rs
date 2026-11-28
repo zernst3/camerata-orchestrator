@@ -388,6 +388,9 @@ pub struct AppState {
     /// field does not exist outside `cfg(test)`, so a build that ships always re-checks.
     #[cfg(test)]
     export_recheck: bool,
+    /// The holds the client-export evidence re-check found, beside the decisions. See
+    /// [`crate::export_recheck`].
+    recheck_holds: crate::export_recheck::RecheckHoldStore,
 }
 
 impl AppState {
@@ -446,6 +449,7 @@ impl AppState {
             github_login_cache: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(test)]
             export_recheck: false,
+            recheck_holds: crate::export_recheck::RecheckHoldStore::new(),
         }
     }
 
@@ -705,6 +709,11 @@ impl AppState {
     /// end-to-end tests read the entry a scan wrote and the one a restart reloads.
     pub fn inspections(&self) -> &crate::inspections::InspectionStore {
         &self.inspections
+    }
+
+    /// The holds the export re-check recorded. Out-of-crate test seam.
+    pub fn recheck_holds(&self) -> &crate::export_recheck::RecheckHoldStore {
+        &self.recheck_holds
     }
 
     /// The reviewer's decision store. Out-of-crate test seam (mirrors [`Self::inspections`]).
@@ -1272,6 +1281,9 @@ impl AppState {
         // The reviewer's decisions, one file per project beside the inspections. Not disposable:
         // a decision is the reviewer's work, and the release gate reads it.
         self.decisions = crate::decisions::DecisionStore::at(dir.join("decisions"));
+        // The holds the client-export evidence re-check found, beside the decisions. Not
+        // disposable: a hold carries the time it was first recorded, which decides what releases it.
+        self.recheck_holds = crate::export_recheck::RecheckHoldStore::at(dir.join("recheck-holds"));
         // The reviewer's edits, beside the decisions. Not disposable either.
         self.edits = crate::edits::EditStore::at(dir.join("edits"));
         // The Engine Check's verdicts, beside the edits. Not disposable either.
@@ -4040,15 +4052,14 @@ async fn export_audit_report(
     // carries, built by the same code (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
 
-    // A client export re-checks each row's evidence against the clone at the inspected commit.
-    let report = match rechecked_for_client(&state, report, &req.options).await {
-        Ok(report) => report,
+    // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
+    // after the seal, before the gate, in every export. A client export then re-checks each
+    // row's evidence against the clone at the inspected commit.
+    let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
+    let reviewed = match recheck_reviewed(&state, &id, &report, reviewed, &req).await {
+        Ok(reviewed) => reviewed,
         Err(response) => return response,
     };
-
-    // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
-    // after the seal, before the gate, in every export.
-    let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
 
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
@@ -4184,29 +4195,39 @@ async fn gated_release(
     Ok(GatedExport { released, pdf })
 }
 
-/// The client-export evidence re-check ([`crate::export_recheck`]): the report with the hold marks
-/// added, or the 422 `{ ok: false, gate: "evidence_recheck", message, reasons }` when a repository
-/// could not be read. An internal export, and a state with the re-check off, get the report back
-/// unchanged.
-async fn rechecked_for_client(
+/// The client-export evidence re-check ([`crate::export_recheck`]) over the rows as the reviewer's
+/// overlay leaves them. The holds it finds are recorded with the time they were first found
+/// ([`crate::export_recheck::RecheckHoldStore`]); a hold is applied to `reviewed` from the store
+/// ([`reviewed_for_export`]), so the review screens see it too. Answers:
+/// - the 422 `{ ok: false, gate: "evidence_recheck", message, reasons }` when a repository could
+///   not be read (no clone, another commit, a dirty inspected tree, no recorded commit);
+/// - the 422 `{ ok: false, gate: "evidence_recheck_hold", message, holds }` when this attempt
+///   recorded a NEW hold: the reviewer sees it, decides, and exports again;
+/// - a 500 when the hold could not be recorded;
+/// - the reviewed report otherwise (the release gate then refuses an undecided hold).
+///
+/// An internal export gets the report back unchanged.
+async fn recheck_reviewed(
     state: &AppState,
-    report: crate::onboard::SealedReport,
-    options: &crate::report_export::ReportOptions,
-) -> Result<crate::onboard::SealedReport, Response> {
+    project_id: &str,
+    sealed: &crate::onboard::SealedReport,
+    reviewed: crate::report_export::ReviewedReport,
+    req: &AuditReportReq,
+) -> Result<crate::report_export::ReviewedReport, Response> {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
 
     #[cfg(test)]
     {
         if !state.export_recheck {
-            return Ok(report);
+            return Ok(reviewed);
         }
     }
-    if options.internal {
-        return Ok(report);
+    if req.options.internal {
+        return Ok(reviewed);
     }
-    let mut repos: Vec<String> = report.repos.clone();
-    for f in &report.findings {
+    let mut repos: Vec<String> = sealed.repos.clone();
+    for f in &reviewed.report().findings {
         repos.push(f.repo.clone());
         repos.extend(f.also_locations.iter().map(|s| s.repo.clone()));
     }
@@ -4218,19 +4239,78 @@ async fn rechecked_for_client(
     for (repo, why) in &found.unresolved {
         clones = clones.with_missing(repo, why);
     }
-    match crate::export_recheck::recheck_for_client_export(&report, &clones).await {
-        Ok(rechecked) => Ok(rechecked),
-        Err(refusal) => Err((
+    let holds =
+        match crate::export_recheck::find_holds(sealed, &reviewed.report().findings, &clones).await
+        {
+            Ok(holds) => holds,
+            Err(refusal) => {
+                return Err((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "gate": "evidence_recheck",
+                        "message": refusal.to_string(),
+                        "reasons": refusal.reasons,
+                    })),
+                )
+                    .into_response());
+            }
+        };
+    let outcome = match state.recheck_holds.sync(
+        project_id,
+        &holds,
+        &crate::client_source::records::now_rfc3339(),
+    ) {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "message": format!("could not record the evidence re-check holds: {e}"),
+                })),
+            )
+                .into_response());
+        }
+    };
+    if !outcome.newly_held.is_empty() {
+        let listed: Vec<serde_json::Value> = outcome
+            .newly_held
+            .iter()
+            .map(|h| serde_json::json!({ "path": h.path, "reason": h.reason }))
+            .collect();
+        return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(serde_json::json!({
                 "ok": false,
-                "gate": "evidence_recheck",
-                "message": refusal.to_string(),
-                "reasons": refusal.reasons,
+                "gate": "evidence_recheck_hold",
+                "message": format!(
+                    "the evidence re-check held {} finding(s) for review: {}. Decide each one, \
+                     then export again",
+                    listed.len(),
+                    outcome
+                        .newly_held
+                        .iter()
+                        .map(|h| h.path.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                "holds": listed,
             })),
         )
-            .into_response()),
+            .into_response());
     }
+    // A hold the store dropped (its row is gone or fixed) was marked on `reviewed`; build it
+    // again from the store as it stands.
+    if outcome.released > 0 {
+        return Ok(reviewed_for_export(
+            state,
+            project_id,
+            sealed,
+            &req.dispositions,
+        ));
+    }
+    Ok(reviewed)
 }
 
 /// The reviewer's overlay over a sealed report, for an export: the decisions and edits of the
@@ -4278,11 +4358,13 @@ fn reviewed_for_export(
         &run_id,
         state.edits.active(project_id),
     ));
-    if state.decisions.has_active_records(project_id) {
+    let reviewed = if state.decisions.has_active_records(project_id) {
         reviewed
     } else {
         reviewed.with_legacy_dispositions(effective.map)
-    }
+    };
+    // The holds the export re-check recorded (#559), marked on the rows they name.
+    reviewed.with_recheck_holds(&state.recheck_holds.get(project_id))
 }
 
 /// `camerata-inspection-{repo-slug}-{short-sha}` (no extension) — the shared filename stem for
@@ -4432,12 +4514,12 @@ async fn export_product(
     // --export` and the sample generator: see `gated_release`.
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
+    let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
     // A client export re-checks each row's evidence against the clone at the inspected commit.
-    let report = match rechecked_for_client(&state, report, &req.options).await {
-        Ok(report) => report,
+    let reviewed = match recheck_reviewed(&state, &id, &report, reviewed, &req).await {
+        Ok(reviewed) => reviewed,
         Err(response) => return response,
     };
-    let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
     let released = match gated_release(&reviewed, corpus.as_ref(), &req.options).await {
         Ok(gated) => gated.released,
         Err(response) => return response,
