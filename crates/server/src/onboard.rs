@@ -2606,6 +2606,16 @@ pub async fn audit_repos_with_llm_controlled(
                 },
                 noise_lines,
             )) => {
+                // The tree is dirty only for files the inspection read (#559).
+                if let Some(audited) = audited_refs.last_mut() {
+                    let admitted: std::collections::HashSet<&str> = files
+                        .iter()
+                        .map(|(p, _)| p.as_str())
+                        .chain(long_line_contents.iter().map(|(p, _)| p.as_str()))
+                        .chain(secret_searchable.iter().map(String::as_str))
+                        .collect();
+                    settle_dirty(&repo_root_for_history, audited, &admitted).await;
+                }
                 // H9: the path-only floor rules still run over every file the walk named but
                 // could not read: a 2 MB `.pem` or a binary `.p12` is a secret file by its name.
                 // A long-line file is not here: `long_line_contents` carries its text, and the
@@ -4241,6 +4251,49 @@ async fn commits_touching_path(repo_root: &std::path::Path, path: &str) -> Optio
     String::from_utf8(output.stdout).ok()?.trim().parse().ok()
 }
 
+/// Settle `audited.dirty` once the inspection has read its files (#559). The capture counts an
+/// untracked file as dirt, because it cannot yet know whether the inspection will read it. A
+/// file the commit does not hold matters only if the inspection READ it: a finding could cite
+/// text the commit lacks. So the tree stays dirty when a tracked file has changes or when an
+/// untracked file (ignored files are never listed) is among `admitted`, the paths the inspection
+/// read, relative to `dir`; otherwise it is clean for the purpose of the export re-check.
+async fn settle_dirty(
+    dir: &std::path::Path,
+    audited: &mut AuditedRef,
+    admitted: &std::collections::HashSet<&str>,
+) {
+    if !audited.dirty {
+        return;
+    }
+    async fn run(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
+        let mut cmd = tokio::process::Command::new("git");
+        cmd.args(crate::workspace::GIT_NO_REPO_COMMANDS)
+            .args(args)
+            .current_dir(dir)
+            .kill_on_drop(true);
+        cmd.output().await.ok().filter(|o| o.status.success())
+    }
+    // Any failure to ask leaves the tree dirty: the safe answer.
+    let Some(tracked) = run(dir, &["status", "--porcelain", "--untracked-files=no"]).await else {
+        return;
+    };
+    if !tracked.stdout.is_empty() {
+        return;
+    }
+    let Some(untracked) = run(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await
+    else {
+        return;
+    };
+    let read_one = untracked
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .any(|p| admitted.contains(String::from_utf8_lossy(p).as_ref()));
+    if !read_one {
+        audited.dirty = false;
+    }
+}
+
 /// Capture ONE source dir's git identity for the `ScanProvenance` stamp: full commit SHA
 /// (`git rev-parse HEAD`), current branch (`git rev-parse --abbrev-ref HEAD`), and a dirty
 /// flag (`git status --porcelain`). Mirrors `workspace::checkout_status`'s git-shelling
@@ -4598,6 +4651,37 @@ mod tests {
         if !marker.exists() {
             eprintln!("SKIPPED control: this git does not run core.fsmonitor hooks");
         }
+    }
+
+    /// An untracked file the inspection never read is not dirt (#559).
+    #[tokio::test]
+    async fn an_untracked_file_the_inspection_never_read_does_not_make_the_tree_dirty() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let repo = tmp.path().join("app");
+        crate::test_git::init_repo(&repo, &[("a.txt", "one\n")]);
+        std::fs::write(repo.join("notes.txt"), "scratch\n").unwrap();
+        std::fs::write(repo.join("seen.txt"), "read\n").unwrap();
+        let mut got = capture_audited_ref("acme/app", &repo).await;
+        assert!(got.dirty, "the capture cannot yet tell: untracked is dirt");
+        let admitted = std::collections::HashSet::from(["a.txt", "seen.txt"]);
+        settle_dirty(&repo, &mut got, &admitted).await;
+        assert!(got.dirty, "an untracked file the inspection read is dirt");
+        let mut got = capture_audited_ref("acme/app", &repo).await;
+        let admitted = std::collections::HashSet::from(["a.txt"]);
+        settle_dirty(&repo, &mut got, &admitted).await;
+        assert!(!got.dirty, "an untracked file nobody read is not dirt");
+    }
+
+    /// A tracked file with changes is dirt however the inspection went (#559).
+    #[tokio::test]
+    async fn a_changed_tracked_file_keeps_the_tree_dirty() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let repo = tmp.path().join("app");
+        crate::test_git::init_repo(&repo, &[("a.txt", "one\n")]);
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+        let mut got = capture_audited_ref("acme/app", &repo).await;
+        settle_dirty(&repo, &mut got, &std::collections::HashSet::new()).await;
+        assert!(got.dirty);
     }
 
     /// A folder with no git history yields no origin and no default branch, never an error.
