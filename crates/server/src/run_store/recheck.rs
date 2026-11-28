@@ -446,6 +446,7 @@ async fn prepare(
                     corpus: inputs.corpus,
                     run_dir: &run_dir,
                     original: redo::OriginalReader::for_build(saved_pin.build.commit.as_deref()),
+                    final_attempt: Some(record.attempt).filter(|a| *a > 0),
                 })
             })
             .await;

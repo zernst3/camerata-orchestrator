@@ -593,6 +593,46 @@ pub fn stored_replies(dir: &Path, key: &str) -> Vec<(EntryStatus, String)> {
         .collect()
 }
 
+/// One stored call of a request, with the run attempt that made it.
+#[derive(Debug, Clone)]
+pub struct StoredAttempt {
+    /// The run's attempt number when the call was made.
+    pub attempt: u32,
+    pub status: EntryStatus,
+    /// The reply, `None` for a call that failed with no reply.
+    pub text: Option<String>,
+    /// Which of the given keys, and which slot in its file: the order within one attempt.
+    pub key_index: usize,
+    pub slot: usize,
+}
+
+/// Every stored call under any of `keys` (the first ask and its repair, say), in the order they
+/// were made: by the time each was recorded (`at`, RFC 3339 so the text sorts), then by key, then
+/// by slot. Entries append in call order within a key (`record_entry` inserts at the request's
+/// next occurrence index). Nothing is changed.
+pub fn stored_attempts(dir: &Path, keys: &[&str]) -> Vec<StoredAttempt> {
+    let mut all: Vec<(String, StoredAttempt)> = Vec::new();
+    for (key_index, key) in keys.iter().enumerate() {
+        let Some(file) = load_call_file(dir, key) else {
+            continue;
+        };
+        for (slot, e) in &file.entries {
+            all.push((
+                e.at.clone(),
+                StoredAttempt {
+                    attempt: e.attempt,
+                    status: e.status,
+                    text: e.response.as_ref().map(|r| r.text.clone()),
+                    key_index,
+                    slot: *slot,
+                },
+            ));
+        }
+    }
+    all.sort_by(|(a, x), (b, y)| (a, x.key_index, x.slot).cmp(&(b, y.key_index, y.slot)));
+    all.into_iter().map(|(_, a)| a).collect()
+}
+
 fn load_call_file(dir: &Path, key: &str) -> Option<CallFile> {
     read_json(&call_path(dir, key))
 }

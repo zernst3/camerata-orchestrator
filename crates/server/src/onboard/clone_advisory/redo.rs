@@ -124,6 +124,15 @@ pub struct PlannedBatch {
     pub read: Option<ParsedBatch>,
     /// The best stored reply that reads for only part of the batch's candidates.
     pub partial: Option<ParsedBatch>,
+    /// How many calls the run stored for the batch (its first ask and repair, every attempt).
+    pub entries: usize,
+    /// The entry the original build's reading came from: `(position k of entries, run attempt)`.
+    pub original_entry: Option<(usize, u32)>,
+    /// The entry the current reader's complete reading came from, the same way.
+    pub read_entry: Option<(usize, u32)>,
+    /// Two stored calls of one request claim the run's final attempt: which one was applied
+    /// cannot be told.
+    pub ambiguous: bool,
     /// What the ORIGINAL build read of this batch, by its own reader ([`OriginalReader`]): the
     /// verdicts it applied to the report. `None` when it did not read any reply of the batch.
     pub original: Option<ParsedBatch>,
@@ -253,6 +262,13 @@ impl RulePlan {
         for batch in &self.batches {
             let families = Self::families_of(batch);
             let total = batch.batch.asked.len();
+            if batch.ambiguous {
+                return Err(format!(
+                    "{}: two stored calls of one request claim the run's final attempt, so which \
+                     one the saved report holds cannot be told",
+                    batch.describe()
+                ));
+            }
             let with_rows = families.iter().filter(|f| have.contains(*f)).count();
             let Some(original) = &batch.original else {
                 if with_rows > 0 {
@@ -307,6 +323,7 @@ impl RulePlan {
             batch.merged = is_settled;
             if is_settled {
                 batch.read = batch.original.clone();
+                batch.read_entry = batch.original_entry;
             } else if batch.read.is_none() {
                 batch.partial = None;
             }
@@ -317,27 +334,40 @@ impl RulePlan {
     /// Each batch's state for the operator, after [`Self::tie_to_saved_rows`] passed.
     pub fn batch_states(&self) -> Vec<String> {
         let n = self.batches.len();
+        let from = |e: Option<(usize, u32)>, total: usize| match e {
+            Some((k, attempt)) => {
+                format!("entry from attempt {attempt} of the run ({k} of {total})")
+            }
+            None => String::new(),
+        };
         self.batches
             .iter()
             .enumerate()
             .map(|(i, b)| {
                 let state = if b.merged {
-                    "settled, read by the original build".to_string()
+                    format!(
+                        "settled, read by the original build, {}",
+                        from(b.read_entry, b.entries)
+                    )
                 } else if b.read.is_some() {
-                    "delta, not read by the original build, read again from its stored reply".to_string()
+                    format!(
+                        "delta, not read by the original build, read again at zero calls from the {}",
+                        from(b.read_entry, b.entries)
+                    )
                 } else {
                     match b.partly_read {
                         Some((read, asked)) => format!(
-                            "delta, not read by the original build, to be asked again (its stored reply covers {read} of {asked})"
+                            "delta, not read by the original build, to be asked again (its best stored reply covers {read} of {asked})"
                         ),
                         None => "delta, not read by the original build, to be asked again (no stored reply reads)"
                             .to_string(),
                     }
                 };
                 format!(
-                    "batch {} of {n} ({} candidates): {state}",
+                    "batch {} of {n} ({} candidates, {} stored entries): {state}",
                     i + 1,
-                    b.asked_count()
+                    b.asked_count(),
+                    b.entries
                 )
             })
             .collect()
@@ -385,6 +415,8 @@ pub struct RedoInput<'a> {
     pub run_dir: &'a Path,
     /// How the build that made the run decided which stored replies it applied.
     pub original: OriginalReader,
+    /// The run's final attempt (the one that sealed the saved report), when recorded.
+    pub final_attempt: Option<u32>,
 }
 
 /// THE predicate: whether `f` is a row the clone check wrote, as `clone_advisory::findings` writes
@@ -446,13 +478,23 @@ pub fn plan_set(input: &RedoInput<'_>, set: CandidateSet) -> RulePlan {
         .map(|(idx, chunk)| {
             let batch = batch_request(&req, &nonce, input.rule, chunk, idx, n_batches);
             let key = crate::run_store::journal::request_key(&batch.request);
-            let stored = read_stored(input.run_dir, input.rule, &batch, input.original);
+            let stored = read_stored(
+                input.run_dir,
+                input.rule,
+                &batch,
+                input.original,
+                input.final_attempt,
+            );
             PlannedBatch {
                 batch,
                 key,
                 read: stored.read,
                 partial: stored.partial,
                 original: stored.original,
+                entries: stored.entries,
+                original_entry: stored.original_entry,
+                read_entry: stored.read_entry,
+                ambiguous: stored.ambiguous,
                 merged: false,
                 sent: stored.sent,
                 partly_read: stored.partly_read,
@@ -480,16 +522,26 @@ struct Stored {
     sent: bool,
     /// What the partial reply covers: `(read, asked)`.
     partly_read: Option<(usize, usize)>,
+    entries: usize,
+    original_entry: Option<(usize, u32)>,
+    read_entry: Option<(usize, u32)>,
+    ambiguous: bool,
 }
 
-/// Nothing is sent. What the CURRENT reader makes of the replies ignores their store status (a
-/// build that finished an incomplete run set every judge reply of the repo to rejected). What the
-/// ORIGINAL build applied is decided by its own reader ([`OriginalReader`]).
+/// Nothing is sent. A run's judge calls are stored one entry per attempt, and each resume of the
+/// build that made this run asked every batch again, so a batch holds several entries. The saved
+/// report reflects the run's FINAL attempt: the original build applied the first reply of that
+/// attempt its own reader ([`OriginalReader`]) reads. Two entries of one request that both claim
+/// the final attempt cannot be told apart and are flagged. The store status of an entry is
+/// ignored for a legacy build (its finish set every judge reply to rejected). The CURRENT reader
+/// reads the entries from the latest to the earliest and takes the first that covers every
+/// candidate.
 fn read_stored(
     run_dir: &Path,
     rule: CloneRule,
     batch: &JudgeBatch,
     original_reader: OriginalReader,
+    final_attempt: Option<u32>,
 ) -> Stored {
     use crate::run_store::journal::EntryStatus;
     let asked: HashSet<&str> = batch.asked.iter().map(String::as_str).collect();
@@ -498,30 +550,54 @@ fn read_stored(
     let sent = [&first, &repair]
         .iter()
         .any(|key| crate::run_store::journal::has_stored_call(run_dir, key));
-    let replies: Vec<(EntryStatus, String)> = [&first, &repair]
+    let attempts = crate::run_store::journal::stored_attempts(run_dir, &[&first, &repair]);
+    let entries = attempts.len();
+    // The attempt whose replies the saved report holds: the run's final one when a call of it is
+    // stored, else the latest attempt that made one.
+    let sealed = final_attempt
+        .filter(|f| attempts.iter().any(|a| a.attempt == *f))
+        .or_else(|| attempts.iter().map(|a| a.attempt).max());
+    let in_attempt: Vec<(usize, &crate::run_store::journal::StoredAttempt)> = attempts
         .iter()
-        .flat_map(|key| crate::run_store::journal::stored_replies(run_dir, key))
+        .enumerate()
+        .filter(|(_, a)| Some(a.attempt) == sealed)
         .collect();
-    // The first reply the original build's reader reads is the one it applied.
-    let original = replies.iter().find_map(|(status, text)| {
+    let ambiguous = (0..2).any(|key| {
+        in_attempt
+            .iter()
+            .filter(|(_, a)| a.key_index == key)
+            .count()
+            > 1
+    });
+    let mut original: Option<ParsedBatch> = None;
+    let mut original_entry = None;
+    for (k, a) in &in_attempt {
+        let Some(text) = &a.text else { continue };
         let was = match original_reader {
             OriginalReader::Legacy => legacy_parse_verdicts(text, rule, &asked),
-            OriginalReader::Current if *status == EntryStatus::Done => {
+            OriginalReader::Current if a.status == EntryStatus::Done => {
                 parse_verdicts(text, rule, &asked)
             }
             OriginalReader::Current => ParsedBatch::default(),
         };
-        (was.parsed && !was.verdicts.is_empty()).then_some(was)
-    });
+        if was.parsed && !was.verdicts.is_empty() {
+            original = Some(was);
+            original_entry = Some((k + 1, a.attempt));
+            break;
+        }
+    }
     let mut read: Option<ParsedBatch> = None;
+    let mut read_entry = None;
     let mut partial: Option<ParsedBatch> = None;
-    for (_, text) in &replies {
+    for (k, a) in attempts.iter().enumerate().rev() {
+        let Some(text) = &a.text else { continue };
         let got = parse_verdicts(text, rule, &asked);
         if !got.parsed || got.verdicts.is_empty() {
             continue;
         }
         if got.verdicts.len() >= batch.asked.len() {
             read = Some(got);
+            read_entry = Some((k + 1, a.attempt));
             partial = None;
             break;
         }
@@ -541,6 +617,10 @@ fn read_stored(
         original,
         sent,
         partly_read,
+        entries,
+        original_entry,
+        read_entry,
+        ambiguous,
     }
 }
 
@@ -741,6 +821,10 @@ mod tests {
             read: None,
             partial: None,
             original: None,
+            entries: 0,
+            original_entry: None,
+            read_entry: None,
+            ambiguous: false,
             merged: false,
             sent: true,
             partly_read: None,

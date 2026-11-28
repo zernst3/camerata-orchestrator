@@ -1286,6 +1286,71 @@ fn many_family_repo(n: usize) -> tempfile::TempDir {
     dir
 }
 
+/// Give the stored calls of a quarantined run the several attempts a resumed run holds: every
+/// stored call is from attempt 5 (the final one, which sealed the saved report); batches 1 and 3
+/// also hold an earlier answer from attempt 3 that the final attempt superseded (stored in an
+/// slot after the final one but with an earlier time, so only the time orders them); the
+/// delta batch gets its own attempts by `third`.
+fn shape_attempts(store: &RunStore, log: &AskLog, batches: &[Vec<String>], third: Third) {
+    use crate::run_store::journal::EntryStatus;
+    let at = |day: u32| format!("2026-11-{day:02}T10:00:00Z");
+    for mut file in call_files(store) {
+        let Some((_, want)) = log.iter().find(|(k, _)| *k == file.key) else {
+            continue;
+        };
+        let first_ask = log.iter().find(|(_, w)| w == want).map(|(k, _)| k.clone());
+        for entry in file.entries.values_mut() {
+            entry.attempt = 5;
+            entry.at = at(26);
+        }
+        let save = |file: &crate::run_store::journal::CallFile| {
+            std::fs::write(
+                store.dir().join("calls").join(format!("{}.json", file.key)),
+                serde_json::to_vec(file).unwrap(),
+            )
+            .unwrap();
+        };
+        let template = file.entries.values().next().cloned();
+        let (Some(template), true) = (template, first_ask.as_deref() == Some(file.key.as_str()))
+        else {
+            save(&file);
+            continue;
+        };
+        let mut extra: Vec<(u32, u32, String)> = Vec::new();
+        if *want == batches[0] {
+            let one = serde_json::json!({"verdicts": [{"id": want[0], "verdict": "same_decision",
+                "concept": "the discount"}]});
+            extra.push((3, 24, one.to_string()));
+        } else if *want == batches[2] {
+            extra.push((3, 24, disjoint_objects_with(want, "different")));
+        } else if *want == batches[1] {
+            match third {
+                Third::QuarantinedUnreadableDelta => {
+                    extra.push((3, 24, "no verdicts".to_string()));
+                    extra.push((4, 25, "still none".to_string()));
+                }
+                Third::QuarantinedEarliestReads => {
+                    extra.push((3, 24, disjoint_objects_with(want, "same_decision")));
+                    extra.push((4, 25, "no verdicts".to_string()));
+                }
+                _ => {}
+            }
+        }
+        let first_free = file.entries.keys().max().map_or(0, |m| m + 1);
+        for (next, (attempt, day, text)) in (first_free..).zip(extra) {
+            let mut entry = template.clone();
+            entry.attempt = attempt;
+            entry.at = at(day);
+            entry.status = EntryStatus::Rejected;
+            if let Some(r) = entry.response.as_mut() {
+                r.text = text;
+            }
+            file.entries.insert(next, entry);
+        }
+        save(&file);
+    }
+}
+
 /// What the first build left of the third batch of [`three_batch_run`].
 #[derive(Clone, Copy, PartialEq)]
 enum Third {
@@ -1296,6 +1361,10 @@ enum Third {
     QuarantinedDifferent,
     /// As above, but the delta batch now reads as confirmed.
     QuarantinedConfirmed,
+    /// As above, but no stored entry of the delta batch reads (three attempts of prose).
+    QuarantinedUnreadableDelta,
+    /// As above, but only the delta batch's EARLIEST entry (attempt 3) reads now.
+    QuarantinedEarliestReads,
     /// Prose nothing reads.
     Unreadable,
     /// A reply the current reader reads, for every candidate.
@@ -1357,7 +1426,10 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
     };
     let quarantined = matches!(
         third,
-        Third::QuarantinedDifferent | Third::QuarantinedConfirmed
+        Third::QuarantinedDifferent
+            | Third::QuarantinedConfirmed
+            | Third::QuarantinedUnreadableDelta
+            | Third::QuarantinedEarliestReads
     );
     let last = batches[2].clone();
     let log: Arc<std::sync::Mutex<AskLog>> = Arc::default();
@@ -1446,7 +1518,13 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
             .unwrap();
             continue;
         }
-        let text = if *want == batches[1] {
+        let text = if *want == batches[1]
+            && matches!(
+                third,
+                Third::QuarantinedUnreadableDelta | Third::QuarantinedEarliestReads
+            ) {
+            None
+        } else if *want == batches[1] {
             let word = if third == Third::QuarantinedDifferent {
                 "different"
             } else {
@@ -1479,6 +1557,9 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
             )
             .unwrap();
         }
+    }
+    if quarantined {
+        shape_attempts(&store, &log, &batches, third);
     }
     let mut rows = vec![finding("SEC-NO-RAW-SQL-1", "src/db.ts", 20)];
     rows.extend(outcome.findings.clone());
@@ -1518,6 +1599,10 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
     let path = crate::run_store::runs_dir().join(&run_id).join("run.json");
     let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let build = if quarantined { LEGACY_BUILD } else { BUILD_A };
+    if quarantined {
+        // The run was resumed up to its fifth attempt, which sealed the saved report.
+        v["attempt"] = serde_json::json!(5);
+    }
     v["pin"]["build"]["commit"] = serde_json::json!(build);
     v["pin"]["build"]["dirty"] = serde_json::json!(false);
     std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
@@ -2101,20 +2186,74 @@ async fn the_plan_prints_each_batchs_state() {
     assert_eq!(saved_bytes(&run.saved), before);
     let n2 = run.batches[2].len();
     assert!(
-        plan.contains("batch 1 of 3 (16 candidates): settled, read by the original build"),
+        plan.contains("batch 1 of 3 (16 candidates, 2 stored entries): settled, read by the original build, entry from attempt 5 of the run (2 of 2)"),
         "{plan}"
     );
     assert!(
-        plan.contains("batch 2 of 3 (16 candidates): delta, not read by the original build, read again from its stored reply"),
+        plan.contains("batch 2 of 3 (16 candidates, 2 stored entries): delta, not read by the original build, read again at zero calls from the entry from attempt 5 of the run"),
         "{plan}"
     );
     assert!(
         plan.contains(&format!(
-            "batch 3 of 3 ({n2} candidates): settled, read by the original build"
+            "batch 3 of 3 ({n2} candidates, 2 stored entries): settled, read by the original build, entry from attempt 5 of the run (2 of 2)"
         )),
         "{plan}"
     );
     assert!(plan.contains("the recheck would: read again"), "{plan}");
+}
+
+/// Every batch of the run was asked again by each resume: the saved report holds the FINAL
+/// attempt's answers, so an earlier attempt's contradicting answer settles nothing, and the run
+/// finishes at zero calls.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_final_attempts_entry_settles_a_batch_not_an_earlier_one() {
+    let run = three_batch_run(Third::QuarantinedConfirmed).await;
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the final attempt's entries agree with the saved rows");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+/// No entry of the delta batch reads: refused without the flag, naming it; one re-ask with it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_delta_with_no_readable_entry_is_refused_then_asked_once_with_the_flag() {
+    let run = three_batch_run(Third::QuarantinedUnreadableDelta).await;
+    let before = saved_bytes(&run.saved);
+    let llm = Counting::with(|req| disjoint_objects_with(&asked(req), "different"));
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(why.contains("batch 2 of 3"), "{why}");
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(saved_bytes(&run.saved), before);
+    recheck(&run.saved, ReaskFlag::Allow { max_parts: 5 }, &llm)
+        .await
+        .expect("one re-ask settles it");
+    assert_eq!(llm.calls(), 1);
+}
+
+/// The delta's earliest entry (attempt 3) is the one that reads now: taken at zero calls, and the
+/// plan says which entry it was.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_delta_reads_from_the_latest_entry_that_reads_even_the_earliest() {
+    let run = three_batch_run(Third::QuarantinedEarliestReads).await;
+    let plan = plan_text(&run.saved, ReaskFlag::Off).await;
+    assert!(
+        plan.contains("read again at zero calls from the entry from attempt 3 of the run (1 of "),
+        "{plan}"
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("read from entry 1");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(!rows_of_families(&done.report, &run.batches[1]).is_empty());
 }
 
 /// A candidate judged `different` that has saved rows disagrees with its reply: refused, with
