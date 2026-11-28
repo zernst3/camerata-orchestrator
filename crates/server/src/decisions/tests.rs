@@ -1141,7 +1141,10 @@ async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     let old = |f: &Finding| legacy_finding_key(f);
     let dispositions = serde_json::json!({
         old(&rows[0]): { "state": "Ignored", "reason": "test fixture", "bucket": "Later" },
-        old(&rows[1]): { "state": "TechDebt", "reason": "", "bucket": "Now" },
+        old(&rows[1]): {
+            "state": "TechDebt", "reason": "", "bucket": "Now",
+            "decided_at": "2026-10-01T09:00:00Z"
+        },
         "acme/app\u{0}GONE-1\u{0}src/gone.rs\u{0}9\u{0}old()": {
             "state": "FalsePositive", "reason": "was generated", "bucket": "Later"
         },
@@ -1189,6 +1192,10 @@ async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     assert_eq!(a.run_id, entry.id);
     let b = stored.iter().find(|d| d.key == key_of("src/b.rs")).unwrap();
     assert_eq!(b.state, DecisionState::TechDebtNow);
+    // A draft that kept the time of the decision keeps it through the migration (#559); one that
+    // did not is stamped now and is recorded as undated.
+    assert_eq!(b.decided_at, "2026-10-01T09:00:00Z");
+    assert_ne!(a.decided_at, "2026-10-01T09:00:00Z");
     let gone = stored
         .iter()
         .find(|d| d.key.contains("GONE-1"))

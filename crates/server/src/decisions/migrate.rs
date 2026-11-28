@@ -13,6 +13,9 @@ use crate::onboard::Finding;
 /// Who a migrated decision is recorded as made by.
 pub const MIGRATED_BY: &str = "migrated from the review draft";
 
+/// Who a migrated decision is recorded as made by when the draft kept the time of the decision.
+pub const MIGRATED_DATED_BY: &str = "migrated from the review draft (decision time kept)";
+
 /// The key the UI draft used for a row before the site key: repo, rule, path, line and snippet
 /// joined by NUL, with the advisory id appended for a dependency row.
 pub fn legacy_finding_key(f: &Finding) -> String {

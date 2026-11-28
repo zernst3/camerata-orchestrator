@@ -52,6 +52,7 @@ pub use apply::{
 pub use camerata_api_types::decisions::*;
 pub use migrate::{
     disposition_state, legacy_finding_key, translate_draft, DraftTranslation, MIGRATED_BY,
+    MIGRATED_DATED_BY,
 };
 
 /// On-disk schema version of one project's decision file.

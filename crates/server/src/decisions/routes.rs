@@ -21,7 +21,7 @@ use super::{
     apply_to, disposition_state, translate_draft, Decision, DecisionCtx, DecisionError,
     DecisionRecorded, DecisionState, DecisionStoreError, DecisionsResp, DraftDisposition,
     MigrateDraftReq, MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp,
-    Scope, MIGRATED_BY,
+    Scope, MIGRATED_BY, MIGRATED_DATED_BY,
 };
 use crate::AppState;
 
@@ -316,6 +316,14 @@ fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
     let translation = translate_draft(&rows, &req.dispositions);
     let when = now();
     let record = |key: &str, d: &DraftDisposition| -> Option<Decision> {
+        // The time the reviewer decided, when the draft kept it. Otherwise the record is stamped
+        // now and carries the undated author: the export re-check never lets it release a hold.
+        let kept = chrono::DateTime::parse_from_rfc3339(d.decided_at.trim())
+            .ok()
+            .map(|t| {
+                t.with_timezone(&chrono::Utc)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            });
         Some(Decision {
             id: String::new(),
             key: key.to_string(),
@@ -325,8 +333,13 @@ fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
             applies_to: Vec::new(),
             except: Vec::new(),
             inherited_from: None,
-            decided_by: MIGRATED_BY.to_string(),
-            decided_at: when.clone(),
+            decided_by: if kept.is_some() {
+                MIGRATED_DATED_BY
+            } else {
+                MIGRATED_BY
+            }
+            .to_string(),
+            decided_at: kept.unwrap_or_else(|| when.clone()),
             run_id: run_id.clone(),
             engine_version: env!("CARGO_PKG_VERSION").to_string(),
             needed_me: None,

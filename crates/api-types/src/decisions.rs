@@ -290,6 +290,10 @@ pub struct DraftDisposition {
     pub reason: String,
     #[serde(default)]
     pub bucket: String,
+    /// When the reviewer decided (RFC3339), when the draft kept it. Blank when it did not: the
+    /// migration then cannot say when the decision was made (#559).
+    #[serde(default)]
+    pub decided_at: String,
 }
 
 /// `POST /api/projects/:id/decisions` with the dispositions the UI draft held, once, on the first

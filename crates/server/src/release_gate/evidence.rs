@@ -48,10 +48,10 @@ impl ReviewerDecisions for HashMap<String, DispositionWire> {
             .is_some_and(|d| DECISION_STATES.contains(&d.state.as_str()))
     }
 
-    /// The map is the export request's own dispositions: made when the request was, which is after
-    /// any hold the same export recorded.
-    fn has_decision_since(&self, finding: &Finding, _since: &str) -> bool {
-        self.has_decision(finding)
+    /// The map is the export request's own dispositions. It carries no time, and the same old
+    /// request can be sent again after a hold, so it never counts as made after one (#559).
+    fn has_decision_since(&self, _finding: &Finding, _since: &str) -> bool {
+        false
     }
 }
 

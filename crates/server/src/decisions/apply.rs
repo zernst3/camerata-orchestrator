@@ -174,6 +174,9 @@ fn blank(key: &str) -> SiteStanding {
 pub struct StoreDecisions {
     /// Each decided key with the time its effective record was made.
     decided: BTreeMap<String, String>,
+    /// The keys whose effective record is a migrated one with no kept time: made when the
+    /// migration ran, not when the reviewer decided.
+    undated: std::collections::BTreeSet<String>,
 }
 
 impl StoreDecisions {
@@ -189,7 +192,12 @@ impl StoreDecisions {
             .iter()
             .map(|(k, d)| ((*k).to_string(), d.decided_at.clone()))
             .collect();
-        Self { decided }
+        let undated = effective_by_key(records)
+            .iter()
+            .filter(|(_, d)| d.decided_by == super::MIGRATED_BY)
+            .map(|(k, _)| (*k).to_string())
+            .collect();
+        Self { decided, undated }
     }
 }
 
@@ -199,9 +207,8 @@ impl ReviewerDecisions for StoreDecisions {
     }
 
     fn has_decision_since(&self, finding: &Finding, since: &str) -> bool {
-        self.decided
-            .get(&finding_key(finding))
-            .is_some_and(|at| at.as_str() > since)
+        let key = finding_key(finding);
+        !self.undated.contains(&key) && self.decided.get(&key).is_some_and(|at| at.as_str() > since)
     }
 }
 
