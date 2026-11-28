@@ -61,6 +61,15 @@ const PLACE_FILE_REASON: &str =
     "an absorbed site cites a file that is missing, was not among the admitted files, or is in \
      another repository and could not be checked";
 
+/// Whether `reason`, a scan mark's value on a row cited at `path`, is one of the scan's own
+/// file reasons: the file is missing, was not admitted, or an absorbed place's file was the cause.
+/// The export re-check (#559) adds no second hold on a row whose mark already says so.
+pub(crate) fn is_file_reason(reason: &str, path: &str) -> bool {
+    reason == missing_file_text(path)
+        || reason == not_admitted_text(path)
+        || reason == PLACE_FILE_REASON
+}
+
 /// The largest file the check will open from disk when it was not among the scanned files (for
 /// example a file over the scan's own size cap, or an unchanged file on an incremental run).
 const MAX_EVIDENCE_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -519,12 +528,12 @@ fn file_problem(path: &str, model_written: bool, sources: &Sources<'_>) -> Optio
 }
 
 /// The held reason for a cited file that is not in the scanned tree.
-fn missing_file_text(path: &str) -> String {
+pub(crate) fn missing_file_text(path: &str) -> String {
     format!("the file {path} was not found in the scanned tree")
 }
 
 /// The held reason for a model-written row on a file that exists but was not admitted.
-fn not_admitted_text(path: &str) -> String {
+pub(crate) fn not_admitted_text(path: &str) -> String {
     format!(
         "the file {path} was not among the files this inspection admitted, so a model-written \
          finding on it cannot be checked against its quote"

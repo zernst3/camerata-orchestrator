@@ -510,11 +510,18 @@ pub async fn find_holds(
                 }
             }
         }
-        // One rule with the scan's own mark (#546): a row the scan already holds (marked, and not
-        // by an earlier re-check) is released by any reviewer decision, so the re-check adds no
-        // second hold on it, unless it names an absorbed place the scan's mark does not list.
-        let scan_marked = f.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE)
-            && !f.captures.contains_key(RECHECK_SINCE_CAPTURE);
+        // One rule with the scan's own mark (#546): a row the scan already holds for the same
+        // file problem (marked, and not by an earlier re-check) is released by any reviewer
+        // decision, so the re-check adds no second hold on it. A row the scan marked for another
+        // reason (a snippet that did not match) says nothing about the file: it is held here
+        // when the file is missing or outside the admitted set. The same goes for an absorbed
+        // place the scan's mark does not list.
+        let scan_marked = !f.captures.contains_key(RECHECK_SINCE_CAPTURE)
+            && f.captures
+                .get(EVIDENCE_UNVERIFIED_CAPTURE)
+                .is_some_and(|r| {
+                    reason.is_none() || crate::onboard::evidence_check::is_file_reason(r, &f.path)
+                });
         let sites_listed = {
             let listed = f
                 .captures

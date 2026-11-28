@@ -192,34 +192,50 @@ async fn the_hold_adds_a_mark_and_changes_nothing_else_in_the_report() {
     assert_eq!(out.provenance, sealed.provenance);
 }
 
+/// Changed in round 2 of #559: the earlier version of this test expected NO re-check hold on any
+/// row the scan had marked. That was wrong for a row the scan marked for a snippet mismatch: the
+/// scan said nothing about the file, so a file the commit does not hold still needs its own hold.
 #[tokio::test]
-async fn a_hold_the_stored_row_already_carries_keeps_its_own_reason() {
+async fn a_row_the_scan_marked_for_a_snippet_mismatch_is_still_held_for_a_missing_file() {
     let (dir, sha) = fixture();
     let mut stored = model_row("src/gone.ts", 4, "db.query(sql)");
     stored.captures.insert(
         EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
-        "the scan's own reason".to_string(),
+        "the quoted snippet was not found near line 4".to_string(),
     );
     let sealed = sealed_with(vec![stored], Some(&sha), false);
     let out = recheck_for_client_export(&sealed, &clones(dir.path()))
         .await
         .expect("ok");
+    let held = row(&out, "src/gone.ts", "AI-RAW-SQL");
+    assert!(
+        held.captures.contains_key(RECHECK_SINCE_CAPTURE),
+        "the missing file is held in its own right, with the time it was found"
+    );
     assert_eq!(
         hold_reason(&out, "src/gone.ts", "AI-RAW-SQL"),
-        Some("the scan's own reason")
+        Some("the quoted snippet was not found near line 4"),
+        "the reason the row already carries is kept"
     );
-    // One rule with the scan's mark (#546): the scan already holds the row, so any reviewer
-    // decision releases it and the re-check records no second hold with a later time.
-    assert!(
-        !row(&out, "src/gone.ts", "AI-RAW-SQL")
+}
+
+#[tokio::test]
+async fn a_row_the_scan_marked_for_the_same_missing_file_gets_no_second_hold() {
+    let (dir, sha) = fixture();
+    for scan_reason in [
+        crate::onboard::evidence_check::missing_file_text("src/gone.ts"),
+        crate::onboard::evidence_check::not_admitted_text("src/gone.ts"),
+    ] {
+        let mut stored = model_row("src/gone.ts", 4, "db.query(sql)");
+        stored
             .captures
-            .contains_key(RECHECK_SINCE_CAPTURE),
-        "a row the scan already holds gets no re-check hold"
-    );
-    let found = find_holds(&sealed, &sealed.findings, &clones(dir.path()))
-        .await
-        .expect("ok");
-    assert!(found.is_empty(), "{found:?}");
+            .insert(EVIDENCE_UNVERIFIED_CAPTURE.to_string(), scan_reason);
+        let sealed = sealed_with(vec![stored], Some(&sha), false);
+        let found = find_holds(&sealed, &sealed.findings, &clones(dir.path()))
+            .await
+            .expect("ok");
+        assert!(found.is_empty(), "{found:?}");
+    }
 }
 
 #[tokio::test]
@@ -587,6 +603,57 @@ fn gate_result(
     crate::release_gate::release(package)
 }
 
+/// The release gate over the reviewer's stored decision records (not the request's dispositions).
+fn gate_result_with_records(
+    sealed: &SealedReport,
+    records: &[camerata_api_types::decisions::Decision],
+) -> Result<crate::release_gate::ReleasedZip, crate::release_gate::ReleaseError> {
+    let reviewed = crate::report_export::overlay::apply_overlay(sealed, records, &[], &[]);
+    let options = client_options();
+    let json = crate::report_export::build_report_json(&reviewed, None, &options);
+    let data = crate::report_export::render_data_json(&json).expect("data.json renders");
+    let package = crate::release_gate::assemble_package(
+        &reviewed,
+        None,
+        &options,
+        "acme-inspection",
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    crate::release_gate::release(package)
+}
+
+/// A stored Confirmed decision on the row at `path`, made at `at` by `by`.
+fn stored_decision(
+    sealed: &SealedReport,
+    path: &str,
+    at: &str,
+    by: &str,
+) -> camerata_api_types::decisions::Decision {
+    use camerata_api_types::decisions::{Decision, DecisionState, Scope};
+    Decision {
+        id: format!("d-{path}"),
+        key: finding_key(row(sealed, path, "AI-RAW-SQL")),
+        state: DecisionState::Confirmed,
+        reason: "read it".to_string(),
+        scope: Scope::Site,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: None,
+        decided_by: by.to_string(),
+        decided_at: at.to_string(),
+        run_id: "run-1".to_string(),
+        engine_version: "test".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        revoked_at: None,
+    }
+}
+
+const AFTER_HOLD: &str = "2026-11-28T09:00:00Z";
+const BEFORE_HOLD: &str = "2026-11-20T09:00:00Z";
+
 fn decided(sealed: &SealedReport, path: &str) -> HashMap<String, DispositionWire> {
     HashMap::from([(
         finding_key(row(sealed, path, "AI-RAW-SQL")),
@@ -623,12 +690,57 @@ async fn a_held_row_refuses_the_client_export_and_a_reviewer_decision_releases_i
         }
         other => panic!("a row on an absent file must refuse the client export: {other:?}"),
     }
-    let released = gate_result(&out, &decided(&out, "src/gone.ts"));
+    let released = gate_result_with_records(
+        &out,
+        &[stored_decision(&out, "src/gone.ts", AFTER_HOLD, "zach")],
+    );
     assert!(
         released.is_ok(),
-        "a reviewer decision releases the row: {:?}",
+        "a reviewer decision made after the hold releases the row: {:?}",
         released.err()
     );
+}
+
+#[tokio::test]
+async fn the_requests_own_dispositions_never_release_a_rechecked_hold() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/gone.ts", 4, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    // The same old request, sent again: it says nothing about when it was decided.
+    assert!(
+        gate_result(&out, &decided(&out, "src/gone.ts")).is_err(),
+        "a legacy disposition made no decision after the hold"
+    );
+}
+
+#[tokio::test]
+async fn a_decision_made_before_the_hold_or_migrated_from_the_draft_does_not_release_it() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/gone.ts", 4, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let out = recheck_for_client_export(&sealed, &clones(dir.path()))
+        .await
+        .expect("ok");
+    let before = stored_decision(&out, "src/gone.ts", BEFORE_HOLD, "zach");
+    assert!(gate_result_with_records(&out, &[before]).is_err());
+    // A migrated record with no original time was stamped when the migration ran: that says
+    // nothing about when the reviewer decided, so it never releases a hold made before it.
+    let migrated = stored_decision(
+        &out,
+        "src/gone.ts",
+        AFTER_HOLD,
+        crate::decisions::MIGRATED_BY,
+    );
+    assert!(gate_result_with_records(&out, &[migrated]).is_err());
 }
 
 #[tokio::test]
@@ -644,7 +756,16 @@ async fn an_absence_finding_is_released_by_a_reviewer_decision() {
         gate_result(&out, &HashMap::new()),
         Err(crate::release_gate::ReleaseError::Blocked(_))
     ));
-    assert!(gate_result(&out, &decided(&out, "package-lock.json")).is_ok());
+    assert!(gate_result_with_records(
+        &out,
+        &[stored_decision(
+            &out,
+            "package-lock.json",
+            AFTER_HOLD,
+            "zach"
+        )]
+    )
+    .is_ok());
 }
 
 // ── The server routes and the internal export ────────────────────────────────────────────
@@ -749,10 +870,33 @@ async fn the_package_route_records_a_new_hold_refuses_it_and_releases_it_once_de
     // Decided: the gate passes. With Typst the export is the zip; without it the route reaches
     // the PDF compile and fails there, never at the gate.
     let sealed = sealed_with(rows(), Some(&sha), false);
+    state
+        .decisions
+        .record_site(
+            &id,
+            &camerata_api_types::decisions::NewDecisionReq {
+                scope: camerata_api_types::decisions::Scope::Site,
+                key: finding_key(row(&sealed, "src/gone.ts", "AI-RAW-SQL")),
+                state: camerata_api_types::decisions::DecisionState::Confirmed,
+                reason: "read it".to_string(),
+                decided_by: "zach".to_string(),
+                needed_me: None,
+                sample_verdict: None,
+                except: Vec::new(),
+                run_id: String::new(),
+                decided_at: String::new(),
+            },
+            crate::decisions::DecisionCtx {
+                run_id: "run-1",
+                engine_version: "test",
+                now: &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            },
+        )
+        .expect("the decision is stored");
     let resp = crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(id),
-        request(decided(&sealed, "src/gone.ts")),
+        request(HashMap::new()),
     )
     .await;
     assert_exported_or_stopped_at_typst(resp).await;
