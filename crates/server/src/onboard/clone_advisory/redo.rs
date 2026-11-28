@@ -27,6 +27,92 @@ use super::{batch_request, judge_nonce, repair_request, settle_rule, JudgeBatch}
 use super::{JudgeCounts, JudgeOutcome, JudgeRequest, BATCH_SIZE};
 use crate::llm::LlmPort;
 
+/// How the build that made the run decided which stored replies it applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OriginalReader {
+    /// A build whose clone judge reader is [`legacy_parse_verdicts`] and whose store status of a
+    /// reply is not reliable (its finish set every judge reply to rejected, #589): it applied
+    /// each reply that parser reads.
+    Legacy,
+    /// A build with the current reader and honest statuses: it applied the replies stored as
+    /// accepted.
+    Current,
+}
+
+/// The builds whose clone judge reader and reply statuses are the original ones. A saved build
+/// whose commit starts with one of these is read as [`OriginalReader::Legacy`].
+const LEGACY_PARSER_BUILDS: [&str; 1] = ["a7e1e1d5"];
+
+impl OriginalReader {
+    /// The reader of the build with this commit.
+    pub fn for_build(commit: Option<&str>) -> Self {
+        match commit {
+            Some(c) if LEGACY_PARSER_BUILDS.iter().any(|b| c.starts_with(b)) => Self::Legacy,
+            _ => Self::Current,
+        }
+    }
+}
+
+/// The clone judge's reader as it was at build a7e1e1d5, copied so a stored reply can be judged
+/// by what that build did with it: the response is the text from its first `{` to its last `}`,
+/// which must be ONE JSON object holding a `verdicts` array. Two objects, or prose with a brace
+/// before the object, are "not a verdict object". Same closed vocabulary, same asked-id filter,
+/// same contradiction rule (the concept scrub is the current one: it cannot change a verdict).
+pub fn legacy_parse_verdicts(text: &str, rule: CloneRule, asked: &HashSet<&str>) -> ParsedBatch {
+    let mut out = ParsedBatch::default();
+    let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
+        return out;
+    };
+    if end <= start {
+        return out;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text[start..=end]) else {
+        return out;
+    };
+    let Some(items) = value.get("verdicts").and_then(serde_json::Value::as_array) else {
+        return out;
+    };
+    out.parsed = true;
+    for item in items {
+        let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if !asked.contains(id) {
+            continue;
+        }
+        let word = item
+            .get("verdict")
+            .and_then(serde_json::Value::as_str)
+            .map(|w| w.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !rule.verdict_words().contains(&word.as_str()) {
+            continue;
+        }
+        let concept = item
+            .get("concept")
+            .and_then(serde_json::Value::as_str)
+            .map(super::prompt::scrub_concept)
+            .unwrap_or_default();
+        let verdict = Verdict { word, concept };
+        match out.verdicts.get(id) {
+            Some(existing) if existing.word != verdict.word => {
+                out.verdicts.insert(
+                    id.to_string(),
+                    Verdict {
+                        word: "unsure".to_string(),
+                        concept: String::new(),
+                    },
+                );
+            }
+            Some(_) => {}
+            None => {
+                out.verdicts.insert(id.to_string(), verdict);
+            }
+        }
+    }
+    out
+}
+
 /// One batch of a rule's candidates, and what is known of its answer.
 pub struct PlannedBatch {
     pub(crate) batch: JudgeBatch,
@@ -38,6 +124,9 @@ pub struct PlannedBatch {
     pub read: Option<ParsedBatch>,
     /// The best stored reply that reads for only part of the batch's candidates.
     pub partial: Option<ParsedBatch>,
+    /// What the ORIGINAL build read of this batch, by its own reader ([`OriginalReader`]): the
+    /// verdicts it applied to the report. `None` when it did not read any reply of the batch.
+    pub original: Option<ParsedBatch>,
     /// Settled: its stored reply reads and agrees with the saved rows of its candidates, so its
     /// verdicts are already in the saved report and its rows are never made again. Set by
     /// [`RulePlan::tie_to_saved_rows`].
@@ -134,13 +223,16 @@ impl RulePlan {
 
     /// Settle each batch against the saved rows, by candidate id, before anything is redone.
     ///
-    /// The batch's stored reply is read with the current reader and compared with the saved
-    /// clone rows of its candidates. A reply that agrees (a confirmed or unsure verdict has its
-    /// rows, a verdict of any other word has none) SETTLES the batch: its rows stay as saved and
-    /// it is never redone. A batch none of whose candidates has a saved row is the DELTA: read
-    /// from its stored reply when that reads for every candidate, else it is to be asked. A
-    /// reply that disagrees with the rows, reads only partly where rows exist, or a saved row
-    /// that cannot be tied to a candidate, refuses with counts only. "unsure" is a valid answer.
+    /// What the ORIGINAL build read of a batch (by its own reader, see [`OriginalReader`]) was
+    /// applied to the saved report then, so it must agree with the saved clone rows of its
+    /// candidates: a confirmed or unsure verdict has its rows, a verdict of any other word has
+    /// none. A batch that agrees is SETTLED: its rows stay as saved and it is never redone, even
+    /// when the current reader would read its reply differently. A batch the original build did
+    /// not read is the DELTA: none of its candidates may have a saved row; it is read from its
+    /// stored reply with the current reader when that covers every candidate, else it is to be
+    /// asked. A disagreement, an original reading that covered only part of the batch, or a saved
+    /// row that cannot be tied to a candidate refuses, with counts only. "unsure" is a valid
+    /// answer and is never asked again.
     pub fn tie_to_saved_rows(&mut self, saved: &SavedTraces<'_>) -> Result<(), String> {
         let all: HashSet<String> = self.candidates.iter().map(|c| family_of(&c.id)).collect();
         let mut have: HashSet<String> = HashSet::new();
@@ -162,11 +254,12 @@ impl RulePlan {
             let families = Self::families_of(batch);
             let total = batch.batch.asked.len();
             let with_rows = families.iter().filter(|f| have.contains(*f)).count();
-            let Some(reading) = batch.read.as_ref().or(batch.partial.as_ref()) else {
+            let Some(original) = &batch.original else {
                 if with_rows > 0 {
                     return Err(format!(
-                        "{}: no stored reply reads, but {with_rows} of its {total} candidates \
-                         already have saved rows, so redoing it would give them second rows",
+                        "{}: the original build read no reply of it, but {with_rows} of its \
+                         {total} candidates already have saved rows, so redoing it would give \
+                         them second rows",
                         batch.describe()
                     ));
                 }
@@ -177,44 +270,34 @@ impl RulePlan {
                 .batch
                 .asked
                 .iter()
-                .filter(|id| reading.verdicts.contains_key(*id))
+                .filter(|id| original.verdicts.contains_key(*id))
                 .count();
-            let shows = |id: &String| {
-                reading
-                    .verdicts
-                    .get(id)
-                    .is_some_and(|v| v.word == affirmative || v.word == "unsure")
-            };
-            if with_rows == 0 {
-                // The delta, or a batch judged without any row: nothing of it is saved.
-                let any_shows = batch.batch.asked.iter().any(shows);
-                settled.push(judged == total && !any_shows);
-                continue;
-            }
             if judged < total {
                 return Err(format!(
-                    "{}: its stored reply reads partly ({judged} of {total} candidates) where \
-                     {with_rows} candidates already have saved rows",
+                    "{}: the original build read its reply for only {judged} of {total} \
+                     candidates, and this command does not ask again for part of a batch",
                     batch.describe()
                 ));
             }
-            let mut no_row = 0;
-            let mut unexpected_row = 0;
+            let (mut no_row, mut unexpected_row) = (0, 0);
             for (id, family) in batch.batch.asked.iter().zip(&families) {
+                let shows = original
+                    .verdicts
+                    .get(id)
+                    .is_some_and(|v| v.word == affirmative || v.word == "unsure");
                 let row = have.contains(family);
-                let accounted = row || self.folded_into_other_rows(id, saved);
-                if shows(id) && !accounted {
+                if shows && !(row || self.folded_into_other_rows(id, saved)) {
                     no_row += 1;
                 }
-                if !shows(id) && row {
+                if !shows && row {
                     unexpected_row += 1;
                 }
             }
             if no_row + unexpected_row > 0 {
                 return Err(format!(
-                    "{}: the saved rows disagree with its stored reply: {no_row} candidate(s) \
-                     judged confirmed or unsure have no row, {unexpected_row} judged otherwise \
-                     have rows",
+                    "{}: the saved rows disagree with what the original build read: {no_row} \
+                     candidate(s) judged confirmed or unsure have no row, {unexpected_row} \
+                     judged otherwise have rows",
                     batch.describe()
                 ));
             }
@@ -222,8 +305,9 @@ impl RulePlan {
         }
         for (batch, is_settled) in self.batches.iter_mut().zip(settled) {
             batch.merged = is_settled;
-            if batch.read.is_none() {
-                // Only a reply that covers every candidate is read again; a partial one is asked.
+            if is_settled {
+                batch.read = batch.original.clone();
+            } else if batch.read.is_none() {
                 batch.partial = None;
             }
         }
@@ -238,15 +322,16 @@ impl RulePlan {
             .enumerate()
             .map(|(i, b)| {
                 let state = if b.merged {
-                    "settled by its stored reply".to_string()
+                    "settled, read by the original build".to_string()
                 } else if b.read.is_some() {
-                    "delta, read again from its stored reply".to_string()
+                    "delta, not read by the original build, read again from its stored reply".to_string()
                 } else {
                     match b.partly_read {
                         Some((read, asked)) => format!(
-                            "delta, to be asked again (its stored reply covers {read} of {asked})"
+                            "delta, not read by the original build, to be asked again (its stored reply covers {read} of {asked})"
                         ),
-                        None => "delta, to be asked again (no stored reply reads)".to_string(),
+                        None => "delta, not read by the original build, to be asked again (no stored reply reads)"
+                            .to_string(),
                     }
                 };
                 format!(
@@ -298,6 +383,8 @@ pub struct RedoInput<'a> {
     pub corpus: Option<&'a camerata_rules::RuleSet>,
     /// The run folder whose stored replies are read.
     pub run_dir: &'a Path,
+    /// How the build that made the run decided which stored replies it applied.
+    pub original: OriginalReader,
 }
 
 /// THE predicate: whether `f` is a row the clone check wrote, as `clone_advisory::findings` writes
@@ -359,12 +446,13 @@ pub fn plan_set(input: &RedoInput<'_>, set: CandidateSet) -> RulePlan {
         .map(|(idx, chunk)| {
             let batch = batch_request(&req, &nonce, input.rule, chunk, idx, n_batches);
             let key = crate::run_store::journal::request_key(&batch.request);
-            let stored = read_stored(input.run_dir, input.rule, &batch);
+            let stored = read_stored(input.run_dir, input.rule, &batch, input.original);
             PlannedBatch {
                 batch,
                 key,
                 read: stored.read,
                 partial: stored.partial,
+                original: stored.original,
                 merged: false,
                 sent: stored.sent,
                 partly_read: stored.partly_read,
@@ -386,50 +474,71 @@ struct Stored {
     read: Option<ParsedBatch>,
     /// Else the stored reply that reads for the most candidates, when one reads for some.
     partial: Option<ParsedBatch>,
+    /// What the original build read of the batch (see [`PlannedBatch::original`]).
+    original: Option<ParsedBatch>,
     /// Any call is stored under the batch's request digest.
     sent: bool,
     /// What the partial reply covers: `(read, asked)`.
     partly_read: Option<(usize, usize)>,
 }
 
-/// Nothing is sent. The store status of a reply is ignored: a build that finished an incomplete
-/// run set every judge reply of the repo to rejected, so it says nothing about which batch failed.
-fn read_stored(run_dir: &Path, rule: CloneRule, batch: &JudgeBatch) -> Stored {
+/// Nothing is sent. What the CURRENT reader makes of the replies ignores their store status (a
+/// build that finished an incomplete run set every judge reply of the repo to rejected). What the
+/// ORIGINAL build applied is decided by its own reader ([`OriginalReader`]).
+fn read_stored(
+    run_dir: &Path,
+    rule: CloneRule,
+    batch: &JudgeBatch,
+    original_reader: OriginalReader,
+) -> Stored {
+    use crate::run_store::journal::EntryStatus;
     let asked: HashSet<&str> = batch.asked.iter().map(String::as_str).collect();
     let first = crate::run_store::journal::request_key(&batch.request);
     let repair = crate::run_store::journal::request_key(&repair_request(batch.request.clone()));
     let sent = [&first, &repair]
         .iter()
         .any(|key| crate::run_store::journal::has_stored_call(run_dir, key));
+    let replies: Vec<(EntryStatus, String)> = [&first, &repair]
+        .iter()
+        .flat_map(|key| crate::run_store::journal::stored_replies(run_dir, key))
+        .collect();
+    // The first reply the original build's reader reads is the one it applied.
+    let original = replies.iter().find_map(|(status, text)| {
+        let was = match original_reader {
+            OriginalReader::Legacy => legacy_parse_verdicts(text, rule, &asked),
+            OriginalReader::Current if *status == EntryStatus::Done => {
+                parse_verdicts(text, rule, &asked)
+            }
+            OriginalReader::Current => ParsedBatch::default(),
+        };
+        (was.parsed && !was.verdicts.is_empty()).then_some(was)
+    });
+    let mut read: Option<ParsedBatch> = None;
     let mut partial: Option<ParsedBatch> = None;
-    for key in [&first, &repair] {
-        for (_, text) in crate::run_store::journal::stored_replies(run_dir, key) {
-            let read = parse_verdicts(&text, rule, &asked);
-            if !read.parsed || read.verdicts.is_empty() {
-                continue;
-            }
-            if read.verdicts.len() >= batch.asked.len() {
-                return Stored {
-                    read: Some(read),
-                    partial: None,
-                    sent,
-                    partly_read: None,
-                };
-            }
-            if partial
-                .as_ref()
-                .is_none_or(|p| read.verdicts.len() > p.verdicts.len())
-            {
-                partial = Some(read);
-            }
+    for (_, text) in &replies {
+        let got = parse_verdicts(text, rule, &asked);
+        if !got.parsed || got.verdicts.is_empty() {
+            continue;
+        }
+        if got.verdicts.len() >= batch.asked.len() {
+            read = Some(got);
+            partial = None;
+            break;
+        }
+        if partial
+            .as_ref()
+            .is_none_or(|p| got.verdicts.len() > p.verdicts.len())
+        {
+            partial = Some(got);
         }
     }
     let partly_read = partial
         .as_ref()
         .map(|p| (p.verdicts.len(), batch.asked.len()));
     Stored {
-        read: None,
+        read,
         partial,
+        original,
         sent,
         partly_read,
     }
@@ -631,6 +740,7 @@ mod tests {
             key: String::new(),
             read: None,
             partial: None,
+            original: None,
             merged: false,
             sent: true,
             partly_read: None,

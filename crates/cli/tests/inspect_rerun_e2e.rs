@@ -1229,11 +1229,9 @@ impl LlmPort for JudgeScript {
                 .iter()
                 .enumerate()
                 .map(|(i, id)| {
-                    let word = match i {
-                        0 => "different",
-                        1 => "unsure",
-                        _ => "same_decision",
-                    };
+                    // One held candidate and the rest different, so no saved row sits at a place
+                    // a fresh row of another candidate would land on.
+                    let word = if i == 1 { "unsure" } else { "different" };
                     json!({"id": id, "verdict": word, "concept": "the discount"})
                 })
                 .collect();

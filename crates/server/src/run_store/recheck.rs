@@ -445,6 +445,7 @@ async fn prepare(
                     judge_model: &judge_model,
                     corpus: inputs.corpus,
                     run_dir: &run_dir,
+                    original: redo::OriginalReader::for_build(saved_pin.build.commit.as_deref()),
                 })
             })
             .await;
@@ -685,6 +686,30 @@ pub async fn recheck_saved_run(
             &judge_model,
             inputs.corpus,
         );
+        // A fresh clone row at the rule, path and line of a saved row would duplicate a place.
+        // The saved rows are not changed and the fresh row is not folded into them: refused,
+        // before anything is written, with the count only.
+        let saved_places: HashSet<(&str, usize)> = report
+            .findings
+            .iter()
+            .filter(|f| f.repo == repo && f.rule_id == rule.id() && f.line > 0)
+            .map(|f| (f.path.as_str(), f.line))
+            .collect();
+        let duplicates = outcome
+            .findings
+            .iter()
+            .filter(|f| saved_places.contains(&(f.path.as_str(), f.line)))
+            .count();
+        if duplicates > 0 {
+            return Err(RecheckError::Refused(format!(
+                "the clone check for rule {} in {} would add {duplicates} row(s) at the same \
+                 rule, path and line as a saved row, which would show a place twice. Saved rows \
+                 are not changed and fresh ones are not merged into them, so nothing was written \
+                 and no export was made.",
+                rule.id(),
+                repo
+            )));
+        }
         let rows_in = report.findings.len();
         let removed = {
             let before = report.findings.len();
@@ -836,7 +861,8 @@ pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, Rechec
             .count();
         out.push_str(&format!(
             "  fresh clone rows would be made at up to {} place(s); {overlap} of them at the same \
-             path and line as a saved row (saved rows stay as they are)\n",
+             path and line as a saved row (saved rows stay as they are; the real recheck \
+             refuses if any of these become rows)\n",
             sites.len()
         ));
         out.push_str(&if unread == 0 {

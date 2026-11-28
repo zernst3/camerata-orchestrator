@@ -23,6 +23,8 @@ use crate::scan_ledger::{ScanLedger, INTEGRITY_PASS_PREFIX};
 
 const RULE: CloneRule = CloneRule::SingleSourceLogic;
 const REPO: &str = "o/r";
+/// The build that made the real saved run: its clone judge parse is the original one.
+const LEGACY_BUILD: &str = "a7e1e1d55864e003f5f20ace0ff6e0577b2cb96f";
 const BUILD_A: &str = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
 
 fn discount(func: &str, rate: &str) -> String {
@@ -1322,6 +1324,13 @@ struct ThreeBatches {
 /// and the current one reads; batch 3 was answered with prose nothing reads, unless
 /// `Third::Readable`.
 async fn three_batch_run(third: Third) -> ThreeBatches {
+    three_batch_run_with(third, 0, false).await
+}
+
+/// [`three_batch_run`] with `finder` finder rows of the rule's id in the saved report, sealed with
+/// the rest (no clone tool, finder captures, no family). With `borrow_family` the first carries
+/// the family of a candidate of the second batch anyway, which a finder row must never be read as.
+async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) -> ThreeBatches {
     let state = state_dir();
     let repo = many_family_repo(22);
     let store = new_run(repo.path());
@@ -1377,11 +1386,9 @@ async fn three_batch_run(third: Third) -> ThreeBatches {
                 .iter()
                 .enumerate()
                 .map(|(i, id)| {
-                    let word = match i {
-                        0 => "different",
-                        1 => "unsure",
-                        _ => "same_decision",
-                    };
+                    // One held candidate: the rest judged different, so no saved row sits at
+                    // a place a fresh row of another candidate would land on.
+                    let word = if i == 1 { "unsure" } else { "different" };
                     serde_json::json!({"id": id, "verdict": word, "concept": "the discount"})
                 })
                 .collect();
@@ -1425,6 +1432,12 @@ async fn three_batch_run(third: Third) -> ThreeBatches {
         if quarantined && *want != batches[1] {
             for entry in file.entries.values_mut() {
                 entry.status = crate::run_store::journal::EntryStatus::Rejected;
+                if *want == batches[0] {
+                    // The original parse read it through a markdown fence.
+                    if let Some(r) = entry.response.as_mut() {
+                        r.text = format!("```json\n{}\n```", r.text);
+                    }
+                }
             }
             std::fs::write(
                 store.dir().join("calls").join(format!("{}.json", file.key)),
@@ -1469,12 +1482,26 @@ async fn three_batch_run(third: Third) -> ThreeBatches {
     }
     let mut rows = vec![finding("SEC-NO-RAW-SQL-1", "src/db.ts", 20)];
     rows.extend(outcome.findings.clone());
+    for i in 0..finder {
+        let mut row = finding(RULE.id(), &format!("src/finder{i}.ts"), i + 1);
+        row.captures
+            .insert("finder-piece".to_string(), format!("piece-{i}"));
+        row.captures
+            .insert("stage1_verdict".to_string(), "confirmed".to_string());
+        if borrow_family && i == 0 {
+            row.captures
+                .insert("family".to_string(), family_of(&batches[1][0]));
+        }
+        rows.push(row);
+    }
     let mut ledger = ScanLedger::new();
     crate::onboard::clone_advisory::record_in_ledger(&mut ledger, REPO, &outcome);
     let mut report = report_of(&rows);
     report.failed_passes = outcome.failed.clone();
     report.ledger = ledger;
-    let sealed = report.seal();
+    // Sealed twice: a saved report's rows already carry the roles the seal's grouping gave them,
+    // so the recheck's own seal leaves them as they are.
+    let sealed = report.seal().into_inner().seal();
     // The rows as the first build saved them: sealed, with their keys.
     let saved_rows: Vec<Finding> = sealed
         .findings
@@ -1490,7 +1517,8 @@ async fn three_batch_run(third: Third) -> ThreeBatches {
     drop(store);
     let path = crate::run_store::runs_dir().join(&run_id).join("run.json");
     let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    v["pin"]["build"]["commit"] = serde_json::json!(BUILD_A);
+    let build = if quarantined { LEGACY_BUILD } else { BUILD_A };
+    v["pin"]["build"]["commit"] = serde_json::json!(build);
     v["pin"]["build"]["dirty"] = serde_json::json!(false);
     std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
     ThreeBatches {
@@ -1528,21 +1556,32 @@ fn edit_saved_findings(dir: &std::path::Path, edit: impl FnOnce(&mut Vec<serde_j
     std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
 }
 
-/// The good batch's rows after the recheck are the saved rows, field for field and in order.
+/// The good batch's rows after the recheck are the saved rows, field for field (matched by place,
+/// since the re-seal may order the rows differently).
 fn assert_rows_as_saved(kept: &[&Finding], saved: &[Finding]) {
     assert_eq!(kept.len(), saved.len(), "the same number of rows");
-    for (now, was) in kept.iter().zip(saved) {
-        let (now, was) = (
-            serde_json::to_value(now).unwrap(),
-            serde_json::to_value(was).unwrap(),
-        );
-        for (key, value) in was.as_object().unwrap() {
-            assert_eq!(now.get(key), Some(value), "saved field {key} changed");
-        }
-        assert_eq!(
-            now.as_object().unwrap().len(),
-            was.as_object().unwrap().len(),
-            "no field added"
+    for was in saved {
+        let was = serde_json::to_value(was).unwrap();
+        let now = kept
+            .iter()
+            .map(|f| serde_json::to_value(f).unwrap())
+            .find(|n| n["path"] == was["path"] && n["line"] == was["line"])
+            .expect("a saved row is still there");
+        let differing: Vec<String> = was
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, v)| now.get(k.as_str()) != Some(*v))
+            .map(|(k, v)| format!("{k}: {v} -> {:?}", now.get(k.as_str())))
+            .collect();
+        assert!(
+            differing.is_empty() && now == was,
+            "a saved row changed: {differing:?}; was role {:?} now role {:?} at {} {}; saved count {}",
+            was.get("group_role"),
+            now.get("group_role"),
+            was["path"],
+            was["line"],
+            saved.len()
         );
     }
 }
@@ -1686,7 +1725,7 @@ async fn a_saved_row_for_a_candidate_of_an_unmerged_batch_refuses_naming_the_par
 async fn a_good_batch_whose_confirmed_candidate_has_no_saved_row_refuses() {
     let run = three_batch_run(Third::Readable).await;
     let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
-    let gone = family_of(&run.batches[0][5]);
+    let gone = family_of(&run.batches[0][1]);
     edit_saved_findings(&dir, |rows| {
         rows.retain(|r| r["captures"]["family"] != serde_json::json!(gone));
     });
@@ -1765,42 +1804,18 @@ async fn a_batch_with_no_stored_call_is_never_asked() {
 
 // ── Finder rows that share the clone rule's id are never clone rows ─────────────────────────────
 
-/// Add `n` finder rows of the clone rule's id to the saved report: no clone tool, finder captures,
-/// no family (the real report's shape). With `borrow_family` the first one carries the family of a
-/// candidate of the unmerged batch anyway, which a finder row must never be read as.
-fn add_finder_rows(run: &ThreeBatches, n: usize, borrow_family: bool) -> Vec<serde_json::Value> {
+/// The finder rows of the saved report, as saved.
+fn saved_finder_rows(run: &ThreeBatches) -> Vec<serde_json::Value> {
     let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
-    let family = family_of(&run.batches[1][0]);
-    let mut added = Vec::new();
-    edit_saved_findings(&dir, |rows| {
-        let template = rows
-            .iter()
-            .find(|r| r["rule_id"] == RULE.id())
-            .unwrap()
-            .clone();
-        for i in 0..n {
-            let mut row = template.clone();
-            row["preview_tool"] = serde_json::Value::Null;
-            row["path"] = serde_json::json!(format!("src/finder{i}.ts"));
-            row["line"] = serde_json::json!(i + 1);
-            // The key the first build's seal gave it: the template's with this row's own path.
-            let key = template["site_key"].as_str().unwrap().to_string();
-            let mut parts: Vec<&str> = key.split('\0').collect();
-            let path = format!("src/finder{i}.ts");
-            parts[1] = &path;
-            row["site_key"] = serde_json::json!(parts.join("\0"));
-            row["captures"] = serde_json::json!({
-                "finder-piece": format!("piece-{i}"),
-                "stage1_verdict": "confirmed"
-            });
-            if borrow_family && i == 0 {
-                row["captures"]["family"] = serde_json::json!(family);
-            }
-            added.push(row.clone());
-            rows.push(row);
-        }
-    });
-    added
+    let v: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join(REPORT_FILE)).unwrap()).unwrap();
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["captures"]["finder-piece"] != serde_json::Value::Null)
+        .cloned()
+        .collect()
 }
 
 /// The saved report with 17 finder rows of the rule's id: the failed batch is asked once, the part
@@ -1808,8 +1823,8 @@ fn add_finder_rows(run: &ThreeBatches, n: usize, borrow_family: bool) -> Vec<ser
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn finder_rows_sharing_the_rule_id_pass_through_and_the_part_resolves() {
-    let run = three_batch_run(Third::Unreadable).await;
-    let finder = add_finder_rows(&run, 17, false);
+    let run = three_batch_run_with(Third::Unreadable, 17, false).await;
+    let finder = saved_finder_rows(&run);
     let llm = Counting::with(|req| disjoint_objects(&asked(req)));
     let done = recheck(&run.saved, ReaskFlag::Allow { max_parts: 5 }, &llm)
         .await
@@ -1885,8 +1900,7 @@ async fn finder_rows_sharing_the_rule_id_pass_through_and_the_part_resolves() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_finder_row_never_blocks_the_tie_even_with_a_borrowed_family() {
-    let run = three_batch_run(Third::Readable).await;
-    add_finder_rows(&run, 3, true);
+    let run = three_batch_run_with(Third::Readable, 3, true).await;
     let llm = Counting::garbage();
     let done = recheck(&run.saved, ReaskFlag::Off, &llm)
         .await
@@ -1900,8 +1914,7 @@ async fn a_finder_row_never_blocks_the_tie_even_with_a_borrowed_family() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn with_finder_rows_an_unreadable_batch_is_named_not_the_finder_rows() {
-    let run = three_batch_run(Third::Unreadable).await;
-    add_finder_rows(&run, 17, false);
+    let run = three_batch_run_with(Third::Unreadable, 17, false).await;
     let before = saved_bytes(&run.saved);
     let llm = Counting::garbage();
     let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
@@ -1997,8 +2010,7 @@ async fn the_plan_reports_a_missing_judge_model_as_the_real_run_refuses_it() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn the_plans_counts_equal_what_the_real_run_then_does() {
-    let run = three_batch_run(Third::Unreadable).await;
-    add_finder_rows(&run, 2, false);
+    let run = three_batch_run_with(Third::Unreadable, 2, false).await;
     let before = saved_bytes(&run.saved);
     let plan = plan_text(&run.saved, ReaskFlag::Allow { max_parts: 5 }).await;
     assert_eq!(saved_bytes(&run.saved), before, "the plan wrote nothing");
@@ -2037,8 +2049,7 @@ fn held_rows(run: &ThreeBatches) -> Vec<Finding> {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_quarantined_run_settles_by_its_replies_and_the_delta_reads_with_zero_calls() {
-    let run = three_batch_run(Third::QuarantinedDifferent).await;
-    add_finder_rows(&run, 17, false);
+    let run = three_batch_run_with(Third::QuarantinedDifferent, 17, false).await;
     let held = held_rows(&run);
     assert!(
         held.len() >= 2,
@@ -2060,8 +2071,7 @@ async fn a_quarantined_run_settles_by_its_replies_and_the_delta_reads_with_zero_
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_quarantined_delta_that_reads_confirmed_adds_its_rows_once() {
-    let run = three_batch_run(Third::QuarantinedConfirmed).await;
-    add_finder_rows(&run, 17, false);
+    let run = three_batch_run_with(Third::QuarantinedConfirmed, 17, false).await;
     let held = held_rows(&run);
     let llm = Counting::garbage();
     let done = recheck(&run.saved, ReaskFlag::Off, &llm)
@@ -2091,16 +2101,16 @@ async fn the_plan_prints_each_batchs_state() {
     assert_eq!(saved_bytes(&run.saved), before);
     let n2 = run.batches[2].len();
     assert!(
-        plan.contains("batch 1 of 3 (16 candidates): settled by its stored reply"),
+        plan.contains("batch 1 of 3 (16 candidates): settled, read by the original build"),
         "{plan}"
     );
     assert!(
-        plan.contains("batch 2 of 3 (16 candidates): delta, read again from its stored reply"),
+        plan.contains("batch 2 of 3 (16 candidates): delta, not read by the original build, read again from its stored reply"),
         "{plan}"
     );
     assert!(
         plan.contains(&format!(
-            "batch 3 of 3 ({n2} candidates): settled by its stored reply"
+            "batch 3 of 3 ({n2} candidates): settled, read by the original build"
         )),
         "{plan}"
     );
@@ -2133,4 +2143,53 @@ async fn a_row_for_a_candidate_judged_different_refuses_with_counts() {
         "{why}"
     );
     assert_eq!(llm.calls(), 0);
+}
+
+/// A fresh clone row that would land on the rule, path and line of a saved row is refused before
+/// anything is written, with the count; the plan shows the upper bound and says the real run
+/// refuses.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_fresh_row_at_a_saved_rows_place_refuses_before_writing() {
+    let run = three_batch_run(Third::QuarantinedConfirmed).await;
+    let files = rule_files(run.saved.repo.path());
+    let armed: std::collections::HashSet<&str> = [RULE.id()].into_iter().collect();
+    let set = camerata_checks::clone_rules::candidates(&files, &armed);
+    let target = set.by_rule[&RULE]
+        .iter()
+        .find(|c| c.id == run.batches[1][0])
+        .unwrap();
+    let (path, line) = (
+        target.facts.sites[0].path.clone(),
+        target.facts.sites[0].start_line,
+    );
+    let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
+    edit_saved_findings(&dir, |rows| {
+        let mut row = rows
+            .iter()
+            .find(|r| r["rule_id"] == RULE.id())
+            .unwrap()
+            .clone();
+        row["preview_tool"] = serde_json::Value::Null;
+        row["captures"] = serde_json::json!({"finder-piece": "p"});
+        row["path"] = serde_json::json!(path);
+        row["line"] = serde_json::json!(line);
+        rows.push(row);
+    });
+    let before = saved_bytes(&run.saved);
+    let plan = plan_text(&run.saved, ReaskFlag::Off).await;
+    assert!(
+        plan.contains("the real recheck refuses if any of these become rows"),
+        "{plan}"
+    );
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        why.contains("same rule, path and line as a saved row"),
+        "{why}"
+    );
+    assert!(!why.contains(&path), "no paths: {why}");
+    assert_eq!(saved_bytes(&run.saved), before, "nothing was written");
 }
