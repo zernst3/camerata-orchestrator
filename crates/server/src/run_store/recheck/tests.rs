@@ -120,9 +120,13 @@ fn asked(req: &LlmRequest) -> Vec<String> {
 /// One verdict object per candidate: what the first build's reader turned down and the current
 /// one merges.
 fn disjoint_objects(ids: &[String]) -> String {
+    disjoint_objects_with(ids, "same_decision")
+}
+
+fn disjoint_objects_with(ids: &[String], word: &str) -> String {
     ids.iter()
         .map(|id| {
-            serde_json::json!({"verdicts": [{"id": id, "verdict": "same_decision",
+            serde_json::json!({"verdicts": [{"id": id, "verdict": word,
                 "concept": "the discount"}]})
             .to_string()
         })
@@ -1283,6 +1287,13 @@ fn many_family_repo(n: usize) -> tempfile::TempDir {
 /// What the first build left of the third batch of [`three_batch_run`].
 #[derive(Clone, Copy, PartialEq)]
 enum Third {
+    /// The a7e1e1d5 shape: batch 1 answered `different` for all (no rows), batch 2 answered with
+    /// prose the old reader turned down (now read as `different`), batch 3 answered `unsure` for
+    /// its first candidate and `different` for the rest (held rows), and the finish of that build
+    /// set EVERY stored reply to Rejected.
+    QuarantinedDifferent,
+    /// As above, but the delta batch now reads as confirmed.
+    QuarantinedConfirmed,
     /// Prose nothing reads.
     Unreadable,
     /// A reply the current reader reads, for every candidate.
@@ -1335,6 +1346,11 @@ async fn three_batch_run(third: Third) -> ThreeBatches {
     } else {
         batches[0].clone()
     };
+    let quarantined = matches!(
+        third,
+        Third::QuarantinedDifferent | Third::QuarantinedConfirmed
+    );
+    let last = batches[2].clone();
     let log: Arc<std::sync::Mutex<AskLog>> = Arc::default();
     let seen = log.clone();
     let stub = Counting::with(move |req| {
@@ -1342,7 +1358,21 @@ async fn three_batch_run(third: Third) -> ThreeBatches {
         seen.lock()
             .unwrap()
             .push((crate::run_store::journal::request_key(req), want.clone()));
-        if want == first {
+        if quarantined && (want == first || want == last) {
+            let verdicts: Vec<serde_json::Value> = want
+                .iter()
+                .enumerate()
+                .map(|(i, id)| {
+                    let word = if want == last && i == 0 {
+                        "unsure"
+                    } else {
+                        "different"
+                    };
+                    serde_json::json!({"id": id, "verdict": word, "concept": "the discount"})
+                })
+                .collect();
+            serde_json::json!({ "verdicts": verdicts }).to_string()
+        } else if !quarantined && want == first {
             let verdicts: Vec<serde_json::Value> = want
                 .iter()
                 .enumerate()
@@ -1392,8 +1422,24 @@ async fn three_batch_run(third: Third) -> ThreeBatches {
         let Some((_, want)) = log.iter().find(|(k, _)| *k == file.key) else {
             continue;
         };
+        if quarantined && *want != batches[1] {
+            for entry in file.entries.values_mut() {
+                entry.status = crate::run_store::journal::EntryStatus::Rejected;
+            }
+            std::fs::write(
+                store.dir().join("calls").join(format!("{}.json", file.key)),
+                serde_json::to_vec(&file).unwrap(),
+            )
+            .unwrap();
+            continue;
+        }
         let text = if *want == batches[1] {
-            Some(disjoint_objects(&batches[1]))
+            let word = if third == Third::QuarantinedDifferent {
+                "different"
+            } else {
+                "same_decision"
+            };
+            Some(disjoint_objects_with(&batches[1], word))
         } else if *want == batches[2] && third == Third::Readable {
             Some(disjoint_objects(&batches[2]))
         } else if *want == batches[2] && third == Third::Partial {
@@ -1405,6 +1451,9 @@ async fn three_batch_run(third: Third) -> ThreeBatches {
             for entry in file.entries.values_mut() {
                 if let Some(r) = entry.response.as_mut() {
                     r.text = text.clone();
+                }
+                if quarantined {
+                    entry.status = crate::run_store::journal::EntryStatus::Rejected;
                 }
                 if third == Third::Partial && *want == batches[2] {
                     // Turned down whole, so the journal asks again rather than replays it.
@@ -1968,4 +2017,120 @@ async fn the_plans_counts_equal_what_the_real_run_then_does() {
         .await
         .expect("the real run does what the plan said");
     assert_eq!(llm.calls(), 1, "exactly the one batch the plan said");
+}
+
+// ── The a7e1e1d5 shape: no stored status tells which batch failed ────────────────────────────────
+
+/// What the unsure candidate's saved rows are, for the byte-identical check.
+fn held_rows(run: &ThreeBatches) -> Vec<Finding> {
+    let fam = family_of(&run.batches[2][0]);
+    run.saved_rows
+        .iter()
+        .filter(|f| f.captures.get("family") == Some(&fam))
+        .cloned()
+        .collect()
+}
+
+/// Every stored reply is Rejected (the quarantine of that build), batch 3 was answered `unsure`
+/// with its held rows saved, batch 1 answered `different`, and the delta batch reads now as
+/// `different`: zero calls, the settled batches' rows byte-identical, nothing left unfinished.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_quarantined_run_settles_by_its_replies_and_the_delta_reads_with_zero_calls() {
+    let run = three_batch_run(Third::QuarantinedDifferent).await;
+    add_finder_rows(&run, 17, false);
+    let held = held_rows(&run);
+    assert!(
+        held.len() >= 2,
+        "the unsure candidate has its rows: {}",
+        held.len()
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the delta reads from its stored reply");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    let kept = rows_of_families(&done.report, &run.batches[2][..1]);
+    assert_rows_as_saved(&kept, &held);
+}
+
+/// The same, with the delta batch reading as confirmed: its rows are added once, from the stored
+/// reply, with zero calls; the settled batch's held rows stay byte for byte.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_quarantined_delta_that_reads_confirmed_adds_its_rows_once() {
+    let run = three_batch_run(Third::QuarantinedConfirmed).await;
+    add_finder_rows(&run, 17, false);
+    let held = held_rows(&run);
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the delta reads from its stored reply");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(!rows_of_families(&done.report, &run.batches[1]).is_empty());
+    assert_rows_as_saved(&rows_of_families(&done.report, &run.batches[2][..1]), &held);
+    let mut seen = std::collections::HashSet::new();
+    for f in clone_rows(&done.report)
+        .into_iter()
+        .filter(|f| f.preview_tool.is_some())
+    {
+        let key = (f.captures.get("family").cloned(), f.path.clone(), f.line);
+        assert!(seen.insert(key.clone()), "a second row for {key:?}");
+    }
+}
+
+/// The dry-run prints each batch's index, candidate count and state.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_prints_each_batchs_state() {
+    let run = three_batch_run(Third::QuarantinedConfirmed).await;
+    let before = saved_bytes(&run.saved);
+    let plan = plan_text(&run.saved, ReaskFlag::Off).await;
+    assert_eq!(saved_bytes(&run.saved), before);
+    let n2 = run.batches[2].len();
+    assert!(
+        plan.contains("batch 1 of 3 (16 candidates): settled by its stored reply"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("batch 2 of 3 (16 candidates): delta, read again from its stored reply"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains(&format!(
+            "batch 3 of 3 ({n2} candidates): settled by its stored reply"
+        )),
+        "{plan}"
+    );
+    assert!(plan.contains("the recheck would: read again"), "{plan}");
+}
+
+/// A candidate judged `different` that has saved rows disagrees with its reply: refused, with
+/// counts only.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_for_a_candidate_judged_different_refuses_with_counts() {
+    let run = three_batch_run(Third::QuarantinedDifferent).await;
+    let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
+    let fam = family_of(&run.batches[2][1]);
+    edit_saved_findings(&dir, |rows| {
+        let mut extra = rows
+            .iter()
+            .find(|r| r["captures"]["family"] != serde_json::Value::Null)
+            .unwrap()
+            .clone();
+        extra["captures"]["family"] = serde_json::json!(fam);
+        rows.push(extra);
+    });
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        why.contains("disagree") && why.contains("batch 3 of 3"),
+        "{why}"
+    );
+    assert_eq!(llm.calls(), 0);
 }

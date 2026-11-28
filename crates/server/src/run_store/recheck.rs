@@ -436,7 +436,7 @@ async fn prepare(
             }
             let files = files_by_repo[&fp.repo].clone();
             let armed = armed_on(inputs.selected, &fp.repo);
-            let plan = crate::prompt_frame::with_seed(Some(seed), async {
+            let mut plan = crate::prompt_frame::with_seed(Some(seed), async {
                 redo::plan_rule(&RedoInput {
                     repo: &fp.repo,
                     files: &files,
@@ -820,6 +820,9 @@ pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, Rechec
             failed.len(),
             failed.join(", ")
         ));
+        for state in plan.batch_states() {
+            out.push_str(&format!("  {state}\n"));
+        }
         let sites = plan.fresh_sites();
         let saved_places: HashSet<(&str, usize)> = report
             .findings
