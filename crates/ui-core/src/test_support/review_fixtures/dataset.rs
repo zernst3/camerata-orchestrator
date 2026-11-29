@@ -649,6 +649,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         merged_into: None,
         held: None,
         needs_own_decision: false,
+        decided_alone: false,
         review_level: None,
         added_by_reviewer: false,
         thrown_out_reason: None,
@@ -705,6 +706,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         merged_into: None,
         held: None,
         needs_own_decision: false,
+        decided_alone: false,
         review_level: None,
         added_by_reviewer: false,
         thrown_out_reason: Some("junk text: a placeholder where the finding should be".to_string()),
@@ -1508,6 +1510,8 @@ fn link_place(rows: &mut [SiteRow], carrier: usize, carried: usize) {
         escalation_reason: candidate.and_then(|s| s.reason),
         escalation_rank: candidate.and_then(|s| s.global_rank),
         decision: other.decision.clone(),
+        needs_own_decision: false,
+        decided_alone: false,
     }];
     rows[carried].place_id = place_id;
     rows[carried].carried_by = Some(CarriedByView {
@@ -1776,6 +1780,7 @@ fn assemble(
             .collect(),
         node_decisions_missing_members: gaps.into_values().collect(),
         split_rules: Vec::new(),
+        needs_own_decision: Vec::new(),
     };
 
     // The Engine Check lane.

@@ -118,12 +118,12 @@ pub struct PlaceTicks {
 impl PlaceTicks {
     /// Whether the carried rule would be covered by the next place decision.
     pub fn is_ticked(&self, rule: &CarriedRuleView) -> bool {
-        rule.held.is_none() && !self.unticked.contains(&rule.site_key)
+        rule.held.is_none() && !rule.needs_own_decision && !self.unticked.contains(&rule.site_key)
     }
 
     /// Tick or untick a carried rule. A held rule cannot be ticked: returns false.
     pub fn toggle(&mut self, rule: &CarriedRuleView) -> bool {
-        if rule.held.is_some() {
+        if rule.held.is_some() || rule.needs_own_decision {
             return false;
         }
         if !self.unticked.remove(&rule.site_key) {
@@ -161,6 +161,8 @@ pub fn place_plan(
         key: &'a str,
         rule: PlanRule,
         held: Option<camerata_api_types::review_view::HoldReason>,
+        /// The gate needs a decision on the row by name: a place decision leaves it alone.
+        needs_own: bool,
         decision: Option<&'a DecisionState>,
         carried: bool,
     }
@@ -172,6 +174,7 @@ pub fn place_plan(
             kind: kind_tag(carrier.kind.as_ref()),
         },
         held: carrier.held,
+        needs_own: carrier.needs_own_decision,
         decision: carrier.decision.as_ref().map(|d| &d.state),
         carried: false,
     }];
@@ -183,6 +186,7 @@ pub fn place_plan(
             kind: kind_tag(c.kind.as_ref()),
         },
         held: c.held,
+        needs_own: c.needs_own_decision,
         decision: c.decision.as_ref().map(|d| &d.state),
         carried: true,
     }));
@@ -192,6 +196,12 @@ pub fn place_plan(
             plan.excluded_held.push(key);
             plan.left_out
                 .push((m.rule, LeftOutWhy::Held(hold.phrase().to_string())));
+        } else if m.needs_own {
+            plan.excluded_held.push(key);
+            plan.left_out.push((
+                m.rule,
+                LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string()),
+            ));
         } else if matches!(m.decision, Some(DecisionState::MergedInto(_))) {
             plan.excluded_merged.push(key);
             plan.left_out.push((m.rule, LeftOutWhy::Merged));
@@ -307,7 +317,42 @@ mod tests {
             escalation_reason: None,
             escalation_rank: None,
             decision: None,
+            needs_own_decision: false,
+            decided_alone: false,
         }
+    }
+
+    /// A place decision leaves every rule the gate needs a decision on alone, decided or not: the
+    /// server keeps those rows out of a place decision.
+    #[test]
+    fn a_place_plan_leaves_rules_that_need_their_own_decision_out() {
+        let mut c = carrier();
+        c.carries[0].needs_own_decision = true;
+        c.carries[1].needs_own_decision = true;
+        c.carries[1].decided_alone = true;
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(
+            plan.keys,
+            vec!["key0".to_string(), "key3".to_string()],
+            "{plan:?}"
+        );
+        assert_eq!(
+            plan.excluded_held,
+            vec!["key1".to_string(), "key2".to_string()]
+        );
+        // And the carrier itself, when it needs one.
+        c.needs_own_decision = true;
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(plan.keys, vec!["key3".to_string()], "{plan:?}");
+    }
+
+    #[test]
+    fn a_rule_that_needs_its_own_decision_cannot_be_ticked() {
+        let mut rule = carried_rule(1, "high");
+        rule.needs_own_decision = true;
+        let mut ticks = PlaceTicks::default();
+        assert!(!ticks.is_ticked(&rule));
+        assert!(!ticks.toggle(&rule));
     }
 
     fn carrier() -> SiteRow {

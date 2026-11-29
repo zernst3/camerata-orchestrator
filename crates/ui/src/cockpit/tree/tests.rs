@@ -692,6 +692,8 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
             escalation_reason: None,
             escalation_rank: None,
             decision: None,
+            needs_own_decision: false,
+            decided_alone: false,
         }];
         rows[1].markers = vec![Marker::Carried];
         rows[1].carried_by = Some(CarriedByView {

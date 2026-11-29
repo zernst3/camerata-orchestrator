@@ -330,6 +330,13 @@ pub struct CarriedRuleView {
     pub escalation_rank: Option<u32>,
     /// The decision the carried row stands under now: its own, or the place's inherited one.
     pub decision: Option<DecisionView>,
+    /// The release gate needs a decision on this row by name or with its Fix: critical or marked
+    /// unsure as the gate reads it (export-time bounds included), decided or not.
+    #[serde(default)]
+    pub needs_own_decision: bool,
+    /// The reviewer decided this row on the row itself (their own record, or a severity edit).
+    #[serde(default)]
+    pub decided_alone: bool,
 }
 
 /// The row that carries this one (D2): where its decision is made unless it is decided alone.
@@ -469,6 +476,11 @@ pub struct SiteRow {
     /// not. A batch decision never overwrites such a row the reviewer decided alone.
     #[serde(default)]
     pub needs_own_decision: bool,
+    /// The reviewer decided this row on the row itself: their own record or a severity edit, not a
+    /// record a group decision wrote. A Fix or rule group decision never overwrites such a row
+    /// that needs its own decision.
+    #[serde(default)]
+    pub decided_alone: bool,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
     /// The reviewer added this finding.
@@ -972,6 +984,11 @@ pub struct ExportGateView {
     /// option or leaves the rule to the client before a client package can be built.
     #[serde(default)]
     pub split_rules: Vec<SplitRuleHold>,
+    /// The site keys of every row the gate needs a decision on, critical or unsure as the gate
+    /// reads it (export-time bounds included), decided or not. A group action on a screen leaves
+    /// each of them for a decision of its own, so the screen never has to work the set out.
+    #[serde(default)]
+    pub needs_own_decision: Vec<String>,
 }
 
 /// A rule the release gate holds because it is split with no decision.

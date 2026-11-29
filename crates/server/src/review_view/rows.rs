@@ -286,6 +286,11 @@ impl<'a> ReviewComposer<'a> {
                     escalation_reason: candidate.map(|c| c.reason),
                     escalation_rank: candidate.map(|c| c.global_rank),
                     decision: self.decision_of(&f.site_key),
+                    needs_own_decision: self.needs_own.contains(&f.site_key),
+                    decided_alone: crate::release_gate::needs_decision::decided_alone(
+                        f,
+                        self.inputs.reviewed,
+                    ),
                 }
             })
             .collect()
@@ -379,6 +384,10 @@ impl<'a> ReviewComposer<'a> {
             }),
             held: self.hold_of(key),
             needs_own_decision: self.needs_own.contains(key),
+            decided_alone: crate::release_gate::needs_decision::decided_alone(
+                f,
+                self.inputs.reviewed,
+            ),
             review_level: self.inputs.reviewed.review_level(f).cloned(),
             added_by_reviewer: f
                 .captures

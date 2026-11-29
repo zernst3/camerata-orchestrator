@@ -64,6 +64,13 @@ pub struct BatchPlan {
     pub decided_alone: Vec<String>,
 }
 
+/// Whether a Fix or rule group decision covers a row the gate needs a decision on: not one the
+/// reviewer decided alone, and not an outlier (the server leaves a critical or unsure outlier out
+/// whatever the request lists). The one predicate for the plan and the table.
+pub fn row_is_covered(row: &SiteRow) -> bool {
+    !row.decided_alone && !is_outlier(row)
+}
+
 /// Whether a decision on `node` is made on a Fix or a rule group, the nodes whose critical and
 /// unsure rows the reviewer is shown and a decision covers (#611). The server applies the same
 /// rule (the server's `release_gate::holds::kept_out_for_node`).
@@ -163,17 +170,13 @@ pub fn batch_plan(
             .is_some_and(|d| matches!(d.state, DecisionState::MergedInto(_)))
         {
             plan.excluded_merged.push(row.site_key.clone());
-        } else if row.needs_own_decision
-            && !(covers
-                && row
-                    .decision
-                    .as_ref()
-                    .is_none_or(|d| d.inherited_from.is_some()))
-        {
-            // The gate needs a decision on this row. A rule, an area or a place decision leaves it
-            // alone; a Fix or rule group decision leaves it alone when the reviewer already
-            // decided it on the row itself, and covers it otherwise (the server does the same).
-            if covers {
+        } else if row.needs_own_decision && !(covers && row_is_covered(row)) {
+            // The gate needs a decision on this row. The server leaves it alone for a rule, an
+            // area or a place decision. For a Fix or rule group decision it leaves it as it is
+            // when the reviewer already decided it on the row itself (own record or a severity
+            // edit), and out when it is an outlier, whatever the request lists; otherwise the
+            // decision covers it.
+            if covers && row.decided_alone {
                 plan.decided_alone.push(row.site_key.clone());
             } else {
                 plan.excluded_held.push(row.site_key.clone());
@@ -726,9 +729,9 @@ mod tests {
 
     /// A critical or unsure row the reviewer decided on the row itself.
     fn decided_on_its_own(n: usize) -> SiteRow {
-        let mut r = merged(n);
-        r.decision.as_mut().unwrap().state = DecisionState::Ignored;
+        let mut r = plain(n);
         r.needs_own_decision = true;
+        r.decided_alone = true;
         r
     }
 
@@ -757,6 +760,42 @@ mod tests {
                 "{sentence}"
             );
         }
+    }
+
+    /// A row decided alone by a severity edit has no decision record of its own; the server says it
+    /// was decided alone, and the plan leaves it as it is.
+    #[test]
+    fn a_critical_row_decided_by_a_severity_edit_is_left_as_it_is() {
+        let mut edited = plain(1);
+        edited.needs_own_decision = true;
+        edited.decided_alone = true;
+        assert!(edited.decision.is_none(), "no record, only the edit");
+        let rows = vec![plain(0), edited.clone()];
+        let plan = batch_plan(
+            "fix:0123456789ab",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            plan.decided_alone,
+            vec![edited.site_key.clone()],
+            "{plan:?}"
+        );
+        assert_eq!(plan.keys.len(), 1);
+    }
+
+    /// The server leaves a critical or unsure outlier out of a Fix or rule group decision whatever
+    /// the request says, so ticking it in does not put it in the plan.
+    #[test]
+    fn a_critical_outlier_is_left_out_of_a_fix_plan_even_when_ticked() {
+        let mut odd = outlier(100);
+        odd.needs_own_decision = true;
+        let rows = vec![plain(0), odd.clone()];
+        let ticked: BTreeSet<String> = [odd.site_key.clone()].into();
+        let plan = batch_plan("sub:X/1", &DecisionState::Confirmed, &rows, &ticked);
+        assert_eq!(plan.keys, vec![rows[0].site_key.clone()], "{plan:?}");
+        assert!(plan.except().contains(&odd.site_key));
     }
 
     /// A rule, an area or a place decision leaves every row the gate needs a decision on alone.
