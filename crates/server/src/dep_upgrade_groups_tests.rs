@@ -356,7 +356,10 @@ fn every_advisory_row_is_in_exactly_one_sub_group_of_its_own_action() {
     let qs: Vec<&str> = keys[..2].iter().map(|k| sub_of(&report, k)).collect();
     let lodash: Vec<&str> = keys[2..].iter().map(|k| sub_of(&report, k)).collect();
     assert_eq!(qs[0], qs[1], "both qs advisories are one upgrade");
-    assert_eq!(lodash[0], lodash[1], "both lodash advisories are one upgrade");
+    assert_eq!(
+        lodash[0], lodash[1],
+        "both lodash advisories are one upgrade"
+    );
     assert_ne!(qs[0], lodash[0], "two upgrades, two groups");
     // Each row is a member of exactly one dependency node, and that node is its own group.
     let tree = report.tree.as_ref().unwrap();
@@ -399,10 +402,16 @@ fn a_row_the_regroup_skips_never_stays_on_an_old_path_that_a_new_group_reuses() 
     settle_dependency_upgrades(&mut report, &[]);
     let stale_sub = sub_of(&report, &report.findings[0].site_key.clone()).to_string();
     let live_sub = sub_of(&report, &report.findings[1].site_key.clone()).to_string();
-    assert_ne!(stale_sub, live_sub, "the skipped row left the new group's id");
+    assert_ne!(
+        stale_sub, live_sub,
+        "the skipped row left the new group's id"
+    );
     let tree = report.tree.as_ref().unwrap();
     let node = tree.nodes.iter().find(|n| n.id == live_sub).unwrap();
-    assert_eq!(node.label, "Upgrade qs to >= 6.0.4", "the label names its own package");
+    assert_eq!(
+        node.label, "Upgrade qs to >= 6.0.4",
+        "the label names its own package"
+    );
     assert_eq!(node.members.len(), 1);
 }
 
@@ -419,40 +428,102 @@ fn a_scoped_package_name_is_kept_whole() {
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &[]);
     let tree = report.tree.as_ref().unwrap();
-    let node = tree.nodes.iter().find(|n| n.id.starts_with("sub:DEP-AUDIT-1/")).unwrap();
+    let node = tree
+        .nodes
+        .iter()
+        .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
+        .unwrap();
     assert_eq!(node.label, "Upgrade @scope/pkg to >= 1.3.0");
 }
 
 #[test]
 fn a_row_with_no_package_coordinate_is_left_out_of_every_upgrade_group() {
     let rows = vec![
-        advisory("acme/app", "package-lock.json", "", Some("1.0.0"), "high", "G1"),
-        advisory("acme/app", "package-lock.json", "qs@", Some("1.0.0"), "high", "G2"),
-        advisory("acme/app", "package-lock.json", "noversion", Some("1.0.0"), "high", "G3"),
-        advisory("acme/app", "package-lock.json", "qs@6.0.1", Some("6.0.4"), "high", "G4"),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "",
+            Some("1.0.0"),
+            "high",
+            "G1",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "qs@",
+            Some("1.0.0"),
+            "high",
+            "G2",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "noversion",
+            Some("1.0.0"),
+            "high",
+            "G3",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "qs@6.0.1",
+            Some("6.0.4"),
+            "high",
+            "G4",
+        ),
     ];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &[]);
     let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
     let live = sub_of(&report, &keys[3]).to_string();
     for k in &keys[..3] {
-        assert_ne!(sub_of(&report, k), live, "a row with no coordinate is not in the qs group");
+        assert_ne!(
+            sub_of(&report, k),
+            live,
+            "a row with no coordinate is not in the qs group"
+        );
     }
     let tree = report.tree.as_ref().unwrap();
-    assert_eq!(tree.nodes.iter().find(|n| n.id == live).unwrap().members.len(), 1);
+    assert_eq!(
+        tree.nodes
+            .iter()
+            .find(|n| n.id == live)
+            .unwrap()
+            .members
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn a_package_at_two_versions_is_one_upgrade() {
     let rows = vec![
-        advisory("acme/app", "package-lock.json", "lodash@4.17.0", Some("4.17.21"), "high", "G1"),
-        advisory("acme/app", "package-lock.json", "lodash@3.10.1", Some("4.17.5"), "high", "G2"),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "lodash@4.17.0",
+            Some("4.17.21"),
+            "high",
+            "G1",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "lodash@3.10.1",
+            Some("4.17.5"),
+            "high",
+            "G2",
+        ),
     ];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &[]);
     assert_eq!(fix_count(&report), 1);
     let tree = report.tree.as_ref().unwrap();
-    let node = tree.nodes.iter().find(|n| n.id.starts_with("sub:DEP-AUDIT-1/")).unwrap();
+    let node = tree
+        .nodes
+        .iter()
+        .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
+        .unwrap();
     assert_eq!(node.label, "Upgrade lodash to >= 4.17.21");
 }
 

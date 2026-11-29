@@ -22,7 +22,7 @@ mod unfold;
 
 pub use build::{
     build_tree, engine_outlier_reasons, is_thrown_out_id, kind_of, resolve_rule_categories,
-    unplaced_summary, THROWN_OUT_SUFFIX,
+    unplaced_summary, THROWN_OUT_SUFFIX, UNPLACED_SEGMENT,
 };
 pub use collapse::{collapse_identical, mark_located, same_place, CollapseOutcome, CollapsedRow};
 pub use fixes::{

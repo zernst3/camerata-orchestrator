@@ -321,6 +321,15 @@ fn read_reach(repo_root: &Path, lock_rel: &str) -> Option<Reach> {
         return None;
     }
     let lock_path: PathBuf = repo_root.join(rel);
+    // A symlinked directory on the way could lead outside the repository: the real path of the
+    // file must stay under the real path of the repository.
+    let root_real = std::fs::canonicalize(repo_root).ok()?;
+    if !std::fs::canonicalize(&lock_path)
+        .ok()?
+        .starts_with(&root_real)
+    {
+        return None;
+    }
     let meta = std::fs::symlink_metadata(&lock_path).ok()?;
     if !meta.file_type().is_file() || meta.len() > MAX_LOCKFILE_BYTES {
         return None;
@@ -330,7 +339,9 @@ fn read_reach(repo_root: &Path, lock_rel: &str) -> Option<Reach> {
     let manifest = std::fs::symlink_metadata(&manifest_path)
         .ok()
         .filter(|m| m.file_type().is_file())
-        .and_then(|_| std::fs::read_to_string(&manifest_path).ok())
+        .and_then(|_| std::fs::canonicalize(&manifest_path).ok())
+        .filter(|real| real.starts_with(&root_real))
+        .and_then(|real| std::fs::read_to_string(real).ok())
         .unwrap_or_default();
     let lock = std::fs::read_to_string(&lock_path).ok()?;
     match name {
@@ -356,27 +367,41 @@ pub fn settle_dependency_upgrades(
     report: &mut crate::onboard::ScanReport,
     sources: &[(String, PathBuf)],
 ) -> bool {
-    let moved = regroup(&mut report.findings, sources);
+    let (moved, groups) = regroup(&mut report.findings, sources);
     if moved {
         report.attach_tree();
     }
     if let Some(tree) = report.tree.as_mut() {
-        write_texts(tree, &report.findings);
+        write_texts(tree, &report.findings, &groups);
     }
     moved
 }
 
-fn regroup(findings: &mut [Finding], sources: &[(String, PathBuf)]) -> bool {
+/// Move every dependency row to its group and return whether any moved, with the action of each
+/// group by its sub-group id (the text of a group is written from its key, never from a member).
+///
+/// A row that is no part of an upgrade (a suppressed row, or one with no package coordinate)
+/// takes the rule's `unplaced` sub-group, whose id cannot be a numbered group's, so a path it
+/// kept from an earlier grouping never collides with a new group's ordinal. A row the engine
+/// threw out keeps its thrown-out place.
+fn regroup(
+    findings: &mut [Finding],
+    sources: &[(String, PathBuf)],
+) -> (bool, BTreeMap<String, Action>) {
+    let tools = crate::review_tree::ToolMap::builtin();
+    let mut moved = false;
     let mut reach_cache: BTreeMap<(String, String), Option<Reach>> = BTreeMap::new();
     let mut rows: Vec<(String, Row)> = Vec::new();
+    let mut skipped: Vec<usize> = Vec::new();
     for (idx, f) in findings.iter().enumerate() {
-        if f.rule_id != DEP_AUDIT_RULE_ID
-            || crate::finding_status::is_suppressed(&f.status)
-            || crate::engine_discard::is_discarded(f)
-        {
+        if f.rule_id != DEP_AUDIT_RULE_ID || crate::engine_discard::is_discarded(f) {
             continue;
         }
-        let Some((package, version)) = coordinate(f) else {
+        let coord = coordinate(f);
+        let Some((package, version)) =
+            coord.filter(|_| !crate::finding_status::is_suppressed(&f.status))
+        else {
+            skipped.push(idx);
             continue;
         };
         let fixed = f.captures.get("osv_fixed_version").cloned();
@@ -419,9 +444,22 @@ fn regroup(findings: &mut [Finding], sources: &[(String, PathBuf)]) -> bool {
             .or_default()
             .push(row.idx);
     }
-    let tools = crate::review_tree::ToolMap::builtin();
-    let mut moved = false;
-    for (n, idxs) in groups.values().enumerate() {
+    let mut by_id: BTreeMap<String, Action> = BTreeMap::new();
+    for &i in &skipped {
+        let placed = crate::review_tree::place_row(&findings[i], &tools);
+        let bare = placed.rule.strip_prefix("rule:").unwrap_or(&placed.rule);
+        let path = vec![
+            placed.category,
+            placed.rule.clone(),
+            format!("sub:{bare}/{}", crate::review_tree::UNPLACED_SEGMENT),
+        ];
+        if findings[i].group_path != path {
+            findings[i].group_path = path;
+            moved = true;
+        }
+    }
+    for (n, ((_, action), idxs)) in groups.iter().enumerate() {
+        by_id.insert(format!("sub:DEP-AUDIT-1/{}", n + 1), action.clone());
         for &i in idxs {
             let placed = crate::review_tree::place_row(&findings[i], &tools);
             let bare = placed.rule.strip_prefix("rule:").unwrap_or(&placed.rule);
@@ -446,7 +484,7 @@ fn regroup(findings: &mut [Finding], sources: &[(String, PathBuf)]) -> bool {
             }
         }
     }
-    moved
+    (moved, by_id)
 }
 
 /// What the Fix says, for one group: `(label, cause, summary)`.
@@ -519,29 +557,24 @@ fn group_text(action: &Action, members: &[(&str, &str)]) -> (String, String, Str
     }
 }
 
-/// Write the deterministic text of every dependency sub-group node. A node keeps the text its id
-/// had in an earlier tree, and a regrouped run reuses the ids of the earlier grouping, so the text
-/// is always written here, never kept.
-fn write_texts(tree: &mut crate::review_tree::ReviewTree, findings: &[Finding]) {
+/// Write the deterministic text of every upgrade group node, from the group's key (its action)
+/// and the facts of its members. A node keeps the text its id had in an earlier tree, and a
+/// regrouped run reuses the ids of the earlier grouping, so the text is always written here.
+fn write_texts(
+    tree: &mut crate::review_tree::ReviewTree,
+    findings: &[Finding],
+    groups: &BTreeMap<String, Action>,
+) {
     let by_key: BTreeMap<&str, &Finding> =
         findings.iter().map(|f| (f.site_key.as_str(), f)).collect();
     for node in tree.nodes.iter_mut() {
-        if node.level != crate::review_tree::NodeLevel::Subgroup {
+        let Some(action) = groups.get(&node.id) else {
             continue;
-        }
-        let rows: Vec<&Finding> = node
+        };
+        let facts: Vec<(String, String)> = node
             .members
             .iter()
             .filter_map(|k| by_key.get(k.as_str()).copied())
-            .collect();
-        if rows.is_empty() || rows.iter().any(|f| f.rule_id != DEP_AUDIT_RULE_ID) {
-            continue;
-        }
-        let Some(action) = rows.iter().find_map(|f| action_of_row(f)) else {
-            continue;
-        };
-        let facts: Vec<(String, String)> = rows
-            .iter()
             .filter_map(|f| {
                 coordinate(f).map(|(p, _)| {
                     (
@@ -558,7 +591,7 @@ fn write_texts(tree: &mut crate::review_tree::ReviewTree, findings: &[Finding]) 
             .iter()
             .map(|(p, v)| (p.as_str(), v.as_str()))
             .collect();
-        let (label, cause, summary) = group_text(&action, &refs);
+        let (label, cause, summary) = group_text(action, &refs);
         node.label = label;
         node.cause = Some(cause);
         node.summary = Some(summary);
@@ -566,19 +599,6 @@ fn write_texts(tree: &mut crate::review_tree::ReviewTree, findings: &[Finding]) 
         node.why_business = None;
         node.why_technical = None;
     }
-}
-
-/// The action a row was grouped under, read from its stored capture, else from its facts (the
-/// classes that need no tree).
-fn action_of_row(f: &Finding) -> Option<Action> {
-    let (package, _) = coordinate(f)?;
-    if !f.captures.contains_key("osv_fixed_version") {
-        return Some(Action::NoFix(package));
-    }
-    f.captures
-        .get(UPGRADE_CAPTURE)
-        .and_then(|s| Action::decode(s))
-        .or(Some(Action::Package(package)))
 }
 
 #[cfg(test)]
