@@ -2419,7 +2419,7 @@ mod tests {
         let plain = f("r", 1, "high", "active");
         let undo = m
             .dispose_group_with_undo(
-                &[plain.clone()],
+                std::slice::from_ref(&plain),
                 TriageState::Confirmed,
                 "",
                 0,
