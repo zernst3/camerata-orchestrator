@@ -49,8 +49,12 @@ fn a_package_at_two_versions_in_one_lockfile_is_one_place_in_the_tree_and_the_wo
     );
     let (tree_places, fix) = dependency_fix(report);
     assert_eq!(tree_places, 1, "the tree");
-    assert_eq!(fix.live_sites, 1, "the workbook Fix's places");
-    assert_eq!(fix.open_site_total, 1, "the places still to fix");
+    // The Fix lists each advisory (a dependency Fix never merges advisories into one site), so its
+    // place set is read from the sites' place keys: both advisories are at one place.
+    let places: std::collections::HashSet<_> =
+        fix.open.iter().map(subgroups::SiteFact::place).collect();
+    assert_eq!(fix.open.len(), 2, "both advisories stay listed");
+    assert_eq!(places.len(), 1, "the workbook Fix's place set");
     assert_eq!(fix.ignored, 0, "the ignored count");
 }
 

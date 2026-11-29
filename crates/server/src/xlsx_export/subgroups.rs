@@ -299,7 +299,12 @@ fn subgroup_facts_with(
                     repo: d.repo.clone(),
                     path: d.path.clone(),
                     line: 0,
-                    place_subject: d.package.clone(),
+                    place_subject: crate::review_tree::place_subject_of(
+                        crate::dep_audit::DEP_AUDIT_RULE_ID,
+                        0,
+                        &d.package,
+                    )
+                    .to_string(),
                     severity: title_case(&d.severity),
                     headline: format!("{}: {}", d.package, d.advisory),
                     count: 1,
