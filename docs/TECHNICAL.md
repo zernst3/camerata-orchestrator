@@ -3868,6 +3868,50 @@ collected its own cache as source on the next scan. It is now `<state dir>/<key>
 see section 6i, and `inspect` prints its path as `integrity ledger:`.) The write is
 best-effort and never fails the inspection.
 
+### The two accounting rules, and what a miss does
+
+Two checks run on every inspection and decide whether it is complete. Both live in
+`crates/server/src/scan_ledger.rs`.
+
+**1. The stage equation.** Every instrumented stage records `StageLedgerEntry`
+(`record_stage_for_repo`, per repo for a stage that runs once per repo, such as `collapse-identical`,
+`group`, `stack-exception-filter`): the rows in, the rows out and a named disposition for every row that
+did not come out as its own row (`merged_into`, `routed_held`, `routed_informational`, `deduped`, and the
+labelled `other` bucket) or that the stage added (`added`, for the tool preview merge, the dependency
+audit, the evidence gate). The identity, in both directions:
+
+```text
+rows_in + added_total == rows_out + accounted_total + unaccounted
+```
+
+`unaccounted` is computed by the ledger as the remainder, never supplied by the stage, so a stage
+cannot claim a clean reconciliation it did not prove. A stage with `unaccounted > 0` is disclosed
+(`stage_disclosure`): a failed pass named `pipeline integrity (<stage>)` of class `Content`, with the
+sentence "N of M row(s) entering this stage have no recorded disposition", against the repo the stage
+ran over. The console summary marks the stage `!! UNACCOUNTED`. The group reviewer is recorded as a
+stage sample and removes nothing; the Fix merge and the place merge are recorded as blocks
+(`fix-merge`: sub-groups in equal Fixes out plus those folded; `place-merge`: problem rows in equal
+places out plus rows carried), not as stages, and their integrity is a property of the block
+(`is_integral`).
+
+**2. The convention accounting.** For every (repo, rule with options) the scan records the finder rows
+that cited the rule and splits them (`ConventionLedgerRule`): `departures + conforming + unknown ==
+finder_rows`. That sum is true by construction; the independent check is
+`ConventionsBlock::check_finder_rows_kept`: every finder row a convention record counted must still be
+in the final rows, or absorbed into one as an `also_locations` place or a collapsed `flagged_by` source
+of a final row, or in the rows set aside (`discarded`). Rows match by site key, else by repo, path, line
+and rule. A row that is in none of those was lost between tagging and the report. Each lost row is
+counted in `lost_finder_rows`, and the first is named in a failed pass `pipeline integrity (convention
+accounting)` (`convention_accounting_failure`), again of class `Content`.
+
+**What a miss does.** Both disclosures are failed passes, and a failed pass makes the run incomplete
+(`ScanReport::incomplete_reasons`): `camerata inspect` exits 6, a client export is refused before the
+package is built, an internal export is written and marked INTERNAL INCOMPLETE, and the run stays
+resumable. No row is dropped or hidden because of a miss, and the disclosure is worded for the
+operator. A recheck of a saved run (section 6k) re-runs the convention accounting and replaces its
+stored failure with this build's result; the stage equations it does not run again. The integrity gate
+below is the separate, after-the-fact reading of the same ledger.
+
 ### `camerata integrity-gate`
 
 ```
@@ -4202,10 +4246,108 @@ skips every model call in this table and keeps the free steps.
 | Architectural checkers | The deterministic checkers (migration replay and the rest) that an armed rule needs | none |
 | Clone candidates | The duplicate-code candidates, then the clone judge answers them in batches of 16 (`clone_advisory::BATCH_SIZE`). Runs only when a clone rule is selected. | the clone judge model |
 | Finder | Either the engine finder (the next table) or the agent finder (section 6e). It replaces `audit_repo` as a whole. | scan and calibration models, or the finder model |
-| Merge | Same-rule same-place dedup, collapse of identical rows, the review tree's grouping | none |
+| Merge | Same-rule same-place dedup (`dedup_findings_keep_max_severity`), then `collapse_identical` (identical rows fold into a survivor and stay on its `flagged_by`), then `group_semantic` (writes `group_path`, `group_role` and `possible_duplicate_of`, removes nothing). Section 6l. | none |
 | Severity bounds | `apply_scan_severity_bounds` (section 6h) | none |
 | Fix stage | One concrete fix per row (`generate_fix_specifics_in`). Runs as batches when the run is a batch run. The rule's own authored fix replaces a fix the checks turn down, and the row is labelled a Standard fix (section 14). | the fix model |
-| Evidence check | Open each row's file and look for the quoted code near its line. A row where it is not found is marked `evidence_unverified` and held, never dropped. | none |
+| Evidence check | Open each row's file and look for the quoted code within 3 lines of its line. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
+
+### The fix stage (`ai_audit/fix_stage.rs`)
+
+One fix is written for each row by `generate_fix_specifics_in`, from the row's quoted code and 8
+lines of the file on each side of it. The model is the fix model (`resolve_fix_model`: the explicit pick, else
+Haiku 5.5 while `fix_on_haiku` is on, else the calibration model, else the scan model) at effort `low`
+(`FIX_STAGE_EFFORT`). Rows go in batches of `FIX_BATCH_SIZE` (25) calls through the shared stage runner,
+as a Message Batch on a batch run. Every returned fix is self-checked: an identifier the fix names must
+occur in the evidence given for that row (identifier grounding), it must not contradict the row's own
+detail, and it must not leak the method. A row whose fix fails is sent again with a note saying what was
+wrong, in up to `MAX_FIX_REGENERATIONS` (2) rounds, then once alone (the single row round). A row
+whose model call failed in transport gets one more try at the end of the stage. With `fix_prefilter` on,
+a row with no surrounding code to ground a model fix in (line 0, or a file that is not among the scanned
+files) and a rule that has an authored fix is given the rule's own fix without a call.
+A row the model answered and the checks turned down in every round is not a failed part: it ships the
+rule's own fix instantiated against the row's identifiers, labelled a Standard fix (section 14, D8).
+Work that never ran (a transport failure, the spend limit, an outage stop) stays a failed part. The
+stage resumes per site key (`fix_<repo>`).
+
+### The evidence check (`onboard/evidence_check.rs`)
+
+`verify_and_record` runs over a repo's finished rows, before they join the report. For each row with a
+quoted snippet it opens the file from the scanned tree and asks whether the snippet, with whitespace
+normalised (every run of whitespace becomes one space, ends trimmed), occurs within
+`EVIDENCE_WINDOW_LINES` (3) lines of the row's cited line, on either side. The model counts lines badly,
+so one or two lines off is the usual honest error; further than three the quote is not where the row
+says. A row where it does not is marked with the `evidence_unverified` capture (a sentence saying why).
+It is held for review, never dropped, and its text is never changed. The release gate refuses to export
+it without a reviewer decision (section 6c, check 7).
+
+Exempt kinds (`Exempt::ALL`, one list): a row with no snippet, a row that cites no line (line 0), an
+informational row (a convention, no convention or not assessed), a dependency advisory (its snippet is
+`package@version`) and an outside tool's row whose snippet is the tool's own message. The exemption is
+for the quote only: a row that cites a file that is not there is held even when exempt, and so is a
+model-written row on a file that exists but was not among the admitted files (the disk fallback is for
+deterministic rows only). A file that was not among the scanned files (over the scan's size cap, or
+unchanged on an incremental run) is opened from disk up to 8 MiB. An absorbed site (`also_locations`) is
+checked too, and a failing one marks its row. A collapse never launders the mark: the survivor takes it
+(section 6l). The counts go to the ledger (`record_evidence_check`).
+
+### Batch mode and stage checkpoints
+
+`resolve_scan_mode` picks the mode: a Message Batch on the API backend unless forced to real time or
+`batch_default` is off, real time on the `cli` backend (it has no batches API). Batching is by stage:
+
+| Stage | Can batch | How |
+|---|---|---|
+| Scan passes (engine finder) | yes | `batch_mode::submit_round` |
+| Alternatives, detail regeneration, calibration (engine finder) | yes | `stage_batch::run_stage` |
+| Fix generation | yes | `run_stage` |
+| Group reviewer, and its rule-level summary | yes | `run_stage`, `mode_and_api(llm, cfg.batch && !cfg.cli_backend, ..)` |
+| Possible-duplicate check | yes | `run_stage` (section 6h) |
+| The agent finder | never | a live conversation with tools |
+| The clone judge | never | `clone_advisory`, real time |
+| The deep tier | never | real time |
+
+`run_stage` is the one loop for every post-scan stage: one request for each item, sent as a batch or in
+parallel (`Parallel`: adaptive concurrency, a 429 or an overloaded answer halves the permits and holds
+new requests for the provider's `retry-after`, fifty successes give one back, and a rate limit that lasts
+the whole of `rate_limit_deadline`, six hours by default, fails the item). Every item ends absorbed,
+resumed or failed with a class and a reason; nothing is skipped silently. Every request passes
+`ensure_request_fits` and a request that does not fit is a failed part, never sent and never cut. A
+batch is split by request-body bytes (`MAX_BATCH_BODY_BYTES` 192,000,000, a quarter below the API's 256
+MB limit) and by the API's per-batch item cap (`BATCH_CAP`, 100,000), each sub-batch is gated by the spend limit and the outage
+stop before it is submitted, and a poll tick touches the job.
+
+With the run's checkpoint folder in scope a stage writes three files under `<run>/checkpoints/`, named
+for the stage (a stage that runs on two repos uses two names, `fix_<repo>`):
+
+| File | Holds |
+|---|---|
+| `<stage>.jsonl` | one line for each absorbed item, keyed by its site key (or by the item id), with the usage it was billed and the reply text it was absorbed from |
+| `<stage>.batches.json` | every batch the stage submitted, with the item keys it carries and whether its rows have all been dealt with |
+| `<stage>.intents.json` | the intent to submit, written before `submit` is called, so a batch the provider accepted but whose id was never saved is recognised on resume as possibly orphaned |
+
+A resume reads them: an absorbed item is not sent again (its usage is put on the meter, so the ledger
+never shows a zero-token stage), a batch that has not settled is polled and fetched by id and **never
+submitted again**, and only an item with no result and no live batch is sent. A stage whose item is one
+call about several findings (detail regeneration and fix generation) resumes finding by finding through
+`resume_held`, because the new run need not build the same calls. A rerun (section 6k) reads no
+checkpoint but the finder's.
+
+### Tool provisioning (`tool_provisioning.rs`)
+
+The preview tools (section 6, "Scan-time deterministic preview") are provisioned lazily into
+`<data dir>/camerata/tooling/` and reused. A provisioning failure becomes a coverage note and the scan
+goes on without that tool's findings (never "clean"). What is pinned and what is not:
+
+| Tool | How it is obtained | Pinned? |
+|---|---|---|
+| `semgrep` | `pip install semgrep` into a private virtualenv | no: whichever version the package index serves on the day it is first needed |
+| `eslint` | `npm ci` against a committed lock file (`ESLINT_NPM_PACKAGES`, `assets/eslint/package-lock.json`), the whole tree is built in a staging folder and published with one atomic rename | yes, exact versions |
+| `osv-scanner` | the one on `PATH`, else the cached copy, else the prebuilt release from the project's GitHub releases page, else `go install` | the version is pinned (`OSV_SCANNER_VERSION`, v1.9.2); the downloaded file is **not** checked against a checksum or a signature |
+| `ruff`, `cargo clippy` | the ones on `PATH`; nothing is downloaded | not under Camerata's control |
+
+A provisioner takes a per-tool file lock, so only one runs at a time, and a test process refuses to
+provision into the real tooling folder. Whether to pin semgrep and to verify the osv-scanner download is
+an open decision; until it is made this section and `DATA_HANDLING.md` state the facts above.
 
 ### The engine finder (`ai_audit::audit_repo`, `audit_run.rs`)
 
@@ -5138,7 +5280,7 @@ other, so a model judges each candidate.
 * **What it asks:** at most 20 pairs a call (`MAX_PAIRS_PER_CALL`), the two write-ups with their
   explanation (at most 700 characters) and quoted code (at most 400). The answer for each pair is
   `same` (the same flaw written twice, fixing one fixes the other), `different` or `unclear`, with
-  one short reason (at most 240 characters). In real time, one re-ask of a rejected reply.
+  one short reason (at most 240 characters). One re-ask of a rejected reply. It runs as a Message Batch on a batch run on the API backend and in real time otherwise (`check.rs`, `mode_and_api`).
 * **What is kept:** the stored answers (`DuplicateChecks`) on the scan ledger and in the run folder
   as `duplicate_checks.json`. `DupIndex::new` keeps only the pairs answered `same`. The review view
   and the internal exports read the stored answers and make no model call. With no answers (the
