@@ -5807,20 +5807,30 @@ real run makes before its estimate, from the same functions (`refuse_unsupported
 for the `cli` backend); then prints three blocks.
 
 1. **ADMISSION.** Per repo, the files, lines and bytes a real run would read, and the files left out
-   by reason (oversize, long line, not text, beyond the file cap, excluded by agreement, generated,
-   a type the inspection does not read), counts only; a total; every start warning.
+   by reason, counts only; a total; every start warning. The not-read groups come from
+   `onboard::count::count_repo`, the walk `camerata count` uses, so they carry the reasons the
+   report's Coverage gives (a type opened for declared versions only and a tracked name that is not
+   UTF-8 text among them) and are printed in Coverage's order (excluded by agreement first).
 2. **PIECES.** For the agent finder, one line per piece from `agent_finder::run::piece_figures`: the
    unit, files, lines, bytes, context files and bytes, checklist bytes, the size of the first request
    in tokens, the output reserve, the lower bound of the tokens once every file is read against the
    context guard (section 6e, "Limits of one piece"), and the turn limit. Built without a model.
 3. **PRE-FLIGHT.** The text a real run prints (`preflight::build_agent_finder`, or `build` for the
    engine finder), every figure labelled "projected, API prices", and the spend limit check: the
-   checkpoint plan the pre-flight fills is handed to a meter under the same controls, and the meter's
+   checkpoint plan (pieces, cost per piece, joints calls) is built by
+   `preflight::agent_finder_checkpoint_plan`, the one function the real run also calls, and is handed
+   to a meter under the same controls, and the meter's
    `projection_stops_piece` decides, exactly as it does before a real run's first piece. A batch run
    goes through `batch_refusal_reason`.
 
 Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
-the projection, a build with uncommitted changes on a client run, any validation or scope refusal).
+the projection, a build with uncommitted changes on a client run, any validation or scope refusal, an
+agent finder run with a current baseline and no `--full`, refused with the real run's own message).
+
+`crates/cli/tests/inspect_plan_only_drift.rs` holds the plan to the real run: over two repositories
+(one cut into several pieces, one with a file for each not-read reason a fixture can make) the plan's
+admitted files, its not-read counts per reason and its pieces, in order, must equal the real run's
+pieces and Coverage (#358).
 The API key is not looked up, so a missing key is not reported (a real run refuses without one).
 
 ### `--rerun-deterministic`

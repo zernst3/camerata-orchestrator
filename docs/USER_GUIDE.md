@@ -2902,7 +2902,7 @@ camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --dry-run
 
 ### Seeing what a run would take on (`--plan-only`)
 
-`camerata inspect --plan-only` takes the flags of a real run and prints what it would take on, then stops: per repo the files, lines and bytes admitted and the files left out by reason; per piece its files, bytes, context and checklist bytes, first request size and turn limit; the pre-flight cost projection (projected, API prices) and the spend limit it would run under; every warning. It makes no model call and no network call, reads no credential and saves nothing. It exits 0 when a real run would start and non-zero, with the reason, when it would refuse (a spend limit under the projection, a build with uncommitted changes on a client run).
+`camerata inspect --plan-only` takes the flags of a real run and prints what it would take on, then stops: per repo the files, lines and bytes admitted and the files left out by reason (the same reasons, in the same order, as the report's Coverage); per piece its files, bytes, context and checklist bytes, first request size and turn limit; the pre-flight cost projection (projected, API prices) and the spend limit it would run under; every warning. It makes no model call and no network call, reads no credential and saves nothing. It exits 0 when a real run would start and non-zero, with the reason, when it would refuse (a spend limit under the projection, a build with uncommitted changes on a client run, an Agent finder run with a current baseline and no `--full`).
 
 ### Rerunning a saved run's deterministic checks (`--rerun-deterministic`)
 
