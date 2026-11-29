@@ -447,6 +447,8 @@ async fn prepare(
                     run_dir: &run_dir,
                     original: redo::OriginalReader::for_build(saved_pin.build.commit.as_deref()),
                     final_attempt: Some(record.attempt).filter(|a| *a > 0),
+                    sealed_at: Some(report.provenance.finished_at.as_str())
+                        .filter(|s| !s.is_empty()),
                 })
             })
             .await;
@@ -615,6 +617,7 @@ pub async fn recheck_saved_run(
         for part in &parts {
             let mut got = Vec::new();
             let mut asked_again = 0usize;
+            let mut reasked_from: Option<String> = None;
             for batch in &part.plan.batches {
                 if let Some(read) = &batch.read {
                     got.push(read.clone());
@@ -632,6 +635,7 @@ pub async fn recheck_saved_run(
                 if model.replays(batch.request()) {
                     return Err(abandon(&store, &report, replay_refusal(&part.plan, batch)));
                 }
+                reasked_from.get_or_insert_with(super::now);
                 let asked_call = crate::prompt_frame::with_seed(
                     Some(decode_seed(&record.nonce_seed)),
                     redo::ask_once(model, part.plan.rule, batch),
@@ -664,6 +668,8 @@ pub async fn recheck_saved_run(
                 candidates: part.plan.found(),
                 batches: part.plan.batches.len(),
                 asked_again,
+                reasked_attempt: reasked_from.as_ref().map(|_| store.record().attempt),
+                reasked_from,
                 how: if asked_again == 0 {
                     RedoHow::ReadStored
                 } else {
