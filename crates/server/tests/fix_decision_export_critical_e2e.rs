@@ -46,6 +46,34 @@ async fn post(app: &axum::Router, uri: &str, body: serde_json::Value) -> StatusC
         .status()
 }
 
+async fn post_body(
+    app: &axum::Router,
+    uri: &str,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = http_body_util::BodyExt::collect(resp.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}
+
 fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
         scope,
@@ -62,93 +90,93 @@ fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> serd
     .unwrap()
 }
 
+/// The corpus decides the outcome: a row stored at medium that a rule raises to critical at export
+/// is one the reviewer decides by name, so when it is an outlier of its group a group decision
+/// leaves it out and the gate still holds it. Without the corpus it would be an ordinary row and
+/// the decision would cover it.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_group_decision_leaves_a_row_decided_alone_that_is_critical_only_at_export() {
-    // A rule that raises every row to critical when the package is built.
-    let corpus = tempfile::tempdir().unwrap();
-    std::fs::write(
-        corpus.path().join("export-raised-1.toml"),
-        format!(
-            "id = \"{RULE}\"\ntitle = \"T\"\ndomain = \"universal\"\nenforcement = \"prose\"\n\
-             directive = \"Do it.\"\nmin_severity = \"critical\"\n"
-        ),
-    )
-    .unwrap();
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
-
-    let state = AppState::seeded();
-    let project = state
-        .projects()
-        .create("P", vec!["acme/app".to_string()])
-        .unwrap();
-    let mut report = ScanReport::gated(&["acme/app".to_string()]);
-    report.gated = false;
-    report.findings = vec![row("src/alone.rs", 1), row("src/other.rs", 2)];
-    report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
-    report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
-    let entry = state
-        .inspections()
-        .append(InspectionEntry::from_report(
-            &project.id,
-            report,
-            InspectionKind::Full,
-        ))
-        .unwrap();
-    let key_of = |path: &str| {
-        entry
+async fn a_group_decision_leaves_out_an_outlier_that_the_corpus_raises_to_critical_at_export() {
+    for with_corpus in [true, false] {
+        let corpus = tempfile::tempdir().unwrap();
+        if with_corpus {
+            std::fs::write(
+                corpus.path().join("export-raised-1.toml"),
+                format!(
+                    "id = \"{RULE}\"\ntitle = \"T\"\ndomain = \"universal\"\nenforcement = \"prose\"\n\
+                     directive = \"Do it.\"\nmin_severity = \"critical\"\n"
+                ),
+            )
+            .unwrap();
+        } else {
+            // A corpus whose one rule has no floor: the same row is an ordinary medium.
+            std::fs::write(
+                corpus.path().join("plain-1.toml"),
+                "id = \"OTHER-1\"\ntitle = \"T\"\ndomain = \"universal\"\nenforcement = \"prose\"\n\
+                 directive = \"Do it.\"\n",
+            )
+            .unwrap();
+        }
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
+        let state = AppState::seeded();
+        let project = state
+            .projects()
+            .create("P", vec!["acme/app".to_string()])
+            .unwrap();
+        let mut report = ScanReport::gated(&["acme/app".to_string()]);
+        report.gated = false;
+        report.findings = vec![row("src/plain.rs", 1), row("src/odd.rs", 2)];
+        report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
+        report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
+        let mut entry = InspectionEntry::from_report(&project.id, report, InspectionKind::Full);
+        let odd = entry
             .report
             .findings
             .iter()
-            .find(|f| f.path == path)
+            .find(|f| f.path == "src/odd.rs")
             .unwrap()
             .site_key
-            .clone()
-    };
-    let (alone, other) = (key_of("src/alone.rs"), key_of("src/other.rs"));
-    let group = entry
-        .report
-        .tree
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .find(|n| n.level == camerata_server::review_tree::NodeLevel::Subgroup)
-        .unwrap()
-        .id
-        .clone();
-    let app = router(state.clone());
-    let uri = format!("/api/projects/{}/decisions", project.id);
-
-    // The reviewer decides one row alone.
-    let status = post(
-        &app,
-        &uri,
-        decision(Scope::Site, &alone, DecisionState::Ignored, "accepted risk"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    // Then decides the whole rule group.
-    let status = post(
-        &app,
-        &uri,
-        decision(
-            Scope::Node(group),
-            "",
-            DecisionState::Confirmed,
-            "the pattern is real",
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    let records = state.decisions().list(&project.id);
-    let effective = effective_by_key(&records);
-    let own = effective.get(alone.as_str()).unwrap();
-    assert_eq!(own.state, DecisionState::Ignored, "{own:?}");
-    assert!(own.inherited_from.is_none(), "{own:?}");
-    let covered = effective.get(other.as_str()).unwrap();
-    assert_eq!(covered.state, DecisionState::Confirmed, "{covered:?}");
+            .clone();
+        let tree = entry.report.tree.as_mut().unwrap();
+        let group = tree
+            .nodes
+            .iter_mut()
+            .find(|n| n.level == camerata_server::review_tree::NodeLevel::Subgroup)
+            .unwrap();
+        group.outliers.push(camerata_server::review_tree::Outlier {
+            key: odd.clone(),
+            reason: camerata_api_types::review::OutlierReason::DifferentObject,
+            by: camerata_server::review_tree::OutlierBy::Model,
+            why: "a different object".to_string(),
+        });
+        let group_id = group.id.clone();
+        state.inspections().append(entry).unwrap();
+        let app = router(state.clone());
+        let status = post(
+            &app,
+            &format!("/api/projects/{}/decisions", project.id),
+            decision(
+                Scope::Node(group_id),
+                "",
+                DecisionState::Confirmed,
+                "the group",
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let records = state.decisions().list(&project.id);
+        let effective = effective_by_key(&records);
+        if with_corpus {
+            assert!(!effective.contains_key(odd.as_str()), "left out");
+            assert_eq!(held_for_a_decision(&app, &project.id).await, vec![odd]);
+        } else {
+            assert!(
+                effective.contains_key(odd.as_str()),
+                "an ordinary row is covered"
+            );
+            assert!(held_for_a_decision(&app, &project.id).await.is_empty());
+        }
+    }
 }
 
 // ── the server enforces critical outliers itself (#611) ─────────────────────────────────────────
@@ -413,8 +441,8 @@ async fn raised_rows() -> Raised {
 }
 
 impl Raised {
-    async fn decide_node(&self, node: String) -> StatusCode {
-        post(
+    async fn decide_node(&self, node: String) -> (StatusCode, serde_json::Value) {
+        post_body(
             &self.app,
             &format!("/api/projects/{}/decisions", self.project),
             decision(
@@ -445,7 +473,7 @@ async fn a_fix_decision_covers_the_undecided_row_leaves_the_decided_one_and_the_
         vec![fx.other.clone()]
     );
     let fix = fx.entry.report.tree.as_ref().unwrap().fixes[0].node_id();
-    assert_eq!(fx.decide_node(fix).await, StatusCode::OK);
+    assert_eq!(fx.decide_node(fix).await.0, StatusCode::OK);
     assert_eq!(
         state_of(&fx, &fx.alone),
         Some((DecisionState::Ignored, false))
@@ -475,7 +503,11 @@ async fn a_rule_or_area_decision_covers_neither_row_and_the_gate_still_holds_the
             .unwrap()
             .id
             .clone();
-        fx.decide_node(node).await;
+        // Every row of the node is one the reviewer decides by name or already decided, so the
+        // node covers none and the store refuses it as empty.
+        let (status, body) = fx.decide_node(node).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{level:?}: {body}");
+        assert_eq!(body["code"], "empty_node", "{level:?}: {body}");
         assert_eq!(
             state_of(&fx, &fx.alone),
             Some((DecisionState::Ignored, false))
