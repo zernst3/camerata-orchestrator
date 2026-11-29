@@ -4251,6 +4251,46 @@ skips every model call in this table and keeps the free steps.
 | Fix stage | One concrete fix per row (`generate_fix_specifics_in`). Runs as batches when the run is a batch run. The rule's own authored fix replaces a fix the checks turn down, and the row is labelled a Standard fix (section 14). | the fix model |
 | Evidence check | Open each row's file and look for the quoted code within 3 lines of its line. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
 
+### Where each stage is documented
+
+The table above is the order of `camerata inspect`. This table maps every stage of the pipeline, and
+the parts that sit beside it, to the section that explains how it works. (The numbers are the audit's
+stage numbers, not the steps above.)
+
+| Stage | Section |
+|---|---|
+| 0 argument checks and the client lock | 6d step 0, 6f "The client lock" |
+| 0a `--plan-only` | 6k |
+| 1 to 3 repos, state paths, stack detection, rule selection, backend and mode | 6d steps 1 to 4, 6j "The two backends" |
+| 4 price check and pre-flight | 6j |
+| 5 run store and engine pin | 14 "Layout", "Resume rules" |
+| 6 file walk, scope and counting | 6 "Gitignore-aware file walking", 6i (excluded by agreement) |
+| 7 deterministic floor | 6 "`onboard.rs` deterministic scan" |
+| 8 architectural checkers | 6 "Mechanical and architectural rules in the scan" |
+| 9 clone check | 6 "The clone detector and the Wave C clone rules"; the recheck redo path in 6k |
+| 10 redaction for the model | 6c, 6e "Secret redaction before the model sees code" |
+| 11 agent finder | 6e |
+| 11' engine finder | 6d "The engine finder", 6 "`ai_audit.rs`" |
+| 12 collapse, 13 grouping pass | 6l |
+| 14 severity bounds | 6a "Severity: an authored floor and two ceilings", 6h "The severity line" |
+| 15 fix text | 6d "The fix stage", 14 "Standard fixes (D8)" |
+| 16 evidence check | 6d "The evidence check" |
+| 17 Fix merge and place merge | 6l |
+| 18 external tool previews, tool provisioning | 6 "Scan-time deterministic preview", 6d "Tool provisioning" |
+| 19, 19a runtime and dependency audits, evidence gate | 6a, 6d steps 10 and 11 (#610 will change the dependency Fixes) |
+| 20 group reviewer | 6g, 6l |
+| 21 duplicate check | 6h |
+| 22 settle tool causes | 6h "One cause per problem" |
+| 23 ledger and integrity accounting | 6b "The two accounting rules" |
+| 24 failure report, seal, site keys, Patterns across services | 6a "The report seal", 6l |
+| 25 package build | 6a "The client deliverable", 6c "What is in the product package" |
+| 26 release gate | 6c "The gate" |
+| 27 finish and exit codes | 6i "Exit codes of `inspect`", 14 |
+| batch mode, stage checkpoints | 6d "Batch mode and stage checkpoints" |
+| spend limit, cost checkpoint | 6j |
+| resume, rerun, recheck | 14, 6k |
+| key reader (#574) | 7 "Stable key reader (#574)" |
+
 ### The fix stage (`ai_audit/fix_stage.rs`)
 
 One fix is written for each row by `generate_fix_specifics_in`, from the row's quoted code and 8
