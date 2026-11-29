@@ -93,8 +93,13 @@ pub(super) fn place_classes(
     place_rows(rows)
         .into_iter()
         .map(|p| {
-            let (repo, path, line, rule) =
-                crate::review_tree::place_key(&p.rep.repo, &p.rep.path, p.rep.line, &p.rep.rule_id);
+            let (repo, path, line, rule) = crate::review_tree::place_key(
+                &p.rep.repo,
+                &p.rep.path,
+                p.rep.line,
+                &p.rep.rule_id,
+                &p.rep.place_subject,
+            );
             (
                 (repo.to_string(), path.to_string(), line, rule.to_string()),
                 crate::review_tree::class_of_place(p.members.iter().map(|m| m.bucket)),
@@ -1837,8 +1842,13 @@ pub(crate) fn problem_counts<'a>(
     type Key = (String, String, usize, String, String);
     let mut worst: BTreeMap<Key, usize> = BTreeMap::new();
     for r in rows.filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings) {
-        let (repo, path, line, rule) =
-            crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id);
+        let (repo, path, line, rule) = crate::review_tree::place_key(
+            &r.repo,
+            &r.path,
+            r.line,
+            &r.rule_id,
+            &r.place_subject,
+        );
         let key = (
             repo.to_string(),
             path.to_string(),

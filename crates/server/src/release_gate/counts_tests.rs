@@ -1699,3 +1699,92 @@ fn the_gate_refuses_a_grid_whose_cells_do_not_add_up_to_the_problems_for_action(
         messages(&problems)
     );
 }
+
+// ── A lockfile is one place for each package (#610) ────────────────────────────────────────
+
+fn lockfile_report(packages: &[&str]) -> crate::onboard::ScanReport {
+    let mut report = scan_report();
+    report.findings = packages
+        .iter()
+        .flat_map(|p| {
+            (0..2).map(move |n| {
+                let mut f = Finding {
+                    repo: "acme/portal".to_string(),
+                    path: "package-lock.json".to_string(),
+                    line: 0,
+                    rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                    severity: "high".to_string(),
+                    snippet: format!("{p}@1.0.0"),
+                    detail: format!("{p} advisory {n}"),
+                    kind: Some(camerata_api_types::audit::FindingKind::Defect),
+                    status: "active".to_string(),
+                    ..Finding::default()
+                };
+                f.captures
+                    .insert("advisory".to_string(), format!("GHSA-{p}-{n}"));
+                f.captures
+                    .insert("osv_fixed_version".to_string(), "2.0.0".to_string());
+                f
+            })
+        })
+        .collect();
+    report.assign_site_keys();
+    report
+}
+
+fn export_of(
+    report: crate::onboard::ScanReport,
+) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+    let sealed = report.seal();
+    let options = client_options();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let json = build_report_json(&reviewed, None, &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let package = assemble_package(
+        &reviewed,
+        None,
+        &options,
+        STEM,
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    let report_json = package.report_json.clone();
+    let bytes = super::zip_package(&package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
+    (read_zip_entries(&bytes).unwrap(), report_json)
+}
+
+#[test]
+fn the_tree_the_export_and_the_gate_count_one_place_for_each_package_in_a_lockfile() {
+    let mut report = lockfile_report(&["qs", "lodash", "minimist"]);
+    report.attach_tree();
+    let tree_places = report.tree.as_ref().unwrap().places.len();
+    let (entries, report_json) = export_of(report);
+    assert_eq!(tree_places, 3, "the tree: one place for each package");
+    assert_eq!(report_json.counts.problems.total, 3, "the export");
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+}
+
+#[test]
+fn an_export_that_predates_the_place_subject_field_still_gates() {
+    let (mut entries, report_json) = export_of(lockfile_report(&["qs"]));
+    assert_eq!(report_json.counts.problems.total, 1);
+    for name in ["json/all-findings.json", "json/inspection.json"] {
+        if entries.contains_key(name) {
+            edit_json(&mut entries, name, |v| strip_subject(v));
+        }
+    }
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+fn strip_subject(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            m.remove("place_subject");
+            m.values_mut().for_each(strip_subject);
+        }
+        Value::Array(a) => a.iter_mut().for_each(strip_subject),
+        _ => {}
+    }
+}

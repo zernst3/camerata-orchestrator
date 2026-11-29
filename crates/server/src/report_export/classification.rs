@@ -829,6 +829,7 @@ pub(crate) fn finding_ref(
         repo: f.repo.clone(),
         path: f.path.clone(),
         line: f.line,
+        place_subject: crate::review_tree::place_subject(f).to_string(),
         severity: severity.to_string(),
         headline,
         why_waiting: None,

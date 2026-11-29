@@ -301,12 +301,23 @@ pub(crate) fn counts_of(
     // a problem that needs a decision.
     let held_places: std::collections::HashSet<_> = places
         .iter()
-        .map(|pl| place_key(&pl.head.repo, &pl.head.path, pl.head.line, &pl.head.rule_id))
+        .map(|pl| place_key(
+                &pl.head.repo,
+                &pl.head.path,
+                pl.head.line,
+                &pl.head.rule_id,
+                &pl.head.place_subject,
+            ))
         .collect();
-    let mut beside: std::collections::HashSet<(&str, &str, usize, &str)> =
-        std::collections::HashSet::new();
+    let mut beside: std::collections::HashSet<_> = std::collections::HashSet::new();
     for site in &view.open_beside_ruled_out {
-        let key = place_key(&site.repo, &site.path, site.line, &site.rule_id);
+        let key = place_key(
+            &site.repo,
+            &site.path,
+            site.line,
+            &site.rule_id,
+            &site.place_subject,
+        );
         if !held_places.contains(&key) && beside.insert(key) {
             p.total += 1;
             p.needs_decision += 1;

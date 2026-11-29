@@ -1778,7 +1778,7 @@ pub fn build_report_json_with_counts(
     {
         buckets_at
             .entry(crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo, &f.path, f.line, &f.rule_id, &f.place_subject,
             ))
             .or_default()
             .push(f.bucket.as_str());
@@ -1789,7 +1789,7 @@ pub fn build_report_json_with_counts(
         }
         let first_place = buckets_at
             .get(&crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo, &f.path, f.line, &f.rule_id, &f.place_subject,
             ))
             .is_some_and(|b| {
                 crate::review_tree::class_of_place(b.iter().copied())

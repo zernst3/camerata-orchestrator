@@ -56,10 +56,17 @@ fn text(row: &Value, key: &str) -> String {
 
 /// The gate's own place key for a JSON row: (repo, path, line), and for a whole-file problem
 /// (line 0) the rule id as well, so whole-file problems of different rules are separate places.
+/// A dependency advisory row also has its package after the rule id (`place_subject`, empty or
+/// missing in an export that predates it), the same key `review_tree::place_key` makes.
 pub(super) fn place_key_of(row: &Value) -> (String, String, String, String) {
     let line = text(row, "line");
     let rule = if line == "0" {
-        text(row, "rule_id")
+        let subject = text(row, "place_subject");
+        if subject.is_empty() {
+            text(row, "rule_id")
+        } else {
+            format!("{}\n{subject}", text(row, "rule_id"))
+        }
     } else {
         String::new()
     };

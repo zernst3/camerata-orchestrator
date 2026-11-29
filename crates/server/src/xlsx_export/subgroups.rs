@@ -53,6 +53,8 @@ pub(crate) struct SiteFact {
     pub repo: String,
     pub path: String,
     pub line: usize,
+    /// The package of an advisory site: part of the place key.
+    pub place_subject: String,
     pub severity: String,
     pub headline: String,
     /// The places the row stands for (an older report's merge counts each).
@@ -85,8 +87,13 @@ impl SiteFact {
     /// THE place key ([`crate::review_tree::place_key`]): a whole-file place is a place of its own
     /// rule, so the whole-file problems of two rules in one file are two places.
     pub fn place(&self) -> (String, String, usize, String) {
-        let (repo, path, line, rule) =
-            crate::review_tree::place_key(&self.repo, &self.path, self.line, &self.rule_id);
+        let (repo, path, line, rule) = crate::review_tree::place_key(
+            &self.repo,
+            &self.path,
+            self.line,
+            &self.rule_id,
+            &self.place_subject,
+        );
         (repo.to_string(), path.to_string(), line, rule.to_string())
     }
 
@@ -292,6 +299,7 @@ fn subgroup_facts_with(
                     repo: d.repo.clone(),
                     path: d.path.clone(),
                     line: 0,
+                    place_subject: d.package.clone(),
                     severity: title_case(&d.severity),
                     headline: format!("{}: {}", d.package, d.advisory),
                     count: 1,
@@ -385,6 +393,7 @@ fn subgroup_facts_with(
             repo: r.repo.clone(),
             path: r.path.clone(),
             line: r.line,
+            place_subject: r.place_subject.clone(),
             severity: title_case(&r.severity),
             headline: r.headline.clone(),
             count: r.site_count.max(1),
@@ -402,8 +411,13 @@ fn subgroup_facts_with(
             citation: r.citation_label.clone(),
             also_rules: also_rules_of(r, corpus),
             class: {
-                let (repo, path, line, rule) =
-                    crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id);
+                let (repo, path, line, rule) = crate::review_tree::place_key(
+                    &r.repo,
+                    &r.path,
+                    r.line,
+                    &r.rule_id,
+                    &r.place_subject,
+                );
                 place_classes
                     .get(&(repo.to_string(), path.to_string(), line, rule.to_string()))
                     .copied()

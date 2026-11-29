@@ -283,3 +283,34 @@ fn the_ledger_records_the_place_merge_when_the_tree_is_built() {
     assert!(block.is_integral());
     assert_eq!(report.tree.as_ref().unwrap().places.len(), 1);
 }
+
+fn advisory(path: &str, coord: &str, id: &str) -> Finding {
+    let mut f = row(crate::dep_audit::DEP_AUDIT_RULE_ID, "high", path, 0);
+    f.snippet = coord.to_string();
+    f.site_key = format!("key:{path}:{coord}:{id}");
+    f
+}
+
+#[test]
+fn advisories_of_two_packages_in_one_lockfile_are_two_places_and_one_package_is_one_place() {
+    let rows = vec![
+        advisory("package-lock.json", "qs@6.0.1", "a1"),
+        advisory("package-lock.json", "qs@6.0.1", "a2"),
+        advisory("package-lock.json", "lodash@4.17.0", "b1"),
+        advisory("package-lock.json", "lodash@4.17.0", "b2"),
+    ];
+    let places = places_of(&rows);
+    assert_eq!(places.len(), 2, "one place for each package: {places:?}");
+    assert!(places.iter().all(|p| p.members.len() == 2));
+    assert_ne!(places[0].id, places[1].id);
+    let block = PlaceMergeBlock::of(&rows, &places);
+    assert!(block.is_integral(), "{block:?}");
+    assert_eq!(block.places_out, 2);
+}
+
+#[test]
+fn the_place_id_of_a_whole_file_row_that_is_not_an_advisory_is_unchanged() {
+    let rows = vec![row("SEC-1", "high", "a.rs", 0), row("SEC-1", "high", "a.rs", 0)];
+    let places = places_of(&rows);
+    assert_eq!(places[0].id, place_id_of("acme/app", "a.rs\nSEC-1", 0));
+}

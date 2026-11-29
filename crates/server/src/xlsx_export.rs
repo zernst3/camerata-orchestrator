@@ -113,6 +113,9 @@ pub struct FindingRow {
     path: String,
     line: usize,
     rule_id: String,
+    /// The package of a dependency advisory row (empty for any other row): part of the place key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    place_subject: String,
     category: String,
     /// `"do_now"` | `"do_next"` | `"plan"` | `"accepted"` | `"informational"` | `"held"` (C5-4;
     /// matches [`effective_bucket`] — C3-6), or empty for a false-positive row (a FP has no
@@ -656,6 +659,7 @@ fn partition_rows_for(
             path: f.path.clone(),
             line: f.line,
             rule_id: f.rule_id.clone(),
+            place_subject: crate::review_tree::place_subject(f).to_string(),
             category,
             bucket,
             disposition_kind,
@@ -1277,6 +1281,9 @@ enum KindSheet {
 }
 
 impl crate::review_tree::PlaceRow for FindingRow {
+    fn place_subject(&self) -> &str {
+        &self.place_subject
+    }
     fn place_repo(&self) -> &str {
         &self.repo
     }
@@ -1321,9 +1328,13 @@ pub(crate) struct CountRow {
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
     pub rule_id: String,
+    pub place_subject: String,
 }
 
 impl crate::review_tree::PlaceRow for CountRow {
+    fn place_subject(&self) -> &str {
+        &self.place_subject
+    }
     fn place_repo(&self) -> &str {
         &self.repo
     }
@@ -1391,6 +1402,7 @@ pub(crate) fn counting_view(
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             rule_id: r.rule_id.clone(),
+            place_subject: r.place_subject.clone(),
         })
         .collect();
     CountingView {
@@ -2729,6 +2741,8 @@ pub struct OpenSiteJson {
     pub rule_id: String,
     pub path: String,
     pub line: usize,
+    /// The package, when the place is an advisory's ([`crate::review_tree::place_subject`]).
+    pub place_subject: String,
     /// The severity of the ruled-out row that carries the place (its host's), never lower: the
     /// counts file the place under it (fail closed).
     pub severity: String,
@@ -2760,6 +2774,7 @@ fn open_beside_ruled_out(reviewed: &ReviewedReport) -> Vec<OpenSiteJson> {
                     rule_id: site.rule_id.clone(),
                     path: site.path.clone(),
                     line: site.line,
+                    place_subject: String::new(),
                     severity: row.severity.clone(),
                 });
             }
@@ -2771,6 +2786,7 @@ fn open_beside_ruled_out(reviewed: &ReviewedReport) -> Vec<OpenSiteJson> {
                     rule_id: rule.clone(),
                     path: row.path.clone(),
                     line: row.line,
+                    place_subject: crate::review_tree::place_subject_of(if row.rule_id == *rule { rule } else { "" }, row.line, &row.snippet).to_string(),
                     severity: row.severity.clone(),
                 });
             }
