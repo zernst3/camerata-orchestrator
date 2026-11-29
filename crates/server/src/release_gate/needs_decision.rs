@@ -71,6 +71,20 @@ pub fn why(f: &Finding) -> Option<Why> {
 /// reviewer's own overwrites it, and then the row is undecided again. With no record at all (an
 /// older client's request dispositions) the row's own disposition counts.
 fn decided_in_person(f: &Finding, reviewed: &ReviewedReport) -> bool {
+    if decided_alone(f, reviewed) {
+        return true;
+    }
+    let effective = camerata_api_types::decisions::effective_by_key(reviewed.records());
+    matches!(
+        effective.get(f.site_key.as_str()).and_then(|r| r.inherited_from.as_deref()),
+        Some(parent) if decided_with_its_fix(parent, reviewed)
+    )
+}
+
+/// Whether the reviewer decided `f` on the row itself: its effective record is its own, or the
+/// reviewer set its severity. A group decision never overwrites such a row
+/// ([`super::holds::kept_out_for_node`]).
+pub(crate) fn decided_alone(f: &Finding, reviewed: &ReviewedReport) -> bool {
     if crate::report_export::overlay::reviewer_edited_field(
         f,
         camerata_api_types::edits::EditField::Severity,
@@ -79,10 +93,7 @@ fn decided_in_person(f: &Finding, reviewed: &ReviewedReport) -> bool {
     }
     let effective = camerata_api_types::decisions::effective_by_key(reviewed.records());
     match effective.get(f.site_key.as_str()) {
-        Some(record) => match &record.inherited_from {
-            None => true,
-            Some(parent) => decided_with_its_fix(parent, reviewed),
-        },
+        Some(record) => record.inherited_from.is_none(),
         None => reviewed.has_decision(f),
     }
 }

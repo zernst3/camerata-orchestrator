@@ -249,7 +249,7 @@ fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // never overwritten by a batch.
             let mut with_held = req.clone();
             let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
-            let held = crate::release_gate::holds::hold_set(&reviewed).kept_out_of_a_batch;
+            let held = crate::release_gate::holds::kept_out_for_node(&reviewed, node_id);
             with_held.except.extend(
                 members
                     .iter()

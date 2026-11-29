@@ -108,6 +108,54 @@ pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
     }
 }
 
+/// The rows a decision on `node_id` must leave out. For a rule, an area or a place it is
+/// [`HoldSet::kept_out_of_a_batch`]. For a Fix or a rule group (#611) the critical and unsure rows
+/// are no longer left out: the reviewer is shown them with the node and the decision covers
+/// them, unless another check holds the row (unverified evidence, junk, split out, merged,
+/// restored, an Engine Check No) or the reviewer already decided the row on its own, which a
+/// group record must not overwrite.
+pub fn kept_out_for_node(
+    reviewed: &ReviewedReport,
+    node_id: &str,
+) -> std::collections::HashSet<String> {
+    let set = hold_set(reviewed);
+    if !needs_decision::is_fix_scope(node_id) {
+        return set.kept_out_of_a_batch;
+    }
+    let findings = &reviewed.report().findings;
+    let mut kept =
+        crate::decisions::held_keys(findings, reviewed.records(), reviewed.engine_check());
+    kept.extend(crate::decisions::held_keys(
+        &reviewed.report().discarded,
+        reviewed.records(),
+        reviewed.engine_check(),
+    ));
+    // A row held for any reason other than needing its own decision.
+    kept.extend(
+        set.reasons
+            .iter()
+            .filter(|(_, why)| {
+                why.iter().any(|(r, _)| {
+                    !matches!(
+                        r,
+                        HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
+                    )
+                })
+            })
+            .map(|(key, _)| key.clone()),
+    );
+    // A critical or unsure row the reviewer decided on the row itself.
+    kept.extend(
+        findings
+            .iter()
+            .filter(|f| {
+                needs_decision::why(f).is_some() && needs_decision::decided_alone(f, reviewed)
+            })
+            .map(|f| f.site_key.clone()),
+    );
+    kept
+}
+
 /// Every row the release gate refuses for `reviewed`, by kind. Rows are in the order of the
 /// report's rows within each kind, kinds in the order the gate runs its checks.
 pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
