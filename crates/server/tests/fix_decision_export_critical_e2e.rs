@@ -336,3 +336,155 @@ async fn a_corpus_rule_that_does_not_parse_refuses_a_group_decision_and_writes_n
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(state.decisions().list(&project).is_empty());
 }
+
+// ── every kind of group node, with the gate checked after each (#611) ───────────────────────────
+
+/// A corpus whose rule raises every row of `RULE` to critical at export, and a project with two
+/// such rows (stored medium): `alone` the reviewer decides by name first, `other` left undecided.
+struct Raised {
+    _corpus: tempfile::TempDir,
+    _env: camerata_test_env::EnvGuard,
+    state: AppState,
+    app: axum::Router,
+    project: String,
+    alone: String,
+    other: String,
+    entry: InspectionEntry,
+}
+
+async fn raised_rows() -> Raised {
+    let corpus = tempfile::tempdir().unwrap();
+    std::fs::write(
+        corpus.path().join("export-raised-1.toml"),
+        format!(
+            "id = \"{RULE}\"\ntitle = \"T\"\ndomain = \"universal\"\nenforcement = \"prose\"\n\
+             directive = \"Do it.\"\nmin_severity = \"critical\"\n"
+        ),
+    )
+    .unwrap();
+    let env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
+    let state = AppState::seeded();
+    let project = state
+        .projects()
+        .create("P", vec!["acme/app".to_string()])
+        .unwrap();
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    report.findings = vec![row("src/alone.rs", 1), row("src/other.rs", 2)];
+    report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
+    report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
+    let entry = state
+        .inspections()
+        .append(InspectionEntry::from_report(
+            &project.id,
+            report,
+            InspectionKind::Full,
+        ))
+        .unwrap();
+    let key_of = |path: &str| {
+        entry
+            .report
+            .findings
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap()
+            .site_key
+            .clone()
+    };
+    let (alone, other) = (key_of("src/alone.rs"), key_of("src/other.rs"));
+    let app = router(state.clone());
+    let status = post(
+        &app,
+        &format!("/api/projects/{}/decisions", project.id),
+        decision(Scope::Site, &alone, DecisionState::Ignored, "accepted risk"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    Raised {
+        _corpus: corpus,
+        _env: env,
+        state,
+        app,
+        project: project.id,
+        alone,
+        other,
+        entry,
+    }
+}
+
+impl Raised {
+    async fn decide_node(&self, node: String) -> StatusCode {
+        post(
+            &self.app,
+            &format!("/api/projects/{}/decisions", self.project),
+            decision(
+                Scope::Node(node),
+                "",
+                DecisionState::Confirmed,
+                "the group is real",
+            ),
+        )
+        .await
+    }
+}
+
+fn state_of(fx: &Raised, key: &str) -> Option<(DecisionState, bool)> {
+    let records = fx.state.decisions().list(&fx.project);
+    effective_by_key(&records)
+        .get(key)
+        .map(|d| (d.state.clone(), d.inherited_from.is_some()))
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_fix_decision_covers_the_undecided_row_leaves_the_decided_one_and_the_gate_agrees() {
+    let fx = raised_rows().await;
+    // Before the Fix decision the gate holds the row a rule raises to critical at export.
+    assert_eq!(
+        held_for_a_decision(&fx.app, &fx.project).await,
+        vec![fx.other.clone()]
+    );
+    let fix = fx.entry.report.tree.as_ref().unwrap().fixes[0].node_id();
+    assert_eq!(fx.decide_node(fix).await, StatusCode::OK);
+    assert_eq!(
+        state_of(&fx, &fx.alone),
+        Some((DecisionState::Ignored, false))
+    );
+    assert_eq!(
+        state_of(&fx, &fx.other),
+        Some((DecisionState::Confirmed, true))
+    );
+    assert!(held_for_a_decision(&fx.app, &fx.project).await.is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_rule_or_area_decision_covers_neither_row_and_the_gate_still_holds_the_other() {
+    use camerata_server::review_tree::NodeLevel;
+    for level in [NodeLevel::Rule, NodeLevel::Category] {
+        let fx = raised_rows().await;
+        let node = fx
+            .entry
+            .report
+            .tree
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.level == level)
+            .unwrap()
+            .id
+            .clone();
+        fx.decide_node(node).await;
+        assert_eq!(
+            state_of(&fx, &fx.alone),
+            Some((DecisionState::Ignored, false))
+        );
+        assert_eq!(state_of(&fx, &fx.other), None, "{level:?}");
+        assert_eq!(
+            held_for_a_decision(&fx.app, &fx.project).await,
+            vec![fx.other.clone()],
+            "{level:?}"
+        );
+    }
+}

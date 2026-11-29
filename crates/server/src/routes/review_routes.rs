@@ -295,9 +295,11 @@ pub(crate) async fn get_shell(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer_using(&state, &id, q.run_id.as_deref(), None, |c| {
+    // The held counts read the rows a rule raises to critical at export, so the corpus is loaded.
+    with_composer(&state, &id, q.run_id.as_deref(), |c| {
         Json(c.shell()).into_response()
     })
+    .await
 }
 
 /// `GET /api/projects/:id/review/tree`.
@@ -306,9 +308,10 @@ pub(crate) async fn get_tree(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer_using(&state, &id, q.run_id.as_deref(), None, |c| {
+    with_composer(&state, &id, q.run_id.as_deref(), |c| {
         Json(c.tree()).into_response()
     })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -453,9 +456,11 @@ pub(crate) async fn get_export_gate(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer_using(&state, &id, q.run_id.as_deref(), None, |c| {
+    // The panel lists the rows the gate holds, including rows a rule raises to critical at export.
+    with_composer(&state, &id, q.run_id.as_deref(), |c| {
         Json(c.export_gate()).into_response()
     })
+    .await
 }
 
 /// `GET /api/projects/:id/review/settings`.

@@ -1209,3 +1209,27 @@ fn a_row_shown_critical_only_at_export_is_listed_as_held() {
     );
     assert_eq!(problems.len(), 1);
 }
+
+/// The shown-critical pass reads a rule's floor: a stored-medium defect of a rule whose floor is
+/// critical is shown critical, so the gate holds it.
+#[test]
+fn a_rule_floor_makes_a_stored_medium_defect_shown_critical() {
+    let mut rule = camerata_rules::bare_rule("FLOOR-1", "test-fixture");
+    rule.min_severity = Some("critical".to_string());
+    let mut set = camerata_rules::RuleSet::default();
+    set.push(rule);
+    let mut row = unsure_medium();
+    row.needs_review = false;
+    row.confidence = None;
+    row.rule_id = "FLOOR-1".to_string();
+    row.kind = Some(camerata_api_types::audit::FindingKind::Defect);
+    let sealed = report_with(row).seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let shown = crate::xlsx_export::shown_critical_site_ids_of(&reviewed, Some(&set));
+    assert_eq!(shown.keys.len(), 1, "{shown:?}");
+    assert!(
+        crate::xlsx_export::shown_critical_site_ids_of(&reviewed, None)
+            .keys
+            .is_empty()
+    );
+}
