@@ -9,8 +9,8 @@ name: CI
 #   paths, fmt, clippy, self-measurement, doctests, deny, strict-frontier   start at once
 #   build                    compiles every test binary ONCE into a nextest archive
 #   test (partitions 1..N)   need `build`; each runs 1/N of the tests from the archive, except
-#                            the one very long test
-#   test-long                needs `build`; runs only that one test, alone on its own runner
+#                            the two very long tests
+#   test-long                needs `build`; one runner for each of those two tests
 #   verify-tests             needs the test jobs; proves the sharded run ran exactly the tests a
 #                            plain `cargo test` lists
 #   govern                   needs every blocking gate; green only if all of them are
@@ -39,8 +39,8 @@ env:
   NEXTEST_PARTITIONS: 4
 
 # The two 30k-site resume tests dominate the suite (20 to 37 minutes each on a runner; the next
-# slowest is about 3). They are excluded from the partitions and run by `test-long`, one per runner, so no test is dropped. Both
-# filtersets below must name it exactly once; scripts/compare-test-lists.sh proves the union.
+# slowest is about 3). They are excluded from the partitions and run by `test-long`, one per runner, so no test is dropped.
+# The filtersets below must name each of them exactly once; scripts/compare-test-lists.sh proves the union.
 # Third-party actions are pinned to full commit SHAs (a tag can be moved, a SHA cannot);
 # the version each SHA corresponds to is the trailing comment.
 

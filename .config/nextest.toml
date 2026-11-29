@@ -45,11 +45,11 @@ path = "junit.xml"
 store-success-output = false
 store-failure-output = true
 
-# Scheduling only: start the longest test first. On its own it runs for about 21 minutes (Linux,
+# Scheduling only: start the two longest tests first. On its own it runs for about 21 minutes (Linux,
 # debug build), longer than the rest of the suite needs on 4 threads, so the wall time of a run
 # is roughly "when it starts + 21 minutes". Left to the default order it started about 6 minutes
 # in. This changes no test and no verdict; a filter that matches nothing (the test renamed) only
 # loses the head start. Overrides in the default profile apply to the ci profile too.
 [[profile.default.overrides]]
-filter = 'test(=ai_audit::runner_adoption_tests::a_resumed_30k_site_calibration_resubmits_nothing_already_absorbed)'
+filter = 'test(=ai_audit::runner_adoption_tests::a_resumed_30k_site_calibration_resubmits_nothing_already_absorbed) | test(=ai_audit::runner_adoption_tests::a_resumed_30k_site_calibration_with_a_warm_call_resubmits_nothing_already_absorbed)'
 priority = 100

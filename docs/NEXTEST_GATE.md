@@ -20,7 +20,7 @@ or filtered out. Only the runner and the scheduling change.
   governs its own code") is green only when every blocking gate is, so a check required under
   that name means what it meant before. It also prints the 30 slowest tests into the job summary.
 - **Timings.** `scripts/nextest-slowest.sh` ranks the tests in one or more JUnit files. Download
-  the `junit-partition-*` artifacts of a run and point it at the folder:
+  the `junit-*` artifacts of a run (partitions and the two long tests) and point it at the folder:
   `scripts/nextest-slowest.sh -n 30 path/to/artifacts`.
 
 ## Swapping it into the local gate
@@ -66,11 +66,13 @@ has not been made.
 The test names match one for one. On CI the four partitions ran 3,645, 3,596, 3,544 and 3,496
 tests (14,281 together).
 
-The suite's floor is one test,
-`ai_audit::runner_adoption_tests::a_resumed_30k_site_calibration_resubmits_nothing_already_absorbed`:
-about 21 minutes on its own here and about 37 minutes on a GitHub runner, where every other
-partition finishes in 5 to 8 minutes. `.config/nextest.toml` starts it first. Making that test
-faster is the largest remaining gain, for both runners; more partitions cannot help until then.
+The suite's floor is two tests,
+`ai_audit::runner_adoption_tests::a_resumed_30k_site_calibration_resubmits_nothing_already_absorbed`
+and its `..._with_a_warm_call_...` twin: 20 to 37 minutes each on a GitHub runner (about 21
+minutes for the first one locally), where every other partition finishes in 10 to 15 minutes
+including setup. CI gives each its own runner and `.config/nextest.toml` starts both first
+locally. Making those tests faster is the largest remaining gain, for both runners; more
+partitions cannot help until then.
 
 ## Local affected-crate command and serialization
 
