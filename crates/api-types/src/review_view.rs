@@ -994,6 +994,11 @@ pub struct ExportGateView {
     /// each of them for a decision of its own, so the screen never has to work the set out.
     #[serde(default)]
     pub needs_own_decision: Vec<String>,
+    /// Set when the rule corpus could not be read in full (missing, a rule file that does not parse,
+    /// or no rules): `needs_own_decision` may then lack the rows a rule raises to critical at
+    /// export. A screen's group action waits instead of writing.
+    #[serde(default)]
+    pub corpus_problem: Option<String>,
 }
 
 /// A rule the release gate holds because it is split with no decision.
@@ -1196,6 +1201,7 @@ mod tests {
             node_decisions_missing_members: Vec::new(),
             split_rules: Vec::new(),
             needs_own_decision: Vec::new(),
+            corpus_problem: None,
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
     }

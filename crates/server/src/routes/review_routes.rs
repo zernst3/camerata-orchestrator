@@ -193,32 +193,59 @@ pub(crate) async fn load_review_corpus() -> Option<camerata_rules::RuleSet> {
     }
 }
 
-/// The rule corpus for a decision that must not misjudge which rows the release gate holds: the
-/// same loader and path as [`load_review_corpus`], but a missing corpus directory or a rule file
-/// that does not parse is an error in plain words, never a quiet fallback to fewer rules. A
-/// group decision made on a corpus that read short could overwrite a decision made on a row that
-/// a rule raises to critical at export.
-pub(crate) async fn load_review_corpus_strict() -> Result<camerata_rules::RuleSet, String> {
+/// The rule corpus, and what is wrong with it when it could not be read in full: a missing
+/// directory, a rule file that does not parse, or a folder with no rules. Plain words for the
+/// reviewer. The rows are still read with whatever loaded (a screen can show them), but a caller
+/// whose answer feeds a write must not trust the result when a problem comes back.
+pub(crate) async fn load_review_corpus_checked() -> (Option<camerata_rules::RuleSet>, Option<String>)
+{
     let dir = camerata_rules::corpus_path();
     if !dir.exists() {
-        return Err(
-            "The rule corpus could not be found, so this group decision cannot be checked \
-             against the rules that raise a problem to critical. Nothing was recorded. Restore \
-             the rule corpus, or decide the rows one at a time."
-                .to_string(),
+        return (
+            None,
+            Some(
+                "The rule corpus could not be found, so the rules that raise a problem to critical \
+                 at export cannot be checked."
+                    .to_string(),
+            ),
         );
     }
     let (set, errs) = camerata_rules::load_corpus_lenient(&dir).await;
-    if errs.is_empty() {
-        Ok(set)
-    } else {
-        crate::log_corpus_load_errors("group decision", &errs);
-        Err(format!(
-            "{} rule file(s) in the rule corpus could not be read, so this group decision cannot \
-             be checked against the rules that raise a problem to critical. Nothing was recorded. \
-             Fix the rule files, or decide the rows one at a time.",
+    if !errs.is_empty() {
+        crate::log_corpus_load_errors("review rows", &errs);
+        let problem = format!(
+            "{} rule file(s) in the rule corpus could not be read, so the rules that raise a \
+             problem to critical at export cannot be fully checked.",
             errs.len()
-        ))
+        );
+        return (Some(set), Some(problem));
+    }
+    if set.len() == 0 {
+        return (
+            Some(set),
+            Some(
+                "The rule corpus folder holds no rules, so the rules that raise a problem to \
+                 critical at export cannot be checked."
+                    .to_string(),
+            ),
+        );
+    }
+    (Some(set), None)
+}
+
+/// The rule corpus for a decision that must not misjudge which rows the release gate holds: the
+/// same loader and path as [`load_review_corpus`], but any problem ([`load_review_corpus_checked`])
+/// is an error in plain words, never a quiet fallback to fewer rules. A group decision made on a
+/// corpus that read short could overwrite a decision made on a row that a rule raises to critical
+/// at export.
+pub(crate) async fn load_review_corpus_strict() -> Result<camerata_rules::RuleSet, String> {
+    match load_review_corpus_checked().await {
+        (Some(set), None) => Ok(set),
+        (_, Some(problem)) => Err(format!(
+            "{problem} Nothing was recorded. Restore the rule corpus, or decide the rows one at a \
+             time."
+        )),
+        (None, None) => Err("The rule corpus could not be read.".to_string()),
     }
 }
 
@@ -457,10 +484,14 @@ pub(crate) async fn get_export_gate(
     Query(q): Query<RunQuery>,
 ) -> Response {
     // The panel lists the rows the gate holds, including rows a rule raises to critical at export.
-    with_composer(&state, &id, q.run_id.as_deref(), |c| {
-        Json(c.export_gate()).into_response()
+    // A screen's group action reads this list to leave those rows alone, so a corpus that did not
+    // read in full is reported on the gate itself and the screen waits.
+    let (corpus, problem) = load_review_corpus_checked().await;
+    with_composer_using(&state, &id, q.run_id.as_deref(), corpus.as_ref(), |c| {
+        let mut gate = c.export_gate();
+        gate.corpus_problem = problem;
+        Json(gate).into_response()
     })
-    .await
 }
 
 /// `GET /api/projects/:id/review/settings`.

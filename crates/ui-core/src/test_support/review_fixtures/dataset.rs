@@ -1782,6 +1782,7 @@ fn assemble(
         node_decisions_missing_members: gaps.into_values().collect(),
         split_rules: Vec::new(),
         needs_own_decision: Vec::new(),
+        corpus_problem: None,
     };
 
     // The Engine Check lane.

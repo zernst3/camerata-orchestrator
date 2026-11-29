@@ -323,6 +323,7 @@ pub fn gate_holds_with_shown(
         merged_without_decision,
         node_decisions_missing_members: gaps,
         needs_own_decision: Vec::new(),
+        corpus_problem: None,
         split_rules: split_rules::split_rules(reviewed)
             .into_iter()
             .map(|(repo, rule_id)| camerata_api_types::review_view::SplitRuleHold { repo, rule_id })

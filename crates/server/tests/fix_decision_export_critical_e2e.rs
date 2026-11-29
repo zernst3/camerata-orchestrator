@@ -506,3 +506,62 @@ async fn the_reviewed_report_counts_the_export_critical_row_as_awaiting_a_ruling
         .collect();
     assert_eq!(held, vec![fx.other.as_str()]);
 }
+
+// ── a gate read on a short corpus says so (round 2 review) ──────────────────────────────────────
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_export_gate_says_when_the_rule_corpus_could_not_be_read_in_full() {
+    // A missing corpus, an unparseable rule file and an empty folder each mark the gate incomplete.
+    let missing = tempfile::tempdir().unwrap().path().join("no-such-corpus");
+    let broken = tempfile::tempdir().unwrap();
+    std::fs::write(broken.path().join("broken.toml"), "id = [this is not toml").unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    for (what, path) in [
+        ("missing", missing.clone()),
+        ("broken", broken.path().to_path_buf()),
+        ("empty", empty.path().to_path_buf()),
+    ] {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &path);
+        let state = AppState::seeded();
+        let (project, _, _) = two_rows(&state);
+        let app = router(state);
+        let gate = get_json(&app, &format!("/api/projects/{project}/review/export-gate")).await;
+        assert!(
+            gate["corpus_problem"].is_string(),
+            "{what}: the gate says its corpus is incomplete: {gate}"
+        );
+    }
+    // A readable corpus leaves the gate complete.
+    let good = tempfile::tempdir().unwrap();
+    std::fs::write(
+        good.path().join("a-1.toml"),
+        "id = \"A-1\"\ntitle = \"T\"\ndomain = \"universal\"\nenforcement = \"prose\"\n\
+         directive = \"Do it.\"\n",
+    )
+    .unwrap();
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", good.path());
+    let state = AppState::seeded();
+    let (project, _, _) = two_rows(&state);
+    let app = router(state);
+    let gate = get_json(&app, &format!("/api/projects/{project}/review/export-gate")).await;
+    assert!(gate["corpus_problem"].is_null(), "{gate}");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_empty_corpus_folder_refuses_a_group_decision() {
+    let empty = tempfile::tempdir().unwrap();
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", empty.path());
+    let state = AppState::seeded();
+    let (project, group, _) = two_rows(&state);
+    let app = router(state.clone());
+    let status = post(
+        &app,
+        &format!("/api/projects/{project}/decisions"),
+        decision(Scope::Node(group), "", DecisionState::Confirmed, "real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(state.decisions().list(&project).is_empty());
+}

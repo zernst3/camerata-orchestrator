@@ -1256,6 +1256,19 @@ pub(in crate::cockpit) fn FindingsTable(
                     return false;
                 };
                 let gate = h.gate.peek();
+                // A gate read on a rule corpus that did not read in full may lack the rows a rule
+                // raises to critical at export: the action waits rather than writing on them.
+                if let Some(problem) = gate.corpus_problem.clone() {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        format!(
+                            "{problem} Nothing was decided. Restore the rule corpus, then try \
+                             again."
+                        ),
+                    );
+                    return false;
+                }
                 needs_decision.extend(gate.needs_own_decision.iter().cloned());
                 needs_decision.extend(
                     gate.held

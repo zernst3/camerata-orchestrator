@@ -3243,6 +3243,27 @@ mod tests {
         }
     }
 
+    /// A gate read on a rule corpus that did not read in full may lack the rows a rule raises to
+    /// critical at export, so a group action waits instead of writing on them.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_group_action_waits_when_the_gate_says_its_corpus_was_short() {
+        let rows: Vec<FindingView> = (1..=2).map(medium).collect();
+        let gate = camerata_api_types::review_view::ExportGateView {
+            corpus_problem: Some("The rule corpus could not be found.".to_string()),
+            ..Default::default()
+        };
+        let (mut vdom, mut seen, _server, _env) = mount_gated(rows, GateMode::Loaded, gate).await;
+        select_and_press(&mut vdom, &mut seen, &[0, 1], TriageState::Confirmed).await;
+        assert!(probe().dispositions.peek().is_empty());
+        assert_eq!(table_rows(&vdom), 2);
+        assert!(probe()
+            .toasts
+            .peek()
+            .iter()
+            .any(|t| t.message.contains("The rule corpus could not be found.")));
+    }
+
     /// The shared gate signal is what the table reads: when the screen's gate read lands a row as
     /// held for a decision of its own, the next group action leaves it.
     #[tokio::test(flavor = "current_thread")]
