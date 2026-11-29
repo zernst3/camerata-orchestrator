@@ -1,0 +1,584 @@
+//! Dependency advisories group by upgrade action, not by lockfile (#610).
+//!
+//! The dependency check writes one row for each advisory, each package and each lockfile. One
+//! upgrade usually closes many of them, so a Fix is one upgrade: the rows of one UPGRADE ACTION in
+//! one repo share one sub-group, and a sub-group is one Fix (a dependency sub-group never merges
+//! with another, `review_tree::fixes`).
+//!
+//! The action of a row is, in this order:
+//!
+//! * **no fix**: the advisory has no fixed version. The package has nothing to upgrade to, so its
+//!   rows form their own group ("no fixed version yet");
+//! * **direct**: the package is a direct dependency of the lockfile's project. The action is
+//!   "Upgrade the package to >= the highest fixed version of its advisories";
+//! * **via**: the package is transitive. The action is to upgrade the DIRECT dependency whose
+//!   dependency tree brings it in (the first by name when several do). The registry is never
+//!   asked, so the parent version that ships the fix is not named: the Fix states the minimum
+//!   fixed version of the transitive package instead;
+//! * **override**: transitive and no direct dependency reaches it in the lockfile's tree. The
+//!   action is an override or resolution entry, stated as such;
+//! * **package**: the lockfile's tree could not be read (a format this stage does not parse, or
+//!   no folder for the repo). The rows group by package, and the Fix says "Upgrade the package".
+//!
+//! Only stored rows are needed for the **no fix** and **package** classes and for the highest fixed
+//! version of every class. The direct or transitive status needs the lockfile's tree, which the
+//! saved report does not hold, so it is read from the inspected folder and then STORED on each row
+//! (`dep_upgrade` capture). A saved run is regrouped with zero model calls: rows that already carry
+//! the capture need no folder, and a first regroup reads the folders the recheck already verifies.
+//! Nothing here asks a model or the network.
+//!
+//! Package manifests and lockfiles read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile
+//! version 2 and 3) and the classic `yarn.lock`, each with the `package.json` beside it. Other
+//! formats group by package.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Component, Path, PathBuf};
+
+use crate::dep_audit::DEP_AUDIT_RULE_ID;
+use crate::onboard::Finding;
+use crate::review_tree::TextSource;
+
+/// The row capture that stores the upgrade action read from the lockfile's tree.
+pub const UPGRADE_CAPTURE: &str = "dep_upgrade";
+
+/// The largest lockfile read.
+const MAX_LOCKFILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The most packages a Fix text names before it counts the rest.
+const NAMED_PACKAGES: usize = 5;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Action {
+    /// Upgrade this direct dependency.
+    Direct(String),
+    /// Upgrade this direct dependency, which brings the vulnerable package in.
+    Via(String),
+    /// Override this transitive package.
+    Override(String),
+    /// The tree was not read: upgrade this package.
+    Package(String),
+    /// No fixed version exists for this package.
+    NoFix(String),
+}
+
+impl Action {
+    fn encode(&self) -> String {
+        match self {
+            Action::Direct(p) => format!("direct:{p}"),
+            Action::Via(p) => format!("via:{p}"),
+            Action::Override(p) => format!("override:{p}"),
+            Action::Package(p) => format!("package:{p}"),
+            Action::NoFix(p) => format!("nofix:{p}"),
+        }
+    }
+
+    fn decode(s: &str) -> Option<Action> {
+        let (kind, name) = s.split_once(':')?;
+        if name.is_empty() {
+            return None;
+        }
+        let name = name.to_string();
+        Some(match kind {
+            "direct" => Action::Direct(name),
+            "via" => Action::Via(name),
+            "override" => Action::Override(name),
+            "package" => Action::Package(name),
+            "nofix" => Action::NoFix(name),
+            _ => return None,
+        })
+    }
+
+    /// Whether the action came from reading the lockfile's tree (and so is stored on the row).
+    fn from_tree(&self) -> bool {
+        matches!(
+            self,
+            Action::Direct(_) | Action::Via(_) | Action::Override(_)
+        )
+    }
+}
+
+/// `(package, version)` of a dependency row's `snippet` (`name@version`).
+fn coordinate(f: &Finding) -> Option<(String, String)> {
+    let (name, version) = f.snippet.rsplit_once('@')?;
+    (!name.is_empty() && !version.is_empty()).then(|| (name.to_string(), version.to_string()))
+}
+
+/// A coarse semver key, enough to pick the highest of several fixed versions.
+fn version_key(v: &str) -> (u64, u64, u64, String) {
+    let core = v.split(['-', '+']).next().unwrap_or(v);
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        v.to_string(),
+    )
+}
+
+// ── Reading a lockfile's tree ───────────────────────────────────────────────────────────────
+
+/// For each installed `(package, version)` of a lockfile, the direct dependencies whose tree
+/// reaches it (a direct dependency reaches itself).
+type Reach = BTreeMap<(String, String), BTreeSet<String>>;
+
+/// Walk `edges` from each direct dependency and record what each one reaches.
+fn reach_of(
+    nodes: &[(String, String)],
+    edges: &[Vec<usize>],
+    direct: &BTreeMap<String, usize>,
+) -> Reach {
+    let mut out: Reach = BTreeMap::new();
+    for (name, &start) in direct {
+        let mut seen = vec![false; nodes.len()];
+        let mut queue = VecDeque::from([start]);
+        seen[start] = true;
+        while let Some(i) = queue.pop_front() {
+            out.entry(nodes[i].clone()).or_default().insert(name.clone());
+            for &next in &edges[i] {
+                if !seen[next] {
+                    seen[next] = true;
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The direct dependency names of a `package.json`.
+fn manifest_direct(package_json: &str) -> Option<BTreeMap<String, String>> {
+    let v: serde_json::Value = serde_json::from_str(package_json).ok()?;
+    let mut out = BTreeMap::new();
+    for section in ["dependencies", "devDependencies", "optionalDependencies"] {
+        if let Some(map) = v.get(section).and_then(|s| s.as_object()) {
+            for (name, range) in map {
+                out.entry(name.clone())
+                    .or_insert_with(|| range.as_str().unwrap_or("").to_string());
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The tree of an npm lockfile (version 2 or 3: the flat `packages` map).
+fn npm_reach(lock: &str, package_json: &str) -> Option<Reach> {
+    let v: serde_json::Value = serde_json::from_str(lock).ok()?;
+    let packages = v.get("packages")?.as_object()?;
+    let direct_names: BTreeSet<String> = match manifest_direct(package_json) {
+        Some(m) => m.into_keys().collect(),
+        None => {
+            let root = packages.get("")?;
+            ["dependencies", "devDependencies", "optionalDependencies"]
+                .iter()
+                .filter_map(|s| root.get(*s).and_then(|d| d.as_object()))
+                .flat_map(|d| d.keys().cloned())
+                .collect()
+        }
+    };
+    let keys: Vec<&String> = packages.keys().filter(|k| !k.is_empty()).collect();
+    let index: BTreeMap<&str, usize> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| (k.as_str(), i))
+        .collect();
+    let nodes: Vec<(String, String)> = keys
+        .iter()
+        .map(|k| {
+            let entry = &packages[k.as_str()];
+            let name = entry
+                .get("name")
+                .and_then(|n| n.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    k.rsplit_once("node_modules/")
+                        .map_or((*k).clone(), |(_, n)| n.to_string())
+                });
+            let version = entry
+                .get("version")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_string();
+            (name, version)
+        })
+        .collect();
+    // Node resolution: a dependency of `from` is the nearest `node_modules/<dep>` going up.
+    let resolve = |from: &str, dep: &str| -> Option<usize> {
+        let mut at = from.to_string();
+        loop {
+            let candidate = if at.is_empty() {
+                format!("node_modules/{dep}")
+            } else {
+                format!("{at}/node_modules/{dep}")
+            };
+            if let Some(&i) = index.get(candidate.as_str()) {
+                return Some(i);
+            }
+            if at.is_empty() {
+                return None;
+            }
+            at = at
+                .rfind("/node_modules/")
+                .map_or(String::new(), |i| at[..i].to_string());
+        }
+    };
+    let edges: Vec<Vec<usize>> = keys
+        .iter()
+        .map(|k| {
+            let entry = &packages[k.as_str()];
+            ["dependencies", "optionalDependencies", "peerDependencies"]
+                .iter()
+                .filter_map(|s| entry.get(*s).and_then(|d| d.as_object()))
+                .flat_map(|d| d.keys())
+                .filter_map(|dep| resolve(k, dep))
+                .collect()
+        })
+        .collect();
+    let direct: BTreeMap<String, usize> = direct_names
+        .into_iter()
+        .filter_map(|n| resolve("", &n).map(|i| (n, i)))
+        .collect();
+    Some(reach_of(&nodes, &edges, &direct))
+}
+
+/// A dependency entry line of a classic `yarn.lock`: `name "range"` or `"@scope/name" "range"`.
+fn yarn_pair(line: &str) -> Option<(String, String)> {
+    let line = line.trim();
+    let (name, range) = if let Some(rest) = line.strip_prefix('"') {
+        let end = rest.find('"')?;
+        (&rest[..end], rest[end + 1..].trim())
+    } else {
+        line.split_once(' ')?
+    };
+    Some((name.to_string(), range.trim().trim_matches('"').to_string()))
+}
+
+/// The tree of a classic (v1) `yarn.lock`. A Yarn 2 and later file is not read.
+fn yarn_reach(lock: &str, package_json: &str) -> Option<Reach> {
+    if lock.contains("__metadata:") {
+        return None;
+    }
+    let manifest = manifest_direct(package_json)?;
+    let mut nodes: Vec<(String, String)> = Vec::new();
+    let mut specs: BTreeMap<String, usize> = BTreeMap::new();
+    let mut raw_deps: Vec<Vec<(String, String)>> = Vec::new();
+    let mut in_deps = false;
+    for line in lock.lines() {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            in_deps = false;
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            // A header: `"a@^1", a@^1.2:`.
+            let header = line.trim_end().trim_end_matches(':');
+            let at = nodes.len();
+            nodes.push((String::new(), String::new()));
+            raw_deps.push(Vec::new());
+            for spec in header.split(", ") {
+                let spec = spec.trim().trim_matches('"');
+                if let Some((name, _)) = spec.rsplit_once('@').filter(|(n, _)| !n.is_empty()) {
+                    nodes[at].0 = name.to_string();
+                    specs.insert(spec.to_string(), at);
+                }
+            }
+            in_deps = false;
+        } else if indent == 2 {
+            let t = line.trim();
+            in_deps = t == "dependencies:" || t == "optionalDependencies:";
+            if let Some(v) = t.strip_prefix("version ") {
+                if let Some(n) = nodes.last_mut() {
+                    n.1 = v.trim().trim_matches('"').to_string();
+                }
+            }
+        } else if in_deps {
+            if let (Some(pair), Some(deps)) = (yarn_pair(line), raw_deps.last_mut()) {
+                deps.push(pair);
+            }
+        }
+    }
+    let edges: Vec<Vec<usize>> = raw_deps
+        .iter()
+        .map(|deps| {
+            deps.iter()
+                .filter_map(|(n, r)| specs.get(&format!("{n}@{r}")).copied())
+                .collect()
+        })
+        .collect();
+    let direct: BTreeMap<String, usize> = manifest
+        .iter()
+        .filter_map(|(n, r)| specs.get(&format!("{n}@{r}")).map(|&i| (n.clone(), i)))
+        .collect();
+    Some(reach_of(&nodes, &edges, &direct))
+}
+
+/// The tree of the lockfile at `repo_root/lock_rel`, read with the `package.json` beside it.
+/// `None` when the file is not a format read here, cannot be read, or is not inside the repo.
+fn read_reach(repo_root: &Path, lock_rel: &str) -> Option<Reach> {
+    let rel = Path::new(lock_rel);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    let lock_path: PathBuf = repo_root.join(rel);
+    let meta = std::fs::symlink_metadata(&lock_path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_LOCKFILE_BYTES {
+        return None;
+    }
+    let name = rel.file_name()?.to_str()?;
+    let manifest_path = lock_path.with_file_name("package.json");
+    let manifest = std::fs::symlink_metadata(&manifest_path)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .and_then(|_| std::fs::read_to_string(&manifest_path).ok())
+        .unwrap_or_default();
+    let lock = std::fs::read_to_string(&lock_path).ok()?;
+    match name {
+        "package-lock.json" | "npm-shrinkwrap.json" => npm_reach(&lock, &manifest),
+        "yarn.lock" => yarn_reach(&lock, &manifest),
+        _ => None,
+    }
+}
+
+// ── The regroup ─────────────────────────────────────────────────────────────────────────────
+
+/// One advisory row's facts.
+struct Row {
+    idx: usize,
+    package: String,
+    fixed: Option<String>,
+    action: Action,
+}
+
+/// Group the dependency rows of `report` by upgrade action, give each group its text, and rebuild
+/// the tree. `sources` is each repo's name and inspected folder; a repo with no folder is grouped
+/// from the rows alone. Deterministic: the same rows (and folders) give the same groups, so a
+/// recheck of a saved report matches a fresh run. Returns whether any row moved.
+pub fn settle_dependency_upgrades(
+    report: &mut crate::onboard::ScanReport,
+    sources: &[(String, PathBuf)],
+) -> bool {
+    let moved = regroup(&mut report.findings, sources);
+    if moved {
+        report.attach_tree();
+    }
+    if let Some(tree) = report.tree.as_mut() {
+        write_texts(tree, &report.findings);
+    }
+    moved
+}
+
+fn regroup(findings: &mut [Finding], sources: &[(String, PathBuf)]) -> bool {
+    let mut reach_cache: BTreeMap<(String, String), Option<Reach>> = BTreeMap::new();
+    let mut rows: Vec<(String, Row)> = Vec::new();
+    for (idx, f) in findings.iter().enumerate() {
+        if f.rule_id != DEP_AUDIT_RULE_ID
+            || crate::finding_status::is_suppressed(&f.status)
+            || crate::engine_discard::is_discarded(f)
+        {
+            continue;
+        }
+        let Some((package, version)) = coordinate(f) else {
+            continue;
+        };
+        let fixed = f.captures.get("osv_fixed_version").cloned();
+        let action = if fixed.is_none() {
+            Action::NoFix(package.clone())
+        } else if let Some(stored) = f
+            .captures
+            .get(UPGRADE_CAPTURE)
+            .and_then(|s| Action::decode(s))
+        {
+            stored
+        } else {
+            let reach = reach_cache
+                .entry((f.repo.clone(), f.path.clone()))
+                .or_insert_with(|| {
+                    sources
+                        .iter()
+                        .find(|(name, _)| *name == f.repo)
+                        .and_then(|(_, dir)| read_reach(dir, &f.path))
+                });
+            match reach {
+                None => Action::Package(package.clone()),
+                Some(reach) => match reach.get(&(package.clone(), version)) {
+                    Some(parents) if parents.contains(&package) => Action::Direct(package.clone()),
+                    Some(parents) if !parents.is_empty() => {
+                        Action::Via(parents.iter().next().cloned().unwrap_or_default())
+                    }
+                    _ => Action::Override(package.clone()),
+                },
+            }
+        };
+        rows.push((
+            f.repo.clone(),
+            Row {
+                idx,
+                package,
+                fixed,
+                action,
+            },
+        ));
+    }
+    // One group for each (repo, action). Ordinals follow the sorted keys, so they are the same
+    // for the same rows on every run. Each repo's ordinals are separate under the one rule node.
+    let mut groups: BTreeMap<(String, Action), Vec<usize>> = BTreeMap::new();
+    for (repo, row) in &rows {
+        groups
+            .entry((repo.clone(), row.action.clone()))
+            .or_default()
+            .push(row.idx);
+    }
+    let tools = crate::review_tree::ToolMap::builtin();
+    let mut moved = false;
+    for (n, idxs) in groups.values().enumerate() {
+        for &i in idxs {
+            let placed = crate::review_tree::place_row(&findings[i], &tools);
+            let bare = placed.rule.strip_prefix("rule:").unwrap_or(&placed.rule);
+            let path = vec![placed.category, placed.rule.clone(), format!("sub:{bare}/{}", n + 1)];
+            if findings[i].group_path != path {
+                findings[i].group_path = path;
+                moved = true;
+            }
+        }
+    }
+    for (_, row) in &rows {
+        if row.action.from_tree() {
+            let value = row.action.encode();
+            if findings[row.idx].captures.get(UPGRADE_CAPTURE) != Some(&value) {
+                findings[row.idx]
+                    .captures
+                    .insert(UPGRADE_CAPTURE.to_string(), value);
+            }
+        }
+    }
+    moved
+}
+
+/// What the Fix says, for one group: `(label, cause, summary)`.
+fn group_text(action: &Action, members: &[(&str, &str)]) -> (String, String, String) {
+    // `members`: (package, fixed version) of each advisory row, fixed version empty when none.
+    let highest = |pkg: &str| -> String {
+        members
+            .iter()
+            .filter(|(p, v)| *p == pkg && !v.is_empty())
+            .map(|(_, v)| *v)
+            .max_by_key(|v| version_key(v))
+            .unwrap_or("")
+            .to_string()
+    };
+    match action {
+        Action::Direct(p) | Action::Package(p) => {
+            let v = highest(p);
+            let label = format!("Upgrade {p} to >= {v}");
+            let cause = format!(
+                "{p} has known advisories. Version {v} or later is the highest fixed version \
+                 among them."
+            );
+            (label.clone(), cause, format!("{label}. This one upgrade closes every advisory listed."))
+        }
+        Action::Via(parent) => {
+            let mut pkgs: BTreeMap<&str, String> = BTreeMap::new();
+            for (p, _) in members {
+                pkgs.entry(p).or_insert_with(|| highest(p));
+            }
+            let named: Vec<String> = pkgs
+                .iter()
+                .take(NAMED_PACKAGES)
+                .map(|(p, v)| format!("{p} >= {v}"))
+                .collect();
+            let more = pkgs.len().saturating_sub(NAMED_PACKAGES);
+            let mut list = named.join(", ");
+            if more > 0 {
+                list.push_str(&format!(" and {more} more"));
+            }
+            let label = format!("Upgrade {parent} to a release that ships fixed dependencies");
+            let cause = format!(
+                "{parent} brings in packages with known advisories. The lowest fixed versions \
+                 needed are: {list}. The lockfile does not say which {parent} release ships \
+                 them, so check the newest {parent} release, or add an override for each package."
+            );
+            (label.clone(), cause, format!("{label}: {list}."))
+        }
+        Action::Override(p) => {
+            let v = highest(p);
+            let label = format!("Add an override for {p} to >= {v}");
+            let cause = format!(
+                "{p} is brought in by other packages and no direct dependency of the project \
+                 reaches it in the lockfile, so the way to fix it is an override or resolution \
+                 entry that pins {p} to {v} or later."
+            );
+            (label.clone(), cause, format!("{label}."))
+        }
+        Action::NoFix(p) => {
+            let label = format!("No fixed version of {p} yet");
+            let cause = format!(
+                "{p} has known advisories and no release fixes them yet. Replace the package, \
+                 remove it, or accept the risk until a fix ships."
+            );
+            (label.clone(), cause, format!("{label}."))
+        }
+    }
+}
+
+/// Write the deterministic text of every dependency sub-group node. A node keeps the text its id
+/// had in an earlier tree, and a regrouped run reuses the ids of the earlier grouping, so the text
+/// is always written here, never kept.
+fn write_texts(tree: &mut crate::review_tree::ReviewTree, findings: &[Finding]) {
+    let by_key: BTreeMap<&str, &Finding> =
+        findings.iter().map(|f| (f.site_key.as_str(), f)).collect();
+    for node in tree.nodes.iter_mut() {
+        if node.level != crate::review_tree::NodeLevel::Subgroup {
+            continue;
+        }
+        let rows: Vec<&Finding> = node
+            .members
+            .iter()
+            .filter_map(|k| by_key.get(k.as_str()).copied())
+            .collect();
+        if rows.is_empty() || rows.iter().any(|f| f.rule_id != DEP_AUDIT_RULE_ID) {
+            continue;
+        }
+        let Some(action) = rows
+            .iter()
+            .find_map(|f| action_of_row(f))
+        else {
+            continue;
+        };
+        let facts: Vec<(String, String)> = rows
+            .iter()
+            .filter_map(|f| {
+                coordinate(f).map(|(p, _)| {
+                    (p, f.captures.get("osv_fixed_version").cloned().unwrap_or_default())
+                })
+            })
+            .collect();
+        let refs: Vec<(&str, &str)> = facts.iter().map(|(p, v)| (p.as_str(), v.as_str())).collect();
+        let (label, cause, summary) = group_text(&action, &refs);
+        node.label = label;
+        node.cause = Some(cause);
+        node.summary = Some(summary);
+        node.summary_source = TextSource::Model;
+        node.why_business = None;
+        node.why_technical = None;
+    }
+}
+
+/// The action a row was grouped under, read from its stored capture, else from its facts (the
+/// classes that need no tree).
+fn action_of_row(f: &Finding) -> Option<Action> {
+    let (package, _) = coordinate(f)?;
+    if !f.captures.contains_key("osv_fixed_version") {
+        return Some(Action::NoFix(package));
+    }
+    f.captures
+        .get(UPGRADE_CAPTURE)
+        .and_then(|s| Action::decode(s))
+        .or(Some(Action::Package(package)))
+}
+
+#[cfg(test)]
+#[path = "dep_upgrade_groups_tests.rs"]
+mod tests;

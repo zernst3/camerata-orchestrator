@@ -5462,6 +5462,28 @@ No client deliverable has a failed portion. The rules, all of them in code:
 
 ---
 
+## 6l. Grouping: dependency advisories (one Fix per upgrade)
+
+The dependency check writes one row for each advisory, package and lockfile. After the group review, `dep_upgrade_groups::settle_dependency_upgrades` regroups those rows so a Fix is one upgrade action (#610). It runs after `settle_tool_causes` in a scan and in the recheck, asks no model and makes no network call.
+
+Each row gets an action, and one repo plus one action is one rule group and so one Fix (a dependency rule group never merges with another):
+
+| Action | When | Fix text |
+|---|---|---|
+| direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
+| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to a release that ships fixed dependencies", with the minimum fixed version of each transitive package |
+| override | transitive and no direct dependency reaches it | "Add an override for P to >= V" |
+| package | the lockfile tree could not be read | "Upgrade P to >= V" |
+| no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
+
+The registry is never asked, so a via Fix states the minimum fixed version of the transitive package and not the parent version that carries it. Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
+
+**Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
+
+**Ids.** Rule group ids are `sub:DEP-AUDIT-1/<n>`, numbered over the sorted (repo, action) keys, and a Fix id is the hash of its rule group ids, so the Fix ids of dependency advisories change when a saved run is regrouped. A node decision recorded on an old id is stale. Regroup before reviewing. A decision on a dependency Fix covers its critical and unsure rows under the per-Fix decision (#611), so the reviewer rules once for each upgrade. The node text is written by this stage and replaces any earlier text for the same id.
+
+**Not done here.** The place key of an advisory row is still the lockfile (whole file, one rule); a place decision on a lockfile is not a decision on one upgrade.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.

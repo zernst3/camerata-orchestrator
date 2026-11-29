@@ -195,6 +195,7 @@ pub mod test_git;
 pub mod test_tamper;
 pub mod tool_provisioning;
 mod tool_row_groups;
+pub mod dep_upgrade_groups;
 pub use tool_row_groups::settle_tool_causes;
 pub mod transcript;
 pub mod uow;
@@ -2808,6 +2809,7 @@ async fn onboard_audit(
         }
         // The tool causes are decided after the group reviewer, which re-sorts the rows of a rule.
         settle_tool_causes(&mut report, corpus.as_ref());
+        dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
         // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
         // After a scan completes, write one floor/catch record for each ACTIVE floor
@@ -3600,6 +3602,7 @@ pub(crate) async fn start_audit_job(
             // The tool causes are decided after the group reviewer, which re-sorts the rows of a
             // rule.
             settle_tool_causes(&mut report, corpus.as_ref());
+            dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
             // The run is complete when no part failed or was left out; a scan that is not can be
             // resumed with "Run what remains". The export is the operator's own later step.
