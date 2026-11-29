@@ -1576,7 +1576,12 @@ impl RunStore {
                 .record
                 .incomplete_reasons
                 .clone_from(&outcome.incomplete_reasons);
-            state.record.export_held = outcome.export_held && !outcome.complete;
+            // Held only when nothing failed, nothing was left unrun and no reason remains.
+            state.record.export_held = outcome.export_held
+                && !outcome.complete
+                && outcome.incomplete_reasons.is_empty()
+                && outcome.failures.iter().all(|f| f.scope_note)
+                && outcome.not_run.is_empty();
         }
         self.record_tree_end();
     }

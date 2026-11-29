@@ -362,7 +362,7 @@ fn the_run_folder_is_byte_identical_before_and_after_an_import() {
 }
 
 #[test]
-fn a_project_named_with_project_is_used_when_it_holds_the_repos() {
+fn a_project_named_with_project_is_used_when_it_holds_exactly_the_repos() {
     let folder = saved_run(fixture_report());
     let app = app();
     let second = app
@@ -370,7 +370,7 @@ fn a_project_named_with_project_is_used_when_it_holds_the_repos() {
         .projects()
         .create(
             "Acme second",
-            vec![REPO.to_string(), "acme/web".to_string()],
+            vec![REPO.to_string()],
         )
         .unwrap();
     let done = import_cli_run(
