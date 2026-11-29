@@ -144,10 +144,21 @@ machine. Each repo a project references must resolve to a local git checkout (se
 
 A **project** holds its repos, ruleset and onboarded state. From the **Projects** home the operator can:
 - **Create** a project (just a name to start).
-- **Open** one (the cockpit's four+1 views only appear inside a project).
+- **Open** one (the project tabs only appear inside a project). If the project has an onboarding
+  that was not finished, a dialog called **Onboarding in progress** asks whether to **Continue where
+  you left off** or **Start over** (start over throws away the unfinished draft only).
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
   only that project's repos (`owner/repo`), ruleset and which repos are onboarded. It does **not**
   include local paths or the operator's workspace settings.
+- **Reset onboarding** (asks **Confirm reset**): clears the project's onboarded state so the repos can be
+  scanned again. The repos and the ruleset are kept.
+- **Remove from list** (asks **Confirm remove**): takes the project off the list. It does not delete the
+  project's data on this machine.
+- **Delete project and all its data** (in the card's **Danger zone**): removes the project and every
+  copy of its data Camerata holds for it, findings included, and cannot be undone. The dialog first
+  shows what it will remove and what it keeps, and the button stays off until the operator types the
+  project name. To remove only the code and keep the findings, use **Delete source code from this
+  machine** instead (§5a).
 - **Import** a project config; it **upserts** into the operator's local projects. If the operator already has a
   project with the same name, Camerata **warns before overwriting**. The operator's own workspace settings are
   never touched. After import the repos have no local paths yet; resolve them in the Rules view (§5).
@@ -164,11 +175,11 @@ imports a project on a new machine, the operator starts with no UoWs; they accum
 ## 2. The cockpit views
 
 Inside a project the nav shows, left to right: **← Projects** (back to the Projects home), then
-**Onboard repos · Governed Development · Rules · Routines · Repository Workspace · Design Canvas ·
+**Inspection · Governed Development · Rules · Routines · Repository Workspace · Design Canvas ·
 Docs · Settings**. On the right of the nav row sit the token usage meter (§16) and the in-app
 assistant bubble (§8). Before any project is open, the Projects home has its own small nav:
 **Projects · Docs · Settings**.
-- **Onboard repos**: bring a repo under governance (§3).
+- **Inspection**: bring a repo under governance and inspect it (§3).
 - **Governed Development**: the work control surface: pull work items from a tracker (or author a new
   story from a blank UoW with AI), create a Unit of Work (UoW) from one, then run governed development
   on it with the human↔AI clarify loop, comment back and sign off (§6). There is no settings button
@@ -199,7 +210,7 @@ sentence or two what it does, and shows "Step N of 12" with **Back**, **Next** a
 never clicks, types or decides anything for the operator.
 
 **Turning it on**
-- The **Guided inspection** switch on the **Onboard repos** screen, where an inspection starts. On
+- The **Guided inspection** switch on the **Inspection** screen, where an inspection starts. On
   means the walkthrough runs alongside the real flow; off hides it. The switch is remembered for
   the operator on this computer (it is an app setting, not part of any project, so a project export never
   carries it).
@@ -1925,7 +1936,7 @@ Once a work item is a Unit of Work, the UoW surface keeps it in step with the bo
 
 ### Author a story from a blank UoW with AI
 
-The operator doesn't have to start from an existing issue. The left nav's **New authored story** button creates a
+The operator doesn't have to start from an existing issue. The left nav's **New Unit of Work: author a story** button creates a
 **blank draft UoW** and opens an **authoring panel**:
 - A **clarification chat**: describe what the operator wants; the AI drafts an issue title + body and, when the
   requirements are ambiguous, **asks one clarifying question** back (as a structured question with
@@ -2072,9 +2083,9 @@ A **Finish Investigation** button marks the phase done. **Reopen Investigation**
 
 The Development phase is the main run-and-ship surface.
 
-**Run development (governed).** Three per-tier model selects appear: **Strongest**, **Balanced**
+**Begin Development.** Three per-tier model selects appear: **Strongest**, **Balanced**
 and **Fast**, each defaulting from the project tier map and overridable for this run only. Click
-**▶ Run development (governed)** to start the build.
+**▶ Begin Development** to start the governed build.
 
 **Brownfield vs. greenfield.** When the UoW's repo has a local clone (the normal case), the agent
 edits the existing codebase in-place on the UoW's branch in its isolated worktree. When there is no
@@ -2146,10 +2157,10 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
     agent cannot commit or push itself.
   - **Comment**: posts a comment on the PR/issue from the console.
 
-- **Open work item**: opens the full work-item modal right from inside the UoW (next to the
-  retained **Open issue ↗** link). The modal shows the title, body and a **Comments** section that
-  fetches and renders every comment on the source issue (author + timestamp + body). The
-  create/open-UoW affordance is hidden here (the operator is already in the UoW).
+- **Source issue and comments**: the UoW keeps an **Open issue ↗** link to the source issue and shows a
+  **Comments** thread inline, in the Intake and Investigation phases. The thread fetches and renders every
+  comment on the source issue (author, timestamp and body), so a comment added from either phase or
+  already on the pulled issue shows up there.
 - **Add comment to issue**: write a comment posted back onto the source issue via the tracker
   adapter. The comment box has **GitHub-style @-mention autocomplete**: type `@` and a dropdown of the
   repo's assignable users appears; click one to insert `@login`. This replaces the old "Ask the team"
@@ -2406,10 +2417,12 @@ confirmation behind it is known-stale, so it wants re-confirming before the oper
 Re-verification is a deliberate maintainer act, done with the repo-side verifier tool (which lands as a
 reviewed PR), not from inside the app.
 
-> **Planned (not yet built):** detecting when a rule the operator has *applied* has since changed in the corpus
-> (because the operator updated Camerata to a version carrying a newer version of that rule), then offering a per-rule
-> "update to current version" diff so the operator decides whether to take it. It is informational and never
-> auto-updates an applied rule. Tracked in [#66](https://github.com/zernst3/camerata-orchestrator/issues/66).
+**When an applied rule has changed in the corpus.** The Rules view shows a notice, for example "2 applied
+rule(s) have corpus updates". Each entry names the rule and its repos and, when both versions are known,
+the move ("v2 to v4"). **Show diff** puts the applied text beside the corpus text, and **Update this
+rule** takes the new version. Nothing updates on its own: the operator decides rule by rule. A rule last
+accepted by an older build of Camerata, whose fingerprint cannot be compared, is listed as an "older
+baseline" instead of an update, because nothing is known to have changed; accepting it re-baselines it.
 
 ### Keeping the corpus's sources current (maintainer runbook)
 
@@ -2556,7 +2569,7 @@ Both custom types flow through the Rules view editor and the emission system. A 
 
 ## 11. Deep-report Markdown export
 
-When the operator runs an **onboarding audit** with the **"Deep report"** checkbox enabled, Camerata runs three advanced analysis lenses over each repo:
+When the operator runs an audit with the **Deep compliance and security (opt-in)** checkbox ticked (the line reads "Run SOC-2 gap analysis, deep security review and threat model"), Camerata runs three advanced analysis lenses over each repo:
 
 1. **SOC-2 gap analysis**: maps detectable practices onto SOC-2 Common-Criteria controls and reports **gaps** (what controls appear to lack implementation). This is a **gap analysis, never a compliance report or certification**; it is advisory and model-inferred. **Note:** the SOC-2 lens is behind the `soc2` feature flag, which ships **OFF** (§12); it runs only if the operator re-enables the flag.
 2. **Deep security audit**: a layer deeper than the deterministic floor: authorization on write paths, sensitive-data handling, secret flows, trust boundaries. Findings flow into the same triage + tech-debt workflow as the standard audit.
@@ -2564,11 +2577,11 @@ When the operator runs an **onboarding audit** with the **"Deep report"** checkb
 
 ### Cost and timing
 
-The deep tier is the **most expensive audit option** (~3× the standard audit cost, run on the strong model). It is **strictly opt-in** because of the cost; baseline audits (deterministic floor + AI architectural scan) run by default and are much cheaper.
+The deep tier is the **most expensive audit option**: it adds three whole-repo passes on top of the standard audit. It is **strictly opt-in** because of the cost; baseline audits (deterministic floor + AI architectural scan) run by default and are much cheaper. The estimate above the run button includes the deep passes when the box is ticked (§3c).
 
 ### The deep-report export
 
-After the audit, the **deep report is rendered as structured Markdown**. The operator can **export it** (download as `.md`) from the findings screen. The markdown includes:
+After the audit, the **deep report is rendered as structured Markdown**. The panel **Export deep compliance report (internal)** on the findings screen opens it in a viewer titled "Deep compliance report (internal working notes)" with **Save to file** (a `.md` file marked INTERNAL). The panel says the report is internal working notes, not reviewed and not for the client. The markdown includes:
 
 - **Advisory notices**: prominent labels stating the output is model-inferred, a static-code analysis (not a pen test) and not externally validated.
 - **Scoped-scan table**: deterministic security findings from the changed files (hardcoded secrets, raw SQL, etc.), the same floor that gates are enforced on.
@@ -2577,7 +2590,7 @@ After the audit, the **deep report is rendered as structured Markdown**. The ope
 - **Threat model**: entry points, data stores, trust boundaries and the threats that apply to each.
 - **SOC-2 control index**: a deduped cross-reference of all Trust Services Criteria controls touched by the scan.
 
-The export is markdown, so the operator can **paste it into a GitHub issue, a team wiki or a compliance readiness doc** for review and discussion.
+The export is markdown, so the operator can **paste it into the team's own issue, wiki or readiness notes** for internal discussion. It is never part of the client package (§11a).
 
 ### Important: the SOC-2 output is advisory
 
@@ -2924,11 +2937,12 @@ cargo run -p camerata-ui
 
 ### Current flags
 
-There is currently **one** runtime flag:
+There are currently **two** runtime flags:
 
 | Flag | Env override | Default | Shipped value | What it controls |
 |---|---|---|---|---|
 | `soc2` | `CAMERATA_FEATURE_SOC2` | ON (opt-out) | **OFF** (the repo's `.camerata/features.toml` sets `soc2 = false`) | The SOC-2 gap-analysis lens in the deep audit tier (§11). |
+| `model_prompt_redaction` | `CAMERATA_FEATURE_MODEL_PROMPT_REDACTION` | ON | ON | Removes secret values from everything sent to a model. Operator only, no screen for it. **Environment variable only**: the file cannot switch it, so a client repository can never decide that its own code reaches a model unredacted. Turning it off prints a warning at startup and on every call. |
 
 So although the flag *defaults* on under the opt-out model, **SOC-2 is shipped OFF**: the checked-in
 `.camerata/features.toml` sets `soc2 = false`, so the SOC-2 lens does not run unless the operator re-enables it.
@@ -2969,7 +2983,7 @@ The diagram above is the canonical **stage** model, L1 Security · L2 Mechanical
 | **Architectural** (the operator builds a custom checker, e.g. API layering via dependency-cruiser) | No | Once the operator registers the checker in `.camerata/checks.toml` | Yes, once the operator builds it | AI review only |
 | **Prose / Structured** (advisory) | No | No | No | AI review |
 
-**Security gate rules** are not a corpus category the operator authors into. They are a small, hardwired set of rule-ids built directly into the MCP gate (see §7). They run before any write touches disk, require no build and are always on. The operator does not select them; they cannot be turned off per-repo. The audit surfaces them as "deterministic floor" findings because they are the exact same checks the gate enforces on new writes. There are currently seven gate rules (`SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`, `ARCH-NO-SECRETS-IN-URL-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`, `SEC-NO-DISABLED-TLS-1`).
+**Security gate rules** are not a corpus category the operator authors into. They are a small, hardwired set of rule-ids built directly into the MCP gate (see §7). They run before any write touches disk, require no build and are always on. The operator does not select them; they cannot be turned off per-repo. The audit surfaces them as "deterministic floor" findings because they are the exact same checks the gate enforces on new writes. The gate rules are `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`, `ARCH-NO-SECRETS-IN-URL-1`, `SEC-NO-PATH-ESCAPE-1`, `SEC-NO-SECRET-FILES-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`, `SEC-NO-DISABLED-TLS-1`, `SEC-NO-UNSAFE-DESERIALIZATION-1`, `SEC-NO-CAMERATA-CONFIG-1` and `SEC-NO-GIT-STATE-MUTATION-1`. (The registry also holds `GOV-1`, a test rule that denies paths containing the word "forbidden"; it is not a security rule.)
 
 The remaining four are the corpus enforcement modalities, from most human-judgment to most automated:
 
@@ -3090,12 +3104,12 @@ the canonical gate-weakening attack: an agent cannot disable the rules that gove
 The onboarding flow files **two separate CI stories** (one per enforcement tier) because the
 implementation work is fundamentally different:
 
-**Mechanical CI story** ("Wire mechanical rules"): each selected mechanical rule maps to an
+**Mechanical CI story** ("Wire mechanical (off-the-shelf linter) rules into CI", with the repo name): each selected mechanical rule maps to an
 off-the-shelf linter. The story shows a per-rule manifest entry template. The implementation is:
 fill in the correct command + pinned version, commit the manifest, done. No custom checker design
 needed.
 
-**Architectural CI story** ("Wire architectural rules"): there is NO off-the-shelf linter for
+**Architectural CI story** ("Wire architectural (custom-checker) rules into CI", with the repo name): there is NO off-the-shelf linter for
 architectural rules (e.g. "service layer never touches the DB directly"). The story walks through
 a four-step process:
 1. Design a deterministic checker (options: a shell script, a custom Semgrep rule, an AST pass,
@@ -3130,8 +3144,7 @@ Apply (Camerata UI)
 Before this was wired, the apply step wrote a `.camerata/ci-checks.json` file and a placeholder
 `camerata-governance.yml` that nothing in the runtime consumed. Those are gone. Now apply emits the
 real `.camerata/checks.toml` (the exact format `load_manifest` parses) and the real
-`.github/workflows/camerata-gates.yml` (identical to what the Regenerate CI workflow button
-produces). There is no "wire it twice" step and no divergence between what the apply step wrote and
+`.github/workflows/camerata-gates.yml` (the same file the workflow endpoint below produces). There is no "wire it twice" step and no divergence between what the apply step wrote and
 what the runtime executes.
 
 **`.camerata/checks.toml` is the single file the operator edits to manage custom gate checks.** One change
@@ -3141,9 +3154,10 @@ authoritative source, only the derived output.
 
 ### Regenerating the CI workflow
 
-After editing `.camerata/checks.toml`, regenerate the CI workflow by clicking the **Regenerate CI
-workflow** button in the Rules view (or calling `POST /api/projects/active/generate-ci-workflow`).
-The workflow is derived entirely from the manifest, so regenerating it is always safe to repeat.
+After editing `.camerata/checks.toml`, regenerate the CI workflow by running **Emit rules locally**
+in the Rules view (§4) or **Add rules to repo(s)** again, both of which rewrite it, or by calling
+`POST /api/projects/active/generate-ci-workflow` from a script. There is no separate button for it. The
+workflow is derived entirely from the manifest, so regenerating it is always safe to repeat.
 
 ### `camerata-check` severities and which findings fail the build
 
@@ -3330,9 +3344,9 @@ fleet band and helper step in one click. Four profiles are available:
 
 | Profile | Intent |
 |---|---|
-| **Balanced** | A sensible default: mid-tier models everywhere, reasonable cost. |
-| **Max Efficiency** | Faster and cheaper models throughout; best for high-volume or low-stakes work. |
-| **Max Quality** | Strongest models everywhere; best for complex or high-stakes stories. |
+| **Balanced** | The default: Opus, Sonnet and Haiku across the bands. Reliable and cache friendly. |
+| **Max Efficiency** | Opus orchestrates, and free OpenRouter models fill the balanced and fast bands and the helper steps, with a paid fallback. It uses OpenRouter, so a client engagement refuses it (§0). |
+| **Max Quality** | Opus and Sonnet throughout, with L3 AI code review on. Best for complex or high-stakes stories. |
 | **Custom** | The operator has manually overridden one or more entries; the profile stays at Custom until the operator re-applies a preset. |
 
 Applying a profile sets all entries at once. Any single entry remains overridable afterward.
@@ -3496,9 +3510,8 @@ RELATIONSHIP rules that a flat label cannot.
   graph. It travels with the project export.
 
 New projects start seeded with the common ladder (Initiative, then Epic, then Feature, then Story or
-Defect; Story then Task or Bug); edit it freely. This is the first shipped piece of a larger Design
-page: the schema itself is live today; the AI-assisted decomposition of an epic into drafted child
-stories, and publishing that tree to the tracker, are planned.
+Defect; Story then Task or Bug); edit it freely. This is the schema the Design Canvas draws on: the AI proposes child nodes only at the types the
+hierarchy allows, and the tree publishes to GitHub as linked issues (§6b).
 
 ---
 
@@ -3514,7 +3527,7 @@ service).
 Open **Routines** and either start from a **template** or fill the form fresh.
 
 - **Templates**: two presets to start from: **Bug Triage Dashboard** (daily 09:00, read-only) and
-  **Security Scan and Patch** (daily 04:00, write-gated). "Use this template" prefills the form; the operator
+  **Security Scan & Patch** (daily 04:00, write-gated). "Use this template" prefills the form; the operator
   still write the intent and press Save.
 - **Name**: what the operator will recognize it by.
 - **Permissions (scope)**: the cap on what an unattended run may do:
@@ -3538,8 +3551,8 @@ Press **Add routine** to save. A locally-created routine is **provisioned** and 
 
 ### The dashboard
 
-The Routines view shows a status strip the operator can click to filter: **Total, Enabled, Running, Blocked,
-Due (under 24h)**. Rows are grouped by project (Global last), each showing its schedule, next fire, and
+The Routines view shows a status strip the operator can click to filter: **total, enabled, running, blocked,
+due <24h**. Rows are grouped by project (Global last), each showing its schedule, next fire, and
 last run. Per routine:
 
 - **Start / Stop**: arm or disarm auto-firing (the `enabled` state). Provisioning never auto-starts a
@@ -3555,7 +3568,7 @@ last run. Per routine:
 When a run's governance gate denies something, the routine lands in **Blocked (needs review)** and
 raises a human-review escalation (at most one open per routine). Its row expands into a review panel
 where the operator can **chat with the lead engineer** about what was denied (chatting never unblocks) and then
-**Authorize and unblock**. This is the same review flow as the interactive escalations in section 6.
+**Authorize & unblock**. This is the same review flow as the interactive escalations in section 6.
 
 ### What a fire does today (current behavior)
 
@@ -3648,8 +3661,14 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 **The things the inspection finds**
 
 - **Problem**: what was found at a place. A problem lists every rule it breaks.
-- **Place** (the review screens say **site**): one file and line, or one whole file, where a problem
-  was seen. Every place is its own row.
+- **Row** (the review screens say **site**, and in some messages **place**; the workbook calls it a source
+  row): one rule broken at one place in one file. It is the smallest thing the inspection tracks, and
+  nothing deletes one. Every decision is stored on a row.
+- **Place**: one file and line, or one whole file. Every row at that exact spot belongs to the place, so a
+  place holds one or more rows, from different rules. One row heads the place and is the **Problem**;
+  the others show on it as **Also matches**.
+- **Collapsed source**: a row folded into another because the two were the same finding from two
+  sources, for example a tool and the model at the same spot. The surviving row keeps a note of each.
 - **Rule**: one thing the inspection looks for, with an id such as `SEC-NO-RAW-SQL-CONCAT-1`.
 - **Area** (also **category**): the part of the system a rule belongs to, such as security or testing.
   The top level of the tree.
@@ -3658,6 +3677,10 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
   made of one or more rule groups.
 - **Rule group** (also **sub-group**, **group**): the places of one rule that share one cause. The
   group reviewer creates them; the operator can move a place to another group (key `U`).
+- **Patterns across services**: a table with one line for each rule and one column for each repo, for a
+  project of several repos. Each cell, a **Pattern**, says how that repo follows that rule: violated in
+  some places, clean, not applicable or not reviewed. It groups nothing, has no severity and is in no
+  count. It is not the group reviewer, which is the model step that makes rule groups.
 - **Kind**: what a row says. **Defect** (an objective fault), **Deviation** (a place that departs from
   a convention the codebase mostly follows; it caps at medium by default), **Convention observed** (the
   codebase follows it everywhere; zero violations), **No convention** (the codebase is split with no
@@ -3706,7 +3729,9 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Possible false positive** and **Possible duplicate**: the two review-aid flags (§3a).
 - **Engine Check**: the internal quality control sample. **Second look**: its check on rows the
   operator ruled out while they were flagged. **Verdict**: one Yes or No.
-- **Review level**: personally reviewed, reviewed as a pattern or engine verified.
+- **Review level**: personally reviewed, reviewed as a pattern or engine verified. The workbook prints
+  the first two as **Reviewed in person** and **Reviewed with others like it**. Here "pattern" means a
+  group of rows decided together; it is not a **Pattern** (below).
 - **Review timer**: the internal clock on the Flat view's strip (§3).
 - **Order**: how the Queue is cut (Curated, By file, By rule, Critical first).
 - **Stack** (the stacked view): every row of a rule group as cards with code, to decide together.
@@ -3744,8 +3769,8 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 | Create a project | Projects home, "Create a project", name, **Create & open** (§1). |
 | Move a project to another machine | **Export** on its card, **Import project (JSON)...** on the other (§1). |
 | Start over on a repo | **Reset onboarding** on the project card; it asks **Confirm reset** (§3). |
-| Run a first guided inspection | The **Guided inspection** switch on Onboard repos, or Help > **Start walkthrough** (§2a). |
-| Onboard a repo | Onboard repos > browse to the folder > pick rules > audit (§3). |
+| Run a first guided inspection | The **Guided inspection** switch on the Inspection tab, or Help > **Start walkthrough** (§2a). |
+| Onboard a repo | Inspection > browse to the folder > pick rules > audit (§3). |
 | Choose the agent finder | Review > Settings > **Finder** (§3b). |
 | Run Opus 5.5 as finder and group reviewer | §3b, "How to run a project with Opus 5.5". |
 | Change a stage's model | Review > Settings > **Stage models** (§3b), or Settings > **Helper-agent models** (§17). |
@@ -3850,7 +3875,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "That row is not in the tree any more." | The row left the tree (a rerun or a merge). | Pick another row. |
 | "That undo expired (the window is five seconds). Move the finding back from its triage table." | The Undo window closed. | Move the row back by hand. |
 | "Finish or cancel the reason first, then open the command palette." / "Close the code viewer or the stacked view first..." / "Close the open dialog first..." | The palette cannot open now. | Do what it says. |
-| "Click Confirm to reset onboarding..." / "Click Confirm to permanently delete ... This can't be undone." | Two-click guards on project cards. | Click **Confirm reset** or **Confirm delete** if sure. |
+| "Click Confirm to reset onboarding..." / "Click Confirm to remove ... from the list. This does not delete its data on this machine." | Two-click guards on project cards. | Click **Confirm reset** or **Confirm remove** if sure. Removing from the list keeps the data; **Delete project and all its data** is the separate action that deletes it. |
 
 ### Export, files and settings
 
@@ -3909,11 +3934,11 @@ above. A control not listed has its own heading in the section named for its scr
 | App menu | About, Hide, Quit, Window, Edit (Cmd+C, X, V, A, Z) | 19 |
 | App menu | Help > **Start walkthrough** | 2a |
 | Projects home | **Create & open**, project name field | 1 |
-| Projects home | **Open**, **Export**, **Reset onboarding** (**Confirm reset**), **Delete** (**Confirm delete**) | 1, 3 |
+| Projects home | **Open**, **Export**, **Reset onboarding** (**Confirm reset**), **Remove from list** (**Confirm remove**), **Delete project and all its data** (Danger zone) | 1, 3 |
 | Projects home | **Import project (JSON)...**, **Overwrite project?** dialog | 1 |
 | Projects home | "Onboarding in progress": **Continue where you left off**, **Start over** | 3 |
 | Projects home | "Want a guided first inspection?" **Guide me**, **No thanks** | 2a |
-| Nav | **← Projects**, Onboard repos, Governed Development, Rules, Routines, Repository Workspace, Design Canvas, Docs, Settings | 2 |
+| Nav | **← Projects**, Inspection, Governed Development, Rules, Routines, Repository Workspace, Design Canvas, Docs, Settings | 2 |
 | Nav row | Usage meter (click to expand), rate-limit badge | 16 |
 | Nav row | Chat bubble | 8 |
 | Banners | App update ("View release"), corpus freshness | 9 |
@@ -3931,12 +3956,12 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings (project) | **L3 AI code review** | 6a, 17 |
 | Settings (project) | **Commit / PR gate** (four rules, PR coverage, Test bypass) | 17 |
 | Settings (project) | **Soft context**: product brief, operating principles, work hierarchy, project memory | 17 |
-| Onboard repos | Brownfield or Greenfield, folder picker, repo chips, **Scan repos** | 3 |
-| Onboard repos | **Guided inspection** switch | 2a |
-| Onboard repos | Per-repo rule table, repo select, "Needs option" filter | 3 |
-| Onboard repos | **Audit code against selected rules** | 3, 3c |
+| Inspection | Brownfield or Greenfield, folder picker, repo chips, **Scan repos** | 3 |
+| Inspection | **Guided inspection** switch | 2a |
+| Inspection | Per-repo rule table, repo select, "Needs option" filter | 3 |
+| Inspection | **Audit code against selected rules** | 3, 3c |
 | Scan screen | **Client name** | 3c, 11a |
-| Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep compliance & security** | 3c |
+| Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep compliance and security (opt-in)** | 3c |
 | Scan screen | Estimated cost, **Actual cost** | 3c |
 | Scan screen | **■ Stop scan**, stall warning, progress bar | 3c |
 | Scan screen | **Cost** panel, **Approve and continue**, **Confirm and resume**, **Stop here**, **Back** | 3c |
