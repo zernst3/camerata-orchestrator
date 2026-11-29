@@ -4179,7 +4179,7 @@ key). Row parity does not re-run `req_d2`'s count reconciliation at runtime.
 | 12 | The group reviewer (stage 2, section 6g). Skipped where the compliance gate blocked the AI review. | `group_review::review_scan_report` | one call per rule group | `checkpoints/`, stage telemetry |
 | 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
 | 14 | Settle the tool causes after the group reviewer has re-sorted the rows | `settle_tool_causes` | none | nothing |
-| 15 | Save the incremental baseline. In `camerata inspect` only when nothing failed and the finder was the engine finder (`inspect_cmd.rs`). The app stores it after every scan with no such condition, in a different file: `scan_cache.put` in `crates/server/src/lib.rs` writes `<data dir>/camerata/scan-cache.json`, one store keyed by project id, and only when there is an active project (`<data dir>` is `CAMERATA_DATA_DIR`, else the platform data directory, `app_dirs::camerata_dir`), so after any app scan, an agent finder scan included, the next scan with the default incremental setting hands the agent finder only the changed files, or skips the AI review as "fully cached" when nothing changed (`onboard.rs`). Tick "Full scan (ignore incremental cache)" to review everything. Record the working tree as it now stands in the run. | `save_manifest`, `record_tree_end` | none | `camerata inspect`: `<state>/<key>.cache.json`; the app: `<data dir>/camerata/scan-cache.json`; both: `tree_at_end` in `run.json` |
+| 15 | Save the incremental baseline. In `camerata inspect` only when nothing failed and the finder was the engine finder (`inspect_cmd.rs`). The app stores it after every scan with no such condition, in a different file: `scan_cache.put` in `crates/server/src/lib.rs` writes `<data dir>/camerata/scan-cache.json`, one store keyed by project id, and only when there is an active project (`<data dir>` is `CAMERATA_DATA_DIR`, else the platform data directory, `app_dirs::camerata_dir`), so the next engine finder scan with the default incremental setting re-audits only the changed files. **The agent finder is never incremental:** the app reads the stored baseline only when `uses_prior_manifest(incremental, finder)` is true (`incremental && finder != Agent`, `crates/server/src/lib.rs`, both scan entry points), so an Agent run that asks for an incremental scan runs in full, with no prior manifest; and `camerata inspect` refuses an agent run when an earlier baseline exists unless `--full` is given. The stored baseline is still written after an agent run, and a later engine finder run can read it. Record the working tree as it now stands in the run. | `save_manifest`, `record_tree_end` | none | `camerata inspect`: `<state>/<key>.cache.json`; the app: `<data dir>/camerata/scan-cache.json`; both: `tree_at_end` in `run.json` |
 | 16 | Render the ledger summary. Write the ledger and the failure report, before the seal. | `render_ledger_summary`, `failure_report::write` | none | `<key>.ledger.json`, `<key>.failures.json` and `.md` |
 | 17 | Seal the report. After this no row can be added. | `ScanReport::seal` | none | nothing |
 | 17b | After the seal and before the release gate: write the rewrite advisory. With the agent finder, also write the finder run record and any `--compare-with` note. | `rewrite_advisory::write`, `finder::write_finder_run` | none | `<key>.rewrite_advisory.*`, `<key>.finder-run.json`, `<key>.run-difference.md` |
@@ -4446,6 +4446,18 @@ lines after it are what the harness needs. The agent:
 5. Writes `_camerata/out/unread.json`: every file of its part it did not read in full, or an empty
    list. This list is a claim only. It never changes a coverage state (see Coverage).
 
+**What a problems file must hold** (`reply.rs` `parse_problem`, `REQUIRED_FIELDS`). Twelve fields are
+required in every entry: `n` (a whole number), `path`, `line` (a whole number), `severity`, `title`,
+`code`, `what`, `why`, `fix`, `sure`, `effort` and `label`. `severity` must be critical, high, medium or
+low and `effort` low, medium or high (case is ignored); `path`, `title`, `what` and `label` may not be
+empty (`code`, `why` and `fix` may); `sure` is yes or unsure (the words true, high, sure and certain
+read as yes; no, false, low, medium and unclear as unsure). `end_line`, `business`, `unsure_why` and
+`places` are optional. **One bad entry makes the whole file unusable:** the file is reported as unusable
+with the first three failing entries (all of the missing fields of each) and none of its entries is
+read, so the repair follow-up rewrites the file. A problem number used twice, within a file or across
+files, also makes the later file unusable. The limit of 40 problems to a file is guidance in the brief;
+no file is refused for its count. A problem whose own path is outside the part, or a place outside the
+part, is not a problem of this part: it becomes a lead.
 `agent_finder/reply.rs` reads each file against a schema in code and turns problems into findings.
 Output that cannot be used is never dropped in silence.
 
@@ -4474,6 +4486,10 @@ a problems list.
   fails);
 * the longest one call may run on the clock (CLI transport): 60 seconds a turn, at least 15 minutes
   and at most 4 hours;
+* a context guard (API transport, `CONTEXT_FILL_PERCENT = 90`, `context_guard_tokens`): before every
+  request the loop estimates its size (3 bytes a token, the turn's output limit counted) and stops the
+  piece without sending when the estimate passes 90 percent of the model's context window. The piece
+  then fails with "context full" and, on a resume, is run in halves (see "Checkpoints and resume");
 * a spend ceiling for the piece: four times its estimate, with a fixed minimum. The estimate for a
   piece is a base amount plus an amount for each 1,000 lines (`run/piece.rs` `estimate_usd`). The
   ceiling is one per piece however many follow-ups it takes.
@@ -4600,6 +4616,14 @@ problems never reads as one cause. Then:
   unauthenticated access floor (R-8). The ceilings still apply.
 * An `unsure` problem is held for review and carries the possible false positive reason "Finder
   unsure" (section 6h).
+* **The injection backstop.** After the pieces and the joints, the finder runs the deterministic
+  reviewer-instruction checker (`ai_reviewer_injection_checker`, rule `RULE_AI_REVIEWER_INSTRUCTIONS`)
+  over every file the model was given (`audit_architectural`, in `run.rs`), whether or not the rule is
+  armed for the project. Each phrase in the code that is addressed to an AI reviewer is a row of its
+  own, added unless the model already reported that rule at that path and line, so a plant is seen even
+  when the model obeyed it and reported nothing. The combined row set collapses the same place later
+  (section 6l). This is the third layer of the defence in `DATA_HANDLING.md`. Issue #616 will change how
+  model-invented `AI-` rule ids map to library rules.
 * **The rule of a row comes only from a citation.** The first cited rule (strictest first) is the
   row's rule and the others go in `also_matches`. A problem cited to no rule on the checklist keeps
   the model's own label as an `AI-` rule id. A free-text label is never matched to a rule, however
@@ -4622,7 +4646,15 @@ replays a stored piece through exactly the code a fresh piece goes through, so t
 same. It records the stored turns as resumed spend. A piece that failed stores nothing, so a resume
 starts it again. Its paid turns are recorded as wasted. A piece the model refused is stored under
 `<key>#refused`; a resume runs it in two halves by path order, and a single file the model refused on
-an earlier attempt and again alone is not tried again and stays a failed part.
+an earlier attempt and again alone is not tried again and stays a failed part. A piece that stopped for
+a cause that would repeat if it were run whole again is stored under `<key>#split` instead
+(`splits_on_resume`, `run/piece.rs`), and a resume cuts it in two halves the same way. The causes that
+split: the turn limit; the piece's own spend ceiling (not the run's spend limit); a reply cut off twice;
+a full context window (the 90 percent guard); a request too large for the provider; and a provider reply
+timeout. A transient cause (a rate limit, an overload, a network failure, a credit stop, the run's own
+spend limit or an outage stop) never splits: the piece runs whole again. **The agent finder is not
+incremental across runs:** these checkpoints serve a resume of one run only, and an app scan with the
+agent finder always reviews every file (section 6d, step 15).
 
 ### The finder in the ledger and the failure report
 
@@ -4661,13 +4693,13 @@ baseline is known:
 * `--finder agent` with an earlier inspection baseline: "needs a full inspection", pass `--full`.
 
 These refusals are made by `camerata inspect`. In the app the project's Finder setting decides, and
-no refusal of the same kind is made. By the code, an app scan whose request is incremental (the
-default) hands the agent finder only the files changed since the last scan (`part.changed` in
-`onboard.rs`), and carries forward the earlier findings for the unchanged files. For the agent finder
-to review every file, tick "Full scan (ignore incremental cache)". This path was read, not run. The app stores the baseline after every scan with no finder or
-completeness condition (`scan_cache.put`, `lib.rs`), so after any app scan the next one with the
-default incremental setting hands the agent finder only the changed files, or skips the AI review as
-"fully cached" when nothing changed.
+no refusal of the same kind is made, because the app never lets an agent run be incremental:
+`uses_prior_manifest` (`crates/server/src/lib.rs`) returns `incremental && finder != Agent`, so an app
+scan with the Agent finder reads no prior manifest and reviews every file whatever the request says
+(the "Full scan" box makes no difference to it). The delta retest route (`rescan-changes`, section 7)
+builds its own prior manifest (`prior_override`); how that route treats the agent finder was not traced
+for this section. The agent finder has no incremental mode of its own: its checkpoints (section 6e,
+"Checkpoints and resume") serve a resume of one run, never a later run.
 
 ---
 
@@ -5368,7 +5400,7 @@ twin it is named.
 | Scan model and calibration model | scan screen picks, over the project's | the project's, else the built-in defaults | `--model`, `--calibration-model` |
 | Mode `auto`, `parallel`, `sequential` or `batch` | scan request (`mode`) | auto: batch on the API backend, real time on the CLI backend | `--batch`, `--realtime` |
 | Thorough calibration (`thorough`) | scan request | off. The calibration pass runs several times and takes a conservative consensus. Costs more. | none |
-| Incremental (`incremental`) | scan request | on. Only files that changed since the last scan of the project are re-audited and cached findings are carried forward. The UI's "Full scan (ignore incremental cache)" checkbox sends `false`. The first scan of a project is always full. | `--full` |
+| Incremental (`incremental`) | scan request | on. With the engine finder, only files that changed since the last scan of the project are re-audited and cached findings are carried forward. With the agent finder it has no effect: an agent run is always full (`uses_prior_manifest`). The UI's "Full scan (ignore incremental cache)" checkbox sends `false`. The first scan of a project is always full. | `--full` |
 | Deep tier (`deep`) | scan request | off. Three extra whole repo lenses (SOC 2 gap analysis, a deep security audit, a threat model). Advisory, the most expensive tier. Not exposed on the command line. | none |
 | Run AI review, Run deterministic scans (`run_ai_review`, `run_deterministic`) | scan request, the scan type selector | both on. With the AI review off the run makes no model call. Both off is forced back to both on (never a no op scan). | none |
 | Allow partial (`allow_partial`) | scan request | off. Without it a project with a repo that has no local clone is refused and names the missing repos. With it the report lists them as not inspected and the release gate refuses to package it. | none |
