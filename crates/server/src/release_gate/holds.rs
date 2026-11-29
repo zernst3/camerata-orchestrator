@@ -153,6 +153,18 @@ pub fn kept_out_for_node(
             })
             .map(|(key, _)| key.clone()),
     );
+    // A critical or unsure row the group reviewer or the engine marked an outlier of its group:
+    // the reviewer decides it by name. The server enforces it, whatever the request lists in
+    // `except`, so a request that names no exception never covers one.
+    if let Some(tree) = reviewed.report().tree.as_ref() {
+        kept.extend(
+            tree.nodes
+                .iter()
+                .flat_map(|n| n.outliers.iter())
+                .filter(|o| needs.contains(o.key.as_str()))
+                .map(|o| o.key.clone()),
+        );
+    }
     // A critical or unsure row the reviewer decided on the row itself.
     kept.extend(
         findings

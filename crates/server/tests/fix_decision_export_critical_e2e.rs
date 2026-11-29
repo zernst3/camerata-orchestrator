@@ -150,3 +150,111 @@ async fn a_group_decision_leaves_a_row_decided_alone_that_is_critical_only_at_ex
     let covered = effective.get(other.as_str()).unwrap();
     assert_eq!(covered.state, DecisionState::Confirmed, "{covered:?}");
 }
+
+// ── the server enforces critical outliers itself (#611) ─────────────────────────────────────────
+
+async fn get_json(app: &axum::Router, uri: &str) -> serde_json::Value {
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+    let bytes = http_body_util::BodyExt::collect(resp.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// The keys the export gate lists as held for a missing decision on a critical or unsure row.
+async fn held_for_a_decision(app: &axum::Router, project: &str) -> Vec<String> {
+    let gate = get_json(app, &format!("/api/projects/{project}/review/export-gate")).await;
+    let mut keys: Vec<String> = gate["held"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| {
+            matches!(
+                h["reason"].as_str(),
+                Some("critical_without_decision" | "unsure_without_decision")
+            )
+        })
+        .map(|h| h["key"].as_str().unwrap().to_string())
+        .collect();
+    keys.sort();
+    keys
+}
+
+fn critical(path: &str, line: usize) -> Finding {
+    Finding {
+        severity: "critical".to_string(),
+        ..row(path, line)
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_empty_except_does_not_cover_a_critical_outlier_of_a_rule_group() {
+    let state = AppState::seeded();
+    let project = state
+        .projects()
+        .create("P", vec!["acme/app".to_string()])
+        .unwrap();
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    report.findings = vec![critical("src/a.rs", 1), critical("src/odd.rs", 2)];
+    report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
+    report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
+    let mut entry = InspectionEntry::from_report(&project.id, report, InspectionKind::Full);
+    let key_of = |entry: &InspectionEntry, path: &str| {
+        entry
+            .report
+            .findings
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap()
+            .site_key
+            .clone()
+    };
+    let (plain, odd) = (key_of(&entry, "src/a.rs"), key_of(&entry, "src/odd.rs"));
+    // The group reviewer marked the second row an outlier of its rule group.
+    let tree = entry.report.tree.as_mut().unwrap();
+    let group = tree
+        .nodes
+        .iter_mut()
+        .find(|n| n.level == camerata_server::review_tree::NodeLevel::Subgroup)
+        .unwrap();
+    group.outliers.push(camerata_server::review_tree::Outlier {
+        key: odd.clone(),
+        reason: camerata_api_types::review::OutlierReason::DifferentObject,
+        by: camerata_server::review_tree::OutlierBy::Model,
+        why: "a different object".to_string(),
+    });
+    let group_id = group.id.clone();
+    state.inspections().append(entry).unwrap();
+    let app = router(state.clone());
+
+    // The POST names no exception: the server still leaves the critical outlier out.
+    let status = post(
+        &app,
+        &format!("/api/projects/{}/decisions", project.id),
+        decision(
+            Scope::Node(group_id),
+            "",
+            DecisionState::Confirmed,
+            "the group is real",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let records = state.decisions().list(&project.id);
+    let effective = effective_by_key(&records);
+    assert!(effective.contains_key(plain.as_str()));
+    assert!(
+        !effective.contains_key(odd.as_str()),
+        "the outlier has no record"
+    );
+    // And the gate still holds it for a decision of its own; the covered row is decided.
+    assert_eq!(held_for_a_decision(&app, &project.id).await, vec![odd]);
+}
