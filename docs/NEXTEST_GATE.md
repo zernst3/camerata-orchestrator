@@ -12,8 +12,8 @@ or filtered out. Only the runner and the scheduling change.
 - **Doctests.** nextest does not run them, so every gate also runs `cargo test --doc`.
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
   compiles the test binaries once (`cargo nextest archive`), four `test` jobs each run a
-  quarter of them from that archive (`--partition count:i/4`), and a `test-long` job runs the one
-  very long test alone (the partitions exclude it by exact name, so every test runs exactly
+  quarter of them from that archive (`--partition count:i/4`), and a `test-long` job runs the two
+  very long tests, one runner each (the partitions exclude them by exact name, so every test runs exactly
   once). The `verify-tests` job proves it: `scripts/compare-test-lists.sh` checks the JUnit files
   of every shard against the names a plain `cargo test -- --list` prints, minus `#[ignore]`d
   tests, and fails on any difference. The `govern` job ("Camerata
