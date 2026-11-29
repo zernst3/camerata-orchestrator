@@ -938,6 +938,16 @@ pub(crate) const NODE_APPLY_KEPT_ID: &str = "node-apply-kept";
 pub(crate) const OFFER_APPLY_KEPT_ID: &str = "tree-apply-kept";
 pub(crate) const OFFER_DISMISS_KEPT_ID: &str = "tree-dismiss-kept";
 
+/// What the toast says after the explicit apply. Nothing changes for a row the reviewer decided
+/// again, merged or held since the group decision, and the message says so rather than "0 rows".
+pub(crate) fn applied_message(count: usize) -> String {
+    match count {
+        0 => "Nothing was applied: the rows that kept their own decision have changed since, or are held for a decision of their own.".to_string(),
+        1 => "The group decision was applied to 1 row that kept its own decision. The row's own earlier decision stays in the record.".to_string(),
+        n => format!("The group decision was applied to {} rows that kept their own decision. Each row's own earlier decision stays in the record.", thousands(n)),
+    }
+}
+
 /// `1 row kept its own decision.` / `3 rows kept their own decision.`
 pub(crate) fn kept_own_sentence(count: usize) -> String {
     if count == 1 {
@@ -1889,11 +1899,7 @@ pub(crate) fn TreeHost(
                     Ok(done) => {
                         toast.call((
                             crate::toast::ToastKind::Info,
-                            format!(
-                                "The group decision was applied to {} {} that kept their own decision. Each row's own earlier decision stays in the record.",
-                                done.inherited_count,
-                                if done.inherited_count == 1 { "row" } else { "rows" }
-                            ),
+                            applied_message(done.inherited_count),
                         ));
                         after_write.call(());
                     }

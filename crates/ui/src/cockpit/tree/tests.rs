@@ -862,6 +862,13 @@ mod kept_own {
     }
 
     #[test]
+    fn the_apply_toast_never_says_zero_rows() {
+        assert!(applied_message(0).starts_with("Nothing was applied"));
+        assert!(applied_message(1).contains("1 row that kept its own decision"));
+        assert!(applied_message(3).contains("3 rows that kept their own decision"));
+    }
+
+    #[test]
     fn a_node_head_with_no_kept_rows_offers_no_action() {
         NODE.with(|n| *n.borrow_mut() = Some(node_with_kept(0)));
         let mut vdom = VirtualDom::new(NodeApp);
