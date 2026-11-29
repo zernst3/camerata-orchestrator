@@ -8519,7 +8519,14 @@ lock refuses a second worker, in another process or in the same one, and two tak
 win because the lock is one system call. The file's content (process id, heartbeat every 5
 seconds) is for the operator, and the fallback when the lock cannot be probed: then a process
 that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted. Batches: an
-already submitted batch is polled and fetched, never submitted again.
+already submitted batch is polled and fetched, never submitted again. A batch whose results
+expired, or that the provider no longer has, before they were fetched is recorded as gone on its
+batch file (`BatchFile::gone`; also a batch whose last poll ended with nothing succeeded or errored
+and whose fetch then fails). A gone batch is never polled, fetched or handed back again (the journal
+answers for it with `BatchGone`), and the rows it owed are sent once more, as a batch chained to it,
+the way a credit-stopped row is resent. A resend batch has one owner: a submit never adopts a batch
+another file already links to, and for an older run that holds one linked from two files the walk
+back picks the file submitted first (#356).
 
 **One resume.** `run_store::open_for_resume` checks and opens a run; `camerata inspect --resume`
 and the server's `POST /api/inspections/:id/resume` (the cockpit's **Run what remains**, after
