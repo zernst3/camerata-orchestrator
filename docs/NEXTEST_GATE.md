@@ -29,7 +29,8 @@ The full test suite runs on GitHub, not on the laptop. The pre-push gate keeps o
 cannot do (macOS signing, the visual and click checks, deny) plus fmt, and, on the crates changed
 since the last push, clippy, nextest and `cargo test --doc`. Every change is pushed to a
 throwaway branch first, and the gate pushes the real branch only when CI is green for that exact
-commit. The full size rehearsal is its own CI job (`rehearsal`).
+commit. The full size rehearsal (an `#[ignore]`d wall time harness) stays in the local gate: run on a
+GitHub runner from the test archive it failed (its spend limit assertion), so it is not a CI job yet.
 
 For the crates you touched, locally:
 `CARGO_BUILD_JOBS=3 CAMERATA_NO_KEYCHAIN=1 cargo nextest run -p <crate> --locked --no-fail-fast -j 4`,
