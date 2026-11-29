@@ -5487,6 +5487,194 @@ No client deliverable has a failed portion. The rules, all of them in code:
 
 ---
 
+## 6k. Plan only, rerun and recheck of a saved run
+
+> Added 2026-11-28. Source: `crates/cli/src/main.rs` (the flags and their help),
+> `crates/cli/src/inspect_cmd.rs` (`run_inspect_pipeline_as`, `run_rerun_deterministic`),
+> `crates/cli/src/inspect_cmd/plan_only.rs`, `crates/cli/src/inspect_cmd/recheck.rs`,
+> `crates/server/src/run_store.rs` (`open_for_rerun`, `check_resume_as`),
+> `crates/server/src/run_store/store_only.rs`, `engine_pin.rs`, `recheck.rs` and
+> `crates/server/src/onboard/clone_advisory/redo.rs`. Issue #594 (a rerun that re-parses a stored
+> rejected judge reply, and an optional capped re-ask) is open and will change the clone check
+> parts of this section.
+
+Three commands work on something other than a fresh run. They are the answer to three different
+questions, and none of them is a resume (section 14): a resume finishes a run on the build that
+started it and refuses any other build.
+
+| Command | Question it answers | Model calls | Key read | Writes |
+|---|---|---|---|---|
+| `--plan-only` | What would a real run take on, and would it start? | none | no | nothing |
+| `--rerun-deterministic <RUN>` | The deterministic stages were wrong on the build that made a saved run and are fixed on this one. Run them again. | none (a missing reply refuses the rerun) | no | the export, the ledger, the run's record |
+| `--recheck-saved <RUN>` | A saved run is incomplete for a reason this build fixed. Finish it from its saved report. | none, unless `--reask-failed-judge` | only when a re-ask is made | the export, the run's record |
+
+All three are `camerata inspect` flags (section 6i). A run started from the app (origin
+`RunOrigin::Cockpit`) is refused by the rerun and the recheck with a sentence that names the cockpit;
+both read the arguments the run was started with from `run.json`, and `--export` may be given again.
+`latest` picks the newest run of the asking place. The three are exclusive: clap rejects
+`--plan-only` with `--resume`, `--rerun-deterministic` or `--recheck-saved`, and `--recheck-saved` with
+`--resume` or `--rerun-deterministic`.
+
+### `--plan-only`
+
+`plan_only::run_plan_only` runs the front half of a real run and stops before the first model call
+and before anything is saved. It reads the working tree and the bundled rule library and nothing else:
+no network, no credential store, no state folder written (no run, no ledger, no rooms), so no copy of
+client code is made. It prints figures and repository-relative paths, never file text.
+
+In order, it: validates the arguments (`validate_args`) and refuses a client run on a build with
+uncommitted changes or no commit (`refuse_unfit_build_for_client`); builds the scope and refuses a
+pattern that matches nothing; walks the repos exactly as a run does (`scan_repos`,
+`curated_rule_selection`, `split_scannable_rules`); resolves the backend and mode; makes the refusals a
+real run makes before its estimate, from the same functions (`refuse_unsupported_finder_settings`,
+`refuse_unloadable_rules`, `RunControls::refuse_if_cap_unenforceable`, the Claude Code version check
+for the `cli` backend); then prints three blocks.
+
+1. **ADMISSION.** Per repo, the files, lines and bytes a real run would read, and the files left out
+   by reason (oversize, long line, not text, beyond the file cap, excluded by agreement, generated,
+   a type the inspection does not read), counts only; a total; every start warning.
+2. **PIECES.** For the agent finder, one line per piece from `agent_finder::run::piece_figures`: the
+   unit, files, lines, bytes, context files and bytes, checklist bytes, the size of the first request
+   in tokens, the output reserve, the lower bound of the tokens once every file is read against the
+   context guard (section 6e, "Limits of one piece"), and the turn limit. Built without a model.
+3. **PRE-FLIGHT.** The text a real run prints (`preflight::build_agent_finder`, or `build` for the
+   engine finder), every figure labelled "projected, API prices", and the spend limit check: the
+   checkpoint plan the pre-flight fills is handed to a meter under the same controls, and the meter's
+   `projection_stops_piece` decides, exactly as it does before a real run's first piece. A batch run
+   goes through `batch_refusal_reason`.
+
+Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
+the projection, a build with uncommitted changes on a client run, any validation or scope refusal).
+The API key is not looked up, so a missing key is not reported (a real run refuses without one).
+
+### `--rerun-deterministic`
+
+**What it is for.** A saved run holds every model reply. If a deterministic stage (the tool previews and
+their merges, the convention accounting, the ledger and integrity checks, the collapse, the export) was
+wrong on the build that made the run, a resume cannot fix it, because the resume refuses another build.
+The rerun plays the whole pipeline again on this build with a model layer that can only answer from the
+run's store.
+
+**How it runs.** `run_inspect_pipeline_as(args, ..., rerun = true)`, the same function a real run and a
+resume use, with these differences, all keyed on the flag:
+
+- The spend limit is cleared (`controls.max_cost_usd = None`) and the stored spend is counted as zero:
+  nothing is spent.
+- The backend resolves as the run's own did without asking for a key (`resolve_backend(args.backend,
+  has_api_key || rerun)`). No credential is read.
+- The model seam is `StoreOnlyLlm` (`run_store/store_only.rs`) in place of a client, wrapped by the same
+  journal a resume uses. A reply the journal holds is returned. Anything else is a miss: it is recorded
+  once in `StoreOnlyMisses` and the call fails. `StoreOnlyLlm` also answers the batch interface, so a
+  stage that batched on the first run takes the same path.
+- The agent finder never goes through that seam (it builds its own agent), so it has a twin,
+  `StoreOnlyAgent`, which `find_repo_for_run_with` puts in place of any agent, a scripted one included.
+  The finder's stage checkpoint `finder_<repo>` is the one checkpoint a rerun reads, because the
+  finder's pieces are stored there and not in the journal (`checkpoint::with_rerun_scope`,
+  `stage_checkpoint`). Every other stage reads no checkpoint and writes none: it plays the run again
+  from the journal in the order the stages asked for replies.
+- After the last model stage, `refuse_rerun_with_misses` reads the list. If any reply was missing, the
+  whole rerun is refused with one message that lists every one, nothing was sent, no export is written
+  and the message says to resume the run on the build that started it first.
+
+**What it refuses before it starts** (`open_for_rerun`, `check_resume_as(.., rerun = true)`), in order:
+a client run on a build with no commit or with uncommitted changes (`client_start_refusal`); a run that
+is already complete (exit 0, nothing done); `check_pin_for_rerun`, which is the engine pin check
+without the commit rule (section 14): no pin, a saved build with no commit, this build without one,
+a different prompt schema number (the stored replies would answer other questions), or a different rule
+library digest (the finder and the group reviewer read it, so their prompts would differ); a repo whose
+commit or tree differs from the run's; a different Excluded by agreement list; different models or
+mode; different rules; a different `AiScanKey`; a run being worked on right now. Until a run carries
+its own rule snapshot (#560) the live rule library digest must equal the pinned one.
+
+**What it records.** `RerunRecord` (`run_store/engine_pin.rs`): the build that made the model work
+(`model_build`), the build that ran the deterministic stages (`deterministic_build`) and the time. It is
+added to `RunRecord.reruns` when the rerun reaches its end (`commit_rerun`), to the ledger
+(`record_rerun`) and to the report. The run's pin is never rewritten. The client sees one sentence
+(`RerunRecord::report_sentence`): the findings, fix text and reviews come from build X and the final
+consistency checks were run again on build Y with no new model calls. It is appended to the method note
+under "How this was done and its limits" in the PDF (`deterministic_note`) and to the row of the same
+name on the workbook's Start here sheet. The sentence uses commit prefixes only.
+
+### `--recheck-saved`
+
+**What it is for.** A saved run ended incomplete (a failed part, or an integrity failure) and this build
+fixed the cause. The recheck finishes the run from its saved report without running the pipeline again.
+It reads `report.json` and the ledger file the run saved, redoes what the new build changed, runs the
+final checks, seals, and then exports through the same release gate a normal run uses. If the gate
+refuses, the command stops with the refusal (exit 3) and writes no export; the rechecked report and ledger are then saved on the run, so the work is not lost, and the run is finished as a normal run is whose gate blocks. Any other refusal changes nothing. When the gate passes, the export is written to a temporary file beside the target and renamed, and only then do the rechecked report and ledger replace the saved ones. It does not run a tool
+preview, the dependency audit, the finder, the fix stage or the group review.
+
+**What it redoes** (`run_store::recheck::recheck_saved_run`):
+
+1. **The clone check parts that failed on an unreadable judge reply.** A failed part is one clone
+   rule on one repo (`FAILED_PASS_NAME`, class `Content`). For each, `redo::plan_rule` finds the repo's
+   clone candidates again with the deterministic detector and rebuilds each batch request with
+   `batch_request`, the function the scan built it with, so the request digest names the reply the run
+   stored. `redo::read_stored` reads that stored reply (and its stored repair reply) with the current
+   reader: zero calls. `redo::settle` joins the verdicts the way the scan does. The fresh rows then go
+   through the scan's own deterministic steps (`post_judge_steps`): the stack exceptions, the collapse
+   (section 6l), the grouping (the sub-group ids continue after the saved tree's), the first inspection
+   record, the corpus severity bounds and the evidence check. The part's ledger entry is settled
+   (`settle_clone_rule`), a stage `clone-advisory-recheck` is recorded, and its failed pass is removed.
+   The `not_assessed` rows the part had are replaced.
+2. **The final checks.** `settle_tool_causes`, then `run_integrity_checks`, then the seal. Only the
+   convention accounting is run again (section 6b): its stored failure is replaced with this build's
+   result of the same check, so a defect the new build fixed no longer fails the run and one it still
+   has still does. The ledger stage equations are not run again: they read stage entries the first
+   build saved, so their stored result stands, and a stage the first build never checked is not a check
+   the recheck adds.
+
+**Original reader.** The first build applied judge replies by its own reader. For a saved build whose
+commit starts with `a7e1e1d5` (`LEGACY_PARSER_BUILDS`) the original reader is a copy of that build's
+parser (`legacy_parse_verdicts`) and its store statuses are not trusted (#589: its finish set every
+judge reply to rejected). Every other build is read as `OriginalReader::Current`. The reader decides
+which stored verdicts were already in the saved rows, so a batch whose verdicts are already in the saved
+report is settled (`tie_to_saved_rows`) and never made again. Only replies made before the saved report
+was sealed count as the original's (`sealed_at`, `final_attempt`; #594).
+
+**`--reask-failed-judge[=COUNT]`.** Without it the recheck makes no model call at all. A batch whose
+stored reply cannot be read refuses the recheck, naming it. With it, each such batch is asked once, on
+the clone judge model recorded in the run's pin (never a default and never the project's current
+setting), at most COUNT parts (5 when no count is given; the count needs an equals sign). The batches
+are listed with their count before any call. A spend limit the calls could pass refuses first
+(`check_spend` prices each request at its ceiling), a request that cannot be priced refuses, and so does
+a batch whose stored reply the journal would hand back as its own (asking would return it again). The
+calls go through the run's journal, are recorded in the run, the ledger and the report. The model is a
+`LazyLlm`: the credential store is not touched until the first call, so a recheck that settles
+everything from stored replies reads no key (#604). The first call prints a line saying a key is needed
+and why.
+
+**What it refuses** (`prepare`, the one function the real run and the dry run share), in order: a run
+started from the app; a run that is already complete; a client run on a build with no commit or with
+uncommitted changes; `check_pin_for_rerun`; a missing or unreadable saved report or ledger, or a report
+that does not match its ledger (the embedded ledger must equal the file but for the fields the first
+build added after saving it, `SEALED_LATER`; a report that lost the ledger, the set-aside rows or the
+convention records the ledger says the run had); a report with nothing unfinished; for a client run,
+unfinished reasons the recheck cannot change (it refuses at once and lists them, because the export
+would be refused anyway); a run that recorded no clone judge model; a repo whose tree is not the one the
+run read; a failed part that names no known clone rule or a repo not given; a clone search that finds no
+candidates now; a batch the scan never sent or batched differently (no stored call under its rebuilt
+request); saved rows that cannot be tied to the rebuilt batches; a fresh row at the rule, path and line
+of a saved row (a place shown twice); and, when no re-ask is allowed, a part its stored reply does not
+settle. On a refusal before the gate the run's `run.json` is put back as it was found (`restore_run_json_on_drop`).
+
+**`--dry-run`.** `plan_saved_run` runs `prepare` and stops where the real recheck would make a call or
+write a file. It opens no run, reads no credential and writes nothing. It prints the refusal the real run
+would make, or per failed clone check part: the clone rows, the distinct candidates, the rows of the same
+rule from other tools ignored, the batches rebuilt, how many already hold saved verdicts and how many
+failed (with their candidate counts), the places fresh rows would take and how many sit at a saved row's
+path and line, and whether the recheck would read again, ask again, or refuse. Counts and repo names
+only.
+
+**What the client sees.** The same `RerunRecord` as a rerun, with a `RecheckDetail`
+(`RecheckDetail::sentence`): both builds, that the final checks and the export were run again, and for
+each redone part the number of candidate pairs and whether the saved answer was read again or the model
+was asked once more. When a part was redone, the sentence adds that any duplicated code it confirmed
+carries the rule's standard fix and is not part of Patterns across services. The first line of the
+sentence is the rerun's, so both appear in the same two places.
+
+---
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.
@@ -7791,7 +7979,7 @@ instant leaves the old file or the new one, whole.
 
 **Layout.** `run.json` holds the record: per repo the commit and a digest of the tree state at the
 start and at the end of the last attempt; the models and mode; the rules fingerprint and the
-`AiScanKey`; the engine version (crate version plus the prompt schema version); the seed the
+`AiScanKey`; the engine pin (`pin`, below); the engine version string (`engine_version`, the crate version plus the prompt schema version, kept for the operator and no longer a resume rule); the reruns and rechecks the run has had (`reruns`, section 6k); the seed the
 prompt delimiter tokens are drawn from; the arguments the run started with; and the plan of parts
 with their status (`pending`, `running`, `done`, `failed`). The plan is written, every part pending,
 before any work starts: per repo the tools, scan, calibration, alternatives (only when the corpus
@@ -7846,11 +8034,28 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
 
 1. The run is already complete: "run <id> is already complete: every part is done and the export was
    written, so there is nothing to resume". Not an error: exit 0, nothing done.
-2. **Another version of Camerata.** The engine version is the crate version plus the prompt schema
-   version (`engine_version`, written `<crate version>+prompt<N>`; at this writing `0.0.0+prompt5`). A different one is refused: "run <id> was
-   made by another version of Camerata (A instead of B); its saved replies answer a different
-   question, so start a new run". A prompt change makes a stored reply an answer to an older
-   question.
+2. **The engine pin** (`engine_pin::check_pin`, the rule "the build that starts an inspection must
+   finish it"). `run.json` holds a `pin` (`EnginePin`), computed once at the start from the running
+   binary (`RunStore::create`, `EnginePin::for_run`): the build (`BuildId`: crate version, the full
+   git commit, a dirty flag for uncommitted changes, `AUDIT_PROMPT_SCHEMA_VERSION` and the clone
+   advisory's prompt schema number), the rule library version (`camerata_rules::corpus_version`, a
+   digest of the loaded rules) and the clone judge's resolved model id. Nothing is read from the
+   folder the binary runs in. A resume is refused, with a plain sentence that names the saved build,
+   when: the run has no pin (it was saved before builds were recorded); this copy cannot name its own
+   commit; the saved build recorded no commit; the commit differs ("The build that starts an inspection
+   must finish it. Open build X to run what remains, or start the inspection again on this build"); the
+   saved build was clean and this one is dirty (a saved dirty build may continue on a dirty build of the
+   same commit, and the run keeps the note "Continued on a build with uncommitted changes"); either
+   prompt schema number differs ("The questions Camerata asks the model changed"); or the rule library
+   digest differs. The older rule that the engine version string must be equal is no longer checked; the commit and the two prompt schema numbers replace it. The clone
+   judge model is not compared; a resume keeps the one the run started on and prints a note when it put
+   the pick back (`EnginePin::hold_clone_judge_model`). **Starting** a run for a client is also
+   guarded (`client_start_refusal`): a client engagement on a build with no commit, or with
+   uncommitted changes, is refused before any file is read; an internal run is not. A rerun
+   (`--rerun-deterministic`) and a recheck (`--recheck-saved`) relax only the commit rule: they check
+   the two prompt schema numbers and the rule library digest (`check_pin_for_rerun`), because they
+   never ask a model, and they record both builds (section 6k). The run's pin itself is never
+   rewritten, so a normal resume on another build stays refused.
 3. A repository of the saved run is not part of this one.
 4. **A repository's commit differs:** "repository R is at commit C now; run <id> was made at commit D.
    Check out that commit to resume it, or start a new run".
@@ -7858,13 +8063,14 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
    run or the one at the end of its last attempt (the inspection's own build step can leave files
    behind): "repository R has changes that were not there when run <id> was made (an edited or new
    file); put the tree back as it was, or start a new run".
+5a. **Excluded by agreement differs.** The list is a part of the run: its stored replies cover the files that list left out.
 6. **The models or mode differ.** The scan, calibration and fix models, the backend and the mode must
    equal the saved ones (resolved ids, so a changed built-in default is noticed). The group review
    model is not compared: a resume keeps the one the run started on and refuses only an explicit
    different one (section 6f). The finder is kept the same way (`hold_finder`).
 7. **The rules changed** (the directives fingerprint): "the rules changed since run <id> was made, so
    its stored replies answer different questions; start a new run".
-8. The way the scan asks the model changed (prompt layout, measures or models).
+8. The way the scan asks the model changed (prompt layout, measures or models; `AiScanKey`).
 9. The run is being worked on right now (a live lock): "wait for it to finish".
 
 A resume is also refused for a run started in the other place: a cockpit run is resumed in the
