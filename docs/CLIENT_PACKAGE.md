@@ -14,6 +14,8 @@ Three kinds of reader use it, each with a different file:
 
 The words are the same in every file: a **fix** is one cause and one change that clears a set of problems, a **place** is one file and line where a problem was seen, a **problem** is what was found at a place and a **rule** is one thing the inspection looked for. The glossary at the end of this page defines every term, and the workbook carries the same glossary.
 
+**Dependency advisories group by upgrade.** A dependency advisory fix is one upgrade, not one lockfile. When a package is a direct dependency, the fix is to upgrade that package to the highest fixed version among its advisories, and it lists every advisory that upgrade closes. When a package comes in through another package, the fix is to upgrade the package that brings it in. The lockfile does not say which release of that package carries the fix, so the fix states the lowest fixed version of the package that has the advisory and suggests an override as the alternative. When no package of yours reaches it, the fix is an override. An advisory with no fixed version yet has its own fix, named for the package. When the dependency files could not be read as a tree, the fix says to upgrade the package itself.
+
 ## Every file in the package
 
 | File | What it holds | For |
