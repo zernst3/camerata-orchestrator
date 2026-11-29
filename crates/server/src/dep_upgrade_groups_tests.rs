@@ -125,7 +125,7 @@ fn direct_and_transitive_advisories_make_one_fix_per_upgrade_action() {
         .map(|n| n.label.as_str())
         .collect();
     assert!(
-        labels.iter().any(|l| *l == "Upgrade lodash to >= 4.17.21"),
+        labels.contains(&"Upgrade lodash to >= 4.17.21"),
         "{labels:?}"
     );
     assert!(

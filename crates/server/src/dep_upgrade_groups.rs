@@ -89,7 +89,7 @@ impl Action {
     }
 
     /// Whether the action came from reading the lockfile's tree (and so is stored on the row).
-    fn from_tree(&self) -> bool {
+    fn read_from_tree(&self) -> bool {
         matches!(
             self,
             Action::Direct(_) | Action::Via(_) | Action::Override(_)
@@ -437,7 +437,7 @@ fn regroup(findings: &mut [Finding], sources: &[(String, PathBuf)]) -> bool {
         }
     }
     for (_, row) in &rows {
-        if row.action.from_tree() {
+        if row.action.read_from_tree() {
             let value = row.action.encode();
             if findings[row.idx].captures.get(UPGRADE_CAPTURE) != Some(&value) {
                 findings[row.idx]

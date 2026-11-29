@@ -1776,7 +1776,7 @@ fn an_export_that_predates_the_place_subject_field_still_gates() {
     assert_eq!(report_json.counts.rows.dependency, 2);
     for name in ["json/all-findings.json", "json/inspection.json"] {
         if entries.contains_key(name) {
-            edit_json(&mut entries, name, |v| strip_subject(v));
+            edit_json(&mut entries, name, strip_subject);
         }
     }
     let problems = counts_problems(&entries, &report_json);
