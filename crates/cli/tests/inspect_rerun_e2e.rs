@@ -966,6 +966,83 @@ fn a_recheck_the_release_gate_refuses_saves_the_finished_work_and_writes_no_expo
     })
 }
 
+/// A normal inspection whose every part is done and whose only refusal is the release gate is
+/// saved held: `incomplete` on disk with no reasons, the flag set, and read as `ExportHeld`.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_normal_inspection_the_release_gate_blocks_is_saved_held() {
+    on_a_big_stack(async {
+        if !typst_available("a_normal_inspection_the_release_gate_blocks_is_saved_held") {
+            return;
+        }
+        let state = tempfile::tempdir().unwrap();
+        let _guards = [
+            camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
+            camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
+        ];
+        let repo = tempfile::tempdir().unwrap();
+        stage_fixture_with(repo.path(), false);
+        // A file named after a key reaches the package, which the gate must stop.
+        let key =
+            camerata_secrets::fixtures::planted(camerata_secrets::SecretShape::StripeLiveSecretKey)
+                .value;
+        std::fs::write(repo.path().join(format!("src/{key}.rs")), "pub fn x() {}\n").unwrap();
+        for args in [
+            ["add", "."].as_slice(),
+            ["commit", "-q", "-m", "a file named after a key"].as_slice(),
+        ] {
+            let out = std::process::Command::new("git")
+                .current_dir(repo.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        }
+        let out = tempfile::tempdir().unwrap();
+        let agent = Arc::new(Reviewer::new(vec![real_problem()]));
+        let llm = Scripted {
+            calls: AtomicUsize::new(0),
+            fixes: false,
+        };
+        let err = Box::pin(with_agent_override(
+            agent,
+            run_inspect_pipeline_with(
+                args(repo.path(), &out.path().join("first.zip"), false),
+                true,
+                &camerata_server::credentials::MemoryCredentialStore::new(),
+                Seams {
+                    resume: None,
+                    llm: Some(&llm),
+                    preflight_sink: &|_| {},
+                },
+            ),
+        ))
+        .await
+        .expect_err("the gate refuses");
+        assert!(matches!(err, InspectError::ReleaseBlocked(_)), "{err}");
+        let run_id = resolve_run("latest", None, RunOrigin::Cli).unwrap();
+        let record = read_record(&run_id).unwrap();
+        assert!(
+            record.incomplete_reasons.is_empty(),
+            "{:?}",
+            record.incomplete_reasons
+        );
+        assert!(record.export_held, "the flag is set");
+        assert_eq!(
+            record.state(camerata_server::run_store::Liveness::None),
+            camerata_server::run_store::RunState::ExportHeld
+        );
+        let json: Value = serde_json::from_slice(
+            &std::fs::read(runs_dir().join(&run_id).join("run.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            json["status"], "incomplete",
+            "older builds read it as before"
+        );
+    })
+}
+
 /// The bytes of the run's record, its saved report and its ledger.
 fn saved_files(saved: &Saved) -> Vec<Vec<u8>> {
     let dir = runs_dir().join(&saved.run_id);

@@ -1400,6 +1400,20 @@ impl RunStore {
         true
     }
 
+    /// Record why the run is not complete although its report has nothing unfinished (the report
+    /// could not be saved): it is then never read as a held export, so it stays resumable. The
+    /// next finish replaces the reasons with the report's own.
+    pub fn add_incomplete_reason(&self, reason: &str) {
+        {
+            let mut state = self.lock_state();
+            if !state.record.incomplete_reasons.iter().any(|r| r == reason) {
+                state.record.incomplete_reasons.push(reason.to_string());
+            }
+            state.record.export_held = false;
+        }
+        let _ = self.persist();
+    }
+
     pub(crate) fn lock_state(&self) -> std::sync::MutexGuard<'_, StoreState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }

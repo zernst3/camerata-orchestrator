@@ -1814,6 +1814,10 @@ async fn run_inspect_pipeline_as(
         ),
         Some(message) if report.incomplete_reasons().is_empty() => {
             finish_run(store.as_ref(), &report, false, false);
+            // Without its saved report the run is not a held export: it stays resumable.
+            if let Some(store) = &store {
+                store.add_incomplete_reason("the sealed report could not be saved");
+            }
             return Err(InspectError::Failed(format!(
                 "{message}\nNo export was written."
             )));

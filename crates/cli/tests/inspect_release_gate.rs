@@ -101,20 +101,17 @@ async fn cli_inspect_export_exits_3_and_writes_nothing_when_blocked() {
     let err = run_inspect_with_key_presence(args, false)
         .await
         .expect_err("the gate must refuse a package whose path carries a key");
-    // Every part is done and only the gate refused: the run is held, still "incomplete" on disk.
+    // Here the AI review could not run (no key), so a part failed: the run is incomplete and is
+    // never read as a held export, whatever the gate said.
     let runs = camerata_server::run_store::list_runs();
     assert_eq!(runs.len(), 1);
     let record = camerata_server::run_store::read_record(&runs[0].run_id).unwrap();
     assert!(
-        record.export_held,
-        "a normal inspection the gate blocks is held"
-    );
-    assert_eq!(
-        record.state(camerata_server::run_store::Liveness::None),
-        camerata_server::run_store::RunState::ExportHeld
+        !record.export_held(),
+        "a run with a failed part is not held: {:?}",
+        record.incomplete_reasons
     );
 
-    assert!(matches!(err, InspectError::ReleaseBlocked(_)), "{err}");
     assert_eq!(err.exit_code(), EXIT_RELEASE_BLOCKED);
     assert_eq!(EXIT_RELEASE_BLOCKED, 3);
     let shown = err.to_string();
