@@ -23,24 +23,18 @@ or filtered out. Only the runner and the scheduling change.
   the `junit-*` artifacts of a run (partitions and the two long tests) and point it at the folder:
   `scripts/nextest-slowest.sh -n 30 path/to/artifacts`.
 
-## Swapping it into the local gate
+## Green CI is the full test gate
 
-`scripts/gate-nextest-local.sh` is the local equivalent of the old `cargo test` gate:
+The full test suite runs on GitHub, not on the laptop. The pre-push gate keeps only what CI
+cannot do (macOS signing, the visual and click checks, deny) plus fmt, and, on the crates changed
+since the last push, clippy, nextest and `cargo test --doc`. Every change is pushed to a
+throwaway branch first, and the gate pushes the real branch only when CI is green for that exact
+commit. The full size rehearsal is its own CI job (`rehearsal`).
 
-1. `cargo fmt --all -- --check`
-2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo nextest run --workspace --locked -j 3`
-4. `cargo test --doc --workspace --locked`
-
-To swap it in, install nextest once (`cargo install cargo-nextest --locked`, or the release
-binary) and, in the private pre-push gate, replace the `cargo test --workspace ...` line, and
-the fmt and clippy lines if they are there, with a call to `scripts/gate-nextest-local.sh`. Keep
-the other steps of that gate (the personal path check, the self-measurement suite, the visual
-baselines) as they are: the script does not run them.
-
-`-j 3` (three tests at once) leaves cores for builds on the shared machine. Set
-`CAMERATA_NEXTEST_JOBS` to change it, for example `CAMERATA_NEXTEST_JOBS=8` when nothing else
-is running. To go back, restore the `cargo test` line; nothing else depends on nextest.
+For the crates you touched, locally:
+`CARGO_BUILD_JOBS=3 CAMERATA_NO_KEYCHAIN=1 cargo nextest run -p <crate> --locked --no-fail-fast -j 4`,
+plus `cargo test --doc -p <crate>`. `scripts/gate-nextest-local.sh` runs the whole workspace the
+same way when you want it (`CAMERATA_NEXTEST_JOBS` changes the 3).
 
 ## Why the partitions extract into the checkout
 
