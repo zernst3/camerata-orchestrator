@@ -139,6 +139,36 @@ pub enum ImportRefusal {
         project_id: String,
         missing: Vec<String>,
     },
+    /// The project holds repos the run did not inspect, so the app would refuse the export.
+    ProjectHasOtherRepos {
+        run_id: String,
+        project_id: String,
+        extra: Vec<String>,
+    },
+    /// The run and the project disagree on whether this is a client engagement.
+    ClientEngagementDiffers {
+        run_id: String,
+        project_id: String,
+        run_is_client: bool,
+    },
+    /// The run's saved report is unfinished, though the run holds only its export.
+    HeldReportUnfinished {
+        run_id: String,
+        reasons: Vec<String>,
+    },
+    /// A re-import would lose reviewer decisions: some decided site is gone or now ambiguous.
+    DecisionsWouldBeLost {
+        run_id: String,
+        /// The decided sites that no longer exist, counted per kind of decision.
+        missing: Vec<(String, usize)>,
+        /// The decided sites that now map to more than one row, counted per kind of decision.
+        ambiguous: Vec<(String, usize)>,
+    },
+    /// The inspection was already exported from the app, so it is not replaced.
+    AlreadyExported {
+        run_id: String,
+        entry_id: String,
+    },
     /// The run was already imported into another project.
     ImportedElsewhere {
         run_id: String,
@@ -169,6 +199,11 @@ impl ImportRefusal {
             Self::ProjectAmbiguous { .. } => "project_ambiguous",
             Self::ProjectUnknown { .. } => "project_unknown",
             Self::ProjectReposDiffer { .. } => "project_repos_differ",
+            Self::ProjectHasOtherRepos { .. } => "project_has_other_repos",
+            Self::ClientEngagementDiffers { .. } => "client_engagement_differs",
+            Self::HeldReportUnfinished { .. } => "held_report_unfinished",
+            Self::DecisionsWouldBeLost { .. } => "decisions_would_be_lost",
+            Self::AlreadyExported { .. } => "already_exported",
             Self::ImportedElsewhere { .. } => "imported_elsewhere",
             Self::NoDataDir => "no_data_dir",
             Self::StoreWriteFailed { .. } => "store_write_failed",
@@ -288,6 +323,84 @@ impl std::fmt::Display for ImportRefusal {
                  {}), so the inspection would not open there.",
                 plain_list(missing)
             ),
+            Self::ProjectHasOtherRepos {
+                run_id,
+                project_id,
+                extra,
+            } => write!(
+                f,
+                "Project {project_id} also holds repositories that run {run_id} did not inspect \
+                 ({}), so the app would refuse to export the inspection there. Name a project \
+                 whose repositories are exactly the run's, or create one.",
+                plain_list(extra)
+            ),
+            Self::ClientEngagementDiffers {
+                run_id,
+                project_id,
+                run_is_client,
+            } => {
+                if *run_is_client {
+                    write!(
+                        f,
+                        "Run {run_id} was a client inspection but project {project_id} is not set \
+                         up as a client engagement, so the app would export it as an internal \
+                         inspection. Turn on client engagement for the project, or name another \
+                         project with --project."
+                    )
+                } else {
+                    write!(
+                        f,
+                        "Run {run_id} was an internal inspection but project {project_id} is set \
+                         up as a client engagement, so the app would export it as a client \
+                         inspection. Turn off client engagement for the project, or name \
+                         another project with --project."
+                    )
+                }
+            }
+            Self::HeldReportUnfinished { run_id, reasons } => write!(
+                f,
+                "Run {run_id} holds only its export, but its saved report is not finished: {}. \
+                 Run `camerata inspect --recheck-saved {run_id}` and import it again.",
+                reasons.join("; ")
+            ),
+            Self::DecisionsWouldBeLost {
+                run_id,
+                missing,
+                ambiguous,
+            } => {
+                let count = |list: &[(String, usize)]| {
+                    plain_list(
+                        &list
+                            .iter()
+                            .map(|(kind, n)| format!("{n} {kind}"))
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                write!(
+                    f,
+                    "Run {run_id} was not imported again: reviewer decisions would be lost."
+                )?;
+                if !missing.is_empty() {
+                    write!(
+                        f,
+                        " Decided sites that no longer exist in the rechecked report: {}.",
+                        count(missing)
+                    )?;
+                }
+                if !ambiguous.is_empty() {
+                    write!(
+                        f,
+                        " Decided sites that now match more than one row: {}.",
+                        count(ambiguous)
+                    )?;
+                }
+                write!(f, " Nothing in the app was changed.")
+            }
+            Self::AlreadyExported { run_id, entry_id } => write!(
+                f,
+                "Run {run_id} was rechecked, but inspection {entry_id} was already exported from \
+                 the app, so it is not replaced. Nothing was changed."
+            ),
             Self::ImportedElsewhere {
                 run_id,
                 project_id,
@@ -389,6 +502,16 @@ pub fn import_cli_run(
         already_imported: false,
         findings: stored.report.findings.len(),
     })
+}
+
+/// The decided sites a report would lose: per kind of decision, how many decided site keys are
+/// not among `keys` at all and how many are among them more than once. Counts only; no client
+/// text. A stub until the import uses it.
+fn decision_losses(
+    _decisions: &[crate::decisions::Decision],
+    _keys: &[String],
+) -> (Vec<(String, usize)>, Vec<(String, usize)>) {
+    (Vec::new(), Vec::new())
 }
 
 /// The run's record, read without taking its lock or writing anything.

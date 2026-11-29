@@ -1813,7 +1813,7 @@ async fn run_inspect_pipeline_as(
             report_path.display()
         ),
         Some(message) if report.incomplete_reasons().is_empty() => {
-            finish_run(store.as_ref(), &report, false);
+            finish_run(store.as_ref(), &report, false, false);
             return Err(InspectError::Failed(format!(
                 "{message}\nNo export was written."
             )));
@@ -1886,7 +1886,12 @@ async fn run_inspect_pipeline_as(
     {
         Ok(released) => released,
         Err(e) => {
-            let run_notes = finish_run(store.as_ref(), &report, false);
+            let run_notes = finish_run(
+                store.as_ref(),
+                &report,
+                false,
+                matches!(e, InspectError::ReleaseBlocked(_)),
+            );
             return Err(match e {
                 // The refusal still tells the operator what the run did and did not do.
                 InspectError::Incomplete(refusal) => {
@@ -1916,7 +1921,7 @@ async fn run_inspect_pipeline_as(
         released.report.checks.len()
     );
     let written = std::fs::write(&args.export, &zip_bytes);
-    let run_notes = finish_run(store.as_ref(), &report, written.is_ok());
+    let run_notes = finish_run(store.as_ref(), &report, written.is_ok(), false);
     written.map_err(|e| format!("could not write {}: {e}", args.export.display()))?;
     // `CAMERATA_EXPORT_TRIAGE_LOG` asks for the operator's triage log. It is written beside the
     // zip, never inside it: the client package carries no triage log, whatever is set.
@@ -2033,11 +2038,12 @@ fn finish_run(
     store: Option<&Arc<camerata_server::run_store::RunStore>>,
     report: &camerata_server::onboard::ScanReport,
     export_written: bool,
+    release_blocked: bool,
 ) -> Vec<String> {
     let Some(store) = store else {
         return Vec::new();
     };
-    camerata_server::run_store::finish_run(store, report, export_written);
+    camerata_server::run_store::finish_run(store, report, export_written, release_blocked);
     store.record().notes
 }
 

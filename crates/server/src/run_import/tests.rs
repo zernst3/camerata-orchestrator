@@ -702,3 +702,354 @@ fn every_refusal_text_avoids_dashes_and_serial_commas() {
     }
     assert_eq!(plain_list(&repos), "acme/a, acme/b and acme/c");
 }
+
+// ── A run whose only unfinished part is the held export ─────────────────────────────────────
+
+fn build_json(commit: &str) -> serde_json::Value {
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": commit,
+        "dirty": false,
+        "prompt_schema": crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
+        "clone_prompt_schema": 1
+    })
+}
+
+/// The record `inspect --recheck-saved` leaves when only the client release gate refused: status
+/// incomplete, no reasons, every part done but the export, no `export_held` field (an older
+/// build wrote it), and the rerun record of both builds.
+fn held_record_json(run_id: &str) -> serde_json::Value {
+    let mut record = run_record_json(run_id);
+    record["status"] = "incomplete".into();
+    record["incomplete_reasons"] = serde_json::json!([]);
+    record["plan"] = serde_json::json!([
+        {"id": "merge", "kind": "merge", "status": "done"},
+        {"id": "export", "kind": "export", "status": "failed"}
+    ]);
+    record["reruns"] = serde_json::json!([{
+        "model_build": build_json(&"a".repeat(40)),
+        "deterministic_build": build_json(&"b".repeat(40)),
+        "at": "2026-11-28T10:00:00Z"
+    }]);
+    record
+}
+
+fn held_folder(record: &serde_json::Value, report: ScanReport) -> RunFolder {
+    let folder = run_folder_with(record, None);
+    crate::run_store::write_report(&folder.dir.join(REPORT_FILE), &report.seal()).unwrap();
+    folder
+}
+
+#[test]
+fn a_held_run_in_its_real_shape_is_imported() {
+    let folder = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&folder.dir));
+    assert!(done.is_ok(), "a held run imports: {done:?}");
+    assert_eq!(app.state.inspections.list(&app.project_id).len(), 1);
+}
+
+#[test]
+fn a_run_with_the_held_flag_is_imported() {
+    let mut record = held_record_json(RUN);
+    record["export_held"] = true.into();
+    record["plan"] = serde_json::json!([{"id": "merge", "kind": "merge", "status": "failed"}]);
+    let folder = held_folder(&record, fixture_report());
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&folder.dir));
+    assert!(done.is_ok(), "the flag alone makes it held: {done:?}");
+}
+
+#[test]
+fn a_run_with_a_failed_part_and_no_reasons_is_not_held_and_is_refused() {
+    let mut record = held_record_json(RUN);
+    record["plan"] = serde_json::json!([
+        {"id": "merge", "kind": "merge", "status": "failed"},
+        {"id": "export", "kind": "export", "status": "failed"}
+    ]);
+    let folder = held_folder(&record, fixture_report());
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "incomplete");
+}
+
+#[test]
+fn a_held_run_whose_report_is_unfinished_is_refused_without_telling_it_to_resume() {
+    let mut report = fixture_report();
+    report.failed_passes.push(crate::ai_audit::FailedPass {
+        repo: REPO.to_string(),
+        pass: "fix text".to_string(),
+        reason: "a fix reply was turned down".to_string(),
+        files_not_reviewed: 0,
+        class: crate::ai_audit::FailureClass::Content,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    });
+    assert!(!report.incomplete_reasons().is_empty());
+    let folder = held_folder(&held_record_json(RUN), report);
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "held_report_unfinished");
+    let text = r.to_string();
+    assert!(!text.contains("--resume"), "{text}");
+    assert!(text.contains("--recheck-saved"), "{text}");
+}
+
+#[test]
+fn the_not_complete_refusal_never_sends_a_held_run_to_resume() {
+    // A held run whose report is missing says what is missing, not "resume".
+    let folder = run_folder_with(&held_record_json(RUN), None);
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "report_missing");
+}
+
+// ── The run and the project must agree on the client engagement ─────────────────────────────
+
+#[test]
+fn a_client_run_is_refused_by_a_project_that_is_not_a_client_engagement() {
+    let folder = saved_run(fixture_report());
+    let app = app();
+    app.state
+        .projects()
+        .set_client_engagement(&app.project_id, false, false)
+        .unwrap();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "client_engagement_differs");
+    assert!(r.to_string().contains("client inspection"), "{r}");
+}
+
+#[test]
+fn an_internal_run_is_refused_by_a_client_engagement_project() {
+    let mut record = run_record_json(RUN);
+    record["args"] = serde_json::json!({"client_engagement": false});
+    let folder = run_folder_with(&record, None);
+    crate::run_store::write_report(&folder.dir.join(REPORT_FILE), &fixture_report().seal())
+        .unwrap();
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "client_engagement_differs");
+    assert!(r.to_string().contains("internal inspection"), "{r}");
+    // The same run goes into a project that is not a client engagement.
+    app.state
+        .projects()
+        .set_client_engagement(&app.project_id, false, false)
+        .unwrap();
+    assert!(import_cli_run(&app.state, &request(&folder.dir)).is_ok());
+}
+
+// ── The project holds exactly the run's repos ───────────────────────────────────────────────
+
+#[test]
+fn a_project_holding_more_repos_than_the_run_is_refused_naming_the_extra_one() {
+    let folder = saved_run(fixture_report());
+    let app = app();
+    let wide = app
+        .state
+        .projects()
+        .create("Acme wide", vec![REPO.to_string(), "acme/web".to_string()])
+        .unwrap();
+    let got = import_cli_run(
+        &app.state,
+        &ImportRequest {
+            project_id: Some(&wide.id),
+            ..request(&folder.dir)
+        },
+    );
+    let r = got.expect_err("refused");
+    assert_eq!(r.code(), "project_has_other_repos");
+    assert!(r.to_string().contains("acme/web"), "{r}");
+    assert!(app.state.inspections.list(&wide.id).is_empty());
+}
+
+// ── Importing a rechecked run over its earlier import ───────────────────────────────────────
+
+fn rechecked(report: &mut ScanReport, at: &str) {
+    let mut rerun = crate::run_store::engine_pin::RerunRecord::new(
+        &serde_json::from_value(build_json(&"a".repeat(40))).unwrap(),
+        &serde_json::from_value(build_json(&"b".repeat(40))).unwrap(),
+    );
+    rerun.at = at.to_string();
+    report.ledger.record_rerun(rerun);
+}
+
+fn decide(app: &App, key: &str, state: crate::decisions::DecisionState) {
+    app.state
+        .decisions
+        .record_site(
+            &app.project_id,
+            &crate::decisions::NewDecisionReq {
+                scope: crate::decisions::Scope::Site,
+                key: key.to_string(),
+                state,
+                reason: "accepted for now".to_string(),
+                decided_by: String::new(),
+                needed_me: None,
+                sample_verdict: None,
+                except: Vec::new(),
+                run_id: String::new(),
+                decided_at: String::new(),
+            },
+            crate::decisions::DecisionCtx {
+                run_id: "insp",
+                engine_version: "test",
+                now: "2026-11-29T00:00:00Z",
+            },
+        )
+        .unwrap();
+}
+
+fn store_bytes(app: &App) -> Vec<u8> {
+    std::fs::read(app.state.inspections.file_for(&app.project_id).unwrap()).unwrap()
+}
+
+#[test]
+fn a_reimport_of_a_rechecked_run_keeps_every_decision_mapped_by_site_key() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let keys: Vec<String> = app
+        .state
+        .inspections
+        .latest(&app.project_id)
+        .unwrap()
+        .report
+        .findings
+        .iter()
+        .map(|f| f.site_key.clone())
+        .collect();
+    assert!(keys.iter().all(|k| !k.is_empty()));
+    decide(&app, &keys[0], crate::decisions::DecisionState::Ignored);
+    decide(&app, &keys[1], crate::decisions::DecisionState::Confirmed);
+    // The same run, rechecked on a newer build: same sites, a rerun record dated later.
+    let mut again = fixture_report();
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let redone = import_cli_run(&app.state, &request(&second.dir)).expect("re-import");
+    assert!(!redone.already_imported, "the rechecked report replaces it");
+    assert_eq!(redone.entry_id, done.entry_id, "same inspection, same id");
+    let entries = app.state.inspections.list(&app.project_id);
+    assert_eq!(entries.len(), 1, "no second entry");
+    assert_eq!(
+        entries[0].report.ledger.rerun().map(|r| r.at.as_str()),
+        Some("2026-11-29T09:00:00Z")
+    );
+    let active = app.state.decisions.active(&app.project_id);
+    assert_eq!(active.len(), 2, "every decision is still there");
+    let held: Vec<&str> = active.iter().map(|d| d.key.as_str()).collect();
+    assert!(held.contains(&keys[0].as_str()) && held.contains(&keys[1].as_str()));
+    // The same report again changes nothing.
+    let third = import_cli_run(&app.state, &request(&second.dir)).unwrap();
+    assert!(third.already_imported);
+}
+
+#[test]
+fn a_reimport_where_a_decided_site_vanished_is_refused_and_changes_nothing() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let decided = app
+        .state
+        .inspections
+        .latest(&app.project_id)
+        .unwrap()
+        .report
+        .findings[0]
+        .site_key
+        .clone();
+    decide(&app, &decided, crate::decisions::DecisionState::FalsePositive);
+    let before = store_bytes(&app);
+    let decisions_before = app.state.decisions.list(&app.project_id).len();
+    // The rechecked report no longer has that row.
+    let mut again = fixture_report();
+    again.findings.remove(0);
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let got = import_cli_run(&app.state, &request(&second.dir));
+    let r = got.expect_err("refused");
+    assert_eq!(r.code(), "decisions_would_be_lost");
+    let text = r.to_string();
+    assert!(text.contains("1 false positive"), "{text}");
+    assert!(!text.contains("src/q0.rs"), "no client text: {text}");
+    assert_eq!(store_bytes(&app), before, "the stored inspection is byte-identical");
+    assert_eq!(app.state.decisions.list(&app.project_id).len(), decisions_before);
+}
+
+#[test]
+fn decided_sites_that_are_gone_or_now_ambiguous_are_counted_by_kind_of_decision() {
+    use crate::decisions::DecisionState;
+    let ctx = crate::decisions::DecisionStore::new();
+    let record = |key: &str, state: DecisionState| {
+        ctx.record_site(
+            "p",
+            &crate::decisions::NewDecisionReq {
+                scope: crate::decisions::Scope::Site,
+                key: key.to_string(),
+                state,
+                reason: "because".to_string(),
+                decided_by: String::new(),
+                needed_me: None,
+                sample_verdict: None,
+                except: Vec::new(),
+                run_id: String::new(),
+                decided_at: String::new(),
+            },
+            crate::decisions::DecisionCtx {
+                run_id: "insp",
+                engine_version: "test",
+                now: "2026-11-29T00:00:00Z",
+            },
+        )
+        .unwrap();
+    };
+    record("kept", DecisionState::Ignored);
+    record("twice", DecisionState::Ignored);
+    record("gone", DecisionState::FalsePositive);
+    record("gone-too", DecisionState::FalsePositive);
+    record("gone-three", DecisionState::Confirmed);
+    let keys: Vec<String> = ["kept", "twice", "twice", "other"]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    let (missing, ambiguous) = decision_losses(&ctx.active("p"), &keys);
+    assert_eq!(
+        missing,
+        vec![("confirmed".to_string(), 1), ("false positive".to_string(), 2)]
+    );
+    assert_eq!(ambiguous, vec![("ignored".to_string(), 1)]);
+}
+
+#[test]
+fn a_first_import_with_no_prior_decisions_is_unaffected() {
+    let folder = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    assert!(app.state.decisions.active(&app.project_id).is_empty());
+    let done = import_cli_run(&app.state, &request(&folder.dir)).unwrap();
+    assert!(!done.already_imported);
+}
+
+#[test]
+fn a_rechecked_run_is_not_imported_over_an_inspection_already_exported_from_the_app() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    app.state
+        .inspections
+        .set_package(
+            &app.project_id,
+            crate::inspections::PackageRecord {
+                generated_at: "2026-11-29T00:00:00Z".to_string(),
+                zip_sha256: "00".to_string(),
+                manifest_json: serde_json::Value::Null,
+            },
+        )
+        .unwrap();
+    let before = store_bytes(&app);
+    let mut again = fixture_report();
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "already_exported");
+    assert_eq!(store_bytes(&app), before);
+}

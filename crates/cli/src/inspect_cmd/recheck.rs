@@ -362,7 +362,7 @@ pub async fn recheck_saved_inspect(
                 }
                 store.keep_changes();
                 store.commit_recheck(rerun);
-                finish_run(Some(&store), &report, false);
+                finish_run(Some(&store), &report, false, true);
                 return Err(e);
             }
             // Any other refusal changes nothing: the store puts the run's record back when it
@@ -422,7 +422,7 @@ pub async fn recheck_saved_inspect(
     }
     store.keep_changes();
     store.commit_recheck(rerun);
-    finish_run(Some(&store), &report, true);
+    finish_run(Some(&store), &report, true, false);
     let run_notes = store.record().notes;
     let release_gate = format!(
         "release gate: passed ({} checks)",

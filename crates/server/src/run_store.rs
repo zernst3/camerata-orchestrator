@@ -514,6 +514,11 @@ pub struct RunRecord {
     /// figures, never exported. Empty for a run saved before this existed.
     #[serde(default)]
     pub segments: Vec<RunSegment>,
+    /// The run finished every part and only the client release gate refused the export, pending
+    /// the reviewer's decisions in the app (see [`RunRecord::export_held`]). On disk the status
+    /// stays `incomplete`, so a build that does not know this field reads the run as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub export_held: bool,
 }
 
 /// One session's wall-clock time on a run: from the moment the process opened the run to the
@@ -577,6 +582,9 @@ pub enum RunState {
     Interrupted,
     Complete,
     Incomplete,
+    /// Every part is done and only the client release gate refused the export: the owner decides
+    /// the held rows in the app and exports there. Never written to disk as a status.
+    ExportHeld,
 }
 
 impl RunRecord {
@@ -593,6 +601,11 @@ impl RunRecord {
                 }
             }
         }
+    }
+
+    /// True when every part is done and only the client release gate refused the export. A stub.
+    pub fn export_held(&self) -> bool {
+        false
     }
 
     /// Parts a resume has to do: every part that is not done (pending, running, failed).
@@ -1136,6 +1149,7 @@ impl RunStore {
             incomplete_reasons: Vec::new(),
             notes: Vec::new(),
             segments: vec![session.segment_now()],
+            export_held: false,
         };
         let lock = RunLock::acquire(&dir)?;
         let store = Arc::new(Self {
@@ -1582,6 +1596,8 @@ pub struct FinishOutcome {
     /// Whether the run is complete: no failed part, nothing not run, export written.
     pub complete: bool,
     pub incomplete_reasons: Vec<String>,
+    /// The release gate alone refused the export of a run whose every part is done.
+    pub export_held: bool,
 }
 
 /// One failed pass of the report, as the store needs it.
@@ -1714,7 +1730,7 @@ impl From<RunState> for InspectionStatus {
             RunState::Running => Self::Live,
             RunState::Interrupted => Self::Interrupted,
             RunState::Complete => Self::Complete,
-            RunState::Incomplete => Self::Incomplete,
+            RunState::Incomplete | RunState::ExportHeld => Self::Incomplete,
         }
     }
 }
@@ -2193,7 +2209,12 @@ pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailur
 
 /// The end of an attempt, from the finished report: tells the store which parts failed and
 /// whether the run is complete. Shared by the command line and the cockpit's scan job.
-pub fn finish_run(store: &RunStore, report: &crate::onboard::ScanReport, export_written: bool) {
+pub fn finish_run(
+    store: &RunStore,
+    report: &crate::onboard::ScanReport,
+    export_written: bool,
+    release_blocked: bool,
+) {
     let reasons = report.incomplete_reasons();
     store.finish(&FinishOutcome {
         failures: report.failed_passes.iter().map(finish_failure_of).collect(),
@@ -2202,6 +2223,7 @@ pub fn finish_run(store: &RunStore, report: &crate::onboard::ScanReport, export_
         export_written,
         complete: reasons.is_empty() && export_written,
         incomplete_reasons: reasons,
+        export_held: false && release_blocked,
     });
 }
 

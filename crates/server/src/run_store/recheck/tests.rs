@@ -359,7 +359,7 @@ async fn saved_run(spec: Spec) -> Saved {
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
     let ledger_file = state.0.path().join("o-r.ledger.json");
     std::fs::write(&ledger_file, serde_json::to_vec(&sealed.ledger).unwrap()).unwrap();
-    finish_run(&store, &sealed, false);
+    finish_run(&store, &sealed, false, false);
     let run_id = store.run_id();
     drop(store);
     // The run was made by an older build.
@@ -1616,7 +1616,7 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
     let ledger_file = state.0.path().join("o-r.ledger.json");
     std::fs::write(&ledger_file, serde_json::to_vec(&sealed.ledger).unwrap()).unwrap();
-    finish_run(&store, &sealed, false);
+    finish_run(&store, &sealed, false, false);
     let run_id = store.run_id();
     drop(store);
     let path = crate::run_store::runs_dir().join(&run_id).join("run.json");
@@ -2384,4 +2384,92 @@ async fn a_fresh_row_at_a_saved_rows_place_refuses_before_writing() {
     );
     assert!(!why.contains(&path), "no paths: {why}");
     assert_eq!(saved_bytes(&run.saved), before, "nothing was written");
+}
+
+// ── A held run: every part done, only the client release gate refused ────────────────────────
+
+/// A run the way `--recheck-saved` leaves it when the gate alone refuses: rechecked once, its
+/// report sealed and saved, finished held.
+async fn held_run() -> Saved {
+    let saved = saved_run(NORMAL).await;
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm).await.unwrap();
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    std::fs::write(&saved.ledger_file, serde_json::to_vec(&report.ledger).unwrap()).unwrap();
+    store.keep_changes();
+    store.commit_recheck(record);
+    finish_run(&store, &report, false, true);
+    drop(store);
+    saved
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_gate_block_over_a_clean_report_holds_the_run_and_a_failed_part_does_not() {
+    let saved = held_run().await;
+    let held = read_record(&saved.run_id).unwrap();
+    assert!(held.export_held, "the flag is set");
+    assert!(held.export_held());
+    assert_eq!(held.status, RunStatus::Incomplete);
+    // The same block over a report that still has a failed pass is not a held export.
+    let other = saved_run(NORMAL).await;
+    let record = read_record(&other.run_id).unwrap();
+    assert!(!record.export_held(), "a failed part is never held");
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&other.run_id),
+        &other.ledger_file,
+    )
+    .unwrap();
+    assert!(!report.incomplete_reasons().is_empty());
+    let store = RunStore::open(&other.run_id).unwrap();
+    finish_run(&store, &report, false, true);
+    drop(store);
+    assert!(!read_record(&other.run_id).unwrap().export_held());
+}
+
+/// A held run rechecked on a newer build reruns the final checks with zero calls, even with no
+/// clone delta left, and saves held again when the gate still blocks.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_rechecked_on_a_newer_build_is_regrouped_with_zero_calls_and_held_again() {
+    let saved = held_run().await;
+    assert_eq!(read_record(&saved.run_id).unwrap().reruns.len(), 1);
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("a held run is accepted by the recheck");
+    assert_eq!(llm.calls(), 0, "no model call");
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(done.report.ledger.rerun().is_some(), "the final checks ran again");
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    store.keep_changes();
+    store.commit_recheck(record);
+    finish_run(&store, &report, false, true);
+    drop(store);
+    let again = read_record(&saved.run_id).unwrap();
+    assert!(again.export_held(), "held again");
+    assert_eq!(again.reruns.len(), 2, "both rechecks are recorded");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_dry_run_plan_of_a_held_run_names_the_final_checks_only() {
+    let saved = held_run().await;
+    let c = ctx(&saved);
+    let plan = plan_saved_run(&inputs(&saved, &c, ReaskFlag::Off, false))
+        .await
+        .unwrap();
+    assert!(plan.contains("only the final checks would run again"), "{plan}");
 }

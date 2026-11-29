@@ -661,6 +661,7 @@ fn the_tree_a_run_left_behind_is_accepted_and_a_complete_run_is_a_no_op() {
         incomplete_reasons: vec!["one part failed".to_string()],
         failures: Vec::new(),
         not_run: Vec::new(),
+        export_held: false,
     });
     drop(store);
     let record = read_record(&id).unwrap();
@@ -721,6 +722,7 @@ fn finish_marks_failed_parts_failed_and_not_run_parts_pending() {
             pass: "rule-alternative recommendations".to_string(),
         }],
         incomplete_reasons: vec!["x".to_string()],
+        export_held: false,
     });
     let record = store.record();
     let status = |kind| record.plan.iter().find(|p| p.kind == kind).unwrap().status;
@@ -835,6 +837,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         incomplete_reasons: Vec::new(),
         notes: Vec::new(),
         segments: Vec::new(),
+        export_held: false,
     };
     std::fs::write(dir.join("run.json"), serde_json::to_vec(&record).unwrap()).unwrap();
 }
@@ -3892,4 +3895,144 @@ async fn a_rerun_serves_the_good_reply_before_a_bad_one_stored_under_the_same_ke
         assert_eq!(model.0.load(Ordering::SeqCst), 2, "no call");
     })
     .await;
+}
+
+// ── The held export (every part done, only the client release gate refused) ──────────────────
+
+fn finished_outcome(held: bool) -> FinishOutcome {
+    FinishOutcome {
+        scan_reached_end: true,
+        export_held: held,
+        ..FinishOutcome::default()
+    }
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_finished_with_the_gate_block_is_held_and_stays_incomplete_on_disk() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    store.finish(&finished_outcome(true));
+    drop(store);
+    let record = read_record(&id).unwrap();
+    assert!(record.export_held, "the flag is set");
+    assert!(record.export_held());
+    assert_eq!(record.status, RunStatus::Incomplete);
+    assert_eq!(record.state(Liveness::None), RunState::ExportHeld);
+    let json: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(runs_dir().join(&id).join("run.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(json["status"], "incomplete", "older builds read it as before");
+    assert_eq!(json["export_held"], true);
+    // The listing the app shows reads it as an incomplete inspection.
+    assert_eq!(InspectionStatus::from(RunState::ExportHeld), InspectionStatus::Incomplete);
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_with_a_failed_part_is_never_held_even_when_the_gate_blocked() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    let mut outcome = finished_outcome(true);
+    outcome.failures = vec![FinishFailure {
+        repo: "acme/api".to_string(),
+        pass: "fix-specific generation".to_string(),
+        class: "transport".to_string(),
+        files: Vec::new(),
+        scope_note: false,
+        per_reply_rejections: false,
+    }];
+    outcome.incomplete_reasons = vec!["a part failed".to_string()];
+    store.finish(&outcome);
+    drop(store);
+    let record = read_record(&id).unwrap();
+    assert!(!record.export_held(), "a failed part is not a held export");
+    assert_eq!(record.state(Liveness::None), RunState::Incomplete);
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_later_finish_that_is_not_blocked_clears_the_hold() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    store.finish(&finished_outcome(true));
+    store.finish(&FinishOutcome {
+        scan_reached_end: true,
+        export_written: true,
+        complete: true,
+        ..FinishOutcome::default()
+    });
+    drop(store);
+    let record = read_record(&id).unwrap();
+    assert!(!record.export_held());
+    assert_eq!(record.state(Liveness::None), RunState::Complete);
+}
+
+/// A run saved before the flag existed is held exactly when the legacy rule says: incomplete, no
+/// reasons, every part but the export done.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_old_run_json_without_the_field_is_held_exactly_when_the_legacy_rule_says() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    // Every non-export part done, the export part failed: what the gate block left in old builds.
+    store.finish(&finished_outcome(false));
+    drop(store);
+    let mut base = read_record(&id).unwrap();
+    base.export_held = false;
+    assert!(base.plan.iter().any(|p| p.kind == PartKind::Export));
+    assert!(base
+        .plan
+        .iter()
+        .filter(|p| p.kind != PartKind::Export)
+        .all(|p| p.status == PartStatus::Done));
+    // Old file: the field is absent.
+    let mut json = serde_json::to_value(&base).unwrap();
+    json.as_object_mut().unwrap().remove("export_held");
+    let old: RunRecord = serde_json::from_value(json).unwrap();
+    assert!(old.export_held(), "the legacy shape is held");
+    assert_eq!(old.state(Liveness::None), RunState::ExportHeld);
+
+    let check = |edit: &dyn Fn(&mut RunRecord)| {
+        let mut r = old.clone();
+        edit(&mut r);
+        r.export_held()
+    };
+    assert!(!check(&|r| r.incomplete_reasons = vec!["a part failed".to_string()]));
+    assert!(!check(&|r| {
+        let part = r.plan.iter_mut().find(|p| p.kind != PartKind::Export).unwrap();
+        part.status = PartStatus::Failed;
+    }));
+    assert!(!check(&|r| {
+        let part = r.plan.iter_mut().find(|p| p.kind != PartKind::Export).unwrap();
+        part.status = PartStatus::Pending;
+    }));
+    assert!(!check(&|r| r.status = RunStatus::Complete));
+    assert!(!check(&|r| r.status = RunStatus::Running));
+    assert!(!check(&|r| r.plan.clear()));
+}
+
+#[test]
+fn cleanup_never_treats_a_held_run_as_complete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // The older run is incomplete; the only newer run on the same commit is held, not complete.
+    make_run(root, "20261001", "p", "c1", RunStatus::Incomplete);
+    make_run(root, "20261002", "p", "c1", RunStatus::Incomplete);
+    let path = root.join("20261002").join("run.json");
+    let mut record: RunRecord = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record.export_held = true;
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let deleted = prune_runs_in(root, "p", 1);
+    assert!(deleted.is_empty(), "held is not complete: {deleted:?}");
+    assert!(root.join("20261001").exists());
 }

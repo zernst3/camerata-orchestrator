@@ -96,9 +96,20 @@ async fn cli_inspect_export_exits_3_and_writes_nothing_when_blocked() {
         exclude: Vec::new(),
     };
 
+    let state = tempfile::tempdir().expect("state dir");
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
     let err = run_inspect_with_key_presence(args, false)
         .await
         .expect_err("the gate must refuse a package whose path carries a key");
+    // Every part is done and only the gate refused: the run is held, still "incomplete" on disk.
+    let runs = camerata_server::run_store::list_runs();
+    assert_eq!(runs.len(), 1);
+    let record = camerata_server::run_store::read_record(&runs[0].run_id).unwrap();
+    assert!(record.export_held, "a normal inspection the gate blocks is held");
+    assert_eq!(
+        record.state(camerata_server::run_store::Liveness::None),
+        camerata_server::run_store::RunState::ExportHeld
+    );
 
     assert!(matches!(err, InspectError::ReleaseBlocked(_)), "{err}");
     assert_eq!(err.exit_code(), EXIT_RELEASE_BLOCKED);
