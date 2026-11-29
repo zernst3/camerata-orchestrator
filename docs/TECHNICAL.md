@@ -4691,7 +4691,7 @@ are locked until it finishes.").
 |---|---|---|---|---|
 | Scan model | `audit` | The engine finder's scan passes, the alternatives stage and the detail step. Unused by the agent finder. | Sonnet 5.5 (`DEFAULT_MODEL`, `claude-sonnet-5-5`) | no |
 | Calibration (stage 1) | `calibration` | Per site, batched: severity, real or not, effort, a one line reason. Unused by the agent finder. | Opus 5.5 (`STAGE1_DEFAULT_MODEL`, `claude-opus-5-5`). A new project is seeded with it. An older project keeps the pick it stored. | no |
-| Group review (stage 2) | `group_review` | One call per rule group, in real time: the architect's first reader (section 6g). | Opus 5.5 (`STAGE2_DEFAULT_MODEL`, `claude-opus-5-5`). The row shows it selected when nothing is stored. A blank model is refused. | no |
+| Group review (stage 2) | `group_review` | One call per rule group (a Message Batch on a batch run on the API, parallel otherwise): the architect's first reader (section 6g). | Opus 5.5 (`STAGE2_DEFAULT_MODEL`, `claude-opus-5-5`). The row shows it selected when nothing is stored. A blank model is refused. | no |
 | Fix model | `fix` | One concrete fix for each row | With `fix_on_haiku` on (the default): Haiku 5.5 (`claude-haiku-5-5`) at effort `low`. With it off: the calibration model, else the scan model. | yes |
 | Finder model | `finder_model` | The agent finder's model. Used only when the finder is Agent. | Opus 5.5 (`FINDER_DEFAULT_MODEL`). Hint: "not set: Claude Opus 5.5; used when the finder is agent". | yes |
 | Duplicate check | `duplicate_check` | The possible-duplicate check (section 6h) | Sonnet 5.5 (`DUP_CHECK_DEFAULT_MODEL`). Hint: "not set: Claude Sonnet 5.5". | yes |
@@ -4815,10 +4815,72 @@ version before any call and refuses with the reason.
 ### What it is
 
 Stage 1 (calibration, or the agent's own rating) rates each site on its own. Stage 2 is the
-architect's first reader of each rule group. The architect reviews patterns, not every site: he reads
+architect's first reader of each rule group (here a rule node: every row whose `group_path[1]` is
+that rule, of every repo of the project, so a rule node spans the repos and the sub-groups the
+reviewer makes can too, which #612 changes). The architect reviews patterns, not every site: he reads
 a summary at each group and goes down to single sites only where it matters. The group reviewer
 reads a whole rule group at once, so it can see what a per-site reviewer could not: which sites share
-a cause, which do not belong with the rest and which differ.
+a cause, which do not belong with the rest and which differ. Its default model is Opus 5.5
+(`STAGE2_DEFAULT_MODEL`); the model comes only from `--group-review-model` or the project's setting.
+
+**What it does not do.** It never labels a pair of rows a duplicate: duplicates are the deterministic
+`possible_duplicate_of` link of the grouping pass (section 6l) and the separate duplicate check of
+section 6h. It does not build Patterns across services: that matrix is built from the ledger's per
+rule, per repo cell states (section 6l). It does not create Fixes either; it re-sorts rows into
+sub-groups, and the Fixes are worked out again from the new sub-groups afterwards.
+
+### Where its input comes from
+
+**Members.** Every row of the rule node, sorted by repo, path, line and site key; the index the model
+sees is the position in that list. A rule node is the unit: a thrown-out node is skipped.
+
+**Hint sub-groups.** The sub-groups the grouping pass (`group_semantic`, section 6l) already wrote
+under the rule node are offered as "Hint sub-groups (sites that simple shared-cause tests grouped; you
+may regroup)", with their cause text. Members the tree's sub-groups do not list go under "Not in a
+sub-group". The model may keep, merge or split them.
+
+**The prompt.** The system prompt (`group_review_system_prompt`) says the model is the architect's
+first reader, that it never removes a site, describes the reply object, the rules for each part and
+the two closed lists with their meanings. The user prompt opens with the repository and its shape (the
+same bytes for every call of the run, so the cached prefix is reused), then the rule group's label and
+node id, the part number when the group is read in chunks, the rule ids and, for each, the rule's own
+directive text, then one line for each site (index, place, severity, the stage 1 `real` verdict, effort,
+the stage 1 reason cut to 200 characters, the finding's headline and any flags) inside an untrusted
+frame (`prompt_frame::frame_untrusted`), then the hint sub-groups. The place carries the repo when the
+rule spans more than one. A site's severity says when it is a floor applied after review above what
+stage 1 rated. Everything is redacted. The request carries the reply schema, effort `medium`
+(`GROUP_REVIEW_EFFORT`), `AUDIT_TEMPERATURE` and an output cap of 40 tokens per member
+(`OUTPUT_TOKENS_PER_MEMBER`).
+
+**Chunks.** A rule node over `MAX_CHUNK_MEMBERS` (150) members is cut along its hint sub-groups
+(`chunk_plan`: whole hints are packed together, and a hint over the limit is cut). A chunk whose request
+does not fit the model's window is halved until it does (`plan_chunks`, `ensure_request_fits`); one
+that cannot be made to fit even with one member is left whole so the runner records it as a failed
+part. A rule read in two or more chunks gets one more short call for the rule-level summary, made when
+every chunk has been read, from the chunks' summaries.
+
+**Chunk ids and the cache.** A chunk's id is `"{node_id}#{ci}@{digest}"`, where the digest is over the
+prompt with the run's delimiter token removed (`content_digest`). The id names the content, so a stored
+reply is never applied to rows that changed since it was asked, and a re-run with unchanged rows finds
+every reply. The model is not part of the id (a resume keeps the model the run started on). The summary
+call's id is the node and a digest of its chunks' ids. Replies are stored in the stage checkpoints
+`group-review` and `group-review-summary`, and in the run journal like every other call. A rerun
+(section 6k) reads the journal and so needs the same ids.
+
+**Run mode.** `stage_batch::mode_and_api(llm, cfg.batch && !cfg.cli_backend, ..)`: a Message Batch on a
+batch run on the API backend, real time and parallel otherwise (the CLI backend has no batches). The
+older text of this section said the stage always ran in `Parallel` mode because the architect waits on
+it; that is not what the code does.
+
+**What it writes on the rows.** `apply_rule`: `group_path[2]` (the new sub-group id, ordinals continuing
+after the tree's highest; a sub-group whose summary the architect edited keeps its node, and so the edit, when the new sub-group has exactly its members),
+`review.subgroup_label` and `review.subgroup_cause`, `review.outlier_reason` and the sub-group's
+outliers (marked `by: model`), the escalation state and rank (after `rank_candidates`),
+`review.stage2_disagreement` (with `stage1` read from the row), and on the nodes the summary, the two
+whys and the flags. An index the reply leaves out goes to the rule's unplaced sub-group
+(`sub:<rule>/unplaced`, label "Not placed by the group reviewer"). The first placement of an index
+wins. After `apply_rule` for every rule, the tree is rebuilt (`build_tree`: the Fixes and places are
+worked out again), the escalation line is ranked and the rows are synced.
 
 ### What it decides
 
@@ -4828,7 +4890,7 @@ One structured call for each rule node. Its reply has exactly these parts
 | Part | What it is | Where it lands |
 |---|---|---|
 | `summary` | what the architect reads at the rule: what the sites have in common, what is wrong, what to do. It names every site that does not share the stated cause by its `path:line`. It states no counts. | the rule node's summary |
-| `subgroups` | the sites sorted by shared **cause**. Each has `label`, `cause` (one sentence), `summary` (what the architect reads at it), `why_business` and `why_technical` (for the client) and `members`. A sub-group is the unit the architect reviews, and one sub-group is one **Fix**. | the sub-group node, and each member's `group_path` |
+| `subgroups` | the sites sorted by shared **cause**. Each has `label`, `cause` (one sentence), `summary` (what the architect reads at it), `why_business` and `why_technical` (for the client) and `members`. A sub-group is the unit the architect reviews. A Fix is made of one or more sub-groups whose places are equal or contained in each other (section 6l), worked out after the reply is applied. | the sub-group node, and each member's `group_path` |
 | `outliers` | sites that do not belong with the rest of their sub-group, each with a reason from the outlier list and a one line `why` | the sub-group's outliers, the row's `outlier_reason` |
 | `escalations` | sites the architect must look at himself, each with one reason from the escalation list, a `rank` (1 first in the group) and a one line `why`. "Escalate sparingly": a limited number of minutes. | the review tree's candidates, then the line below |
 | `disagreements` | where it disagrees with the per-site reviewer: `field` is `severity` or `real`, with `stage1`, `mine` and `why` | the row's stage 2 disagreement, shown beside stage 1's answer |
@@ -4887,10 +4949,10 @@ over, at any severity, whatever the stored set says.
 
 ### How it runs
 
-Through the shared stage runner (`ai_audit/stage_batch.rs` `run_stage`) in `Parallel` mode, because
-the architect is waiting on it: adaptive concurrency (8 requests in flight on the API backend, 2 on
-the CLI backend), a pause on a 429 or an overloaded answer, one re-ask of a reply that was turned
-down. A rule group over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its sub-group
+Through the shared stage runner (`ai_audit/stage_batch.rs` `run_stage`), as a Message Batch on a batch
+run on the API backend and in real time otherwise (see "Run mode" above). In real time:
+adaptive concurrency (8 requests in flight on the API backend, 2 on the CLI backend), a pause on a 429
+or an overloaded answer, one re-ask of a reply that was turned down. A rule group over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its sub-group
 hints, plus one short rule-level summary call. Every request passes `ensure_request_fits`: a chunk
 that is too big is split further, and one that cannot be made to fit is a failed part, never sent.
 It runs on the final row set (the preview, dependency and evidence gate rows included) on a meter
@@ -5672,6 +5734,228 @@ each redone part the number of candidate pairs and whether the saved answer was 
 was asked once more. When a part was redone, the sentence adds that any duplicated code it confirmed
 carries the rule's standard fix and is not part of Patterns across services. The first line of the
 sentence is the rerun's, so both appear in the same two places.
+
+---
+
+## 6l. From rows to Fixes: collapse, grouping, Fix merge, place merge and the site key
+
+> Added 2026-11-28. Source: `crates/server/src/review_tree/` (`collapse.rs`, `grouping.rs`,
+> `fixes.rs`, `places.rs`, `mapping.rs`, `build.rs`), `crates/api-types/src/site_key.rs`,
+> `crates/server/src/onboard.rs` (`attach_tree`, `assign_site_keys`) and
+> `crates/server/src/onboard/patterns_matrix.rs`. The terms follow the key to the grouping words
+> kept with the audit handoff. Open issues will change parts of this section: #612 (a Fix sits in
+> one repo), #610 (one Fix per dependency upgrade, so the "a dependency sub-group never merges" rule
+> below changes), #614 (one word for each concept, so "rule group" and "sub-group" become one word)
+> and #611 (a decision on a Fix). Until they land, this text states what the code does today.
+
+### The words
+
+| Word the client reads | Code word | What it is | Holds |
+|---|---|---|---|
+| source row | finding, site, row (`Finding`) | one rule broken at one place in one file; nothing ever deletes one | |
+| Collapsed source | `FlaggedBy` in `Finding::flagged_by` | a row folded into another because both were one finding from two sources | |
+| Place | place, `place:<id>` (`PlaceNode`) | one repo, file and line, or one whole file (line 0) | rows; one heads the place (the carrier), the rest are carried and shown as Also matches |
+| Problem | the carrier row of a place | what the client reads at a place | |
+| Rule group | sub-group, `sub:<rule>/<n>` (`TreeNode` of level `Subgroup`) | the rows of one rule that share one cause | rows; sits under exactly one rule |
+| Fix | `fix:<id>` (`FixNode`) | one change that clears a whole set of problems | one or more sub-groups, possibly of different rules |
+| Rule | rule node, `rule:<id>` | one thing the inspection looked for | its sub-groups |
+| Area | category, `cat:<id>` | the part of the system a rule belongs to | rules |
+| Pattern | a cell of `PatternsAcrossServices` | how one repo follows one rule | |
+
+Two cuts of the same rows. By cause: row, sub-group, rule, area, with the Fix joining sub-groups. By
+location: row, place. A row is in exactly one sub-group, one Fix and one place. A decision a reviewer
+makes on a Place, a sub-group, a Fix, a rule or an area is written as one record for the node and one
+copy on each row it covers (section 6c, check 12); it is always stored on a row, under its site key.
+
+### The order, and what each step may change
+
+| Step | Function | Ledger stage | Adds or removes rows? | Writes |
+|---|---|---|---|---|
+| 1 per repo | `collapse_identical` | `collapse-identical` | folds rows into survivors (counted) | `flagged_by` on the survivor |
+| 2 per repo | `group_semantic` | `group` | never | `group_path`, `group_role`, `possible_duplicate_of`, the sub-group nodes |
+| 3 per scan | the severity bounds, the fix text, the evidence check (section 6d) | | no | |
+| 4 per scan | the group reviewer (section 6g), over rule nodes | `group-review` | never; re-sorts rows into sub-groups | `group_path[2]`, labels, causes |
+| 5 on every tree build | `build_tree`, which ends in `merge_fixes` and then `merge_places` (`attach_tree` calls it and records the two ledger blocks) | `fix-merge`, `place-merge` | never | Fix nodes, Place nodes |
+| 6 at the seal | `assign_site_keys` | | no | `site_key` |
+
+`build_tree` is called wherever the rows change shape: `attach_tree` (end of the per-repo work, the
+settling of tool causes in section 6h, the seal through `assign_site_keys`, a decision overlay) and the
+group reviewer's own rebuild after its replies are applied. Each call ends by working the Fixes and then
+the places out again from the rows and the tree as they stand, never from a decision, so a Fix id and a
+place id are the same before, during and after the review.
+
+### Step 1: collapse (`review_tree/collapse.rs`)
+
+`collapse_identical` folds rows that are the same finding seen twice, for example a tool and the
+model at one line. Two rows collapse only when all of these hold:
+
+1. They are in the same repo and file.
+2. They are in the same rule family (`mapping::family_of`): the same native rule id; or an external
+   tool id that the tool map assigns to that native rule; or the floor row and the model's row for one
+   native rule. An `AI-` id is never in a native family, so only an identical `AI-` id shares one.
+3. They are at the same place (`same_place`): the same resolved line; or lines within
+   `SEMANTIC_MERGE_WINDOW` (5) of each other where the snippets share a captured object or one snippet
+   contains the other. Two rows that quote no code are never the same place.
+4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
+   asserted one and an informational row is never folded into a defect. Two secret rows must be the
+   same credential (`same_credential`), because a collapse lets one decision dispose of both.
+5. Both are eligible: a real line (not 0), `located` (the quoted code is in the file,
+   `mark_located`) and not informational.
+
+Rows are bucketed by repo, file and family first; inside a bucket a row is compared with at most
+`MAX_FOLLOWERS` (64) later rows inside the line window, so a hostile pile of rows stays linear. A miss
+of that cap can only leave two rows apart, never fuse two that should not be. Matching rows are joined
+by a union-find whose root is always the lowest index, so the result does not depend on the order of
+the comparisons.
+
+The survivor of a component is the row with the highest `survivor_rank`: kind actionability, asserted
+rank, a real secret over a placeholder, class, tier (deterministic floor, then the model, then an
+outside tool), severity, confidence, then the earliest row. The survivor takes the highest severity of
+the component (recorded as a severity adjustment), a fix from a folded source when it has none, and the
+evidence-unverified and stage 1 marks of its sources (a collapse never launders a held row). Every
+folded source stays on the survivor in `flagged_by` with its own rule, tool, path, line and site key,
+so a decision on the survivor covers the source by key. The source row leaves the row list: the stage's
+accounting is `rows_in == rows_out + collapsed`, a merge entry for each folded row in the ledger.
+
+### Step 2: the grouping pass (`review_tree/grouping.rs`)
+
+`group_semantic` places every row in the tree and links rows that may be one problem. It returns
+every row it was given, in order; it never removes or hides a row and never changes a severity. It
+does this per repo (rows of different repos are never compared), with these tests
+(`same_cause_signal`, `CauseSignal`), strongest first:
+
+| Signal | Cause text written on the sub-group |
+|---|---|
+| `SameProblem`: rows of one finder problem (same piece and problem number, section 6e) of one rule | one problem reported at several places |
+| `SharedObject`: the same captured object | the same captured object |
+| `SameRule`: the same rule twice in one file, nearby or at one severity | the same rule repeated in one file |
+| `SameConstruct`: the same function or block, a security row and a related class | the same function or block |
+| `AdjacentSameCategory`: adjacent lines of one file in one category | adjacent lines of one file in the same category |
+| `DescriptionOverlap`: near-identical words in one file | the same defect described in the same words |
+
+Pairs are found inside one file; a file with at most `FULL_PAIR_CAP` (96) rows is compared pair by
+pair, a larger one inside a line window of `WINDOW_FOLLOWERS` (24) rows and along the chain of each
+rule. Rows of one finder problem are joined across files. Rows of different files that name one
+captured value are compared through an inverted index (`VALUE_PAIR_CAP` 32 pair by pair, more along
+the chain).
+
+The rows connected by those pairs form components. Inside one rule node, a component of two or more
+rows becomes a sub-group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
+unique across the repos of a scan); its cause is the strongest signal that held it together, its
+primary is the row with the best `primary_rank` and a member whose captured object conflicts with the
+primary's is marked an outlier by the engine. A row with no partner goes to the rule's residual
+sub-group `sub:<rule>/0`. Each row gets `group_path = [category, rule, sub-group]` and
+`group_role` (`Primary` or `Member`). A sub-group never crosses a rule family, which is why one
+committed secret can sit in several sub-groups of several rules.
+
+Pairs that look alike but are not one problem are linked, not grouped: `possible_duplicate_of` goes on
+the lower ranked row of the pair (at most one link per row, to the highest ranked row it may
+duplicate). The link is written for rows of different rule families on one line (`same_line`; a line
+with `SAME_LINE_PAIR_CAP` (64) rows or more is linked to its best row only) and for pairs the
+same-cause test accepted that are not one family. That link and the sub-groups are the **hints** the
+group reviewer is offered (section 6g).
+
+### Step 5a: Fix merge (`review_tree/fixes.rs`)
+
+A Fix is a set of sub-groups whose places are one change. It is a ledger entry, not a decision record,
+and nothing in it removes, hides or changes a row.
+
+- **The place set.** A sub-group's places are the (repo, path, line) of its rows that say something is
+  wrong: a defect, a departure or a row with no kind. An observation (a convention, a rule that could
+  not be completed) adds none.
+- **The merge rule.** Two sub-groups merge when their place sets are equal, or when one is contained
+  in the other. Sub-groups with exactly the same place set are one class from the start. A class folds
+  into the smallest class that contains it, and a chain folds into its largest set. Partial overlap
+  never merges, so a 50 place sub-group that shares one place with another cannot swallow it, and
+  nothing chains through a shared place. A class with two containing sets that do not contain each
+  other stays its own Fix (the merge fails toward duplicates); the exception is the whole-file
+  container below.
+- **Whole files.** A place on line 0 of a file contains every line place of that file, but only when
+  the sub-group of the whole file is at least as severe as the worst row of the sub-group of lines
+  (`Candidate::covers`). A critical committed `.env.production` absorbs line 6 of it; a low license
+  header never absorbs a critical secret. When two containers do not contain each other and exactly
+  one of them holds a place of the class through its whole file, the class folds into that one
+  (R-4a).
+- **Never merged.** A dependency sub-group (one that holds a `DEP-AUDIT-1` row) and a sub-group with
+  no problem places never merge; each is its own Fix. (#610 changes the dependency half: one Fix per
+  upgrade.)
+- **The Fix id.** `fix_id_of`: the first six bytes (twelve hex digits) of the SHA-256 of the sorted
+  member sub-group ids joined by newlines. The same members give the same id on every run. The first
+  member is the anchor. A Fix lists its places, its rules and the Fixes it only partly overlaps
+  (`shares`).
+- **The ledger.** `FixMergeBlock` (`fix-merge`): `sub_groups_in == fixes_out + folded.len()`, every
+  folded sub-group named with the Fix it went into.
+
+A consequence for the group reviewer: when it re-sorts rows into new sub-groups the tree is rebuilt
+and the Fixes are merged again over the new sub-groups, so a Fix id changes when its members change. A
+sub-group is the unit the architect reviews; a Fix is made of sub-groups.
+
+### Step 5b: place merge (`review_tree/places.rs`)
+
+Rows of different rule families never share a sub-group, so one committed secret that six rules flag at
+one line is six rows under six rule nodes. `merge_places` makes the place the key of the review row.
+
+- A place is the exact (repo, path, line) of a problem row (a defect, a departure or a row with no
+  kind). Line 0 is a place of its own. A convention, a not-assessed row, a row the engine threw out and
+  a suppressed row neither carry nor are carried. Nothing merges across lines.
+- The row at the place with the highest `primary_rank` is its carrier. The others are carried and
+  listed on it as Also matches. Only places with two or more rows are stored (`PlaceNode`: id, repo,
+  path, line, carrier, members with the carrier first, rules, the Fixes of its members).
+- The place id is the first six bytes (twelve hex digits) of the SHA-256 of `repo`, `path` and `line`
+  joined by newlines: the same for the same place whichever row carries it.
+- The ledger block `PlaceMergeBlock` (`place-merge`): rows in equal the places out plus the rows
+  carried. No row is removed, hidden or re-rated, and no `merged_into` decision is written: the
+  reviewer's place decision is `place:<id>`.
+
+### Site key (`crates/api-types/src/site_key.rs`)
+
+A row's id is its site key, built by `site_key(repo, path, rule_id, snippet, ordinal)`:
+`repo NUL path NUL fingerprint(rule id, whitespace-collapsed snippet) NUL ordinal`. It has no line
+number on purpose: an edit above the site moves the line and would orphan a decision. It survives a
+new inspection after the code moves, and reformatting the snippet does not change it. The ordinal is 0
+unless the same (repo, path, fingerprint) occurs more than once in one run (a repeated line, or
+dependency advisories on one `package@version`); the rows are then numbered by line, then advisory id,
+then arrival order, so the same rows get the same ordinals whatever order they are given in
+(`assign_ordinals`). `ScanReport::assign_site_keys` sets the keys wherever a report becomes final (at
+the seal). The workbook prints this id in a column named Place id although it names a row (#614 fixes
+the word). Two rules broken on one line therefore have two different keys and one place.
+
+### Patterns across services
+
+It groups nothing. `patterns_matrix::build` reads the ledger's per rule, per repo cell states
+(`ScanLedger::cell_state`, refined with the rows by `cell_with`) and keeps a row only when the rule is
+Violated in at least one repo and Clean in at least one other (so a project of one repo has none). The
+dependency audit rule is left out. A cell that is not applicable or not reviewed stays what it is and is
+never read as clean; a cell is clean only when its service has no open problem for the rule or its
+family, and the one move toward clean is a reviewer ruling out every problem of the cell. It is an
+observation: no severity, in no count, never "consolidate" advice. The group reviewer does not write
+it, and the matrix is rebuilt from the ledger and the rows at the seal and wherever a report is stored
+(`refresh_patterns_across_services`). An optional model pass may name themes, kept only while every rule
+and service they cite is in the matrix.
+
+### Worked example
+
+Two repos, `shop-api` and `shop-web`. In `shop-api` the finder reports problem 1 (a query built by
+joining text; main place `orders.js:40`, further places `orders.js:88` and `refunds.js:12`) and problem
+2 (input not checked; `orders.js:40`), and a lint tool flags `orders.js:40` under the same rule as
+problem 1.
+
+- **Rows.** A, B and C for the first rule at the three places, D for the second rule at `orders.js:40`.
+  The lint row matched A in step 1, so it is a Collapsed source on A: four rows remain, five source
+  rows are listed.
+- **Places.** `orders.js:40` holds A and D; A is more severe and carries it, D shows as Also matches.
+  Two more places have one row each. The client reads three Problems.
+- **Sub-groups.** A, B and C are one sub-group of the first rule (one problem reported at several
+  places); D is alone, in its rule's residual sub-group.
+- **Fix.** D's place set `{orders.js:40}` sits inside the first sub-group's `{orders.js:40, 88,
+  refunds.js:12}`, and that sub-group is at least as severe, so they are one Fix with 3 places and 2
+  rules: one line in the Fix plan, one ticket.
+- **Decisions.** A critical row, a row marked unsure and a row with unverified evidence each need a
+  decision of their own that a group decision leaves out (section 6c, check 12), so one Fix can take
+  three acts today. #611 changes this.
+- **Second repo.** The group reviewer reads the rule across both repos and may put `shop-web` rows in
+  the same sub-group, which makes one Fix that names places in two repos (#612 changes this). Patterns
+  across services shows the rule Violated in both repos when both have open problems.
 
 ---
 
