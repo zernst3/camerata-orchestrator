@@ -1295,7 +1295,7 @@ finds. Camerata has two.
 | How it works | The scan passes check the code rule by rule (batches of rules over chunks of code), then the calibration model (stage 1) rates each problem. | The code is cut into **pieces**. One model agent reads each piece in a small **review room** with the selected rules as its **checklist** and writes its problems as files. |
 | Which models | The **Scan model** and **Calibration (stage 1)**. | The **Finder model**. The scan passes, the alternatives stage and calibration are replaced by it. |
 | Coverage | Recorded in the scan ledger. | From the **tool trace** only (what the agent actually read). |
-| Current default | **Yes.** A new project, and a project saved before the setting existed, starts on Engine. | Opt in per project. |
+| Current default | A project saved before the setting existed loads as Engine and stays there until the setting is changed. | **Yes, for a new project** (`ProjectFinder` defaults to Agent), and the command line default (`--finder agent`). |
 
 Everything after the finder is the same for both: the possible-duplicate check, the group reviewer
 (stage 2), the fix stage, the review screen, the release gate and the package.
@@ -1311,9 +1311,10 @@ Everything after the finder is the same for both: the possible-duplicate check, 
 - **On the command line:** `camerata inspect` (the default finder is `agent`; `--finder engine` picks the scan passes instead). `--finder-model
   <ID>` sets its model. The command line refuses `--finder agent` together with `--consensus`, and
   refuses an incremental re-inspection ("--finder agent needs a full inspection ... Pass --full"), so
-  add `--full` when an earlier inspection of the same code exists. The app does not show that refusal;
-  tick **Full scan** (§3c) when the finder is Agent so every file is reviewed. `--finder-force-pieces K`
-  is for internal runs only.
+  add `--full` when an earlier inspection of the same code exists. The app does not show that refusal
+  and needs no action: **an Agent run is always a full run.** The app reads the stored baseline only for
+  the Engine finder (`uses_prior_manifest`), so an Agent scan reviews every file whether or not
+  **Full scan** is ticked. `--finder-force-pieces K` is for internal runs only.
 - A saved run keeps the finder it started with: a resume prints "The finder stays on agent, the one
   this run started with." even if the project's setting changed since.
 
@@ -1326,9 +1327,10 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    piece; a last piece of one or two files is merged into the one before it.
 2. **The review room.** Each piece gets a small in-memory file tree: the piece's files plus some
    context files around them (a file tree, a list of neighbours; at most 30 percent of the piece's
-   bytes), all read-only, and the checklist. The agent has five tools: **Read**, **Glob**, **Grep**,
-   **LS** and **Write**. It writes only under `_camerata/out/`. A path that is not in the room does not
-   exist for it. There is no shell and no network.
+   bytes), all read-only, and the checklist. The agent has six tools: **Read**, **Glob**, **Grep**,
+   **LS**, **Write** and **Edit**. Write and Edit touch only the output folder `_camerata/out/` (Edit
+   changes a file the agent already wrote there, once, and only if the text it replaces occurs exactly
+   once). A path that is not in the room does not exist for it. There is no shell and no network.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
@@ -1376,8 +1378,11 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    engagement is refused on the command line transport before a room is written. A tool name the
    model invents is answered with a refusal and does nothing.
 10. **Limits.** Pieces run three at a time on the API and one at a time on the command line. Each
-    piece has a turn limit, a time limit and its own spend ceiling. A piece that hits one fails
-    and is retried by **Run what remains**. Paid turns are always counted: a failure after a request was sent still
+    piece has a turn limit, a time limit, its own spend ceiling and a context guard (it stops before a
+    request would fill more than 90 percent of the model's context window). A piece that hits one
+    fails and is retried by **Run what remains**; a piece that stopped for a cause that would repeat
+    (the turn limit, its own ceiling, a reply cut off twice, a full context window, a request too large
+    or a provider that did not answer in time) is run again in two halves. Paid turns are always counted: a failure after a request was sent still
     records what that request cost.
 
 The agent finder reviews with the rules as a checklist, so it needs the rules the operator selected,
@@ -1398,8 +1403,13 @@ says so).
 
 After the finder (and, on the engine finder, calibration), the group reviewer reads each rule's
 problems together. It is **one structured call per rule** (a rule with over 150 members is read in
-chunks cut along its sub-group hints, plus one short rule-level summary call), run in real time
-because the operator waits on it. What it **decides**, and writes into the review:
+chunks cut along its sub-group hints, plus one short rule-level summary call). On a batch run on the
+API it runs as a Message Batch; otherwise the calls run in real time, in parallel. Its default model is
+Opus 5.5. It is offered the sub-groups that the engine's first grouping pass made as **hints**, and may
+keep, merge or split them. It does **not** decide what is a duplicate (the duplicate check does) and
+does **not** build Patterns across services. A **Fix** is made afterwards, from the sub-groups: sub-groups
+whose places are equal, or whose places sit inside another's, become one Fix. What it **decides**, and
+writes into the review:
 
 - **The summary** the operator reads at the rule's node.
 - **The causes**: it sorts the members into sub-groups (rule groups) by shared cause. Each has a
@@ -1483,9 +1493,8 @@ OpenRouter id cannot slip through when a model list is empty.
 6. Leave **Calibration** alone: the agent finder does not call it, but on a client engagement it is
    still checked by the client lock and the price check, so it must still be a Claude model. It also
    becomes the fix model when the `fix_on_haiku` measure is off. Leave the rest on their defaults.
-7. Tick **Full scan** on the scan screen. After a scan with a complete AI review, the app keeps a
-   baseline, so a later default scan reviews only changed files or skips the AI review as fully
-   cached.
+7. **Full scan** makes no difference to the Agent finder: an Agent run always reviews every file (the
+   baseline the app keeps after a scan is read only by the Engine finder).
 8. Optional: set a **Spend limit (USD)** if you want the Cost panel and the pause. With none, the run
    goes to completion with no panel.
 9. Run the scan (§3c).
@@ -1494,7 +1503,7 @@ OpenRouter id cannot slip through when a model list is empty.
 **Backend** CLI and **Client engagement** off. Pieces run one at a time on the CLI, so it is slower.
 Claude Code must be new enough for the models a run calls (a model such as `claude-fable-5-2` needs 2.1.290 or newer; see §22). The built-in defaults are Opus 5.5 and Sonnet 5.5.
 Then Review > Settings: **Finder** Agent, **Finder model** and **Group review (stage 2)** Claude Opus
-5.5, then tick **Full scan** and run.
+5.5 and run.
 
 On the command line the same run is `camerata inspect --repo <PATH> --client "<CLIENT>" --finder agent
 --finder-model claude-opus-5-5 --group-review-model claude-opus-5-5 --full --export <OUT.zip>`. With
@@ -1524,7 +1533,7 @@ This is the order of a paid run, with every control the scan screen shows.
 | **Calibration model** | The model for stage 1 of this run ("Recalibrates severity + flags low-confidence findings. Default = the scan model; pick a stronger one for cheap-scan-plus-smart-verify."). Also wins for this run only. Not used by the agent finder. |
 | **What to scan** | Two checkboxes, both on by default: **AI architectural review** and **Deterministic scans (floor + linters)**. Untick AI for a free, token-free pass. At least one must be ticked; unticking both runs both. |
 | **Scan mode** | A select: **Default (batch on the API backend, else parallel)**, **Parallel (real time)**, **Sequential (real time, slower, gentlest)**, **Background job (walk away, default mode)** or **Batch (50% off, async, API key required)**. The app picks for the scan's size and marks it "✓ auto-selected for this scan's size": Background job for more than one repo or more than 150 files, otherwise Default. The agent finder is not batched (each piece is a live conversation). |
-| **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. Tick it when the finder is Agent. |
+| **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. It has no effect when the finder is Agent: an Agent run always reviews every file. |
 | **Spend limit (USD)** | Optional. Blank is "no limit". See step 4. A value that is not a positive amount is refused with "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." A leading `$` and thousands commas are accepted. |
 | **Deep compliance & security (opt-in)** | Adds about three extra whole-repo passes (SOC-2 gap analysis, deep security audit, threat model). The most expensive option; advisory only (§11). |
 
@@ -2820,7 +2829,8 @@ to the stored spend plus what the operator will allow for the rest. Everything e
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
 another commit; a file was edited or added; the models or the rules differ; or this is another
-version of Camerata. It also refuses while another process works on the same run. A run that is
+build of Camerata (the build that starts an inspection must finish it: a different commit, a build
+with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
 
 A client export is written only when every part is complete. While a part has failed or has not
@@ -2865,16 +2875,21 @@ commits.
 
 A whole rerun cannot finish a run when the newer build changes anything a model was asked (a stored reply is found by the digest of its exact request). `camerata inspect --recheck-saved <RUN-ID|latest>` does the smaller job: it reads the run's saved sealed report, ledger and stored replies, uses every saved result as saved, and runs only what the newer build changed.
 
-- The final checks run again on the rows as saved: the convention accounting, the pipeline integrity checks, the seal and the release gate. The integrity failures the first build stored are replaced by this build's result of the same checks.
+- The final checks run again on the rows as saved: the convention accounting, the seal and the release gate. Only the convention accounting is run again, and the failure the first build stored for it is replaced by this build's result of the same check. The stored stage checks (the row accounting of each stage) are not run again: their stored result stands.
 - The delta: each clone check part that failed because the judge's reply could not be read. Its request is rebuilt exactly as the inspection built it from the unchanged repository, its stored reply is read with the current reader, and no model is asked. A confirmed clone gets the rule's standard fix text at export.
 - Nothing else runs: no tool preview, dependency audit, finder, fix stage or group review.
 
-If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the run is complete, the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written. The run, the ledger and "How this was done" name both builds and what ran again.
+If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the run is complete, the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
 
 ```
 camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --export <ZIP>
 camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --export <ZIP> --reask-failed-judge
+camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --dry-run
 ```
+
+### Seeing what a run would take on (`--plan-only`)
+
+`camerata inspect --plan-only` takes the flags of a real run and prints what it would take on, then stops: per repo the files, lines and bytes admitted and the files left out by reason; per piece its files, bytes, context and checklist bytes, first request size and turn limit; the pre-flight cost projection (projected, API prices) and the spend limit it would run under; every warning. It makes no model call and no network call, reads no credential and saves nothing. It exits 0 when a real run would start and non-zero, with the reason, when it would refuse (a spend limit under the projection, a build with uncommitted changes on a client run).
 
 ### Rerunning a saved run's deterministic checks (`--rerun-deterministic`)
 
