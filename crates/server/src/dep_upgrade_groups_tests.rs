@@ -36,7 +36,7 @@ fn fix_count(report: &crate::onboard::ScanReport) -> usize {
     report
         .tree
         .as_ref()
-        .map(|t| t.fixes().iter().filter(|f| f.rules.iter().any(|r| r == DEP_AUDIT_RULE_ID)).count())
+        .map(|t| t.fixes.iter().filter(|f| f.rules.iter().any(|r| r == DEP_AUDIT_RULE_ID)).count())
         .unwrap_or(0)
 }
 
@@ -101,6 +101,7 @@ fn a_package_in_two_lockfiles_of_one_repo_is_one_fix_with_the_highest_fixed_vers
     assert_eq!(fix_count(&report), 1);
     let tree = report.tree.as_ref().unwrap();
     let node = tree.nodes.iter().find(|n| n.id.starts_with("sub:DEP-AUDIT-1/")).unwrap();
+    assert_eq!(node.id, "sub:DEP-AUDIT-1/1");
     assert_eq!(node.label, "Upgrade lodash to >= 4.17.21");
     assert_eq!(node.members.len(), 3, "every advisory stays visible in its Fix");
 }
@@ -141,6 +142,7 @@ fn a_saved_report_regroups_from_stored_rows_alone_and_matches_the_fresh_grouping
     let paths = |r: &crate::onboard::ScanReport| -> Vec<Vec<String>> {
         r.findings.iter().map(|f| f.group_path.clone()).collect()
     };
+    assert_eq!(fix_count(&saved), 2);
     assert_eq!(paths(&fresh), paths(&saved));
     assert!(!settle_dependency_upgrades(&mut saved, &[]), "a second pass moves nothing");
 }

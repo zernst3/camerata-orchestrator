@@ -347,8 +347,6 @@ fn read_reach(repo_root: &Path, lock_rel: &str) -> Option<Reach> {
 /// One advisory row's facts.
 struct Row {
     idx: usize,
-    package: String,
-    fixed: Option<String>,
     action: Action,
 }
 
@@ -416,8 +414,6 @@ fn regroup(findings: &mut [Finding], sources: &[(String, PathBuf)]) -> bool {
             f.repo.clone(),
             Row {
                 idx,
-                package,
-                fixed,
                 action,
             },
         ));
