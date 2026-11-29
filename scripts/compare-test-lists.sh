@@ -53,6 +53,12 @@ for f in files:
 
 print(f"plain cargo test list: {sum(allt.values())} tests, {sum(ign.values())} ignored, {sum(expected.values())} expected to run")
 print(f"sharded nextest run:   {sum(actual.values())} tests ran from {len(files)} JUnit files ({skipped} skipped entries)")
+if sum(expected.values()) == 0:
+    print("MISMATCH: the plain cargo test list has no tests to expect (empty or unreadable lists)")
+    sys.exit(1)
+if sum(actual.values()) == 0:
+    print("MISMATCH: no test ran in any JUnit file (missing or empty results)")
+    sys.exit(1)
 missing = expected - actual
 extra = actual - expected
 for label, diff in (("in the plain list but never run", missing), ("run but not in the plain list", extra)):
