@@ -1638,9 +1638,13 @@ camerata run import --run <RUN-ID>
 - **Close the app first.** The app reads its store when it opens, so an import made while it is
   open shows only once the app is opened again.
 - **Which project.** The inspection goes into the one project whose repositories include every
-  repository of the run. When there is none, create the project in the app with those
-  repositories; when there are several, name one with `--project <PROJECT-ID>`.
-- **What it checks.** The run must be complete (finish it with `camerata inspect --resume <ID>`).
+  repository of the run and no other. When there is none, create the project in the app with
+  exactly those repositories; when there are several, name one with `--project <PROJECT-ID>`.
+  The project and the run must also agree on client engagement: a client inspection goes only into
+  a project set up as a client engagement, and an internal one only into a project that is not,
+  because the app chooses the client or internal export from the project's setting.
+- **What it checks.** The run must be complete (finish it with `camerata inspect --resume <ID>`)
+  or held (see "A held inspection" below).
   Its engine pin must name its build. The saved report must be the one that build made for this
   run. The rule library this copy of Camerata loads must be the one the run was pinned to (the
   review screens and every export read rules from the library loaded now). The report must
@@ -1650,6 +1654,27 @@ camerata run import --run <RUN-ID>
   opens on the review screens like an inspection run in the app.
 - **Nothing changes in the run folder.** Importing the same run again says it is already in the
   app and changes nothing. A run goes into one project only.
+
+### A held inspection
+
+When every part of a client inspection is done and only the client release gate refused the
+export (it waits for your decisions on the rows it names), the command stops with exit code 3 and
+the run is saved as held. Nothing is lost: the sealed report and every stored reply are kept.
+
+1. Import it: `camerata run import --run <RUN-ID>`. A held run is accepted although it is not
+   complete.
+2. Open the app, triage the rows the gate named (decide each one), and export the client package
+   from the app. The app's export runs the same release gate with your decisions.
+3. `camerata inspect --resume <RUN-ID>` refuses a held run and says so: every part is done, decide
+   the held rows in the app, then export there.
+
+If a later build changes the final checks, run `camerata inspect --recheck-saved <RUN-ID>` on the
+held run. It runs the final checks and the export again with no model call and saves the run held
+again when the gate still refuses. Then import the run again: the rechecked report replaces the
+earlier import in place, and your decisions carry over by site key. If a site you decided is gone
+from the rechecked report, or now matches more than one row, the import is refused with the count
+of each kind of decision affected, and nothing in the app changes. An inspection already exported
+from the app is not replaced.
 
 ---
 
@@ -2897,6 +2922,8 @@ A whole rerun cannot finish a run when the newer build changes anything a model 
 - The final checks run again on the rows as saved: the convention accounting, the pipeline integrity checks, the seal and the release gate. The integrity failures the first build stored are replaced by this build's result of the same checks.
 - The delta: each clone check part that failed because the judge's reply could not be read. Its request is rebuilt exactly as the inspection built it from the unchanged repository, its stored reply is read with the current reader, and no model is asked. A confirmed clone gets the rule's standard fix text at export.
 - Nothing else runs: no tool preview, dependency audit, finder, fix stage or group review.
+
+A held run (every part done, only the client release gate refused) is accepted too: with no failed clone check part left, only the final checks and the export run again, with no model call, and the run is saved held again if the gate still refuses.
 
 If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the run is complete, the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written. The run, the ledger and "How this was done" name both builds and what ran again.
 

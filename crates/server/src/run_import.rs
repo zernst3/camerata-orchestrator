@@ -433,7 +433,9 @@ pub fn import_cli_run(
 ) -> Result<Imported, ImportRefusal> {
     let record = read_record_at(request.run_dir)?;
     let run_id = record.run_id.clone();
-    if record.status != RunStatus::Complete {
+    // A held run (every part done, only the client release gate refused) is the one incomplete
+    // run the app takes: the owner decides the held rows here and exports from the app.
+    if record.status != RunStatus::Complete && !record.export_held() {
         return Err(ImportRefusal::Incomplete {
             status: match record.status {
                 RunStatus::Running => "it is marked running".to_string(),
@@ -447,10 +449,17 @@ pub fn import_cli_run(
     let pin = check_pin(&record, request.rule_digest)?;
     let report = read_report(&run_id, request.run_dir)?;
     check_report_is_the_runs(&record, pin, &report)?;
+    if record.status != RunStatus::Complete && !report.incomplete_reasons().is_empty() {
+        return Err(ImportRefusal::HeldReportUnfinished {
+            run_id,
+            reasons: report.incomplete_reasons(),
+        });
+    }
     if report.gated || report.blocked || report.provenance.audited_refs.is_empty() {
         return Err(ImportRefusal::NotAnInspection { run_id });
     }
-    // Importing twice changes nothing (and a run goes into one project only).
+    // Importing twice changes nothing, unless the run was rechecked since: a recheck of the same
+    // run makes a newer report, which replaces the stored one (see [`reimport_rechecked`]).
     if let Some(found) = state.inspections.find_run(&run_id) {
         if request
             .project_id
@@ -461,6 +470,9 @@ pub fn import_cli_run(
                 project_id: found.project_id,
                 entry_id: found.id,
             });
+        }
+        if rechecked_since(&found.report, &report) {
+            return reimport_rechecked(state, run_id, found, report);
         }
         let project_name = state
             .projects
@@ -477,6 +489,20 @@ pub fn import_cli_run(
         });
     }
     let project = resolve_project(state, &run_id, &report.repos, request.project_id)?;
+    // The app exports an imported inspection as a client or an internal one from the PROJECT's
+    // setting, so a run and a project that disagree would export through the wrong path.
+    let run_is_client = record
+        .args
+        .get("client_engagement")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    if run_is_client != project.client_engagement {
+        return Err(ImportRefusal::ClientEngagementDiffers {
+            run_id,
+            project_id: project.id,
+            run_is_client,
+        });
+    }
 
     // The app's own store path, the steps an app scan goes through.
     let report = state.prepare_full_inspection(&project.id, report);
@@ -504,14 +530,123 @@ pub fn import_cli_run(
     })
 }
 
+/// Whether `new` (the run's saved report) is a later recheck than `stored` (the imported one):
+/// its ledger names a rerun that started after the stored one's, or the stored one names none.
+fn rechecked_since(stored: &ScanReport, new: &ScanReport) -> bool {
+    match (stored.ledger.rerun(), new.ledger.rerun()) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(old), Some(newer)) => newer.at > old.at,
+    }
+}
+
+/// The plain name of a decision's kind, for a refusal that carries counts only.
+fn kind_label(state: &crate::decisions::DecisionState) -> &'static str {
+    use crate::decisions::DecisionState as D;
+    match state {
+        D::Confirmed => "confirmed",
+        D::Ignored => "ignored",
+        D::FalsePositive => "false positive",
+        D::TechDebtNow => "tech debt now",
+        D::TechDebtLater => "tech debt later",
+        D::MergedInto(_) => "merged",
+        D::EngineRestored => "restored",
+    }
+}
+
 /// The decided sites a report would lose: per kind of decision, how many decided site keys are
-/// not among `keys` at all and how many are among them more than once. Counts only; no client
-/// text. A stub until the import uses it.
+/// not among `keys` at all (`missing`) and how many are among them more than once (`ambiguous`).
+/// A merge decision also names its target site, which must exist once as well. Counts only, in
+/// the order the kinds are named; no client text.
 fn decision_losses(
-    _decisions: &[crate::decisions::Decision],
-    _keys: &[String],
+    decisions: &[crate::decisions::Decision],
+    keys: &[String],
 ) -> (Vec<(String, usize)>, Vec<(String, usize)>) {
-    (Vec::new(), Vec::new())
+    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for k in keys {
+        *counts.entry(k.as_str()).or_default() += 1;
+    }
+    let mut missing: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    let mut ambiguous: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    let mut check = |key: &str, label: &'static str| match counts.get(key).copied().unwrap_or(0) {
+        0 => *missing.entry(label).or_default() += 1,
+        1 => {}
+        _ => *ambiguous.entry(label).or_default() += 1,
+    };
+    // Node records are not sites: their per-site records carry the decisions.
+    for d in decisions.iter().filter(|d| d.is_active() && !d.is_node_record()) {
+        check(&d.key, kind_label(&d.state));
+        if let crate::decisions::DecisionState::MergedInto(target) = &d.state {
+            check(target, "merge target");
+        }
+    }
+    let list = |m: std::collections::BTreeMap<&'static str, usize>| {
+        m.into_iter().map(|(k, n)| (k.to_string(), n)).collect()
+    };
+    (list(missing), list(ambiguous))
+}
+
+/// Replace the imported inspection of a run with the run's rechecked report. The reviewer's
+/// decisions live in the app's decision store keyed by site key, not inside the report, so they
+/// carry over by key; the replacement is made only when every active decided site is still in the
+/// new report exactly once. Otherwise nothing is changed and the refusal names the count and kind.
+/// An inspection already exported from the app is not replaced.
+fn reimport_rechecked(
+    state: &AppState,
+    run_id: String,
+    found: crate::inspections::InspectionEntry,
+    report: ScanReport,
+) -> Result<Imported, ImportRefusal> {
+    if found.package.is_some() {
+        return Err(ImportRefusal::AlreadyExported {
+            run_id,
+            entry_id: found.id,
+        });
+    }
+    if state.decisions.is_corrupt(&found.project_id) {
+        return Err(ImportRefusal::StoreWriteFailed {
+            run_id,
+            why: "the project's decision file is damaged, so its decisions cannot be checked"
+                .to_string(),
+        });
+    }
+    let report = state.prepare_full_inspection(&found.project_id, report);
+    let mut keyed = report.findings.clone();
+    crate::inspections::backfill_site_keys(&mut keyed);
+    let keys: Vec<String> = keyed.into_iter().map(|f| f.site_key).collect();
+    let (missing, ambiguous) =
+        decision_losses(&state.decisions.active(&found.project_id), &keys);
+    if !missing.is_empty() || !ambiguous.is_empty() {
+        return Err(ImportRefusal::DecisionsWouldBeLost {
+            run_id,
+            missing,
+            ambiguous,
+        });
+    }
+    let mut sealed = report.clone();
+    sealed.sweep_secrets_before_seal();
+    let findings = sealed.findings.len();
+    state
+        .inspections
+        .replace_report(&found.id, sealed)
+        .map_err(|e| ImportRefusal::StoreWriteFailed {
+            run_id: run_id.clone(),
+            why: e.to_string(),
+        })?;
+    state.set_last_scan_in_memory(found.project_id.clone(), report);
+    let project_name = state
+        .projects
+        .get(&found.project_id)
+        .map(|p| p.name)
+        .unwrap_or_default();
+    Ok(Imported {
+        project_id: found.project_id,
+        project_name,
+        entry_id: found.id,
+        run_id,
+        already_imported: false,
+        findings,
+    })
 }
 
 /// The run's record, read without taking its lock or writing anything.
@@ -654,8 +789,8 @@ fn check_report_is_the_runs(
     Ok(())
 }
 
-/// The app project the run goes into: the one named, which must hold every repo of the run, or
-/// else the one project that does.
+/// The app project the run goes into: the one named, which must hold exactly the repos of the run,
+/// or else the one project that does.
 fn resolve_project(
     state: &AppState,
     run_id: &str,
@@ -669,6 +804,19 @@ fn resolve_project(
                 !p.repos
                     .iter()
                     .any(|have| have.trim().eq_ignore_ascii_case(r.trim()))
+            })
+            .cloned()
+            .collect()
+    };
+    // The repos the project holds that the run did not inspect: the app refuses to export an
+    // inspection to a project whose repos are not exactly the inspection's.
+    let extra_repos = |p: &crate::project::Project| -> Vec<String> {
+        p.repos
+            .iter()
+            .filter(|have| {
+                !repos
+                    .iter()
+                    .any(|r| r.trim().eq_ignore_ascii_case(have.trim()))
             })
             .cloned()
             .collect()
@@ -688,13 +836,21 @@ fn resolve_project(
                 missing,
             });
         }
+        let extra = extra_repos(&project);
+        if !extra.is_empty() {
+            return Err(ImportRefusal::ProjectHasOtherRepos {
+                run_id: run_id.to_string(),
+                project_id: project.id,
+                extra,
+            });
+        }
         return Ok(project);
     }
     let mut candidates: Vec<crate::project::Project> = state
         .projects
         .list()
         .into_iter()
-        .filter(|p| holds(p).is_empty())
+        .filter(|p| holds(p).is_empty() && extra_repos(p).is_empty())
         .collect();
     match candidates.len() {
         0 => Err(ImportRefusal::NoProject {

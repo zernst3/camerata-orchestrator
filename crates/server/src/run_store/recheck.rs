@@ -376,7 +376,10 @@ async fn prepare(
     };
     let run_dir = runs_dir().join(run_id);
     let report = load_saved_report(&run_dir, inputs.ledger_file)?;
-    if report.incomplete_reasons().is_empty() {
+    // A held run (every part done, only the client release gate refused) has a report with nothing
+    // unfinished, and is rechecked all the same: the final checks and the export run again on this
+    // build, so a later fix to them reaches the saved run with no model call.
+    if report.incomplete_reasons().is_empty() && !record.export_held() {
         return Err(RecheckError::AlreadyComplete(format!(
             "the saved report of run {run_id} has nothing left unfinished, so there is nothing \
              to recheck"

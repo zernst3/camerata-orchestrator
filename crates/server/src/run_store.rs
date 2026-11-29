@@ -592,6 +592,7 @@ impl RunRecord {
     pub fn state(&self, liveness: Liveness) -> RunState {
         match self.status {
             RunStatus::Complete => RunState::Complete,
+            RunStatus::Incomplete if self.export_held() => RunState::ExportHeld,
             RunStatus::Incomplete => RunState::Incomplete,
             RunStatus::Running => {
                 if liveness == Liveness::Live {
@@ -603,9 +604,22 @@ impl RunRecord {
         }
     }
 
-    /// True when every part is done and only the client release gate refused the export. A stub.
+    /// True when every part is done and only the client release gate refused the export, so the
+    /// owner decides the held rows in the app and exports there. It is the flag a finish set, or,
+    /// for a run saved before the flag existed, the shape such a run was left in: incomplete, no
+    /// incomplete reasons and every part but the export done. A run with any failed, pending or
+    /// running part is never held.
     pub fn export_held(&self) -> bool {
-        false
+        if self.status != RunStatus::Incomplete {
+            return false;
+        }
+        if self.export_held {
+            return true;
+        }
+        let mut non_export = self.plan.iter().filter(|p| p.kind != PartKind::Export).peekable();
+        self.incomplete_reasons.is_empty()
+            && non_export.peek().is_some()
+            && non_export.all(|p| p.status == PartStatus::Done)
     }
 
     /// Parts a resume has to do: every part that is not done (pending, running, failed).
@@ -1562,6 +1576,7 @@ impl RunStore {
                 .record
                 .incomplete_reasons
                 .clone_from(&outcome.incomplete_reasons);
+            state.record.export_held = outcome.export_held && !outcome.complete;
         }
         self.record_tree_end();
     }
@@ -1884,6 +1899,13 @@ fn check_resume_as(check: &ResumeCheck<'_>, rerun: bool) -> Result<(), RunStoreE
         )));
     }
     let refuse = |why: String| Err(RunStoreError::Refused(why));
+    if record.export_held() {
+        return refuse(format!(
+            "run {} cannot be resumed: every part is done; decide the held rows in the app, then \
+             export there",
+            record.run_id
+        ));
+    }
     if rerun {
         engine_pin::check_pin_for_rerun(
             record.pin.as_ref(),
@@ -2209,6 +2231,9 @@ pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailur
 
 /// The end of an attempt, from the finished report: tells the store which parts failed and
 /// whether the run is complete. Shared by the command line and the cockpit's scan job.
+/// `release_blocked` is set when the client release gate alone refused the export: with every part
+/// done (no incomplete reason) the run is then held for the owner's decisions in the app
+/// ([`RunRecord::export_held`]); with a failed part it is only incomplete.
 pub fn finish_run(
     store: &RunStore,
     report: &crate::onboard::ScanReport,
@@ -2216,6 +2241,7 @@ pub fn finish_run(
     release_blocked: bool,
 ) {
     let reasons = report.incomplete_reasons();
+    let held = release_blocked && reasons.is_empty() && !export_written;
     store.finish(&FinishOutcome {
         failures: report.failed_passes.iter().map(finish_failure_of).collect(),
         not_run: Vec::new(),
@@ -2223,7 +2249,7 @@ pub fn finish_run(
         export_written,
         complete: reasons.is_empty() && export_written,
         incomplete_reasons: reasons,
-        export_held: false && release_blocked,
+        export_held: held,
     });
 }
 

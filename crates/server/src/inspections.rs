@@ -303,6 +303,34 @@ impl InspectionStore {
             .cloned()
     }
 
+    /// Replace the report of the entry `entry_id` in place, keeping its id and its place in the
+    /// list, and refresh the fields copied from the report. How an import of a rechecked run
+    /// replaces the earlier import of the same run. `Ok(false)` when no entry has that id.
+    pub fn replace_report(
+        &self,
+        entry_id: &str,
+        mut report: ScanReport,
+    ) -> Result<bool, std::io::Error> {
+        report.normalize_loaded();
+        let mut guard = self.lock();
+        for (project_id, list) in guard.iter_mut() {
+            let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
+                continue;
+            };
+            let p = &report.provenance;
+            entry.started_at = p.started_at.clone();
+            entry.finished_at = p.finished_at.clone();
+            entry.repos = p.audited_refs.clone();
+            entry.rules_fingerprint = p.rules_fingerprint.clone();
+            entry.camerata_version = p.camerata_version.clone();
+            entry.model_sessions = p.model_sessions.clone();
+            entry.report = report;
+            let project_id = project_id.clone();
+            return self.persist_locked(&project_id, list).map(|()| true);
+        }
+        Ok(false)
+    }
+
     /// The newest entry for a project.
     pub fn latest(&self, project_id: &str) -> Option<InspectionEntry> {
         self.lock().get(project_id).and_then(|l| l.last()).cloned()
