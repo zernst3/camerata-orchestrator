@@ -540,7 +540,9 @@ mod tests {
             "needed_me": null,
             "sample_verdict": { "duplicate": "k9" },
             "confirmed_by_client": null,
-            "revoked_at": null
+            "revoked_at": null,
+            "kept_own": [],
+            "replaces": null
         });
         assert_eq!(got, want);
         let back: Decision = serde_json::from_value(want).unwrap();

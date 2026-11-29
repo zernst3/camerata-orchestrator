@@ -220,7 +220,7 @@ pub(crate) async fn load_review_corpus_checked() -> (Option<camerata_rules::Rule
         );
         return (Some(set), Some(problem));
     }
-    if set.len() == 0 {
+    if set.is_empty() {
         return (
             Some(set),
             Some(

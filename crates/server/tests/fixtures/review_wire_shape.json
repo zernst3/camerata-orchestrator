@@ -363,6 +363,7 @@
     "ok": "bool"
   },
   "export_gate": {
+    "corpus_problem": "null",
     "held": [
       {
         "detail": "string",
@@ -691,6 +692,7 @@
     },
     "engine_version": "string",
     "export_gate": {
+      "corpus_problem": "null",
       "held": [
         {
           "detail": "string",
