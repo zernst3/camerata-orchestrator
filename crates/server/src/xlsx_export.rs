@@ -2742,6 +2742,7 @@ pub struct OpenSiteJson {
     pub path: String,
     pub line: usize,
     /// The package, when the place is an advisory's ([`crate::review_tree::place_subject`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub place_subject: String,
     /// The severity of the ruled-out row that carries the place (its host's), never lower: the
     /// counts file the place under it (fail closed).
