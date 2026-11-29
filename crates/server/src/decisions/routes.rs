@@ -170,11 +170,11 @@ pub(crate) async fn post_decisions(
     }
     match req {
         PostDecisionsReq::Migrate(m) => migrate(&state, &id, m),
-        PostDecisionsReq::Decide(d) => decide(&state, &id, &d),
+        PostDecisionsReq::Decide(d) => decide(&state, &id, &d).await,
     }
 }
 
-fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
+async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
     let Some(latest) = state.inspections.latest(id) else {
         return no_inspection();
     };
@@ -249,7 +249,11 @@ fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // never overwritten by a batch.
             let mut with_held = req.clone();
             let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
-            let held = crate::release_gate::holds::kept_out_for_node(&reviewed, node_id);
+            // The rule corpus the review screens and the gate read, so a row critical only at
+            // export is left out of the group decision as the gate would hold it.
+            let corpus = crate::routes::load_review_corpus().await;
+            let held =
+                crate::release_gate::holds::kept_out_for_node(&reviewed, node_id, corpus.as_ref());
             with_held.except.extend(
                 members
                     .iter()

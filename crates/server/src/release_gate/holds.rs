@@ -108,21 +108,30 @@ pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
     }
 }
 
-/// The rows a decision on `node_id` must leave out. For a rule, an area or a place it is
-/// [`HoldSet::kept_out_of_a_batch`]. For a Fix or a rule group (#611) the critical and unsure rows
-/// are no longer left out: the reviewer is shown them with the node and the decision covers
-/// them, unless another check holds the row (unverified evidence, junk, split out, merged,
-/// restored, an Engine Check No) or the reviewer already decided the row on its own, which a
-/// group record must not overwrite.
+/// The rows a decision on `node_id` must leave out. Every critical or unsure row, as the gate
+/// reads it (stored, or critical only at export under `corpus`), is one the reviewer decides by
+/// name; the gate's own functions say which ([`needs_decision::needs_own_decision_keys`]).
+///
+/// For a rule, an area or a place that is [`HoldSet::kept_out_of_a_batch`] plus the rows critical
+/// only at export. For a Fix or a rule group (#611) the critical and unsure rows are no longer
+/// left out: the reviewer is shown them with the node and the decision covers them, unless
+/// another check holds the row (unverified evidence, junk, split out, merged, restored, an Engine
+/// Check No) or the reviewer already decided the row on its own, which a group record must never
+/// overwrite.
 pub fn kept_out_for_node(
     reviewed: &ReviewedReport,
     node_id: &str,
+    corpus: Option<&camerata_rules::RuleSet>,
 ) -> std::collections::HashSet<String> {
     let set = hold_set(reviewed);
-    if !needs_decision::is_fix_scope(node_id) {
-        return set.kept_out_of_a_batch;
-    }
+    let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
     let findings = &reviewed.report().findings;
+    let needs = needs_decision::needs_own_decision_keys(findings, &shown.keys);
+    if !needs_decision::is_fix_scope(node_id) {
+        let mut kept = set.kept_out_of_a_batch;
+        kept.extend(needs);
+        return kept;
+    }
     let mut kept =
         crate::decisions::held_keys(findings, reviewed.records(), reviewed.engine_check());
     kept.extend(crate::decisions::held_keys(
@@ -149,7 +158,7 @@ pub fn kept_out_for_node(
         findings
             .iter()
             .filter(|f| {
-                needs_decision::why(f).is_some() && needs_decision::decided_alone(f, reviewed)
+                needs.contains(f.site_key.as_str()) && needs_decision::decided_alone(f, reviewed)
             })
             .map(|f| f.site_key.clone()),
     );

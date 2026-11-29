@@ -175,16 +175,22 @@ async fn with_composer(
     run_id: Option<&str>,
     compose: impl FnOnce(&ReviewComposer<'_>) -> Response,
 ) -> Response {
-    // The rule's bounds ride on each row; a corpus that is not there shows none.
+    let corpus = load_review_corpus().await;
+    with_composer_using(state, id, run_id, corpus.as_ref(), compose)
+}
+
+/// The rule corpus the review screens and the decision route read: the rule's bounds ride on each
+/// row, and a corpus that is not there shows none. One loader, so the screens, the route and the
+/// release gate agree on which rows are critical at export.
+pub(crate) async fn load_review_corpus() -> Option<camerata_rules::RuleSet> {
     let dir = camerata_rules::corpus_path();
-    let corpus = if dir.exists() {
+    if dir.exists() {
         let (set, errs) = camerata_rules::load_corpus_lenient(&dir).await;
         crate::log_corpus_load_errors("review rows", &errs);
         Some(set)
     } else {
         None
-    };
-    with_composer_using(state, id, run_id, corpus.as_ref(), compose)
+    }
 }
 
 /// [`with_composer`] with the corpus already in hand.
