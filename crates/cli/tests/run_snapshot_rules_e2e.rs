@@ -29,6 +29,7 @@ async fn old_run() -> (String, PathBuf) {
     let store = rs::RunStore::create(rs::NewRun {
         pin: rs::engine_pin::EnginePin::for_run(Some(&live), &Default::default()),
         rules: Some(&live),
+        restarted_from: None,
         project_key: "acme-cli-backfill".to_string(),
         repos: vec![("acme/one".to_string(), repo.path().to_path_buf())],
         models: rs::ModelsRecord {

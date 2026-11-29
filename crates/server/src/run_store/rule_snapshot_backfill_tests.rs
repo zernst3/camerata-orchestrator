@@ -42,6 +42,7 @@ fn run_without_snapshot(pinned: Option<&RuleSet>) -> crate::run_store::RunRecord
     let store = RunStore::create(NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(pinned, &Default::default()),
         rules: pinned,
+        restarted_from: None,
         project_key: "acme-backfill".to_string(),
         repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
         models: ModelsRecord {

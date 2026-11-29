@@ -1701,6 +1701,12 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   the banner says "This scan was not saved, so it cannot be resumed. Run it again."
 - If the app closes mid-scan, the next open of the project shows **This inspection was interrupted**
   (or **did not finish**) with **Run what remains**. Details and exit codes are in §11a.
+- **The build that starts an inspection finishes it.** Every unfinished inspection the app lists says
+  `Started on build <12 characters>`. One started on another build of Camerata shows why it cannot be
+  continued here (and, when known, the folder of the build that can) in place of **Run what
+  remains**. For one started in the app, **Start again on this build** starts it again from scratch
+  as a new inspection on this build: nothing the other build stored is reused, so every call is paid
+  for again, and the old run is left as it was.
 
 **8. CLI backend or API backend.** The **API** backend calls the Anthropic Messages API directly,
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
@@ -2695,6 +2701,15 @@ writes nothing. A folder with a rule file that does not load, an empty or missin
 with no recorded rule library are refused too. A run that already keeps a snapshot that verifies is
 left as it is. A refusal prints the reason and exits 1. The app picks the snapshot up at the
 inspection's next export. `camerata run <RUN-ID>` still reads as before.
+
+**Which build made it.** The package names the build of Camerata that made the inspection, even
+when a later build exports it. The PDF's last page says "Inspected with Camerata <version> (reference
+<12 characters>)." `manifest.json` records the inspection's build (`scanned_with`) and the package's
+(`package_built_with`). An internal package's `README.txt` says `Scanned with and package built
+with: ...` when they are the same build, or `Scanned with: ...` then `Package built with: ...` when
+they differ (`Scanned with: not recorded` for an inspection saved before builds were recorded), with
+`(built with uncommitted changes)` after a build that had them. A client `README.txt` carries no build
+line. Exporting on another build changes no finding row and calls no model.
 
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
@@ -3934,7 +3949,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "No progress for 2m ... scan may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop scan**. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
-| "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it). | Read the reason. For a different version, start a new run. |
+| "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it). | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. |
 | "This scan was not saved, so it cannot be resumed. Run it again." | The run was never saved. | Run it again. |
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**. |
 | Exit code 4 / 5 / 6 / 3 (command line) | Spend limit / AI service unreachable / incomplete for another reason / release gate refused (§11a). | See the table in §11a. |

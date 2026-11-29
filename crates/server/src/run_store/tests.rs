@@ -145,6 +145,7 @@ fn new_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
         estimate_usd: Some(10.0),
         include_alternatives: true,
         origin: RunOrigin::Cli,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap()
@@ -817,6 +818,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         engine_version: engine_version(),
         pin: None,
         reruns: Vec::new(),
+        restarted_from: None,
         project_key: project.to_string(),
         repos: vec![RepoRecord {
             name: "a/b".to_string(),
@@ -1755,6 +1757,7 @@ fn cockpit_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
         estimate_usd: Some(10.0),
         include_alternatives: false,
         origin: RunOrigin::Cockpit,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap()
@@ -1859,6 +1862,7 @@ fn the_listing_holds_only_the_runs_the_caller_says_belong_to_the_project() {
         estimate_usd: None,
         include_alternatives: false,
         origin: RunOrigin::Cockpit,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap();
@@ -3996,3 +4000,7 @@ fn the_stored_spend_counts_the_agent_finders_stored_pieces_once() {
         journal::stored_spend(dir.path())
     );
 }
+/// Issue #341, steps B and C: the build a saved run was started on, as the app lists it and as
+/// the package states it.
+#[path = "build_listing_tests.rs"]
+mod build_listing;

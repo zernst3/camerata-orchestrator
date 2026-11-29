@@ -363,6 +363,7 @@ pub async fn rescan_changes(
             resume_run: None,
             // The delta rescan carries no spend limit of its own yet (a follow-up of #564).
             spend_checks: false,
+            restarted_from: None,
         },
     )
     .await;

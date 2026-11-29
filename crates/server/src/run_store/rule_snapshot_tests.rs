@@ -245,6 +245,7 @@ fn new_run(
     RunStore::create(NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(pin_rules, &Default::default()),
         rules: kept,
+        restarted_from: None,
         project_key: "acme-snapshot".to_string(),
         repos: vec![("acme/api".to_string(), repo.to_path_buf())],
         models: ModelsRecord {

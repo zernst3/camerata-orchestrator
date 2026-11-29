@@ -87,6 +87,7 @@ async fn fixture(
         let store = RunStore::create(NewRun {
             pin: crate::run_store::engine_pin::EnginePin::for_run(Some(kept), &Default::default()),
             rules: Some(kept),
+            restarted_from: None,
             project_key: "acme-snapshot".to_string(),
             repos: vec![("acme/portal".to_string(), repo.path().to_path_buf())],
             models: ModelsRecord {
