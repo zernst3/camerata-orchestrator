@@ -339,15 +339,30 @@ pub fn read_run_dir(run_dir: &Path) -> Result<RunSnapshot, SnapshotRefusal> {
 
 /// [`read_run_dir`] for the run `run_id` in this user's run store.
 pub fn read_run(run_id: &str) -> Result<RunSnapshot, SnapshotRefusal> {
+    read_run_dir(&checked_run_dir(run_id)?)
+}
+
+// ── Backfill: the snapshot of a run made before snapshots were kept ─────────────────────────
+
+mod backfill;
+pub use backfill::{backfill, BackfillRefusal, Backfilled};
+
+/// The folder of the run `run_id` in this user's run store, refusing anything that is not a
+/// plain run id (so a run id can never name a path outside the store).
+fn checked_run_dir(run_id: &str) -> Result<PathBuf, SnapshotRefusal> {
     if run_id.trim().is_empty() || run_id.contains(['/', '\\']) || run_id.starts_with('.') {
         return Err(SnapshotRefusal::new(
             Some(run_id),
             RefusalKind::RunUnreadable("it is not a run id".to_string()),
         ));
     }
-    read_run_dir(&super::runs_dir().join(run_id))
+    Ok(super::runs_dir().join(run_id))
 }
 
 #[cfg(test)]
 #[path = "rule_snapshot_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "rule_snapshot_backfill_tests.rs"]
+mod backfill_tests;

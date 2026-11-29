@@ -2672,6 +2672,15 @@ snapshot (one saved before snapshots existed), or whose snapshot does not verify
 export, and the refusal names the command that saves one: `camerata run snapshot-rules --run <RUN-ID>
 --from <RULE LIBRARY FOLDER>`. A review screen with no verified snapshot shows no rule data.
 
+`camerata run snapshot-rules --run <RUN-ID> --from <RULE LIBRARY FOLDER>` saves the snapshot for such
+a run from a rule library folder (for example the `rules/` folder of the Camerata commit the run was
+made on). It loads the folder the way an inspection does and writes the snapshot only when the
+folder's rule digest equals the one the run recorded; otherwise it refuses, names both digests and
+writes nothing. A folder with a rule file that does not load, an empty or missing folder, and a run
+with no recorded rule library are refused too. A run that already keeps a snapshot that verifies is
+left as it is. A refusal prints the reason and exits 1. The app picks the snapshot up at the
+inspection's next export. `camerata run <RUN-ID>` still reads as before.
+
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
 handling note (who the report is for, and not to forward it outside that company without consent).

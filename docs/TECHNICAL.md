@@ -8573,7 +8573,16 @@ citations any more. A review screen without a verified snapshot shows no rule da
 `camerata inspect` whose run folder could not be created goes on and keeps its sealed report beside
 its ledger (#561); it keeps its snapshot there too (`<state>/rules/sha256-<hex>.json`, written from
 the rules it loaded, `snapshot_beside_ledger`) and its export reads that back with the same verified
-read. A client run never starts without a run folder. Renderer,
+read. A client run never starts without a run folder.
+
+*Backfill.* A run made before snapshots were kept is given one with `camerata run snapshot-rules
+--run <id> --from <rule library folder>` (`rule_snapshot::backfill`, in its own module
+`rule_snapshot/backfill.rs` because it loads an operator-named folder and is not an export path;
+shared, so the app can call it too). It loads the folder the way an inspection loads its library and refuses, writing nothing,
+unless every rule file loads and the folder's digest equals the run's pinned rule digest; a run
+with no pin, no rule library or an id that is a path is refused, and a run that already keeps a
+snapshot that verifies is left as it is. An app inspection made from the run picks the snapshot up
+at its next export and keeps a copy of it. Renderer,
 wording and format fixes in a newer build apply to an older run; the rule content stays the
 inspection's.
 
