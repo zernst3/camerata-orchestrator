@@ -159,6 +159,17 @@ pub fn kept_out_for_node(
 /// Every row the release gate refuses for `reviewed`, by kind. Rows are in the order of the
 /// report's rows within each kind, kinds in the order the gate runs its checks.
 pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
+    gate_holds_with_shown(reviewed, &std::collections::HashSet::new())
+}
+
+/// [`gate_holds`], and also every row the exports SHOW at critical (`shown_critical`, the Place ids
+/// of [`crate::xlsx_export::shown_critical_site_ids_of`]) whatever its stored severity says: the
+/// release gate holds those rows to a decision, so the panel and the review screens list them
+/// too (#615).
+pub fn gate_holds_with_shown(
+    reviewed: &ReviewedReport,
+    shown_critical: &std::collections::HashSet<String>,
+) -> ExportGateView {
     let findings = &reviewed.report().findings;
     let discarded = &reviewed.report().discarded;
 

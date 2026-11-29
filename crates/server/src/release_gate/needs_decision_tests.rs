@@ -1166,3 +1166,46 @@ fn a_fix_decision_elsewhere_does_not_decide_a_row_inherited_from_a_rule() {
     let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
     assert_eq!(undecided_paths(&reviewed), vec!["src/admin.rs".to_string()]);
 }
+
+// ── a row shown at critical only at export is held and listed (#615) ────────────────────────────
+
+/// A stored-medium row the export raises to critical (its Place id is in the shown set) is listed
+/// by the panel's hold list, as the gate's own check refuses it, so a screen that skips held rows
+/// in a bulk action skips it too.
+#[test]
+fn a_row_shown_critical_only_at_export_is_listed_as_held() {
+    use camerata_api_types::review_view::HoldReason;
+    let mut row = unsure_medium();
+    row.needs_review = false;
+    row.confidence = None;
+    let sealed = report_with(row).seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let key = sealed
+        .findings
+        .iter()
+        .find(|f| f.path == "src/cache.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    let reasons = |view: &camerata_api_types::review_view::ExportGateView| -> Vec<HoldReason> {
+        view.held
+            .iter()
+            .filter(|h| h.key == key)
+            .map(|h| h.reason)
+            .collect()
+    };
+    assert!(reasons(&holds::gate_holds(&reviewed)).is_empty());
+    let shown = std::collections::HashSet::from([crate::report_export::site_id(&key)]);
+    assert_eq!(
+        reasons(&holds::gate_holds_with_shown(&reviewed, &shown)),
+        vec![HoldReason::CriticalWithoutDecision]
+    );
+    // The gate's own check agrees: it refuses the same row.
+    let shown_refs: std::collections::HashSet<&str> = shown.iter().map(String::as_str).collect();
+    let problems = needs_decision::critical_or_unsure_without_decision(
+        &reviewed.report().findings,
+        &reviewed,
+        &shown_refs,
+    );
+    assert_eq!(problems.len(), 1);
+}
