@@ -1771,7 +1771,11 @@ fn the_tree_the_export_and_the_gate_count_one_place_for_each_package_in_a_lockfi
     let advisory_places = tree
         .places
         .iter()
-        .filter(|p| p.rules.iter().any(|r| r == crate::dep_audit::DEP_AUDIT_RULE_ID))
+        .filter(|p| {
+            p.rules
+                .iter()
+                .any(|r| r == crate::dep_audit::DEP_AUDIT_RULE_ID)
+        })
         .count();
     assert_eq!(advisory_places, 3, "the tree: one place for each package");
     let (entries, report_json) = export_of(report);
@@ -1798,8 +1802,14 @@ fn the_gates_place_key_tells_two_packages_of_one_lockfile_apart() {
         r
     };
     use super::counts_check::place_key_of;
-    assert_ne!(place_key_of(&row(Some("qs"))), place_key_of(&row(Some("lodash"))));
-    assert_eq!(place_key_of(&row(Some("qs"))), place_key_of(&row(Some("qs"))));
+    assert_ne!(
+        place_key_of(&row(Some("qs"))),
+        place_key_of(&row(Some("lodash")))
+    );
+    assert_eq!(
+        place_key_of(&row(Some("qs"))),
+        place_key_of(&row(Some("qs")))
+    );
     // An export that predates the field has no key to read and keeps the old key: one place for
     // the whole lockfile and rule.
     assert_eq!(place_key_of(&row(None)), place_key_of(&row(Some(""))));
