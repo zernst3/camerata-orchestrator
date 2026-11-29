@@ -4032,8 +4032,8 @@ The deterministic floor and checkers still read RAW code (they must find the sec
 **The gate** (`server/src/release_gate.rs`). `build_product_package` is the one assembly of a
 product export and `release` is the ONLY function that returns zip bytes (HTTP `export_product`,
 `camerata inspect --export` and the sample generator all use it; source-grep tests pin
-`build_product_zip(` and `compile_pdf_from_data(`). `release` zips, then runs **19 checks** (`CheckId::ALL` in `crates/server/src/release_gate/report.rs`,
-updated 2026-11-19; the first version had nine) over the archive it built and over the package's own
+`build_product_zip(` and `compile_pdf_from_data(`). `release` zips, then runs **21 checks** (`CheckId::ALL` in `crates/server/src/release_gate/report.rs`,
+updated 2026-11-28; the first version had nine) over the archive it built and over the package's own
 rows. The label is what the operator reads in `[brackets]` and in the "Release checks" line:
 
 | # | Check (label) | What it holds |
@@ -4054,9 +4054,29 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
 | 16 | unsynced reviewer changes | the review screen holds no change the decision store has not accepted (an undo whose revoke has not landed would export the decision the reviewer took back) |
-| 17 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each, the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
-| 18 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 19 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
+| 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
+| 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each, the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
+| 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
+| 20 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
+| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders, or a repo's clone folder. A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+
+**Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
+warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
+(`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
+text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
+(10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
+content part of finding content (6), client text style (19), and the incomplete run refusal inside the
+manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
+tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
+the rest of the manifest check, provenance (with the rule that an internal README carries the
+provenance lines), unsynced reviewer changes (16), one fix per row, internal notes kept out and
+operator paths kept out.
+
+**The headless export.** `camerata inspect` has no reviewer, so its package carries no decisions
+(`json/decisions.json` holds none). A client export with any critical, unsure, unverified, restored,
+split-out or split-rule row is therefore refused by the gate and `inspect` exits 3 by design: those rows
+need a decision that only the review screen can record. An internal run (`--internal`) is released with
+`release_internal` and skips those checks.
 
 The
 comparison logic is production code the export tests call. A refusal is a `GateFailure`: its
@@ -4081,7 +4101,6 @@ file and an unexpected one). `<stem>` is `camerata-inspection-{repo}-{sha}`.
 | `manifest.json` | the list of files with a checksum for each, written last over the final bytes (it never lists itself), and the provenance |
 | `csv/<dataset>.csv` and `json/<dataset>.json` | one pair for each of eight datasets (`DATASETS`): `all-findings`, `deviations`, `conventions`, `not-assessed`, `dependencies`, `false-positives`, `coverage`, `rules-applied`. `all-findings` holds the same rows as `json/inspection.json`, flat. |
 | `csv/tickets.csv` | one ticket for each fix that still has places to change, with columns for a Jira, Linear or GitHub Issues import (title, description, priority, labels, estimate, group id, places, place list). A place ruled out or accepted as a risk is on no ticket. No JSON sibling. |
-| `csv/triage-log.csv` | optional and off by default; admitted when present |
 
 An internal package (`--internal`, `ReportOptions.internal`) is the operator's own review copy. It
 carries what the client package must not: the review flags (Possible false positive, a column in the
@@ -5176,18 +5195,18 @@ export ZIP the UI's export button makes. No BFF, no UI. A client engagement is t
 
 | Flag | Default | What it does |
 |---|---|---|
-| `--repo <PATH>` | required unless `--resume` | The repo's local working tree. Repeat it to inspect several repos as ONE project (one scan, one report, one cache, one ledger). |
+| `--repo <PATH>` | required unless `--resume`, `--rerun-deterministic` or `--recheck-saved` | The repo's local working tree. Repeat it to inspect several repos as ONE project (one scan, one report, one cache, one ledger). |
 | `--repo-name <OWNER/REPO>` | a lone repo is named for its folder | The repo's name, one per `--repo` in the same order. It tags every finding and keys the cache. Required when more than one `--repo` is given (a folder name is not a repository name, and two repos can share one). Each name must be a valid `OWNER/REPO` and unique. |
-| `--export <PATH>` | required unless `--resume` | Where to write the ZIP. Its parent directory must already exist. With `--resume`, defaults to where the saved run was to write it. |
-| `--client <NAME>` | required unless `--resume` | Who the inspection is for. Printed in the export's confidentiality line on every PDF page and workbook sheet ("Confidential, prepared for <client> on <date>"). Checked before anything is read or spent. |
+| `--export <PATH>` | required unless `--resume`, `--rerun-deterministic` or `--recheck-saved` | Where to write the ZIP. Its parent directory must already exist. With one of those three flags, defaults to where the saved run was to write it. |
+| `--client <NAME>` | required unless `--resume`, `--rerun-deterministic` or `--recheck-saved` | Who the inspection is for. Printed in the export's confidentiality line on every PDF page and workbook sheet ("Confidential, prepared for <client> on <date>"). Checked before anything is read or spent. |
 | `--backend api\|cli` | `api` | `api` is the Anthropic Messages API with the key saved in the app (the Keychain), or `ANTHROPIC_API_KEY` as the fallback. `cli` is the operator's own Claude Code subscription, for internal runs only: it needs `--internal`. An `api` run with no key fails and names the fix. It never falls back to the CLI. |
-| `--batch` | off | Force the Message Batches path (about half price on scan tokens, results only when the whole batch completes). Requires `--backend api` and a key. Exclusive with `--realtime`. |
+| `--batch` | off as a flag, but on the API backend a batchable stage already batches unless `batch_default` is switched off | Force the Message Batches path (about half price on scan tokens, results only when the whole batch completes). Requires `--backend api` and a key. Exclusive with `--realtime`. The finder, the clone judge and the deep tier never batch (section 6k). |
 | `--realtime` | off | Force real time (parallel) calls at the full price. |
 | `--model <ID>` | Sonnet 5.5 | The scan model (audit pass). The help says "the project-less model floor", which is `DEFAULT_MODEL`. |
 | `--calibration-model <ID>` | Opus 5.5 | Stage 1. The help says "the project-less model floor"; the code default is `STAGE1_DEFAULT_MODEL`. |
 | `--fix-model <ID>` | unset | The fix stage. Unset: Haiku 5.5 while `fix_on_haiku` is on, else the calibration model, else the scan model. |
 | `--clone-judge-model <ID>` | Haiku 5.5 | The duplicate-code checker. |
-| `--group-review-model <ID>` | Fable 5.2 | The group reviewer (stage 2). |
+| `--group-review-model <ID>` | Opus 5.5 (`STAGE2_DEFAULT_MODEL`) | The group reviewer (stage 2). |
 | `--dup-check-model <ID>` | Sonnet 5.5 | The possible-duplicate check. |
 | `--escalation-rate <PER-KLOC>` | 1.0 | Escalations the group reviewer may put in the architect's queue per 1,000 counted lines. Must be zero or a positive finite number. |
 | `--escalation-floor <N>` | 20 | The fewest escalations a run may carry. |
@@ -5198,11 +5217,17 @@ export ZIP the UI's export button makes. No BFF, no UI. A client engagement is t
 | `--internal` | off (so a client engagement) | Not a client engagement: the maintainer's own development. Without it, `--backend cli` and OpenRouter models are refused before any file is read; the repository's own code is never executed; an incomplete run exports nothing. With it, an incomplete run is exported and marked INTERNAL INCOMPLETE. |
 | `--run-client-tooling` | off | Opt in to steps that execute the client's own code on a client engagement (today the `cargo clippy` preview, which builds the crate and so runs its build scripts and procedural macros). Recorded in the ledger and stated in the report. |
 | `--consensus` | off | Run the AI audit three times and keep only the findings at least two runs report (`CONSENSUS_PASSES` 3, `CONSENSUS_QUORUM` 2). About three times the AI cost. Not with `--finder agent`. |
-| `--finder engine\|agent` | `engine` | Which finder reviews the code (section 6e). |
-| `--finder-model <ID>` | Fable 5.2 | The agent finder's model. |
+| `--finder engine\|agent` | `agent` (`default_value = "agent"`) | Which finder reviews the code (section 6e). The agent finder cannot be combined with `--consensus` and needs `--full` when an earlier inspection of the same code exists; pass `--finder engine` for either. |
+| `--finder-model <ID>` | Opus 5.5 (`FINDER_DEFAULT_MODEL`) | The agent finder's model. |
 | `--finder-force-pieces <K>` | unset | Internal runs only: cut every unit into at least K pieces. Needs `--internal` and `--finder agent`. |
 | `--compare-with <STATE-FOLDER>` | unset | After the run, compare its problems with those an earlier agent finder run left in that state folder and write the difference beside the ledger. Never in the export. |
+| `--exclude <GLOB>` | none (repeatable) | A file the client and the operator agreed is not part of the inspection: a glob matched against `<repo name>/<path within the repo>`. An excluded file is not read, counted or billed and is listed as excluded by agreement. Same patterns as `camerata count --exclude`. |
 | `--resume <RUN-ID\|latest>` | unset | Run only what remains of a saved run (section 14). `latest` is the newest run with work left that was started from the command line (with `--repo`, the newest of those repos). `--export` and `--max-cost-usd` may be given again. Everything else is the saved run's. |
+| `--rerun-deterministic <RUN-ID\|latest>` | unset | Rerun the deterministic stages of a saved run on this build with no model call (section 6k). Conflicts with `--resume`. No key is read. `--export` may be given again. |
+| `--recheck-saved <RUN-ID\|latest>` | unset | Finish a saved, incomplete run on this build from its saved report (section 6k). Conflicts with `--resume`, `--rerun-deterministic` and `--plan-only`. No key is read unless `--reask-failed-judge` makes a call. |
+| `--reask-failed-judge[=COUNT]` | off; bare flag means 5 (`REASK_DEFAULT_COUNT`) | Only with `--recheck-saved`, and the value needs an equals sign (`--reask-failed-judge=3`). Ask a failed clone check part again, at most COUNT calls. |
+| `--dry-run` | off | Only with `--recheck-saved`. Print what the recheck would do and stop: no call, no credential, nothing written. |
+| `--plan-only` | off | Print what a real run would take on and stop (section 6k). No model call, no network call, no credential, nothing saved. Conflicts with `--resume`, `--rerun-deterministic` and `--recheck-saved`. |
 | `--bff-url <URL>` (global) | `CAMERATA_BFF_URL`, else `http://127.0.0.1:8787` | Used only by the HTTP adapter subcommands. Ignored by `inspect`. |
 
 **No model comes from the environment.** The environment variables the CLI does read are not model
@@ -5223,11 +5248,11 @@ Hand-written files of a type the inspection does not read yet are the one list `
 
 * `CAMERATA_DISABLE_DEP_AUDIT` (turns the dependency audit off; a test seam, never for production), `dep_audit.rs`;
 * `CAMERATA_NO_KEYCHAIN` (do not read the OS keychain; a test seam that adds no credential source), `crates/llm/src/credentials.rs`;
-* `CAMERATA_EXPORT_TRIAGE_LOG` (`1` or `true` adds the optional `csv/triage-log.csv` to an export), `CAMERATA_REPORT_BRAND` and `CAMERATA_REPORT_PREPARED_BY` (standing defaults for the export's brand and prepared by lines when the export dialog posts none), `report_export.rs`.
+* `CAMERATA_EXPORT_TRIAGE_LOG` (when set, `camerata inspect` writes the operator's triage log beside the export zip as `<zip stem>-triage-log-INTERNAL.csv`; the triage log is never inside a package, and the release gate refuses a package that carries `csv/triage-log.csv`), `CAMERATA_REPORT_BRAND` and `CAMERATA_REPORT_PREPARED_BY` (standing defaults for the export's brand and prepared by lines when the export dialog posts none), `report_export.rs`.
 
 **Refusals before anything is read or spent** (`validate_args`): `--client` blank; `--repo` not a
 directory or given twice; `--repo-name` count or format wrong; `--export` parent missing;
-`--batch` with `--realtime`; `--batch` without `--backend api` or without a key; a bad
+`--batch` with `--realtime`; `--batch` without `--backend api` or without a key; `--reask-failed-judge` or `--dry-run` without `--recheck-saved`; `--recheck-saved`, `--rerun-deterministic` or `--resume` together; a bad
 `--efficiency` entry or spend limit; the finder combinations of section 6e; the client lock
 (section 6f).
 
@@ -7037,8 +7062,8 @@ A model is never read from the environment or a `.env` file. The sources, in ord
    wins over the project's setting for that run (`RunControls::fill_models_from_project` fills only
    what the run was not given).
 3. The built-in default: `DEFAULT_MODEL` (`claude-sonnet-5-5`, Sonnet 5.5) for the scan and the
-   duplicate check; Opus 5.5 (`claude-opus-5-5`) for calibration (stage 1); Fable 5.2
-   (`claude-fable-5-2`) for the group reviewer (stage 2) and the agent finder; Haiku 5.5
+   duplicate check; Opus 5.5 (`claude-opus-5-5`) for calibration (stage 1), for the group reviewer (stage 2,
+   `STAGE2_DEFAULT_MODEL`) and for the agent finder (`FINDER_DEFAULT_MODEL`); Haiku 5.5
    (`claude-haiku-5-5`) for the fix stage (while `fix_on_haiku` is on) and the clone judge; and Opus
    5.5 for the tier map's strongest band (`fleet::tier::default_strongest_model`). Older ids stay
    selectable and priced.
