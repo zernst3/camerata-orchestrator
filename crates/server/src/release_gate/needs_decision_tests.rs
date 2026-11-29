@@ -990,3 +990,139 @@ fn the_strings_the_exports_print_for_a_severity_edit_follow_the_text_rules() {
     assert!(!problem.contains("positive, or"), "{problem}");
     assert!(!crate::xlsx_export::vocabulary::SEVERITY_SET_BY_REVIEWER.contains(','));
 }
+
+// ── a decision on a Fix covers its critical and unsure rows (#611) ──────────────────────────────
+
+/// A second critical row, in another file, so a Fix can hold an outlier.
+fn second_critical() -> Finding {
+    let mut f = critical_below_the_line();
+    f.path = "src/billing.rs".to_string();
+    f.line = 12;
+    f.snippet = "run(format!(\"drop {}\", table))".to_string();
+    f
+}
+
+/// The undecided rows of `reviewed`, as their paths.
+fn undecided_paths(reviewed: &crate::report_export::ReviewedReport) -> Vec<String> {
+    let mut paths: Vec<String> = needs_decision::undecided(&reviewed.report().findings, reviewed)
+        .map(|(f, _)| f.path.clone())
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// The two critical rows of a sealed report, by key: (admin, billing).
+fn two_critical_keys(sealed: &ScanReport) -> (String, String) {
+    let key = |path: &str| {
+        sealed
+            .findings
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap()
+            .site_key
+            .clone()
+    };
+    (key("src/admin.rs"), key("src/billing.rs"))
+}
+
+/// A node decision on `node_id` that covers `covered` and leaves `left_out` out, with the
+/// per-site record it writes for each covered row.
+fn group_decision(
+    node_id: &str,
+    covered: &[&str],
+    left_out: &[&str],
+) -> Vec<camerata_api_types::decisions::Decision> {
+    use camerata_api_types::decisions::{DecisionState, Scope};
+    let mut node = node_record(node_id, DecisionState::Confirmed, "dec-0", None);
+    node.scope = Scope::Node(node_id.to_string());
+    node.applies_to = covered.iter().map(|k| k.to_string()).collect();
+    node.except = left_out.iter().map(|k| k.to_string()).collect();
+    let mut records = vec![node];
+    for (i, key) in covered.iter().enumerate() {
+        records.push(node_record(
+            key,
+            DecisionState::Confirmed,
+            &format!("dec-0.{i:05}"),
+            Some("dec-0"),
+        ));
+    }
+    records
+}
+
+#[test]
+fn a_fix_decision_covers_its_critical_rows() {
+    let mut report = report_with(critical_below_the_line());
+    report.findings.push(second_critical());
+    let sealed = report.seal();
+    let (admin, billing) = two_critical_keys(&sealed);
+    let records = group_decision("fix:0123456789ab", &[&admin, &billing], &[]);
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), Vec::<String>::new());
+}
+
+#[test]
+fn a_sub_group_decision_covers_its_critical_rows_too() {
+    let sealed = report_with(critical_below_the_line()).seal();
+    let (admin, _) = two_critical_keys_one(&sealed);
+    let records = group_decision("sub:SEC-NO-RAW-SQL-CONCAT-1/3", &[&admin], &[]);
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), Vec::<String>::new());
+}
+
+fn two_critical_keys_one(sealed: &ScanReport) -> (String, ()) {
+    let key = sealed
+        .findings
+        .iter()
+        .find(|f| f.path == "src/admin.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    (key, ())
+}
+
+/// The outlier the reviewer left out of the Fix decision stays undecided: the gate refuses it.
+#[test]
+fn a_fix_decision_leaves_an_outlier_undecided() {
+    let mut report = report_with(critical_below_the_line());
+    report.findings.push(second_critical());
+    let sealed = report.seal();
+    let (admin, billing) = two_critical_keys(&sealed);
+    let records = group_decision("fix:0123456789ab", &[&admin], &[&billing]);
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), vec!["src/billing.rs".to_string()]);
+}
+
+/// Only a Fix or a rule group is read as the reviewer looking at the rows: a rule, an area and a
+/// place are not.
+#[test]
+fn a_rule_area_or_place_decision_still_does_not_decide_a_critical() {
+    let sealed = report_with(critical_below_the_line()).seal();
+    let (admin, _) = two_critical_keys_one(&sealed);
+    for node in ["rule:SEC-NO-RAW-SQL-CONCAT-1", "cat:security", "place:0123456789ab"] {
+        let records = group_decision(node, &[&admin], &[]);
+        let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+        assert_eq!(
+            undecided_paths(&reviewed),
+            vec!["src/admin.rs".to_string()],
+            "{node}"
+        );
+    }
+}
+
+/// A revoked Fix decision decides nothing, and neither does an inherited record whose node
+/// record does not list the row.
+#[test]
+fn a_revoked_or_unlisted_fix_decision_does_not_decide_a_critical() {
+    let sealed = report_with(critical_below_the_line()).seal();
+    let (admin, _) = two_critical_keys_one(&sealed);
+    let mut revoked = group_decision("fix:0123456789ab", &[&admin], &[]);
+    for r in &mut revoked {
+        r.revoked_at = Some("2026-11-05T09:00:00Z".to_string());
+    }
+    let reviewed = crate::report_export::apply_overlay(&sealed, &revoked, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), vec!["src/admin.rs".to_string()]);
+    let mut unlisted = group_decision("fix:0123456789ab", &[&admin], &[]);
+    unlisted[0].applies_to.clear();
+    let reviewed = crate::report_export::apply_overlay(&sealed, &unlisted, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), vec!["src/admin.rs".to_string()]);
+}

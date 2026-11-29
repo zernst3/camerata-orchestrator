@@ -24,10 +24,16 @@
 //! A severity edit the reviewer made on the row itself counts as the row's decision, whichever way
 //! the severity moved; an edit of any other field does not.
 //!
-//! A decision made only as part of a group does not count for a critical or an unsure row: the
-//! effective record must be the row's own (`inherited_from` empty), and every such row is kept out
-//! of group decisions ([`super::holds`]), decided or not, so a later group decision cannot
-//! overwrite a decision made in person.
+//! A decision made only as part of a group does not count for a critical or an unsure row, with
+//! one exception (#611): a decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for
+//! the rows it covers. The reviewer sees every critical and unsure member of the node before
+//! deciding, the node record lists the rows covered and the outliers left out, and each covered
+//! row keeps its own record, so the trail stays per row. An outlier left out stays undecided and
+//! the gate refuses it. A rule, an area and a place decision never count. The rule reads only
+//! stored rows and records, so a saved run is gated the same way on a recheck.
+//!
+//! A row already decided in person is kept out of a later group decision ([`super::holds`]), so
+//! a group decision cannot overwrite it.
 
 use super::evidence::ReviewerDecisions;
 use super::Problem;
@@ -73,9 +79,32 @@ fn decided_in_person(f: &Finding, reviewed: &ReviewedReport) -> bool {
     }
     let effective = camerata_api_types::decisions::effective_by_key(reviewed.records());
     match effective.get(f.site_key.as_str()) {
-        Some(record) => record.inherited_from.is_none(),
+        Some(record) => match &record.inherited_from {
+            None => true,
+            Some(parent) => decided_with_its_fix(parent, reviewed),
+        },
         None => reviewed.has_decision(f),
     }
+}
+
+/// Whether the group decision `parent` is one the reviewer made on a Fix or a rule group (#611).
+/// The review screen lists every critical and unsure member of the node before the decision, and
+/// the decision names the rows it covers (`applies_to`) and the ones it left out (`except`), so a
+/// row it covers was decided by a person who was shown it. A rule, an area and a place are not:
+/// they hold rows of different causes the reviewer is not shown together. The caller has already
+/// found the row's record live, and a live record inherited from a node is only live while its
+/// node record is live and lists the row, so the node record is found and checked here.
+fn decided_with_its_fix(parent: &str, reviewed: &ReviewedReport) -> bool {
+    reviewed.records().iter().any(|d| {
+        d.id == parent
+            && d.is_active()
+            && matches!(&d.scope, camerata_api_types::decisions::Scope::Node(id) if is_fix_scope(id))
+    })
+}
+
+/// A node id the reviewer decides as a Fix or a rule group.
+pub(crate) fn is_fix_scope(node_id: &str) -> bool {
+    node_id.starts_with(crate::review_tree::FIX_PREFIX) || node_id.starts_with("sub:")
 }
 
 /// The rows shown at critical severity or marked unsure that `reviewed` has no decision of their
