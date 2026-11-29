@@ -384,7 +384,7 @@ jobs:
   # tests of the run into the job summary.
   govern:
     name: Camerata governs its own code
-    needs: [paths, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests]
+    needs: [paths, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests, deny]
     if: always()
     runs-on: ubuntu-latest
     steps:
