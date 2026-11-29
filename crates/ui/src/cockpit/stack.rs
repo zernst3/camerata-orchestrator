@@ -799,7 +799,7 @@ mod tests {
     fn defect(line: usize) -> FindingView {
         serde_json::from_value(serde_json::json!({
             "repo": "me/api", "path": "src/a.rs", "line": line, "rule_id": "SQL-1",
-            "severity": "critical", "snippet": format!("code at {line}"), "detail": "d",
+            "severity": "high", "snippet": format!("code at {line}"), "detail": "d",
             "status": "active", "kind": "defect"
         }))
         .expect("fixture")
