@@ -604,6 +604,8 @@ pub struct StoredAttempt {
     /// Which of the given keys, and which slot in its file: the order within one attempt.
     pub key_index: usize,
     pub slot: usize,
+    /// When the call was recorded (RFC 3339).
+    pub at: String,
 }
 
 /// Every stored call under any of `keys` (the first ask and its repair, say), in the order they
@@ -625,6 +627,7 @@ pub fn stored_attempts(dir: &Path, keys: &[&str]) -> Vec<StoredAttempt> {
                     text: e.response.as_ref().map(|r| r.text.clone()),
                     key_index,
                     slot: *slot,
+                    at: e.at.clone(),
                 },
             ));
         }
