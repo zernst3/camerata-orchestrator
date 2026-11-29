@@ -107,7 +107,7 @@ pub fn place_subject(f: &Finding) -> &str {
 
 /// [`place_subject`] from the three facts it reads, for the export rows that carry no [`Finding`].
 pub fn place_subject_of<'a>(rule_id: &str, line: usize, snippet: &'a str) -> &'a str {
-    if false && line == 0 && rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
+    if line == 0 && rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
         snippet.rsplit_once('@').map_or("", |(name, _)| name)
     } else {
         ""

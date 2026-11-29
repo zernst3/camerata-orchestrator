@@ -1765,8 +1765,7 @@ pub fn build_report_json_with_counts(
     // The box lists only places that are First by the one place rule: a do-now row at a place
     // another row holds for a decision is not First, so the box is empty exactly when no problem
     // is First.
-    let mut buckets_at: std::collections::HashMap<(&str, &str, usize, &str), Vec<&str>> =
-        std::collections::HashMap::new();
+    let mut buckets_at: std::collections::HashMap<_, Vec<&str>> = std::collections::HashMap::new();
     for f in matrix
         .do_now
         .iter()

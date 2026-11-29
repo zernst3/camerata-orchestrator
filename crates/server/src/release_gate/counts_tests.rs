@@ -1760,7 +1760,11 @@ fn the_tree_the_export_and_the_gate_count_one_place_for_each_package_in_a_lockfi
     let tree_places = report.tree.as_ref().unwrap().places.len();
     let (entries, report_json) = export_of(report);
     assert_eq!(tree_places, 3, "the tree: one place for each package");
-    assert_eq!(report_json.counts.problems.total, 3, "the export");
+    // The export counts advisories as dependency rows, never as problem places (the Dependencies
+    // sheet holds them), so its place count has nothing for the lockfile; the gate recounts from
+    // the exported rows with the package in the key and finds the same.
+    assert_eq!(report_json.counts.rows.dependency, 6, "the export");
+    assert_eq!(report_json.counts.problems.total, 0, "the export's problem places");
     let problems = counts_problems(&entries, &report_json);
     assert!(problems.is_empty(), "the gate: {}", messages(&problems));
 }
@@ -1768,7 +1772,7 @@ fn the_tree_the_export_and_the_gate_count_one_place_for_each_package_in_a_lockfi
 #[test]
 fn an_export_that_predates_the_place_subject_field_still_gates() {
     let (mut entries, report_json) = export_of(lockfile_report(&["qs"]));
-    assert_eq!(report_json.counts.problems.total, 1);
+    assert_eq!(report_json.counts.rows.dependency, 2);
     for name in ["json/all-findings.json", "json/inspection.json"] {
         if entries.contains_key(name) {
             edit_json(&mut entries, name, |v| strip_subject(v));
