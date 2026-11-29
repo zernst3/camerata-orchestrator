@@ -151,6 +151,23 @@ pub(crate) fn undecided_as_shown<'a>(
         .filter(|(f, _)| !decided_in_person(f, reviewed))
 }
 
+/// The site keys of the rows the gate needs a decision on, decided or not: critical or unsure as
+/// stored, or shown critical at export (`shown_critical`, Place ids). The one set the review
+/// screens read, so a batch plan and the server agree on what a group decision leaves alone.
+pub fn needs_own_decision_keys(
+    findings: &[Finding],
+    shown_critical: &std::collections::HashSet<String>,
+) -> std::collections::HashSet<String> {
+    findings
+        .iter()
+        .filter(|f| {
+            why(f).is_some()
+                || shown_critical.contains(crate::report_export::site_id(&f.site_key).as_str())
+        })
+        .map(|f| f.site_key.clone())
+        .collect()
+}
+
 /// One problem per row shown at critical severity or marked unsure that has no decision. The
 /// release gate's own list: it reads the severity the package shows
 /// (`shown_critical`, from the findings export) as well as the stored one.

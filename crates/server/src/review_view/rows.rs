@@ -378,6 +378,7 @@ impl<'a> ReviewComposer<'a> {
                     .map_or_else(String::new, |t| format!("{}:{}", t.path, t.line)),
             }),
             held: self.hold_of(key),
+            needs_own_decision: self.needs_own.contains(key),
             review_level: self.inputs.reviewed.review_level(f).cloned(),
             added_by_reviewer: f
                 .captures

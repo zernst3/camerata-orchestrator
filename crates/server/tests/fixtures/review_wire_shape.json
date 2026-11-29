@@ -255,6 +255,7 @@
             "key": "string",
             "line": "number"
           },
+          "needs_own_decision": "bool",
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
@@ -458,6 +459,7 @@
           ],
           "merged_into": "null",
           "moved_from": "null",
+          "needs_own_decision": "bool",
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
@@ -566,6 +568,7 @@
           ],
           "merged_into": "null",
           "moved_from": "null",
+          "needs_own_decision": "bool",
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
@@ -820,6 +823,7 @@
           "key": "string",
           "line": "number"
         },
+        "needs_own_decision": "bool",
         "new_since_decision": "null",
         "path": "string",
         "place_id": "string",

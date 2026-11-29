@@ -464,6 +464,11 @@ pub struct SiteRow {
     pub merged_into: Option<MergedIntoView>,
     /// Why the release gate holds the row, when it does.
     pub held: Option<HoldReason>,
+    /// The release gate needs a decision on this row made on the row itself or with its Fix: it is
+    /// critical or marked unsure, as the gate reads it (export-time bounds included), decided or
+    /// not. A batch decision never overwrites such a row the reviewer decided alone.
+    #[serde(default)]
+    pub needs_own_decision: bool,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
     /// The reviewer added this finding.

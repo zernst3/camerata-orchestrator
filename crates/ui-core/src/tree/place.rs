@@ -154,6 +154,7 @@ pub fn place_plan(
         excluded_unticked: Vec::new(),
         covers_needing_decision: 0,
         carried_elsewhere: 0,
+        decided_alone: Vec::new(),
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {

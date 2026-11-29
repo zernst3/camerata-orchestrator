@@ -124,6 +124,8 @@ pub struct ReviewComposer<'a> {
     /// The rows the release gate refuses, and why (the first reason a row has).
     gate: ExportGateView,
     held: HashMap<String, HoldReason>,
+    /// The site keys of the rows the gate needs a decision on, decided or not.
+    needs_own: std::collections::HashSet<String>,
     verdicts: HashMap<&'a str, &'a EngineCheckVerdict>,
     /// The engine's reasons to doubt each kept row, worked out once for the report.
     fp: crate::possible_false_positive::FpIndex,
@@ -257,6 +259,10 @@ impl<'a> ReviewComposer<'a> {
             stale_edits,
             gate,
             held,
+            needs_own: crate::release_gate::needs_decision::needs_own_decision_keys(
+                &report.findings,
+                &shown,
+            ),
             verdicts,
             fp: crate::possible_false_positive::FpIndex::new(&report.findings),
             dup: crate::possible_duplicate::DupIndex::new(
