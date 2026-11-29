@@ -11,8 +11,12 @@ or filtered out. Only the runner and the scheduling change.
   profile also writes JUnit to `target/nextest/ci/junit.xml`.
 - **Doctests.** nextest does not run them, so every gate also runs `cargo test --doc`.
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
-  compiles the test binaries once (`cargo nextest archive`), and four `test` jobs each run a
-  quarter of them from that archive (`--partition count:i/4`). The `govern` job ("Camerata
+  compiles the test binaries once (`cargo nextest archive`), four `test` jobs each run a
+  quarter of them from that archive (`--partition count:i/4`), and a `test-long` job runs the one
+  very long test alone (the partitions exclude it by exact name, so every test runs exactly
+  once). The `verify-tests` job proves it: `scripts/compare-test-lists.sh` checks the JUnit files
+  of every shard against the names a plain `cargo test -- --list` prints, minus `#[ignore]`d
+  tests, and fails on any difference. The `govern` job ("Camerata
   governs its own code") is green only when every blocking gate is, so a check required under
   that name means what it meant before. It also prints the 30 slowest tests into the job summary.
 - **Timings.** `scripts/nextest-slowest.sh` ranks the tests in one or more JUnit files. Download

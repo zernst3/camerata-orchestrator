@@ -8,7 +8,11 @@ name: CI
 #
 #   paths, fmt, clippy, self-measurement, doctests, deny, strict-frontier   start at once
 #   build                    compiles every test binary ONCE into a nextest archive
-#   test (partitions 1..N)   need `build`; each runs 1/N of the tests from the archive
+#   test (partitions 1..N)   need `build`; each runs 1/N of the tests from the archive, except
+#                            the one very long test
+#   test-long                needs `build`; runs only that one test, alone on its own runner
+#   verify-tests             needs the test jobs; proves the sharded run ran exactly the tests a
+#                            plain `cargo test` lists
 #   govern                   needs every blocking gate; green only if all of them are
 #
 # `govern` keeps the name of the old single gate job ("Camerata governs its own code"), so a
@@ -34,6 +38,9 @@ env:
   # `partition` matrix in the `test` job.
   NEXTEST_PARTITIONS: 4
 
+# The one test that dominates the suite (about 37 minutes on a runner, the next is under 4).
+# It is excluded from the partitions and run by `test-long`, so no test is dropped. Both
+# filtersets below must name it exactly once; scripts/compare-test-lists.sh proves the union.
 # Third-party actions are pinned to full commit SHAs (a tag can be moved, a SHA cannot);
 # the version each SHA corresponds to is the trailing comment.
 
@@ -160,6 +167,21 @@ jobs:
           ./scripts/ci-gate.sh "Test build"
           cargo nextest archive --workspace --locked
           --archive-file nextest-archive.tar.zst
+      # What a plain `cargo test` would run, as the reference for verify-tests. Same compiled
+      # test binaries as the archive (no rebuild); the list only asks each binary for its names.
+      - name: List the tests the way cargo test does
+        run: |
+          mkdir -p test-lists
+          cargo test --workspace --locked --lib --bins --tests -- --list 2>/dev/null > test-lists/plain-all.txt
+          cargo test --workspace --locked --lib --bins --tests -- --list --ignored 2>/dev/null > test-lists/plain-ignored.txt
+          wc -l test-lists/*.txt
+      - name: Upload the test lists
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-lists
+          path: test-lists
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload the test archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -228,6 +250,7 @@ jobs:
           --workspace-remap .
           --extract-to .
           --partition count:${{ matrix.partition }}/${{ env.NEXTEST_PARTITIONS }}
+          --filterset 'not test(=ai_audit::runner_adoption_tests::a_resumed_30k_site_calibration_resubmits_nothing_already_absorbed)'
       # Per-test wall times, for scripts/nextest-slowest.sh. Uploaded on failure too: the
       # timings of a red run are the ones most worth reading.
       - name: Upload JUnit results
@@ -236,6 +259,92 @@ jobs:
         with:
           name: junit-partition-${{ matrix.partition }}
           path: target/nextest/ci/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Gate 4b': the one very long test, alone. It has its own runner so it starts the moment the
+  # archive is ready and cannot hold up a partition. It is not weakened, skipped or ignored:
+  # same binary, same assertions, same profile. Its wall time is the floor of the whole run
+  # until the test itself gets faster (#340 phase 2, #283).
+  test-long:
+    name: Test gate (long test)
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        run: ./scripts/ci-free-disk.sh
+      - name: Install system packages
+        run: ./scripts/ci-apt-deps.sh
+      - name: Install typst (pinned)
+        run: ./scripts/ci-install-typst.sh
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Install cargo-nextest (pinned)
+        run: ./scripts/ci-install-nextest.sh
+      - name: Download the test archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive
+      - name: Test gate (long test)
+        run: >
+          ./scripts/ci-gate.sh "Test gate long test"
+          cargo nextest run --profile ci --no-fail-fast
+          --archive-file nextest-archive.tar.zst
+          --workspace-remap .
+          --extract-to .
+          --filterset 'test(=ai_audit::runner_adoption_tests::a_resumed_30k_site_calibration_resubmits_nothing_already_absorbed)'
+      - name: Upload JUnit results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-long
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Proof that sharding dropped nothing: the tests the shards ran (JUnit) must equal, name for
+  # name and count for count, the tests a plain `cargo test` lists, minus the `#[ignore]`d ones
+  # (which neither runner runs; their number is printed so a new ignore is visible).
+  verify-tests:
+    name: Every test ran (sharded run equals cargo test list)
+    needs: [build, test, test-long]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Download test lists
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-lists
+          path: test-lists
+      - name: Download JUnit results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: junit-*
+          path: junit
+      - name: Compare
+        run: |
+          status=0
+          ./scripts/compare-test-lists.sh test-lists/plain-all.txt test-lists/plain-ignored.txt junit > proof.txt 2>&1 || status=$?
+          {
+            echo '### Test count proof'
+            echo '```'
+            cat proof.txt
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Upload the proof
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-count-proof
+          path: proof.txt
           if-no-files-found: warn
           retention-days: 14
 
@@ -267,7 +376,7 @@ jobs:
   # tests of the run into the job summary.
   govern:
     name: Camerata governs its own code
-    needs: [paths, fmt, clippy, self-measurement, build, test, doctests]
+    needs: [paths, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -276,7 +385,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
-          pattern: junit-partition-*
+          pattern: junit-*
           path: junit
       - name: Slowest tests
         continue-on-error: true
