@@ -1732,9 +1732,7 @@ fn lockfile_report(packages: &[&str]) -> crate::onboard::ScanReport {
     report
 }
 
-fn export_of(
-    report: crate::onboard::ScanReport,
-) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+fn export_of(report: crate::onboard::ScanReport) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     let sealed = report.seal();
     let options = client_options();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
@@ -1764,7 +1762,10 @@ fn the_tree_the_export_and_the_gate_count_one_place_for_each_package_in_a_lockfi
     // sheet holds them), so its place count has nothing for the lockfile; the gate recounts from
     // the exported rows with the package in the key and finds the same.
     assert_eq!(report_json.counts.rows.dependency, 6, "the export");
-    assert_eq!(report_json.counts.problems.total, 0, "the export's problem places");
+    assert_eq!(
+        report_json.counts.problems.total, 0,
+        "the export's problem places"
+    );
     let problems = counts_problems(&entries, &report_json);
     assert!(problems.is_empty(), "the gate: {}", messages(&problems));
 }

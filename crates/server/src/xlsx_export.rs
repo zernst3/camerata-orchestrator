@@ -2786,7 +2786,12 @@ fn open_beside_ruled_out(reviewed: &ReviewedReport) -> Vec<OpenSiteJson> {
                     rule_id: rule.clone(),
                     path: row.path.clone(),
                     line: row.line,
-                    place_subject: crate::review_tree::place_subject_of(if row.rule_id == *rule { rule } else { "" }, row.line, &row.snippet).to_string(),
+                    place_subject: crate::review_tree::place_subject_of(
+                        if row.rule_id == *rule { rule } else { "" },
+                        row.line,
+                        &row.snippet,
+                    )
+                    .to_string(),
                     severity: row.severity.clone(),
                 });
             }

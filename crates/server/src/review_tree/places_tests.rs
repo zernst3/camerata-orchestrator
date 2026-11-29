@@ -310,7 +310,10 @@ fn advisories_of_two_packages_in_one_lockfile_are_two_places_and_one_package_is_
 
 #[test]
 fn the_place_id_of_a_whole_file_row_that_is_not_an_advisory_is_unchanged() {
-    let rows = vec![row("SEC-1", "high", "a.rs", 0), row("SEC-1", "high", "a.rs", 0)];
+    let rows = vec![
+        row("SEC-1", "high", "a.rs", 0),
+        row("SEC-1", "high", "a.rs", 0),
+    ];
     let places = places_of(&rows);
     assert_eq!(places[0].id, place_id_of("acme/app", "a.rs\nSEC-1", 0));
 }

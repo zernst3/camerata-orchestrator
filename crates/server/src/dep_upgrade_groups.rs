@@ -133,7 +133,9 @@ fn reach_of(
         let mut queue = VecDeque::from([start]);
         seen[start] = true;
         while let Some(i) = queue.pop_front() {
-            out.entry(nodes[i].clone()).or_default().insert(name.clone());
+            out.entry(nodes[i].clone())
+                .or_default()
+                .insert(name.clone());
             for &next in &edges[i] {
                 if !seen[next] {
                     seen[next] = true;
@@ -315,11 +317,7 @@ fn yarn_reach(lock: &str, package_json: &str) -> Option<Reach> {
 /// `None` when the file is not a format read here, cannot be read, or is not inside the repo.
 fn read_reach(repo_root: &Path, lock_rel: &str) -> Option<Reach> {
     let rel = Path::new(lock_rel);
-    if rel.is_absolute()
-        || rel
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
-    {
+    if rel.is_absolute() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
         return None;
     }
     let lock_path: PathBuf = repo_root.join(rel);
@@ -410,13 +408,7 @@ fn regroup(findings: &mut [Finding], sources: &[(String, PathBuf)]) -> bool {
                 },
             }
         };
-        rows.push((
-            f.repo.clone(),
-            Row {
-                idx,
-                action,
-            },
-        ));
+        rows.push((f.repo.clone(), Row { idx, action }));
     }
     // One group for each (repo, action). Ordinals follow the sorted keys, so they are the same
     // for the same rows on every run. Each repo's ordinals are separate under the one rule node.
@@ -433,7 +425,11 @@ fn regroup(findings: &mut [Finding], sources: &[(String, PathBuf)]) -> bool {
         for &i in idxs {
             let placed = crate::review_tree::place_row(&findings[i], &tools);
             let bare = placed.rule.strip_prefix("rule:").unwrap_or(&placed.rule);
-            let path = vec![placed.category, placed.rule.clone(), format!("sub:{bare}/{}", n + 1)];
+            let path = vec![
+                placed.category,
+                placed.rule.clone(),
+                format!("sub:{bare}/{}", n + 1),
+            ];
             if findings[i].group_path != path {
                 findings[i].group_path = path;
                 moved = true;
@@ -473,7 +469,11 @@ fn group_text(action: &Action, members: &[(&str, &str)]) -> (String, String, Str
                 "{p} has known advisories. Version {v} or later is the highest fixed version \
                  among them."
             );
-            (label.clone(), cause, format!("{label}. This one upgrade closes every advisory listed."))
+            (
+                label.clone(),
+                cause,
+                format!("{label}. This one upgrade closes every advisory listed."),
+            )
         }
         Action::Via(parent) => {
             let mut pkgs: BTreeMap<&str, String> = BTreeMap::new();
@@ -537,21 +537,27 @@ fn write_texts(tree: &mut crate::review_tree::ReviewTree, findings: &[Finding]) 
         if rows.is_empty() || rows.iter().any(|f| f.rule_id != DEP_AUDIT_RULE_ID) {
             continue;
         }
-        let Some(action) = rows
-            .iter()
-            .find_map(|f| action_of_row(f))
-        else {
+        let Some(action) = rows.iter().find_map(|f| action_of_row(f)) else {
             continue;
         };
         let facts: Vec<(String, String)> = rows
             .iter()
             .filter_map(|f| {
                 coordinate(f).map(|(p, _)| {
-                    (p, f.captures.get("osv_fixed_version").cloned().unwrap_or_default())
+                    (
+                        p,
+                        f.captures
+                            .get("osv_fixed_version")
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
                 })
             })
             .collect();
-        let refs: Vec<(&str, &str)> = facts.iter().map(|(p, v)| (p.as_str(), v.as_str())).collect();
+        let refs: Vec<(&str, &str)> = facts
+            .iter()
+            .map(|(p, v)| (p.as_str(), v.as_str()))
+            .collect();
         let (label, cause, summary) = group_text(&action, &refs);
         node.label = label;
         node.cause = Some(cause);

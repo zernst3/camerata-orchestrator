@@ -163,9 +163,15 @@ pub fn merge_places_where(
         BTreeMap::new();
     for (i, f) in findings.iter().enumerate() {
         if is_place_row(f) && !excluded(f) {
-            at.entry(place_key(&f.repo, &f.path, f.line, &f.rule_id, place_subject(f)))
-                .or_default()
-                .push(i);
+            at.entry(place_key(
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                place_subject(f),
+            ))
+            .or_default()
+            .push(i);
         }
     }
     at.into_iter()

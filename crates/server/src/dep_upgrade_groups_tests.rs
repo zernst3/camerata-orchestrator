@@ -3,7 +3,14 @@
 use super::*;
 use std::path::Path;
 
-fn advisory(repo: &str, lock: &str, coord: &str, fixed: Option<&str>, sev: &str, id: &str) -> Finding {
+fn advisory(
+    repo: &str,
+    lock: &str,
+    coord: &str,
+    fixed: Option<&str>,
+    sev: &str,
+    id: &str,
+) -> Finding {
     let mut f = Finding {
         repo: repo.to_string(),
         path: lock.to_string(),
@@ -19,7 +26,8 @@ fn advisory(repo: &str, lock: &str, coord: &str, fixed: Option<&str>, sev: &str,
     };
     f.captures.insert("advisory".to_string(), id.to_string());
     if let Some(v) = fixed {
-        f.captures.insert("osv_fixed_version".to_string(), v.to_string());
+        f.captures
+            .insert("osv_fixed_version".to_string(), v.to_string());
     }
     f
 }
@@ -36,7 +44,12 @@ fn fix_count(report: &crate::onboard::ScanReport) -> usize {
     report
         .tree
         .as_ref()
-        .map(|t| t.fixes.iter().filter(|f| f.rules.iter().any(|r| r == DEP_AUDIT_RULE_ID)).count())
+        .map(|t| {
+            t.fixes
+                .iter()
+                .filter(|f| f.rules.iter().any(|r| r == DEP_AUDIT_RULE_ID))
+                .count()
+        })
         .unwrap_or(0)
 }
 
@@ -55,10 +68,38 @@ const NPM_LOCK: &str = r#"{"lockfileVersion":3,"packages":{
 
 fn npm_rows() -> Vec<Finding> {
     vec![
-        advisory("acme/app", "package-lock.json", "qs@6.0.1", Some("6.0.4"), "high", "GHSA-1"),
-        advisory("acme/app", "package-lock.json", "qs@6.0.1", Some("6.2.0"), "critical", "GHSA-2"),
-        advisory("acme/app", "package-lock.json", "lodash@4.17.0", Some("4.17.21"), "medium", "GHSA-3"),
-        advisory("acme/app", "package-lock.json", "lodash@4.17.0", Some("4.17.5"), "low", "GHSA-4"),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "qs@6.0.1",
+            Some("6.0.4"),
+            "high",
+            "GHSA-1",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "qs@6.0.1",
+            Some("6.2.0"),
+            "critical",
+            "GHSA-2",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "lodash@4.17.0",
+            Some("4.17.21"),
+            "medium",
+            "GHSA-3",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "lodash@4.17.0",
+            Some("4.17.5"),
+            "low",
+            "GHSA-4",
+        ),
     ]
 }
 
@@ -83,8 +124,14 @@ fn direct_and_transitive_advisories_make_one_fix_per_upgrade_action() {
         .filter(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
         .map(|n| n.label.as_str())
         .collect();
-    assert!(labels.iter().any(|l| *l == "Upgrade lodash to >= 4.17.21"), "{labels:?}");
-    assert!(labels.iter().any(|l| l.starts_with("Upgrade web ")), "{labels:?}");
+    assert!(
+        labels.iter().any(|l| *l == "Upgrade lodash to >= 4.17.21"),
+        "{labels:?}"
+    );
+    assert!(
+        labels.iter().any(|l| l.starts_with("Upgrade web ")),
+        "{labels:?}"
+    );
     // every advisory row is in exactly one sub-group
     assert!(report.findings.iter().all(|f| f.group_path.len() == 3));
 }
@@ -92,26 +139,76 @@ fn direct_and_transitive_advisories_make_one_fix_per_upgrade_action() {
 #[test]
 fn a_package_in_two_lockfiles_of_one_repo_is_one_fix_with_the_highest_fixed_version() {
     let rows = vec![
-        advisory("acme/app", "a/package-lock.json", "lodash@4.17.0", Some("4.17.5"), "low", "G1"),
-        advisory("acme/app", "b/package-lock.json", "lodash@4.16.0", Some("4.17.21"), "high", "G2"),
-        advisory("acme/app", "b/package-lock.json", "lodash@4.16.0", Some("4.17.9"), "high", "G3"),
+        advisory(
+            "acme/app",
+            "a/package-lock.json",
+            "lodash@4.17.0",
+            Some("4.17.5"),
+            "low",
+            "G1",
+        ),
+        advisory(
+            "acme/app",
+            "b/package-lock.json",
+            "lodash@4.16.0",
+            Some("4.17.21"),
+            "high",
+            "G2",
+        ),
+        advisory(
+            "acme/app",
+            "b/package-lock.json",
+            "lodash@4.16.0",
+            Some("4.17.9"),
+            "high",
+            "G3",
+        ),
     ];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &[]);
     assert_eq!(fix_count(&report), 1);
     let tree = report.tree.as_ref().unwrap();
-    let node = tree.nodes.iter().find(|n| n.id.starts_with("sub:DEP-AUDIT-1/")).unwrap();
+    let node = tree
+        .nodes
+        .iter()
+        .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
+        .unwrap();
     assert_eq!(node.id, "sub:DEP-AUDIT-1/1");
     assert_eq!(node.label, "Upgrade lodash to >= 4.17.21");
-    assert_eq!(node.members.len(), 3, "every advisory stays visible in its Fix");
+    assert_eq!(
+        node.members.len(),
+        3,
+        "every advisory stays visible in its Fix"
+    );
 }
 
 #[test]
 fn rows_with_no_fixed_version_are_their_own_group() {
     let rows = vec![
-        advisory("acme/app", "package-lock.json", "oldcrypt@1.0.0", None, "high", "G1"),
-        advisory("acme/app", "package-lock.json", "tinyparse@1.0.0", Some("1.2.0"), "high", "G2"),
-        advisory("acme/app", "package-lock.json", "tinyparse@1.0.0", None, "high", "G3"),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "oldcrypt@1.0.0",
+            None,
+            "high",
+            "G1",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "tinyparse@1.0.0",
+            Some("1.2.0"),
+            "high",
+            "G2",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "tinyparse@1.0.0",
+            None,
+            "high",
+            "G3",
+        ),
     ];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &[]);
@@ -121,8 +218,22 @@ fn rows_with_no_fixed_version_are_their_own_group() {
 #[test]
 fn the_same_package_in_two_repos_is_two_fixes() {
     let rows = vec![
-        advisory("acme/a", "package-lock.json", "lodash@4.17.0", Some("4.17.21"), "high", "G1"),
-        advisory("acme/b", "package-lock.json", "lodash@4.17.0", Some("4.17.21"), "high", "G1"),
+        advisory(
+            "acme/a",
+            "package-lock.json",
+            "lodash@4.17.0",
+            Some("4.17.21"),
+            "high",
+            "G1",
+        ),
+        advisory(
+            "acme/b",
+            "package-lock.json",
+            "lodash@4.17.0",
+            Some("4.17.21"),
+            "high",
+            "G1",
+        ),
     ];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &[]);
@@ -144,40 +255,77 @@ fn a_saved_report_regroups_from_stored_rows_alone_and_matches_the_fresh_grouping
     };
     assert_eq!(fix_count(&saved), 2);
     assert_eq!(paths(&fresh), paths(&saved));
-    assert!(!settle_dependency_upgrades(&mut saved, &[]), "a second pass moves nothing");
+    assert!(
+        !settle_dependency_upgrades(&mut saved, &[]),
+        "a second pass moves nothing"
+    );
 }
 
 #[test]
 fn a_transitive_package_no_direct_dependency_reaches_gets_an_override() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "package.json", r#"{"dependencies":{"web":"^1.0.0"}}"#);
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"dependencies":{"web":"^1.0.0"}}"#,
+    );
     write(
         dir.path(),
         "package-lock.json",
         r#"{"lockfileVersion":3,"packages":{"":{},"node_modules/web":{"version":"1.0.0"},"node_modules/orphan":{"version":"1.0.0"}}}"#,
     );
-    let rows = vec![advisory("acme/app", "package-lock.json", "orphan@1.0.0", Some("1.1.0"), "high", "G1")];
+    let rows = vec![advisory(
+        "acme/app",
+        "package-lock.json",
+        "orphan@1.0.0",
+        Some("1.1.0"),
+        "high",
+        "G1",
+    )];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &sources(dir.path()));
     let tree = report.tree.as_ref().unwrap();
-    let node = tree.nodes.iter().find(|n| n.id.starts_with("sub:DEP-AUDIT-1/")).unwrap();
-    assert!(node.label.starts_with("Add an override for orphan"), "{}", node.label);
+    let node = tree
+        .nodes
+        .iter()
+        .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
+        .unwrap();
+    assert!(
+        node.label.starts_with("Add an override for orphan"),
+        "{}",
+        node.label
+    );
 }
 
 #[test]
 fn a_classic_yarn_lock_is_read_for_its_tree() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "package.json", r#"{"dependencies":{"web":"^1.0.0"}}"#);
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"dependencies":{"web":"^1.0.0"}}"#,
+    );
     write(
         dir.path(),
         "yarn.lock",
         "# yarn lockfile v1\n\n\nqs@^6.0.0:\n  version \"6.0.1\"\n\nweb@^1.0.0:\n  version \"1.0.0\"\n  dependencies:\n    qs \"^6.0.0\"\n",
     );
-    let rows = vec![advisory("acme/app", "yarn.lock", "qs@6.0.1", Some("6.0.4"), "high", "G1")];
+    let rows = vec![advisory(
+        "acme/app",
+        "yarn.lock",
+        "qs@6.0.1",
+        Some("6.0.4"),
+        "high",
+        "G1",
+    )];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &sources(dir.path()));
     let tree = report.tree.as_ref().unwrap();
-    let node = tree.nodes.iter().find(|n| n.id.starts_with("sub:DEP-AUDIT-1/")).unwrap();
+    let node = tree
+        .nodes
+        .iter()
+        .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
+        .unwrap();
     assert!(node.label.starts_with("Upgrade web "), "{}", node.label);
 }
 

@@ -1842,13 +1842,8 @@ pub(crate) fn problem_counts<'a>(
     type Key = (String, String, usize, String, String);
     let mut worst: BTreeMap<Key, usize> = BTreeMap::new();
     for r in rows.filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings) {
-        let (repo, path, line, rule) = crate::review_tree::place_key(
-            &r.repo,
-            &r.path,
-            r.line,
-            &r.rule_id,
-            &r.place_subject,
-        );
+        let (repo, path, line, rule) =
+            crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id, &r.place_subject);
         let key = (
             repo.to_string(),
             path.to_string(),

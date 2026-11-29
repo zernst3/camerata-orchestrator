@@ -152,6 +152,7 @@ pub use camerata_app_core::schedule;
 /// from the built-in language gate commands + manifest checks. See
 /// `docs/decisions/2026-06-22_check_manifest_single_source_of_truth.md`.
 pub mod credentials;
+pub mod dep_upgrade_groups;
 /// A10: a finding the engine throws out is kept, marked and left out of the client export, never
 /// deleted. See the module doc comment.
 pub mod engine_discard;
@@ -195,7 +196,6 @@ pub mod test_git;
 pub mod test_tamper;
 pub mod tool_provisioning;
 mod tool_row_groups;
-pub mod dep_upgrade_groups;
 pub use tool_row_groups::settle_tool_causes;
 pub mod transcript;
 pub mod uow;
