@@ -2673,14 +2673,23 @@ pub struct FindingsExport {
 pub(crate) fn shown_critical_site_ids_of(
     reviewed: &ReviewedReport,
     corpus: Option<&camerata_rules::RuleSet>,
-) -> std::collections::HashSet<String> {
-    reviewed
-        .report()
-        .findings
-        .iter()
-        .filter(|f| crate::severity_bounds::bounded_severity(f, corpus) == "critical")
-        .map(|f| crate::report_export::site_id(&f.site_key))
-        .collect()
+) -> ShownCritical {
+    let mut shown = ShownCritical::default();
+    for f in &reviewed.report().findings {
+        if crate::severity_bounds::bounded_severity(f, corpus) == "critical" {
+            shown.ids.insert(crate::report_export::site_id(&f.site_key));
+            shown.keys.insert(f.site_key.clone());
+        }
+    }
+    shown
+}
+
+/// The rows shown at critical severity, by Place id (what the gate reads) and by site key (what a
+/// review screen reads).
+#[derive(Debug, Default)]
+pub(crate) struct ShownCritical {
+    pub ids: std::collections::HashSet<String>,
+    pub keys: std::collections::HashSet<String>,
 }
 
 impl FindingsExport {

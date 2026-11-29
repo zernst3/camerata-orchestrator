@@ -152,7 +152,7 @@ pub(crate) fn undecided_as_shown<'a>(
 }
 
 /// The site keys of the rows the gate needs a decision on, decided or not: critical or unsure as
-/// stored, or shown critical at export (`shown_critical`, Place ids). The one set the review
+/// stored, or shown critical at export (`shown_critical`, site keys). The one set the review
 /// screens read, so a batch plan and the server agree on what a group decision leaves alone.
 pub fn needs_own_decision_keys(
     findings: &[Finding],
@@ -160,10 +160,7 @@ pub fn needs_own_decision_keys(
 ) -> std::collections::HashSet<String> {
     findings
         .iter()
-        .filter(|f| {
-            why(f).is_some()
-                || shown_critical.contains(crate::report_export::site_id(&f.site_key).as_str())
-        })
+        .filter(|f| why(f).is_some() || shown_critical.contains(f.site_key.as_str()))
         .map(|f| f.site_key.clone())
         .collect()
 }
