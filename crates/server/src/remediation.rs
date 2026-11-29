@@ -355,7 +355,9 @@ async fn compute(
     // (junk, unverified evidence, restored with no decision, merged with no decision). A row the
     // seal throws out is not a row; a row the reviewer put back is.
     let (_, reviewed) = crate::edits::routes::review_of(state, &project.id, &entry);
-    let awaiting = crate::release_gate::holds::hold_set(&reviewed).awaiting_a_ruling;
+    let corpus = crate::routes::load_review_corpus().await;
+    let awaiting =
+        crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_ref()).awaiting_a_ruling;
     let (held, sound): (Vec<Finding>, Vec<Finding>) = reviewed
         .report()
         .findings

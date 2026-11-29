@@ -488,3 +488,21 @@ async fn a_rule_or_area_decision_covers_neither_row_and_the_gate_still_holds_the
         );
     }
 }
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_reviewed_report_counts_the_export_critical_row_as_awaiting_a_ruling() {
+    let fx = raised_rows().await;
+    let report = get_json(
+        &fx.app,
+        &format!("/api/projects/{}/reviewed-report", fx.project),
+    )
+    .await;
+    let held: Vec<&str> = report["held"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    assert_eq!(held, vec![fx.other.as_str()]);
+}

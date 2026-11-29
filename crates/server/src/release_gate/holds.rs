@@ -64,7 +64,17 @@ pub struct HoldSet {
 /// The hold sets for `reviewed`. Nothing here is a rule of its own: the gate's rows come from
 /// [`gate_holds`] and the reasons a batch leaves a row alone from [`crate::decisions::held_keys`].
 pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
-    let gate = gate_holds(reviewed);
+    hold_set_with(reviewed, None)
+}
+
+/// [`hold_set`] read with the rule corpus, so the rows a rule raises to critical at export are
+/// among the rows awaiting a ruling, as the export panel lists them.
+pub fn hold_set_with(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> HoldSet {
+    let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
+    let gate = gate_holds_with_shown(reviewed, &shown.ids);
     let awaiting_a_ruling: std::collections::BTreeSet<String> = gate
         .held
         .iter()
