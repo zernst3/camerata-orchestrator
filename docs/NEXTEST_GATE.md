@@ -71,3 +71,18 @@ The suite's floor is one test,
 about 21 minutes on its own here and about 37 minutes on a GitHub runner, where every other
 partition finishes in 5 to 8 minutes. `.config/nextest.toml` starts it first. Making that test
 faster is the largest remaining gain, for both runners; more partitions cannot help until then.
+
+## Local affected-crate command and serialization
+
+Local nextest is 0.9.152 (the version CI pins). For the crates you touched:
+`CARGO_BUILD_JOBS=3 CAMERATA_NO_KEYCHAIN=1 cargo nextest run -p <crate> --locked --no-fail-fast -j 4`
+(four tests at once, three build jobs, the limits the shared machine already uses), plus
+`cargo test --doc -p <crate>` for doctests.
+
+Tests marked `#[serial_test::serial(...)]` (about 1,050, mostly `process_env`) serialize with an
+in-process lock. Under nextest every test is its own process, so the environment, statics and
+current directory they guarded are no longer shared at all, and the lock is redundant but
+harmless. The remaining risk is state shared outside the process (fixed file paths, fixed ports,
+the keychain). A scan of the test sources found only literal path strings used as fixture data,
+no fixed `/tmp` files and no fixed ports bound by tests, and tests use per-test temp folders.
+`CAMERATA_NO_KEYCHAIN=1` keeps the keychain out. The full suite passes under nextest on CI.
