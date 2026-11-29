@@ -105,6 +105,8 @@ pub enum LeftOutWhy {
     Merged,
     /// It already holds this decision.
     Already,
+    /// The reviewer decided it on the row itself; a group decision never changes it.
+    KeptOwn,
 }
 
 impl BatchPlan {
@@ -170,17 +172,18 @@ pub fn batch_plan(
             .is_some_and(|d| matches!(d.state, DecisionState::MergedInto(_)))
         {
             plan.excluded_merged.push(row.site_key.clone());
+        } else if row.decided_alone {
+            // The reviewer decided this row on the row itself: a group decision never changes it,
+            // whatever its severity. The prompt names how many kept their own decision; an
+            // explicit action applies the decision to them afterwards.
+            plan.decided_alone.push(row.site_key.clone());
         } else if row.needs_own_decision && !(covers && row_is_covered(row)) {
             // The gate needs a decision on this row. The server leaves it alone for a rule, an
             // area or a place decision. For a Fix or rule group decision it leaves it as it is
             // when the reviewer already decided it on the row itself (own record or a severity
             // edit), and out when it is an outlier, whatever the request lists; otherwise the
             // decision covers it.
-            if covers && row.decided_alone {
-                plan.decided_alone.push(row.site_key.clone());
-            } else {
-                plan.excluded_held.push(row.site_key.clone());
-            }
+            plan.excluded_held.push(row.site_key.clone());
         } else if is_outlier(row) && !ticked.contains(&row.site_key) {
             plan.excluded_outliers.push(row.site_key.clone());
         } else if row.decision.as_ref().is_some_and(|d| d.state == *state) {
@@ -263,11 +266,10 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
     let d = plan.decided_alone.len();
     if d > 0 {
         s.push_str(&format!(
-            " {} critical or unsure {} you decided yourself {} left as {}.",
+            " {} {} kept {} own decision.",
             thousands(d),
             plural(d, "row", "rows"),
-            plural(d, "is", "are"),
-            plural(d, "it is", "they are")
+            plural(d, "its", "their")
         ));
     }
     let n_cov = plan.covers_needing_decision;
@@ -755,11 +757,53 @@ mod tests {
                 "{sentence}"
             );
             assert!(
-                sentence
-                    .contains("1 critical or unsure row you decided yourself is left as it is."),
+                sentence.contains("1 row kept its own decision."),
                 "{sentence}"
             );
         }
+    }
+
+    /// A group or Fix decision never changes a row the reviewer decided alone, whatever its
+    /// severity (PO ruling on #611): every node kind leaves it, and the prompt says so.
+    #[test]
+    fn every_node_leaves_a_non_critical_row_decided_alone_and_says_so() {
+        let mut own = plain(1);
+        own.decided_alone = true;
+        assert!(!own.needs_own_decision);
+        let rows = vec![plain(0), own.clone()];
+        for node in [
+            "fix:0123456789ab",
+            "sub:X/1",
+            "rule:SEC-1",
+            "cat:security",
+            "n",
+        ] {
+            let plan = batch_plan(node, &DecisionState::Confirmed, &rows, &BTreeSet::new());
+            assert_eq!(
+                plan.keys,
+                vec![rows[0].site_key.clone()],
+                "{node}: {plan:?}"
+            );
+            assert_eq!(plan.decided_alone, vec![own.site_key.clone()], "{node}");
+            assert!(plan.except().contains(&own.site_key), "{node}");
+            let sentence = plan_sentence(&plan);
+            assert!(
+                sentence.contains("1 row kept its own decision."),
+                "{node}: {sentence}"
+            );
+        }
+        let many = vec![plain(0), own.clone(), {
+            let mut o = plain(2);
+            o.decided_alone = true;
+            o
+        }];
+        let plan = batch_plan(
+            "fix:0123456789ab",
+            &DecisionState::Confirmed,
+            &many,
+            &BTreeSet::new(),
+        );
+        assert!(plan_sentence(&plan).contains("2 rows kept their own decision."));
     }
 
     /// A row decided alone by a severity edit has no decision record of its own; the server says it

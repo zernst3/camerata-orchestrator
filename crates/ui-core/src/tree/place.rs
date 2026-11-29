@@ -163,6 +163,8 @@ pub fn place_plan(
         held: Option<camerata_api_types::review_view::HoldReason>,
         /// The gate needs a decision on the row by name: a place decision leaves it alone.
         needs_own: bool,
+        /// The reviewer decided the row on the row itself: a place decision never changes it.
+        decided_alone: bool,
         decision: Option<&'a DecisionState>,
         carried: bool,
     }
@@ -175,6 +177,7 @@ pub fn place_plan(
         },
         held: carrier.held,
         needs_own: carrier.needs_own_decision,
+        decided_alone: carrier.decided_alone,
         decision: carrier.decision.as_ref().map(|d| &d.state),
         carried: false,
     }];
@@ -187,6 +190,7 @@ pub fn place_plan(
         },
         held: c.held,
         needs_own: c.needs_own_decision,
+        decided_alone: c.decided_alone,
         decision: c.decision.as_ref().map(|d| &d.state),
         carried: true,
     }));
@@ -196,6 +200,9 @@ pub fn place_plan(
             plan.excluded_held.push(key);
             plan.left_out
                 .push((m.rule, LeftOutWhy::Held(hold.phrase().to_string())));
+        } else if m.decided_alone {
+            plan.decided_alone.push(key);
+            plan.left_out.push((m.rule, LeftOutWhy::KeptOwn));
         } else if m.needs_own {
             plan.excluded_held.push(key);
             plan.left_out.push((
@@ -251,6 +258,7 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
         ("unticked", 1),
         ("merged", 2),
         ("already", 3),
+        ("kept", 4),
     ] {
         let rules: Vec<&PlanRule> = plan
             .left_out
@@ -262,6 +270,7 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
                         | (1, LeftOutWhy::Unticked)
                         | (2, LeftOutWhy::Merged)
                         | (3, LeftOutWhy::Already)
+                        | (4, LeftOutWhy::KeptOwn)
                 )
             })
             .map(|(r, _)| r)
@@ -287,6 +296,10 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
             "unticked" => s.push_str(&format!(" You unticked: {}.", list(&rules))),
             "merged" => s.push_str(&format!(
                 " Merged into another row and left as it is: {}.",
+                list(&rules)
+            )),
+            "kept" => s.push_str(&format!(
+                " Kept its own decision and is left as it is: {}.",
                 list(&rules)
             )),
             _ => s.push_str(&format!(
@@ -336,14 +349,25 @@ mod tests {
             vec!["key0".to_string(), "key3".to_string()],
             "{plan:?}"
         );
-        assert_eq!(
-            plan.excluded_held,
-            vec!["key1".to_string(), "key2".to_string()]
-        );
+        assert_eq!(plan.excluded_held, vec!["key1".to_string()]);
+        assert_eq!(plan.decided_alone, vec!["key2".to_string()]);
         // And the carrier itself, when it needs one.
         c.needs_own_decision = true;
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
         assert_eq!(plan.keys, vec!["key3".to_string()], "{plan:?}");
+    }
+
+    /// A place decision never changes a rule the reviewer decided on the row itself, whatever its
+    /// severity, and the sentence says so.
+    #[test]
+    fn a_place_plan_keeps_a_non_critical_rule_decided_alone() {
+        let mut c = carrier();
+        c.carries[2].decided_alone = true;
+        assert!(!c.carries[2].needs_own_decision);
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(plan.decided_alone, vec!["key3".to_string()], "{plan:?}");
+        assert!(!plan.keys.contains(&"key3".to_string()));
+        assert!(plan_sentence(&plan).contains("Kept its own decision and is left as it is: SEC-3"));
     }
 
     #[test]
