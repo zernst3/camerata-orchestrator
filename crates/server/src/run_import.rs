@@ -165,10 +165,7 @@ pub enum ImportRefusal {
         ambiguous: Vec<(String, usize)>,
     },
     /// The inspection was already exported from the app, so it is not replaced.
-    AlreadyExported {
-        run_id: String,
-        entry_id: String,
-    },
+    AlreadyExported { run_id: String, entry_id: String },
     /// The run was already imported into another project.
     ImportedElsewhere {
         run_id: String,
@@ -574,7 +571,10 @@ fn decision_losses(
         _ => *ambiguous.entry(label).or_default() += 1,
     };
     // Node records are not sites: their per-site records carry the decisions.
-    for d in decisions.iter().filter(|d| d.is_active() && !d.is_node_record()) {
+    for d in decisions
+        .iter()
+        .filter(|d| d.is_active() && !d.is_node_record())
+    {
         check(&d.key, kind_label(&d.state));
         if let crate::decisions::DecisionState::MergedInto(target) = &d.state {
             check(target, "merge target");
@@ -614,8 +614,7 @@ fn reimport_rechecked(
     let mut keyed = report.findings.clone();
     crate::inspections::backfill_site_keys(&mut keyed);
     let keys: Vec<String> = keyed.into_iter().map(|f| f.site_key).collect();
-    let (missing, ambiguous) =
-        decision_losses(&state.decisions.active(&found.project_id), &keys);
+    let (missing, ambiguous) = decision_losses(&state.decisions.active(&found.project_id), &keys);
     if !missing.is_empty() || !ambiguous.is_empty() {
         return Err(ImportRefusal::DecisionsWouldBeLost {
             run_id,

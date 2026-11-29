@@ -3921,14 +3921,19 @@ fn a_run_finished_with_the_gate_block_is_held_and_stays_incomplete_on_disk() {
     assert!(record.export_held());
     assert_eq!(record.status, RunStatus::Incomplete);
     assert_eq!(record.state(Liveness::None), RunState::ExportHeld);
-    let json: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(runs_dir().join(&id).join("run.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(json["status"], "incomplete", "older builds read it as before");
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(runs_dir().join(&id).join("run.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        json["status"], "incomplete",
+        "older builds read it as before"
+    );
     assert_eq!(json["export_held"], true);
     // The listing the app shows reads it as an incomplete inspection.
-    assert_eq!(InspectionStatus::from(RunState::ExportHeld), InspectionStatus::Incomplete);
+    assert_eq!(
+        InspectionStatus::from(RunState::ExportHeld),
+        InspectionStatus::Incomplete
+    );
 }
 
 #[test]
@@ -4007,13 +4012,23 @@ fn an_old_run_json_without_the_field_is_held_exactly_when_the_legacy_rule_says()
         edit(&mut r);
         r.export_held()
     };
-    assert!(!check(&|r| r.incomplete_reasons = vec!["a part failed".to_string()]));
+    assert!(!check(
+        &|r| r.incomplete_reasons = vec!["a part failed".to_string()]
+    ));
     assert!(!check(&|r| {
-        let part = r.plan.iter_mut().find(|p| p.kind != PartKind::Export).unwrap();
+        let part = r
+            .plan
+            .iter_mut()
+            .find(|p| p.kind != PartKind::Export)
+            .unwrap();
         part.status = PartStatus::Failed;
     }));
     assert!(!check(&|r| {
-        let part = r.plan.iter_mut().find(|p| p.kind != PartKind::Export).unwrap();
+        let part = r
+            .plan
+            .iter_mut()
+            .find(|p| p.kind != PartKind::Export)
+            .unwrap();
         part.status = PartStatus::Pending;
     }));
     assert!(!check(&|r| r.status = RunStatus::Complete));

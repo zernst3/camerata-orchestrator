@@ -2401,7 +2401,11 @@ async fn held_run() -> Saved {
         ..
     } = done;
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
-    std::fs::write(&saved.ledger_file, serde_json::to_vec(&report.ledger).unwrap()).unwrap();
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
     store.keep_changes();
     store.commit_recheck(record);
     finish_run(&store, &report, false, true);
@@ -2446,7 +2450,10 @@ async fn a_held_run_rechecked_on_a_newer_build_is_regrouped_with_zero_calls_and_
         .expect("a held run is accepted by the recheck");
     assert_eq!(llm.calls(), 0, "no model call");
     assert!(done.report.incomplete_reasons().is_empty());
-    assert!(done.report.ledger.rerun().is_some(), "the final checks ran again");
+    assert!(
+        done.report.ledger.rerun().is_some(),
+        "the final checks ran again"
+    );
     let Rechecked {
         report,
         store,
@@ -2471,5 +2478,8 @@ async fn a_dry_run_plan_of_a_held_run_names_the_final_checks_only() {
     let plan = plan_saved_run(&inputs(&saved, &c, ReaskFlag::Off, false))
         .await
         .unwrap();
-    assert!(plan.contains("only the final checks would run again"), "{plan}");
+    assert!(
+        plan.contains("only the final checks would run again"),
+        "{plan}"
+    );
 }

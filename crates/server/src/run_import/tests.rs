@@ -368,10 +368,7 @@ fn a_project_named_with_project_is_used_when_it_holds_exactly_the_repos() {
     let second = app
         .state
         .projects()
-        .create(
-            "Acme second",
-            vec![REPO.to_string()],
-        )
+        .create("Acme second", vec![REPO.to_string()])
         .unwrap();
     let done = import_cli_run(
         &app.state,
@@ -958,7 +955,11 @@ fn a_reimport_where_a_decided_site_vanished_is_refused_and_changes_nothing() {
         .findings[0]
         .site_key
         .clone();
-    decide(&app, &decided, crate::decisions::DecisionState::FalsePositive);
+    decide(
+        &app,
+        &decided,
+        crate::decisions::DecisionState::FalsePositive,
+    );
     let before = store_bytes(&app);
     let decisions_before = app.state.decisions.list(&app.project_id).len();
     // The rechecked report no longer has that row.
@@ -972,8 +973,15 @@ fn a_reimport_where_a_decided_site_vanished_is_refused_and_changes_nothing() {
     let text = r.to_string();
     assert!(text.contains("1 false positive"), "{text}");
     assert!(!text.contains("src/q0.rs"), "no client text: {text}");
-    assert_eq!(store_bytes(&app), before, "the stored inspection is byte-identical");
-    assert_eq!(app.state.decisions.list(&app.project_id).len(), decisions_before);
+    assert_eq!(
+        store_bytes(&app),
+        before,
+        "the stored inspection is byte-identical"
+    );
+    assert_eq!(
+        app.state.decisions.list(&app.project_id).len(),
+        decisions_before
+    );
 }
 
 #[test]
@@ -1015,7 +1023,10 @@ fn decided_sites_that_are_gone_or_now_ambiguous_are_counted_by_kind_of_decision(
     let (missing, ambiguous) = decision_losses(&ctx.active("p"), &keys);
     assert_eq!(
         missing,
-        vec![("confirmed".to_string(), 1), ("false positive".to_string(), 2)]
+        vec![
+            ("confirmed".to_string(), 1),
+            ("false positive".to_string(), 2)
+        ]
     );
     assert_eq!(ambiguous, vec![("ignored".to_string(), 1)]);
 }

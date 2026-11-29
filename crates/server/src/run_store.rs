@@ -616,7 +616,11 @@ impl RunRecord {
         if self.export_held {
             return true;
         }
-        let mut non_export = self.plan.iter().filter(|p| p.kind != PartKind::Export).peekable();
+        let mut non_export = self
+            .plan
+            .iter()
+            .filter(|p| p.kind != PartKind::Export)
+            .peekable();
         self.incomplete_reasons.is_empty()
             && non_export.peek().is_some()
             && non_export.all(|p| p.status == PartStatus::Done)

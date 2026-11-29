@@ -105,7 +105,10 @@ async fn cli_inspect_export_exits_3_and_writes_nothing_when_blocked() {
     let runs = camerata_server::run_store::list_runs();
     assert_eq!(runs.len(), 1);
     let record = camerata_server::run_store::read_record(&runs[0].run_id).unwrap();
-    assert!(record.export_held, "a normal inspection the gate blocks is held");
+    assert!(
+        record.export_held,
+        "a normal inspection the gate blocks is held"
+    );
     assert_eq!(
         record.state(camerata_server::run_store::Liveness::None),
         camerata_server::run_store::RunState::ExportHeld
