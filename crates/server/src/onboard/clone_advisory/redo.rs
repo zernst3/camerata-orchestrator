@@ -130,6 +130,10 @@ pub struct PlannedBatch {
     pub original_entry: Option<(usize, u32)>,
     /// The entry the current reader's complete reading came from, the same way.
     pub read_entry: Option<(usize, u32)>,
+    /// The reply the current reader read was recorded AFTER the saved report was sealed (a
+    /// recheck's own earlier re-ask): never what the original build applied, valid as an answer
+    /// to a delta batch.
+    pub read_after_seal: bool,
     /// Two stored calls of one request claim the run's final attempt: which one was applied
     /// cannot be told.
     pub ambiguous: bool,
@@ -324,6 +328,7 @@ impl RulePlan {
             if is_settled {
                 batch.read = batch.original.clone();
                 batch.read_entry = batch.original_entry;
+                batch.read_after_seal = false;
             } else if batch.read.is_none() {
                 batch.partial = None;
             }
@@ -347,6 +352,11 @@ impl RulePlan {
                 let state = if b.merged {
                     format!(
                         "settled, read by the original build, {}",
+                        from(b.read_entry, b.entries)
+                    )
+                } else if b.read.is_some() && b.read_after_seal {
+                    format!(
+                        "delta, answered after the seal, applied as the delta, read at zero calls from the {}",
                         from(b.read_entry, b.entries)
                     )
                 } else if b.read.is_some() {
@@ -417,6 +427,11 @@ pub struct RedoInput<'a> {
     pub original: OriginalReader,
     /// The run's final attempt (the one that sealed the saved report), when recorded.
     pub final_attempt: Option<u32>,
+    /// When the saved report was sealed (`provenance.finished_at`, RFC 3339). A stored call
+    /// recorded after it was made by something later than the original build (a recheck's
+    /// re-ask) and is never what the original build applied. `None` or unparseable: no call is
+    /// told apart that way.
+    pub sealed_at: Option<&'a str>,
 }
 
 /// THE predicate: whether `f` is a row the clone check wrote, as `clone_advisory::findings` writes
@@ -484,6 +499,7 @@ pub fn plan_set(input: &RedoInput<'_>, set: CandidateSet) -> RulePlan {
                 &batch,
                 input.original,
                 input.final_attempt,
+                input.sealed_at,
             );
             PlannedBatch {
                 batch,
@@ -494,6 +510,7 @@ pub fn plan_set(input: &RedoInput<'_>, set: CandidateSet) -> RulePlan {
                 entries: stored.entries,
                 original_entry: stored.original_entry,
                 read_entry: stored.read_entry,
+                read_after_seal: stored.read_after_seal,
                 ambiguous: stored.ambiguous,
                 merged: false,
                 sent: stored.sent,
@@ -525,6 +542,7 @@ struct Stored {
     entries: usize,
     original_entry: Option<(usize, u32)>,
     read_entry: Option<(usize, u32)>,
+    read_after_seal: bool,
     ambiguous: bool,
 }
 
@@ -542,6 +560,7 @@ fn read_stored(
     batch: &JudgeBatch,
     original_reader: OriginalReader,
     final_attempt: Option<u32>,
+    sealed_at: Option<&str>,
 ) -> Stored {
     use crate::run_store::journal::EntryStatus;
     let asked: HashSet<&str> = batch.asked.iter().map(String::as_str).collect();
@@ -554,13 +573,30 @@ fn read_stored(
     let entries = attempts.len();
     // The attempt whose replies the saved report holds: the run's final one when a call of it is
     // stored, else the latest attempt that made one.
+    // The signal for "the original build's": a call recorded at or before the saved report's seal
+    // time (`provenance.finished_at`). Later calls are a recheck's own and only ever answer a
+    // delta batch.
+    let seal = sealed_at.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+    let after_seal = |a: &crate::run_store::journal::StoredAttempt| match (
+        seal,
+        chrono::DateTime::parse_from_rfc3339(&a.at).ok(),
+    ) {
+        (Some(seal), Some(at)) => at > seal,
+        _ => false,
+    };
     let sealed = final_attempt
-        .filter(|f| attempts.iter().any(|a| a.attempt == *f))
-        .or_else(|| attempts.iter().map(|a| a.attempt).max());
+        .filter(|f| attempts.iter().any(|a| a.attempt == *f && !after_seal(a)))
+        .or_else(|| {
+            attempts
+                .iter()
+                .filter(|a| !after_seal(a))
+                .map(|a| a.attempt)
+                .max()
+        });
     let in_attempt: Vec<(usize, &crate::run_store::journal::StoredAttempt)> = attempts
         .iter()
         .enumerate()
-        .filter(|(_, a)| Some(a.attempt) == sealed)
+        .filter(|(_, a)| Some(a.attempt) == sealed && !after_seal(a))
         .collect();
     let ambiguous = (0..2).any(|key| {
         in_attempt
@@ -588,6 +624,7 @@ fn read_stored(
     }
     let mut read: Option<ParsedBatch> = None;
     let mut read_entry = None;
+    let mut read_after_seal = false;
     let mut partial: Option<ParsedBatch> = None;
     for (k, a) in attempts.iter().enumerate().rev() {
         let Some(text) = &a.text else { continue };
@@ -598,6 +635,7 @@ fn read_stored(
         if got.verdicts.len() >= batch.asked.len() {
             read = Some(got);
             read_entry = Some((k + 1, a.attempt));
+            read_after_seal = after_seal(a);
             partial = None;
             break;
         }
@@ -620,6 +658,7 @@ fn read_stored(
         entries,
         original_entry,
         read_entry,
+        read_after_seal,
         ambiguous,
     }
 }
@@ -824,6 +863,7 @@ mod tests {
             entries: 0,
             original_entry: None,
             read_entry: None,
+            read_after_seal: false,
             ambiguous: false,
             merged: false,
             sent: true,

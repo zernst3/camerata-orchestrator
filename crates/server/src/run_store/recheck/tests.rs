@@ -1073,6 +1073,8 @@ fn the_how_this_was_done_sentence_is_exactly_the_owners_text_for_each_variant() 
         candidates: 16,
         batches: 1,
         asked_again: 0,
+        reasked_from: None,
+        reasked_attempt: None,
         how,
     };
     assert_eq!(RecheckDetail::default().sentence(a, b), base);
@@ -1329,6 +1331,12 @@ fn shape_attempts(store: &RunStore, log: &AskLog, batches: &[Vec<String>], third
                     extra.push((3, 24, "no verdicts".to_string()));
                     extra.push((4, 25, "still none".to_string()));
                 }
+                Third::QuarantinedAnsweredAfterSeal => {
+                    extra.push((3, 24, "no verdicts".to_string()));
+                    extra.push((4, 25, "still none".to_string()));
+                    // After the seal (day 27) and made by a later attempt: Done, and readable.
+                    extra.push((7, 28, disjoint_objects_with(want, "same_decision")));
+                }
                 Third::QuarantinedEarliestReads => {
                     extra.push((3, 24, disjoint_objects_with(want, "same_decision")));
                     extra.push((4, 25, "no verdicts".to_string()));
@@ -1341,7 +1349,11 @@ fn shape_attempts(store: &RunStore, log: &AskLog, batches: &[Vec<String>], third
             let mut entry = template.clone();
             entry.attempt = attempt;
             entry.at = at(day);
-            entry.status = EntryStatus::Rejected;
+            entry.status = if attempt == 7 {
+                EntryStatus::Done
+            } else {
+                EntryStatus::Rejected
+            };
             if let Some(r) = entry.response.as_mut() {
                 r.text = text;
             }
@@ -1365,6 +1377,10 @@ enum Third {
     QuarantinedUnreadableDelta,
     /// As above, but only the delta batch's EARLIEST entry (attempt 3) reads now.
     QuarantinedEarliestReads,
+    /// The delta batch holds [unusable a3, unusable a4, unusable a5, done a7]: a7 is a recheck's
+    /// own re-ask, made after the saved report was sealed (at the end of attempt 5), and the
+    /// run's record names attempt 7 as its latest.
+    QuarantinedAnsweredAfterSeal,
     /// Prose nothing reads.
     Unreadable,
     /// A reply the current reader reads, for every candidate.
@@ -1430,6 +1446,7 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
             | Third::QuarantinedConfirmed
             | Third::QuarantinedUnreadableDelta
             | Third::QuarantinedEarliestReads
+            | Third::QuarantinedAnsweredAfterSeal
     );
     let last = batches[2].clone();
     let log: Arc<std::sync::Mutex<AskLog>> = Arc::default();
@@ -1521,7 +1538,9 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
         let text = if *want == batches[1]
             && matches!(
                 third,
-                Third::QuarantinedUnreadableDelta | Third::QuarantinedEarliestReads
+                Third::QuarantinedUnreadableDelta
+                    | Third::QuarantinedEarliestReads
+                    | Third::QuarantinedAnsweredAfterSeal
             ) {
             None
         } else if *want == batches[1] {
@@ -1580,6 +1599,10 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
     let mut report = report_of(&rows);
     report.failed_passes = outcome.failed.clone();
     report.ledger = ledger;
+    if quarantined {
+        // The first build's last attempt (day 26) sealed the report on day 27.
+        report.provenance.finished_at = "2026-11-27T10:00:00Z".to_string();
+    }
     // Sealed twice: a saved report's rows already carry the roles the seal's grouping gave them,
     // so the recheck's own seal leaves them as they are.
     let sealed = report.seal().into_inner().seal();
@@ -1601,7 +1624,11 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
     let build = if quarantined { LEGACY_BUILD } else { BUILD_A };
     if quarantined {
         // The run was resumed up to its fifth attempt, which sealed the saved report.
-        v["attempt"] = serde_json::json!(5);
+        v["attempt"] = serde_json::json!(if third == Third::QuarantinedAnsweredAfterSeal {
+            7
+        } else {
+            5
+        });
     }
     v["pin"]["build"]["commit"] = serde_json::json!(build);
     v["pin"]["build"]["dirty"] = serde_json::json!(false);
@@ -2215,6 +2242,32 @@ async fn the_final_attempts_entry_settles_a_batch_not_an_earlier_one() {
         .expect("the final attempt's entries agree with the saved rows");
     assert_eq!(llm.calls(), 0);
     assert!(done.report.incomplete_reasons().is_empty());
+}
+
+/// A recheck's own earlier re-ask (attempt 7, recorded after the saved report was sealed) is never
+/// what the original build applied: batches 1 and 3 settle from attempt 5, and batch 2 reads its
+/// post-seal answer as the delta, at zero calls, adding its rows once.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_answer_recorded_after_the_seal_is_applied_as_the_delta_not_the_original() {
+    let run = three_batch_run(Third::QuarantinedAnsweredAfterSeal).await;
+    let held = held_rows(&run);
+    let before = saved_bytes(&run.saved);
+    let plan = plan_text(&run.saved, ReaskFlag::Off).await;
+    assert_eq!(saved_bytes(&run.saved), before);
+    assert!(
+        plan.contains("batch 2 of 3")
+            && plan.contains("answered after the seal, applied as the delta"),
+        "{plan}"
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the post-seal answer is the delta");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(!rows_of_families(&done.report, &run.batches[1]).is_empty());
+    assert_rows_as_saved(&rows_of_families(&done.report, &run.batches[2][..1]), &held);
 }
 
 /// No entry of the delta batch reads: refused without the flag, naming it; one re-ask with it.
