@@ -1837,6 +1837,12 @@ pub struct UndoEntry {
     spent: bool,
 }
 
+/// Whether a group action leaves `f` alone: the gate lists it as needing a decision of its own
+/// (`needs_decision`, the server's set), or `f` itself shows it is critical or unsure.
+pub fn group_keeps_out(f: &FindingView, needs_decision: &HashSet<String>) -> bool {
+    needs_decision_of_its_own(f) || needs_decision.contains(&finding_key(f))
+}
+
 /// Whether the release gate needs a decision on `f` made on the row itself or with its Fix: it
 /// is critical, or the finder or the group review marked it unsure. A bulk action never decides
 /// one (#615), because the gate reads a bare site record as decided in person and the reviewer
@@ -1848,6 +1854,11 @@ pub fn needs_decision_of_its_own(f: &FindingView) -> bool {
 }
 
 impl UndoEntry {
+    /// The keys of the rows the action wrote, so a screen drops and logs exactly those.
+    pub fn decided_keys(&self) -> impl Iterator<Item = &str> {
+        self.prior.iter().map(|(k, _)| k.as_str())
+    }
+
     /// What the toast says it will reverse — the disposition and the count, never an unnamed
     /// "Undo".
     pub fn message(&self) -> &str {
@@ -1931,15 +1942,21 @@ impl TriageModel {
         reason: &str,
         now_ms: u64,
     ) -> Option<UndoEntry> {
-        self.dispose_with_undo_excluding(rows, state, reason, now_ms, &HashSet::new())
+        // Several rows at once is a group action, whatever door it came through.
+        self.dispose_with_undo_excluding(
+            rows,
+            state,
+            reason,
+            now_ms,
+            &HashSet::new(),
+            rows.len() > 1,
+        )
     }
 
-    /// [`Self::dispose_with_undo`], and a bulk action also leaves every row whose key is in
-    /// `needs_decision`: the rows the release gate holds for a decision of their own, as the
-    /// server lists them (export-time severity bounds included, which this crate cannot work
-    /// out). The stored severity and the unsure marks are still read here, for a screen that has
-    /// not read the gate yet.
-    pub fn dispose_with_undo_excluding(
+    /// [`Self::dispose_with_undo`] for a group action over any number of rows, one included: a
+    /// toolbar button, "Confirm all N" on a group, the stacked view's checked cards. The reviewer
+    /// has not opened each row, so it leaves the rows that need a decision of their own.
+    pub fn dispose_group_with_undo(
         &mut self,
         rows: &[FindingView],
         state: TriageState,
@@ -1947,31 +1964,43 @@ impl TriageModel {
         now_ms: u64,
         needs_decision: &HashSet<String>,
     ) -> Option<UndoEntry> {
+        self.dispose_with_undo_excluding(rows, state, reason, now_ms, needs_decision, true)
+    }
+
+    /// The write behind [`Self::dispose_with_undo`] and [`Self::dispose_group_with_undo`]. A
+    /// `group` action leaves every row the release gate holds for a decision of their own
+    /// (#615): the keys in `needs_decision`, which the server lists with export-time severity
+    /// bounds this crate cannot work out, and the rows this crate can see are critical or unsure
+    /// (see [`group_keeps_out`]). A single focused row (`group` false) is the reviewer looking at
+    /// the row, and is decided as asked. Returns `None`, having written nothing, for a blank
+    /// reason where one is needed, no rows, or a group of rows that all need their own decision.
+    pub fn dispose_with_undo_excluding(
+        &mut self,
+        rows: &[FindingView],
+        state: TriageState,
+        reason: &str,
+        now_ms: u64,
+        needs_decision: &HashSet<String>,
+        group: bool,
+    ) -> Option<UndoEntry> {
         if rows.is_empty() {
             return None;
         }
         if state.requires_reason() && reason.trim().is_empty() {
             return None;
         }
-        // A bulk action leaves the critical and unsure rows for a decision of their own (#615).
-        let bulk = rows.len() > 1;
-        let own: Vec<&FindingView> = if bulk {
+        let left_out = if group {
             rows.iter()
-                .filter(|f| {
-                    needs_decision_of_its_own(f) || needs_decision.contains(&finding_key(f))
-                })
-                .collect()
+                .filter(|f| group_keeps_out(f, needs_decision))
+                .count()
         } else {
-            Vec::new()
+            0
         };
-        let left_out = own.len();
         let kept: Vec<FindingView>;
         let rows: &[FindingView] = if left_out > 0 {
             kept = rows
                 .iter()
-                .filter(|f| {
-                    !(needs_decision_of_its_own(f) || needs_decision.contains(&finding_key(f)))
-                })
+                .filter(|f| !group_keeps_out(f, needs_decision))
                 .cloned()
                 .collect();
             if kept.is_empty() {
@@ -2371,6 +2400,38 @@ mod tests {
         assert!(m.dispositions.is_empty());
     }
 
+    /// A group action over one critical row writes nothing, and a group of rows that all need their
+    /// own decision answers `None`; the single focused row is still decided as asked.
+    #[test]
+    fn a_group_action_keeps_the_same_rows_out_whatever_the_count() {
+        let mut m = TriageModel::new();
+        let critical = f("r", 2, "critical", "active");
+        assert!(m
+            .dispose_group_with_undo(
+                std::slice::from_ref(&critical),
+                TriageState::Confirmed,
+                "",
+                0,
+                &HashSet::new()
+            )
+            .is_none());
+        assert!(m.dispositions.is_empty());
+        let plain = f("r", 1, "high", "active");
+        let undo = m
+            .dispose_group_with_undo(
+                &[plain.clone()],
+                TriageState::Confirmed,
+                "",
+                0,
+                &HashSet::new(),
+            )
+            .expect("a plain row is decided");
+        assert_eq!(
+            undo.decided_keys().collect::<Vec<_>>(),
+            vec![finding_key(&plain)]
+        );
+    }
+
     /// One row at a time is the reviewer looking at the row: it is decided as asked.
     #[test]
     fn a_single_critical_row_is_still_decided_as_asked() {
@@ -2402,6 +2463,7 @@ mod tests {
                 "",
                 0,
                 &held,
+                true,
             )
             .expect("the plain row is decided");
         assert_eq!(m.state_of(&plain), TriageState::Confirmed);

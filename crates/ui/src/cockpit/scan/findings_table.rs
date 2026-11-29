@@ -1219,8 +1219,12 @@ pub(in crate::cockpit) fn FindingsTable(
     // (which is what advances the cursor, and what makes a bulk decision shrink the table), and
     // where each came from is remembered so ONE undo puts all of them back on screen, not merely
     // in the map.
-    let apply_rows = use_callback(
-        move |(rows, state, reason): (Vec<FindingView>, TriageState, String)| -> bool {
+    // `group` is true for every door that decides rows the reviewer has not each opened (the
+    // toolbar, the group bars, the stacked view) and false for the focused row. A group action
+    // reads the release gate first: it leaves every row the gate lists as needing a decision of
+    // its own, and with no gate read it decides nothing (#615).
+    let apply_rows_for = use_callback(
+        move |(rows, state, reason, group): (Vec<FindingView>, TriageState, String, bool)| -> bool {
             // Every caller checks for an empty set first and says something suitable ("nothing
             // is checked", "no row is focused"), because only the caller knows what happened.
             // An empty set arriving here is therefore a bug in a new caller. In release it is
@@ -1235,13 +1239,26 @@ pub(in crate::cockpit) fn FindingsTable(
                 dispositions: dispositions.peek().clone(),
                 triage_view,
             };
-            // The rows the release gate holds for a decision of their own, as the server lists
-            // them (export-time bounds included): a bulk action leaves them (#615).
-            let needs_decision: std::collections::HashSet<String> = held_ctx
-                .map(|h| {
-                    h.gate
-                        .peek()
-                        .held
+            // The rows the release gate says need a decision of their own, as the server lists
+            // them (export-time severity bounds included, decided or not), plus the rows it holds
+            // for a missing decision on a critical or unsure row.
+            let mut needs_decision = std::collections::HashSet::new();
+            if group {
+                let gate_read = held_ctx.is_some_and(|h| *h.loaded.peek());
+                let Some(h) = held_ctx.filter(|_| gate_read) else {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        "The release gate has not been read, so this group decision cannot tell \
+                         which findings need a decision of their own. Nothing was decided. Wait \
+                         for the export panel to load, then try again.",
+                    );
+                    return false;
+                };
+                let gate = h.gate.peek();
+                needs_decision.extend(gate.needs_own_decision.iter().cloned());
+                needs_decision.extend(
+                    gate.held
                         .iter()
                         .filter(|r| {
                             matches!(
@@ -1250,13 +1267,30 @@ pub(in crate::cockpit) fn FindingsTable(
                                     | camerata_api_types::review_view::HoldReason::UnsureWithoutDecision
                             )
                         })
-                        .map(|r| r.key.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let Some(entry) =
-                model.dispose_with_undo_excluding(&rows, state, &reason, now, &needs_decision)
-            else {
+                        .map(|r| r.key.clone()),
+                );
+                if rows
+                    .iter()
+                    .all(|f| camerata_ui_core::triage::group_keeps_out(f, &needs_decision))
+                {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        "Each of these findings needs a decision of its own (it is critical or \
+                         marked unsure). Open one and decide it, or decide its Fix. Nothing was \
+                         decided.",
+                    );
+                    return false;
+                }
+            }
+            let Some(entry) = model.dispose_with_undo_excluding(
+                &rows,
+                state,
+                &reason,
+                now,
+                &needs_decision,
+                group,
+            ) else {
                 // The required-reason invariant (or an empty row set). The same wording as
                 // every other refusal, and it names the count.
                 crate::toast::push_toast(
@@ -1266,6 +1300,14 @@ pub(in crate::cockpit) fn FindingsTable(
                 );
                 return false;
             };
+            // Only the rows that were written: a row the action left out stays in the table and
+            // is not logged as reviewed.
+            let written: std::collections::HashSet<String> =
+                entry.decided_keys().map(str::to_string).collect();
+            let rows: Vec<FindingView> = rows
+                .into_iter()
+                .filter(|f| written.contains(&finding_key(f)))
+                .collect();
             dispositions.set(model.dispositions);
             // The review timer observes the decision (INTERNAL, step 7a): the row is now
             // "reviewed by the operator, at this time, after this much active time".
@@ -1320,6 +1362,12 @@ pub(in crate::cockpit) fn FindingsTable(
             true
         },
     );
+    // The group door: every caller but the focused row. One name, so a new door is a group door.
+    let apply_rows = Callback::new(
+        move |(rows, state, reason): (Vec<FindingView>, TriageState, String)| {
+            apply_rows_for.call((rows, state, reason, true))
+        },
+    );
     // APPLY one disposition to the focused row. A single closure for every entry point of the
     // pane and the viewer, over the one write path above.
     //
@@ -1336,7 +1384,7 @@ pub(in crate::cockpit) fn FindingsTable(
         let Some(f) = focused_for_apply.clone() else {
             return false;
         };
-        if !apply_rows.call((vec![f], state, reason)) {
+        if !apply_rows_for.call((vec![f], state, reason, false)) {
             return false;
         }
         prompt.set(None);
@@ -2439,6 +2487,7 @@ fn HeldGalleryPage(props: HeldGalleryProps) -> Element {
             filter: Signal::new(props.filter_on),
             show_requests: Signal::new(0),
             table_keys: Signal::new(None),
+            loaded: Signal::new(true),
         }
     });
     rsx! {

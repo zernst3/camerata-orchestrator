@@ -1046,9 +1046,26 @@ mod tests {
         hub: Signal<Option<RuleHubRequest>>,
         /// Where the Queue registers the palette (the review bridge routes the chord through it).
         palette: PaletteSlot,
+        /// The release gate's shared rows, when the harness provides them (see `GATE_MODE`).
+        held: Option<super::super::export_gate::HeldRows>,
+    }
+
+    /// How the harness provides the release gate to the table.
+    #[derive(Clone, Copy, PartialEq)]
+    enum GateMode {
+        /// A gate that has been read.
+        Loaded,
+        /// A provider whose gate has not been read, or whose read failed.
+        NotLoaded,
+        /// No provider at all.
+        Absent,
     }
 
     thread_local! {
+        static GATE_MODE: std::cell::Cell<GateMode> = const { std::cell::Cell::new(GateMode::Loaded) };
+        /// The gate the harness starts its provider with.
+        static GATE: RefCell<camerata_api_types::review_view::ExportGateView> =
+            RefCell::new(camerata_api_types::review_view::ExportGateView::default());
         static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
         static ROWS: RefCell<Vec<FindingView>> = const { RefCell::new(Vec::new()) };
         static PRESET: std::cell::Cell<OrderPreset> =
@@ -1082,6 +1099,18 @@ mod tests {
         let palette = use_context_provider(|| PaletteSlot(Signal::new(None)));
         let hub = Signal::new(None::<RuleHubRequest>);
         use_context_provider(|| ViewerHubOpen(hub));
+        // The release gate the table reads before any group action.
+        let held = match GATE_MODE.with(std::cell::Cell::get) {
+            GateMode::Absent => None,
+            mode => Some(use_context_provider(move || {
+                let held = super::super::export_gate::HeldRows::new();
+                let mut gate = held.gate;
+                gate.set(GATE.with(|g| g.borrow().clone()));
+                let mut loaded = held.loaded;
+                loaded.set(mode == GateMode::Loaded);
+                held
+            })),
+        };
         let dispositions = use_signal(|| INITIAL.with(|i| i.borrow().clone()));
         let order_preset = use_signal(|| PRESET.with(std::cell::Cell::get));
         PROBE.with(|p| {
@@ -1091,6 +1120,7 @@ mod tests {
                 detail,
                 hub,
                 palette,
+                held,
             })
         });
         let findings = ROWS.with(|r| r.borrow().clone());
@@ -1352,6 +1382,8 @@ mod tests {
         preset: OrderPreset,
         status: &'static str,
     ) -> (VirtualDom, Seen, MockServer, camerata_test_env::EnvGuard) {
+        GATE_MODE.with(|m| m.set(GateMode::Loaded));
+        GATE.with(|g| *g.borrow_mut() = Default::default());
         mount_in(
             rows,
             preset,
@@ -1360,6 +1392,38 @@ mod tests {
             HashMap::new(),
         )
         .await
+    }
+
+    /// `mount` with the release gate the table reads before a group action: its mode and rows.
+    async fn mount_gated(
+        rows: Vec<FindingView>,
+        mode: GateMode,
+        gate: camerata_api_types::review_view::ExportGateView,
+    ) -> (VirtualDom, Seen, MockServer, camerata_test_env::EnvGuard) {
+        GATE_MODE.with(|m| m.set(mode));
+        GATE.with(|g| *g.borrow_mut() = gate);
+        mount_in(
+            rows,
+            OrderPreset::CriticalFirst,
+            "ok",
+            TriageState::Unresolved,
+            HashMap::new(),
+        )
+        .await
+    }
+
+    /// A row stored at medium: only the gate can say it needs a decision of its own.
+    fn medium(line: usize) -> FindingView {
+        let mut f = defect(line);
+        f.severity = "medium".to_string();
+        f
+    }
+
+    fn gate_needing(rows: &[&FindingView]) -> camerata_api_types::review_view::ExportGateView {
+        camerata_api_types::review_view::ExportGateView {
+            needs_own_decision: rows.iter().map(|f| finding_key(f)).collect(),
+            ..Default::default()
+        }
     }
 
     /// `mount`, showing the triage table `view` over rows that already carry `initial`.
@@ -3086,6 +3150,124 @@ mod tests {
         select_and_press(&mut vdom, &mut seen, &[0, 1], TriageState::Confirmed).await;
         assert_eq!(state_count(TriageState::Confirmed), 2);
         assert_eq!(review().log().review_rows.len(), 2);
+    }
+
+    // ── a group action never decides a row that needs its own decision (#615) ───────────────────
+
+    /// The gate says the second row needs its own decision (a rule raises it to critical at export,
+    /// so its stored severity says nothing): the toolbar's Confirm over all three decides two. The
+    /// row left out stays in the table and is not logged as reviewed.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_toolbar_confirm_leaves_a_row_the_gate_lists_in_the_table_and_unreviewed() {
+        let rows: Vec<FindingView> = (1..=3).map(medium).collect();
+        let left = finding_key(&rows[1]);
+        let gate = gate_needing(&[&rows[1]]);
+        let (mut vdom, mut seen, _server, _env) = mount_gated(rows, GateMode::Loaded, gate).await;
+        select_and_press(&mut vdom, &mut seen, &[0, 1, 2], TriageState::Confirmed).await;
+        assert_eq!(state_count(TriageState::Confirmed), 2);
+        assert!(!probe().dispositions.peek().contains_key(&left));
+        assert_eq!(table_rows(&vdom), 1, "the row left out stays in the table");
+        assert!(html(&vdom).contains("code at 2"));
+        assert_eq!(
+            review().log().review_rows.len(),
+            2,
+            "only decided rows are reviewed"
+        );
+    }
+
+    /// The same three-row toolbar batch over CRITICAL rows (the `defect` rows' original severity,
+    /// beside the high rows the other tests use): nothing is decided, every row stays in the
+    /// table, and the refusal says why.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_toolbar_batch_over_critical_rows_decides_none_and_says_why() {
+        let rows: Vec<FindingView> = (1..=3)
+            .map(|n| {
+                let mut f = defect(n);
+                f.severity = "critical".to_string();
+                f
+            })
+            .collect();
+        let (mut vdom, mut seen, _server, _env) =
+            mount_gated(rows, GateMode::Loaded, Default::default()).await;
+        select_and_press(&mut vdom, &mut seen, &[0, 1, 2], TriageState::Confirmed).await;
+        assert_eq!(state_count(TriageState::Confirmed), 0);
+        assert_eq!(table_rows(&vdom), 3);
+        assert!(review().log().review_rows.is_empty());
+        assert!(probe()
+            .toasts
+            .peek()
+            .iter()
+            .any(|t| t.message.contains("needs a decision of its own")));
+    }
+
+    /// A group action over ONE critical row is still a group action: it writes nothing.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_toolbar_confirm_over_one_critical_row_decides_nothing() {
+        let mut one = defect(1);
+        one.severity = "critical".to_string();
+        let (mut vdom, mut seen, _server, _env) =
+            mount_gated(vec![one], GateMode::Loaded, Default::default()).await;
+        select_and_press(&mut vdom, &mut seen, &[0], TriageState::Confirmed).await;
+        assert!(probe().dispositions.peek().is_empty());
+        assert_eq!(table_rows(&vdom), 1);
+        assert!(review().log().review_rows.is_empty());
+    }
+
+    /// With no gate read (no provider, a provider not loaded, or a failed read) a group action
+    /// waits: it decides nothing and says why.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_group_action_without_a_read_gate_decides_nothing() {
+        for mode in [GateMode::Absent, GateMode::NotLoaded] {
+            let rows: Vec<FindingView> = (1..=2).map(medium).collect();
+            let (mut vdom, mut seen, _server, _env) =
+                mount_gated(rows, mode, Default::default()).await;
+            select_and_press(&mut vdom, &mut seen, &[0, 1], TriageState::Confirmed).await;
+            assert!(
+                probe().dispositions.peek().is_empty(),
+                "{}",
+                mode == GateMode::Absent
+            );
+            assert_eq!(table_rows(&vdom), 2);
+            assert!(
+                probe()
+                    .toasts
+                    .peek()
+                    .iter()
+                    .any(|t| t.message.contains("release gate")),
+                "the refusal says why"
+            );
+        }
+    }
+
+    /// The shared gate signal is what the table reads: when the screen's gate read lands a row as
+    /// held for a decision of its own, the next group action leaves it.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_row_the_gate_read_lists_after_mount_is_left_by_the_next_group_action() {
+        let rows: Vec<FindingView> = (1..=2).map(medium).collect();
+        let left = finding_key(&rows[0]);
+        let (mut vdom, mut seen, _server, _env) =
+            mount_gated(rows, GateMode::Loaded, Default::default()).await;
+        let mut gate = probe().held.expect("the harness provides the gate").gate;
+        let mut update = gate.peek().clone();
+        update.held.push(camerata_api_types::review_view::HeldRow {
+            key: left.clone(),
+            path: "src/a.rs".to_string(),
+            line: 1,
+            rule_id: "SQL-1".to_string(),
+            reason: camerata_api_types::review_view::HoldReason::CriticalWithoutDecision,
+            detail: String::new(),
+            node_id: String::new(),
+        });
+        vdom.in_runtime(|| gate.set(update));
+        settle(&mut vdom, &mut seen).await;
+        select_and_press(&mut vdom, &mut seen, &[0, 1], TriageState::Confirmed).await;
+        assert_eq!(state_count(TriageState::Confirmed), 1);
+        assert!(!probe().dispositions.peek().contains_key(&left));
     }
 
     /// Opening a group's stacked view is opening the group.
