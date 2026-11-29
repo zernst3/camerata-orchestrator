@@ -68,7 +68,16 @@ pub struct BatchPlan {
 /// reviewer decided alone, and not an outlier (the server leaves a critical or unsure outlier out
 /// whatever the request lists). The one predicate for the plan and the table.
 pub fn row_is_covered(row: &SiteRow) -> bool {
-    !row.decided_alone && !is_outlier(row)
+    !row.decided_alone && offers_apply(row, covers) && !is_outlier(row)
+}
+
+/// Whether a row decided alone is one the app offers to apply the group decision to later: the
+/// server's rule (`kept_own`). A row the gate needs a decision on is offered only for a Fix or rule
+/// group decision and not when it is an outlier; under a rule, an area or a place decision it is
+/// left out for good (the gate does not count such a decision for it), so applying would only undo
+/// the reviewer's own decision.
+pub fn offers_apply(row: &SiteRow, covers: bool) -> bool {
+    !row.needs_own_decision || (covers && !is_outlier(row))
 }
 
 /// Whether a decision on `node` is made on a Fix or a rule group, the nodes whose critical and
@@ -386,7 +395,7 @@ impl BatchError {
         match self {
             Self::ReasonRequired => "A group decision needs a reason.",
             Self::NothingToWrite => {
-                "Nothing to write: every site here is held, an outlier you did not tick, already recorded, or kept its own decision."
+                "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision."
             }
         }
     }
@@ -875,6 +884,29 @@ mod tests {
         );
         assert_eq!(plan.keys.len(), 1, "{plan:?}");
         assert!(plan.except().contains(&rows[1].site_key));
+        // Left out for good, not offered the apply: the gate would not count a rule decision for it.
+        assert!(plan.decided_alone.is_empty(), "{plan:?}");
+        assert_eq!(plan.excluded_held, vec![rows[1].site_key.clone()]);
+        assert!(!plan_sentence(&plan).contains("kept its own decision"));
+    }
+
+    /// A critical outlier decided alone is left out of a Fix decision for good and is not offered
+    /// the apply, as the server's kept_own leaves it out too.
+    #[test]
+    fn a_critical_outlier_decided_alone_is_not_offered_the_apply() {
+        let mut odd = outlier(100);
+        odd.needs_own_decision = true;
+        odd.decided_alone = true;
+        let rows = vec![plain(0), odd.clone()];
+        let plan = batch_plan(
+            "fix:0123456789ab",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert!(plan.decided_alone.is_empty(), "{plan:?}");
+        assert_eq!(plan.excluded_held, vec![odd.site_key.clone()]);
+        assert!(plan.except().contains(&odd.site_key));
     }
 
     #[test]

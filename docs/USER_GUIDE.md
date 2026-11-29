@@ -688,7 +688,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    back, also in the Queue's table. The same Undo now follows every way of deciding a finding in the Queue:
    the rule-level bar's **Confirm all N**, all the toolbar buttons (**Confirm**, **Save as tech
    debt**, the **Move to ...** buttons and their reason prompts), as well as the pane's keys. A
-   blank reason is refused in the same words everywhere, and **Move to Ignored** in the Tech debt
+   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group bars and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rule corpus message ("The rule corpus could not be found..." or the rule files it could not read, with "Nothing was decided"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same corpus message (HTTP 503, nothing recorded) when the rule corpus is missing, a rule file does not parse or the folder holds no rules. **Move to Ignored** in the Tech debt
    table now asks for the reason Ignored requires. The cards the operator decided update in place and the stack stays open,
    so the operator can leave a few unchecked, confirm the rest and then deal with the exceptions one by
    one. A card the operator left unchecked stays Unresolved. If nothing is checked, a decision key says so
@@ -1036,13 +1036,13 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
 - **Held rows** are always left out ("N held rows are always excluded").
 - **Merged rows** are left out.
 - **Critical and unsure rows** are covered by a decision on a Fix or a rule group, because the screen shows each one before the decision. A critical or unsure outlier is always left out, and a rule, an area or a place decision leaves every such row for its own decision.
-- **Rows you already decided yourself** keep their own decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too**. Only that button changes them; each row's earlier decision stays in the record. **Keep their own** dismisses the offer.
+- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").
 
 If nothing is left to write, the prompt says "Nothing to write: every site here is held, an outlier
-you did not tick, already recorded, or kept its own decision." After a batch the Undo bar shows for five seconds.
+you did not tick, already recorded or kept its own decision." After a batch the Undo bar shows for five seconds.
 
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
@@ -3866,7 +3866,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Decisions not loaded: ... so what you have decided on these findings is unknown. It is not shown as Unresolved." | Nothing earlier to show. | Retry once the server is reachable. |
 | "Export blocked: N rows need a decision before the package can be built." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Press **open** on each line and decide the row, or decide its Fix (§3a). |
 | "A reason is required to move 1 site to “X”." (the Escalations lane says "this place" or "1 site") / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
-| "Nothing to write: every site here is held, an outlier you did not tick, already recorded, or kept its own decision." | The batch has nothing it may write. | Tick outliers, decide held rows by name, or use **Apply to them too** after a decision that left rows with their own decision. |
+| "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
 | "A row can be moved to the kind defect. A deviation needs the convention numbers the engine measured, so it cannot be set by hand." | Kind edits only go to defect. | Choose defect or leave the kind. |

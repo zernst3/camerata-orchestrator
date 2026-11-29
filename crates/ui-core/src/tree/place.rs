@@ -200,7 +200,7 @@ pub fn place_plan(
             plan.excluded_held.push(key);
             plan.left_out
                 .push((m.rule, LeftOutWhy::Held(hold.phrase().to_string())));
-        } else if m.decided_alone {
+        } else if m.decided_alone && !m.needs_own {
             plan.decided_alone.push(key);
             plan.left_out.push((m.rule, LeftOutWhy::KeptOwn));
         } else if m.needs_own {
@@ -349,8 +349,13 @@ mod tests {
             vec!["key0".to_string(), "key3".to_string()],
             "{plan:?}"
         );
-        assert_eq!(plan.excluded_held, vec!["key1".to_string()]);
-        assert_eq!(plan.decided_alone, vec!["key2".to_string()]);
+        // A place decision never counts for a row the gate needs a decision on, decided alone or
+        // not, so none is offered the apply.
+        assert_eq!(
+            plan.excluded_held,
+            vec!["key1".to_string(), "key2".to_string()]
+        );
+        assert!(plan.decided_alone.is_empty());
         // And the carrier itself, when it needs one.
         c.needs_own_decision = true;
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
