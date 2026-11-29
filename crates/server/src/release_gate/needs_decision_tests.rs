@@ -1089,7 +1089,10 @@ fn a_fix_decision_leaves_an_outlier_undecided() {
     let (admin, billing) = two_critical_keys(&sealed);
     let records = group_decision("fix:0123456789ab", &[&admin], &[&billing]);
     let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
-    assert_eq!(undecided_paths(&reviewed), vec!["src/billing.rs".to_string()]);
+    assert_eq!(
+        undecided_paths(&reviewed),
+        vec!["src/billing.rs".to_string()]
+    );
 }
 
 /// Only a Fix or a rule group is read as the reviewer looking at the rows: a rule, an area and a
@@ -1098,7 +1101,11 @@ fn a_fix_decision_leaves_an_outlier_undecided() {
 fn a_rule_area_or_place_decision_still_does_not_decide_a_critical() {
     let sealed = report_with(critical_below_the_line()).seal();
     let (admin, _) = two_critical_keys_one(&sealed);
-    for node in ["rule:SEC-NO-RAW-SQL-CONCAT-1", "cat:security", "place:0123456789ab"] {
+    for node in [
+        "rule:SEC-NO-RAW-SQL-CONCAT-1",
+        "cat:security",
+        "place:0123456789ab",
+    ] {
         let records = group_decision(node, &[&admin], &[]);
         let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
         assert_eq!(

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
 use camerata_api_types::edits::{EditField, NewEditReq};
-use camerata_api_types::review_view::{SiteRow, TreeNodeView};
+use camerata_api_types::review_view::{HoldReason, SiteRow, TreeNodeView};
 
 use crate::triage::{TriageState, UNDO_WINDOW_MS};
 
@@ -55,6 +55,24 @@ pub struct BatchPlan {
     /// A node decision only: rows of the node that another row at their place carries. The
     /// batch still covers them; the sentence says so.
     pub carried_elsewhere: usize,
+    /// A Fix or rule group decision only: how many of the rows it writes are critical or unsure
+    /// rows with no decision of their own yet. The decision covers them (#611), and the sentence
+    /// says so, because the reviewer is deciding them with the group.
+    pub covers_needing_decision: usize,
+}
+
+/// Whether a decision on `node` is made on a Fix or a rule group, the nodes whose critical and
+/// unsure rows the reviewer is shown and a decision covers (#611). The server applies the same
+/// rule (the server's `release_gate::holds::kept_out_for_node`).
+pub fn covers_needing_decision(node: &str) -> bool {
+    node.starts_with("fix:") || node.starts_with("sub:")
+}
+
+fn needs_own_decision(reason: HoldReason) -> bool {
+    matches!(
+        reason,
+        HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
+    )
 }
 
 /// One rule of a place decision as the prompt names it.
@@ -128,9 +146,11 @@ pub fn batch_plan(
         left_out: Vec::new(),
         excluded_unticked: Vec::new(),
         carried_elsewhere: rows.iter().filter(|r| r.carried_by.is_some()).count(),
+        covers_needing_decision: 0,
     };
+    let covers = covers_needing_decision(node);
     for row in rows {
-        if row.held.is_some() {
+        if row.held.is_some_and(|h| !(covers && needs_own_decision(h))) {
             plan.excluded_held.push(row.site_key.clone());
         } else if row
             .decision
@@ -145,6 +165,9 @@ pub fn batch_plan(
         } else {
             if is_outlier(row) {
                 plan.ticked_included += 1;
+            }
+            if row.held.is_some() {
+                plan.covers_needing_decision += 1;
             }
             plan.keys.push(row.site_key.clone());
         }
@@ -212,6 +235,14 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
             plural(a, "holds", "hold"),
             plural(a, "is", "are"),
             plural(a, "it is", "they are")
+        ));
+    }
+    let n_cov = plan.covers_needing_decision;
+    if n_cov > 0 {
+        s.push_str(&format!(
+            " {} critical or unsure {} covered by this decision.",
+            thousands(n_cov),
+            plural(n_cov, "row is", "rows are")
         ));
     }
     let c = plan.carried_elsewhere;
@@ -561,12 +592,18 @@ mod tests {
             &rows,
             &BTreeSet::new(),
         );
+        // A rule group decision covers the critical and unsure rows (#611): the reviewer is shown
+        // them with the group. Every other hold still leaves the row out.
         assert_eq!(
             plan.keys.len(),
-            4,
-            "only the plain rows are written: {plan:?}"
+            4 + 2,
+            "the plain rows and the critical and unsure rows are written: {plan:?}"
         );
-        assert_eq!(plan.excluded_held.len(), HoldReason::ALL.len(), "{plan:?}");
+        assert_eq!(
+            plan.excluded_held.len(),
+            HoldReason::ALL.len() - 2,
+            "{plan:?}"
+        );
         assert_eq!(plan.excluded_merged, vec![merged_key], "{plan:?}");
         let all = plan.keys.len()
             + plan.excluded_outliers.len()
@@ -581,17 +618,80 @@ mod tests {
         );
         let sentence = plan_sentence(&plan);
         assert!(
-            sentence.starts_with("This writes 4 site records."),
+            sentence.starts_with("This writes 6 site records."),
             "{sentence}"
         );
         assert!(
             sentence.contains(&format!(
                 "{} held rows are excluded.",
-                HoldReason::ALL.len()
+                HoldReason::ALL.len() - 2
             )),
             "{sentence}"
         );
         assert!(sentence.contains("1 merged row is excluded."), "{sentence}");
+    }
+
+    /// A row the gate holds only because it is critical or unsure and has no decision.
+    fn needs_own_decision(n: usize, reason: HoldReason) -> SiteRow {
+        let mut r = held(n);
+        r.held = Some(reason);
+        r
+    }
+
+    #[test]
+    fn a_fix_or_rule_group_plan_covers_critical_and_unsure_rows() {
+        let rows = vec![
+            plain(0),
+            needs_own_decision(1, HoldReason::CriticalWithoutDecision),
+            needs_own_decision(2, HoldReason::UnsureWithoutDecision),
+            held(3),
+        ];
+        for node in ["fix:0123456789ab", "sub:X/1"] {
+            let plan = batch_plan(node, &DecisionState::Confirmed, &rows, &BTreeSet::new());
+            assert_eq!(plan.keys.len(), 3, "{node}: {plan:?}");
+            assert_eq!(plan.excluded_held, vec![rows[3].site_key.clone()], "{node}");
+            let sentence = plan_sentence(&plan);
+            assert!(
+                sentence.contains("2 critical or unsure rows are covered by this decision."),
+                "{node}: {sentence}"
+            );
+        }
+    }
+
+    /// A critical outlier the reviewer did not tick stays out of a Fix decision, so the gate still
+    /// asks for its own decision.
+    #[test]
+    fn a_critical_outlier_stays_out_of_a_fix_plan_unless_ticked() {
+        let mut crit = outlier(100);
+        crit.held = Some(HoldReason::CriticalWithoutDecision);
+        let rows = vec![plain(0), crit.clone()];
+        let plan = batch_plan(
+            "fix:0123456789ab",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            plan.excluded_outliers,
+            vec![crit.site_key.clone()],
+            "{plan:?}"
+        );
+        assert!(plan.except().contains(&crit.site_key));
+    }
+
+    /// A rule, an area and a place decision still leave them out.
+    #[test]
+    fn other_nodes_still_leave_critical_and_unsure_rows_out() {
+        let rows = vec![
+            plain(0),
+            needs_own_decision(1, HoldReason::CriticalWithoutDecision),
+            needs_own_decision(2, HoldReason::UnsureWithoutDecision),
+        ];
+        for node in ["rule:SEC-1", "cat:security", "n"] {
+            let plan = batch_plan(node, &DecisionState::Confirmed, &rows, &BTreeSet::new());
+            assert_eq!(plan.keys.len(), 1, "{node}: {plan:?}");
+            assert_eq!(plan.excluded_held.len(), 2, "{node}");
+        }
     }
 
     #[test]

@@ -152,6 +152,7 @@ pub fn place_plan(
         written: Vec::new(),
         left_out: Vec::new(),
         excluded_unticked: Vec::new(),
+        covers_needing_decision: 0,
         carried_elsewhere: 0,
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
