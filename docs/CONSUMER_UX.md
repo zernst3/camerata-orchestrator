@@ -1,11 +1,14 @@
 # CONSUMER_UX.md
 
-> Status (2026-07-04): SPEC ONLY, not a shipped surface. The consumer-mode
-> prototype this document specifies (the mocked Intake -> Clarify -> Build ->
-> Live desktop flow, formerly `crates/ui/src/screens/`) has been retired. The
-> `camerata-ui` crate is now the engine-spine cockpit (a thin HTTP client of the
-> BFF), not the consumer app-builder. This doc is kept as the design bar for a
-> future consumer surface; it describes an intended experience, not current code.
+> Status (reviewed 2026-11-29): SPEC ONLY, not a shipped surface, and recommended
+> for archiving. There is no consumer screen in the app. The mocked Intake,
+> Clarify, Build and Live prototype this document specified was deleted, and
+> `camerata-ui` is the project cockpit (Inspection, Governed Development, Rules,
+> Routines, Repository Workspace, Design Canvas, Docs and Settings; see
+> `USER_GUIDE.md`). The data and flow spine the spec names does exist and is
+> tested: the intake form, the lead engineer loop, the artifact store, the deploy
+> targets and the maintenance agent. Read this document as a design argument for a
+> possible future surface, not as a description of the product.
 
 The design spec for the consumer-mode prototype (the app-builder surface in VISION).
 This is the artifact: a flow a non-technical person walks through, recordable as a
@@ -406,6 +409,8 @@ owner gets the maintenance a real engineering team would provide, without hiring
 
 ## Build order for the UI (Dioxus)
 
+This was the build order for the retired prototype. It is kept as a plan for a future surface.
+
 1. The screens as static, beautifully-styled Dioxus views with mocked data (intake,
    refinement session, build, QA, bug form, publish/live), to nail the look and the
    motion first. Get the feel right before wiring, the way the best consumer products
@@ -431,7 +436,7 @@ the plan (prose and diagram), watch the calm governed build, test the draft your
 optionally file a structured bug and watch it feed a targeted fix, then publish to a
 real cloud URL on your own account.
 
-**Definition of done for the prototype:** Zach can screen-record that entire flow,
+**Definition of done for the prototype:** the owner can screen-record that entire flow,
 twice, for two genuinely different apps (one improvised on the spot), and show a
 working published app on the user's own Azure. Scope-honest: the apps are real but
 modest (useful small CRUD-class apps), within what Camerata can build well, NOT a
@@ -439,7 +444,7 @@ full enterprise-scale system. The artifact shows the approach works and that the
 requirements-owner refinement loop is real. It does not implement fully managed
 hosting (a later direction, VISION).
 
-## Resolved UX decisions (Zach, 2026-06-14)
+## Resolved UX decisions (owner, 2026-06-14)
 
 1. **Stories and bug stories are the source of truth after the onboarding document is
    frozen.** The onboarding document is read-only history once the first refinement
@@ -466,23 +471,8 @@ hosting (a later direction, VISION).
    open-ended form (not budget-specific, not domain-specific) exists precisely to
    make this possible.
 
-## UI status: RETIRED, and this section used to claim otherwise
+## UI status: retired
 
-**There is no consumer UI in the repo.** Everything this section previously
-described in the present tense has been removed, and the removal is already
-stated at the top of this document: `crates/ui` (`camerata-ui`) is now the
-engine-spine cockpit, a thin HTTP client of the BFF, not the consumer
-app-builder. Neither `crates/ui/src/screens/` nor `crates/ui/src/data.rs`
-exists.
-
-What it used to say, kept only as a record of what was built and then deleted:
-six mocked Dioxus desktop screens (Intake, Clarify, Build, Qa, Bug, Live) driven
-entirely by static fixtures, with the Build screen's progress a timed
-`tokio::time::sleep` dwell rather than a live fleet stream. No engine wiring ever
-landed behind them. Navigation was a single `Screen` enum plus one signal, styled
-by a hand-written global stylesheet.
-
-The rest of this document remains a useful SPEC for the consumer journey, which
-is what the header says it is. Read it as a design argument, not as a description
-of running code. The data-and-flow spine it specifies does exist and is tested;
-the screens do not.
+There is no consumer UI in the repo. The six mocked Dioxus screens (Intake, Clarify, Build, Qa, Bug, Live)
+ran on static fixtures with no engine behind them, and they were deleted. The sections above remain a
+spec for the consumer journey. The screens do not exist; the data and flow spine does.
