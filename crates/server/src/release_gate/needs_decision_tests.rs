@@ -108,6 +108,13 @@ fn a_critical_below_the_line_with_no_decision_is_refused_and_named() {
                 "{}",
                 problems[0].message
             );
+            assert!(
+                problems[0]
+                    .message
+                    .contains("together with the other rows of its Fix"),
+                "{}",
+                problems[0].message
+            );
         }
         other => panic!("an undecided critical must block the release: {other:?}"),
     }
@@ -1131,5 +1138,31 @@ fn a_revoked_or_unlisted_fix_decision_does_not_decide_a_critical() {
     let mut unlisted = group_decision("fix:0123456789ab", &[&admin], &[]);
     unlisted[0].applies_to.clear();
     let reviewed = crate::report_export::apply_overlay(&sealed, &unlisted, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), vec!["src/admin.rs".to_string()]);
+}
+
+/// A Fix decision on one row does not decide a row that was only part of a rule decision: the
+/// gate follows the row's own record to the node it came from.
+#[test]
+fn a_fix_decision_elsewhere_does_not_decide_a_row_inherited_from_a_rule() {
+    use camerata_api_types::decisions::Scope;
+    let mut report = report_with(critical_below_the_line());
+    report.findings.push(second_critical());
+    let sealed = report.seal();
+    let (admin, billing) = two_critical_keys(&sealed);
+    // The rule decision covers admin; the Fix decision (a different node) covers billing.
+    let mut records = group_decision("rule:SEC-NO-RAW-SQL-CONCAT-1", &[&admin], &[]);
+    let mut fix = group_decision("fix:0123456789ab", &[&billing], &[]);
+    for r in &mut fix {
+        r.id = r.id.replace("dec-0", "dec-9");
+        if r.inherited_from.is_some() {
+            r.inherited_from = Some("dec-9".to_string());
+        }
+        if r.scope != Scope::Site {
+            r.scope = Scope::Node("fix:0123456789ab".to_string());
+        }
+    }
+    records.extend(fix);
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
     assert_eq!(undecided_paths(&reviewed), vec!["src/admin.rs".to_string()]);
 }

@@ -170,7 +170,8 @@ pub fn critical_or_unsure_without_decision(
                 format!("{} line {}", f.path, f.line),
                 format!(
                     "{what}, and no reviewer decision is recorded for it. Open it, then confirm \
-                     it, mark it a false positive or set its severity"
+                     it, mark it a false positive or set its severity, or decide it together with the \
+                     other rows of its Fix"
                 ),
                 Some(f.rule_id.clone()),
             )
