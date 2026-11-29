@@ -386,7 +386,7 @@ impl BatchError {
         match self {
             Self::ReasonRequired => "A group decision needs a reason.",
             Self::NothingToWrite => {
-                "Nothing to write: every site here is held, an outlier you did not tick, or already recorded."
+                "Nothing to write: every site here is held, an outlier you did not tick, already recorded, or kept its own decision."
             }
         }
     }
@@ -804,6 +804,27 @@ mod tests {
             &BTreeSet::new(),
         );
         assert!(plan_sentence(&plan).contains("2 rows kept their own decision."));
+    }
+
+    /// When every row of the group kept its own decision there is nothing to write, and the
+    /// message says that is why.
+    #[test]
+    fn nothing_to_write_names_the_rows_that_kept_their_own_decision() {
+        let mut own = plain(1);
+        own.decided_alone = true;
+        let plan = batch_plan(
+            "sub:X/1",
+            &DecisionState::Confirmed,
+            &[own],
+            &BTreeSet::new(),
+        );
+        let err = decision_request(&plan, "r", "insp-1").unwrap_err();
+        assert_eq!(err, BatchError::NothingToWrite);
+        assert!(
+            err.message().contains("kept its own decision"),
+            "{}",
+            err.message()
+        );
     }
 
     /// A row decided alone by a severity edit has no decision record of its own; the server says it
