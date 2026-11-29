@@ -227,7 +227,8 @@ impl<'a> ReviewComposer<'a> {
 
         // What the release gate refuses, from its own refusal functions (the Engine Check's
         // pending No among them: the reviewed report carries the store's evidence).
-        let gate = crate::release_gate::holds::gate_holds(inputs.reviewed);
+        let shown = crate::xlsx_export::shown_critical_site_ids_of(inputs.reviewed, inputs.corpus);
+        let gate = crate::release_gate::holds::gate_holds_with_shown(inputs.reviewed, &shown);
         let mut held: HashMap<String, HoldReason> = HashMap::new();
         for h in gate.held.iter().chain(&gate.merged_without_decision) {
             held.entry(h.key.clone()).or_insert(h.reason);

@@ -134,7 +134,7 @@ pub fn undecided<'a>(
 /// [`undecided`], and also every row the exports SHOW at critical (`shown_critical`, the Place ids
 /// from [`crate::xlsx_export::FindingsExport::shown_critical_site_ids`]) whatever its stored
 /// severity says: a bound applied only at export time cannot hide a critical from the gate.
-fn undecided_as_shown<'a>(
+pub(crate) fn undecided_as_shown<'a>(
     findings: &'a [Finding],
     reviewed: &'a ReviewedReport,
     shown_critical: &'a std::collections::HashSet<&'a str>,

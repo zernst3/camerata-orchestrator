@@ -211,7 +211,9 @@ pub fn gate_holds_with_shown(
     // both.
     let mut listed: std::collections::HashSet<String> =
         rows.iter().map(|r| r.key.clone()).collect();
-    for (f, why) in needs_decision::undecided(findings, reviewed) {
+    let shown_refs: std::collections::HashSet<&str> =
+        shown_critical.iter().map(String::as_str).collect();
+    for (f, why) in needs_decision::undecided_as_shown(findings, reviewed, &shown_refs) {
         if listed.insert(f.site_key.clone()) {
             let reason = match why {
                 needs_decision::Why::Critical => HoldReason::CriticalWithoutDecision,
