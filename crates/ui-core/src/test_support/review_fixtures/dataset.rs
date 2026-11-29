@@ -1639,6 +1639,7 @@ fn assemble(
                 decided_at: timestamp(0),
                 covered: d.covered,
                 left_out: d.left_out,
+                kept_own: 0,
             })
     };
     let mut push_node =

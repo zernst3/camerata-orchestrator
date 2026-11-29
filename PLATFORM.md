@@ -39,7 +39,9 @@ The fastest way to see it: `cargo run -p camerata-ui` (the Enterprise Cockpit, a
       de-duplicated, grouped and ranked by a group reviewer, reviewed by a person,
       exported as a PDF summary, a workbook, json/inspection.json, json/decisions.json, CSV and JSON
       datasets and import-ready tickets (docs/CLIENT_PACKAGE.md lists every file). Runs from
-      the app or headless with `camerata inspect`. The most hardened part.
+      the app or headless with `camerata inspect`. The most hardened part. The reviewer
+      decides a Fix once, with every critical and unsure place of it shown; outliers and rows
+      they decided alone keep their own decision unless the reviewer says otherwise.
     ▸ GOVERNANCE GATE: deny-before-execute blocks a real `claude -p` agent's
       forbidden write before it touches disk. Fail-closed, provider-neutral,
       binary pass/fail (not an LLM grading an LLM).      ← the defensible wedge

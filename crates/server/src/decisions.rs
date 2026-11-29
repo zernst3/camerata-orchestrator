@@ -319,6 +319,8 @@ impl DecisionStore {
                 needed_me: req.needed_me,
                 sample_verdict: req.sample_verdict.clone(),
                 confirmed_by_client: None,
+                kept_own: Vec::new(),
+                replaces: None,
                 revoked_at: None,
             };
             pd.decisions.push(decision.clone());
@@ -335,6 +337,22 @@ impl DecisionStore {
         project_id: &str,
         node_id: &str,
         members: &[String],
+        req: &NewDecisionReq,
+        ctx: DecisionCtx<'_>,
+    ) -> Result<(Decision, usize), DecisionStoreError> {
+        self.record_node_keeping(project_id, node_id, members, &[], req, ctx)
+    }
+
+    /// [`Self::record_node`], naming `kept_own`: the members the decision leaves alone because the
+    /// reviewer decided them on the row itself. The route also lists them in `req.except`; the node
+    /// record keeps the list so the reviewer can apply the decision to them later
+    /// ([`Self::apply_to_kept`]).
+    pub fn record_node_keeping(
+        &self,
+        project_id: &str,
+        node_id: &str,
+        members: &[String],
+        kept_own: &[String],
         req: &NewDecisionReq,
         ctx: DecisionCtx<'_>,
     ) -> Result<(Decision, usize), DecisionStoreError> {
@@ -386,6 +404,12 @@ impl DecisionStore {
                 sample_verdict: None,
                 confirmed_by_client: None,
                 revoked_at: None,
+                kept_own: kept_own
+                    .iter()
+                    .filter(|k| left_out.contains(k))
+                    .cloned()
+                    .collect(),
+                replaces: None,
             };
             pd.decisions.reserve(covered.len() + 1);
             pd.decisions.push(node.clone());
@@ -407,10 +431,88 @@ impl DecisionStore {
                     needed_me: None,
                     sample_verdict: None,
                     confirmed_by_client: None,
+                    kept_own: Vec::new(),
+                    replaces: None,
                     revoked_at: None,
                 });
             }
             Ok((node, covered.len()))
+        })
+    }
+
+    /// The explicit action a group decision offers for the rows it left alone because the
+    /// reviewer had decided them on the row itself: apply the group decision to them too. Each
+    /// such row (still carrying its own decision) gets a per-site record like any covered member,
+    /// with [`Decision::replaces`] naming the record it replaced, so the trail shows per row what
+    /// the group decision changed. The row's own record stays in the file. The node record's
+    /// `applies_to`, `except` and `kept_own` follow. Returns the updated node record and how many
+    /// rows it applied to; a decision with nothing left to apply to answers zero.
+    pub fn apply_to_kept(
+        &self,
+        project_id: &str,
+        decision_id: &str,
+        ctx: DecisionCtx<'_>,
+    ) -> Result<(Decision, usize), DecisionStoreError> {
+        self.mutate(project_id, |pd| {
+            let Some(at) = pd
+                .decisions
+                .iter()
+                .position(|d| d.id == decision_id && d.is_active() && d.is_node_record())
+            else {
+                return Err(DecisionStoreError::NotFound(decision_id.to_string()));
+            };
+            let node = pd.decisions[at].clone();
+            // A kept row is applied to only while it still carries its own decision: the latest
+            // live record of the key is one the reviewer made on the row.
+            let latest_own: std::collections::HashMap<String, String> = {
+                let live = camerata_api_types::decisions::live_by_key(&pd.decisions);
+                node.kept_own
+                    .iter()
+                    .filter_map(|k| {
+                        let last = live.get(k.as_str())?.last()?;
+                        (last.inherited_from.is_none()).then(|| (k.clone(), last.id.clone()))
+                    })
+                    .collect()
+            };
+            let already = pd
+                .decisions
+                .iter()
+                .filter(|d| {
+                    d.inherited_from.as_deref() == Some(decision_id) && d.replaces.is_some()
+                })
+                .count();
+            let mut applied: Vec<String> = Vec::new();
+            for key in &node.kept_own {
+                let Some(own_id) = latest_own.get(key) else {
+                    continue;
+                };
+                pd.decisions.push(Decision {
+                    id: format!("{decision_id}.own.{:05}", already + applied.len()),
+                    key: key.clone(),
+                    state: node.state.clone(),
+                    reason: node.reason.clone(),
+                    scope: Scope::Site,
+                    applies_to: Vec::new(),
+                    except: Vec::new(),
+                    inherited_from: Some(decision_id.to_string()),
+                    decided_by: node.decided_by.clone(),
+                    decided_at: ctx.now.to_string(),
+                    run_id: ctx.run_id.to_string(),
+                    engine_version: ctx.engine_version.to_string(),
+                    needed_me: None,
+                    sample_verdict: None,
+                    confirmed_by_client: None,
+                    revoked_at: None,
+                    kept_own: Vec::new(),
+                    replaces: Some(own_id.clone()),
+                });
+                applied.push(key.clone());
+            }
+            let record = &mut pd.decisions[at];
+            record.applies_to.extend(applied.iter().cloned());
+            record.except.retain(|k| !applied.contains(k));
+            record.kept_own.retain(|k| !applied.contains(k));
+            Ok((record.clone(), applied.len()))
         })
     }
 

@@ -1024,6 +1024,8 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   on an outlier row). The note reads "N outliers are excluded unless you tick them".
 - **Held rows** are always left out ("N held rows are always excluded").
 - **Merged rows** are left out.
+- **Critical and unsure rows** are covered by a decision on a Fix or a rule group, because the screen shows each one before the decision. A critical or unsure outlier is always left out, and a rule, an area or a place decision leaves every such row for its own decision.
+- **Rows you already decided yourself** keep their own decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too**. Only that button changes them; each row's earlier decision stays in the record. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").

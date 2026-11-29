@@ -118,6 +118,20 @@ pub fn hold_set_with(
     }
 }
 
+/// The rows a decision on a node leaves alone: [`Self::all`], and of those the ones the reviewer
+/// had decided on the row itself ([`Self::kept_own`]), which the app offers to apply the decision
+/// to with an explicit action.
+#[derive(Debug, Default)]
+pub struct NodeKeepOut {
+    /// Every row the decision must not write: held rows, rows the reviewer decides by name, and
+    /// every row decided alone.
+    pub all: std::collections::HashSet<String>,
+    /// The rows left alone only because the reviewer decided them on the row itself, whatever
+    /// their severity (PO ruling on #611: a group decision never changes such a row). A subset of
+    /// [`Self::all`].
+    pub kept_own: std::collections::HashSet<String>,
+}
+
 /// The rows a decision on `node_id` must leave out. Every critical or unsure row, as the gate
 /// reads it (stored, or critical only at export under `corpus`), is one the reviewer decides by
 /// name; the gate's own functions say which ([`needs_decision::needs_own_decision_keys`]).
@@ -126,65 +140,71 @@ pub fn hold_set_with(
 /// only at export. For a Fix or a rule group (#611) the critical and unsure rows are no longer
 /// left out: the reviewer is shown them with the node and the decision covers them, unless
 /// another check holds the row (unverified evidence, junk, split out, merged, restored, an Engine
-/// Check No) or the reviewer already decided the row on its own, which a group record must never
-/// overwrite.
+/// Check No) or it is an outlier of its group.
+///
+/// A row the reviewer decided on the row itself is never changed by a group decision, whatever
+/// its severity: it is left out too, and named in [`NodeKeepOut::kept_own`] unless another rule
+/// above already keeps it out for good.
 pub fn kept_out_for_node(
     reviewed: &ReviewedReport,
     node_id: &str,
     corpus: Option<&camerata_rules::RuleSet>,
-) -> std::collections::HashSet<String> {
+) -> NodeKeepOut {
     let set = hold_set(reviewed);
     let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
     let findings = &reviewed.report().findings;
     let needs = needs_decision::needs_own_decision_keys(findings, &shown.keys);
-    if !needs_decision::is_fix_scope(node_id) {
+    let mut others = if !needs_decision::is_fix_scope(node_id) {
         let mut kept = set.kept_out_of_a_batch;
-        kept.extend(needs);
-        return kept;
-    }
-    let mut kept =
-        crate::decisions::held_keys(findings, reviewed.records(), reviewed.engine_check());
-    kept.extend(crate::decisions::held_keys(
-        &reviewed.report().discarded,
-        reviewed.records(),
-        reviewed.engine_check(),
-    ));
-    // A row held for any reason other than needing its own decision.
-    kept.extend(
-        set.reasons
-            .iter()
-            .filter(|(_, why)| {
-                why.iter().any(|(r, _)| {
-                    !matches!(
-                        r,
-                        HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
-                    )
-                })
-            })
-            .map(|(key, _)| key.clone()),
-    );
-    // A critical or unsure row the group reviewer or the engine marked an outlier of its group:
-    // the reviewer decides it by name. The server enforces it, whatever the request lists in
-    // `except`, so a request that names no exception never covers one.
-    if let Some(tree) = reviewed.report().tree.as_ref() {
+        kept.extend(needs.iter().cloned());
+        kept
+    } else {
+        let mut kept =
+            crate::decisions::held_keys(findings, reviewed.records(), reviewed.engine_check());
+        kept.extend(crate::decisions::held_keys(
+            &reviewed.report().discarded,
+            reviewed.records(),
+            reviewed.engine_check(),
+        ));
+        // A row held for any reason other than needing its own decision.
         kept.extend(
-            tree.nodes
+            set.reasons
                 .iter()
-                .flat_map(|n| n.outliers.iter())
-                .filter(|o| needs.contains(o.key.as_str()))
-                .map(|o| o.key.clone()),
+                .filter(|(_, why)| {
+                    why.iter().any(|(r, _)| {
+                        !matches!(
+                            r,
+                            HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
+                        )
+                    })
+                })
+                .map(|(key, _)| key.clone()),
         );
+        // A critical or unsure row the group reviewer or the engine marked an outlier of its
+        // group: the reviewer decides it by name. The server enforces it, whatever the request
+        // lists in `except`, so a request that names no exception never covers one.
+        if let Some(tree) = reviewed.report().tree.as_ref() {
+            kept.extend(
+                tree.nodes
+                    .iter()
+                    .flat_map(|n| n.outliers.iter())
+                    .filter(|o| needs.contains(o.key.as_str()))
+                    .map(|o| o.key.clone()),
+            );
+        }
+        kept
+    };
+    let own: std::collections::HashSet<String> = findings
+        .iter()
+        .filter(|f| needs_decision::decided_alone(f, reviewed))
+        .map(|f| f.site_key.clone())
+        .filter(|k| !others.contains(k))
+        .collect();
+    others.extend(own.iter().cloned());
+    NodeKeepOut {
+        all: others,
+        kept_own: own,
     }
-    // A critical or unsure row the reviewer decided on the row itself.
-    kept.extend(
-        findings
-            .iter()
-            .filter(|f| {
-                needs.contains(f.site_key.as_str()) && needs_decision::decided_alone(f, reviewed)
-            })
-            .map(|f| f.site_key.clone()),
-    );
-    kept
 }
 
 /// Every row the release gate refuses for `reviewed`, by kind. Rows are in the order of the

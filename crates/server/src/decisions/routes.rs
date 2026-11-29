@@ -261,17 +261,24 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                     )
                 }
             };
-            let held =
+            let keep =
                 crate::release_gate::holds::kept_out_for_node(&reviewed, node_id, Some(&corpus));
             with_held.except.extend(
                 members
                     .iter()
-                    .filter(|m| held.contains(m.as_str()))
+                    .filter(|m| keep.all.contains(m.as_str()))
                     .cloned(),
             );
+            // The rows left alone because the reviewer decided them on the row itself: named on
+            // the node record, so the app can say so and offer the explicit apply.
+            let kept_own: Vec<String> = members
+                .iter()
+                .filter(|m| keep.kept_own.contains(m.as_str()))
+                .cloned()
+                .collect();
             state
                 .decisions
-                .record_node(id, node_id, &members, &with_held, ctx)
+                .record_node_keeping(id, node_id, &members, &kept_own, &with_held, ctx)
                 .map(|(decision, inherited_count)| DecisionRecorded {
                     decision,
                     inherited_count,
@@ -345,6 +352,8 @@ fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
             needed_me: None,
             sample_verdict: None,
             confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
             revoked_at: None,
         })
     };
@@ -425,6 +434,39 @@ pub(crate) async fn revoke_decision(
         Ok(revoked) => Json(RevokeResp {
             revoked,
             revoked_at: when,
+        })
+        .into_response(),
+        Err(e) => store_refusal(&e),
+    }
+}
+
+/// `POST /api/projects/:id/decisions/:decision_id/apply-to-kept`: the explicit action a group
+/// decision offers for the rows that kept their own decision. It applies the group decision to
+/// each of them, with a record per row that names the record it replaced. Nothing else ever
+/// changes such a row. Answers the updated group record and how many rows it was applied to.
+pub(crate) async fn apply_to_kept(
+    State(state): State<AppState>,
+    Path((id, decision_id)): Path<(String, String)>,
+) -> Response {
+    if state.projects.get(&id).is_none() {
+        return no_project();
+    }
+    if state.decisions.is_corrupt(&id) {
+        return corrupt_response();
+    }
+    let Some(latest) = state.inspections.latest(&id) else {
+        return no_inspection();
+    };
+    let when = now();
+    let ctx = DecisionCtx {
+        run_id: &latest.id,
+        engine_version: env!("CARGO_PKG_VERSION"),
+        now: &when,
+    };
+    match state.decisions.apply_to_kept(&id, &decision_id, ctx) {
+        Ok((decision, inherited_count)) => Json(DecisionRecorded {
+            decision,
+            inherited_count,
         })
         .into_response(),
         Err(e) => store_refusal(&e),

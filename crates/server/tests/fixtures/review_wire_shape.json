@@ -918,6 +918,7 @@
           "covered": "number",
           "decided_at": "string",
           "id": "string",
+          "kept_own": "number",
           "left_out": "number",
           "reason": "string",
           "state": "string"

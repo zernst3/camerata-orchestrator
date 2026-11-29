@@ -276,6 +276,7 @@ impl<'a> ReviewComposer<'a> {
                 decided_at: d.decided_at.clone(),
                 covered: d.applies_to.len(),
                 left_out: d.except.len(),
+                kept_own: d.kept_own.len(),
             })
     }
 

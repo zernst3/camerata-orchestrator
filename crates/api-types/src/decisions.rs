@@ -154,6 +154,16 @@ pub struct Decision {
     pub confirmed_by_client: Option<ClientAck>,
     #[serde(default)]
     pub revoked_at: Option<String>,
+    /// Node record only: members the decision left alone because the reviewer had decided them on
+    /// the row itself (a group decision never changes such a row). The reviewer can apply the
+    /// group decision to them with an explicit action; until then each keeps its own decision.
+    /// Shrinks as the action is taken.
+    #[serde(default)]
+    pub kept_own: Vec<String>,
+    /// Per-site record written by that explicit action: the id of the reviewer's own record this
+    /// one replaced, so the audit trail shows per row what the group decision changed.
+    #[serde(default)]
+    pub replaces: Option<String>,
 }
 
 impl Decision {
@@ -472,6 +482,8 @@ mod tests {
             needed_me: None,
             sample_verdict: Some(SampleVerdict::Duplicate("k9".into())),
             confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
             revoked_at: None,
         }
     }

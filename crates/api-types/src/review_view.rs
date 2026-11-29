@@ -625,6 +625,11 @@ pub struct NodeDecisionSummary {
     pub covered: usize,
     /// How many members it deliberately left out (unticked outliers, held rows).
     pub left_out: usize,
+    /// How many rows kept their own decision: the reviewer had decided them on the row itself, and
+    /// a group decision never changes such a row. The reviewer can apply the decision to them
+    /// with an explicit action.
+    #[serde(default)]
+    pub kept_own: usize,
 }
 
 /// One node of the tree (spec section 5, `TreeNodeView`). Never lists its sites.

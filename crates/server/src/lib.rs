@@ -1630,6 +1630,10 @@ pub fn router(state: AppState) -> Router {
             post(crate::decisions::routes::revoke_decision),
         )
         .route(
+            "/api/projects/:id/decisions/:decision_id/apply-to-kept",
+            post(crate::decisions::routes::apply_to_kept),
+        )
+        .route(
             "/api/projects/:id/standards",
             post(crate::decisions::routes::post_standard)
                 .get(crate::decisions::routes::get_standards),
