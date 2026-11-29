@@ -27,6 +27,7 @@ pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
 pub mod patterns_matrix;
+pub mod placeholder_paths;
 pub mod propose;
 pub(crate) mod redact;
 pub mod report;
@@ -165,6 +166,13 @@ impl BookkeepingCaptures {
                 if *key == crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE
                     || *key == crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE
                 {
+                    continue;
+                }
+
+                // The birth mark of a model-written row stays: the evidence check reads it after
+                // this step, and held aside it would restore by row identity onto a floor row that
+                // shares the identity (#546).
+                if *key == evidence_check::MODEL_WRITTEN_CAPTURE {
                     continue;
                 }
 
@@ -3959,6 +3967,8 @@ pub async fn audit_repos_with_llm_controlled(
         &report.findings,
         &report.discarded,
     );
+    #[cfg(any(test, feature = "test-support"))]
+    let lost_finder_rows = crate::test_defects::lost_finder_rows(lost_finder_rows);
     report.conventions = all_conventions;
     // W1: fold every scan-time STAGE-level ledger integrity gap into the SAME existing
     // `FailedPass` disclosure mechanism `all_failed_passes` already uses — runtime never
@@ -3981,24 +3991,10 @@ pub async fn audit_repos_with_llm_controlled(
     // ("N rules could not be mechanically checked...") directly from the ledger instead of
     // from a pile of per-rule `FailedPass` entries.
     let repo_label = report.repos.join(", ");
-    if !lost_finder_rows.is_empty() {
-        all_failed_passes.push(crate::ai_audit::FailedPass {
-            repo: repo_label.clone(),
-            pass: "pipeline integrity (convention accounting)".to_string(),
-            reason: format!(
-                "{} finder row(s) counted for rules with options are in neither the final rows nor \
-                 the rows set aside (first: {} at {}:{})",
-                lost_finder_rows.len(),
-                lost_finder_rows[0].0,
-                lost_finder_rows[0].1,
-                lost_finder_rows[0].2,
-            ),
-            files_not_reviewed: 0,
-            class: crate::ai_audit::FailureClass::Content,
-            files: Vec::new(),
-            attempts: Vec::new(),
-            scope_note: false,
-        });
+    if let Some(failure) =
+        crate::scan_ledger::convention_accounting_failure(&repo_label, &lost_finder_rows)
+    {
+        all_failed_passes.push(failure);
     }
     for stage in pipeline_ledger.stages() {
         // A stage that ran over one repo is disclosed against that repo, not the whole project.
@@ -4822,6 +4818,53 @@ mod tests {
                 .captures
                 .contains_key(crate::ai_audit::agent_finder::reply::FINDER_FIX_CAPTURE),
             "the others are still held aside"
+        );
+    }
+
+    /// #546: the birth mark of a model-written row survives the held-aside step, so the evidence
+    /// check that follows it (as the scan calls it) still knows the row is model-written, even
+    /// under a floor rule id the ledger lists as deterministic.
+    #[test]
+    fn a_model_row_under_a_floor_rule_id_is_still_held_by_the_check_after_the_held_aside_step() {
+        let dir =
+            std::env::temp_dir().join(format!("camerata-pipeline-546-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/excluded.rs"), "fn a() { db.execute(q); }\n").unwrap();
+        let mut row = Finding {
+            repo: "acme/shop".to_string(),
+            path: "src/excluded.rs".to_string(),
+            line: 0,
+            rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+            snippet: "db.execute(q);".to_string(),
+            ..Finding::default()
+        };
+        row.captures.insert(
+            evidence_check::MODEL_WRITTEN_CAPTURE.to_string(),
+            "1".to_string(),
+        );
+        let mut ledger = crate::scan_ledger::ScanLedger::default();
+        ledger.record_rule(
+            "acme/shop",
+            "SEC-NO-RAW-SQL-CONCAT-1",
+            crate::scan_ledger::RuleTier::Deterministic,
+            true,
+            None,
+            1,
+            1,
+        );
+        let mut rows = vec![row];
+        BookkeepingCaptures::default().take(&mut rows);
+        assert!(rows[0]
+            .captures
+            .contains_key(evidence_check::MODEL_WRITTEN_CAPTURE));
+        let admitted = vec![("src/a.rs".to_string(), "fn b() {}\n".to_string())];
+        evidence_check::verify_and_record(&mut ledger, &mut rows, &admitted, Some(&dir));
+        assert!(
+            rows[0]
+                .captures
+                .contains_key(evidence_check::EVIDENCE_UNVERIFIED_CAPTURE),
+            "{:?}",
+            rows[0].captures
         );
     }
 

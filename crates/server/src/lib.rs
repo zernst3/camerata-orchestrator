@@ -139,6 +139,8 @@ pub mod seed;
 pub mod severity_bounds;
 pub mod stage_telemetry;
 pub mod stall_sweep;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_defects;
 /// Excel workbook export (product-export, Pass C): `build_workbook`, the Excel sibling of
 /// `report_export::build_report_json`. See the module doc comment and
 /// `docs/design/2026-07-27_product-export.md`.
@@ -915,6 +917,31 @@ impl AppState {
     /// reads AND the gateway write-jail — `gated_write` stays the only (gated) write path.
     pub(crate) fn active_repo_dir(&self) -> Option<std::path::PathBuf> {
         self.active_repo_dirs().into_iter().next()
+    }
+
+    /// The folders of this machine that hold the project's repos, for the release gate: the
+    /// workspace root, and each repo's resolved folder (its own path override or
+    /// `<workspace_root>/<owner>/<repo>`), whether or not the folder exists now. A client file
+    /// that names one is refused.
+    pub(crate) fn export_operator_roots(
+        &self,
+        project: &crate::project::Project,
+    ) -> Vec<std::path::PathBuf> {
+        let workspace_root = self.settings.workspace_root();
+        let mut roots: Vec<std::path::PathBuf> = workspace_root
+            .iter()
+            .filter(|r| !r.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .collect();
+        for repo in &project.repos {
+            let override_path = self.settings.repo_path(repo);
+            roots.extend(crate::workspace::resolve_repo_dir(
+                override_path.as_deref(),
+                workspace_root.as_deref(),
+                repo,
+            ));
+        }
+        roots
     }
 
     /// Resolve the local clones of ALL of the active project's repos — the UNION read scope
@@ -4050,6 +4077,7 @@ async fn export_audit_report(
     // The same options, set the same way, as the package route: the PDF is the one the package
     // carries, built by the same code (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
+    req.options.operator_roots = state.export_operator_roots(&project);
 
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
@@ -4382,6 +4410,7 @@ async fn export_product(
 
     // The same options, set the same way, as the PDF route (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
+    req.options.operator_roots = state.export_operator_roots(&project);
 
     // ONE assembly (`release_gate::build_product_package`) and ONE path to zip bytes
     // (`release_gate::release`), shared by this handler, the PDF route, `camerata inspect
