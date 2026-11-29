@@ -3024,6 +3024,7 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod dependency_place;
     mod export_scale;
     mod related_citation;
 

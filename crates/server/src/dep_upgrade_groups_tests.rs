@@ -335,3 +335,138 @@ fn a_lockfile_path_that_leaves_the_repo_is_not_read() {
     assert!(read_reach(dir.path(), "../package-lock.json").is_none());
     assert!(read_reach(dir.path(), "/etc/package-lock.json").is_none());
 }
+
+fn sub_of<'a>(report: &'a crate::onboard::ScanReport, key: &str) -> &'a str {
+    report
+        .findings
+        .iter()
+        .find(|f| f.site_key == key)
+        .map(|f| f.group_path[2].as_str())
+        .expect("the row is in the report")
+}
+
+#[test]
+fn every_advisory_row_is_in_exactly_one_sub_group_of_its_own_action() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "package.json", PKG_JSON);
+    write(dir.path(), "package-lock.json", NPM_LOCK);
+    let mut report = report_of(npm_rows());
+    settle_dependency_upgrades(&mut report, &sources(dir.path()));
+    let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
+    let qs: Vec<&str> = keys[..2].iter().map(|k| sub_of(&report, k)).collect();
+    let lodash: Vec<&str> = keys[2..].iter().map(|k| sub_of(&report, k)).collect();
+    assert_eq!(qs[0], qs[1], "both qs advisories are one upgrade");
+    assert_eq!(lodash[0], lodash[1], "both lodash advisories are one upgrade");
+    assert_ne!(qs[0], lodash[0], "two upgrades, two groups");
+    // Each row is a member of exactly one dependency node, and that node is its own group.
+    let tree = report.tree.as_ref().unwrap();
+    for key in &keys {
+        let holders: Vec<&str> = tree
+            .nodes
+            .iter()
+            .filter(|n| n.id.starts_with("sub:DEP-AUDIT-1/") && n.members.contains(key))
+            .map(|n| n.id.as_str())
+            .collect();
+        assert_eq!(holders, vec![sub_of(&report, key)], "row {key}");
+    }
+}
+
+#[test]
+fn a_row_the_regroup_skips_never_stays_on_an_old_path_that_a_new_group_reuses() {
+    let mut stale = advisory(
+        "acme/app",
+        "package-lock.json",
+        "lodash@4.17.0",
+        Some("4.17.21"),
+        "low",
+        "G-old",
+    );
+    stale.status = "suppressed-baseline".to_string();
+    stale.group_path = vec![
+        "cat:dependencies".to_string(),
+        "rule:DEP-AUDIT-1".to_string(),
+        "sub:DEP-AUDIT-1/1".to_string(),
+    ];
+    let live = advisory(
+        "acme/app",
+        "package-lock.json",
+        "qs@6.0.1",
+        Some("6.0.4"),
+        "high",
+        "G-new",
+    );
+    let mut report = report_of(vec![stale, live]);
+    settle_dependency_upgrades(&mut report, &[]);
+    let stale_sub = sub_of(&report, &report.findings[0].site_key.clone()).to_string();
+    let live_sub = sub_of(&report, &report.findings[1].site_key.clone()).to_string();
+    assert_ne!(stale_sub, live_sub, "the skipped row left the new group's id");
+    let tree = report.tree.as_ref().unwrap();
+    let node = tree.nodes.iter().find(|n| n.id == live_sub).unwrap();
+    assert_eq!(node.label, "Upgrade qs to >= 6.0.4", "the label names its own package");
+    assert_eq!(node.members.len(), 1);
+}
+
+#[test]
+fn a_scoped_package_name_is_kept_whole() {
+    let rows = vec![advisory(
+        "acme/app",
+        "package-lock.json",
+        "@scope/pkg@1.2.3",
+        Some("1.3.0"),
+        "high",
+        "G1",
+    )];
+    let mut report = report_of(rows);
+    settle_dependency_upgrades(&mut report, &[]);
+    let tree = report.tree.as_ref().unwrap();
+    let node = tree.nodes.iter().find(|n| n.id.starts_with("sub:DEP-AUDIT-1/")).unwrap();
+    assert_eq!(node.label, "Upgrade @scope/pkg to >= 1.3.0");
+}
+
+#[test]
+fn a_row_with_no_package_coordinate_is_left_out_of_every_upgrade_group() {
+    let rows = vec![
+        advisory("acme/app", "package-lock.json", "", Some("1.0.0"), "high", "G1"),
+        advisory("acme/app", "package-lock.json", "qs@", Some("1.0.0"), "high", "G2"),
+        advisory("acme/app", "package-lock.json", "noversion", Some("1.0.0"), "high", "G3"),
+        advisory("acme/app", "package-lock.json", "qs@6.0.1", Some("6.0.4"), "high", "G4"),
+    ];
+    let mut report = report_of(rows);
+    settle_dependency_upgrades(&mut report, &[]);
+    let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
+    let live = sub_of(&report, &keys[3]).to_string();
+    for k in &keys[..3] {
+        assert_ne!(sub_of(&report, k), live, "a row with no coordinate is not in the qs group");
+    }
+    let tree = report.tree.as_ref().unwrap();
+    assert_eq!(tree.nodes.iter().find(|n| n.id == live).unwrap().members.len(), 1);
+}
+
+#[test]
+fn a_package_at_two_versions_is_one_upgrade() {
+    let rows = vec![
+        advisory("acme/app", "package-lock.json", "lodash@4.17.0", Some("4.17.21"), "high", "G1"),
+        advisory("acme/app", "package-lock.json", "lodash@3.10.1", Some("4.17.5"), "high", "G2"),
+    ];
+    let mut report = report_of(rows);
+    settle_dependency_upgrades(&mut report, &[]);
+    assert_eq!(fix_count(&report), 1);
+    let tree = report.tree.as_ref().unwrap();
+    let node = tree.nodes.iter().find(|n| n.id.starts_with("sub:DEP-AUDIT-1/")).unwrap();
+    assert_eq!(node.label, "Upgrade lodash to >= 4.17.21");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lockfile_reached_through_a_symlinked_directory_outside_the_repo_is_not_read() {
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "package.json", PKG_JSON);
+    write(outside.path(), "package-lock.json", NPM_LOCK);
+    let repo = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), repo.path().join("linked")).unwrap();
+    assert!(read_reach(repo.path(), "linked/package-lock.json").is_none());
+    // The same file inside the repo is read, so the refusal is the symlink and not the format.
+    write(repo.path(), "inside/package.json", PKG_JSON);
+    write(repo.path(), "inside/package-lock.json", NPM_LOCK);
+    assert!(read_reach(repo.path(), "inside/package-lock.json").is_some());
+}

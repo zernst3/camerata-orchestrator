@@ -1753,43 +1753,114 @@ fn export_of(report: crate::onboard::ScanReport) -> (BTreeMap<String, Vec<u8>>, 
 
 #[test]
 fn the_tree_the_export_and_the_gate_count_one_place_for_each_package_in_a_lockfile() {
+    // One ordinary problem beside the lockfile, so the gate has a place to recount.
     let mut report = lockfile_report(&["qs", "lodash", "minimist"]);
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 5,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "let x = 1;".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
     report.attach_tree();
-    let tree_places = report.tree.as_ref().unwrap().places.len();
+    let tree = report.tree.as_ref().unwrap();
+    let advisory_places = tree
+        .places
+        .iter()
+        .filter(|p| p.rules.iter().any(|r| r == crate::dep_audit::DEP_AUDIT_RULE_ID))
+        .count();
+    assert_eq!(advisory_places, 3, "the tree: one place for each package");
     let (entries, report_json) = export_of(report);
-    assert_eq!(tree_places, 3, "the tree: one place for each package");
     // The export counts advisories as dependency rows, never as problem places (the Dependencies
-    // sheet holds them), so its place count has nothing for the lockfile; the gate recounts from
-    // the exported rows with the package in the key and finds the same.
+    // sheet holds them). Its one problem place is the ordinary row, and the gate recounts the
+    // same one from the exported rows.
     assert_eq!(report_json.counts.rows.dependency, 6, "the export");
-    assert_eq!(
-        report_json.counts.problems.total, 0,
-        "the export's problem places"
-    );
+    assert_eq!(report_json.counts.problems.total, 1, "the export's places");
     let problems = counts_problems(&entries, &report_json);
     assert!(problems.is_empty(), "the gate: {}", messages(&problems));
 }
 
+/// The gate's own key for a whole-file row: the package is part of it when the row names one.
+#[test]
+fn the_gates_place_key_tells_two_packages_of_one_lockfile_apart() {
+    let row = |subject: Option<&str>| {
+        let mut r = json!({
+            "repo": "acme/portal", "path": "package-lock.json", "line": 0,
+            "rule_id": crate::dep_audit::DEP_AUDIT_RULE_ID,
+        });
+        if let Some(s) = subject {
+            r["place_subject"] = json!(s);
+        }
+        r
+    };
+    use super::counts_check::place_key_of;
+    assert_ne!(place_key_of(&row(Some("qs"))), place_key_of(&row(Some("lodash"))));
+    assert_eq!(place_key_of(&row(Some("qs"))), place_key_of(&row(Some("qs"))));
+    // An export that predates the field has no key to read and keeps the old key: one place for
+    // the whole lockfile and rule.
+    assert_eq!(place_key_of(&row(None)), place_key_of(&row(Some(""))));
+    assert_ne!(place_key_of(&row(None)), place_key_of(&row(Some("qs"))));
+    // A row on a line never takes the subject.
+    let mut on_line = row(Some("qs"));
+    on_line["line"] = json!(7);
+    let mut on_line_bare = row(None);
+    on_line_bare["line"] = json!(7);
+    assert_eq!(place_key_of(&on_line), place_key_of(&on_line_bare));
+}
+
 #[test]
 fn an_export_that_predates_the_place_subject_field_still_gates() {
-    let (mut entries, report_json) = export_of(lockfile_report(&["qs"]));
-    assert_eq!(report_json.counts.rows.dependency, 2);
+    let mut report = lockfile_report(&["qs"]);
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 0,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "whole file".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
+    let (mut entries, report_json) = export_of(report);
+    // Give every exported problem row the field, then take it out again as an older export would
+    // have it, and prove the removal happened.
+    let mut removed = 0;
     for name in ["json/all-findings.json", "json/inspection.json"] {
-        if entries.contains_key(name) {
-            edit_json(&mut entries, name, strip_subject);
-        }
+        edit_json(&mut entries, name, |v| {
+            add_subject(v);
+            removed += strip_subject(v);
+        });
     }
+    assert!(removed > 0, "the field was there to remove");
     let problems = counts_problems(&entries, &report_json);
     assert!(problems.is_empty(), "{}", messages(&problems));
 }
 
-fn strip_subject(v: &mut Value) {
+fn add_subject(v: &mut Value) {
     match v {
         Value::Object(m) => {
-            m.remove("place_subject");
-            m.values_mut().for_each(strip_subject);
+            if m.contains_key("rule_id") && m.contains_key("line") {
+                m.insert("place_subject".to_string(), json!(""));
+            }
+            m.values_mut().for_each(add_subject);
         }
-        Value::Array(a) => a.iter_mut().for_each(strip_subject),
+        Value::Array(a) => a.iter_mut().for_each(add_subject),
         _ => {}
+    }
+}
+
+fn strip_subject(v: &mut Value) -> usize {
+    match v {
+        Value::Object(m) => {
+            let here = usize::from(m.remove("place_subject").is_some());
+            here + m.values_mut().map(strip_subject).sum::<usize>()
+        }
+        Value::Array(a) => a.iter_mut().map(strip_subject).sum(),
+        _ => 0,
     }
 }
