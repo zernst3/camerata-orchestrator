@@ -1235,7 +1235,28 @@ pub(in crate::cockpit) fn FindingsTable(
                 dispositions: dispositions.peek().clone(),
                 triage_view,
             };
-            let Some(entry) = model.dispose_with_undo(&rows, state, &reason, now) else {
+            // The rows the release gate holds for a decision of their own, as the server lists
+            // them (export-time bounds included): a bulk action leaves them (#615).
+            let needs_decision: std::collections::HashSet<String> = held_ctx
+                .map(|h| {
+                    h.gate
+                        .peek()
+                        .held
+                        .iter()
+                        .filter(|r| {
+                            matches!(
+                                r.reason,
+                                camerata_api_types::review_view::HoldReason::CriticalWithoutDecision
+                                    | camerata_api_types::review_view::HoldReason::UnsureWithoutDecision
+                            )
+                        })
+                        .map(|r| r.key.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some(entry) =
+                model.dispose_with_undo_excluding(&rows, state, &reason, now, &needs_decision)
+            else {
                 // The required-reason invariant (or an empty row set). The same wording as
                 // every other refusal, and it names the count.
                 crate::toast::push_toast(

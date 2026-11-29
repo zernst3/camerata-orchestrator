@@ -13,7 +13,7 @@
 //! Confirmed are the odd ones out: neither is committed anywhere — see
 //! `TriageState::FalsePositive`'s and `TriageState::Confirmed`'s doc comments.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Where a finding sits in onboarding triage. The architect moves each finding between these
 /// FIVE tables (a single-select switches the view) until nothing is Unresolved; then the
@@ -1931,6 +1931,22 @@ impl TriageModel {
         reason: &str,
         now_ms: u64,
     ) -> Option<UndoEntry> {
+        self.dispose_with_undo_excluding(rows, state, reason, now_ms, &HashSet::new())
+    }
+
+    /// [`Self::dispose_with_undo`], and a bulk action also leaves every row whose key is in
+    /// `needs_decision`: the rows the release gate holds for a decision of their own, as the
+    /// server lists them (export-time severity bounds included, which this crate cannot work
+    /// out). The stored severity and the unsure marks are still read here, for a screen that has
+    /// not read the gate yet.
+    pub fn dispose_with_undo_excluding(
+        &mut self,
+        rows: &[FindingView],
+        state: TriageState,
+        reason: &str,
+        now_ms: u64,
+        needs_decision: &HashSet<String>,
+    ) -> Option<UndoEntry> {
         if rows.is_empty() {
             return None;
         }
@@ -1941,7 +1957,9 @@ impl TriageModel {
         let bulk = rows.len() > 1;
         let own: Vec<&FindingView> = if bulk {
             rows.iter()
-                .filter(|f| needs_decision_of_its_own(f))
+                .filter(|f| {
+                    needs_decision_of_its_own(f) || needs_decision.contains(&finding_key(f))
+                })
                 .collect()
         } else {
             Vec::new()
@@ -1951,7 +1969,9 @@ impl TriageModel {
         let rows: &[FindingView] = if left_out > 0 {
             kept = rows
                 .iter()
-                .filter(|f| !needs_decision_of_its_own(f))
+                .filter(|f| {
+                    !(needs_decision_of_its_own(f) || needs_decision.contains(&finding_key(f)))
+                })
                 .cloned()
                 .collect();
             if kept.is_empty() {
@@ -2365,6 +2385,30 @@ mod tests {
             )
             .is_some());
         assert_eq!(m.state_of(&critical), TriageState::Confirmed);
+    }
+
+    /// A row the gate holds as critical only at export carries a stored medium: the screen learns
+    /// it from the gate's own list, and a bulk action leaves it (#615).
+    #[test]
+    fn a_bulk_action_leaves_a_row_the_gate_holds_for_its_own_decision() {
+        let mut m = TriageModel::new();
+        let plain = f("r", 1, "high", "active");
+        let raised_at_export = f("r", 2, "medium", "active");
+        let held = HashSet::from([finding_key(&raised_at_export)]);
+        let undo = m
+            .dispose_with_undo_excluding(
+                &[plain.clone(), raised_at_export.clone()],
+                TriageState::Confirmed,
+                "",
+                0,
+                &held,
+            )
+            .expect("the plain row is decided");
+        assert_eq!(m.state_of(&plain), TriageState::Confirmed);
+        assert_eq!(m.state_of(&raised_at_export), TriageState::Unresolved);
+        assert!(undo
+            .message()
+            .contains("1 critical or unsure finding was left"));
     }
 
     #[test]
