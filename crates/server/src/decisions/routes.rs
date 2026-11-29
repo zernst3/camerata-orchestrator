@@ -251,9 +251,18 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
             // The rule corpus the review screens and the gate read, so a row critical only at
             // export is left out of the group decision as the gate would hold it.
-            let corpus = crate::routes::load_review_corpus().await;
+            let corpus = match crate::routes::load_review_corpus_strict().await {
+                Ok(corpus) => corpus,
+                Err(message) => {
+                    return refusal(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "corpus_unavailable",
+                        message,
+                    )
+                }
+            };
             let held =
-                crate::release_gate::holds::kept_out_for_node(&reviewed, node_id, corpus.as_ref());
+                crate::release_gate::holds::kept_out_for_node(&reviewed, node_id, Some(&corpus));
             with_held.except.extend(
                 members
                     .iter()

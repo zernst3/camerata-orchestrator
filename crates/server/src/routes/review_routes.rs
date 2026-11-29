@@ -193,6 +193,35 @@ pub(crate) async fn load_review_corpus() -> Option<camerata_rules::RuleSet> {
     }
 }
 
+/// The rule corpus for a decision that must not misjudge which rows the release gate holds: the
+/// same loader and path as [`load_review_corpus`], but a missing corpus directory or a rule file
+/// that does not parse is an error in plain words, never a quiet fallback to fewer rules. A
+/// group decision made on a corpus that read short could overwrite a decision made on a row that
+/// a rule raises to critical at export.
+pub(crate) async fn load_review_corpus_strict() -> Result<camerata_rules::RuleSet, String> {
+    let dir = camerata_rules::corpus_path();
+    if !dir.exists() {
+        return Err(
+            "The rule corpus could not be found, so this group decision cannot be checked \
+             against the rules that raise a problem to critical. Nothing was recorded. Restore \
+             the rule corpus, or decide the rows one at a time."
+                .to_string(),
+        );
+    }
+    let (set, errs) = camerata_rules::load_corpus_lenient(&dir).await;
+    if errs.is_empty() {
+        Ok(set)
+    } else {
+        crate::log_corpus_load_errors("group decision", &errs);
+        Err(format!(
+            "{} rule file(s) in the rule corpus could not be read, so this group decision cannot \
+             be checked against the rules that raise a problem to critical. Nothing was recorded. \
+             Fix the rule files, or decide the rows one at a time.",
+            errs.len()
+        ))
+    }
+}
+
 /// [`with_composer`] with the corpus already in hand.
 fn with_composer_using(
     state: &AppState,

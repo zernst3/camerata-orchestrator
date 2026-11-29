@@ -258,3 +258,81 @@ async fn an_empty_except_does_not_cover_a_critical_outlier_of_a_rule_group() {
     // And the gate still holds it for a decision of its own; the covered row is decided.
     assert_eq!(held_for_a_decision(&app, &project.id).await, vec![odd]);
 }
+
+// ── a corpus that cannot be read never lets a group decision overwrite (#611) ──────────────────
+
+/// One project with two critical rows of one rule, and the group's node id.
+fn two_rows(state: &AppState) -> (String, String, Vec<String>) {
+    let project = state
+        .projects()
+        .create("P", vec!["acme/app".to_string()])
+        .unwrap();
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    report.findings = vec![critical("src/a.rs", 1), critical("src/b.rs", 2)];
+    report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
+    report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
+    let entry = state
+        .inspections()
+        .append(InspectionEntry::from_report(
+            &project.id,
+            report,
+            InspectionKind::Full,
+        ))
+        .unwrap();
+    let group = entry
+        .report
+        .tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.level == camerata_server::review_tree::NodeLevel::Subgroup)
+        .unwrap()
+        .id
+        .clone();
+    let keys = entry
+        .report
+        .findings
+        .iter()
+        .map(|f| f.site_key.clone())
+        .collect();
+    (project.id, group, keys)
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_missing_corpus_refuses_a_group_decision_and_writes_nothing() {
+    let missing = tempfile::tempdir().unwrap().path().join("no-such-corpus");
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &missing);
+    let state = AppState::seeded();
+    let (project, group, _) = two_rows(&state);
+    let app = router(state.clone());
+    let status = post(
+        &app,
+        &format!("/api/projects/{project}/decisions"),
+        decision(Scope::Node(group), "", DecisionState::Confirmed, "real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(state.decisions().list(&project).is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_corpus_rule_that_does_not_parse_refuses_a_group_decision_and_writes_nothing() {
+    let corpus = tempfile::tempdir().unwrap();
+    std::fs::write(corpus.path().join("broken.toml"), "id = [this is not toml").unwrap();
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
+    let state = AppState::seeded();
+    let (project, group, _) = two_rows(&state);
+    let app = router(state.clone());
+    let status = post(
+        &app,
+        &format!("/api/projects/{project}/decisions"),
+        decision(Scope::Node(group), "", DecisionState::Confirmed, "real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(state.decisions().list(&project).is_empty());
+}
