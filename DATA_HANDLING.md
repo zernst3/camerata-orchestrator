@@ -40,7 +40,7 @@ The chat assistant follows its own Chat backend setting and is not part of an in
 
 ## The agent finder
 
-A new project uses the agent finder, and so does a bare `camerata inspect`. In it, one model agent reviews each part of the code in a small review room, and the rules are its checklist. The other finder, the engine (the rule by rule scan), is a setting on the project. A project saved before the setting existed still loads as the engine.
+A new project uses the agent finder, and so does a bare `camerata inspect`. In it, one model agent reviews each part of the code in a small review room, and the rules are its checklist. The other finder, the engine (the rule by rule scan), is a setting on the project. A project saved before the setting existed now opens on the agent finder too, with a one line note, until a finder is picked; a project that saved the engine keeps it. A client engagement saved before the backend setting existed opens on the API backend.
 <!-- crates/api-types/src/project.rs: ProjectFinder (Default is Agent), legacy_finder; test in the same file asserting ProjectFinder::default() == Agent and ReviewSettings::default().finder == Agent -->
 <!-- crates/cli/src/main.rs: inspect `--finder`, default_value = "agent" -->
 
