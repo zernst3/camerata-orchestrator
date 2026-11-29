@@ -63,7 +63,8 @@
       {"repo": "acme-web", "path": "src/gen/schema.ts", "reason": "generated", "bytes": 5000},
       {"repo": "acme-web", "path": "src/gen/big.ts", "reason": "generated_unsearched", "bytes": 2100000},
       {"repo": "acme-web", "path": "src/legacy/Report.vb", "reason": "not_inspected_type", "bytes": 800},
-      {"repo": "acme-web", "path": "Gemfile", "reason": "not_inspected_versions_only", "bytes": 300}
+      {"repo": "acme-web", "path": "Gemfile", "reason": "not_inspected_versions_only", "bytes": 300},
+      {"repo": "acme-web", "path": "src/link.ts", "reason": "symlink"}
     ],
     "skipped_beyond_cap_total": 0,
     "skipped_totals": {
@@ -81,6 +82,8 @@
       "generated_unsearched": 1,
       "not_inspected_type": 4,
       "not_inspected_versions_only": 2,
+      "symlink": 1,
+      "name_not_text": 0,
       "secret_over_budget": 1
     },
     "file_cap_hits": [{"repo": "acme-web", "not_scanned": 0, "limit": 2000}]
@@ -187,7 +190,8 @@
       "terse_output": true,
       "batch_default": true,
       "applies_to_routing": true,
-      "candidates_prefilter": true
+      "candidates_prefilter": true,
+      "batch_warm": true
     },
     "fix_outcome": {
       "sent_to_model": 4,
@@ -250,7 +254,8 @@
     "terse_output": true,
     "batch_default": true,
     "applies_to_routing": true,
-    "candidates_prefilter": true
+    "candidates_prefilter": true,
+    "batch_warm": true
   },
   "cost_cap": {
     "cap_usd": 40.0,

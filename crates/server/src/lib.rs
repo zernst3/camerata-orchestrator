@@ -130,6 +130,7 @@ mod run_target;
 pub mod runtime_audit;
 pub mod scan_cache;
 mod scan_cli_version;
+pub mod scan_mirror;
 pub mod scan_routing;
 pub mod scan_tools;
 pub mod scope_registration;
@@ -137,6 +138,8 @@ pub mod seed;
 pub mod severity_bounds;
 pub mod stage_telemetry;
 pub mod stall_sweep;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_defects;
 /// Excel workbook export (product-export, Pass C): `build_workbook`, the Excel sibling of
 /// `report_export::build_report_json`. See the module doc comment and
 /// `docs/design/2026-07-27_product-export.md`.
@@ -913,6 +916,31 @@ impl AppState {
     /// reads AND the gateway write-jail — `gated_write` stays the only (gated) write path.
     pub(crate) fn active_repo_dir(&self) -> Option<std::path::PathBuf> {
         self.active_repo_dirs().into_iter().next()
+    }
+
+    /// The folders of this machine that hold the project's repos, for the release gate: the
+    /// workspace root, and each repo's resolved folder (its own path override or
+    /// `<workspace_root>/<owner>/<repo>`), whether or not the folder exists now. A client file
+    /// that names one is refused.
+    pub(crate) fn export_operator_roots(
+        &self,
+        project: &crate::project::Project,
+    ) -> Vec<std::path::PathBuf> {
+        let workspace_root = self.settings.workspace_root();
+        let mut roots: Vec<std::path::PathBuf> = workspace_root
+            .iter()
+            .filter(|r| !r.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .collect();
+        for repo in &project.repos {
+            let override_path = self.settings.repo_path(repo);
+            roots.extend(crate::workspace::resolve_repo_dir(
+                override_path.as_deref(),
+                workspace_root.as_deref(),
+                repo,
+            ));
+        }
+        roots
     }
 
     /// Resolve the local clones of ALL of the active project's repos — the UNION read scope
@@ -2681,21 +2709,23 @@ async fn onboard_audit(
             for (spec, dir) in &sources {
                 let spec = spec.as_str();
                 let repo_scope = scan_scope.for_repo(spec);
-                let run = crate::dep_audit::run_dep_audit(spec, dir, &repo_scope);
-                let (dep_findings, dep_note) = match timeout(dep_audit_timeout, run).await {
-                    Ok(result) => result,
-                    Err(_elapsed) => (
-                        Vec::new(),
-                        Some(crate::onboard::CoverageNote {
-                            tool_failed: false,
-                            repo: None,
-                            tool: "osv-scanner".to_string(),
-                            message: format!(
+                let run = crate::dep_audit::run_dep_audit_listed(spec, dir, &repo_scope);
+                let (dep_findings, dep_note, dep_files) =
+                    match timeout(dep_audit_timeout, run).await {
+                        Ok(result) => result,
+                        Err(_elapsed) => (
+                            Vec::new(),
+                            Some(crate::onboard::CoverageNote {
+                                tool_failed: false,
+                                repo: None,
+                                tool: "osv-scanner".to_string(),
+                                message: format!(
                                 "dependency audit (osv-scanner) timed out after 60 s for {spec}"
                             ),
-                        }),
-                    ),
-                };
+                            }),
+                            Vec::new(),
+                        ),
+                    };
                 let dep_note = dep_note.map(|mut note| {
                     note.repo.get_or_insert_with(|| spec.to_string());
                     note
@@ -2704,6 +2734,7 @@ async fn onboard_audit(
                     spec,
                     dep_note.as_ref(),
                 ));
+                crate::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
                 if !dep_findings.is_empty() {
                     report.findings.extend(dep_findings);
                 }
@@ -3448,21 +3479,23 @@ pub(crate) async fn start_audit_job(
                 for (spec, dir) in &sources {
                     let spec = spec.as_str();
                     let repo_scope = scan_scope.for_repo(spec);
-                    let run = crate::dep_audit::run_dep_audit(spec, dir, &repo_scope);
-                    let (dep_findings, dep_note) = match timeout(dep_audit_timeout, run).await {
-                        Ok(result) => result,
-                        Err(_elapsed) => (
-                            Vec::new(),
-                            Some(crate::onboard::CoverageNote {
-                                tool_failed: false,
-                                repo: None,
-                                tool: "osv-scanner".to_string(),
-                                message: format!(
+                    let run = crate::dep_audit::run_dep_audit_listed(spec, dir, &repo_scope);
+                    let (dep_findings, dep_note, dep_files) =
+                        match timeout(dep_audit_timeout, run).await {
+                            Ok(result) => result,
+                            Err(_elapsed) => (
+                                Vec::new(),
+                                Some(crate::onboard::CoverageNote {
+                                    tool_failed: false,
+                                    repo: None,
+                                    tool: "osv-scanner".to_string(),
+                                    message: format!(
                                     "dependency audit (osv-scanner) timed out after 60 s for {spec}"
                                 ),
-                            }),
-                        ),
-                    };
+                                }),
+                                Vec::new(),
+                            ),
+                        };
                     let dep_note = dep_note.map(|mut note| {
                         note.repo.get_or_insert_with(|| spec.to_string());
                         note
@@ -3476,6 +3509,7 @@ pub(crate) async fn start_audit_job(
                         spec,
                         dep_note.as_ref(),
                     ));
+                    crate::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
                     if !dep_findings.is_empty() {
                         report.findings.extend(dep_findings);
                     }
@@ -4016,6 +4050,7 @@ async fn export_audit_report(
     // The same options, set the same way, as the package route: the PDF is the one the package
     // carries, built by the same code (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
+    req.options.operator_roots = state.export_operator_roots(&project);
 
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
@@ -4348,6 +4383,7 @@ async fn export_product(
 
     // The same options, set the same way, as the PDF route (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
+    req.options.operator_roots = state.export_operator_roots(&project);
 
     // ONE assembly (`release_gate::build_product_package`) and ONE path to zip bytes
     // (`release_gate::release`), shared by this handler, the PDF route, `camerata inspect

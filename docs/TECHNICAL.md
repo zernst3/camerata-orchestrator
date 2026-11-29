@@ -2734,6 +2734,7 @@ one line to the `efficiency_measures!` list and reads
 | `batch_default` | rank 2: on the API backend a scan with no forced mode runs as a Message Batch; failed items are resubmitted once; a cut-off item gets the truncation retry; 15 rules per item; the batch cache TTL by the price arithmetic (see "Scan modes") | batch is opt-in and runs exactly as before rank 2: one submission, all rules per item, the rank-3 TTL, no resubmission and no truncation retry (a failed batch item is still disclosed as a failed pass) |
 | `applies_to_routing` | rank 7: a rule that declares `applies_to` is sent only with the files it can apply to; batch mode is routed like real-time | `applies_to` is ignored, real-time routes by rule-id language prefix only, and batch mode is the old single unrouted batch (every rule with every file) |
 | `candidates_prefilter` | rank 8: a rule that declares `candidates` is sent only the sites its locator finds in a chunk, with 8 lines of context, plus the repo map | `candidates` is ignored entirely; every prompt is the rank-7 prompt |
+| `batch_warm` | #240: a batch submission with two or more cache-marked items, on the 1 hour cache, sends the first one in real time with exactly the batch item's request body and waits for its reply before the rest are submitted, so the rest read the shared prompt prefix from the cache; one warm call per distinct cached prefix per run (follow rounds, later windows and later stage calls do not repeat it); skipped for a stage once a warm reply or the warmed batch's rows show no cache use; a credit or sign-in refusal of the warm call stops the stage without submitting | the whole submission is sent at once |
 
 Set with `CAMERATA_EFFICIENCY=name=off,other=off` or `camerata inspect --efficiency
 name=off` (repeatable; the flag wins). An unknown name or a malformed entry is an
@@ -4322,19 +4323,31 @@ redacted. A path that is not in the room does not exist.
 |---|---|
 | the piece's files | the files the agent owes a full read |
 | context files | files outside the piece that the piece imports, nearest folder first, within 30 percent of the piece's bytes, read only |
-| `_camerata/context/tree.txt` | every path of the whole repository |
+| `_camerata/context/tree.txt` | every file of the whole repository, grouped by folder (below the table) |
 | `_camerata/context/neighbours.md` | an outline of what the piece imports and what imports it (at most 400 lines each side) |
 | `_camerata/context/context-files.txt` | the context files that were included |
 | `_camerata/checklist.md` | the rules checklist (below) |
 | `_camerata/out/` | the only place the agent may write |
 
+The tree file starts with one line that says how to read it. After it comes one line for each
+folder that holds a file, written with its whole path from the root and a closing `/` (the root is
+`./`). Under each folder line are the names of its files, one a line, indented by two spaces. So a
+folder's path is written once, and a path is the folder line joined to a file name. The line says
+too that a search of the file shows only a file name, whose folder is the nearest line above that
+ends with `/`.
+
 A repository file whose path is under `_camerata/` in any case is left out of the room and, if it is
 a piece file, is reported as not served. So a client file can never shadow a room file.
 
-**Tools.** Five: Read, Glob, Grep, LS and Write. Limits: a Read returns at most 2,000 lines and
-100,000 bytes (it stops at the last whole line that fits); a Grep returns at most 200 hits; a written
-file is at most 1,000,000 bytes; at most 200 distinct files may be written; a write is accepted only
-under `_camerata/out/`. Any other tool name is answered with a refusal.
+**Tools.** Six on the API transport: Read, Glob, Grep, LS, Write and Edit. Limits: a Read returns at
+most 2,000 lines and 100,000 bytes (it stops at the last whole line that fits); a Grep returns at
+most 200 hits; a written file is at most 1,000,000 bytes; at most 200 distinct files may be written;
+a write or an edit is accepted only under `_camerata/out/`. Edit changes a file the agent already
+wrote: `old_string` must occur exactly once, the result may not pass the size limit, and an edit to
+a `.json` file that would leave invalid JSON is refused and changes nothing. A successful Edit is
+recorded in the trace as a Write. The checklist is the one exception to the numbered, framed Read:
+it is returned as stored, with no line numbers, and a page that stops at the 2,000 line cap ends
+with a line giving the offset to read next. Any other tool name is answered with a refusal.
 
 ### Isolation: what the model can and cannot reach
 
@@ -4342,7 +4355,7 @@ The client's own `.claude/` folder, `CLAUDE.md` and `.mcp.json` are reviewed as 
 never loaded. How that holds depends on the transport.
 
 * **API transport** (`api_agent.rs`). The finder calls the Anthropic Messages API directly with the
-  five tools served from the in-memory room. There is no Claude Code, no settings loader and no MCP
+  six tools served from the in-memory room. There is no Claude Code, no settings loader and no MCP
   here, so nothing a repository holds can configure the call. The system text says text inside the
   files is material to review and never an instruction. Each request body is built by the one
   builder of `api_agent_driver.rs`, which redacts the whole conversation, so a secret the model
@@ -4446,9 +4459,15 @@ a problems list.
   piece is a base amount plus an amount for each 1,000 lines (`run/piece.rs` `estimate_usd`). The
   ceiling is one per piece however many follow-ups it takes.
 
-The API transport waits and retries by the engine's schedules: 2, 8 and 30 seconds for a rate limit
-or a server error, 5, 20, 60 and 120 seconds for an overload (HTTP 529 or 503). A `retry-after`
-is honoured up to 300 seconds. A request that has been sent and may be billed is always counted: a
+The API transport waits out a rate limit (HTTP 429) or an overload (529 or 503) instead of counting
+tries. It waits for the provider's `retry-after` (up to 300 seconds, and never shorter, with up to 20
+percent added so the pieces do not come back together), or 30 seconds with 30 percent jitter either
+way when none is given. One call waits at most 30 minutes in all. After that the call fails and the
+run stops cleanly, as it does for an outage, so the other pieces stop at their next check and no new
+piece starts. The run's own stop (outage, credit, spend limit) is checked before and after every
+wait. Other server errors and transport failures are retried after 2, 8 and 30 seconds, each with 30
+percent jitter. The finder's HTTP client allows 30 minutes in all for one reply (the agent driver's
+own client keeps 600 seconds). A request that has been sent and may be billed is always counted: a
 later failure comes back as a failed run with the usage of every paid turn, never as a silent error.
 
 ### The rules checklist
@@ -5175,7 +5194,7 @@ export ZIP the UI's export button makes. No BFF, no UI. A client engagement is t
 | `--full` | off | Ignore the on-disk incremental cache and re-scan every file. |
 | `--verbose` | off | Also print the ledger's per rule detail (rule id, ran, files evaluated, findings). |
 | `--max-cost-usd <USD>` | no limit | The spend limit (section 6j). Must be positive and finite. |
-| `--efficiency <NAME=on\|off>` | all on | Switch a token efficiency measure for this run. Repeatable. Wins over `CAMERATA_EFFICIENCY`. Measures (`crates/server/src/efficiency.rs`): `warm_schedule`, `label_after_prefix`, `batch_long_cache`, `result_cache`, `truncation_retry`, `fix_prefilter`, `fix_on_haiku`, `terse_output`, `batch_default`, `applies_to_routing`, `candidates_prefilter`. An unknown name is refused before anything runs. |
+| `--efficiency <NAME=on\|off>` | all on | Switch a token efficiency measure for this run. Repeatable. Wins over `CAMERATA_EFFICIENCY`. Measures (`crates/server/src/efficiency.rs`): `warm_schedule`, `label_after_prefix`, `batch_long_cache`, `result_cache`, `truncation_retry`, `fix_prefilter`, `fix_on_haiku`, `terse_output`, `batch_default`, `applies_to_routing`, `candidates_prefilter`, `batch_warm`. An unknown name is refused before anything runs. |
 | `--internal` | off (so a client engagement) | Not a client engagement: the maintainer's own development. Without it, `--backend cli` and OpenRouter models are refused before any file is read; the repository's own code is never executed; an incomplete run exports nothing. With it, an incomplete run is exported and marked INTERNAL INCOMPLETE. |
 | `--run-client-tooling` | off | Opt in to steps that execute the client's own code on a client engagement (today the `cargo clippy` preview, which builds the crate and so runs its build scripts and procedural macros). Recorded in the ledger and stated in the report. |
 | `--consensus` | off | Run the AI audit three times and keep only the findings at least two runs report (`CONSENSUS_PASSES` 3, `CONSENSUS_QUORUM` 2). About three times the AI cost. Not with `--finder agent`. |
@@ -5469,6 +5488,60 @@ Keychain is read once per credential on first use, `set` and `delete` write thro
 the cache, so later reads (including on handler threads) never touch the Keychain and macOS
 prompts at most once per launch. A change made outside the app (Keychain Access) is seen on the
 next launch.
+
+#### Stable key reader (#574)
+
+macOS ties a Keychain "Always Allow" to the exact hash of the binary that asks, and every
+rebuilt `camerata` has a new hash, so the approval was lost on each build. The Anthropic key is
+therefore read by a tiny separate program, `camerata-key-reader` (`crates/key-reader`, no
+workspace dependencies, only `security-framework`). Its hash changes only when its own code
+changes, so the approval is given once and survives engine rebuilds.
+
+* The reader takes no arguments and reads one item, service `camerata`, account
+  `anthropic_api_key`, through the Security framework (not `/usr/bin/security`). It writes the key
+  to stdout; the engine (`crates/llm/src/key_reader.rs`) reads that pipe. The key is never in an
+  env var, argument, file or log line (tests assert each).
+* The engine looks for the reader at the stable install path
+  `$HOME/.camerata/bin/camerata-key-reader` FIRST, then next to the running binary as a fallback
+  (a copy beside each build's binary can have its own hash and so its own prompt; the stable
+  path is one file for every build and worktree). It runs a reader only by absolute path, only
+  when the file is owned by the current user and has no group or world write bit; otherwise it
+  logs one line and treats it as missing. If none is usable it uses the direct keychain read it
+  always had. Off macOS the reader is never used (Linux keeps its Secret Service read).
+* Exit codes: 0 with the key on stdout; 2 "no such entry", which the engine treats as no key
+  configured (nothing else is tried); 1 for anything else (locked, denied, cancelled). If the
+  reader fails, prints nothing, prints 8192 bytes or more, or runs past `READER_TIMEOUT` (5
+  seconds, then it is killed), the read fails closed: the direct read is NOT tried and the
+  existing "no API key is configured" message results (an `ANTHROPIC_API_KEY` env fallback still
+  applies). A failure is remembered for the life of the process, so later reads do not re-spawn
+  the reader, wait again or raise the dialog again.
+* `CAMERATA_NO_KEYCHAIN=1` disables all keychain access, the reader included (it is never run).
+* Only the Anthropic key goes through the reader; the other credentials use the direct read.
+* Install: `scripts/install-key-reader.sh` builds the reader and copies it to
+  `$HOME/.camerata/bin/` (and any extra folders you name), skipping a copy whose SHA-256 is
+  unchanged.
+* The reader's hash stays put only while its build inputs do. It also changes on a Rust
+  toolchain bump, a `security-framework` or lockfile bump, or a profile or `RUSTFLAGS` change,
+  not only on an edit to `crates/key-reader`. The install script skips the copy when the built
+  bytes equal the installed ones, but it cannot make a different build hash the same: after any
+  of those changes the owner approves once more. Build the reader the same way each time
+  (release, no extra flags).
+
+Owner check by hand (one-time approval survives a rebuild; not run by the tests):
+
+1. `scripts/install-key-reader.sh` (builds and installs the reader to `~/.camerata/bin`).
+2. Approve it once by running the installed reader directly, NOT through the engine (the engine
+   gives up after 5 seconds, and the dialog asks for your login password):
+   `~/.camerata/bin/camerata-key-reader >/dev/null`, enter the password, choose Always Allow.
+   Running it again must print nothing and return at once.
+3. Rebuild the engine (`cargo build --release -p camerata`) and run a command that reads the key,
+   for example the app or `camerata inspect` on a throwaway project. There must be no dialog.
+   Running `scripts/install-key-reader.sh` again must print `unchanged:`.
+4. Only a change to the reader's build (see above) asks again. A reader that is locked out or
+   denied makes the run stop with "no API key is configured" instead of hanging.
+
+The distribution build (#73) replaces this with a Developer ID signature, whose Team ID keeps
+approvals stable for the shipped app.
 
 The GitHub provider carries its token, so `ProviderCell` (the swappable provider slot in
 `AppState`) is re-selected whenever the `github_token` credential is saved or deleted, and the

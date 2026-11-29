@@ -192,7 +192,13 @@ pub(crate) fn severity_adjustment_lines(
             notes.push(note);
         }
     }
-    notes.iter().map(|n| finish_sentence(n)).collect()
+    // Every exporter reads the notes here, from rows that may not have passed the export's own
+    // sanitiser (a saved report's rows, the review tree's): the house punctuation is applied at
+    // this one point, on the export's copy only.
+    notes
+        .iter()
+        .map(|n| finish_sentence(&crate::report_export::client_prose(n)))
+        .collect()
 }
 
 /// Capitalise the first letter and end with a full stop.

@@ -221,6 +221,64 @@ fn covered(
     false
 }
 
+/// File names (beyond the manifests and lockfiles in [`RULES`]) that dependency tools read.
+const EXTRA_DEPENDENCY_FILES: &[&str] = &[
+    "go.mod",
+    "go.sum",
+    "requirements.txt",
+    "pom.xml",
+    "packages.lock.json",
+    "gradle.lockfile",
+    "buildscript-gradle.lockfile",
+    "conan.lock",
+    "Package.resolved",
+    "Podfile.lock",
+    "deno.lock",
+    "flake.lock",
+];
+
+/// Whether `file_name` is a dependency file: a manifest or a lockfile a dependency tool reads.
+/// Broader than [`is_manifest`] on purpose: a name in this set is given to the dependency audit,
+/// and a name missing from it would be a lockfile nothing ever reads.
+pub(crate) fn is_dependency_file(file_name: &str) -> bool {
+    rule_for(file_name).is_some()
+        || EXTRA_DEPENDENCY_FILES.contains(&file_name)
+        || RULES.iter().any(|r| r.locks.contains(&file_name))
+}
+
+/// The file names osv-scanner 1.9.2 (the pinned version) actually parses, reconciled by running
+/// the provisioned binary offline on one neutral fixture per candidate name: it reported scanning
+/// exactly these (`pom.xml` is recognised as a lockfile but needs the network to resolve, so
+/// offline it reports a failed attempt). A manifest such as
+/// `package.json` or `Cargo.toml` is not in this set: osv-scanner reads the lockfile beside it,
+/// so listing the manifest as "checked" would contradict the note on manifests no lockfile covers.
+const OSV_READS: &[&str] = &[
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "Cargo.lock",
+    "composer.lock",
+    "Gemfile.lock",
+    "go.mod",
+    "gradle.lockfile",
+    "buildscript-gradle.lockfile",
+    "mix.lock",
+    "Pipfile.lock",
+    "poetry.lock",
+    "pdm.lock",
+    "pubspec.lock",
+    "requirements.txt",
+    "requirements-dev.txt",
+    "pom.xml",
+    "packages.lock.json",
+    "conan.lock",
+];
+
+/// Whether osv-scanner parses a file of this name.
+pub(crate) fn is_osv_read_file(file_name: &str) -> bool {
+    OSV_READS.contains(&file_name)
+}
+
 /// The manifests under `repo_dir` that no lockfile covers, as repo-relative paths in sorted
 /// order. Only files the walk can name are reported; a tree walk that hits the entry limit stops
 /// there, so the list can undercount but never invents a path.
@@ -242,6 +300,10 @@ pub fn unaudited_manifests(repo_dir: &Path, scope: &RepoScope) -> Vec<String> {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
+            // A link is never followed or read, whatever it is named or points to.
+            if kind.is_symlink() {
+                continue;
+            }
             if kind.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_str()) {
                     stack.push(path);
@@ -379,8 +441,7 @@ fn scrub_token(token: &str) -> String {
     format!("{head}{name}{tail}{ws}")
 }
 
-/// The lines of osv-scanner's stderr that report a problem reading a file, with every local
-/// path removed, as the sentence for [`crate::dep_audit::UNREAD_FILES`]; `None` when stderr
+/// The sentence for [`crate::dep_audit::UNREAD_FILES`]; `None` when stderr
 /// holds no such line. A lockfile osv-scanner failed to parse was not audited, and a clean exit
 /// code does not say so.
 pub fn unread_files_sentence(stderr: &str, repo_dir: &Path) -> Option<String> {
@@ -397,11 +458,15 @@ pub fn unread_files_sentence(stderr: &str, repo_dir: &Path) -> Option<String> {
     if lines.is_empty() {
         return None;
     }
+    // The lines are osv-scanner's own words: the operator log has them, the note does not.
+    tracing::warn!(
+        lines = %lines.join(" | "),
+        "osv-scanner reported problems reading some files"
+    );
     Some(format!(
         "{}: osv-scanner reported problems reading some files, so they may not have been \
-         checked ({}).",
+         checked.",
         crate::dep_audit::UNREAD_FILES,
-        lines.join(" | ")
     ))
 }
 
@@ -421,6 +486,35 @@ pub fn success_gap_message(
 
 #[cfg(test)]
 mod tests {
+    /// The list osv-scanner 1.9.2 reported scanning, no more: a name it ignores is never listed
+    /// as checked.
+    #[test]
+    fn only_the_names_osv_scanner_parses_are_listed_as_checked() {
+        for parsed in [
+            "package-lock.json",
+            "requirements-dev.txt",
+            "pdm.lock",
+            "go.mod",
+            "pom.xml",
+        ] {
+            assert!(is_osv_read_file(parsed), "{parsed}");
+        }
+        for ignored in [
+            "Podfile.lock",
+            "Package.resolved",
+            "uv.lock",
+            "deno.lock",
+            "bun.lock",
+            "go.sum",
+            "npm-shrinkwrap.json",
+            "package.json",
+            "Cargo.toml",
+            "pyproject.toml",
+        ] {
+            assert!(!is_osv_read_file(ignored), "{ignored}");
+        }
+    }
+
     use super::*;
 
     fn write(root: &Path, rel: &str, text: &str) {
@@ -441,6 +535,40 @@ mod tests {
         );
         write(dir.path(), "package-lock.json", "{}");
         assert!(unaudited_manifests(dir.path(), &RepoScope::none()).is_empty());
+    }
+
+    /// A manifest that is a symbolic link is neither read nor reported: the link can point at
+    /// a file outside the repository.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_manifest_is_not_read_or_reported() {
+        let outside = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        write(outside.path(), "acme-package.json", DEPS);
+        std::os::unix::fs::symlink(
+            outside.path().join("acme-package.json"),
+            dir.path().join("package.json"),
+        )
+        .unwrap();
+        assert!(unaudited_manifests(dir.path(), &RepoScope::none()).is_empty());
+    }
+
+    /// A link named like a manifest is never read: its target is not opened through it.
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_named_like_a_manifest_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "real/package.json", DEPS);
+        std::fs::create_dir_all(dir.path().join("linked")).unwrap();
+        std::os::unix::fs::symlink(
+            dir.path().join("real/package.json"),
+            dir.path().join("linked/package.json"),
+        )
+        .unwrap();
+        assert_eq!(
+            unaudited_manifests(dir.path(), &RepoScope::none()),
+            ["real/package.json"]
+        );
     }
 
     #[test]
@@ -503,12 +631,13 @@ mod tests {
     }
 
     #[test]
-    fn stderr_problems_are_quoted_without_the_local_path() {
+    fn stderr_problems_make_a_sentence_that_quotes_none_of_them() {
         let stderr = "Scanned /tmp/clone/package-lock.json file and found 3 packages\n\
                       Error during extraction: could not parse /tmp/clone/yarn.lock\n";
         let s = unread_files_sentence(stderr, Path::new("/tmp/clone")).unwrap();
         assert!(s.starts_with("Dependency files not read:"), "{s}");
-        assert!(s.contains("could not parse ./yarn.lock"), "{s}");
+        assert!(s.contains("problems reading some files"), "{s}");
+        assert!(!s.contains("yarn.lock"), "{s}");
         assert!(!s.contains("/tmp/clone"), "{s}");
         assert!(!s.contains("found 3 packages"), "{s}");
         assert!(unread_files_sentence("Scanned a file\n", Path::new("/x")).is_none());
@@ -565,7 +694,8 @@ mod tests {
         assert!(crate::dep_audit::note_means_scanned(&note));
         assert!(!crate::dep_audit::note_proves_clean(&note));
         assert!(note.message.contains("package.json"));
-        assert!(note.message.contains("error: bad lock"));
+        // The tool's own words go to the operator log, never into the stored note.
+        assert!(!note.message.contains("error: bad lock"));
     }
 
     /// Item 31: a manifest the project's exclusion list names is not read, so it is not named as
