@@ -166,6 +166,9 @@ Apart from the model API, an inspection contacts these services. None of them re
 **The command line's cache and ledger** live in `~/Library/Caches/camerata` on macOS and in `$XDG_CACHE_HOME/camerata` (or `~/.cache/camerata`) elsewhere, or under `CAMERATA_STATE_DIR` when that is set. They are never written into the scanned repository. A run over several repos (`--repo` given more than once) keeps one cache and one ledger for the whole set, named `project-<count>-<hash>`, instead of one pair per repo.
 <!-- crates/server/src/scan_cache/state_dir.rs: dir, dir_from, project_state_key -->
 
+**Diagnostic bundles.** `camerata diagnose bundle`, and the app's **Make a diagnostic bundle** button on an incomplete inspection, write a bundle for a developer to fix a failed part: counts, rule ids and hashed paths from the run record, the ledger and the failure report, never client code. A leak check refuses to write a bundle that would hold more, and nothing is sent anywhere. The app writes it to its diagnostics folder.
+<!-- crates/server/src/diagnostic_bundle.rs: make; crates/server/src/routes/diagnostic_bundle_route.rs -->
+
 **Rule snapshots.** Each saved run keeps the rules it loaded as `rules/sha256-<hex>.json` in its run folder, and the app keeps a copy beside its inspections (`inspections/rule-snapshots/`), so a report is always rendered from the rules the inspection ran with. They hold Camerata's own rule library only, never client code.
 <!-- crates/server/src/run_store/rule_snapshot.rs; crates/server/src/inspections/rule_snapshots.rs -->
 

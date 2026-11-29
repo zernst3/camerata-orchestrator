@@ -5719,7 +5719,10 @@ loudly: a run that stops early is incomplete, and says so everywhere.
   resume prints "spend limit: $X. The limit counts the whole run, stored replies included: $Y is
   already spent, so $Z remain for what is left to do", or that no further call will be sent when the
   stored replies already pass the limit. Set the limit to the stored spend plus what you will allow
-  for the rest.
+  for the rest. The stored spend (`journal::stored_spend`) reads `calls/`, `batches/` and the agent
+  finder's stage checkpoint (`checkpoints/finder_<repo>.jsonl`, the last line of each key, as the
+  replay reads it), because a finished finder piece is kept there and not in `calls/`. Other stages'
+  checkpoint lines are not added: their replies are already under `calls/` or `batches/` (#567).
 
 ### The live cost panel and Approve and continue
 
@@ -5740,6 +5743,12 @@ spend limit has no checkpoint.
 * After each finished piece the command line prints "Spent $X of $Y approved; projected $Z for the
   finder stage". Each checkpoint is written to `cost_checkpoint.json` in the run folder and published
   to the scan job's state, which the scan screen polls.
+* **Arming** is `RunStore::arm_checkpoint`, the one function the command line and the app's scan job
+  both call: it points the checkpoint at the run's folder and, when the controls carry no pre-flight
+  plan (a resume has none), starts the projection from the checkpoint the earlier attempt left there
+  (`CheckpointPlan::from_stored`). So the app's resume route can tell a checkpoint pause from the
+  folder (`checkpoint_stopped`), and a resume at a raised limit still under the projection pauses
+  before its first fresh piece on both paths (#567).
 * **The cost panel** (`crates/ui/src/cockpit/scan/cost_panel.rs`): a "Cost" heading with "Spent $X of
   $Y approved", a bar, "Projected $Z for the finder stage" (or "with the group review" or "with the
   <name> stage"), and "N pieces done, M left". It shows while a run goes and after it ends, and says
@@ -8698,6 +8707,15 @@ with the agent runs under `/api/runs`; the first cockpit build called `/api/runs
 release (the cockpit itself now calls the new ones). The scan screen offers the newest unfinished
 one on app start and when a project is opened (`cockpit/saved_inspections.rs`), through the same
 plan preview, resume request and `LoadingGuard` (`run_what_remains`) as the incomplete-scan banner.
+
+**The diagnostic bundle from the app (#567).** `POST /api/inspections/:id/diagnostic-bundle` (also
+under `/api/runs/:id/`, `routes/diagnostic_bundle_route.rs`) makes the bundle `camerata diagnose
+bundle` makes, from the run record plus the inspection's own saved report (its ledger, and the
+failure report rebuilt by `failure_report::build`), into the app's diagnostics folder. The build, the
+leak check, the write and the refusal words are `diagnostic_bundle::make`, which the command line
+calls too. The route is refused outside the project that started the inspection, as the resume is.
+The incomplete banner's **Make a diagnostic bundle** button shows where it was saved and its preview,
+or the server's reason.
 
 **Where a run is resumed.** A run records its origin (`RunOrigin`): the arguments saved with a cockpit
 run are the scan request (`AuditReq`), those of a command line run are the flags (`InspectArgs`),
