@@ -1415,6 +1415,7 @@ async fn run_inspect_pipeline_as(
                 origin: camerata_server::run_store::RunOrigin::Cli,
                 project_id: None,
                 pin: engine_pin.clone(),
+                rules: corpus.as_ref(),
             }) {
                 Ok(store) => {
                     if let Some(prior) = &incremental_prior {
@@ -1856,11 +1857,37 @@ async fn run_inspect_pipeline_as(
         };
 
     // ── Phase 5: export — the exact `export_product` HTTP handler's assembly ───────────
+    // The rules the package carries are the run's own snapshot, read back from the run's folder
+    // and verified against its pin exactly as any later export reads them (#560), never the
+    // library loaded above. An internal run that could not create its run folder (it goes on, and
+    // keeps its report beside the ledger, #561) keeps its snapshot beside the ledger too and reads
+    // it back the same verified way; a client run never gets here without a run folder.
+    let rules = match store.as_ref().map_or_else(
+        || {
+            if args.client_engagement {
+                Err(
+                    camerata_server::run_store::rule_snapshot::SnapshotRefusal::new(
+                        None,
+                        camerata_server::run_store::rule_snapshot::RefusalKind::NoRun,
+                    ),
+                )
+            } else {
+                snapshot_beside_ledger(&ledger_file, corpus.as_ref(), &engine_pin.corpus_version)
+            }
+        },
+        |s| camerata_server::run_store::rule_snapshot::read_run_dir(s.dir()),
+    ) {
+        Ok(snapshot) => snapshot.rules,
+        Err(refusal) => {
+            let _ = finish_run(store.as_ref(), &report, false);
+            return Err(InspectError::Failed(refusal.to_string()));
+        }
+    };
     // `release_product_export` is the release gate: it returns bytes only when every check
     // passed, and `std::fs::write` below runs only on `Ok`, so a blocked export is never on disk.
     let released = match release_product_export(
         &report,
-        corpus.as_ref(),
+        Some(&rules),
         Some(model_record),
         &args.client,
         !args.client_engagement,
@@ -1909,7 +1936,7 @@ async fn run_inspect_pipeline_as(
             .ok()
             .as_deref(),
     ) {
-        match write_triage_log_beside_zip(&report, corpus.as_ref(), &args.export) {
+        match write_triage_log_beside_zip(&report, Some(&rules), &args.export) {
             Ok(path) => eprintln!(
                 "camerata inspect: triage log (internal, not part of the client package): {}",
                 path.display()
@@ -1979,6 +2006,45 @@ fn open_for_resume(
             other => InspectError::Failed(other.to_string()),
         },
     )
+}
+
+/// The rule snapshot of an internal run with no run folder: written beside the ledger
+/// (`<state>/rules/sha256-<hex>.json`, content addressed like a run's own) from the rules the
+/// run loaded, then read back and verified against the run's pinned digest exactly as an export
+/// of a saved run reads its snapshot.
+fn snapshot_beside_ledger(
+    ledger_file: &Path,
+    loaded: Option<&camerata_rules::RuleSet>,
+    pinned: &str,
+) -> Result<
+    camerata_server::run_store::rule_snapshot::RunSnapshot,
+    camerata_server::run_store::rule_snapshot::SnapshotRefusal,
+> {
+    use camerata_server::run_store::rule_snapshot::{self as snap, RefusalKind, SnapshotRefusal};
+    let refuse = |kind| SnapshotRefusal::new(None, kind);
+    let Some(loaded) = loaded.filter(|_| !pinned.trim().is_empty()) else {
+        return Err(refuse(RefusalKind::NoRules));
+    };
+    let dir = ledger_file.parent().unwrap_or_else(|| Path::new("."));
+    let written =
+        snap::write_in(dir, loaded).map_err(|e| refuse(RefusalKind::Unreadable(e.to_string())))?;
+    if written != pinned {
+        return Err(refuse(RefusalKind::Unreadable(format!(
+            "the rules this run loaded ({written}) are not the rules its build recorded ({pinned})"
+        ))));
+    }
+    let path = snap::path_in(dir, pinned).ok_or_else(|| {
+        refuse(RefusalKind::Unreadable(format!(
+            "the run recorded the rule digest `{pinned}`, which is not a sha256 digest"
+        )))
+    })?;
+    let bytes = std::fs::read(&path).map_err(|e| refuse(RefusalKind::Unreadable(e.to_string())))?;
+    let rules = snap::decode(&bytes, pinned).map_err(refuse)?;
+    Ok(snap::RunSnapshot {
+        rules,
+        digest: pinned.to_string(),
+        bytes,
+    })
 }
 
 /// Where the sealed report goes for a run with no run folder (its store could not be created):

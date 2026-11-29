@@ -2663,6 +2663,15 @@ from the command line with no server and no UI at all:
 cargo run -p camerata -- inspect --repo <PATH> --export <OUT.zip> --client "<CLIENT NAME>"
 ```
 
+**The rules a report carries are the inspection's own.** A run keeps the rules it loaded in its
+own folder (the rule snapshot), and the inspection keeps a copy, so the PDF, the workbook, the CSV
+and JSON files, the triage log and the review screens all show the rule text the inspection ran
+with, even after the bundled rule library has changed. Any later build can export it: wording and
+layout changes apply, the rule content stays the inspection's. An inspection whose run kept no
+snapshot (one saved before snapshots existed), or whose snapshot does not verify, is refused for
+export, and the refusal names the command that saves one: `camerata run snapshot-rules --run <RUN-ID>
+--from <RULE LIBRARY FOLDER>`. A review screen with no verified snapshot shows no rule data.
+
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
 handling note (who the report is for, and not to forward it outside that company without consent).
