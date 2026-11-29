@@ -68,7 +68,7 @@ pub struct BatchPlan {
 /// reviewer decided alone, and not an outlier (the server leaves a critical or unsure outlier out
 /// whatever the request lists). The one predicate for the plan and the table.
 pub fn row_is_covered(row: &SiteRow) -> bool {
-    !row.decided_alone && offers_apply(row, covers) && !is_outlier(row)
+    !row.decided_alone && !is_outlier(row)
 }
 
 /// Whether a row decided alone is one the app offers to apply the group decision to later: the
@@ -181,7 +181,7 @@ pub fn batch_plan(
             .is_some_and(|d| matches!(d.state, DecisionState::MergedInto(_)))
         {
             plan.excluded_merged.push(row.site_key.clone());
-        } else if row.decided_alone {
+        } else if row.decided_alone && offers_apply(row, covers) {
             // The reviewer decided this row on the row itself: a group decision never changes it,
             // whatever its severity. The prompt names how many kept their own decision; an
             // explicit action applies the decision to them afterwards.
