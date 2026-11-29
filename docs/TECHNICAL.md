@@ -5640,7 +5640,9 @@ decisions, edits and Engine Check verdicts are `decisions/<project>.json`, `edit
 ### The pre-flight estimate
 
 Printed before the first model call (the command line prints it, the cockpit shows it on the scan
-screen). Code: `crates/cli/src/inspect_cmd/preflight.rs` (`build`), the arithmetic in
+screen). Code: `crates/server/src/preflight/wording.rs` (`build`; the command line's
+`inspect_cmd/preflight.rs` re-exports it, so the command line and the app's pre-flight route word the
+same estimate the same way), the arithmetic in
 `crates/ui-core/src/scan.rs` (`estimate_run_cost_by_repo`) and the facts in
 `crates/server/src/preflight.rs`. It is "an estimate, not a quote". It prints:
 
@@ -5681,6 +5683,17 @@ tested but nothing in the pipeline calls it. The pieces are priced for the cost 
 loudly: a run that stops early is incomplete, and says so everywhere.
 
 * Without it there is no limit. The pre-flight still prints the expected cost.
+* **A client inspection started from the app needs one** (#564). On `POST /api/onboard/audit/start`
+  (in the job, through `AuditJobOptions::spend_checks`, set only by that route) and on the
+  synchronous `POST /api/onboard/audit`, a client engagement (`Project::client_engagement`, or no
+  project) whose limit is blank, zero or not a positive number does not start: "This client
+  inspection did not start: it needs a spend limit. Enter a spend limit above zero in US dollars (the
+  pre-flight suggests one), then start again. Nothing was read and no model was called." A limit a
+  real run would refuse under its projection does not start either, with the plan's own reason (the
+  agent finder's checkpoint projection, the clone judge's stage boundary, the batch gate); a run with
+  the AI review off calls no model and is not refused for its projection. Both checks run after the
+  client lock and the build check, so those reasons keep their precedence, and before any repository
+  is located. An internal inspection may leave the limit blank.
 * **Checked before every model call or batch of every stage** starts: each scan pass, the alternatives
   call, each detail regeneration batch, each calibration batch, each group review call, each fix
   batch, each deep tier call, each clone judge batch, each agent finder piece and the joints call.
@@ -5807,7 +5820,10 @@ both read the arguments the run was started with from `run.json`, and `--export`
 ### `--plan-only`
 
 `plan_only::run_plan_only` runs the front half of a real run and stops before the first model call
-and before anything is saved. It reads the working tree and the bundled rule library and nothing else:
+and before anything is saved. The command line only resolves its flags into
+`camerata_server::run_plan::PlanInputs` and prints two header lines; the computation is
+`camerata_server::run_plan::plan`, which the app's `POST /api/onboard/plan` also calls (below), so the
+command line and the app cannot plan differently (#564). It reads the working tree and the bundled rule library and nothing else:
 no network, no credential store, no state folder written (no run, no ledger, no rooms), so no copy of
 client code is made. It prints figures and repository-relative paths, never file text.
 
@@ -5835,6 +5851,20 @@ for the `cli` backend); then prints three blocks.
    to a meter under the same controls, and the meter's
    `projection_stops_piece` decides, exactly as it does before a real run's first piece. A batch run
    goes through `batch_refusal_reason`.
+
+The figures end with the full-scan estimate `camerata count --estimate` prints for the same repos
+(point figure, range, suggested spend limit, `camerata_server::preflight::full_scan`), on the same
+counted lines.
+
+**`POST /api/onboard/plan`** (behind the source gate) returns the same plan for the inspection on the
+scan screen, fed from the active project the way the app's inspection job resolves it (the project's
+models, finder, exclusion list and baseline; the request's rules, mode and limit), as
+`{ ok, client_engagement, plan, start_refusal }` or `{ ok: false, error }`. It makes no model call and
+reads no credential: the backend is resolved as if a key were saved. The scan screen's **Inspect code
+against selected rules** opens its result as the **Pre-flight** panel (`cockpit/scan/preflight_panel.rs`);
+**Start inspection** there sends the inspection and is off while the plan loads and when
+`start_refusal` is set. Changing a run choice closes the panel, so the inspection sent is the one
+shown.
 
 Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
 the projection, a build with uncommitted changes on a client run, any validation or scope refusal, an
