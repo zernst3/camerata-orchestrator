@@ -1109,6 +1109,12 @@ struct BatchFile {
     /// the next submit of its items sends them once, as a batch chained to this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gone: Option<String>,
+    /// The provider's `processing_status` at the last poll this run recorded (`in_progress`,
+    /// `canceling`, `ended`), so the Run figures panel can say a batch is still processing.
+    /// Written only when it changes. Operator-only; never exported. `None` before the first
+    /// poll, and on a file written before this existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_status: Option<String>,
 }
 
 /// The error of a row a gone batch owed, should one ever reach a caller (a later batch left it
@@ -1249,6 +1255,36 @@ fn hash_items(items: &[BatchItem]) -> String {
 
 fn batch_path(dir: &Path, key: &str, n: usize) -> std::path::PathBuf {
     dir.join("batches").join(format!("{key}-{n}.json"))
+}
+
+/// Every batch the run in `dir` submitted, by id, with where it stands: ended once its results
+/// were read, once the provider said it no longer has it (gone: nothing more will come), or when
+/// the last recorded poll said so; processing when that poll said the provider was still at it;
+/// else submitted. Ids only leave this module for the Run figures count, which never shows them.
+pub(crate) fn stored_batch_states(
+    dir: &Path,
+) -> Vec<(String, camerata_api_types::run_figures::BatchState)> {
+    use camerata_api_types::run_figures::BatchState;
+    let Ok(entries) = std::fs::read_dir(dir.join("batches")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, BatchState)> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| read_json::<BatchFile>(&e.path()))
+        .map(|file| {
+            let state = if file.rows.is_some() || file.gone.is_some() {
+                BatchState::Ended
+            } else {
+                file.last_status
+                    .as_deref()
+                    .map_or(BatchState::Submitted, BatchState::from_provider)
+            };
+            (file.batch_id, state)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// Where a batch id is stored: its own file `(key, n)`, and the first batch of its chain `view`,
@@ -1400,6 +1436,7 @@ impl BatchApi for JournalBatchApi {
                         rows: None,
                         follow: None,
                         gone: None,
+                        last_status: None,
                     };
                     if let Ok(bytes) = serde_json::to_vec(&record) {
                         let _ = write_atomic(&batch_path(&dir, &key2, n2), &bytes);
@@ -1427,6 +1464,7 @@ impl BatchApi for JournalBatchApi {
             rows: None,
             follow: None,
             gone: None,
+            last_status: None,
         };
         if let Ok(bytes) = serde_json::to_vec(&record) {
             let _ = write_atomic(&batch_path(&dir, &key, n), &bytes);
@@ -1449,6 +1487,7 @@ impl BatchApi for JournalBatchApi {
         }
         match self.inner.poll(batch_id).await {
             Ok(status) => {
+                self.note_status(batch_id, &status.processing_status);
                 if let Ok(mut ended) = self.ended_empty.lock() {
                     if ended_without_results(&status) {
                         ended.insert(batch_id.to_string());
@@ -1589,6 +1628,24 @@ impl JournalBatchApi {
             return None;
         }
         file.gone
+    }
+
+    /// Keep the provider's word for where `batch_id` stands on its stored file, when it changed.
+    fn note_status(&self, batch_id: &str, processing_status: &str) {
+        let Some(slot) = self.slot_of(batch_id) else {
+            return;
+        };
+        let path = batch_path(self.store.dir(), &slot.key, slot.n);
+        let Some(mut stored) = read_json::<BatchFile>(&path) else {
+            return;
+        };
+        if stored.last_status.as_deref() == Some(processing_status) {
+            return;
+        }
+        stored.last_status = Some(processing_status.to_string());
+        if let Ok(bytes) = serde_json::to_vec(&stored) {
+            let _ = write_atomic(&path, &bytes);
+        }
     }
 
     /// Record `batch_id` as gone with the provider's answer `e`, so no later attempt polls,

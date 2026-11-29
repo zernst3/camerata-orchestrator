@@ -4442,6 +4442,37 @@ the telemetry table prints.
 | Agent finder | `finder` | finder model |
 | Possible-duplicate check | `duplicate-check` | duplicate check model |
 
+### The Run figures panel (operator only, #293)
+
+After a run, the Inspection screen shows a **Run figures** panel under the agent activity drawer
+(`crates/ui/src/cockpit/scan/run_figures_panel.rs`; the model, tables, formatting and copy text are
+pure, in `crates/ui-core/src/run_figures.rs`). It is metrics only and never part of the client
+package. One table; buttons switch the views Summary, Stages, Agent roles, Models and Batches, and
+**Copy** copies every figure as plain text, one per line. A figure the run did not record reads "not
+recorded", never zero. It has two sources, read separately:
+
+* the report the screen already holds (`ScanReportView` keeps `code_lines`,
+  `code_lines_by_language` and `ledger` as raw JSON, read only through `run_figures_report()`): lines,
+  files read and not read by skip reason (files in scope = read + not read; coverage = read over in
+  scope), the language count, and the ledger's stage figures (calls, tokens in, out and cached with the
+  cache hit share computed as `StageUsage::cache_hit_share` does, models, busy time, first and last
+  call, batch wait);
+* `GET /api/inspections/:id/figures` (read-only, `run_store::figures::record_figures`, the shared type
+  `camerata_api_types::run_figures::RunRecordFigures`): the wall clock summed over the run's session
+  segments (first run and each resume) and the session count, and per batch stage how many batches
+  are submitted, processing or ended. It reads `run.json`, `batches/*.json` and each stage
+  checkpoint's `*.batches.json`, counts batches per stage and names none (a batch no checkpoint lists
+  counts under the scan passes). The run id is checked to be letters, digits and dashes before any
+  folder is read, and a 404 carries no path. Processing is told apart from submitted by the batch
+  file's `last_status`, the provider's `processing_status` at the last recorded poll
+  (`JournalBatchApi::poll`, written only when it changes). A batch with fetched rows, or recorded as
+  gone, is ended.
+
+Agent roles group the stages (no role is recorded on its own; `STAGES` in `ui-core/src/run_figures.rs`):
+Finder = scan, finder and deep tier; Reviewer = calibration, group review, duplicate check and clone
+judge; Writer = alternatives, detail and fix. No path, code, finding, batch id, run id, repository or
+language name reaches the panel or its copy.
+
 ### How a failure is treated
 
 The rule is run to completion: a deliverable never holds a failed or unfinished part.

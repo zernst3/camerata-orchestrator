@@ -169,6 +169,9 @@ Apart from the model API, an inspection contacts these services. None of them re
 **Diagnostic bundles.** `camerata diagnose bundle`, and the app's **Make a diagnostic bundle** button on an incomplete inspection, write a bundle for a developer to fix a failed part: counts, rule ids and hashed paths from the run record, the ledger and the failure report, never client code. A leak check refuses to write a bundle that would hold more, and nothing is sent anywhere. The app writes it to its diagnostics folder.
 <!-- crates/server/src/diagnostic_bundle.rs: make; crates/server/src/routes/diagnostic_bundle_route.rs -->
 
+**Run figures.** The app's Run figures panel reads counts and timings only: from the report the screen already holds, and from the saved run's folder through `GET /api/inspections/:id/figures` (session times and how many batches stand where). No code, path, finding, batch id or repository name reaches it, and it is never part of the client package. A run's batch files also keep the provider's last batch status word for it.
+<!-- crates/server/src/run_store/figures.rs; crates/ui-core/src/run_figures.rs -->
+
 **Rule snapshots.** Each saved run keeps the rules it loaded as `rules/sha256-<hex>.json` in its run folder, and the app keeps a copy beside its inspections (`inspections/rule-snapshots/`), so a report is always rendered from the rules the inspection ran with. They hold Camerata's own rule library only, never client code.
 <!-- crates/server/src/run_store/rule_snapshot.rs; crates/server/src/inspections/rule_snapshots.rs -->
 

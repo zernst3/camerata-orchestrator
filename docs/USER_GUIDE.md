@@ -858,6 +858,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    preview linter: starting → running → done, with a findings count). It's the primary progress view
    in deterministic-only mode, where the AI drawer is empty.
 
+   **Run figures.** After a run, a **Run figures** panel under the agent activity drawer shows how
+   the run went, for the operator only: lines and files read, the stages, the agent roles, the
+   models and the batches (switch views with the buttons above the table), with the time summed over
+   the first run and each resume. **Copy** copies every figure as plain text. A figure the run did
+   not record reads "not recorded". It holds counts and timings only, never code, paths or findings,
+   and it is never part of the client package.
+
    **Stop button and stall warning during the scan.** A **Stop** button is always visible while the
    scan is running; the operator does not have to wait for a stall to stop it. Clicking Stop ends the scan in a
    **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
