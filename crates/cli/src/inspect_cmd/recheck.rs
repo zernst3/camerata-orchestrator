@@ -341,7 +341,32 @@ pub async fn recheck_saved_inspect(
     {
         Ok(released) => released,
         Err(e) => {
-            // Nothing is changed: the store puts the run's record back when it is dropped.
+            // The release gate alone refused (the engine's own checks all passed, or the recheck
+            // would have ended before here): the finished work is saved and the run ends as a
+            // normal inspection ends when its gate blocks, with the client export held. The
+            // owner's review of what the gate names happens on the saved run.
+            if matches!(e, InspectError::ReleaseBlocked(_)) {
+                let report_path = store.dir().join(rs::REPORT_FILE);
+                if let Err(werr) = rs::write_report(&report_path, &report) {
+                    return Err(InspectError::Failed(format!(
+                        "the release gate refused and the rechecked report could not be saved \
+                         ({}: {werr}); the run is left as it was found",
+                        report_path.display()
+                    )));
+                }
+                save_ledger(&ledger_file, &report.ledger);
+                if let Err(werr) =
+                    camerata_server::failure_report::write(&ledger_file, &failure_report)
+                {
+                    eprintln!("camerata inspect: could not write the failure report: {werr}");
+                }
+                store.keep_changes();
+                store.commit_recheck(rerun);
+                finish_run(Some(&store), &report, false);
+                return Err(e);
+            }
+            // Any other refusal changes nothing: the store puts the run's record back when it
+            // is dropped.
             let run_notes = store.record().notes;
             return Err(match e {
                 InspectError::Incomplete(refusal) => {

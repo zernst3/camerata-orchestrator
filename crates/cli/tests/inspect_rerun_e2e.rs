@@ -906,10 +906,14 @@ fn a_recheck_of_a_saved_run_passes_the_gate_with_zero_calls_and_names_both_build
     })
 }
 
-/// If the release gate refuses, the command stops with its refusal and writes no export.
+/// If the release gate alone refuses, the command exits with its refusal and writes no export, but
+/// the finished work is saved: the rechecked report and ledger replace the saved ones and the run
+/// ends as a normal inspection ends when its gate blocks (incomplete, the export part failed, the
+/// recheck recorded). A second recheck then finds nothing unfinished and says so (AlreadyComplete).
+/// Changed on purpose (2026-11-28): a gate-only block used to leave every file byte-identical.
 #[test]
 #[serial_test::serial(process_env)]
-fn a_recheck_the_release_gate_refuses_writes_no_export() {
+fn a_recheck_the_release_gate_refuses_saves_the_finished_work_and_writes_no_export() {
     on_a_big_stack(async {
         if !typst_available("a_recheck_the_release_gate_refuses") {
             return;
@@ -929,15 +933,24 @@ fn a_recheck_the_release_gate_refuses_writes_no_export() {
         let export = saved.out.path().join("blocked.zip");
         let before = saved_files(&saved);
         let (result, calls) = recheck(&saved, &export).await;
-        assert_eq!(
-            saved_files(&saved),
-            before,
-            "a refusal leaves the saved files byte-identical"
-        );
         let err = result.expect_err("the gate refuses");
         assert!(matches!(err, InspectError::ReleaseBlocked(_)), "{err}");
         assert_eq!(calls, 0);
         assert!(!export.exists(), "a blocked export leaves nothing on disk");
+        let after = saved_files(&saved);
+        assert_ne!(after[0], before[0], "the run record carries the recheck");
+        assert_ne!(after[2], before[2], "the ledger was saved");
+        let record =
+            std::fs::read_to_string(runs_dir().join(&saved.run_id).join("run.json")).unwrap();
+        let rec: Value = serde_json::from_str(&record).unwrap();
+        assert_eq!(rec["status"], "incomplete", "the export was held");
+        assert!(
+            rec["reruns"].as_array().is_some_and(|r| !r.is_empty()),
+            "the recheck is recorded"
+        );
+        let (again, _) = recheck(&saved, &export).await;
+        let again = again.expect_err("a second recheck has nothing to finish");
+        assert!(matches!(again, InspectError::AlreadyComplete(_)), "{again}");
     })
 }
 

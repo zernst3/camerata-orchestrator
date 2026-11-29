@@ -306,8 +306,13 @@ pub(crate) fn sanitize_finding_text(finding: &Finding) -> Finding {
     // Zero-width characters are stripped and secrets redacted below; nothing is rewritten.
     f.snippet = strip_zero_width(&f.snippet).into_owned();
     f.detail = client_detail(&strip_zero_width(&f.detail));
-    for v in f.captures.values_mut() {
+    for (name, v) in f.captures.iter_mut() {
         *v = strip_zero_width(v).into_owned();
+        // The severity notes are model-written prose the exporters print: the same house
+        // punctuation as every other model-written field, at this one ingestion point.
+        if name == crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE {
+            *v = client_prose(v);
+        }
     }
     // The three free-text fields this sanitizer used to miss, all of which reach the client:
     // the model-written fix (`fix_specific`), every absorbed evidence site's snippet, and the
