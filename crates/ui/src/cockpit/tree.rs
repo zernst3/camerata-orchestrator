@@ -147,6 +147,15 @@ pub(crate) struct UndoBanner {
     pub seconds_left: u64,
 }
 
+/// The offer after a group decision left rows with their own decision: how many, and the decision
+/// to apply to them if the reviewer says so. It stays until applied or dismissed, because a Fix
+/// decision has no node head to carry it.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct KeptOffer {
+    pub decision_id: String,
+    pub count: usize,
+}
+
 /// The two reasons the screen is not just the tree.
 const SKELETON_ROWS: usize = 5;
 
@@ -162,6 +171,9 @@ pub(crate) fn TreeScreen(
     focus: PaneFocus,
     prompt: Option<TreePrompt>,
     undo: Option<UndoBanner>,
+    /// Rows that kept their own decision after the last group decision, with the explicit action.
+    #[props(default)]
+    kept_offer: Option<KeptOffer>,
     /// The window is narrow, so the right pane sits under the tree (spec U6).
     #[props(default)]
     narrow: bool,
@@ -188,6 +200,10 @@ pub(crate) fn TreeScreen(
     #[props(default)] on_prompt_commit: Callback<()>,
     #[props(default)] on_prompt_cancel: Callback<()>,
     #[props(default)] on_undo: Callback<()>,
+    /// Apply the group decision with this id to the rows that kept their own decision.
+    #[props(default)]
+    on_apply_kept: Callback<String>,
+    #[props(default)] on_dismiss_kept: Callback<()>,
     /// The site detail's open form, undo bar and notice (the host's `DetailCtl` makes them).
     #[props(default)]
     detail: DetailPanel,
@@ -226,6 +242,9 @@ pub(crate) fn TreeScreen(
             div { class: "tree-undo-dock",
                 TreeUndoBar { banner, on_undo }
             }
+        }
+        if let Some(offer) = kept_offer {
+            KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
         }
         div { class: "{narrow_class}",
             div { class: "tree-left",
@@ -331,6 +350,7 @@ pub(crate) fn TreeScreen(
                         on_prompt_text,
                         on_prompt_commit,
                         on_prompt_cancel,
+                        on_apply_kept,
                     }
                 } else if let Some((node, row)) = focused_site {
                     {
@@ -765,6 +785,7 @@ fn NodeSide(
     on_prompt_text: Callback<String>,
     on_prompt_commit: Callback<()>,
     on_prompt_cancel: Callback<()>,
+    on_apply_kept: Callback<String>,
 ) -> Element {
     let allowed = batch_allowed(&node);
     let blocked = batch_blocked_reason(&node).unwrap_or_default();
@@ -788,6 +809,11 @@ fn NodeSide(
             d.reason
         )
     });
+    let kept_here = node
+        .decision
+        .as_ref()
+        .filter(|d| d.kept_own > 0)
+        .map(|d| (d.id.clone(), kept_own_sentence(d.kept_own)));
     rsx! {
         div { class: "node-head",
             div { class: "node-crumb", "{crumb_text}" }
@@ -890,6 +916,56 @@ fn NodeSide(
             }
             if let Some(note) = decision_note {
                 p { class: "node-decision", "{note}" }
+            }
+            if let Some((decision_id, sentence)) = kept_here {
+                p { class: "node-kept-own",
+                    span { "{sentence}" }
+                    button {
+                        class: "btn-edit-sm",
+                        id: "{NODE_APPLY_KEPT_ID}",
+                        title: "Apply this group decision to those rows too. Each row's own earlier decision stays in the record.",
+                        onclick: move |_| on_apply_kept.call(decision_id.clone()),
+                        "Apply to them too"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The element ids of the apply buttons, so a test can press the real ones.
+pub(crate) const NODE_APPLY_KEPT_ID: &str = "node-apply-kept";
+pub(crate) const OFFER_APPLY_KEPT_ID: &str = "tree-apply-kept";
+pub(crate) const OFFER_DISMISS_KEPT_ID: &str = "tree-dismiss-kept";
+
+/// `1 row kept its own decision.` / `3 rows kept their own decision.`
+pub(crate) fn kept_own_sentence(count: usize) -> String {
+    if count == 1 {
+        "1 row kept its own decision.".to_string()
+    } else {
+        format!("{} rows kept their own decision.", thousands(count))
+    }
+}
+
+/// The bar that says rows kept their own decision and offers the explicit action.
+#[component]
+fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callback<()>) -> Element {
+    let sentence = kept_own_sentence(offer.count);
+    let id = offer.decision_id.clone();
+    rsx! {
+        div { class: "pane-undo tree-kept-offer", role: "status",
+            span { class: "pane-undo-msg", "{sentence} The group decision did not change them." }
+            button {
+                class: "btn-edit-sm",
+                id: "{OFFER_APPLY_KEPT_ID}",
+                onclick: move |_| on_apply.call(id.clone()),
+                "Apply to them too"
+            }
+            button {
+                class: "btn-edit-sm",
+                id: "{OFFER_DISMISS_KEPT_ID}",
+                onclick: move |_| on_dismiss.call(()),
+                "Keep their own"
             }
         }
     }
@@ -1158,6 +1234,7 @@ pub(crate) fn TreeHost(
     let mut focus = use_signal(|| PaneFocus::Elsewhere);
     let mut prompt = use_signal(|| Option::<TreePrompt>::None);
     let mut undo = use_signal(|| Option::<TreeUndo>::None);
+    let mut kept_offer = use_signal(|| Option::<KeptOffer>::None);
     let mut now_ms = use_signal(|| 0u64);
 
     let index = use_memo(move || {
@@ -1558,8 +1635,15 @@ pub(crate) fn TreeHost(
                     let api = api.clone();
                     let run = run_id();
                     spawn(async move {
-                        match commit_batch(&*api.writes, &plan, &reason, &run).await {
-                            Ok(decision_id) => {
+                        match commit_batch_recorded(&*api.writes, &plan, &reason, &run).await {
+                            Ok(recorded) => {
+                                let decision_id = recorded.decision.id.clone();
+                                kept_offer.set((!recorded.decision.kept_own.is_empty()).then(
+                                    || KeptOffer {
+                                        decision_id: decision_id.clone(),
+                                        count: recorded.decision.kept_own.len(),
+                                    },
+                                ));
                                 undo.set(Some(TreeUndo::for_batch(
                                     &decision_id,
                                     plan.keys.len(),
@@ -1794,6 +1878,31 @@ pub(crate) fn TreeHost(
         }
     });
 
+    // The explicit action: apply a group decision to the rows that kept their own decision.
+    let on_apply_kept = use_callback({
+        let api = api.clone();
+        move |decision_id: String| {
+            kept_offer.set(None);
+            let api = api.clone();
+            spawn(async move {
+                match api.writes.apply_to_kept(&decision_id).await {
+                    Ok(done) => {
+                        toast.call((
+                            crate::toast::ToastKind::Info,
+                            format!(
+                                "The group decision was applied to {} {} that kept their own decision. Each row's own earlier decision stays in the record.",
+                                done.inherited_count,
+                                if done.inherited_count == 1 { "row" } else { "rows" }
+                            ),
+                        ));
+                        after_write.call(());
+                    }
+                    Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
+                }
+            });
+        }
+    });
+
     rsx! {
         TreeScreen {
             index: index.read().clone(),
@@ -1803,6 +1912,9 @@ pub(crate) fn TreeHost(
             focus: focus(),
             prompt: prompt.read().clone(),
             undo: banner,
+            kept_offer: kept_offer.read().clone(),
+            on_apply_kept,
+            on_dismiss_kept: move |()| kept_offer.set(None),
             on_key,
             on_focus: move |f: PaneFocus| {
                 if let Some(next) = camerata_ui_core::triage::next_pane_focus(f, prompt.peek().is_some()) {
@@ -1966,9 +2078,21 @@ pub(crate) async fn commit_batch(
     reason: &str,
     run_id: &str,
 ) -> Result<String, String> {
+    commit_batch_recorded(writes, plan, reason, run_id)
+        .await
+        .map(|done| done.decision.id)
+}
+
+/// [`commit_batch`], answering the whole record: the screen reads which rows kept their own
+/// decision from it.
+pub(crate) async fn commit_batch_recorded(
+    writes: &dyn camerata_ui::review_io::ReviewWrites,
+    plan: &BatchPlan,
+    reason: &str,
+    run_id: &str,
+) -> Result<camerata_api_types::decisions::DecisionRecorded, String> {
     let req = decision_request(plan, reason, run_id).map_err(|e| e.message().to_string())?;
-    let done = writes.post_decision(req).await.map_err(|e| e.message)?;
-    Ok(done.decision.id)
+    writes.post_decision(req).await.map_err(|e| e.message)
 }
 
 /// Record the edit of a node's summary (spec U4).
