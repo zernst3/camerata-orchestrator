@@ -551,6 +551,9 @@ fn kind_label(state: &crate::decisions::DecisionState) -> &'static str {
     }
 }
 
+/// Decided sites counted per kind of decision.
+type KindCounts = Vec<(String, usize)>;
+
 /// The decided sites a report would lose: per kind of decision, how many decided site keys are
 /// not among `keys` at all (`missing`) and how many are among them more than once (`ambiguous`).
 /// A merge decision also names its target site, which must exist once as well. Counts only, in
@@ -558,7 +561,7 @@ fn kind_label(state: &crate::decisions::DecisionState) -> &'static str {
 fn decision_losses(
     decisions: &[crate::decisions::Decision],
     keys: &[String],
-) -> (Vec<(String, usize)>, Vec<(String, usize)>) {
+) -> (KindCounts, KindCounts) {
     let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for k in keys {
         *counts.entry(k.as_str()).or_default() += 1;

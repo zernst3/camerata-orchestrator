@@ -112,6 +112,7 @@ async fn cli_inspect_export_exits_3_and_writes_nothing_when_blocked() {
         record.incomplete_reasons
     );
 
+    assert!(matches!(err, InspectError::ReleaseBlocked(_)), "{err}");
     assert_eq!(err.exit_code(), EXIT_RELEASE_BLOCKED);
     assert_eq!(EXIT_RELEASE_BLOCKED, 3);
     let shown = err.to_string();
