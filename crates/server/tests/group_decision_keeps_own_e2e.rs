@@ -267,3 +267,366 @@ async fn the_tree_says_how_many_rows_kept_their_own_decision() {
     let (_, tree) = call(&app, "GET", &tree_uri, None).await;
     assert_eq!(kept(&tree), Some(0));
 }
+
+// ── apply-to-kept applies only to rows it may change (round 2 review) ───────────────────────────
+
+struct World {
+    state: AppState,
+    app: axum::Router,
+    project: String,
+    alone: String,
+    other: String,
+    entry: InspectionEntry,
+}
+
+impl World {
+    fn new(rows: Vec<Finding>, alone_path: &str, other_path: &str) -> Self {
+        let state = AppState::seeded();
+        let project = state
+            .projects()
+            .create("P", vec!["acme/app".to_string()])
+            .unwrap();
+        let mut report = ScanReport::gated(&["acme/app".to_string()]);
+        report.gated = false;
+        report.findings = rows;
+        report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
+        report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
+        let entry = state
+            .inspections()
+            .append(InspectionEntry::from_report(
+                &project.id,
+                report,
+                InspectionKind::Full,
+            ))
+            .unwrap();
+        let key = |path: &str| {
+            entry
+                .report
+                .findings
+                .iter()
+                .find(|f| f.path == path)
+                .unwrap()
+                .site_key
+                .clone()
+        };
+        let (alone, other) = (key(alone_path), key(other_path));
+        let app = router(state.clone());
+        World {
+            state,
+            app,
+            project: project.id,
+            alone,
+            other,
+            entry,
+        }
+    }
+
+    fn two_rows() -> Self {
+        Self::new(
+            vec![row("src/alone.rs", 1), row("src/other.rs", 2)],
+            "src/alone.rs",
+            "src/other.rs",
+        )
+    }
+
+    fn uri(&self) -> String {
+        format!("/api/projects/{}/decisions", self.project)
+    }
+
+    async fn decide_alone(&self, state: DecisionState) {
+        let (status, body) = call(
+            &self.app,
+            "POST",
+            &self.uri(),
+            Some(decision(Scope::Site, &self.alone, state, "my call")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    async fn decide_node(&self, node: String) -> DecisionRecorded {
+        let (status, body) = call(
+            &self.app,
+            "POST",
+            &self.uri(),
+            Some(decision(
+                Scope::Node(node),
+                "",
+                DecisionState::Confirmed,
+                "the group",
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        serde_json::from_value(body).unwrap()
+    }
+
+    async fn apply(&self, decision_id: &str) -> (StatusCode, serde_json::Value) {
+        call(
+            &self.app,
+            "POST",
+            &format!("{}/{decision_id}/apply-to-kept", self.uri()),
+            None,
+        )
+        .await
+    }
+
+    fn effective_state(&self, key: &str) -> Option<DecisionState> {
+        let records = self.state.decisions().list(&self.project);
+        effective_by_key(&records).get(key).map(|d| d.state.clone())
+    }
+
+    fn fix(&self) -> String {
+        self.entry.report.tree.as_ref().unwrap().fixes[0].node_id()
+    }
+}
+
+/// The reviewer merges a kept row after the group decision: the merge stands, apply leaves it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn apply_does_not_overwrite_a_merge_made_after_the_group_decision() {
+    let w = World::two_rows();
+    w.decide_alone(DecisionState::Ignored).await;
+    let recorded = w.decide_node(w.fix()).await;
+    let (status, body) = call(
+        &w.app,
+        "POST",
+        &w.uri(),
+        Some(decision(
+            Scope::Site,
+            &w.alone,
+            DecisionState::MergedInto(w.other.clone()),
+            "the same problem",
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = w.apply(&recorded.decision.id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let applied: DecisionRecorded = serde_json::from_value(body).unwrap();
+    assert_eq!(applied.inherited_count, 0);
+    assert_eq!(
+        w.effective_state(&w.alone),
+        Some(DecisionState::MergedInto(w.other.clone()))
+    );
+}
+
+/// A row the reviewer decided again after the group decision keeps that newer decision.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn apply_leaves_a_row_decided_again_since_the_group_decision() {
+    let w = World::two_rows();
+    w.decide_alone(DecisionState::Ignored).await;
+    let recorded = w.decide_node(w.fix()).await;
+    w.decide_alone(DecisionState::TechDebtLater).await;
+    let (status, body) = w.apply(&recorded.decision.id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let applied: DecisionRecorded = serde_json::from_value(body).unwrap();
+    assert_eq!(applied.inherited_count, 0);
+    assert_eq!(
+        w.effective_state(&w.alone),
+        Some(DecisionState::TechDebtLater)
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn apply_refuses_an_unknown_or_revoked_decision_and_is_idempotent() {
+    let w = World::two_rows();
+    w.decide_alone(DecisionState::Ignored).await;
+    let (status, body) = w.apply("dec-999999").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let recorded = w.decide_node(w.fix()).await;
+    // The first apply changes the row; the second changes nothing and answers the same way.
+    let (status, _) = w.apply(&recorded.decision.id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(w.effective_state(&w.alone), Some(DecisionState::Confirmed));
+    let records_after_first = w.state.decisions().list(&w.project).len();
+    let (status, body) = w.apply(&recorded.decision.id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let again: DecisionRecorded = serde_json::from_value(body).unwrap();
+    assert_eq!(again.inherited_count, 0);
+    assert_eq!(
+        w.state.decisions().list(&w.project).len(),
+        records_after_first
+    );
+    // A revoked group decision cannot be applied.
+    let (status, _) = call(
+        &w.app,
+        "POST",
+        &format!("{}/{}/revoke", w.uri(), recorded.decision.id),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = w.apply(&recorded.decision.id).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+/// Every kind of group node names its kept rows and applies to them.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_rule_area_and_place_decision_keep_a_row_decided_alone_and_apply_to_it() {
+    use camerata_server::review_tree::NodeLevel;
+    for kind in ["rule", "area", "place"] {
+        let rows = if kind == "place" {
+            // Two rules at one line make a place of two rows.
+            let mut second = row("src/alone.rs", 1);
+            second.rule_id = "PLAIN-2".to_string();
+            second.snippet = "other()".to_string();
+            vec![row("src/alone.rs", 1), second]
+        } else {
+            vec![row("src/alone.rs", 1), row("src/other.rs", 2)]
+        };
+        let w = if kind == "place" {
+            let mut w = World::new(rows, "src/alone.rs", "src/alone.rs");
+            let keys: Vec<String> = w
+                .entry
+                .report
+                .findings
+                .iter()
+                .map(|f| f.site_key.clone())
+                .collect();
+            let first = keys
+                .iter()
+                .find(|k| {
+                    w.entry
+                        .report
+                        .findings
+                        .iter()
+                        .any(|f| &f.site_key == *k && f.rule_id == "PLAIN-1")
+                })
+                .unwrap()
+                .clone();
+            let second = keys.iter().find(|k| **k != first).unwrap().clone();
+            w.alone = first;
+            w.other = second;
+            w
+        } else {
+            World::new(rows, "src/alone.rs", "src/other.rs")
+        };
+        let tree = w.entry.report.tree.as_ref().unwrap();
+        let node = match kind {
+            "rule" => tree
+                .nodes
+                .iter()
+                .find(|n| n.level == NodeLevel::Rule)
+                .unwrap()
+                .id
+                .clone(),
+            "area" => tree
+                .nodes
+                .iter()
+                .find(|n| n.level == NodeLevel::Category)
+                .unwrap()
+                .id
+                .clone(),
+            _ => tree.places[0].id.clone(),
+        };
+        let node = if kind == "place" {
+            format!("place:{node}")
+        } else {
+            node
+        };
+        w.decide_alone(DecisionState::Ignored).await;
+        let recorded = w.decide_node(node).await;
+        assert_eq!(recorded.decision.kept_own, vec![w.alone.clone()], "{kind}");
+        assert_eq!(
+            w.effective_state(&w.alone),
+            Some(DecisionState::Ignored),
+            "{kind}"
+        );
+        let (status, body) = w.apply(&recorded.decision.id).await;
+        assert_eq!(status, StatusCode::OK, "{kind}: {body}");
+        assert_eq!(
+            w.effective_state(&w.alone),
+            Some(DecisionState::Confirmed),
+            "{kind}"
+        );
+    }
+}
+
+/// A row decided alone only by a severity edit has no record for the action to replace: the group
+/// decision leaves it out but does not offer it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_decided_alone_by_a_severity_edit_is_left_out_but_not_offered() {
+    use camerata_api_types::edits::{EditField, NewEditReq};
+    let w = World::two_rows();
+    let edit = NewEditReq {
+        key: w.alone.clone(),
+        field: EditField::Severity,
+        new: "high".to_string(),
+        reason: "worse than the engine said".to_string(),
+        by: "zach".to_string(),
+        run_id: String::new(),
+    };
+    let (status, body) = call(
+        &w.app,
+        "POST",
+        &format!("/api/projects/{}/edits", w.project),
+        Some(serde_json::to_value(edit).unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let recorded = w.decide_node(w.fix()).await;
+    assert!(
+        recorded.decision.kept_own.is_empty(),
+        "{:?}",
+        recorded.decision
+    );
+    assert_eq!(w.effective_state(&w.alone), None, "left out, not covered");
+    assert_eq!(w.effective_state(&w.other), Some(DecisionState::Confirmed));
+}
+
+/// The tree counts only the rows apply would change: revoking a kept row's own decision after the
+/// group decision takes it out of the count.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_tree_counts_only_the_rows_apply_would_change() {
+    let w = World::two_rows();
+    w.decide_alone(DecisionState::Ignored).await;
+    let group = w
+        .entry
+        .report
+        .tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.level == camerata_server::review_tree::NodeLevel::Subgroup)
+        .unwrap()
+        .id
+        .clone();
+    w.decide_node(group.clone()).await;
+    let tree_uri = format!("/api/projects/{}/review/tree", w.project);
+    let kept = |tree: &serde_json::Value| {
+        tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == group.as_str())
+            .and_then(|n| n["decision"]["kept_own"].as_u64())
+    };
+    let (_, tree) = call(&w.app, "GET", &tree_uri, None).await;
+    assert_eq!(kept(&tree), Some(1));
+    let own_id = w
+        .state
+        .decisions()
+        .list(&w.project)
+        .iter()
+        .find(|d| d.key == w.alone && d.inherited_from.is_none())
+        .unwrap()
+        .id
+        .clone();
+    let (status, _) = call(
+        &w.app,
+        "POST",
+        &format!("{}/{own_id}/revoke", w.uri()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, tree) = call(&w.app, "GET", &tree_uri, None).await;
+    assert_eq!(kept(&tree), Some(0));
+}

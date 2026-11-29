@@ -200,10 +200,17 @@ pub fn kept_out_for_node(
         .map(|f| f.site_key.clone())
         .filter(|k| !others.contains(k))
         .collect();
-    others.extend(own.iter().cloned());
+    // Only a row with a decision record of its own can be applied to later; one decided alone by a
+    // severity edit alone is left out too, but there is no record for the action to replace.
+    let kept_own: std::collections::HashSet<String> = findings
+        .iter()
+        .filter(|f| own.contains(&f.site_key) && needs_decision::decided_by_own_record(f, reviewed))
+        .map(|f| f.site_key.clone())
+        .collect();
+    others.extend(own);
     NodeKeepOut {
         all: others,
-        kept_own: own,
+        kept_own,
     }
 }
 

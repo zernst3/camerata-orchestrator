@@ -210,6 +210,37 @@ pub fn live_by_key(decisions: &[Decision]) -> HashMap<&str, Vec<&Decision>> {
     by_key
 }
 
+/// The members of the group decision `node` that an apply-to-kept would still change: each is in
+/// [`Decision::kept_own`], still carries the reviewer's own decision as its latest live record, that
+/// record is older than the group decision (the reviewer has not decided the row again since), and
+/// it is not a merge or a restore (those stand on their own). The tree counts these, the offer
+/// names them, and the server applies to no others, so the three always agree.
+pub fn kept_own_applicable(decisions: &[Decision], node: &Decision) -> Vec<String> {
+    let node_at = decisions.iter().position(|d| d.id == node.id);
+    let live = live_by_key(decisions);
+    node.kept_own
+        .iter()
+        .filter(|key| {
+            let Some(last) = live.get(key.as_str()).and_then(|v| v.last()) else {
+                return false;
+            };
+            if last.inherited_from.is_some()
+                || matches!(
+                    last.state,
+                    DecisionState::MergedInto(_) | DecisionState::EngineRestored
+                )
+            {
+                return false;
+            }
+            match (decisions.iter().position(|d| d.id == last.id), node_at) {
+                (Some(own_at), Some(node_at)) => own_at < node_at,
+                _ => false,
+            }
+        })
+        .cloned()
+        .collect()
+}
+
 /// The decision each site key currently has: the LATEST of its live records (see
 /// [`live_by_key`]). The server and the UI both work out a site's decision with this function.
 pub fn effective_by_key(decisions: &[Decision]) -> HashMap<&str, &Decision> {

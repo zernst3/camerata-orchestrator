@@ -451,6 +451,7 @@ impl DecisionStore {
         &self,
         project_id: &str,
         decision_id: &str,
+        allowed: &std::collections::HashSet<String>,
         ctx: DecisionCtx<'_>,
     ) -> Result<(Decision, usize), DecisionStoreError> {
         self.mutate(project_id, |pd| {
@@ -462,15 +463,17 @@ impl DecisionStore {
                 return Err(DecisionStoreError::NotFound(decision_id.to_string()));
             };
             let node = pd.decisions[at].clone();
-            // A kept row is applied to only while it still carries its own decision: the latest
-            // live record of the key is one the reviewer made on the row.
-            let latest_own: std::collections::HashMap<String, String> = {
+            // The rows apply would still change: still decided alone, with the own record the
+            // group decision found, not merged, and not held for another reason (`allowed`, from
+            // the same hold check the decision route made).
+            let keys: Vec<(String, String)> = {
                 let live = camerata_api_types::decisions::live_by_key(&pd.decisions);
-                node.kept_own
-                    .iter()
+                camerata_api_types::decisions::kept_own_applicable(&pd.decisions, &node)
+                    .into_iter()
+                    .filter(|k| allowed.contains(k))
                     .filter_map(|k| {
-                        let last = live.get(k.as_str())?.last()?;
-                        (last.inherited_from.is_none()).then(|| (k.clone(), last.id.clone()))
+                        let own_id = live.get(k.as_str())?.last()?.id.clone();
+                        Some((k, own_id))
                     })
                     .collect()
             };
@@ -482,10 +485,7 @@ impl DecisionStore {
                 })
                 .count();
             let mut applied: Vec<String> = Vec::new();
-            for key in &node.kept_own {
-                let Some(own_id) = latest_own.get(key) else {
-                    continue;
-                };
+            for (key, own_id) in keys {
                 pd.decisions.push(Decision {
                     id: format!("{decision_id}.own.{:05}", already + applied.len()),
                     key: key.clone(),
@@ -504,9 +504,9 @@ impl DecisionStore {
                     confirmed_by_client: None,
                     revoked_at: None,
                     kept_own: Vec::new(),
-                    replaces: Some(own_id.clone()),
+                    replaces: Some(own_id),
                 });
-                applied.push(key.clone());
+                applied.push(key);
             }
             let record = &mut pd.decisions[at];
             record.applies_to.extend(applied.iter().cloned());

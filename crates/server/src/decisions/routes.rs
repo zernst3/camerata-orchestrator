@@ -457,13 +457,38 @@ pub(crate) async fn apply_to_kept(
     let Some(latest) = state.inspections.latest(&id) else {
         return no_inspection();
     };
+    // The same hold check the decision route made: only a row still decided alone, and not held
+    // for another reason since (a merge, an Engine Check No), may be changed.
+    let active = state.decisions.active(&id);
+    let Some(node_id) = active.iter().find_map(|d| match &d.scope {
+        Scope::Node(n) if d.id == decision_id => Some(n.clone()),
+        _ => None,
+    }) else {
+        return store_refusal(&DecisionStoreError::NotFound(decision_id));
+    };
+    let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &latest);
+    let corpus = match crate::routes::load_review_corpus_strict().await {
+        Ok(corpus) => corpus,
+        Err(message) => {
+            return refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "corpus_unavailable",
+                message,
+            )
+        }
+    };
+    let allowed =
+        crate::release_gate::holds::kept_out_for_node(&reviewed, &node_id, Some(&corpus)).kept_own;
     let when = now();
     let ctx = DecisionCtx {
         run_id: &latest.id,
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
-    match state.decisions.apply_to_kept(&id, &decision_id, ctx) {
+    match state
+        .decisions
+        .apply_to_kept(&id, &decision_id, &allowed, ctx)
+    {
         Ok((decision, inherited_count)) => Json(DecisionRecorded {
             decision,
             inherited_count,

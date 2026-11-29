@@ -98,6 +98,14 @@ pub(crate) fn decided_alone(f: &Finding, reviewed: &ReviewedReport) -> bool {
     }
 }
 
+/// Whether the row's effective record is one the reviewer made on the row itself (not a group's
+/// record, and not a severity edit, which has no record to replace).
+pub(crate) fn decided_by_own_record(f: &Finding, reviewed: &ReviewedReport) -> bool {
+    camerata_api_types::decisions::effective_by_key(reviewed.records())
+        .get(f.site_key.as_str())
+        .is_some_and(|r| r.inherited_from.is_none())
+}
+
 /// Whether the group decision `parent` is one the reviewer made on a Fix or a rule group (#611).
 /// The review screen lists every critical and unsure member of the node before the decision, and
 /// the decision names the rows it covers (`applies_to`) and the ones it left out (`except`), so a
