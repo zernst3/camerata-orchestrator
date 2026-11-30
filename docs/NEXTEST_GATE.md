@@ -10,6 +10,11 @@ or filtered out. Only the runner and the scheduling change.
   `fail-fast = false`, and flag a test as slow every 60 s without ever killing it. The `ci`
   profile also writes JUnit to `target/nextest/ci/junit.xml`.
 - **Doctests.** nextest does not run them, so every gate also runs `cargo test --doc`.
+- **When CI runs.** On every push to `main`, `feat/**`, `fix/**`, `test/**`, `chore/**`,
+  `docs/**` and `integrate/**`, and on pull requests into `main`. A pull request into the
+  integration branch gets its run from the branch push on the same commit, not a second one. A
+  new push cancels the same branch's older run. Gate branches (`feat/gate-*`), the integration
+  branch and `main` keep every run, because the push gate waits on that exact run.
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
   compiles the test binaries once (`cargo nextest archive`), four `test` jobs each run a
   quarter of them from that archive (`--partition count:i/4`), and a `test-long` job runs the two

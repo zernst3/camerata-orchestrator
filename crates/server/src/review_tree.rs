@@ -575,6 +575,8 @@ fn keyed_in_line_order(findings: &[Finding]) -> Vec<Finding> {
 }
 
 #[cfg(test)]
+mod fix_per_repo_tests;
+#[cfg(test)]
 mod fixes_tests;
 #[cfg(test)]
 mod outlier_tests;

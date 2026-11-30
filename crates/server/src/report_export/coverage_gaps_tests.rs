@@ -450,12 +450,12 @@ fn a_generated_file_is_named_in_coverage_as_scanned_for_secrets_only_and_not_bil
     assert_eq!(gaps.skipped_files[0].reason_code, SkipReason::Generated);
     assert_eq!(
         gaps.skipped_files[0].reason,
-        "generated: searched for secrets only, not billed"
+        "generated: searched for secrets and by the linters, not billed"
     );
     assert_eq!(
         gaps.skipped_summary.as_deref(),
         Some(
-            "1 file was not read for the inspection: 1 generated (searched for secrets only, \
+            "1 file was not read for the inspection: 1 generated (searched for secrets and by the linters, \
              not billed). 1 of these files was still searched for secrets."
         )
     );
@@ -491,18 +491,18 @@ fn a_generated_file_that_was_not_searched_is_worded_as_not_searched() {
     assert_eq!(totals.total(), 2);
     assert_eq!(
         SkipReason::Generated.label(),
-        "generated: searched for secrets only, not billed"
+        "generated: searched for secrets and by the linters, not billed"
     );
     assert_eq!(
         SkipReason::GeneratedUnsearched.label(),
-        "generated: not read, not billed, not searched for secrets"
+        "generated: not billed, not searched for secrets, run through the linters"
     );
     // The floor did not run: no sentence claims a search.
     let sentence = super::coverage_gaps::skipped_summary_sentence(&totals, &[]).unwrap();
     assert_eq!(
         sentence,
-        "2 files were not read for the inspection: 1 generated (searched for secrets only, not \
-         billed), 1 generated (not read, not billed, not searched for secrets)."
+        "2 files were not read for the inspection: 1 generated (searched for secrets and by the linters, not \
+         billed), 1 generated (not billed, not searched for secrets, run through the linters)."
     );
     assert_eq!(sentence.matches(':').count(), 1, "{sentence}");
     let (listed, _) = list.finish();

@@ -81,7 +81,7 @@ the `CAMERATA_BFF_URL` seam (`crate::bff_base()` in `main.rs`) and assert the re
 returns the `CAMERATA_BFF_URL` env override, else the production const). Convert helpers as you add
 tests for them.
 
-**The pattern** (see `crates/ui/src/chat.rs` → `add_chat_learning_resolves_active_then_posts_the_reply`):
+**The pattern** (see `crates/ui/src/chat/tests_context.rs` → `add_chat_learning_resolves_active_then_posts_the_reply`):
 
 ```rust
 #[tokio::test]

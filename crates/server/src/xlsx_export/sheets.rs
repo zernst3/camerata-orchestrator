@@ -977,6 +977,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_REVIEWED_BY, 36.0),
             Col::plain(v::H_DECISION_SO_FAR, 36.0),
             Col::plain(v::H_SHARES_PLACES_WITH, 36.0),
+            Col::plain(v::H_SAME_CHANGE_IN, 36.0),
             Col::plain(v::H_GO_TO_PLACES, 16.0),
             Col::technical(v::H_FIX_ID, 20.0),
         ],
@@ -1045,6 +1046,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             .put(v::H_REVIEWED_BY, Cell::wrap(reviewed.join(", ")))
             .put(v::H_DECISION_SO_FAR, Cell::wrap(&g.decision))
             .put(v::H_SHARES_PLACES_WITH, Cell::wrap(g.shares.join("\n")))
+            .put(v::H_SAME_CHANGE_IN, Cell::wrap(g.siblings.join("\n")))
             .put(v::H_GO_TO_PLACES, go)
             .put(v::H_FIX_ID, Cell::text(&g.id));
         table.rows.push(cells.assemble(&table.cols));
