@@ -415,6 +415,17 @@ async fn plan(
         }
     }
 
+    // Git (#587): what this run still needs from the system git, refused plainly without it.
+    {
+        use camerata_server::client_source::git_requirement as git_req;
+        let path = std::env::var_os("PATH");
+        let needed = git_req::operations_for_inspection(&sources);
+        if let Err(why) = git_req::check(&needed, git_req::git_on_path(path.as_deref())) {
+            writeln!(out, "\n{why}").ok();
+            verdict = Err(InspectError::Failed(why));
+        }
+    }
+
     // The spend limit, decided by the run's own check.
     match (controls.max_cost_usd, pf.estimate_usd) {
         (Some(cap), projected) => {

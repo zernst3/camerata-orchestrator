@@ -32,6 +32,7 @@ use axum::Json;
 pub mod delete;
 pub mod delete_project;
 pub mod git;
+pub mod git_requirement;
 pub mod guard;
 pub mod handlers;
 pub mod ops;

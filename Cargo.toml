@@ -103,6 +103,11 @@ sha2 = "0.10"
 # `main()` installs a global subscriber.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# gitoxide (#587): Camerata reads and fetches git repositories in-process, so the user's machine
+# needs no git. Declared ONCE with no default features; each crate turns on only what it uses
+# (crates/checks: ignore rules and worktrees; crates/server: the HTTPS clone and fetch). No
+# feature here needs a system library: HTTPS goes through reqwest and rustls on ring.
+gix = { version = "0.91", default-features = false, features = ["sha1"] }
 
 # ---------------------------------------------------------------------------
 # Build profiles — disk footprint

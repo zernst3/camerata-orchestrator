@@ -470,6 +470,22 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      real_first_run_provision -- --ignored --nocapture` downloads every tool for real into a temporary
      folder, checks every checksum and runs each tool once. It needs the network; nothing else runs it.
 
+   **Git is not installed by Camerata, and the re-fetch does not need it.** Camerata never downloads
+   git. Re-fetching a repository from GitHub (the clone, the check of the remote's default branch and
+   the fetch of one commit) and the clean-up of old build folders run inside Camerata itself. The one
+   step that still uses the git installed on this computer is copying a repository from a folder on
+   this computer instead of from GitHub. When a step needs git and it is not installed, Camerata stops
+   before any model call with one line:
+
+   > This needs git, which is not installed on this computer. Camerata uses git only for copying a
+   > repository from a folder on this computer. Install git and start it again. Nothing was sent to a
+   > model.
+
+   `camerata inspect --plan-only` runs the same check and refuses with the same line. An inspection of a
+   folder needs nothing from git today, so a plan of one is never refused for it. Other parts of the
+   app (the connected repository's branches, commits and pushes, and the inspected commit recorded in a
+   report) still use the git on this computer when it is there.
+
    Pick the **model** and the **scan mode** (the select's exact options are in §3c; Camerata
    auto-selects a recommended one by the codebase's size):
    - **Parallel**: runs rule-batches concurrently; fastest. Wall-clock is the slowest

@@ -5622,8 +5622,8 @@ record: an operator who cloned the repo back by hand has source.
 | `POST /api/projects/:id/repos/:repo/source/delete-preview` | Runs the guard (no typed name needed) and returns the plan: items worded with the record's own formatter, totals, and the uncommitted/unpushed warnings. Removes nothing. |
 | `POST /api/projects/:id/repos/:repo/source/delete` | Body `{ confirm, include_uncommitted }`. Guard, purge, record. A second call on a deleted repo returns `already_deleted` and writes no second record. A partly failed purge returns `code: "partial"` with the record. |
 | `GET /api/projects/:id/source/records`, `.../records/:record_id/text` | Records as JSON, and the plain-text proof ("Save record as .txt"). |
-| `GET /api/projects/:id/repos/:repo/source/remote` | `git ls-remote --symref`: default branch and head for the re-fetch dialog. |
-| `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone (never `--depth`), `origin` rewritten to the tokenless URL, stderr token-redacted. |
+| `GET /api/projects/:id/repos/:repo/source/remote` | The remote's default branch and head for the re-fetch dialog (gitoxide; what `git ls-remote --symref` gave). |
+| `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone through gitoxide (never a depth limit), `origin` rewritten to the tokenless URL, the reflog and every failure message token-redacted. |
 | `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id. |
 
 `POST /api/onboard/scan`, `/audit`, `/audit/start`, `/apply`, `/apply/preflight`, `/arm`,
@@ -6433,6 +6433,65 @@ Key functions:
 
 Git controls exposed via the API routes (issue #37): `git/branches`, `git/log`,
 `git/checkout`, `git/commit`, `git/push`, `git/pull`, `git/cherry-pick`.
+
+### Git handling without a system git (#587)
+
+The owner's ruling (2026-11-30): Camerata neither downloads git nor requires it. Git work moves
+into the process through gitoxide (the `gix` crate, declared once in the workspace `Cargo.toml`
+with no default features). Where gitoxide does not cover an operation, the V1 fallback is to
+require the system git, and a pre-flight check refuses in one plain line before any model call.
+
+**Through gitoxide (no git program):**
+
+| Operation | Where | gitoxide |
+|---|---|---|
+| Full-history clone of a repo for a re-fetch: every branch, no depth, origin rewritten to the tokenless URL, the reflog scrubbed of the token | `client_source/remote.rs` `clone_full_from` | `clone::PrepareFetch` with `Shallow::NoChange`; the recorded fetch refspec must be `FULL_CLONE_REFSPEC` (`+refs/heads/*:refs/remotes/origin/*`) or the clone is refused; `gix::config::File` rewrites `remote.origin.url` |
+| The remote probe: default branch and head (what `git ls-remote --symref <url> HEAD` gave) | `client_source/remote.rs` `probe_remote_from` | a `HEAD` ref map from a throwaway bare repository; `remote_head_from_refs` reads the symbolic `HEAD` |
+| Fetch one commit by id, no tags | `client_source/remote.rs` `fetch_commit_from` | an object id refspec, `Tags::None` |
+| Is this folder ignored (what `git check-ignore --quiet` gave) | `checks/src/janitor.rs` `check_gitignore_status` | `Repository::excludes`; a tracked path, or a folder holding a tracked file, is NOT ignored (git answers the same) |
+| Which worktrees are registered (what `git worktree list --porcelain` gave) | `checks/src/janitor.rs` `registered_worktree_paths` | `Repository::worktrees`; an unreadable registration makes the whole list unreadable, so the janitor fails closed |
+
+HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
+the workspace's 0.12) with `rustls-no-provider`, and `remote.rs` installs rustls' ring provider
+once (`ensure_tls_provider`), the provider the 0.12 client already compiles. No aws-lc and no
+system TLS library come in. Certificates are checked against the operating system's trust store
+(`rustls-platform-verifier`), and proxies follow the usual `HTTPS_PROXY` variables. A step never
+prompts and never runs a credential helper: every credential request is answered with none
+(`no_credentials`), so the token travels in the URL or not at all. gitoxide refuses to send URL
+credentials over plain HTTP, which is why the token can only ever reach an HTTPS remote. A blocking
+gitoxide step runs on `spawn_blocking` with a stop flag set when the calling future is dropped
+(`StopOnDrop`, the counterpart of `kill_on_drop`). Every failure message is the full gitoxide
+error chain, redacted by `redact_token` and then classified by `classify_git_failure`, which reads
+gitoxide's wording (`Received HTTP status 401/403/404`, `No credentials were returned`) beside
+git's own.
+
+Before this change, a machine with no git on `PATH` made the janitor read "worktree list failed" as
+"no worktrees", so every live worktree under `.camerata-worktrees` was an orphan candidate. The
+gitoxide read returns `None` when it cannot read the list, and both callers fail closed on it.
+
+**Still on the system git** (`client_source/git_requirement.rs` `STILL_NEEDS_SYSTEM_GIT`, tested):
+a remote that is a folder on this computer (`file://`). gitoxide reads such a remote by starting
+`git-upload-pack`. Production remotes are GitHub over HTTPS; only tests and `GitRemotes` overrides
+use a folder. `remote.rs` checks for git before such a step and refuses with the pre-flight line.
+
+**The pre-flight check** is `git_requirement::check(needed, git_found)`, a pure function: `Ok` when
+nothing is needed or git is installed, else one line ("This needs git, which is not installed on
+this computer. Camerata uses git only for ... Install git and start it again. Nothing was sent to
+a model."). `git_on_path` looks for the program on a PATH value without starting it.
+`camerata inspect --plan-only` runs the check with `operations_for_inspection(sources)`, which is
+empty today: an inspection reads local folders and fetches nothing through `remote.rs`.
+
+**Tests with an empty PATH.** `janitor_no_git_tests.rs`, `remote_no_git_tests.rs` and
+`git_requirement.rs` each re-run their key test in a child process whose `PATH` is empty and
+require that the child cannot start `git`. The remote tests serve a gitoxide-made repository over
+git's smart HTTP protocol (version 1) from a small server inside the test on 127.0.0.1, with a
+pack written by the test itself, so neither side has git and nothing touches the network.
+
+**Other shell-outs, outside this change:** `workspace.rs` (clone, fetch, checkout, commit, push and
+the git controls), `onboard.rs` (the inspected commit, branch and dirty flag, the history counts),
+`onboard/files.rs` (`git ls-files`), `scan_mirror.rs` (`git ls-files`), `update_branch_run.rs`,
+`client_source/refetch.rs` (`checkout --detach`) and `client_source/git.rs` (head, commit checks).
+They still run the system git; the inspection's reads among them are fail soft today.
 
 ---
 
