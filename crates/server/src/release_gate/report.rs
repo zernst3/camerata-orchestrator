@@ -104,6 +104,23 @@ impl CheckId {
         CheckId::OperatorPaths,
     ];
 
+    /// Whether a problem of this check is a reviewer decision that has not been made yet, and
+    /// nothing else: it is cleared by deciding the rows in the app. Every other check (a secret
+    /// in a file name, a parity or counts mismatch, a text style problem) needs a change to the
+    /// package or the engine, not a decision.
+    pub fn is_missing_decision(self) -> bool {
+        matches!(
+            self,
+            CheckId::EvidenceUnverified
+                | CheckId::MergedWithoutDecision
+                | CheckId::RestoredWithoutDecision
+                | CheckId::SplitOutWithoutDecision
+                | CheckId::EngineCheckNoWithoutCorrection
+                | CheckId::CriticalOrUnsureWithoutDecision
+                | CheckId::SplitRuleWithoutDecision
+        )
+    }
+
     /// The name the operator reads (`[secrets]`, and the README's "Release checks" line).
     pub fn label(self) -> &'static str {
         match self {
@@ -133,6 +150,9 @@ impl CheckId {
         }
     }
 }
+
+/// The location a problem names when the Engine Check file cannot be read or parsed.
+pub const ENGINE_CHECK_FILE_LOCATION: &str = "Engine Check file";
 
 /// One fail-loud line. Never carries a secret: `evidence` is the redacted form only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -201,6 +221,33 @@ impl GateReport {
         self.checks
             .iter()
             .flat_map(|o| o.problems.iter().map(move |p| (o.check, p)))
+    }
+
+    /// The checks that have at least one problem, in report order.
+    pub fn blocking_checks(&self) -> Vec<CheckId> {
+        self.checks
+            .iter()
+            .filter(|o| !o.problems.is_empty())
+            .map(|o| o.check)
+            .collect()
+    }
+
+    /// True when every blocking check is a missing reviewer decision (and there is one): the
+    /// block is cleared by deciding the named rows in the app.
+    ///
+    /// A problem that names an unreadable Engine Check file sits under the same check as the
+    /// rows the Engine Check said No to, but it is not a decision anyone can make in the app: the
+    /// file must be restored. It does not count.
+    pub fn only_missing_decisions(&self) -> bool {
+        let blocking = self.blocking_checks();
+        !blocking.is_empty()
+            && blocking.iter().all(|c| c.is_missing_decision())
+            && !self.checks.iter().any(|o| {
+                o.check == CheckId::EngineCheckNoWithoutCorrection
+                    && o.problems
+                        .iter()
+                        .any(|p| p.location == ENGINE_CHECK_FILE_LOCATION)
+            })
     }
 
     pub fn problem_count(&self) -> usize {
@@ -283,3 +330,56 @@ impl std::fmt::Display for GateFailure {
 }
 
 impl std::error::Error for GateFailure {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(checks: &[(CheckId, &str)]) -> GateReport {
+        GateReport {
+            checks: checks
+                .iter()
+                .map(|(check, location)| CheckOutcome {
+                    check: *check,
+                    problems: vec![Problem::new("f", *location, "m", None)],
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn only_checks_that_wait_for_a_reviewer_decision_count_as_missing_decisions() {
+        assert!(block(&[
+            (CheckId::CriticalOrUnsureWithoutDecision, "a.rs line 1"),
+            (CheckId::EvidenceUnverified, "b.rs line 2"),
+        ])
+        .only_missing_decisions());
+        assert!(!block(&[(CheckId::Secrets, "a.rs")]).only_missing_decisions());
+        assert!(!block(&[
+            (CheckId::CriticalOrUnsureWithoutDecision, "a.rs line 1"),
+            (CheckId::OperatorPaths, "x"),
+        ])
+        .only_missing_decisions());
+        assert!(!GateReport::default().only_missing_decisions());
+    }
+
+    /// The same check holds the rows the Engine Check said No to (a decision) and the problem of an
+    /// unreadable Engine Check file (a file to restore): the file is never a missing decision.
+    #[test]
+    fn an_unreadable_engine_check_file_is_not_a_missing_decision() {
+        assert!(
+            block(&[(CheckId::EngineCheckNoWithoutCorrection, "src/a.rs line 3")])
+                .only_missing_decisions()
+        );
+        assert!(!block(&[(
+            CheckId::EngineCheckNoWithoutCorrection,
+            ENGINE_CHECK_FILE_LOCATION
+        )])
+        .only_missing_decisions());
+        let mut mixed = block(&[(CheckId::EngineCheckNoWithoutCorrection, "src/a.rs line 3")]);
+        mixed.checks[0]
+            .problems
+            .push(Problem::new("f", ENGINE_CHECK_FILE_LOCATION, "m", None));
+        assert!(!mixed.only_missing_decisions());
+    }
+}

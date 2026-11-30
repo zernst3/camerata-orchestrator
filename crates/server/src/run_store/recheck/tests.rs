@@ -17,8 +17,8 @@ use crate::onboard::clone_advisory::{judge_clone_candidates, JudgeRequest, Verdi
 use crate::onboard::Finding;
 use crate::review_tree::FlaggedBy;
 use crate::run_store::engine_pin::BuildId;
-use crate::run_store::finish_run;
 use crate::run_store::journal::JournalLlm;
+use crate::run_store::{finish_run, ExportRefusal};
 use crate::scan_ledger::{ScanLedger, INTEGRITY_PASS_PREFIX};
 
 const RULE: CloneRule = CloneRule::SingleSourceLogic;
@@ -415,7 +415,7 @@ async fn saved_run(spec: Spec) -> Saved {
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
     let ledger_file = state.0.path().join("o-r.ledger.json");
     std::fs::write(&ledger_file, serde_json::to_vec(&sealed.ledger).unwrap()).unwrap();
-    finish_run(&store, &sealed, false);
+    finish_run(&store, &sealed, false, ExportRefusal::None).unwrap();
     let run_id = store.run_id();
     drop(store);
     // The run was made by an older build.
@@ -873,7 +873,7 @@ async fn the_run_the_ledger_and_the_report_state_both_builds_and_what_reran() {
         .expect("Start here has a How this was done row");
     assert!(cell.contains(a) && cell.contains(b.as_str()), "{cell}");
     // The run's own record keeps it once the export is written.
-    done.store.commit_recheck(done.record.clone());
+    done.store.commit_recheck(done.record.clone()).unwrap();
     let record = read_record(&saved.run_id).unwrap();
     assert_eq!(record.reruns.len(), 1);
     assert_eq!(
@@ -1675,7 +1675,7 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
     let ledger_file = state.0.path().join("o-r.ledger.json");
     std::fs::write(&ledger_file, serde_json::to_vec(&sealed.ledger).unwrap()).unwrap();
-    finish_run(&store, &sealed, false);
+    finish_run(&store, &sealed, false, ExportRefusal::None).unwrap();
     let run_id = store.run_id();
     drop(store);
     let path = crate::run_store::runs_dir().join(&run_id).join("run.json");
@@ -2443,6 +2443,367 @@ async fn a_fresh_row_at_a_saved_rows_place_refuses_before_writing() {
     );
     assert!(!why.contains(&path), "no paths: {why}");
     assert_eq!(saved_bytes(&run.saved), before, "nothing was written");
+}
+
+// ── A held run: every part done, only the client release gate refused ────────────────────────
+
+/// A run the way `--recheck-saved` leaves it when the gate alone refuses: rechecked once, its
+/// report sealed and saved, finished held.
+async fn held_run() -> Saved {
+    let saved = saved_run(NORMAL).await;
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm).await.unwrap();
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
+    store.keep_changes();
+    store.commit_recheck(record).unwrap();
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    saved
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_gate_block_over_a_clean_report_holds_the_run_and_a_failed_part_does_not() {
+    let saved = held_run().await;
+    let held = read_record(&saved.run_id).unwrap();
+    assert!(held.export_held, "the flag is set");
+    assert!(held.export_held());
+    assert_eq!(held.status, RunStatus::Incomplete);
+    // The same block over a report that still has a failed pass is not a held export.
+    let other = saved_run(NORMAL).await;
+    let record = read_record(&other.run_id).unwrap();
+    assert!(!record.export_held(), "a failed part is never held");
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&other.run_id),
+        &other.ledger_file,
+    )
+    .unwrap();
+    assert!(!report.incomplete_reasons().is_empty());
+    let store = RunStore::open(&other.run_id).unwrap();
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    assert!(!read_record(&other.run_id).unwrap().export_held());
+}
+
+/// A held run rechecked on a newer build reruns the final checks with zero calls, even with no
+/// clone delta left, and saves held again when the gate still blocks.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_rechecked_on_a_newer_build_is_regrouped_with_zero_calls_and_held_again() {
+    let saved = held_run().await;
+    assert_eq!(read_record(&saved.run_id).unwrap().reruns.len(), 1);
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("a held run is accepted by the recheck");
+    assert_eq!(llm.calls(), 0, "no model call");
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(
+        done.report.ledger.rerun().is_some(),
+        "the final checks ran again"
+    );
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    store.keep_changes();
+    store.commit_recheck(record).unwrap();
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    let again = read_record(&saved.run_id).unwrap();
+    assert!(again.export_held(), "held again");
+    assert_eq!(again.reruns.len(), 2, "both rechecks are recorded");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_dry_run_plan_of_a_held_run_names_the_final_checks_only() {
+    let saved = held_run().await;
+    let c = ctx(&saved);
+    let plan = plan_saved_run(&inputs(&saved, &c, ReaskFlag::Off, false))
+        .await
+        .unwrap();
+    assert!(
+        plan.contains("only the final checks would run again"),
+        "{plan}"
+    );
+}
+
+/// A run a pre-flag build left with the export part failed and nothing else (the shape a gate
+/// refusal left, whatever the refusal was) is NOT held: the record cannot say a secret from a
+/// missing decision, so it is incomplete, fail closed. A recheck accepts it (and runs the gate
+/// again, which records the answer), though its report has nothing unfinished.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_saved_before_the_flag_with_a_failed_export_part_is_not_held_but_is_rechecked() {
+    let saved = held_run().await;
+    // The file as an older build wrote it: no flag.
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    assert!(
+        !record.export_held(),
+        "no flag, no proof it was only decisions"
+    );
+    assert!(record.export_part_failed_alone());
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Incomplete
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the legacy shape is rechecked, so the gate answer can be recorded");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+/// The reason, the status and the held flag are one write: after a finish that records a reason
+/// no read can see the run held, and a finish whose write fails says so.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_export_refusal_is_written_with_the_run_record_in_one_write_and_a_failed_write_is_reported(
+) {
+    let saved = held_run().await;
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    assert!(report.incomplete_reasons().is_empty());
+    let store = RunStore::open(&saved.run_id).unwrap();
+    finish_run(
+        &store,
+        &report,
+        false,
+        ExportRefusal::Other("the release gate refused the export (secrets)".to_string()),
+    )
+    .unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    assert!(!record.export_held && !record.export_held());
+    assert_eq!(
+        record.incomplete_reasons,
+        vec!["the release gate refused the export (secrets)".to_string()]
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::run_store::runs_dir().join(&saved.run_id);
+        let before = std::fs::read(dir.join("run.json")).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let wrote = finish_run(&store, &report, false, ExportRefusal::HeldForDecisions);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(wrote.is_err(), "a write that cannot be made is reported");
+        assert_eq!(
+            std::fs::read(dir.join("run.json")).unwrap(),
+            before,
+            "nothing half written"
+        );
+    }
+}
+
+// ── A held run stays held when a recheck is killed or cannot write its end ───────────────────
+
+/// What a killed recheck leaves: the run opened (written running, the reasons cleared, the attempt
+/// bumped) and never finished.
+fn kill_after_open(run_id: &str) {
+    let store = RunStore::open(run_id).unwrap();
+    store.keep_changes();
+    drop(store);
+}
+
+/// The invariant: after an interrupted recheck a held run is read as held (so a resume is refused),
+/// a recheck is accepted, and the listing says held, not interrupted.
+async fn assert_still_held_and_recheckable(saved: &Saved) {
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(
+        record.status,
+        RunStatus::Running,
+        "the record was left running"
+    );
+    assert!(record.export_held(), "read by its last settled state");
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::ExportHeld
+    );
+    let preview = crate::run_store::preview_resume(&saved.run_id).unwrap();
+    assert!(
+        preview
+            .refusal
+            .as_deref()
+            .is_some_and(|r| r.contains("decide the held rows in the app, then export there")),
+        "a resume is refused with the held message: {:?}",
+        preview.refusal
+    );
+    let llm = Counting::garbage();
+    let done = recheck(saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("a recheck of the interrupted held run is accepted");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_whose_recheck_was_killed_after_it_opened_the_run_stays_held() {
+    let saved = held_run().await;
+    kill_after_open(&saved.run_id);
+    assert_still_held_and_recheckable(&saved).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_whose_final_write_failed_stays_held() {
+    let saved = held_run().await;
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    let store = RunStore::open(&saved.run_id).unwrap();
+    store.keep_changes();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::run_store::runs_dir().join(&saved.run_id);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let committed = store.commit_recheck(RerunRecord::new(
+            &EnginePin::for_run(None, &controls()).build,
+            &EnginePin::for_run(None, &controls()).build,
+        ));
+        let finished = finish_run(&store, &report, false, ExportRefusal::HeldForDecisions);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            committed.is_err(),
+            "the note and the rerun could not be written"
+        );
+        assert!(finished.is_err(), "the end could not be written");
+    }
+    drop(store);
+    assert_still_held_and_recheckable(&saved).await;
+}
+
+/// A pre-flag run with only its export part failed stays a run to recheck, and is still never
+/// held, whatever was interrupted.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_pre_flag_run_whose_recheck_was_killed_stays_recheckable_and_never_held() {
+    let saved = held_run().await;
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    kill_after_open(&saved.run_id);
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.status, RunStatus::Running);
+    assert!(!record.export_held(), "no proof it was only decisions");
+    assert!(record.export_part_failed_alone());
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Incomplete
+    );
+    let llm = Counting::garbage();
+    assert!(recheck(&saved, ReaskFlag::Off, &llm).await.is_ok());
+}
+
+/// A run killed mid-work that was not held stays what it was: interrupted.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_that_was_not_held_is_still_interrupted_when_left_running() {
+    let saved = saved_run(NORMAL).await;
+    kill_after_open(&saved.run_id);
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.reopened_from, None);
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Interrupted
+    );
+}
+
+/// When the pre-flag run's recheck is refused (the prompts changed since its build), the message
+/// says what the way on is, and that it may mean a new inspection.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_refused_recheck_of_a_pre_flag_run_names_the_real_next_step() {
+    let saved = held_run().await;
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    v["pin"]["build"]["prompt_schema"] = serde_json::json!(9999);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        why.contains("questions Camerata asks the model changed"),
+        "{why}"
+    );
+    assert!(
+        why.contains("cannot be imported until a recheck records it"),
+        "{why}"
+    );
+    assert!(why.contains("run a new inspection"), "{why}");
+    assert!(
+        !why.contains('\u{2014}') && !why.contains('\u{2013}'),
+        "{why}"
+    );
+    // A held run (with the flag) gets the engine's own message, with no pre-flag text.
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["export_held"] = serde_json::json!(true);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let Err(RecheckError::Refused(why)) = recheck(&saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        !why.contains("cannot be imported until a recheck records it"),
+        "{why}"
+    );
+}
+
+/// A held run whose recheck's gate now refuses for another reason stops reading as held before the
+/// report is replaced: killed after that, it is a run to recheck, never held with a newer report.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_demoted_before_its_report_is_replaced_reads_as_export_refused_when_killed() {
+    let saved = held_run().await;
+    let store = RunStore::open(&saved.run_id).unwrap();
+    store.demote_held_to_export_refused().unwrap();
+    store.keep_changes();
+    drop(store); // killed here
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.status, RunStatus::Running);
+    assert!(!record.export_held(), "no longer held");
+    assert!(record.export_part_failed_alone());
+    let llm = Counting::garbage();
+    assert!(recheck(&saved, ReaskFlag::Off, &llm).await.is_ok());
+    // A run that was not held is left alone.
+    let other = saved_run(NORMAL).await;
+    let store = RunStore::open(&other.run_id).unwrap();
+    store.demote_held_to_export_refused().unwrap();
+    assert_eq!(store.record().reopened_from, None);
 }
 
 // ── The secret search over build output, vendored code and lockfiles (#619) ───────────────────
