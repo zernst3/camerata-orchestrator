@@ -668,6 +668,52 @@ mod tests {
         );
     }
 
+    /// GitHub #360: on Linux a file name that is not UTF-8 is named as not read, in one group,
+    /// and is not counted. It is never both read and named.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_utf8_is_named_as_not_read_once_and_not_counted() {
+        use std::os::unix::ffi::OsStrExt;
+        for in_git in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), "src/main.rs", "fn main() {}\n\nfn a() {}\n");
+            std::fs::write(
+                dir.path()
+                    .join("src")
+                    .join(std::ffi::OsStr::from_bytes(b"caf\xe9.rs")),
+                "fn b() {}\nfn c() {}\n",
+            )
+            .unwrap();
+            if in_git {
+                git(dir.path(), &["init", "-q"]);
+                git(dir.path(), &["add", "."]);
+            }
+            let c = count_repo(dir.path(), &RepoScope::none()).unwrap();
+            assert_eq!(
+                (c.total_files, c.total_lines),
+                (1, 2),
+                "only main.rs is read and counted (git: {in_git})"
+            );
+            let named: Vec<(&str, &str)> = c
+                .not_read
+                .iter()
+                .flat_map(|g| {
+                    g.files
+                        .iter()
+                        .map(move |f| (g.reason.as_str(), f.path.as_str()))
+                })
+                .collect();
+            assert_eq!(
+                named,
+                [(
+                    "a file name that is not UTF-8 text; the file is not read",
+                    "src/caf\\xE9.rs"
+                )],
+                "git: {in_git}"
+            );
+        }
+    }
+
     /// V1 item 32: generated files are listed (count, lines and each path) and are not in the
     /// billed total.
     #[test]

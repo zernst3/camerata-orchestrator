@@ -10,6 +10,10 @@
 
 use super::scope::RepoScope;
 
+#[path = "walk_name.rs"]
+mod walk_name;
+use walk_name::WalkName;
+
 /// Safety net for pathological monorepos so one scan can't exhaust memory. This
 /// is NOT a per-scan window that rotates: a single tarball download covers the
 /// WHOLE repo, and only a repo with more than this many auditable files is
@@ -1463,6 +1467,10 @@ fn read_local_repo_files_gitignore(
 ) -> anyhow::Result<ExtractedRepo> {
     let mut sink = WalkSink::new(extra_dirs, cap, scope);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // The shown names of walked paths that are not UTF-8 (GitHub #360). `git ls-files` names a
+    // tracked one the same way, so the union below skips it: one file, one place. Apart from
+    // `seen`, so a valid path that happens to read the same is never skipped.
+    let mut seen_not_text: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     // hidden(false): we want to scan dotfiles like .env and .camerata/ — the `ignore`
     // crate would otherwise skip them by default.
@@ -1491,10 +1499,17 @@ fn read_local_repo_files_gitignore(
             // Named as not read, never followed. Marked seen so the ls-files union below does
             // not meet it a second time.
             if let Ok(rel) = p.strip_prefix(root) {
-                let rel = rel.to_string_lossy().replace('\\', "/");
-                if !rel.is_empty() {
-                    seen.insert(rel.clone());
-                    sink.symlink(rel);
+                match WalkName::of(rel) {
+                    WalkName::Text(rel) if !rel.is_empty() => {
+                        seen.insert(rel.clone());
+                        sink.symlink(rel);
+                    }
+                    WalkName::Text(_) => {}
+                    // A link whose name is not UTF-8 is listed once, as a link, by its shown name.
+                    WalkName::NotText(shown) => {
+                        seen_not_text.insert(shown.clone());
+                        sink.symlink(shown);
+                    }
                 }
             }
             continue;
@@ -1505,7 +1520,16 @@ fn read_local_repo_files_gitignore(
         let Ok(rel) = p.strip_prefix(root) else {
             continue;
         };
-        let rel = rel.to_string_lossy().replace('\\', "/");
+        let rel = match WalkName::of(rel) {
+            WalkName::Text(rel) => rel,
+            // GitHub #360: a name that is not UTF-8 is named as not read and never read by a
+            // lossy name. Marked so the ls-files union does not name it a second time.
+            WalkName::NotText(shown) => {
+                seen_not_text.insert(shown.clone());
+                sink.not_utf8_name(shown);
+                continue;
+            }
+        };
         if rel.is_empty() {
             continue;
         }
@@ -1531,6 +1555,9 @@ fn read_local_repo_files_gitignore(
             // dropping the whole list. The displayed name never goes into `seen`: a valid path
             // that happens to read the same must not be skipped.
             for rel in not_utf8 {
+                if seen_not_text.contains(&rel) {
+                    continue;
+                }
                 sink.not_utf8_name(rel);
             }
             for rel in text {
@@ -1644,7 +1671,11 @@ fn read_local_repo_files_noise_denylist(
             let Ok(rel) = p.strip_prefix(root) else {
                 continue;
             };
-            let rel = rel.to_string_lossy().replace('\\', "/");
+            // GitHub #360: one conversion for every walk. A name that is not UTF-8 is its shown
+            // (hex-escaped) form, which the noise and folder checks below match against; such a
+            // file is named as not read, never read.
+            let name = WalkName::of(rel);
+            let rel = name.shown().to_string();
             if rel.is_empty() {
                 continue;
             }
@@ -1663,6 +1694,10 @@ fn read_local_repo_files_noise_denylist(
             }
             if !ft.is_file() {
                 continue; // skip fifos / etc.
+            }
+            if let WalkName::NotText(shown) = name {
+                sink.not_utf8_name(shown);
+                continue;
             }
             sink.classify(rel, &p, || entry.metadata().ok().map(|m| m.len()));
         }
@@ -3649,5 +3684,139 @@ mod tests {
         let extracted = scan_excluding(root, &["app/seeds/**"]);
         assert_eq!(extracted.excluded_by_agreement, ["seeds/alias.rs"]);
         assert_eq!(extracted.symlinks, ["db/alias.sql", "src/alias.rs"]);
+    }
+
+    // ── GitHub #360: a name that is not UTF-8 is in exactly one place ──────────────────────
+
+    /// Write `content` at `rel` (raw bytes, not UTF-8) under `root`. Linux holds such a name.
+    #[cfg(target_os = "linux")]
+    fn write_raw_name(root: &std::path::Path, rel: &[u8], content: &str) {
+        use std::os::unix::ffi::OsStrExt;
+        let path = root.join(std::ffi::OsStr::from_bytes(rel));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    /// Every place a walk can put a path, with the paths in each.
+    #[cfg(target_os = "linux")]
+    fn every_place(extracted: &ExtractedRepo) -> Vec<(&'static str, Vec<String>)> {
+        vec![
+            ("read", paths(extracted)),
+            ("names_not_text", extracted.names_not_text.clone()),
+            ("symlinks", extracted.symlinks.clone()),
+            ("unreadable", extracted.skipped_unreadable.clone()),
+            ("oversize", extracted.skipped_oversize.clone()),
+            (
+                "excluded_by_agreement",
+                extracted.excluded_by_agreement.clone(),
+            ),
+            ("not_inspected", extracted.not_inspected.clone()),
+            ("generated", extracted.generated.clone()),
+        ]
+    }
+
+    /// The places a name starting with `stem` is in.
+    #[cfg(target_os = "linux")]
+    fn places_of(extracted: &ExtractedRepo, stem: &str) -> Vec<(&'static str, String)> {
+        every_place(extracted)
+            .into_iter()
+            .flat_map(|(place, list)| {
+                list.into_iter()
+                    .filter(|p| p.starts_with(stem))
+                    .map(move |p| (place, p))
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn expect_named_once_and_not_read(extracted: &ExtractedRepo) {
+        assert_eq!(
+            places_of(extracted, "caf"),
+            [("names_not_text", "caf\\xE9.py".to_string())],
+            "a name that is not UTF-8 is named as not read, once, and never read"
+        );
+        assert!(
+            extracted.files.iter().all(|(p, _)| !p.contains('\u{FFFD}')),
+            "no lossy name is read: {:?}",
+            paths(extracted)
+        );
+        assert!(paths(extracted).contains(&"main.py".to_string()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tracked_name_that_is_not_utf8_on_disk_is_named_once_and_not_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        write(dir.path(), "main.py", "def main():\n    return 2\n");
+        write_raw_name(dir.path(), b"caf\xe9.py", "x = 1\n");
+        git_init_and_add(dir.path());
+        expect_named_once_and_not_read(&scan(dir.path()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_untracked_name_that_is_not_utf8_in_a_git_tree_is_named_once_and_not_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        write(dir.path(), "main.py", "def main():\n    return 2\n");
+        git_init_and_add(dir.path());
+        write_raw_name(dir.path(), b"caf\xe9.py", "x = 1\n");
+        expect_named_once_and_not_read(&scan(dir.path()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_utf8_in_a_non_git_tree_is_named_once_and_not_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        write(dir.path(), "main.py", "def main():\n    return 2\n");
+        write_raw_name(dir.path(), b"caf\xe9.py", "x = 1\n");
+        expect_named_once_and_not_read(&scan(dir.path()));
+    }
+
+    /// A link whose name is not UTF-8 is listed once, as a link, in either walk.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_whose_name_is_not_utf8_is_listed_once_as_a_link() {
+        use std::os::unix::ffi::OsStrExt;
+        for git in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            write(dir.path(), "main.py", "def main():\n    return 2\n");
+            std::os::unix::fs::symlink(
+                "main.py",
+                dir.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9.py")),
+            )
+            .unwrap();
+            if git {
+                git_init_and_add(dir.path());
+            }
+            let extracted = scan(dir.path());
+            assert_eq!(
+                places_of(&extracted, "caf"),
+                [("symlinks", "caf\\xE9.py".to_string())],
+                "git: {git}"
+            );
+        }
+    }
+
+    /// A folder whose name is not UTF-8: the files under it are named, never read, and a noise
+    /// folder of such a name is still pruned.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn files_under_a_folder_whose_name_is_not_utf8_are_named_once_and_not_read() {
+        for git in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            write(dir.path(), "main.py", "def main():\n    return 2\n");
+            write_raw_name(dir.path(), b"caf\xe9/a.py", "x = 1\n");
+            write_raw_name(dir.path(), b"node_modules/caf\xe9.js", "var a;\n");
+            if git {
+                git_init_and_add(dir.path());
+            }
+            let extracted = scan(dir.path());
+            assert_eq!(
+                places_of(&extracted, "caf"),
+                [("names_not_text", "caf\\xE9/a.py".to_string())],
+                "git: {git}"
+            );
+            assert_eq!(paths(&extracted), ["main.py"], "git: {git}");
+        }
     }
 }
