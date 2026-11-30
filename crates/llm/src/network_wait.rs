@@ -110,7 +110,7 @@ pub(crate) fn send_stopped() -> bool {
 /// `d` in the operator's words: whole minutes when it is one, else seconds.
 pub(crate) fn spoken_wait(d: Duration) -> String {
     let secs = d.as_secs();
-    if secs > 0 && secs % 60 == 0 {
+    if secs > 0 && secs.is_multiple_of(60) {
         let m = secs / 60;
         format!("{m} minute{}", if m == 1 { "" } else { "s" })
     } else {
