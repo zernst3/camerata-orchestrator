@@ -97,10 +97,11 @@ impl Action {
     }
 }
 
-/// `(package, version)` of a dependency row's `snippet` (`name@version`).
+/// `(package, version)` of a dependency row's `snippet` (`name@version`). The version is empty for
+/// `name@`; a row with no package name has no coordinate.
 fn coordinate(f: &Finding) -> Option<(String, String)> {
     let (name, version) = f.snippet.rsplit_once('@')?;
-    (!name.is_empty() && !version.is_empty()).then(|| (name.to_string(), version.to_string()))
+    (!name.is_empty()).then(|| (name.to_string(), version.to_string()))
 }
 
 /// A coarse semver key, enough to pick the highest of several fixed versions.
@@ -117,18 +118,25 @@ fn version_key(v: &str) -> (u64, u64, u64, String) {
 
 // ── Reading a lockfile's tree ───────────────────────────────────────────────────────────────
 
-/// For each installed `(package, version)` of a lockfile, the direct dependencies whose tree
-/// reaches it (a direct dependency reaches itself).
-type Reach = BTreeMap<(String, String), BTreeSet<String>>;
+/// What a lockfile's tree says. `map` holds, for each installed `(package, version)`, the direct
+/// dependencies whose tree reaches it (a direct dependency reaches itself). `complete` is false
+/// when some direct dependencies could not be read (a workspace folder pattern this stage does
+/// not resolve), so a package no direct dependency reaches is not known to be unreached.
+#[derive(Debug)]
+struct Reach {
+    map: BTreeMap<(String, String), BTreeSet<String>>,
+    complete: bool,
+}
 
 /// Walk `edges` from each direct dependency and record what each one reaches.
 fn reach_of(
     nodes: &[(String, String)],
     edges: &[Vec<usize>],
-    direct: &BTreeMap<String, usize>,
+    direct: &[(String, usize)],
+    complete: bool,
 ) -> Reach {
-    let mut out: Reach = BTreeMap::new();
-    for (name, &start) in direct {
+    let mut out: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    for (name, start) in direct.iter().map(|(n, s)| (n, *s)) {
         let mut seen = vec![false; nodes.len()];
         let mut queue = VecDeque::from([start]);
         seen[start] = true;
@@ -144,7 +152,7 @@ fn reach_of(
             }
         }
     }
-    out
+    Reach { map: out, complete }
 }
 
 /// The direct dependency names of a `package.json`.
@@ -166,17 +174,29 @@ fn manifest_direct(package_json: &str) -> Option<BTreeMap<String, String>> {
 fn npm_reach(lock: &str, package_json: &str) -> Option<Reach> {
     let v: serde_json::Value = serde_json::from_str(lock).ok()?;
     let packages = v.get("packages")?.as_object()?;
-    let direct_names: BTreeSet<String> = match manifest_direct(package_json) {
-        Some(m) => m.into_keys().collect(),
-        None => {
-            let root = packages.get("")?;
-            ["dependencies", "devDependencies", "optionalDependencies"]
-                .iter()
-                .filter_map(|s| root.get(*s).and_then(|d| d.as_object()))
-                .flat_map(|d| d.keys().cloned())
-                .collect()
-        }
+    // The project's own direct dependencies (the root `package.json`, else the lockfile's root
+    // entry) and those of each workspace member, which the lockfile lists as an entry outside
+    // `node_modules` with its own dependency fields.
+    let section_names = |entry: &serde_json::Value| -> Vec<String> {
+        ["dependencies", "devDependencies", "optionalDependencies"]
+            .iter()
+            .filter_map(|s| entry.get(*s).and_then(|d| d.as_object()))
+            .flat_map(|d| d.keys().cloned())
+            .collect()
     };
+    let mut roots: Vec<(String, Vec<String>)> = Vec::new();
+    match manifest_direct(package_json) {
+        Some(m) => roots.push((String::new(), m.into_keys().collect())),
+        None => roots.push((String::new(), section_names(packages.get("")?))),
+    }
+    for (key, entry) in packages {
+        let is_member = !key.is_empty()
+            && !key.contains("node_modules/")
+            && entry.get("link").and_then(|l| l.as_bool()) != Some(true);
+        if is_member {
+            roots.push((key.clone(), section_names(entry)));
+        }
+    }
     let keys: Vec<&String> = packages.keys().filter(|k| !k.is_empty()).collect();
     let index: BTreeMap<&str, usize> = keys
         .iter()
@@ -235,11 +255,15 @@ fn npm_reach(lock: &str, package_json: &str) -> Option<Reach> {
                 .collect()
         })
         .collect();
-    let direct: BTreeMap<String, usize> = direct_names
-        .into_iter()
-        .filter_map(|n| resolve("", &n).map(|i| (n, i)))
+    let direct: Vec<(String, usize)> = roots
+        .iter()
+        .flat_map(|(from, names)| {
+            names
+                .iter()
+                .filter_map(|n| resolve(from, n).map(|i| (n.clone(), i)))
+        })
         .collect();
-    Some(reach_of(&nodes, &edges, &direct))
+    Some(reach_of(&nodes, &edges, &direct, true))
 }
 
 /// A dependency entry line of a classic `yarn.lock`: `name "range"` or `"@scope/name" "range"`.
@@ -255,11 +279,18 @@ fn yarn_pair(line: &str) -> Option<(String, String)> {
 }
 
 /// The tree of a classic (v1) `yarn.lock`. A Yarn 2 and later file is not read.
-fn yarn_reach(lock: &str, package_json: &str) -> Option<Reach> {
+fn yarn_reach(lock: &str, manifests: &[String], complete: bool) -> Option<Reach> {
     if lock.contains("__metadata:") {
         return None;
     }
-    let manifest = manifest_direct(package_json)?;
+    let manifest: Vec<(String, String)> = manifests
+        .iter()
+        .filter_map(|m| manifest_direct(m))
+        .flatten()
+        .collect();
+    if manifest.is_empty() {
+        return None;
+    }
     let mut nodes: Vec<(String, String)> = Vec::new();
     let mut specs: BTreeMap<String, usize> = BTreeMap::new();
     let mut raw_deps: Vec<Vec<(String, String)>> = Vec::new();
@@ -306,11 +337,11 @@ fn yarn_reach(lock: &str, package_json: &str) -> Option<Reach> {
                 .collect()
         })
         .collect();
-    let direct: BTreeMap<String, usize> = manifest
+    let direct: Vec<(String, usize)> = manifest
         .iter()
         .filter_map(|(n, r)| specs.get(&format!("{n}@{r}")).map(|&i| (n.clone(), i)))
         .collect();
-    Some(reach_of(&nodes, &edges, &direct))
+    Some(reach_of(&nodes, &edges, &direct, complete))
 }
 
 /// The tree of the lockfile at `repo_root/lock_rel`, read with the `package.json` beside it.
@@ -335,20 +366,97 @@ fn read_reach(repo_root: &Path, lock_rel: &str) -> Option<Reach> {
         return None;
     }
     let name = rel.file_name()?.to_str()?;
-    let manifest_path = lock_path.with_file_name("package.json");
-    let manifest = std::fs::symlink_metadata(&manifest_path)
-        .ok()
-        .filter(|m| m.file_type().is_file())
-        .and_then(|_| std::fs::canonicalize(&manifest_path).ok())
-        .filter(|real| real.starts_with(&root_real))
-        .and_then(|real| std::fs::read_to_string(real).ok())
-        .unwrap_or_default();
+    let dir = lock_path.parent()?;
+    let manifest = read_inside(&dir.join("package.json"), &root_real).unwrap_or_default();
     let lock = std::fs::read_to_string(&lock_path).ok()?;
     match name {
         "package-lock.json" | "npm-shrinkwrap.json" => npm_reach(&lock, &manifest),
-        "yarn.lock" => yarn_reach(&lock, &manifest),
+        "yarn.lock" => {
+            let (members, complete) = workspace_manifests(dir, &root_real, &manifest);
+            let mut manifests = vec![manifest];
+            manifests.extend(members);
+            yarn_reach(&lock, &manifests, complete)
+        }
         _ => None,
     }
+}
+
+/// The text of the file at `path`, only when it is a regular file whose real path (links
+/// resolved) is inside `root_real`.
+fn read_inside(path: &Path, root_real: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_LOCKFILE_BYTES {
+        return None;
+    }
+    let real = std::fs::canonicalize(path).ok()?;
+    real.starts_with(root_real)
+        .then(|| std::fs::read_to_string(real).ok())
+        .flatten()
+}
+
+/// The `package.json` texts of the workspace members the root `package.json` lists, and whether
+/// every pattern was resolved. The `workspaces` field is an array of folders, or an object with a
+/// `packages` array. A pattern is resolved when it is a folder path or ends in `/*` (the folders
+/// directly under a folder); any other glob is left alone and the answer is "not complete".
+/// Members are read with the same stay-inside-the-repository limit as the lockfile.
+fn workspace_manifests(dir: &Path, root_real: &Path, root_manifest: &str) -> (Vec<String>, bool) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(root_manifest) else {
+        return (Vec::new(), true);
+    };
+    let patterns: Vec<String> = match v.get("workspaces") {
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|p| p.as_str().map(str::to_string))
+            .collect(),
+        Some(serde_json::Value::Object(o)) => o
+            .get("packages")
+            .and_then(|p| p.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => return (Vec::new(), true),
+    };
+    let mut texts = Vec::new();
+    let mut complete = true;
+    for pattern in patterns {
+        let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
+        let (base, each) = match pattern.strip_suffix("/*") {
+            Some(b) => (b, true),
+            None => (pattern, false),
+        };
+        let plain = |p: &str| {
+            !p.is_empty()
+                && !p.contains(['*', '?', '{', '}', '[', ']', '!'])
+                && Path::new(p)
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_)))
+        };
+        if !plain(base) {
+            complete = false;
+            continue;
+        }
+        let folders: Vec<PathBuf> = if each {
+            let mut subs: Vec<PathBuf> = std::fs::read_dir(dir.join(base))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            subs.sort();
+            subs
+        } else {
+            vec![dir.join(base)]
+        };
+        for folder in folders {
+            if let Some(text) = read_inside(&folder.join("package.json"), root_real) {
+                texts.push(text);
+            }
+        }
+    }
+    (texts, complete)
 }
 
 // ── The regroup ─────────────────────────────────────────────────────────────────────────────
@@ -412,6 +520,9 @@ fn regroup(
             .and_then(|s| Action::decode(s))
         {
             stored
+        } else if version.is_empty() {
+            // A package with no installed version: no tree entry to look up.
+            Action::Package(package.clone())
         } else {
             let reach = reach_cache
                 .entry((f.repo.clone(), f.path.clone()))
@@ -423,19 +534,22 @@ fn regroup(
                 });
             match reach {
                 None => Action::Package(package.clone()),
-                Some(reach) => match reach.get(&(package.clone(), version)) {
+                Some(reach) => match reach.map.get(&(package.clone(), version)) {
                     Some(parents) if parents.contains(&package) => Action::Direct(package.clone()),
                     Some(parents) if !parents.is_empty() => {
                         Action::Via(parents.iter().next().cloned().unwrap_or_default())
                     }
-                    _ => Action::Override(package.clone()),
+                    // Not reached by any direct dependency read: an override only when every
+                    // direct dependency was read, else no claim is made about who brings it in.
+                    _ if reach.complete => Action::Override(package.clone()),
+                    _ => Action::Package(package.clone()),
                 },
             }
         };
         rows.push((f.repo.clone(), Row { idx, action }));
     }
     // One group for each (repo, action). Ordinals follow the sorted keys, so they are the same
-    // for the same rows on every run. Each repo's ordinals are separate under the one rule node.
+    // for the same rows on every run. The numbering is global over the sorted (repo, action) keys and so unique under the one rule node.
     let mut groups: BTreeMap<(String, Action), Vec<usize>> = BTreeMap::new();
     for (repo, row) in &rows {
         groups

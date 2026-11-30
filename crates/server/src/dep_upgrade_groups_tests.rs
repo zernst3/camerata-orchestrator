@@ -500,7 +500,7 @@ fn a_scoped_package_name_is_kept_whole() {
 }
 
 #[test]
-fn a_row_with_no_package_coordinate_is_left_out_of_every_upgrade_group() {
+fn a_row_with_no_package_name_is_left_out_of_every_upgrade_group_and_one_with_no_version_is_not() {
     let rows = vec![
         advisory(
             "acme/app",
@@ -539,13 +539,19 @@ fn a_row_with_no_package_coordinate_is_left_out_of_every_upgrade_group() {
     settle_dependency_upgrades(&mut report, &[]);
     let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
     let live = sub_of(&report, &keys[3]).to_string();
-    for k in &keys[..3] {
+    for k in [&keys[0], &keys[2]] {
         assert_ne!(
             sub_of(&report, k),
             live,
-            "a row with no coordinate is not in the qs group"
+            "a row with no package name is not in the qs group"
         );
+        assert_eq!(sub_of(&report, k), "sub:DEP-AUDIT-1/unplaced");
     }
+    assert_eq!(
+        sub_of(&report, &keys[1]),
+        live,
+        "a row with a package and no version joins that package's group"
+    );
     let tree = report.tree.as_ref().unwrap();
     assert_eq!(
         tree.nodes
@@ -554,7 +560,7 @@ fn a_row_with_no_package_coordinate_is_left_out_of_every_upgrade_group() {
             .unwrap()
             .members
             .len(),
-        1
+        2
     );
 }
 
@@ -638,7 +644,142 @@ fn a_symlinked_lockfile_or_manifest_is_not_followed_out_of_the_repo() {
     .unwrap();
     let reach = read_reach(repo2.path(), "package-lock.json").expect("the lockfile is read");
     assert!(
-        !reach.contains_key(&("qs".to_string(), "6.0.1".to_string())),
+        !reach
+            .map
+            .contains_key(&("qs".to_string(), "6.0.1".to_string())),
         "the outside manifest named web, and it was used: {reach:?}"
     );
+}
+
+fn tree_label_of(report: &crate::onboard::ScanReport, key_idx: usize) -> String {
+    let key = report.findings[key_idx].site_key.clone();
+    let sub = sub_of(report, &key).to_string();
+    report
+        .tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.id == sub)
+        .map(|n| format!("{} {}", n.label, n.cause.clone().unwrap_or_default()))
+        .unwrap()
+}
+
+const MEMBER_LOCK: &str = r#"{"lockfileVersion":3,"packages":{
+ "":{"name":"root","workspaces":["packages/*"]},
+ "packages/app":{"name":"app","version":"1.0.0","dependencies":{"qs":"^6.0.0"}},
+ "node_modules/app":{"resolved":"packages/app","link":true},
+ "node_modules/qs":{"version":"6.0.1"}}}"#;
+
+#[test]
+fn an_npm_workspace_members_direct_dependency_is_an_upgrade_not_an_override() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"root","workspaces":["packages/*"]}"#,
+    );
+    write(dir.path(), "package-lock.json", MEMBER_LOCK);
+    let rows = vec![advisory(
+        "acme/app",
+        "package-lock.json",
+        "qs@6.0.1",
+        Some("6.0.4"),
+        "high",
+        "G1",
+    )];
+    let mut report = report_of(rows);
+    settle_dependency_upgrades(&mut report, &sources(dir.path()));
+    let text = tree_label_of(&report, 0);
+    assert!(text.starts_with("Upgrade qs to >= 6.0.4"), "{text}");
+    assert!(!text.contains("override"), "{text}");
+}
+
+#[test]
+fn a_yarn_workspace_members_direct_dependency_is_an_upgrade_not_an_override() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"root","workspaces":{"packages":["packages/*"]}}"#,
+    );
+    write(
+        dir.path(),
+        "packages/app/package.json",
+        r#"{"name":"app","dependencies":{"qs":"^6.0.0"}}"#,
+    );
+    write(
+        dir.path(),
+        "yarn.lock",
+        "# yarn lockfile v1\n\n\nqs@^6.0.0:\n  version \"6.0.1\"\n",
+    );
+    let rows = vec![advisory(
+        "acme/app",
+        "yarn.lock",
+        "qs@6.0.1",
+        Some("6.0.4"),
+        "high",
+        "G1",
+    )];
+    let mut report = report_of(rows);
+    settle_dependency_upgrades(&mut report, &sources(dir.path()));
+    let text = tree_label_of(&report, 0);
+    assert!(text.starts_with("Upgrade qs to >= 6.0.4"), "{text}");
+    assert!(!text.contains("override"), "{text}");
+}
+
+#[test]
+fn workspaces_that_cannot_be_resolved_never_claim_no_direct_dependency_reaches_a_package() {
+    let dir = tempfile::tempdir().unwrap();
+    // A glob this stage does not resolve: the member's dependency is not read.
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"root","dependencies":{"lodash":"^4.0.0"},"workspaces":["apps/**"]}"#,
+    );
+    write(
+        dir.path(),
+        "yarn.lock",
+        "# yarn lockfile v1\n\n\nlodash@^4.0.0:\n  version \"4.17.0\"\n\nqs@^6.0.0:\n  version \"6.0.1\"\n",
+    );
+    let rows = vec![advisory(
+        "acme/app",
+        "yarn.lock",
+        "qs@6.0.1",
+        Some("6.0.4"),
+        "high",
+        "G1",
+    )];
+    let mut report = report_of(rows);
+    settle_dependency_upgrades(&mut report, &sources(dir.path()));
+    let text = tree_label_of(&report, 0);
+    assert!(!text.contains("override"), "{text}");
+    assert!(!text.contains("no direct dependency"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workspace_member_that_is_a_link_out_of_the_repo_is_not_read() {
+    let outside = tempfile::tempdir().unwrap();
+    write(
+        outside.path(),
+        "app/package.json",
+        r#"{"name":"app","dependencies":{"qs":"^6.0.0"}}"#,
+    );
+    let repo = tempfile::tempdir().unwrap();
+    write(
+        repo.path(),
+        "package.json",
+        r#"{"workspaces":["packages/app"]}"#,
+    );
+    std::fs::create_dir_all(repo.path().join("packages")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("app"), repo.path().join("packages/app"))
+        .unwrap();
+    let (members, complete) = workspace_manifests(
+        repo.path(),
+        &std::fs::canonicalize(repo.path()).unwrap(),
+        r#"{"workspaces":["packages/app"]}"#,
+    );
+    assert!(members.is_empty(), "{members:?}");
+    assert!(complete);
 }
