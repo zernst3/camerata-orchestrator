@@ -1143,7 +1143,10 @@ Engine Check.
 **One cause per problem.** The engine writes a problem once at its clearest place and lists the
 others as places, and the review shows every place as its own row. The causes are the **Fix**
 entries of the client's Fix plan: one Fix is one cause and one change that clears a whole set of
-problems. Rows of the same Fix sit in the same rule group. A row that does not share its group's
+problems. A Fix is in one repository: a cause found in several repositories is one Fix for each, and
+each names the others (**Same change in** on the Fix plan, the Fix ids on the review rows). Patterns
+across services still shows the cause across repositories. A decision made on a Fix before it was
+split reads on each of its parts. Rows of the same Fix sit in the same rule group. A row that does not share its group's
 cause is an outlier. Tool rows (a linter's findings) share one cause per tool rule and join the
 agent's row of the same family; every place stays its own row.
 
@@ -2834,7 +2837,7 @@ problem once except All source rows. The full list, with the glossary, is in
 |---|---|
 | **Start here** | The title, a linked list of every sheet with its row count, the scorecard by area and the facts of the inspection. |
 | **Glossary** | What every word and column means. |
-| **Fix plan** | One row per fix, in the order to do them: First, Next or Later. |
+| **Fix plan** | One row per fix, in the order to do them: First, Next or Later. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. |
 | **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |

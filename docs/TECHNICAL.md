@@ -6166,8 +6166,9 @@ problem 1.
   decision of their own that a group decision leaves out (section 6c, check 12), so one Fix can take
   three acts today. #611 changes this.
 - **Second repo.** The group reviewer reads the rule across both repos and may put `shop-web` rows in
-  the same sub-group, which makes one Fix that names places in two repos (#612 changes this). Patterns
-  across services shows the rule Violated in both repos when both have open problems.
+  the same sub-group, which would make one Fix that names places in two repos. #612 splits it: the
+  merged Fix becomes one Fix for each repo (section 6n), each naming the other. Patterns across
+  services shows the rule Violated in both repos when both have open problems.
 
 ---
 
@@ -6208,6 +6209,18 @@ The release gate's check that every critical row has a reviewer decision reads e
 **Counts.** A dependency Fix lists each advisory, but counts its places by package in a lockfile: the Fix plan Places cell and the rule line's place count are that count, and a rule line names no "at" places when it is at every place of the Fix.
 
 **Not done here.** Lockfiles other than `package-lock.json`, `npm-shrinkwrap.json` and classic `yarn.lock` (pnpm and the other ecosystems) group by package. The registry is not asked, so a via Fix never names the parent version that carries the fix.
+
+## 6n. One Fix, one repository (#612)
+
+A Fix lists places in one repo. `review_tree::merge_fixes` merges sub-groups as before, then `split_by_repo` splits every merged Fix whose rows span more than one repo into one Fix for each repo, before the shares are worked out. It runs inside `merge_fixes`, so a scan, the recheck of a saved run (`--recheck-saved`, zero model calls, after `settle_dependency_upgrades` has regrouped the dependency rows, because a dependency Fix can span repos too), a split of rows by the reviewer and an export of a saved run that was never rechecked all give the same Fixes.
+
+**Ids and order.** A Fix in one repo keeps its id (the hash of its members), so nothing recorded on it moves. A per-repo Fix has the id of the hash of the former members plus `repo:<repo>`. The Fixes sort by their members, then their repo, so the same rows give the same ids, order and text on every run. Each per-repo Fix carries `repo`, `split_from` (the former Fix id), `siblings` (the other Fixes from the same former Fix, sorted) and `site_keys` (the keys of its own rows; a member sub-group with rows in several repos is a member of each of its Fixes, so the keys say which rows are whose). `site_keys` is a reviewer handle: `inspection.json` leaves it out. `FixMergeBlock` adds `split_extra` (the Fixes beyond the first from each former Fix) so that sub-groups in plus extra equals Fixes out plus folded.
+
+**Who reads which Fix.** `FixIndex::fix_id_of(row)` picks the Fix by the row's repo, and `tree.fix_of_row(sub-group, repo)` does the same for the places and the review rows. The workbook builds one set of facts for each (sub-group, Fix) over that repo's rows, so the Fix plan, the tickets (one per Fix, with a `Repository:` line and the siblings), the tree export (a `fix` node counts only its own rows; a rule group in several Fixes lists them all in `fix_id`, joined by `; `), the review rows (`fix_siblings`) and the gate's recount count the same Fixes.
+
+**Decisions.** A decision is a node record on `fix:<id>` plus one record per row. The per-row records are keyed by site key, so the split never touches them: none is lost or written twice, and a row decided alone keeps its own decision (#611). A node record made on the former Fix still reads on each per-repo Fix: `tree.decision_ids_of(fix)` lists the Fix's own id and `fix:<split_from>`, the review tree's node decision counts only the rows of that repo, `is_decidable` and `batch_members` accept the former id (it covers every Fix split from it, so a row new since the decision is still marked), and a new decision is recorded on the per-repo id. The re-import of a CLI run (#562) matches by site key and is unchanged.
+
+**Patterns across services** still shows the same rule in several repos: it reads rows, not Fixes.
 
 ## 7. Persistence
 

@@ -8,7 +8,7 @@
 //! package adds what the architect triages by: where each summary came from, the escalated,
 //! below-the-line and outlier counts, and every review flag.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -36,6 +36,10 @@ pub struct TreeNodeView {
     pub false_positives: usize,
     /// Sites under the node by review level wire name.
     pub review_levels: BTreeMap<String, usize>,
+    /// For a Fix split by repository (#612): the other Fixes split from the same one, the same
+    /// change in another repository. Empty otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub siblings: Vec<String>,
     /// The architect's triage of the node. Internal packages only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub internal: Option<NodeTriage>,
@@ -73,6 +77,18 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
     let mut sites: BTreeMap<&str, usize> = BTreeMap::new();
     let mut fps: BTreeMap<&str, usize> = BTreeMap::new();
     let mut levels: BTreeMap<&str, BTreeMap<String, usize>> = BTreeMap::new();
+    let fixes = crate::review_tree::FixIndex::new(Some(tree), &report.findings);
+    // The same three counts for each Fix split by repository: its members are shared, so a sum of
+    // the members' counts would count the other repositories' rows too.
+    let split_ids: BTreeSet<&str> = fixes
+        .fixes()
+        .iter()
+        .filter(|fx| fx.is_split())
+        .map(|fx| fx.id.as_str())
+        .collect();
+    let mut fix_sites: BTreeMap<String, usize> = BTreeMap::new();
+    let mut fix_fps: BTreeMap<String, usize> = BTreeMap::new();
+    let mut fix_levels: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for f in &report.findings {
         let fp = reviewed
             .dispositions()
@@ -81,6 +97,20 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
         let level = reviewed
             .review_level(f)
             .map(camerata_api_types::review::ReviewLevel::as_wire);
+        let fix_id = fixes.fix_id_of(f);
+        if split_ids.contains(fix_id.as_str()) {
+            *fix_sites.entry(fix_id.clone()).or_default() += 1;
+            if fp {
+                *fix_fps.entry(fix_id.clone()).or_default() += 1;
+            }
+            if let Some(level) = &level {
+                *fix_levels
+                    .entry(fix_id)
+                    .or_default()
+                    .entry(level.clone())
+                    .or_default() += 1;
+            }
+        }
         for id in f.group_path.iter().take(3) {
             *sites.entry(id.as_str()).or_default() += 1;
             if fp {
@@ -95,7 +125,6 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
             }
         }
     }
-    let fixes = crate::review_tree::FixIndex::new(Some(tree), &report.findings);
     let mut out: Vec<TreeNodeView> = tree
         .nodes
         .iter()
@@ -110,7 +139,13 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
                 level: level_name(n.level).to_string(),
                 parent: n.parent.clone().unwrap_or_default(),
                 fix_id: if n.level == NodeLevel::Subgroup {
-                    fixes.fix_of_subgroup(&n.id).unwrap_or_default().to_string()
+                    // A rule group with rows in several repositories is in one Fix for each.
+                    fixes
+                        .fixes_of_subgroup(&n.id)
+                        .iter()
+                        .map(|(_, id)| id.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; ")
                 } else {
                     String::new()
                 },
@@ -120,6 +155,7 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
                 sites: sites.get(n.id.as_str()).copied().unwrap_or(0),
                 false_positives: fps.get(n.id.as_str()).copied().unwrap_or(0),
                 review_levels: levels.get(n.id.as_str()).cloned().unwrap_or_default(),
+                siblings: Vec::new(),
                 internal: internal.then(|| NodeTriage {
                     summary_source: match n.summary_source {
                         TextSource::Model => "model",
@@ -146,9 +182,13 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
             continue;
         };
         let mut review_levels: BTreeMap<String, usize> = BTreeMap::new();
-        for m in &members {
-            for (level, n) in &m.review_levels {
-                *review_levels.entry(level.clone()).or_default() += n;
+        if fx.is_split() {
+            review_levels = fix_levels.get(&fx.id).cloned().unwrap_or_default();
+        } else {
+            for m in &members {
+                for (level, n) in &m.review_levels {
+                    *review_levels.entry(level.clone()).or_default() += n;
+                }
             }
         }
         let node = TreeNodeView {
@@ -159,9 +199,18 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
             label: anchor.label.clone(),
             cause: anchor.cause.clone(),
             summary: anchor.summary.clone(),
-            sites: members.iter().map(|m| m.sites).sum(),
-            false_positives: members.iter().map(|m| m.false_positives).sum(),
+            sites: if fx.is_split() {
+                fix_sites.get(&fx.id).copied().unwrap_or(0)
+            } else {
+                members.iter().map(|m| m.sites).sum()
+            },
+            false_positives: if fx.is_split() {
+                fix_fps.get(&fx.id).copied().unwrap_or(0)
+            } else {
+                members.iter().map(|m| m.false_positives).sum()
+            },
             review_levels,
+            siblings: fx.siblings.clone(),
             internal: None,
         };
         out.push(node);

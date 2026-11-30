@@ -14,7 +14,7 @@ use super::*;
 use crate::inspections::{InspectionEntry, InspectionKind};
 use crate::onboard::{Finding, ScanReport};
 use crate::release_gate::evidence::{unverified_without_decision, ReviewerDecisions};
-use crate::review_tree::{match_runs, NodeLevel, ReviewTree};
+use crate::review_tree::{match_runs, FixNode, NodeLevel, ReviewTree};
 use crate::{router, AppState};
 
 // ── fixtures ──────────────────────────────────────────────────────────────────────────────
@@ -2288,5 +2288,104 @@ async fn the_standards_read_returns_the_active_rulings_of_the_latest_inspection(
         read,
         serde_json::json!([]),
         "a withdrawn ruling is not returned"
+    );
+}
+
+// ── One Fix, one repository (#612) ─────────────────────────────────────────────────────────
+
+fn row_of_repo(repo: &str, path: &str, line: usize, snippet: &str) -> Finding {
+    Finding {
+        repo: repo.to_string(),
+        ..row("SEC-1", path, line, snippet)
+    }
+}
+
+#[test]
+fn a_fix_decision_made_before_the_split_reads_on_each_repo_fix_and_loses_no_row_decision() {
+    // Before the split: a Fix over rows of two repos, decided as one, one row decided alone first.
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/web", "src/b.rs", 20, "let b = secret_b();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+    ];
+    let (rows, tree) = tree_of(rows);
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    let web = tree.fixes.iter().find(|f| f.repo == "acme/web").unwrap();
+    let api = tree.fixes.iter().find(|f| f.repo == "acme/api").unwrap();
+    assert_eq!(web.split_from, api.split_from);
+    let former = format!("fix:{}", web.split_from);
+
+    let store = DecisionStore::new();
+    let all: Vec<String> = rows.iter().map(|f| f.site_key.clone()).collect();
+    let own = key_at(&rows, "src/b.rs");
+    store
+        .record_site(
+            "p",
+            &site_req(&own, DecisionState::Ignored, "own call on this row"),
+            ctx("insp-1"),
+        )
+        .unwrap();
+    let rest: Vec<String> = all.iter().filter(|k| **k != own).cloned().collect();
+    let (node_record, written) = store
+        .record_node(
+            "p",
+            &former,
+            &rest,
+            &node_req(&former, DecisionState::Confirmed, "reviewed as one change"),
+            ctx("insp-1"),
+        )
+        .unwrap();
+    assert_eq!(written, 2);
+    let before = store.active("p").len();
+
+    // After the split: the node record is not lost, and the rows keep their own records.
+    assert!(tree.is_decidable(&former));
+    let applied = apply_to(&tree, &store.active("p"), &[]);
+    let decided = |k: &str| {
+        applied
+            .get(k)
+            .and_then(|s| s.decision.as_ref())
+            .map(|d| d.state.clone())
+    };
+    assert_eq!(decided(&own), Some(DecisionState::Ignored), "kept its own");
+    assert_eq!(
+        decided(&key_at(&rows, "src/a.rs")),
+        Some(DecisionState::Confirmed)
+    );
+    assert_eq!(
+        decided(&key_at(&rows, "src/c.rs")),
+        Some(DecisionState::Confirmed)
+    );
+    assert_eq!(store.active("p").len(), before, "nothing written or lost");
+    // Both repo Fixes read the one record, each counting only its own rows.
+    for fx in [web, api] {
+        assert!(tree.decision_ids_of(&fx.node_id()).contains(&former));
+    }
+    let covered_in = |fx: &FixNode| {
+        node_record
+            .applies_to
+            .iter()
+            .filter(|k| fx.site_keys.contains(k))
+            .count()
+    };
+    assert_eq!(covered_in(web), 1, "the row decided alone is not covered");
+    assert_eq!(covered_in(api), 1);
+
+    // A row new since the decision, in either repo, is marked against the former Fix.
+    let mut again = rows.clone();
+    again.push(row_of_repo(
+        "acme/api",
+        "src/d.rs",
+        40,
+        "let d = secret_d();",
+    ));
+    let (again_rows, tree2) = tree_of(again);
+    let applied2 = apply_to(&tree2, &store.active("p"), &[]);
+    let new_key = key_at(&again_rows, "src/d.rs");
+    assert!(
+        applied2
+            .get(&new_key)
+            .is_some_and(|s| s.new_since_decision.is_some()),
+        "{applied2:?}"
     );
 }

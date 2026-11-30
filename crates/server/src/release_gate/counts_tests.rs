@@ -1899,3 +1899,80 @@ fn a_fix_with_a_carried_high_and_an_active_medium_has_the_order_the_gate_expects
     let problems = counts_problems(&entries, &report_json);
     assert!(problems.is_empty(), "the gate: {}", messages(&problems));
 }
+
+// ── One Fix, one repository (#612) ───────────────────────────────────────────────────────
+
+/// One change found in two repositories, and one found in one: three Fixes after the split.
+fn cross_repo_report() -> crate::onboard::ScanReport {
+    let row = |repo: &str, rule: &str, path: &str, line: usize| Finding {
+        repo: repo.to_string(),
+        path: path.to_string(),
+        line,
+        rule_id: rule.to_string(),
+        severity: "high".to_string(),
+        snippet: format!("let x{line} = {repo};"),
+        detail: format!("detail {rule}"),
+        ..Finding::default()
+    };
+    let mut report = scan_report();
+    report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
+    report.findings = vec![
+        row("acme/web", "SYN-A-1", "src/a.rs", 5),
+        row("acme/web", "SYN-A-1", "src/b.rs", 9),
+        row("acme/api", "SYN-A-1", "src/a.rs", 5),
+        row("acme/api", "SYN-Z-1", "src/z.rs", 1),
+    ];
+    report
+}
+
+#[test]
+fn a_cross_repo_change_is_one_fix_per_repo_in_the_plan_the_tickets_and_the_recount() {
+    let (entries, report) = entries_of(package_for(cross_repo_report()));
+    // The same change in two repositories is two Fixes (plus the one other Fix).
+    let json: Value =
+        serde_json::from_slice(&entries[camerata_api_types::package_paths::INSPECTION_JSON])
+            .unwrap();
+    let fixes = json["fixes"].as_array().unwrap().clone();
+    assert_eq!(fixes.len(), 3, "{fixes:?}");
+    for fx in &fixes {
+        let repos: std::collections::BTreeSet<_> = fx["places"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["repo"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(repos.len(), 1, "no Fix lists two repositories: {fx:?}");
+    }
+    assert!(
+        fixes.iter().all(|f| f.get("site_keys").is_none()),
+        "site keys never ride in the client package"
+    );
+    let linked: Vec<_> = fixes
+        .iter()
+        .filter(|f| f.get("siblings").is_some())
+        .collect();
+    assert_eq!(
+        linked.len(),
+        2,
+        "the two parts of one change name each other"
+    );
+    assert_eq!(report.counts.fixes.total, 3);
+    assert_eq!(report.counts.fixes.to_do, 3);
+    // One ticket and one plan row for each per-repository Fix.
+    let tickets = csv::Reader::from_reader(entries["csv/tickets.csv"].as_slice())
+        .records()
+        .count();
+    assert_eq!(tickets, 3, "one ticket for each Fix");
+    let name = xlsx_name();
+    let plan = super::archive::xlsx_sheet_grid(&entries[&name], "Fix plan").unwrap();
+    assert_eq!(plan.len() - 1, 3, "one plan row for each Fix");
+    let same = plan[0].iter().position(|h| h == "Same change in").unwrap();
+    assert_eq!(
+        plan.iter().skip(1).filter(|r| !r[same].is_empty()).count(),
+        2,
+        "the workbook links the two parts of one change"
+    );
+    // The bookkeeping check (the gate's recount) agrees with the tree, the plan and the tickets.
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}

@@ -301,11 +301,21 @@ impl ReviewTree {
     pub fn batch_members(&self, node_id: &str) -> Vec<String> {
         // A Fix covers the members of every sub-group in it.
         if node_id.starts_with(super::FIX_PREFIX) {
+            // The id of a Fix that was split by repository (#612) covers every Fix split from it.
+            let bare = node_id.strip_prefix(super::FIX_PREFIX).unwrap_or(node_id);
             let mut keys: Vec<String> = self
-                .fix(node_id)
-                .into_iter()
-                .flat_map(|fx| fx.members.iter())
-                .flat_map(|sub| self.batch_members(sub))
+                .fixes
+                .iter()
+                .filter(|fx| fx.id == bare || fx.split_from == bare)
+                .flat_map(|fx| {
+                    let own: std::collections::BTreeSet<&str> =
+                        fx.site_keys.iter().map(String::as_str).collect();
+                    fx.members
+                        .iter()
+                        .flat_map(|sub| self.batch_members(sub))
+                        // A split Fix covers only its own repository's rows of a shared member.
+                        .filter(move |k| own.is_empty() || own.contains(k.as_str()))
+                })
                 .collect();
             keys.sort();
             keys.dedup();
