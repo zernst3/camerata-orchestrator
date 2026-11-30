@@ -376,15 +376,16 @@ fn every_advisory_row_is_in_exactly_one_sub_group_of_its_own_action() {
 
 #[test]
 fn a_row_the_regroup_skips_never_stays_on_an_old_path_that_a_new_group_reuses() {
+    // A row with no package coordinate is skipped, and its old path names the ordinal a new group
+    // takes.
     let mut stale = advisory(
         "acme/app",
         "package-lock.json",
-        "lodash@4.17.0",
+        "",
         Some("4.17.21"),
         "low",
         "G-old",
     );
-    stale.status = "suppressed-baseline".to_string();
     stale.group_path = vec![
         "cat:dependencies".to_string(),
         "rule:DEP-AUDIT-1".to_string(),
@@ -413,6 +414,68 @@ fn a_row_the_regroup_skips_never_stays_on_an_old_path_that_a_new_group_reuses() 
         "the label names its own package"
     );
     assert_eq!(node.members.len(), 1);
+}
+
+#[test]
+fn a_row_with_no_package_sits_in_a_group_whose_text_says_why() {
+    let rows = vec![advisory(
+        "acme/app",
+        "package-lock.json",
+        "",
+        Some("1.0.0"),
+        "high",
+        "G1",
+    )];
+    let mut report = report_of(rows);
+    settle_dependency_upgrades(&mut report, &[]);
+    let tree = report.tree.as_ref().unwrap();
+    let node = tree
+        .nodes
+        .iter()
+        .find(|n| n.id == "sub:DEP-AUDIT-1/unplaced")
+        .expect("the row is in the unplaced group");
+    let text = format!(
+        "{} {} {}",
+        node.label,
+        node.cause.clone().unwrap_or_default(),
+        node.summary.clone().unwrap_or_default()
+    );
+    assert!(!text.contains("group reviewer"), "{text}");
+    assert!(!text.contains("architect"), "{text}");
+    assert!(text.contains("no package"), "{text}");
+}
+
+#[test]
+fn a_carried_or_waived_advisory_is_grouped_with_its_upgrade_not_set_aside() {
+    let mut carried = advisory(
+        "acme/app",
+        "package-lock.json",
+        "qs@6.0.1",
+        Some("6.0.4"),
+        "high",
+        "G1",
+    );
+    carried.status = "carried-baseline".to_string();
+    let live = advisory(
+        "acme/app",
+        "package-lock.json",
+        "qs@6.0.1",
+        Some("6.0.5"),
+        "high",
+        "G2",
+    );
+    let mut report = report_of(vec![carried, live]);
+    settle_dependency_upgrades(&mut report, &[]);
+    let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
+    assert_eq!(sub_of(&report, &keys[0]), sub_of(&report, &keys[1]));
+    assert_ne!(sub_of(&report, &keys[0]), "sub:DEP-AUDIT-1/unplaced");
+    let tree = report.tree.as_ref().unwrap();
+    let node = tree
+        .nodes
+        .iter()
+        .find(|n| n.id == sub_of(&report, &keys[0]))
+        .unwrap();
+    assert_eq!(node.label, "Upgrade qs to >= 6.0.5");
 }
 
 #[test]
@@ -540,4 +603,42 @@ fn a_lockfile_reached_through_a_symlinked_directory_outside_the_repo_is_not_read
     write(repo.path(), "inside/package.json", PKG_JSON);
     write(repo.path(), "inside/package-lock.json", NPM_LOCK);
     assert!(read_reach(repo.path(), "inside/package-lock.json").is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_lockfile_or_manifest_is_not_followed_out_of_the_repo() {
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "package.json", PKG_JSON);
+    write(outside.path(), "package-lock.json", NPM_LOCK);
+    // A lockfile that is a link to a file outside the repository.
+    let repo = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("package-lock.json"),
+        repo.path().join("package-lock.json"),
+    )
+    .unwrap();
+    assert!(read_reach(repo.path(), "package-lock.json").is_none());
+    // A manifest that is a link to a file outside: it is not read, so the direct dependencies
+    // come from the lockfile's own root entry (lodash only), and qs is not reached through web.
+    let repo2 = tempfile::tempdir().unwrap();
+    write(
+        repo2.path(),
+        "package-lock.json",
+        r#"{"lockfileVersion":3,"packages":{
+ "":{"dependencies":{"lodash":"^4.0.0"}},
+ "node_modules/web":{"version":"1.0.0","dependencies":{"qs":"^6.0.0"}},
+ "node_modules/qs":{"version":"6.0.1"},
+ "node_modules/lodash":{"version":"4.17.0"}}}"#,
+    );
+    std::os::unix::fs::symlink(
+        outside.path().join("package.json"),
+        repo2.path().join("package.json"),
+    )
+    .unwrap();
+    let reach = read_reach(repo2.path(), "package-lock.json").expect("the lockfile is read");
+    assert!(
+        !reach.contains_key(&("qs".to_string(), "6.0.1".to_string())),
+        "the outside manifest named web, and it was used: {reach:?}"
+    );
 }

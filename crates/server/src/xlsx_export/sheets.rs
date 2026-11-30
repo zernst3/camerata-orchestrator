@@ -138,9 +138,12 @@ pub(super) fn fixes_with_problems(
         })
         .filter(|id| !id.is_empty())
         .collect();
+    // An advisory the baseline or an inline waiver carries is no change to make, like any other
+    // suppressed row; a Fix of only such advisories is not a Fix to do.
     ids.extend(
         sorted_deps
             .iter()
+            .filter(|d| !crate::finding_status::is_suppressed(&d.status))
             .map(|d| d.facts.fix_id.clone())
             .filter(|id| !id.is_empty()),
     );

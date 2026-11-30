@@ -1822,6 +1822,9 @@ fn the_gates_place_key_tells_two_packages_of_one_lockfile_apart() {
     assert_eq!(place_key_of(&on_line), place_key_of(&on_line_bare));
 }
 
+/// An export that predates the field has no `place_subject` key at all. Today's export leaves the
+/// key out of every row it is empty on, so it has exactly that shape: the test proves it, and that
+/// the gate counts it as it always did.
 #[test]
 fn an_export_that_predates_the_place_subject_field_still_gates() {
     let mut report = lockfile_report(&["qs"]);
@@ -1836,41 +1839,47 @@ fn an_export_that_predates_the_place_subject_field_still_gates() {
         ..Finding::default()
     });
     report.assign_site_keys();
-    let (mut entries, report_json) = export_of(report);
-    // Give every exported problem row the field, then take it out again as an older export would
-    // have it, and prove the removal happened.
-    let mut removed = 0;
+    let (entries, report_json) = export_of(report);
     for name in ["json/all-findings.json", "json/inspection.json"] {
-        edit_json(&mut entries, name, |v| {
-            add_subject(v);
-            removed += strip_subject(v);
-        });
+        let text = String::from_utf8_lossy(&entries[name]);
+        assert!(!text.contains("place_subject"), "{name} carries the field");
     }
-    assert!(removed > 0, "the field was there to remove");
+    assert!(
+        report_json.counts.problems.total >= 1,
+        "the gate has a place to recount"
+    );
     let problems = counts_problems(&entries, &report_json);
     assert!(problems.is_empty(), "{}", messages(&problems));
 }
 
-fn add_subject(v: &mut Value) {
-    match v {
-        Value::Object(m) => {
-            if m.contains_key("rule_id") && m.contains_key("line") {
-                m.insert("place_subject".to_string(), json!(""));
-            }
-            m.values_mut().for_each(add_subject);
-        }
-        Value::Array(a) => a.iter_mut().for_each(add_subject),
-        _ => {}
+#[test]
+fn a_package_whose_only_advisories_are_suppressed_has_no_dependency_fix_to_do() {
+    // An old sealed report: both advisories of one upgrade carried by the baseline, beside one
+    // ordinary problem. The Fix to do is the ordinary one alone, and the gate agrees.
+    let mut report = lockfile_report(&["qs"]);
+    for f in &mut report.findings {
+        f.status = "suppressed-baseline".to_string();
     }
-}
-
-fn strip_subject(v: &mut Value) -> usize {
-    match v {
-        Value::Object(m) => {
-            let here = usize::from(m.remove("place_subject").is_some());
-            here + m.values_mut().map(strip_subject).sum::<usize>()
-        }
-        Value::Array(a) => a.iter_mut().map(strip_subject).sum(),
-        _ => 0,
-    }
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 5,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "let x = 1;".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
+    let (entries, report_json) = export_of(report);
+    assert_eq!(
+        report_json.counts.rows.dependency, 2,
+        "the advisories are still rows"
+    );
+    assert_eq!(
+        report_json.counts.fixes.to_do, 1,
+        "only the ordinary Fix is to do"
+    );
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
 }

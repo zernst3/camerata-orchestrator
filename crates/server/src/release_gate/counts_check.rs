@@ -73,6 +73,12 @@ pub(super) fn place_key_of(row: &Value) -> (String, String, String, String) {
     (text(row, "repo"), text(row, "path"), line, rule)
 }
 
+/// Whether a dependency row carries a suppressed `status` (carried by the baseline or waived
+/// inline). A row of an export that predates the field has none and is not suppressed.
+fn is_suppressed_row(row: &Value) -> bool {
+    crate::finding_status::is_suppressed(&text(row, "status"))
+}
+
 fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
     problem(
         file,
@@ -272,7 +278,7 @@ pub(super) fn recount(
                 "Ignored" | "BaselineAccepted" | "WaivedInline"
             ) && !waiting_places.contains(&place_key_of(r))
         })
-        .chain(deps.iter())
+        .chain(deps.iter().filter(|d| !is_suppressed_row(d)))
         .map(|r| text(r, "fix_id"))
         .filter(|id| !id.is_empty())
         .collect();
@@ -1134,7 +1140,7 @@ fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<String, usize>
             note(text(m, "fix_id"), rank);
         }
     }
-    for d in deps {
+    for d in deps.iter().filter(|d| !is_suppressed_row(d)) {
         let rank = match text(d, "severity").to_ascii_lowercase().as_str() {
             "critical" | "high" => 0,
             _ => 2,
@@ -1290,6 +1296,7 @@ fn order_problems(
     if let Some((grid, [order, id])) = plan {
         let dependency_fixes: BTreeSet<String> = deps
             .iter()
+            .filter(|d| !is_suppressed_row(d))
             .map(|d| text(d, "fix_id"))
             .filter(|f| !f.is_empty())
             .collect();

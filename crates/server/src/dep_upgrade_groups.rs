@@ -380,10 +380,12 @@ pub fn settle_dependency_upgrades(
 /// Move every dependency row to its group and return whether any moved, with the action of each
 /// group by its sub-group id (the text of a group is written from its key, never from a member).
 ///
-/// A row that is no part of an upgrade (a suppressed row, or one with no package coordinate)
-/// takes the rule's `unplaced` sub-group, whose id cannot be a numbered group's, so a path it
-/// kept from an earlier grouping never collides with a new group's ordinal. A row the engine
-/// threw out keeps its thrown-out place.
+/// A suppressed advisory (carried or waived) is grouped with its upgrade like any other: it is
+/// still an advisory of that package. Only a row with no package coordinate is no part of an
+/// upgrade. It takes the rule's `unplaced` sub-group, whose id cannot be a numbered group's, so a
+/// path it kept from an earlier grouping never collides with a new group's ordinal, and the
+/// group says why the row is there (`review_tree::build`). A row the engine threw out keeps its
+/// thrown-out place.
 fn regroup(
     findings: &mut [Finding],
     sources: &[(String, PathBuf)],
@@ -397,10 +399,7 @@ fn regroup(
         if f.rule_id != DEP_AUDIT_RULE_ID || crate::engine_discard::is_discarded(f) {
             continue;
         }
-        let coord = coordinate(f);
-        let Some((package, version)) =
-            coord.filter(|_| !crate::finding_status::is_suppressed(&f.status))
-        else {
+        let Some((package, version)) = coordinate(f) else {
             skipped.push(idx);
             continue;
         };
@@ -550,7 +549,7 @@ fn group_text(action: &Action, members: &[(&str, &str)]) -> (String, String, Str
             let label = format!("No fixed version of {p} yet");
             let cause = format!(
                 "{p} has known advisories and no release fixes them yet. Replace the package, \
-                 remove it, or accept the risk until a fix ships."
+                 remove it or accept the risk until a fix ships."
             );
             (label.clone(), cause, format!("{label}."))
         }

@@ -341,6 +341,15 @@ struct DepRow {
     ownership: String,
     /// W33: the realistic action when the CVE is not yet fixable; empty when it is (upgrade).
     action: String,
+    /// The engine's status word for the row, the one the All problems rows carry as `status`
+    /// (`carried-baseline` or `waived-inline` for a suppressed row). Left out while the row is
+    /// active, so an export written before the field has the same shape.
+    #[serde(default, skip_serializing_if = "status_is_active")]
+    status: String,
+}
+
+fn status_is_active(status: &String) -> bool {
+    status.is_empty() || status == crate::finding_status::ACTIVE
 }
 
 /// One row of the `Coverage` sheet: an audited rule id, uncapped (the PDF's what's-healthy
@@ -512,6 +521,7 @@ fn partition_rows_for(
                 action: crate::ownership::ownership_action(ownership)
                     .unwrap_or("")
                     .to_string(),
+                status: f.status.clone(),
             });
             continue;
         }
