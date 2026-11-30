@@ -6222,6 +6222,18 @@ A Fix lists places in one repo. `review_tree::merge_fixes` merges sub-groups as 
 
 **Patterns across services** still shows the same rule in several repos: it reads rows, not Fixes.
 
+## 6o. The report counts Fixes (#626)
+
+The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.by_severity` is the number of Fixes by the severity of the highest row each covers: a Fix is counted once if it covers at least one live problem row (not ruled out) or any dependency advisory, at the worst `tier_of` severity among those rows. A package upgrade that clears 2,500 advisories is one critical Fix. A row that is in no Fix (a report with no review tree) stands as a Fix of its own: a problem row by its place, an advisory by itself. `fix_severity_counts` in `report_export/counts.rs` works it out from the counting view (`CountRow.fix_id`, `CountingView.dependency_fixes`); the release gate's recount in `counts_check.rs` restates it from `fix_id` and `severity` in `all-findings.json` and `dependencies.json`, not by calling it, and the object's `fixes.by_severity` is compared field by field like every other count.
+
+**What prints it.** The cover stats (`cover.stats.critical` to `low`) and the strip (`3 Fixes: 1 critical · 1 high · 1 medium · 0 low · 6 dependency advisories`), the executive summary's last sentence (`counts_prose::fix_headline_sentence`) and a `Fixes` row under `Fixes by severity` on Start here, which the gate checks against the recount. The accepted count leaves the strip (the grid and the narrative still state it). The area scorecard (PDF and Start here) and the severity by effort matrix keep counting problems, which are places, and say so in their footnote and note; they are not the headline.
+
+**What a Fix covers.** `vocabulary::fix_covers` writes it once: `One package upgrade, covers 2,500 advisories in 9 places` for a dependency Fix, `One change, covers 3 places` for any other. It is the Covers column of the Fix plan, the Covers line of a ticket, and the place text of a PDF Fix line. Rows stay listed under their Fix on All problems and Dependencies, and the bookkeeping identities are unchanged (every row is counted and visible).
+
+**Saved runs.** The counts and every sentence are built from the saved report with no model call, so `--recheck-saved` (which regroups the dependency rows first) gives the same headline a fresh run gives.
+
+**Not done here.** The area scorecard and the severity by effort matrix still count places. The in-app scan summary (`scan_results.rs`, the raw findings before a review) still counts findings.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.

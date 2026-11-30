@@ -50,7 +50,7 @@ The sheets are in reading order and in four colour groups. Every table has its h
 
 **Start (dark tabs)**
 
-1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the scorecard by area and the facts of the inspection.
+1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the Fixes by severity (the headline), the scorecard by area and the facts of the inspection.
 2. **Glossary.** What every word and column in the workbook means.
 
 **What to fix (red tabs)**
@@ -81,11 +81,11 @@ Every other sheet shows a problem once.
 
 The PDF is a summary. Its outline has fifteen sections, in this order:
 
-1. **Cover.** Client, repos, commit, date and the counts of problems by severity.
+1. **Cover.** Client, repos, commit, date and the Fixes by severity: one package upgrade that clears 2,500 advisories is one critical Fix, not 2,500 criticals. The dependency advisories are counted beside the Fixes.
 2. **Contents.** A clickable outline.
-3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only.
+3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only, and how many Fixes they make up by severity.
 4. **If you only do three things this week.** One entry for each of the first fixes.
-5. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean.
+5. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean. These count problems (places); the cover counts Fixes.
 6. **Severity by effort matrix.** How many problems sit at each severity and effort.
 7. **The most serious problems.** The places reviewed in person, worst first, at most eight: what is wrong, where, what to do and the effort. A line points to the Fix plan sheet for the rest.
 8. **The other fixes.** One line for each remaining fix, grouped by area, with its places, severity, effort and fix order. At most 60 lines, then a line pointing to the Fix plan sheet.
@@ -127,7 +127,8 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 
 | Term | Plain meaning | Where you meet it |
 |---|---|---|
-| Fix | One cause and one change that clears a whole set of problems in one repository. | Fix plan; the Fix column on All problems |
+| Fix | One cause and one change that clears a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem it covers, however many problems or advisories it covers. | Fix plan; the Fixes row on Start here; the Fix column on All problems |
+| Covers | What a Fix clears: its places and, for a package upgrade, the advisories the upgrade closes. | Fix plan; the Fix lines of the PDF; the tickets file |
 | Rule group | The places of one rule that share one cause. A fix is made of one or more rule groups. | How problems were grouped |
 | Open | A fix or a place with at least one rule no reviewer has ruled on yet. The count says how many rules are decided. | The Decision so far column of Fix plan and All problems |
 | Mixed | Shown as Mixed, see rules: the rules of a fix were decided differently, so the Rules column and the reviewer decisions say which way each went. | The Decision so far column of Fix plan and All problems |

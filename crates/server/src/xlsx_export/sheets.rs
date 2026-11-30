@@ -969,6 +969,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_WHAT_TO_DO, 60.0),
             Col::plain(v::H_EXAMPLE, 50.0),
             Col::plain(v::H_SEVERITY, 10.0),
+            Col::plain(v::H_COVERS, 30.0),
             Col::plain(v::H_EFFORT, 9.0),
             Col::plain(v::H_PLACES, 8.0),
             Col::plain(v::H_AREAS, 18.0),
@@ -1029,6 +1030,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                 v::H_SEVERITY,
                 Cell::Severity(g.severity.to_ascii_lowercase()),
             )
+            .put(v::H_COVERS, Cell::wrap(&g.covers))
             .put(v::H_EFFORT, Cell::text(&g.effort))
             .put(v::H_PLACES, Cell::Num(g.open_site_total as f64))
             .put(v::H_AREAS, Cell::text(&g.category))
@@ -1961,6 +1963,28 @@ pub(super) fn write_start_here(
         r += 1;
     }
     r += 1;
+
+    // ── The headline: Fixes by severity (#626) ──
+    ws.write_text_with_format(r, 0, v::FIXES_BY_SEVERITY, &fmts.section_title)?;
+    r += 1;
+    for (c, h) in [v::H_FIX, "Critical", "High", "Medium", "Low", "Total"]
+        .iter()
+        .enumerate()
+    {
+        ws.write_text_with_format(r, c as u16, *h, &fmts.header)?;
+    }
+    r += 1;
+    {
+        let by = &facts.totals.fixes.by_severity;
+        ws.write_text_with_format(r, 0, v::FIXES_ROW, &fmts.bold)?;
+        for (i, count) in [by.critical, by.high, by.medium, by.low].iter().enumerate() {
+            ws.write_number_with_format(r, (i + 1) as u16, *count as f64, &fmts.bold)?;
+        }
+        ws.write_number_with_format(r, 5, by.sum() as f64, &fmts.bold)?;
+        r += 1;
+        ws.write_text(r, 0, v::FIXES_BY_SEVERITY_NOTE)?;
+        r += 2;
+    }
 
     // ── The scorecard ──
     ws.write_text_with_format(r, 0, "Scorecard", &fmts.section_title)?;

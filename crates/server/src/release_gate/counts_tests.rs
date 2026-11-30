@@ -1976,3 +1976,164 @@ fn a_cross_repo_change_is_one_fix_per_repo_in_the_plan_the_tickets_and_the_recou
     let problems = counts_problems(&entries, &report);
     assert!(problems.is_empty(), "{}", messages(&problems));
 }
+
+// ── The report counts Fixes, not rows (#626) ─────────────────────────────────────────────
+
+/// One package upgrade that clears many critical advisories, one ordinary Fix at two places
+/// (high) and one ordinary Fix at one place (medium).
+fn upgrade_and_ordinary_fixes_report(advisories: usize) -> crate::onboard::ScanReport {
+    let mut report = scan_report();
+    report.findings = (0..advisories)
+        .map(|n| {
+            let mut f = Finding {
+                repo: "acme/portal".to_string(),
+                path: "package-lock.json".to_string(),
+                line: 0,
+                rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                severity: "critical".to_string(),
+                snippet: "qs@6.0.0".to_string(),
+                detail: format!("qs advisory {n}"),
+                kind: Some(camerata_api_types::audit::FindingKind::Defect),
+                status: "active".to_string(),
+                ..Finding::default()
+            };
+            f.captures
+                .insert("advisory".to_string(), format!("GHSA-qs-{n}"));
+            f.captures
+                .insert("osv_fixed_version".to_string(), "6.9.9".to_string());
+            f
+        })
+        .collect();
+    let ordinary = |rule: &str, path: &str, line: usize, severity: &str| Finding {
+        repo: "acme/portal".to_string(),
+        path: path.to_string(),
+        line,
+        rule_id: rule.to_string(),
+        severity: severity.to_string(),
+        snippet: format!("let x{line} = 1;"),
+        detail: format!("detail {rule}"),
+        ..Finding::default()
+    };
+    report.findings.extend([
+        ordinary("SYN-A-1", "src/a.rs", 5, "high"),
+        ordinary("SYN-A-1", "src/c.rs", 7, "high"),
+        ordinary("SYN-B-1", "src/b.rs", 9, "medium"),
+    ]);
+    report.assign_site_keys();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &[]);
+    report
+}
+
+fn fix_severity_counts(report: &AuditReportJson) -> [usize; 4] {
+    let v = serde_json::to_value(&report.counts).unwrap();
+    let by = &v["fixes"]["by_severity"];
+    ["critical", "high", "medium", "low"].map(|k| by[k].as_u64().unwrap_or(usize::MAX as u64) as usize)
+}
+
+#[test]
+fn one_upgrade_that_clears_many_advisories_is_one_critical_fix_in_every_headline() {
+    let (entries, report) = export_of(upgrade_and_ordinary_fixes_report(6));
+    // Anti-vacuity: six advisories are rows, and the three Fixes are the work.
+    assert_eq!(report.counts.rows.dependency, 6);
+    assert_eq!(report.counts.fixes.total, 3, "{:?}", report.counts.fixes);
+    // The counts object: Fixes by severity.
+    assert_eq!(fix_severity_counts(&report), [1, 1, 1, 0]);
+    // The PDF cover states the Fix counts, not the row counts.
+    let s = &report.cover.stats;
+    assert_eq!((s.critical, s.high, s.medium, s.low), (1, 1, 1, 0));
+    assert!(
+        report
+            .cover
+            .strip
+            .starts_with("3 Fixes: 1 critical · 1 high · 1 medium · 0 low"),
+        "{}",
+        report.cover.strip
+    );
+    // The workbook's Start here states the same Fix counts.
+    let start = super::archive::xlsx_sheet_grid(&entries[&xlsx_name()], "Start here").unwrap();
+    let row = start
+        .iter()
+        .find(|r| r.first().is_some_and(|c| c == "Fixes"))
+        .unwrap_or_else(|| panic!("Start here has no Fixes row: {start:?}"));
+    let printed: Vec<&str> = row[1..=5].iter().map(String::as_str).collect();
+    assert_eq!(printed, ["1", "1", "1", "0", "3"]);
+    // Every row stays accounted for and the bookkeeping check passes.
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn the_fix_headline_does_not_grow_with_the_number_of_advisories_one_upgrade_clears() {
+    let few = export_of(upgrade_and_ordinary_fixes_report(2)).1;
+    let many = export_of(upgrade_and_ordinary_fixes_report(40)).1;
+    assert_eq!(fix_severity_counts(&few), [1, 1, 1, 0]);
+    assert_eq!(fix_severity_counts(&many), [1, 1, 1, 0]);
+    assert_eq!(many.counts.rows.dependency, 40, "the rows still count");
+    assert_eq!(few.cover.strip.split(" · ").take(4).collect::<Vec<_>>(), many.cover.strip.split(" · ").take(4).collect::<Vec<_>>());
+}
+
+#[test]
+fn every_advisory_row_is_listed_under_exactly_one_fix() {
+    let (entries, report) = export_of(upgrade_and_ordinary_fixes_report(6));
+    let deps: Vec<Value> =
+        serde_json::from_slice(&entries[camerata_api_types::package_paths::DEPENDENCIES_JSON])
+            .unwrap();
+    assert_eq!(deps.len(), 6);
+    let ids: std::collections::BTreeSet<&str> =
+        deps.iter().map(|d| d["fix_id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), 1, "one upgrade, one Fix: {ids:?}");
+    assert!(!ids.contains(""), "every advisory names its Fix");
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn the_gate_refuses_a_cover_that_counts_rows_where_the_counts_give_fixes() {
+    let (entries, mut report) = export_of(upgrade_and_ordinary_fixes_report(6));
+    report.cover.stats.critical = 6;
+    let problems = counts_problems(&entries, &report);
+    assert!(
+        problems.iter().any(|p| p.location == "cover.stats.critical"),
+        "{}",
+        messages(&problems)
+    );
+}
+
+#[test]
+fn the_workbook_fix_plan_says_what_each_fix_covers() {
+    let (entries, _) = export_of(upgrade_and_ordinary_fixes_report(6));
+    let plan = super::archive::xlsx_sheet_grid(&entries[&xlsx_name()], "Fix plan").unwrap();
+    let covers = plan[0]
+        .iter()
+        .position(|h| h == "Covers")
+        .unwrap_or_else(|| panic!("no Covers column: {:?}", plan[0]));
+    let mut cells: Vec<&str> = plan.iter().skip(1).map(|r| r[covers].as_str()).collect();
+    cells.sort_unstable();
+    assert_eq!(
+        cells,
+        [
+            "One change, covers 1 place",
+            "One change, covers 2 places",
+            "One package upgrade, covers 6 advisories in 1 place",
+        ]
+    );
+}
+
+#[test]
+fn a_saved_run_regrouped_reports_the_same_fix_counts_as_a_fresh_run() {
+    let fresh = upgrade_and_ordinary_fixes_report(6);
+    // A saved run: written out, read back, and regrouped by the recheck's deterministic stage.
+    let saved: crate::onboard::ScanReport =
+        serde_json::from_slice(&serde_json::to_vec(&fresh).unwrap()).unwrap();
+    let mut regrouped = saved;
+    regrouped.assign_site_keys();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut regrouped, &[]);
+    let (a, a_report) = export_of(fresh);
+    let (b, b_report) = export_of(regrouped);
+    assert_eq!(fix_severity_counts(&a_report), fix_severity_counts(&b_report));
+    assert_eq!(a_report.cover.strip, b_report.cover.strip);
+    assert_eq!(a_report.executive_summary.narrative, b_report.executive_summary.narrative);
+    for name in ["json/inspection.json", "csv/tickets.csv"] {
+        assert_eq!(a[name], b[name], "{name}");
+    }
+}

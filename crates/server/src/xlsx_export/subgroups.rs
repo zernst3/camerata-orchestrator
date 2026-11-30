@@ -661,6 +661,9 @@ pub(crate) struct FixFacts {
     pub repo: String,
     /// The other Fixes split from the same Fix: the same change in another repository.
     pub siblings: Vec<String>,
+    /// What the Fix covers in plain words ([`vocabulary::fix_covers`]): every live place and, for
+    /// an upgrade, every advisory, so the Fix counts once however much it covers.
+    pub covers: String,
 }
 
 fn effort_rank(effort: &str) -> u8 {
@@ -991,6 +994,7 @@ fn fold_fix(
         shares,
         repo: node.map(|n| n.repo.clone()).unwrap_or_default(),
         siblings: Vec::new(),
+        covers: vocabulary::fix_covers(is_dependency, live_all.len(), distinct_places(&live_all)),
         open: open_all,
     }
 }
@@ -1344,6 +1348,7 @@ pub(crate) fn pdf_sections(
                 g.label.clone()
             },
             is_dependency: g.is_dependency,
+            covers: g.covers,
             group: g.id,
             rule_id: g.rule_id,
             rule_title: g.rule_title,

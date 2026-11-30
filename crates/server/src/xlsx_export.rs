@@ -1348,6 +1348,15 @@ pub(crate) struct CountRow {
     pub reviewed_in_person: bool,
     pub rule_id: String,
     pub place_subject: String,
+    /// The Fix the row is in; empty for a row in no Fix (a report with no review tree).
+    pub fix_id: String,
+}
+
+/// One dependency advisory as the Fix counts read it.
+#[derive(Debug, Clone)]
+pub(crate) struct CountDependency {
+    pub fix_id: String,
+    pub severity: String,
 }
 
 impl crate::review_tree::PlaceRow for CountRow {
@@ -1379,6 +1388,8 @@ impl crate::review_tree::PlaceRow for CountRow {
 pub(crate) struct CountingView {
     pub rows: Vec<CountRow>,
     pub dependency_rows: usize,
+    /// Every dependency advisory with its Fix and severity, for the Fix counts (#626).
+    pub dependency_fixes: Vec<CountDependency>,
     /// The places of other rules that ruled-out rows carry in THIS (reviewed, overlaid) report
     /// and that stay open ([`open_beside_ruled_out`]). The counts read them here and nowhere
     /// else, so a place a ruling already split into a problem of its own is never counted twice.
@@ -1422,12 +1433,20 @@ pub(crate) fn counting_view(
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             rule_id: r.rule_id.clone(),
             place_subject: r.place_subject.clone(),
+            fix_id: r.facts.fix_id.clone(),
         })
         .collect();
     CountingView {
         open_beside_ruled_out: open_beside_ruled_out(reviewed),
         rows,
         dependency_rows: dep_rows.len(),
+        dependency_fixes: dep_rows
+            .iter()
+            .map(|d| CountDependency {
+                fix_id: d.facts.fix_id.clone(),
+                severity: d.severity.clone(),
+            })
+            .collect(),
         fix_ids_to_do,
     }
 }

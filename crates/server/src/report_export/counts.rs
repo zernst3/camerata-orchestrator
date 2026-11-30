@@ -125,6 +125,13 @@ pub struct FixCounts {
     pub total: usize,
     /// Fixes with at least one place or advisory still to change: the Fix plan rows.
     pub to_do: usize,
+    /// The Fixes that cover at least one problem row or dependency advisory, by the severity of
+    /// the highest row each covers (#626). This is what the cover, the narrative and the Start
+    /// here sheet state as the headline: a package upgrade that clears 2,500 advisories is one
+    /// Fix, so one critical, not 2,500. A row that is in no Fix (a report with no review tree)
+    /// stands as a Fix of its own.
+    #[serde(default)]
+    pub by_severity: SeverityCounts,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +160,16 @@ pub(crate) fn tier_of(severity: &str) -> &'static str {
     }
 }
 
+/// The rank of a severity tier, worst first: 0 critical, 1 high, 2 medium, 3 low.
+pub(crate) fn tier_rank(severity: &str) -> usize {
+    match tier_of(severity) {
+        "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        _ => 3,
+    }
+}
+
 impl SeverityCounts {
     /// One more problem of `severity` (anything but critical, high and medium is low).
     pub fn add(&mut self, severity: &str) {
@@ -160,6 +177,16 @@ impl SeverityCounts {
             "critical" => self.critical += 1,
             "high" => self.high += 1,
             "medium" => self.medium += 1,
+            _ => self.low += 1,
+        }
+    }
+
+    /// One more of the tier at `rank` (0 critical to 3 low).
+    pub fn add_rank(&mut self, rank: usize) {
+        match rank {
+            0 => self.critical += 1,
+            1 => self.high += 1,
+            2 => self.medium += 1,
             _ => self.low += 1,
         }
     }
@@ -224,6 +251,7 @@ pub fn report_counts(
         FixCounts {
             total: fixes_total,
             to_do: fixes_to_do,
+            ..FixCounts::default()
         },
         OtherCounts {
             files_scanned: report.files_scanned,
@@ -239,6 +267,46 @@ pub fn report_counts(
             .next()
             .is_none();
     counts
+}
+
+/// The Fixes by the severity of the highest row each covers: a Fix is its highest row, whatever
+/// the number of rows under it. A problem row or an advisory in no Fix stands as a Fix of its own
+/// (a problem row by its place, an advisory by itself), so a report with no review tree still
+/// states every row it has. The release gate's recount restates this from the package's files.
+pub(crate) fn fix_severity_counts(view: &CountingView) -> SeverityCounts {
+    let mut worst: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut note = |key: String, severity: &str| {
+        let rank = tier_rank(severity);
+        let slot = worst.entry(key).or_insert(rank);
+        *slot = (*slot).min(rank);
+    };
+    for r in view
+        .rows
+        .iter()
+        .filter(|r| !r.ruled_out && r.kind == CountKind::Problem)
+    {
+        let key = if r.fix_id.is_empty() {
+            let (repo, path, line, rule) =
+                place_key(&r.repo, &r.path, r.line, &r.rule_id, &r.place_subject);
+            format!("place:{repo}\n{path}\n{line}\n{rule}")
+        } else {
+            format!("fix:{}", r.fix_id)
+        };
+        note(key, &r.severity);
+    }
+    for (i, d) in view.dependency_fixes.iter().enumerate() {
+        let key = if d.fix_id.is_empty() {
+            format!("advisory:{i}")
+        } else {
+            format!("fix:{}", d.fix_id)
+        };
+        note(key, &d.severity);
+    }
+    let mut by = SeverityCounts::default();
+    for rank in worst.into_values() {
+        by.add_rank(rank);
+    }
+    by
 }
 
 /// The counts of a counting view; split from [`report_counts`] so the arithmetic is testable on
@@ -332,6 +400,8 @@ pub(crate) fn counts_of(
         problem_rows.iter().map(|r| r.rule_id.as_str()).collect();
     other.rules_with_problems = distinct_rules.len();
 
+    let mut fixes = fixes;
+    fixes.by_severity = fix_severity_counts(view);
     let counts = ReportCounts {
         rows,
         problems: p,

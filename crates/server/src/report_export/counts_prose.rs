@@ -101,6 +101,7 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
         ),
         is_are(c.rows.dependency),
     ));
+    s.push_str(&fix_headline_sentence(c));
     if !state.is_draft() && c.rows.ruled_out > 0 {
         let one = c.rows.ruled_out == 1;
         s.push_str(&format!(
@@ -112,6 +113,38 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
         ));
     }
     s
+}
+
+/// The Fixes by severity as a phrase: `1 critical, 3 high and 2 medium`. Empty when there is no
+/// Fix.
+pub(crate) fn fix_severity_phrase(by: &super::counts::SeverityCounts) -> String {
+    let items: Vec<String> = [
+        ("critical", by.critical),
+        ("high", by.high),
+        ("medium", by.medium),
+        ("low", by.low),
+    ]
+    .iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(sev, count)| format!("{} {sev}", n(*count)))
+    .collect();
+    join_and(&items)
+}
+
+/// The sentence that states the headline in Fixes (#626): the problems and the dependency
+/// advisories are closed by this many Fixes, by severity, and a Fix counts once however much it
+/// covers. Empty when no row is in a Fix.
+pub(crate) fn fix_headline_sentence(c: &ReportCounts) -> String {
+    let by = &c.fixes.by_severity;
+    let total = by.sum();
+    if total == 0 {
+        return String::new();
+    }
+    format!(
+        " The work is {} ({}). A Fix is one change and counts once at the severity of the highest problem it covers, so one package upgrade that clears many advisories is one Fix.",
+        noun(total, "Fix", "Fixes"),
+        fix_severity_phrase(by),
+    )
 }
 
 /// The clause of the next steps (and the only one the gate looks for) that states how many
@@ -232,17 +265,18 @@ pub(crate) fn next_steps(
     )
 }
 
-/// The strip under the cover title: the problems by severity (they add up to the problems), the
-/// accepted ones and the dependency advisories.
+/// The strip under the cover title: the Fixes by severity (they add up to the Fixes, #626) and
+/// the dependency advisories. A Fix is one change, so a package upgrade that clears many
+/// advisories is one Fix here and its advisories are counted beside them.
 pub(crate) fn cover_strip(c: &ReportCounts) -> String {
-    let (p, s) = (&c.problems, &c.problems.by_severity);
+    let s = &c.fixes.by_severity;
     format!(
-        "{} critical · {} high · {} medium · {} low · {} accepted risk · {}",
+        "{}: {} critical · {} high · {} medium · {} low · {}",
+        noun(s.sum(), "Fix", "Fixes"),
         n(s.critical),
         n(s.high),
         n(s.medium),
         n(s.low),
-        n(p.accepted),
         noun(
             c.rows.dependency,
             "dependency advisory",

@@ -266,6 +266,35 @@ pub(super) fn recount(
     }
 
     c.fixes.total = fixes.len();
+    // The Fixes by the severity of the highest row each covers (#626): the gate's own tally, over
+    // the live problem rows and every dependency advisory. A row in no Fix stands as a Fix of its
+    // own (a problem row by its place, an advisory by itself).
+    let mut worst_of_fix: BTreeMap<String, usize> = BTreeMap::new();
+    for r in &problem_rows {
+        let id = text(r, "fix_id");
+        let key = if id.is_empty() {
+            format!("place:{:?}", place_key_of(r))
+        } else {
+            format!("fix:{id}")
+        };
+        let rank = severity_slot(&text(r, "severity"));
+        let slot = worst_of_fix.entry(key).or_insert(rank);
+        *slot = (*slot).min(rank);
+    }
+    for (i, d) in deps.iter().enumerate() {
+        let id = text(d, "fix_id");
+        let key = if id.is_empty() {
+            format!("advisory:{i}")
+        } else {
+            format!("fix:{id}")
+        };
+        let rank = severity_slot(&text(d, "severity"));
+        let slot = worst_of_fix.entry(key).or_insert(rank);
+        *slot = (*slot).min(rank);
+    }
+    for rank in worst_of_fix.into_values() {
+        c.fixes.by_severity.add(["critical", "high", "medium", "low"][rank.min(3)]);
+    }
     // A Fix is to do while a place of it is still to change: a problem row a reviewer, a baseline
     // record or a waiver has not accepted, at a place that does not wait for a decision, or any
     // dependency advisory. A Fix whose only places wait for a decision is not yet a change to make.
@@ -520,11 +549,11 @@ pub(super) fn counts_problems_with(
         (
             "critical",
             stats.critical,
-            want.problems.by_severity.critical,
+            want.fixes.by_severity.critical,
         ),
-        ("high", stats.high, want.problems.by_severity.high),
-        ("medium", stats.medium, want.problems.by_severity.medium),
-        ("low", stats.low, want.problems.by_severity.low),
+        ("high", stats.high, want.fixes.by_severity.high),
+        ("medium", stats.medium, want.fixes.by_severity.medium),
+        ("low", stats.low, want.fixes.by_severity.low),
         ("accepted", stats.accepted, want.problems.accepted),
         (
             "dependency_advisories",
@@ -816,6 +845,40 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
             &xlsx_name,
             "sheet \"Start here\" scorecard Total",
             "Start here has no scorecard Total row",
+        )),
+    }
+    // The headline block on Start here: the Fixes by severity and in all (#626).
+    let fixes = &want.fixes.by_severity;
+    let wanted_fixes = vec![
+        fixes.critical,
+        fixes.high,
+        fixes.medium,
+        fixes.low,
+        fixes.sum(),
+    ];
+    let fixes_row: Option<Vec<usize>> = start
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::FIXES_ROW))
+        .map(|row| {
+            (1..=5)
+                .map(|i| {
+                    row.get(i)
+                        .and_then(|t| t.parse::<f64>().ok())
+                        .map_or(usize::MAX, |x| x as usize)
+                })
+                .collect()
+        });
+    match fixes_row {
+        Some(printed) if printed != wanted_fixes => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Fixes by severity",
+            format!("the Fixes row states {printed:?} and the counts give {wanted_fixes:?}"),
+        )),
+        Some(_) => {}
+        None => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Fixes by severity",
+            "Start here has no Fixes row",
         )),
     }
     // The Not checked sheet lists a row for each rule that could not be completed.

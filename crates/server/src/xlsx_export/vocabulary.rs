@@ -252,6 +252,8 @@ pub fn place_class_label(class: crate::review_tree::PlaceClass) -> &'static str 
 pub const H_ORDER: &str = "Order";
 pub const H_FIX_ORDER: &str = "Fix order";
 pub const H_FIX: &str = "Fix";
+/// The column that says what a Fix covers: [`fix_covers`].
+pub const H_COVERS: &str = "Covers";
 pub const H_WHAT_IS_WRONG: &str = "What is wrong";
 pub const H_WHY_BUSINESS: &str = "Why it matters to the business";
 pub const H_WHY_TECHNICAL: &str = "Why it matters technically";
@@ -267,6 +269,11 @@ pub const H_PLACES: &str = "Places";
 /// count of places is [`H_PLACES`], as everywhere else.
 pub const H_PLACE_LIST: &str = "Place list";
 pub const H_AREA: &str = "Area";
+/// Start here, the headline block: what is counted, and the label of its one row (#626).
+pub const FIXES_BY_SEVERITY: &str = "Fixes by severity";
+pub const FIXES_ROW: &str = "Fixes";
+/// The note under the Fixes row.
+pub const FIXES_BY_SEVERITY_NOTE: &str = "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. The scorecard below counts problems by area.";
 pub const H_AREAS: &str = "Areas";
 pub const H_RULE: &str = "Rule";
 pub const H_RULES: &str = "Rules";
@@ -568,6 +575,23 @@ pub fn places_count(n: usize) -> String {
     format!("{n} {}", places_word(n))
 }
 
+/// What one Fix covers, in plain words (#626): "One package upgrade, covers 2,500 advisories in 9
+/// places" for a dependency Fix, "One change, covers 3 places" for any other. The workbook's
+/// Fix plan, the tickets and the PDF's Fix lines print it as it is; a Fix counts once in every
+/// headline however many advisories or places it covers.
+pub fn fix_covers(is_dependency: bool, advisories: usize, places: usize) -> String {
+    use crate::report_export::counts_prose::noun;
+    let places = noun(places, "place", "places");
+    if is_dependency {
+        format!(
+            "One package upgrade, covers {} in {places}",
+            noun(advisories, "advisory", "advisories")
+        )
+    } else {
+        format!("One change, covers {places}")
+    }
+}
+
 /// "problem" or "problems" for a count.
 pub fn problems_word(n: usize) -> &'static str {
     if n == 1 {
@@ -667,8 +691,13 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     // The nouns of the package.
     e(
         "Fix",
-        "One cause and one change that clears a whole set of problems in one repository.",
-        "Fix plan; the Fix column on All problems",
+        "One cause and one change that clears a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem it covers, however many problems or advisories it covers.",
+        "Fix plan; the Fixes row on Start here; the Fix column on All problems",
+    ),
+    e(
+        "Covers",
+        "What a Fix clears: its places and, for a package upgrade, the advisories the upgrade closes.",
+        "Fix plan; the Fix lines of the PDF; the tickets file",
     ),
     e(
         "Rule group",

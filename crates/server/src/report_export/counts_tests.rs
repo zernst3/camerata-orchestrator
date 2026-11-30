@@ -314,6 +314,7 @@ fn row(i: usize, bucket: &'static str, severity: &str, kind: CountKind) -> Count
         escalated: false,
         reviewed_in_person: false,
         rule_id: format!("SYN-{}", i % 161),
+        fix_id: String::new(),
     }
 }
 
@@ -390,6 +391,7 @@ fn scale_view() -> CountingView {
     CountingView {
         rows,
         dependency_rows: DEPS,
+        dependency_fixes: Vec::new(),
         open_beside_ruled_out: Vec::new(),
         fix_ids_to_do: HashSet::new(),
     }
@@ -402,6 +404,7 @@ fn the_counts_at_the_size_of_the_scale_run_hold_the_identities() {
         FixCounts {
             total: 651,
             to_do: 618,
+            ..FixCounts::default()
         },
         OtherCounts::default(),
     );

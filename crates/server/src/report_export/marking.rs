@@ -80,6 +80,9 @@ pub struct PatternJson {
     pub group: String,
     /// Whether the Fix is a dependency upgrade.
     pub is_dependency: bool,
+    /// What the Fix covers in plain words, as the Fix plan's Covers column states it.
+    #[serde(default)]
+    pub covers: String,
     pub rule_id: String,
     pub rule_title: String,
     /// The Fix's area (the first when its rules span several).
@@ -123,6 +126,10 @@ pub struct OtherFixLineJson {
     pub severity: String,
     /// "3 places".
     pub places: String,
+    /// What the Fix covers in plain words: "One package upgrade, covers 2,500 advisories in 9
+    /// places".
+    #[serde(default)]
+    pub covers: String,
     /// The effort band in words; empty when it is not estimated.
     pub effort: String,
     /// First, Next or Later; for a Fix with no place for action, its class (Needs a decision or
