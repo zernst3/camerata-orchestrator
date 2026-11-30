@@ -2454,7 +2454,10 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
     ];
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let tree = entry.report.tree.clone().unwrap();
     assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
@@ -2501,7 +2504,10 @@ async fn apply_to_kept_on_a_pre_split_fix_decision_changes_only_the_named_repos_
     ];
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let tree = entry.report.tree.clone().unwrap();
     let rows = entry.report.findings.clone();
