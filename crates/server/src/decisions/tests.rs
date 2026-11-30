@@ -2434,3 +2434,75 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+#[tokio::test]
+async fn apply_to_kept_on_a_pre_split_fix_decision_changes_only_the_named_repos_rows() {
+    let (state, app, pid) = app_with_project();
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/web", "src/b.rs", 20, "let b = secret_b();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+        row_of_repo("acme/api", "src/d.rs", 40, "let d = secret_d();"),
+    ];
+    let entry = state
+        .inspections
+        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .unwrap();
+    let tree = entry.report.tree.clone().unwrap();
+    let rows = entry.report.findings.clone();
+    let api = tree.fixes.iter().find(|f| f.repo == "acme/api").unwrap();
+    let former = format!("fix:{}", api.split_from);
+    let (web_own, api_own) = (key_at(&rows, "src/a.rs"), key_at(&rows, "src/c.rs"));
+    for key in [&web_own, &api_own] {
+        state
+            .decisions
+            .record_site(
+                &pid,
+                &site_req(key, DecisionState::Ignored, "own call"),
+                ctx(&entry.id),
+            )
+            .unwrap();
+    }
+    // A Fix decision made before the split: it left the two rows decided alone as they were.
+    let all: Vec<String> = rows.iter().map(|f| f.site_key.clone()).collect();
+    let kept = vec![web_own.clone(), api_own.clone()];
+    let mut req = node_req(&former, DecisionState::Confirmed, "reviewed as one change");
+    req.except = kept.clone();
+    let (record, _) = state
+        .decisions
+        .record_node_keeping(&pid, &former, &all, &kept, &req, ctx(&entry.id))
+        .unwrap();
+    let uri = format!("/api/projects/{pid}/decisions/{}/apply-to-kept", record.id);
+    // Naming no per-repo Fix is refused: the action acts on what the reviewer sees.
+    let (status, body) = call(&app, "POST", &uri, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "fix_was_split");
+    // Naming the api Fix changes the api row only.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "fix": api.id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["inherited_count"], 1);
+    let active = state.decisions.active(&pid);
+    let effective = effective_by_key(&active);
+    let state_of = |k: &str| effective.get(k).map(|d| d.state.clone());
+    assert_eq!(state_of(&api_own), Some(DecisionState::Confirmed));
+    assert_eq!(
+        state_of(&web_own),
+        Some(DecisionState::Ignored),
+        "web's stays"
+    );
+    // A Fix of another former Fix is refused too.
+    let (status, _) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "fix": "000000000000" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
