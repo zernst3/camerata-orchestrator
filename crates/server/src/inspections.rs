@@ -102,6 +102,11 @@ pub struct InspectionEntry {
     /// Set when a client package was generated from this entry.
     #[serde(default)]
     pub package: Option<PackageRecord>,
+    /// Set when an alternatives rescan was merged into this entry's report in the app
+    /// ([`InspectionStore::update_latest_report`]). A report replaced from a run's folder would
+    /// drop that merge, so the import refuses to replace an amended entry.
+    #[serde(default)]
+    pub amended: bool,
 }
 
 impl InspectionEntry {
@@ -122,6 +127,7 @@ impl InspectionEntry {
             model_sessions: p.model_sessions.clone(),
             model_sessions_cleared: false,
             package: None,
+            amended: false,
             report,
         }
     }
@@ -323,7 +329,16 @@ impl InspectionStore {
             entry.repos = p.audited_refs.clone();
             entry.rules_fingerprint = p.rules_fingerprint.clone();
             entry.camerata_version = p.camerata_version.clone();
-            entry.model_sessions = p.model_sessions.clone();
+            // The sessions the app recorded since (a rescan) stay: the union with the report's.
+            for session in &p.model_sessions {
+                if !entry
+                    .model_sessions
+                    .iter()
+                    .any(|s| s.session_id == session.session_id)
+                {
+                    entry.model_sessions.push(session.clone());
+                }
+            }
             entry.report = report;
             let project_id = project_id.clone();
             return self.persist_locked(&project_id, list).map(|()| true);
@@ -392,7 +407,10 @@ impl InspectionStore {
         mut report: ScanReport,
     ) -> Result<bool, std::io::Error> {
         report.normalize_loaded();
-        self.update_latest(project_id, |e| e.report = report)
+        self.update_latest(project_id, |e| {
+            e.report = report;
+            e.amended = true;
+        })
     }
 
     /// Remember one more Claude Code session on the latest entry (an alternatives rescan makes

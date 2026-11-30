@@ -10,7 +10,9 @@
 //!
 //! 1. Reads the run's record (`run.json`) and its saved report, and never writes into the run's
 //!    folder: no lock is taken, no record is updated, nothing is created there.
-//! 2. Refuses, naming the reason ([`ImportRefusal`]), when the run is not complete, when its
+//! 2. Refuses, naming the reason ([`ImportRefusal`]), when the run is neither complete nor held
+//!    (every part done, only the client release gate refused the export; see
+//!    [`crate::run_store::RunRecord::export_held`]), when a process is working on it, when its
 //!    engine pin is missing or does not match the report it holds, when the rule library loaded
 //!    now is not the one the run was pinned to, or when the report file is missing or cannot be
 //!    read.
@@ -159,11 +161,16 @@ pub enum ImportRefusal {
     /// A re-import would lose reviewer decisions: some decided site is gone or now ambiguous.
     DecisionsWouldBeLost {
         run_id: String,
-        /// The decided sites that no longer exist, counted per kind of decision.
+        /// Reviewer work on sites that are gone from the rechecked report, counted per kind.
         missing: Vec<(String, usize)>,
-        /// The decided sites that now map to more than one row, counted per kind of decision.
-        ambiguous: Vec<(String, usize)>,
+        /// Reviewer work on sites whose group of identical rows changed (the key would land on
+        /// another row) or whose destination is gone, counted per kind.
+        changed: Vec<(String, usize)>,
     },
+    /// An alternatives rescan was merged into the inspection in the app; a re-import would drop it.
+    AmendedInApp { run_id: String, entry_id: String },
+    /// A process is working on the run right now.
+    RunBusy { run_id: String },
     /// The inspection was already exported from the app, so it is not replaced.
     AlreadyExported { run_id: String, entry_id: String },
     /// The run was already imported into another project.
@@ -201,6 +208,8 @@ impl ImportRefusal {
             Self::HeldReportUnfinished { .. } => "held_report_unfinished",
             Self::DecisionsWouldBeLost { .. } => "decisions_would_be_lost",
             Self::AlreadyExported { .. } => "already_exported",
+            Self::AmendedInApp { .. } => "amended_in_app",
+            Self::RunBusy { .. } => "run_busy",
             Self::ImportedElsewhere { .. } => "imported_elsewhere",
             Self::NoDataDir => "no_data_dir",
             Self::StoreWriteFailed { .. } => "store_write_failed",
@@ -363,7 +372,7 @@ impl std::fmt::Display for ImportRefusal {
             Self::DecisionsWouldBeLost {
                 run_id,
                 missing,
-                ambiguous,
+                changed,
             } => {
                 let count = |list: &[(String, usize)]| {
                     plain_list(
@@ -375,24 +384,31 @@ impl std::fmt::Display for ImportRefusal {
                 };
                 write!(
                     f,
-                    "Run {run_id} was not imported again: reviewer decisions would be lost."
+                    "Run {run_id} was not imported again: reviewer work would be lost or moved."
                 )?;
                 if !missing.is_empty() {
-                    write!(
-                        f,
-                        " Decided sites that no longer exist in the rechecked report: {}.",
-                        count(missing)
-                    )?;
+                    write!(f, " Gone from the rechecked report: {}.", count(missing))?;
                 }
-                if !ambiguous.is_empty() {
+                if !changed.is_empty() {
                     write!(
                         f,
-                        " Decided sites that now match more than one row: {}.",
-                        count(ambiguous)
+                        " Would land on another row or have no destination: {}.",
+                        count(changed)
                     )?;
                 }
                 write!(f, " Nothing in the app was changed.")
             }
+            Self::AmendedInApp { run_id, entry_id } => write!(
+                f,
+                "Run {run_id} was rechecked, but inspection {entry_id} was changed in the app by \
+                 an alternatives rescan that the run's report does not hold, so it is not \
+                 replaced. Nothing was changed."
+            ),
+            Self::RunBusy { run_id } => write!(
+                f,
+                "Run {run_id} is being worked on right now. Wait for it to finish and import it \
+                 again."
+            ),
             Self::AlreadyExported { run_id, entry_id } => write!(
                 f,
                 "Run {run_id} was rechecked, but inspection {entry_id} was already exported from \
@@ -430,6 +446,9 @@ pub fn import_cli_run(
 ) -> Result<Imported, ImportRefusal> {
     let record = read_record_at(request.run_dir)?;
     let run_id = record.run_id.clone();
+    if crate::run_store::liveness_of(request.run_dir) == crate::run_store::Liveness::Live {
+        return Err(ImportRefusal::RunBusy { run_id });
+    }
     // A held run (every part done, only the client release gate refused) is the one incomplete
     // run the app takes: the owner decides the held rows here and exports from the app.
     if record.status != RunStatus::Complete && !record.export_held() {
@@ -469,6 +488,9 @@ pub fn import_cli_run(
             });
         }
         if rechecked_since(&found.report, &report) {
+            // The same checks as a first import, against the project it went into.
+            let project = resolve_project(state, &run_id, &report.repos, Some(&found.project_id))?;
+            check_engagement(&record, &run_id, &project)?;
             return reimport_rechecked(state, run_id, found, report);
         }
         let project_name = state
@@ -486,20 +508,7 @@ pub fn import_cli_run(
         });
     }
     let project = resolve_project(state, &run_id, &report.repos, request.project_id)?;
-    // The app exports an imported inspection as a client or an internal one from the PROJECT's
-    // setting, so a run and a project that disagree would export through the wrong path.
-    let run_is_client = record
-        .args
-        .get("client_engagement")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true);
-    if run_is_client != project.client_engagement {
-        return Err(ImportRefusal::ClientEngagementDiffers {
-            run_id,
-            project_id: project.id,
-            run_is_client,
-        });
-    }
+    check_engagement(&record, &run_id, &project)?;
 
     // The app's own store path, the steps an app scan goes through.
     let report = state.prepare_full_inspection(&project.id, report);
@@ -551,49 +560,187 @@ fn kind_label(state: &crate::decisions::DecisionState) -> &'static str {
     }
 }
 
-/// Decided sites counted per kind of decision.
+/// Reviewer work counted per kind, for a refusal: the kind of work and how many.
 type KindCounts = Vec<(String, usize)>;
 
-/// The decided sites a report would lose: per kind of decision, how many decided site keys are
-/// not among `keys` at all (`missing`) and how many are among them more than once (`ambiguous`).
-/// A merge decision also names its target site, which must exist once as well. Counts only, in
-/// the order the kinds are named; no client text.
-fn decision_losses(
-    decisions: &[crate::decisions::Decision],
-    keys: &[String],
-) -> (KindCounts, KindCounts) {
-    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for k in keys {
-        *counts.entry(k.as_str()).or_default() += 1;
-    }
-    let mut missing: std::collections::BTreeMap<&'static str, usize> = Default::default();
-    let mut ambiguous: std::collections::BTreeMap<&'static str, usize> = Default::default();
-    let mut check = |key: &str, label: &'static str| match counts.get(key).copied().unwrap_or(0) {
-        0 => *missing.entry(label).or_default() += 1,
-        1 => {}
-        _ => *ambiguous.entry(label).or_default() += 1,
-    };
-    // Node records are not sites: their per-site records carry the decisions.
-    for d in decisions
+/// One row of a report as the loss check sees it: its site key and its line.
+type KeyedRow = (String, usize);
+
+/// The key without its ordinal: the (repo, path, fingerprint) group the ordinal numbers within.
+fn group_of(key: &str) -> &str {
+    key.rsplit_once('\u{0}').map_or(key, |(group, _)| group)
+}
+
+/// The sorted lines of the rows of one (repo, path, fingerprint) group.
+fn group_lines(rows: &[KeyedRow], group: &str) -> Vec<usize> {
+    let mut lines: Vec<usize> = rows
         .iter()
-        .filter(|d| d.is_active() && !d.is_node_record())
+        .filter(|(k, _)| group_of(k) == group)
+        .map(|(_, line)| *line)
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// What became of a site the stored report had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// The key is in the new report and its group of identical rows is the same.
+    Kept,
+    /// The key is not in the new report.
+    Gone,
+    /// The key is there, but its group of identical rows (the rows that share its repo, path
+    /// and fingerprint, whose ordinals number them) has another size or other lines, so the
+    /// ordinal now names another row. A decision would land on the wrong line.
+    Moved,
+}
+
+/// What became of the site `key` of the stored report `old` in the new report `new`.
+fn fate(key: &str, old: &[KeyedRow], new: &[KeyedRow]) -> Fate {
+    if !new.iter().any(|(k, _)| k == key) {
+        return Fate::Gone;
+    }
+    let group = group_of(key);
+    let (before, after) = (group_lines(old, group), group_lines(new, group));
+    if before.len() != after.len() || (before.len() > 1 && before != after) {
+        Fate::Moved
+    } else {
+        Fate::Kept
+    }
+}
+
+/// What a re-import would lose or move: the reviewer's work that this inspection holds, counted
+/// per kind, split into what is gone from the rechecked report and what is still there but
+/// would land on another row.
+#[derive(Debug, Default)]
+struct Losses {
+    gone: std::collections::BTreeMap<String, usize>,
+    moved: std::collections::BTreeMap<String, usize>,
+}
+
+impl Losses {
+    fn note(&mut self, label: &str, fate: Fate) {
+        let map = match fate {
+            Fate::Kept => return,
+            Fate::Gone => &mut self.gone,
+            Fate::Moved => &mut self.moved,
+        };
+        *map.entry(label.to_string()).or_default() += 1;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.gone.is_empty() && self.moved.is_empty()
+    }
+
+    fn counts(map: std::collections::BTreeMap<String, usize>) -> KindCounts {
+        map.into_iter().collect()
+    }
+}
+
+/// The reviewer work that would be lost or moved if `new` replaced `found`'s report. Only work
+/// on a site the stored report HAS counts: a decision, edit or ruling about a site the stored
+/// report never had is not touched by the replacement. Reviewer decisions are never dropped or
+/// moved silently: they carry over exactly (same key, same group of identical rows) or the
+/// import is refused.
+///
+/// Decisions and edits are keyed by site key; a merge decision's target must carry over too; a
+/// move to a sub-group needs that sub-group in the new tree; a ruling on a standard needs its
+/// rule and its option in the new report.
+fn reviewer_losses(
+    state: &AppState,
+    found: &crate::inspections::InspectionEntry,
+    new: &ScanReport,
+) -> Losses {
+    let keyed = |report: &ScanReport| -> Vec<KeyedRow> {
+        let mut rows = report.findings.clone();
+        crate::inspections::backfill_site_keys(&mut rows);
+        rows.into_iter().map(|f| (f.site_key, f.line)).collect()
+    };
+    let (old_rows, new_rows) = (keyed(&found.report), keyed(new));
+    let in_old = |key: &str| old_rows.iter().any(|(k, _)| k == key);
+    let mut losses = Losses::default();
+    for d in state
+        .decisions
+        .active(&found.project_id)
+        .iter()
+        .filter(|d| !d.is_node_record())
     {
-        check(&d.key, kind_label(&d.state));
+        if in_old(&d.key) {
+            losses.note(kind_label(&d.state), fate(&d.key, &old_rows, &new_rows));
+        }
         if let crate::decisions::DecisionState::MergedInto(target) = &d.state {
-            check(target, "merge target");
+            if in_old(target) {
+                losses.note("merge target", fate(target, &old_rows, &new_rows));
+            }
         }
     }
-    let list = |m: std::collections::BTreeMap<&'static str, usize>| {
-        m.into_iter().map(|(k, n)| (k.to_string(), n)).collect()
+    let subgroup_exists = |id: &str| {
+        new.tree
+            .as_ref()
+            .is_some_and(|t| t.nodes.iter().any(|n| n.id == id))
     };
-    (list(missing), list(ambiguous))
+    for e in state.edits.active(&found.project_id) {
+        if !in_old(&e.key) {
+            continue;
+        }
+        let label = serde_json::to_value(e.field)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "field".to_string());
+        if e.field == crate::edits::EditField::Subgroup {
+            losses.note("move to a sub-group", fate(&e.key, &old_rows, &new_rows));
+            if !subgroup_exists(&e.new) {
+                losses.note("move to a sub-group", Fate::Gone);
+            }
+        } else {
+            losses.note(
+                &format!("edit of {}", label.replace('_', " ")),
+                fate(&e.key, &old_rows, &new_rows),
+            );
+        }
+    }
+    let conventions = |report: &ScanReport| {
+        let mut r = report.clone();
+        crate::conventions::upgrade(&mut r);
+        r.conventions
+    };
+    let (old_conv, new_conv) = (conventions(&found.report), conventions(new));
+    for ruling in state
+        .decisions
+        .standards(&found.project_id)
+        .iter()
+        .filter(|r| r.is_active() && r.run_id == found.id)
+    {
+        let same_rule = |c: &camerata_api_types::audit::RuleConvention| {
+            c.repo == ruling.repo && c.rule_id.eq_ignore_ascii_case(&ruling.rule_id)
+        };
+        if !old_conv.iter().any(same_rule) {
+            continue;
+        }
+        let kept = new_conv
+            .iter()
+            .find(|c| same_rule(c))
+            .is_some_and(|c| match &ruling.choice {
+                camerata_api_types::decisions::StandardChoice::LeaveToClient => true,
+                camerata_api_types::decisions::StandardChoice::Accept { option_id } => c
+                    .options
+                    .iter()
+                    .any(|o| &o.option_id == option_id && !o.violates),
+            });
+        if !kept {
+            losses.note("standard ruling", Fate::Gone);
+        }
+    }
+    losses
 }
 
 /// Replace the imported inspection of a run with the run's rechecked report. The reviewer's
-/// decisions live in the app's decision store keyed by site key, not inside the report, so they
-/// carry over by key; the replacement is made only when every active decided site is still in the
-/// new report exactly once. Otherwise nothing is changed and the refusal names the count and kind.
-/// An inspection already exported from the app is not replaced.
+/// decisions, edits and rulings live in the app's stores keyed by site key, not inside the
+/// report, so they carry over by key; the replacement is made only when every one of them still
+/// lands on the same row ([`reviewer_losses`]). Otherwise nothing is changed and the refusal
+/// names the counts by kind. An inspection already exported from the app, or amended in the app
+/// by an alternatives rescan, is not replaced: that work is not in the run's report and would be
+/// dropped. The app's recorded model sessions are kept (the union with the report's).
 fn reimport_rechecked(
     state: &AppState,
     run_id: String,
@@ -606,23 +753,27 @@ fn reimport_rechecked(
             entry_id: found.id,
         });
     }
-    if state.decisions.is_corrupt(&found.project_id) {
+    if found.amended {
+        return Err(ImportRefusal::AmendedInApp {
+            run_id,
+            entry_id: found.id,
+        });
+    }
+    if state.decisions.is_corrupt(&found.project_id) || state.edits.is_corrupt(&found.project_id) {
         return Err(ImportRefusal::StoreWriteFailed {
             run_id,
-            why: "the project's decision file is damaged, so its decisions cannot be checked"
+            why: "the project's decision or edit file is damaged, so its reviewer work cannot \
+                  be checked"
                 .to_string(),
         });
     }
     let report = state.prepare_full_inspection(&found.project_id, report);
-    let mut keyed = report.findings.clone();
-    crate::inspections::backfill_site_keys(&mut keyed);
-    let keys: Vec<String> = keyed.into_iter().map(|f| f.site_key).collect();
-    let (missing, ambiguous) = decision_losses(&state.decisions.active(&found.project_id), &keys);
-    if !missing.is_empty() || !ambiguous.is_empty() {
+    let losses = reviewer_losses(state, &found, &report);
+    if !losses.is_empty() {
         return Err(ImportRefusal::DecisionsWouldBeLost {
             run_id,
-            missing,
-            ambiguous,
+            missing: Losses::counts(losses.gone),
+            changed: Losses::counts(losses.moved),
         });
     }
     let mut sealed = report.clone();
@@ -649,6 +800,28 @@ fn reimport_rechecked(
         already_imported: false,
         findings,
     })
+}
+
+/// The app exports an imported inspection as a client or an internal one from the PROJECT's
+/// setting, so a run and a project that disagree would export through the wrong path.
+fn check_engagement(
+    record: &RunRecord,
+    run_id: &str,
+    project: &crate::project::Project,
+) -> Result<(), ImportRefusal> {
+    let run_is_client = record
+        .args
+        .get("client_engagement")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    if run_is_client != project.client_engagement {
+        return Err(ImportRefusal::ClientEngagementDiffers {
+            run_id: run_id.to_string(),
+            project_id: project.id.clone(),
+            run_is_client,
+        });
+    }
+    Ok(())
 }
 
 /// The run's record, read without taking its lock or writing anything.

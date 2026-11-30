@@ -985,53 +985,6 @@ fn a_reimport_where_a_decided_site_vanished_is_refused_and_changes_nothing() {
 }
 
 #[test]
-fn decided_sites_that_are_gone_or_now_ambiguous_are_counted_by_kind_of_decision() {
-    use crate::decisions::DecisionState;
-    let ctx = crate::decisions::DecisionStore::new();
-    let record = |key: &str, state: DecisionState| {
-        ctx.record_site(
-            "p",
-            &crate::decisions::NewDecisionReq {
-                scope: crate::decisions::Scope::Site,
-                key: key.to_string(),
-                state,
-                reason: "because".to_string(),
-                decided_by: String::new(),
-                needed_me: None,
-                sample_verdict: None,
-                except: Vec::new(),
-                run_id: String::new(),
-                decided_at: String::new(),
-            },
-            crate::decisions::DecisionCtx {
-                run_id: "insp",
-                engine_version: "test",
-                now: "2026-11-29T00:00:00Z",
-            },
-        )
-        .unwrap();
-    };
-    record("kept", DecisionState::Ignored);
-    record("twice", DecisionState::Ignored);
-    record("gone", DecisionState::FalsePositive);
-    record("gone-too", DecisionState::FalsePositive);
-    record("gone-three", DecisionState::Confirmed);
-    let keys: Vec<String> = ["kept", "twice", "twice", "other"]
-        .iter()
-        .map(|k| k.to_string())
-        .collect();
-    let (missing, ambiguous) = decision_losses(&ctx.active("p"), &keys);
-    assert_eq!(
-        missing,
-        vec![
-            ("confirmed".to_string(), 1),
-            ("false positive".to_string(), 2)
-        ]
-    );
-    assert_eq!(ambiguous, vec![("ignored".to_string(), 1)]);
-}
-
-#[test]
 fn a_first_import_with_no_prior_decisions_is_unaffected() {
     let folder = held_folder(&held_record_json(RUN), fixture_report());
     let app = app();
@@ -1062,5 +1015,331 @@ fn a_rechecked_run_is_not_imported_over_an_inspection_already_exported_from_the_
     let second = held_folder(&held_record_json(RUN), again);
     let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
     assert_eq!(r.code(), "already_exported");
+    assert_eq!(store_bytes(&app), before);
+}
+
+// ── Reviewer work is carried exactly or the re-import is refused ────────────────────────────
+
+/// The fixture plus three rows of one rule at three lines of one file whose snippet is the same:
+/// the site keys tell them apart only by an ordinal.
+fn report_with_repeats() -> ScanReport {
+    let mut report = fixture_report();
+    for line in [10usize, 20, 30] {
+        let mut f = row("SEC-REPEAT-1", "src/dup.rs", line, "high");
+        f.snippet = "same();".to_string();
+        report.findings.push(f);
+    }
+    report
+}
+
+fn stored_keys_at(app: &App, path: &str) -> Vec<(usize, String)> {
+    let mut rows: Vec<(usize, String)> = app
+        .state
+        .inspections
+        .latest(&app.project_id)
+        .unwrap()
+        .report
+        .findings
+        .iter()
+        .filter(|f| f.path == path)
+        .map(|f| (f.line, f.site_key.clone()))
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn dropping_the_decided_first_of_three_identical_rows_is_refused_because_the_ordinals_renumber() {
+    let first = held_folder(&held_record_json(RUN), report_with_repeats());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let keys = stored_keys_at(&app, "src/dup.rs");
+    assert_eq!(keys.len(), 3);
+    assert_eq!(
+        keys.iter()
+            .map(|(_, k)| k.as_str())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        3,
+        "the real backfilled keys are all different"
+    );
+    decide(&app, &keys[0].1, crate::decisions::DecisionState::Ignored);
+    let before = store_bytes(&app);
+    // The recheck drops the row at line 10: the other two renumber to ordinals 0 and 1, so the
+    // key of the decided row would now name the row at line 20.
+    let mut again = report_with_repeats();
+    again
+        .findings
+        .retain(|f| !(f.path == "src/dup.rs" && f.line == 10));
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "decisions_would_be_lost");
+    let text = r.to_string();
+    assert!(text.contains("1 ignored"), "{text}");
+    assert!(!text.contains("src/dup.rs"), "no client text: {text}");
+    assert_eq!(store_bytes(&app), before, "the store is byte-identical");
+}
+
+#[test]
+fn three_identical_rows_that_stay_three_carry_their_decisions_over() {
+    let first = held_folder(&held_record_json(RUN), report_with_repeats());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let keys = stored_keys_at(&app, "src/dup.rs");
+    decide(&app, &keys[1].1, crate::decisions::DecisionState::Confirmed);
+    let mut again = report_with_repeats();
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    assert!(import_cli_run(&app.state, &request(&second.dir)).is_ok());
+    assert_eq!(stored_keys_at(&app, "src/dup.rs"), keys);
+}
+
+#[test]
+fn a_reimport_keeps_the_sessions_the_app_recorded_since() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let session: crate::llm::ModelSession = serde_json::from_value(
+        serde_json::json!({"session_id": "s-app", "cwd": "/Users/auditor/x"}),
+    )
+    .unwrap();
+    app.state
+        .inspections
+        .record_model_session(&app.project_id, session)
+        .unwrap();
+    let mut again = fixture_report();
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    import_cli_run(&app.state, &request(&second.dir)).unwrap();
+    let entry = app.state.inspections.latest(&app.project_id).unwrap();
+    assert!(
+        entry.model_sessions.iter().any(|s| s.session_id == "s-app"),
+        "{:?}",
+        entry.model_sessions
+    );
+}
+
+#[test]
+fn a_rechecked_run_is_not_imported_over_an_inspection_an_alternatives_rescan_changed() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let report = app
+        .state
+        .inspections
+        .latest(&app.project_id)
+        .unwrap()
+        .report;
+    app.state
+        .inspections
+        .update_latest_report(&app.project_id, report)
+        .unwrap();
+    let before = store_bytes(&app);
+    let mut again = fixture_report();
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "amended_in_app");
+    assert_eq!(store_bytes(&app), before);
+}
+
+#[test]
+fn a_reimport_runs_the_engagement_and_exact_repo_checks_of_a_first_import() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let mut again = fixture_report();
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let before = store_bytes(&app);
+    // The project stopped being a client engagement since the first import.
+    app.state
+        .projects()
+        .set_client_engagement(&app.project_id, false, false)
+        .unwrap();
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "client_engagement_differs");
+    app.state
+        .projects()
+        .set_client_engagement(&app.project_id, true, false)
+        .unwrap();
+    // The project gained a repository.
+    app.state
+        .projects()
+        .update(&app.project_id, |p| p.repos.push("acme/web".to_string()));
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "project_has_other_repos");
+    assert_eq!(store_bytes(&app), before);
+}
+
+fn edit_of(app: &App, key: &str, entry_id: &str) {
+    app.state
+        .edits
+        .record_edit(
+            &app.project_id,
+            crate::edits::EditDraft {
+                key: key.to_string(),
+                field: crate::edits::EditField::Severity,
+                old: "high".to_string(),
+                new: "low".to_string(),
+                reason: "not reachable".to_string(),
+                by: String::new(),
+                run_id: String::new(),
+                fingerprint: "fp".to_string(),
+            },
+            crate::edits::EditCtx {
+                run_id: entry_id,
+                now: "2026-11-29T00:00:00Z",
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn an_edit_on_a_site_that_vanished_refuses_the_reimport_and_one_that_stays_carries_over() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let keys = stored_keys_at(&app, "src/q0.rs");
+    edit_of(&app, &keys[0].1, &done.entry_id);
+    let before = store_bytes(&app);
+    let mut gone = fixture_report();
+    gone.findings.retain(|f| f.path != "src/q0.rs");
+    rechecked(&mut gone, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), gone);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "decisions_would_be_lost");
+    assert!(r.to_string().contains("1 edit of severity"), "{r}");
+    assert_eq!(store_bytes(&app), before);
+    let mut same = fixture_report();
+    rechecked(&mut same, "2026-11-29T09:00:00Z");
+    let third = held_folder(&held_record_json(RUN), same);
+    assert!(import_cli_run(&app.state, &request(&third.dir)).is_ok());
+    assert_eq!(app.state.edits.active(&app.project_id).len(), 1);
+}
+
+fn with_convention(options: &[&str]) -> ScanReport {
+    let mut report = fixture_report();
+    report.conventions = vec![camerata_api_types::audit::RuleConvention {
+        repo: REPO.to_string(),
+        rule_id: "SEC-CONV-1".to_string(),
+        options: options
+            .iter()
+            .map(|o| camerata_api_types::audit::OptionCensus {
+                option_id: o.to_string(),
+                label: o.to_string(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    }];
+    report
+}
+
+#[test]
+fn a_standards_ruling_whose_option_is_gone_refuses_the_reimport() {
+    let first = held_folder(&held_record_json(RUN), with_convention(&["a", "b"]));
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    app.state
+        .decisions
+        .record_standard(
+            &app.project_id,
+            &camerata_api_types::decisions::PostStandardReq {
+                repo: REPO.to_string(),
+                rule_id: "SEC-CONV-1".to_string(),
+                choice: camerata_api_types::decisions::StandardChoice::Accept {
+                    option_id: "b".to_string(),
+                },
+                reason: String::new(),
+            },
+            "reviewer",
+            crate::decisions::DecisionCtx {
+                run_id: &done.entry_id,
+                engine_version: "test",
+                now: "2026-11-29T00:00:00Z",
+            },
+        )
+        .unwrap();
+    let before = store_bytes(&app);
+    let mut again = with_convention(&["a"]);
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "decisions_would_be_lost");
+    assert!(r.to_string().contains("1 standard ruling"), "{r}");
+    assert_eq!(store_bytes(&app), before);
+    let mut kept = with_convention(&["a", "b"]);
+    rechecked(&mut kept, "2026-11-29T09:00:00Z");
+    let third = held_folder(&held_record_json(RUN), kept);
+    assert!(import_cli_run(&app.state, &request(&third.dir)).is_ok());
+}
+
+#[test]
+fn decisions_on_sites_the_inspection_never_had_do_not_block_a_reimport() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    // A decision from another inspection of the project, about a site this one never held.
+    decide(
+        &app,
+        "acme/app\u{0}src/elsewhere.rs\u{0}fp\u{0}0",
+        crate::decisions::DecisionState::Ignored,
+    );
+    let mut again = fixture_report();
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    assert!(import_cli_run(&app.state, &request(&second.dir)).is_ok());
+}
+
+#[test]
+fn a_run_a_process_is_working_on_is_refused_as_busy() {
+    let folder = held_folder(&held_record_json(RUN), fixture_report());
+    let lock = std::fs::File::create(folder.dir.join("lock.json")).unwrap();
+    lock.lock().unwrap();
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "run_busy");
+    drop(lock);
+}
+
+#[test]
+fn reviewer_work_that_is_gone_or_would_land_on_another_row_is_counted_by_kind() {
+    use crate::decisions::DecisionState as D;
+    let first = held_folder(&held_record_json(RUN), report_with_repeats());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let dup = stored_keys_at(&app, "src/dup.rs");
+    let q0 = stored_keys_at(&app, "src/q0.rs");
+    let q1 = stored_keys_at(&app, "src/q1.rs");
+    let q2 = stored_keys_at(&app, "src/q2.rs");
+    // Gone: two false positives and a confirmed row whose files the recheck no longer reports.
+    decide(&app, &q0[0].1, D::FalsePositive);
+    decide(&app, &q1[0].1, D::FalsePositive);
+    decide(&app, &q2[0].1, D::Confirmed);
+    // Moved: the decided first of three identical rows, when the recheck drops one of them.
+    decide(&app, &dup[0].1, D::Ignored);
+    let before = store_bytes(&app);
+    let mut again = report_with_repeats();
+    again
+        .findings
+        .retain(|f| !matches!(f.path.as_str(), "src/q0.rs" | "src/q1.rs" | "src/q2.rs"));
+    again
+        .findings
+        .retain(|f| !(f.path == "src/dup.rs" && f.line == 10));
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "decisions_would_be_lost");
+    let text = r.to_string();
+    assert!(
+        text.contains("Gone from the rechecked report: 1 confirmed and 2 false positive"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Would land on another row or have no destination: 1 ignored"),
+        "{text}"
+    );
     assert_eq!(store_bytes(&app), before);
 }
