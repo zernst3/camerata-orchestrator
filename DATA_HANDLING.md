@@ -116,12 +116,12 @@ Redaction can be turned off only with an environment variable (`CAMERATA_FEATURE
 ## Client code is not executed
 
 An inspection reads the client's code as data. Steps that would run it are skipped in a client engagement unless the operator opts in (`--run-client-tooling`, or **Run client tooling** in the project's Settings). Today that is the `cargo clippy` preview, which compiles a Rust repository and so would run its build scripts and procedural macros. When it is skipped the report says so, and the ledger records whether client tooling was allowed.
-<!-- crates/server/src/scan_tools.rs: ScanTool::executes_repo_code, run_scan_tools skips such a tool unless ClientTooling::allowed(), client_tooling_skipped_note and client_tooling_ran_note -->
+<!-- crates/server/src/scan_tools.rs: ScanTool::executes_repo_code, run_scan_tools skips such a tool unless ClientTooling::allowed(); crates/server/src/scan_tools/invoke.rs: client_tooling_skipped_note and client_tooling_ran_note -->
 <!-- crates/server/src/client_lock.rs: client_tooling_allowed; EngagementRecord::client_tooling_opt_in and client_tooling_allowed -->
-<!-- tests: crates/server/src/scan_tools.rs a_client_engagement_skips_clippy_without_running_the_build_script, an_opted_in_client_engagement_runs_clippy_and_says_so -->
+<!-- tests: crates/server/src/scan_tools/tests_run.rs a_client_engagement_skips_clippy_without_running_the_build_script, an_opted_in_client_engagement_runs_clippy_and_says_so -->
 
 The other preview tools do not run the repository's code. `ruff` runs with `--isolated`, so it reads none of the repository's configuration files. `semgrep` runs against Camerata's bundled rules with `--metrics=off`, so it sends no usage data to its vendor, and it applies the repository's own `.semgrepignore` file, which can exclude files from that pass. `eslint` runs with Camerata's bundled configuration, so it never loads the repository's own `eslint.config` file.
-<!-- crates/server/src/scan_tools.rs: ScanTool::executes_repo_code docs; ruff_args (--isolated, --no-cache), semgrep_args (--config <bundled rules>, --metrics=off), eslint_args (--config <bundled>); tests ruff_args_pass_no_cache, semgrep_args_disable_metrics -->
+<!-- crates/server/src/scan_tools.rs: ScanTool::executes_repo_code docs; crates/server/src/scan_tools/invoke.rs: ruff_args (--isolated, --no-cache), semgrep_args (--config <bundled rules>, --metrics=off); crates/server/src/scan_tools/eslint.rs: eslint_args (--config <bundled>); tests in crates/server/src/scan_tools/tests_run.rs: ruff_args_pass_no_cache, semgrep_args_disable_metrics -->
 <!-- .semgrepignore: semgrep's documented behaviour when run over the checkout (semgrep_args scans "."); not exercised by a test here -->
 
 Camerata's development loop (agents writing code, then running the repository's build and tests) refuses a client engagement unless the operator has opted in to running client tooling.
