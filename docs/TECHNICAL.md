@@ -6569,7 +6569,7 @@ then the shared `Busy` outcome (`unavailable`). It is a process-wide static rath
 of `AppState` so `read_git_blob_at`, which has no state, shares it. `tests/git_env_isolation.rs`
 sets `GIT_DIR` and `GIT_CONFIG_*` in a process of its own and checks the builder ignores them.
 
-**The code viewer UI** (`crates/ui/src/cockpit/viewer.rs`; every judgment in
+**The code viewer UI** (`crates/ui/src/cockpit/viewer.rs` and `viewer/`; every judgment in
 `camerata_ui_core::viewer`). `CodeViewer` is props-only and SSR-tested; `CodeViewerHost` owns the
 signals and I/O and is mounted by `FindingsTable` while the viewer is open, keyed by the focused
 finding's key. There is one cursor: the host is handed the finding the Queue's `RowCursor` is on, and
