@@ -8380,6 +8380,23 @@ The brownfield audit findings table and the proposed-rules table use
 rendered with `Table` / `CellRenderer` / `RowCellRenderer`. The cockpit overrides
 chorale's CSS variables to match the app's warm terracotta palette.
 
+### Chat: the focused finding (#454)
+
+`GET /api/projects/:id/chat/finding?key=<site key>` (`crates/server/src/chat_finding.rs`) answers the
+focused context of one row of the project's latest inspection, read from the same sealed and overlaid
+report the review screen reads: the rule's full text from the corpus (directive, why, enforcement kind,
+options with the default, sources), the evidence and suggested fix, why it is held (the gate's holds),
+the review context's own row block (group reviewer columns, stage 2 verdict, possible duplicate,
+merge), the rows merged into it, earlier decisions on rows of the same rule (at most 20) and a wide
+code window. The window (`wide_window`) is the enclosing function (`camerata_checks::extract::enclosing`)
+or 80 lines either side, whichever is larger, capped at 400 lines kept around the cited line. The read
+(`read_refusal`) is allowed only for a repository of the project and a plain relative path (no root,
+drive, `..`, `.` or NUL); `edits::routes::source_of` then reads the clone (refusing a path that resolves
+outside it and an excluded file) and the text passes `onboard::redact::files_for_model_with(.., true)`,
+redaction forced on. The UI's `FindingContext.focused` carries the text into LAYER 4 of the chat
+prompt, with `FOCUSED_FINDING_GUIDE`: the six explanation modes, honest uncertainty (say when it
+cannot tell and what would settle it) and no ruling (evidence both ways).
+
 ### Chat + terminal popups
 
 The `ChatBubble` component (`crates/ui/src/chat.rs`) is a floating overlay added

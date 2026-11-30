@@ -699,6 +699,7 @@ async fn a_focused_finding_is_a_row_and_is_sent() {
         detail: "Hardcoded password literal.".into(),
         repo: "me/api".into(),
         project_id: "proj-16".into(),
+        focused: String::new(),
     };
     let mut page = Page::mount(true, Some(finding)).await;
     page.settle(500).await; // a finding opens the panel by itself
@@ -834,6 +835,7 @@ async fn a_finding_from_another_project_is_not_sent_under_the_open_project() {
         detail: "from the client project".into(),
         repo: "client/api".into(),
         project_id: "proj-CLIENT".into(),
+        focused: String::new(),
     };
     let mut page = Page::mount(true, Some(finding)).await; // a finding opens the panel itself
     page.settle(500).await;
