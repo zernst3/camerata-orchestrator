@@ -731,6 +731,14 @@ fn a_yarn_workspace_members_direct_dependency_is_an_upgrade_not_an_override() {
     )];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &sources(dir.path()));
+    assert_eq!(
+        report.findings[0]
+            .captures
+            .get(UPGRADE_CAPTURE)
+            .map(String::as_str),
+        Some("direct:qs"),
+        "the member's dependency is direct"
+    );
     let text = tree_label_of(&report, 0);
     assert!(text.starts_with("Upgrade qs to >= 6.0.4"), "{text}");
     assert!(!text.contains("override"), "{text}");
@@ -911,4 +919,56 @@ fn a_package_with_no_version_is_classed_like_the_same_package_with_one() {
         "one upgrade, one Fix"
     );
     assert_eq!(fix_count(&report), 1);
+}
+
+#[test]
+fn a_workspaces_entry_that_is_not_a_string_makes_the_tree_incomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "packages/a/package.json", r#"{"name":"a"}"#);
+    let (members, complete) = workspace_manifests(
+        dir.path(),
+        &root_real_of(dir.path()),
+        r#"{"workspaces":[1,"packages/a"]}"#,
+    );
+    assert_eq!(members.len(), 1, "the readable entry is still read");
+    assert!(
+        !complete,
+        "the entry that cannot be interpreted is a member not read"
+    );
+    // A workspaces field of another shape is the same.
+    for root in [
+        r#"{"workspaces":"packages/a"}"#,
+        r#"{"workspaces":{"nohoist":["x"]}}"#,
+    ] {
+        let (_, complete) = workspace_manifests(dir.path(), &root_real_of(dir.path()), root);
+        assert!(!complete, "{root}");
+    }
+    // No workspaces at all is complete.
+    let (_, complete) =
+        workspace_manifests(dir.path(), &root_real_of(dir.path()), r#"{"name":"x"}"#);
+    assert!(complete);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workspace_folder_that_cannot_be_listed_makes_the_tree_incomplete() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "packages/a/package.json", r#"{"name":"a"}"#);
+    let packages = dir.path().join("packages");
+    std::fs::set_permissions(&packages, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(&packages).is_ok();
+    let (members, complete) = workspace_manifests(
+        dir.path(),
+        &root_real_of(dir.path()),
+        r#"{"workspaces":["packages/*"]}"#,
+    );
+    // Put the folder back so the temporary folder can be removed.
+    std::fs::set_permissions(&packages, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if readable {
+        // Running with rights that ignore permissions (root): nothing to prove here.
+        return;
+    }
+    assert!(members.is_empty());
+    assert!(!complete, "the folder could not be listed");
 }

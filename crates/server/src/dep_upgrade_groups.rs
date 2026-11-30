@@ -123,8 +123,12 @@ fn version_key(v: &str) -> (u64, u64, u64, String) {
 
 /// What a lockfile's tree says. `map` holds, for each installed `(package, version)`, the direct
 /// dependencies whose tree reaches it (a direct dependency reaches itself). `complete` is false
-/// when some direct dependencies could not be read (a workspace folder pattern this stage does
-/// not resolve), so a package no direct dependency reaches is not known to be unreached.
+/// when some direct dependencies could not be read, so a package no direct dependency reaches is
+/// not known to be unreached. The reasons, all in [`workspace_manifests`]: a `workspaces` field
+/// or entry this stage cannot interpret (not an array, an object with no `packages` array, an
+/// entry that is not a string), a pattern it does not resolve (`**`, braces, negation), a folder
+/// it cannot list (no permission, outside the repository, a read error), a listed member it
+/// does not follow (a link) and a listed member with no readable or no parsable `package.json`.
 #[derive(Debug)]
 struct Reach {
     map: BTreeMap<(String, String), BTreeSet<String>>,
@@ -425,24 +429,25 @@ fn workspace_manifests(dir: &Path, root_real: &Path, root_manifest: &str) -> (Ve
     let Ok(v) = serde_json::from_str::<serde_json::Value>(root_manifest) else {
         return (Vec::new(), true);
     };
-    let patterns: Vec<String> = match v.get("workspaces") {
-        Some(serde_json::Value::Array(a)) => a
-            .iter()
-            .filter_map(|p| p.as_str().map(str::to_string))
-            .collect(),
-        Some(serde_json::Value::Object(o)) => o
-            .get("packages")
-            .and_then(|p| p.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| p.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        _ => return (Vec::new(), true),
-    };
-    let mut texts = Vec::new();
+    // Every entry must be a string: an entry that cannot be read is a member that is not read.
     let mut complete = true;
+    let listed: Vec<serde_json::Value> = match v.get("workspaces") {
+        Some(serde_json::Value::Array(a)) => a.clone(),
+        Some(serde_json::Value::Object(o)) => match o.get("packages").and_then(|p| p.as_array()) {
+            Some(a) => a.clone(),
+            None => return (Vec::new(), false),
+        },
+        Some(_) => return (Vec::new(), false),
+        None => return (Vec::new(), true),
+    };
+    let mut patterns: Vec<String> = Vec::new();
+    for entry in &listed {
+        match entry.as_str() {
+            Some(p) => patterns.push(p.to_string()),
+            None => complete = false,
+        }
+    }
+    let mut texts = Vec::new();
     for pattern in patterns {
         let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
         let (base, each) = match pattern.strip_suffix("/*") {
@@ -473,20 +478,25 @@ fn workspace_manifests(dir: &Path, root_real: &Path, root_manifest: &str) -> (Ve
                 complete = false;
                 continue;
             }
-            let mut subs: Vec<PathBuf> = std::fs::read_dir(&base_dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter_map(|e| {
-                    let meta = std::fs::symlink_metadata(e.path()).ok()?;
-                    if meta.file_type().is_symlink() {
-                        // A linked folder is a member that is not followed.
-                        complete = false;
-                        return None;
+            let mut subs: Vec<PathBuf> = Vec::new();
+            match std::fs::read_dir(&base_dir) {
+                Err(_) => complete = false,
+                Ok(entries) => {
+                    for entry in entries {
+                        let Ok(entry) = entry else {
+                            complete = false;
+                            continue;
+                        };
+                        match std::fs::symlink_metadata(entry.path()) {
+                            Err(_) => complete = false,
+                            // A linked folder is a member that is not followed.
+                            Ok(meta) if meta.file_type().is_symlink() => complete = false,
+                            Ok(meta) if meta.file_type().is_dir() => subs.push(entry.path()),
+                            Ok(_) => {}
+                        }
                     }
-                    meta.file_type().is_dir().then(|| e.path())
-                })
-                .collect();
+                }
+            }
             subs.sort();
             folders.extend(subs);
         } else {
