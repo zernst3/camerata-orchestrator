@@ -41,7 +41,7 @@ use std::sync::Arc;
 pub mod finder;
 pub mod operator_stop;
 pub mod plan_only;
-pub use operator_stop::EXIT_OPERATOR_STOPPED;
+pub use operator_stop::{StopSignal, EXIT_INTERRUPTED, EXIT_TERMINATED};
 pub mod recheck;
 pub use recheck::{
     plan_saved_inspect, recheck_saved_inspect, run_recheck_saved, run_recheck_saved_with_store,
@@ -405,11 +405,12 @@ impl InspectOutcome {
         self.outage.is_some()
     }
 
-    /// The process exit code this outcome calls for: [`EXIT_OUTAGE_STOPPED`] when an outage
-    /// stopped the run, [`EXIT_COST_CAPPED`] when the spend limit did, else 0.
+    /// The process exit code this outcome calls for: [`EXIT_INCOMPLETE_RUN`] when an outage
+    /// stopped the run (the stop reason is in run.json), [`EXIT_COST_CAPPED`] when the spend limit
+    /// did, [`EXIT_INCOMPLETE_RUN`] for any other incomplete run, else 0.
     pub fn exit_code(&self) -> i32 {
         if self.outage_stopped() {
-            EXIT_OUTAGE_STOPPED
+            EXIT_INCOMPLETE_RUN
         } else if self.cost_capped() {
             EXIT_COST_CAPPED
         } else if !self.incomplete_reasons.is_empty() {
@@ -435,24 +436,22 @@ pub const EXIT_RELEASE_BLOCKED: i32 = 3;
 /// refused and nothing is written; an `--internal` export is written, marked incomplete.
 pub const EXIT_COST_CAPPED: i32 = 4;
 
-/// The exit code when the run stopped because the model provider could not be reached (three
-/// transport failures in a row after retries, or one auth or billing failure). Every part that
-/// was never sent is on the ledger as not run with class `outage_stop`, and the run can be
-/// triggered again when the provider is back. A client export is refused for such a run; an
-/// `--internal` export is written, marked INTERNAL INCOMPLETE. Distinct from 3 (release gate
-/// refused) and 4 (spend limit).
-pub const EXIT_OUTAGE_STOPPED: i32 = 5;
-
-/// The exit code when a CLIENT export was refused, or an internal one was marked, because the
-/// run did not complete for a reason other than the two above (a part failed after its retries
-/// and its second try). Nothing was written for a client. Distinct from 3, 4 and 5.
+/// The exit code of an incomplete run that `--resume` finishes ("incomplete, resume me"): a part
+/// failed after its retries and its second try, or the run stopped because the model provider
+/// could not be reached (a dropped connection still down after the whole network wait, three
+/// transport failures in a row, or one auth or billing failure). The stop reason is written in
+/// run.json (`incomplete_reasons`), and every part an outage left unsent is on the ledger as not
+/// run with class `outage_stop`. Nothing was written for a client; an `--internal` export is
+/// written, marked INTERNAL INCOMPLETE. Owner's binding answer (2026-11-30): an outage stop has
+/// no code of its own. Distinct from 3 (release gate refused) and 4 (spend limit).
 pub const EXIT_INCOMPLETE_RUN: i32 = 6;
 
-/// The exit code for an incomplete run: the outage code when an outage stopped it, the spend-limit
-/// code when the limit did, else the plain incomplete code.
+/// The exit code for an incomplete run: the plain incomplete code when an outage stopped it (an
+/// outage outranks the spend limit), the spend-limit code when the limit did, else the plain
+/// incomplete code.
 fn incomplete_exit_code(outage: bool, cost_capped: bool) -> i32 {
     if outage {
-        EXIT_OUTAGE_STOPPED
+        EXIT_INCOMPLETE_RUN
     } else if cost_capped {
         EXIT_COST_CAPPED
     } else {
@@ -510,7 +509,7 @@ impl InspectError {
                 incomplete_exit_code(run.refusal.outage, run.refusal.cost_capped)
             }
             InspectError::AlreadyComplete(_) => 0,
-            InspectError::StoppedByOperator(_) => EXIT_OPERATOR_STOPPED,
+            InspectError::StoppedByOperator(stopped) => stopped.signal.exit_code(),
         }
     }
 }

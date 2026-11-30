@@ -583,7 +583,7 @@ fn ctrl_c_on_the_real_binary_exits_with_the_stop_code_and_the_run_resumes() {
         .unwrap();
     assert_eq!(
         status.code(),
-        Some(camerata::inspect_cmd::EXIT_OPERATOR_STOPPED),
+        Some(camerata::inspect_cmd::EXIT_INTERRUPTED),
         "{stderr}"
     );
     assert!(stderr.contains("STOPPED BY THE OPERATOR"), "{stderr}");

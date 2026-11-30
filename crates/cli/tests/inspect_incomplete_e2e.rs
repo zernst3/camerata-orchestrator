@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_trait::async_trait;
 use camerata::inspect_cmd::{
     run_inspect_pipeline_with, run_inspect_with_key_presence, InspectArgs, InspectError, Seams,
-    EXIT_INCOMPLETE_RUN, EXIT_OUTAGE_STOPPED,
+    EXIT_INCOMPLETE_RUN,
 };
 use camerata_server::cost_cap::FailureClass;
 use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
@@ -205,7 +205,7 @@ async fn a_client_run_whose_provider_is_unreachable_stops_with_exit_5_and_writes
     let _span = camerata_server::run_health::OutageSpanGuard::set(std::time::Duration::ZERO);
     let (result, export, _out, _repo) = run(Mode::Unreachable, true).await;
     let err = result.expect_err("a client export of an unreachable-provider run is refused");
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN);
     assert!(!export.exists(), "no zip is written for a client");
     let text = err.to_string();
     assert!(text.contains("did not run to completion"), "{text}");
@@ -240,7 +240,7 @@ async fn the_internal_export_of_an_unreachable_run_is_written_marked_and_gate_re
     let (result, export, _out, _repo) = run(Mode::Unreachable, false).await;
     let outcome = result.expect("an internal export is written");
     assert!(outcome.outage_stopped());
-    assert_eq!(outcome.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
     assert!(export.exists());
     // The operator's failure report: structured stderr lines, a file next to the ledger, and
     // nothing of it inside the zip.

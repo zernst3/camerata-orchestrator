@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)]
-//! Real SIGINTs to a real process (#583 review): the stop listener is running from the moment it
-//! is set up, on a thread of its own, so the first Ctrl+C starts the stop and a second one exits at
-//! once with the stop code, even while the pipeline's own thread is blocked.
+//! Real SIGINTs and SIGTERMs to a real process (#583): the stop listener is running from the
+//! moment it is set up, on a thread of its own, so the first Ctrl+C (or SIGTERM) starts the stop,
+//! a second Ctrl+C exits at once with 130, and the process is gone within 10 seconds of the first
+//! signal (130 for Ctrl+C, 143 for SIGTERM) even while the pipeline's own thread is blocked.
 //!
 //! The child is this test binary, run again with an environment variable naming the role it plays.
 
@@ -34,7 +35,7 @@ fn stop_signal_child() {
             drop(stop);
         } else {
             tokio::select! {
-                () = stop => std::process::exit(3),
+                _ = stop => std::process::exit(3),
                 () = tokio::time::sleep(Duration::from_secs(60)) => {}
             }
         }
@@ -69,12 +70,16 @@ fn child(role: &str) -> Child {
 }
 
 fn sigint(c: &Child) {
+    signal(c, "-INT");
+}
+
+fn signal(c: &Child, which: &str) {
     let ok = Command::new("kill")
-        .args(["-INT", &c.id().to_string()])
+        .args([which, &c.id().to_string()])
         .status()
         .unwrap()
         .success();
-    assert!(ok, "kill -INT");
+    assert!(ok, "kill {which}");
 }
 
 /// The child's exit status, waiting at most `limit`.
@@ -105,8 +110,8 @@ fn a_second_ctrl_c_exits_at_once_with_the_stop_code_while_the_pipeline_is_blocke
         .expect("the second Ctrl+C exited the process within seconds");
     assert_eq!(
         status.code(),
-        Some(camerata::inspect_cmd::EXIT_OPERATOR_STOPPED),
-        "{status:?}"
+        Some(130),
+        "a second Ctrl+C exits at once with 130: {status:?}"
     );
 }
 
@@ -123,5 +128,52 @@ fn the_first_ctrl_c_starts_the_stop_and_never_kills_the_process_outright() {
         status.code(),
         Some(3),
         "the stop future resolved: {status:?}"
+    );
+}
+
+/// The stop's window (owner's binding answer, 2026-11-30): after the first Ctrl+C the process is
+/// gone within 10 seconds with 130, even when the pipeline's own thread never yields again.
+#[cfg(unix)]
+#[test]
+fn one_ctrl_c_exits_130_within_ten_seconds_even_while_the_pipeline_is_blocked() {
+    if std::env::var_os(CHILD).is_some() {
+        return;
+    }
+    let mut c = child("blocked");
+    let sent = Instant::now();
+    sigint(&c);
+    let status = exit_within(&mut c, Duration::from_secs(15));
+    let took = sent.elapsed();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(130),
+        "one Ctrl+C ended the process with 130: {status:?} after {took:?}"
+    );
+    assert!(
+        took <= Duration::from_millis(10_500),
+        "the stop took {took:?}, past its 10 second window"
+    );
+}
+
+/// SIGTERM is the same stop, and exits 143, the shell's code for a process ended by SIGTERM.
+#[cfg(unix)]
+#[test]
+fn one_sigterm_exits_143_within_ten_seconds_even_while_the_pipeline_is_blocked() {
+    if std::env::var_os(CHILD).is_some() {
+        return;
+    }
+    let mut c = child("blocked");
+    let sent = Instant::now();
+    signal(&c, "-TERM");
+    let status = exit_within(&mut c, Duration::from_secs(15));
+    let took = sent.elapsed();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(143),
+        "one SIGTERM ended the process with 143: {status:?} after {took:?}"
+    );
+    assert!(
+        took <= Duration::from_millis(10_500),
+        "the stop took {took:?}, past its 10 second window"
     );
 }

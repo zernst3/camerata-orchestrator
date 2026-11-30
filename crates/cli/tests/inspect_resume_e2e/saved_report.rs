@@ -282,7 +282,7 @@ async fn an_outage_run_whose_report_cannot_be_saved_keeps_its_own_exit_code_and_
     let err = resume(&llm, &run_id, Some(export.clone()))
         .await
         .expect_err("the fix stage is still down");
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED, "{err}");
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN, "{err}");
     assert!(
         matches!(err, InspectError::IncompleteRun(_)),
         "the run's own account: {err}"

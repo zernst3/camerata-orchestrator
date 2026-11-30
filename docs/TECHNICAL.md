@@ -4437,15 +4437,38 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
 * `transport` and `rate_limited` parts get one more try at the end of their stage. A `content`
   failure (the model answered and the answer was unusable) is never sent again unchanged. Each
   stage changes the request in its own rounds instead.
-* An outage stops the run (`run_health.rs`): three transport failures in a row that together span
-  at least 120 seconds, or one `auth_or_billing` failure. Every part not yet sent is recorded as
-  not run with class `outage_stop`. A rate limit neither counts toward the streak nor resets it.
+* Above the transport's quick retries sits the long network wait (`crates/llm/src/network_wait.rs`,
+  owner's binding answer 2026-11-30): a call that still fails with a `transport` failure is sent
+  again, the same request, after 30 seconds, then 1, 2, 4 and 8 minutes (`NETWORK_WAIT_STEPS`,
+  `NETWORK_WAIT_TOTAL` = 930 seconds, about 15 minutes). A short drop therefore costs minutes and the
+  run carries on by itself with the result of an uninterrupted run. An `auth_or_billing` failure
+  never waits and ends every other call's wait. The wait sits on the run's model seam
+  (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
+  check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
+  (`agent_finder/api_agent.rs`).
+* An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
+  call of the run got through (a reply replayed from the run's journal never counts as one), three
+  transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`
+  failure. Every part not yet sent is recorded as not run with class `outage_stop`. A rate limit
+  neither counts toward the streak nor resets it. The stop trips the run's control
+  (`operator_stop::RunControl`): every wait ends at its next step, the transport's quick retries read
+  the stop after each sleep, and every later send or batch submit is refused, so nothing reaches the
+  provider after the stop. The run is saved with the stop reason in `run.json`
+  (`incomplete_reasons`) and the command exits 6, the "incomplete, resume me" code; an outage has no
+  code of its own.
+* Once the run is incomplete or stopped, no run-wide stage starts
+  (`ScanReport::cross_repo_stage_refusal`): the group reviewer and the possible-duplicate check
+  refuse unless every repository's finder and fix text are complete, and an `--internal` export of
+  a stopped run is built only from what finished, with no model call. On a resume, a group review
+  batch an earlier process submitted over a partial repo set is never absorbed, and every item
+  fetched from a stale batch is metered on the ledger and against `--max-cost-usd`, matched or not
+  (`stage_batch.rs`, `group_review.rs`).
 * The spend limit stops the run between calls (section 6j). Parts it holds back are recorded as
   not run with class `spend_limit`.
 * A failed or not-run part makes the report incomplete (`ScanReport::incomplete_reasons`). A client
   export of an incomplete run is refused before anything is built, with the message "This
   inspection did not run to completion, so it cannot be exported for a client", and exit code 4
-  (spend limit), 5 (outage) or 6 (anything else). An `--internal` run writes the export and marks it
+  (spend limit) or 6 (anything else, an outage stop included). An `--internal` run writes the export and marks it
   INTERNAL INCOMPLETE (the README line, `manifest.json` `inspection.run_incomplete` and a marking in
   `json/inspection.json`). The release gate refuses such a package for a client even when the files are
   edited by hand (`incomplete_run_problems`).
@@ -5534,8 +5557,19 @@ directory or given twice; `--repo-name` count or format wrong; `--export` parent
 
 **Exit codes of `inspect`** (`inspect_cmd.rs`): 0 complete (or `--resume` of a run that is already
 complete, which says so and does nothing); 1 failure or a refused resume; 3 the release gate refused
-the export (nothing is written); 4 the spend limit stopped the run; 5 an outage stopped the run;
-6 incomplete for another reason (a part failed after its retries and second try).
+the export (nothing is written); 4 the spend limit stopped the run; 6 incomplete, `--resume` finishes
+it (a part failed after its retries and second try, or an outage stopped the run; the stop reason is
+in `run.json`); 130 the operator stopped it with Ctrl+C (or pressed it twice); 143 the operator
+stopped it with SIGTERM. Codes 5 and 7 are retired (owner's binding answer, 2026-11-30).
+
+**Ctrl+C and SIGTERM** (`inspect_cmd/operator_stop.rs`). The listener runs on a thread of its own
+from the start of the command. The first signal calls `RunControl::stop`, the same stop as the app's
+Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
+at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
+in the failure report and in the run's notes. The pipeline is dropped where it stood (the journal
+already holds every reply), and the command exits 130 or 143. The process is gone within
+`STOP_EXIT_WINDOW` (10 seconds) of the first signal: past it, the listener's thread exits with the
+same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143).
 
 **What it prints.** `camerata inspect: wrote <path> (<bytes> bytes), backend: <api|cli>, findings:
 <n>`; `release gate: passed (<n> checks)`; `integrity ledger: <path>`; the token and cost report; the
@@ -8656,7 +8690,8 @@ server crate's own unit tests (`cfg!(test)`); the end-to-end tests under `tests/
 production build and see the warning and the note instead.
 
 **Exit codes of `camerata inspect`.** 0 complete (or resumed a complete run); 1 failure or refused
-resume; 3 release gate refused; 4 spend limit; 5 outage stop; 6 incomplete for another reason.
+resume; 3 release gate refused; 4 spend limit; 6 incomplete, resume it (a failed part or an outage
+stop, the reason in `run.json`); 130 stopped with Ctrl+C; 143 stopped with SIGTERM.
 
 **Standard fixes (D8).** A finding the fix model ANSWERED and the checks (identifier grounding,
 contradiction, methodology leak) turned down in every round, the single-finding retry included, is

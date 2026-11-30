@@ -22,7 +22,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use camerata::inspect_cmd::{
     resume_inspect, run_inspect_pipeline_controlled, InspectArgs, InspectError, InspectOutcome,
-    Seams, EXIT_OUTAGE_STOPPED,
+    Seams, EXIT_INCOMPLETE_RUN,
 };
 use camerata_server::cost_cap::FailureClass;
 use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
@@ -498,7 +498,7 @@ impl Workspace {
         let out = self.run_on(llm, args, control.clone()).await;
         let stopped = match &out {
             Ok(o) => o.outage_stopped(),
-            Err(e) => e.exit_code() == EXIT_OUTAGE_STOPPED,
+            Err(e) => e.exit_code() == EXIT_INCOMPLETE_RUN,
         };
         if stopped {
             assert!(
@@ -707,7 +707,7 @@ async fn a_long_drop_case(from: Stage, test: &str, clones: bool) {
         .await
         .expect("an internal export is written");
     assert!(outcome.outage_stopped(), "{:?}", outcome.incomplete_reasons);
-    assert_eq!(outcome.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
     assert!(down.calls_of(from) > 0, "the drop reached the stage");
     assert_eq!(
         down.after_stop(),
@@ -735,9 +735,25 @@ async fn a_long_drop_case(from: Stage, test: &str, clones: bool) {
         serde_json::from_str(&zip_entry(&export, "manifest.json")).unwrap();
     assert_eq!(manifest["inspection"]["run_incomplete"], true);
 
+    // Saved, with the stop reason in run.json (owner's binding answer, 2026-11-30): the exit code
+    // is the plain incomplete one, so run.json is where a script reads why.
+    let run_id = outcome.run_id.clone().expect("the run was saved");
+    let record = camerata_server::run_store::read_record(&run_id).expect("run.json");
+    assert_eq!(
+        record.status,
+        camerata_server::run_store::RunStatus::Incomplete
+    );
+    assert!(
+        record
+            .incomplete_reasons
+            .iter()
+            .any(|r| r.contains("model provider could not be reached")),
+        "the outage stop is named in run.json: {:?}",
+        record.incomplete_reasons
+    );
+
     // The provider is back: the resume finishes every repo and reviews them once, together.
     let up = Provider::new(&clock, None);
-    let run_id = outcome.run_id.clone().expect("the run was saved");
     let resumed_export = ws.export("resumed.zip");
     let resumed = ws
         .resume(&up, &run_id, &resumed_export)
@@ -855,7 +871,7 @@ async fn after_an_outage_stop_a_client_export_is_refused() {
         .run_args(&llm, args)
         .await
         .expect_err("a client export of a stopped run is refused");
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED, "{err}");
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN, "{err}");
     assert!(!export.exists(), "no package was written for the client");
     assert_eq!(llm.calls_of(Stage::GroupReview), 0);
     assert_eq!(llm.after_stop(), 0);
@@ -883,7 +899,7 @@ async fn an_auth_failure_stops_the_run_without_waiting_for_the_network() {
         .await
         .expect("an internal export is written");
     assert!(outcome.outage_stopped());
-    assert_eq!(outcome.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
     assert_eq!(clock.now(), 0, "an auth failure waited for the network");
     assert_eq!(llm.calls_of(Stage::GroupReview), 0);
 }

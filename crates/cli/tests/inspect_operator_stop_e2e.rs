@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use camerata::inspect_cmd::operator_stop::run_stoppable;
 use camerata::inspect_cmd::{
     resume_inspect, run_inspect_pipeline_controlled, run_inspect_pipeline_with, InspectArgs,
-    InspectError, Seams, EXIT_OPERATOR_STOPPED,
+    InspectError, Seams, StopSignal, EXIT_INTERRUPTED,
 };
 use camerata_server::ai_audit::{BatchApi, BatchSeam};
 use camerata_server::llm::{
@@ -332,6 +332,7 @@ async fn stopped_run(
     let stop = async move {
         p.live.notified().await;
         *at.lock().unwrap() = Some(Instant::now());
+        StopSignal::Interrupt
     };
     let result = run_stoppable(stop, |control| {
         run_inspect_pipeline_controlled(
@@ -345,7 +346,7 @@ async fn stopped_run(
     .await;
     let took = pressed.lock().unwrap().expect("the stop fired").elapsed();
     let err = result.expect_err("a stopped run is not a finished one");
-    assert_eq!(err.exit_code(), EXIT_OPERATOR_STOPPED, "{err}");
+    assert_eq!(err.exit_code(), EXIT_INTERRUPTED, "{err}");
     assert!(!export.exists(), "a stopped run writes no export");
     let InspectError::StoppedByOperator(stopped) = err else {
         panic!("not an operator stop: {err}")

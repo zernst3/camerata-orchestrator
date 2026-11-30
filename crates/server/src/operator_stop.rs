@@ -31,9 +31,11 @@ use serde::{Deserialize, Serialize};
 use crate::ai_audit::BatchApi;
 use crate::failure::{FailureClass, LlmCallFailure};
 
-/// The longest the stop waits on the provider to cancel one batch. A cancel that does not answer
-/// in time is recorded as not canceled, so the operator knows to cancel it by hand.
-pub const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest the stop waits on the provider to cancel one batch (the cancels run at once, side
+/// by side). A cancel that does not answer in time is recorded as not canceled, so the operator
+/// knows to cancel it by hand. Seven seconds leaves the rest of the command line's 10 second exit
+/// window (owner's binding answer, 2026-11-30) to write the failure report and the run record.
+pub const CANCEL_TIMEOUT: Duration = Duration::from_secs(7);
 
 /// What a refused send says, once the run was stopped.
 pub const STOPPED_TEXT: &str = "the operator stopped this inspection before this part was sent";

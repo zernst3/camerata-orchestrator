@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use camerata::inspect_cmd::{
     resume_inspect, run_inspect_pipeline_with, InspectArgs, InspectError, InspectOutcome, Seams,
-    EXIT_INCOMPLETE_RUN, EXIT_OUTAGE_STOPPED, EXIT_RELEASE_BLOCKED,
+    EXIT_INCOMPLETE_RUN, EXIT_RELEASE_BLOCKED,
 };
 use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
 use camerata_server::run_store::journal::classify;
@@ -775,7 +775,7 @@ async fn a_resume_after_a_failed_sub_pass_equals_the_uninterrupted_run() {
         .await
         .expect_err("a client export of a run with a failed part is refused");
     // The fix calls fail like an unreachable provider, three in a row: the outage stop.
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN);
     assert!(!export.exists(), "no zip is written for a client");
     let run_id = the_run_id(&err);
     let record = camerata_server::run_store::read_record(&run_id).unwrap();
@@ -941,7 +941,7 @@ async fn a_resume_after_a_failed_scan_pass_equals_the_uninterrupted_run() {
     let err = run(&flaky, &[repo.path()], &["acme/one"], &export)
         .await
         .expect_err("refused");
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN);
     assert!(!export.exists());
     let run_id = the_run_id(&err);
     flaky.set(Outage::default());
@@ -986,7 +986,7 @@ async fn a_resume_of_two_repos_with_a_failure_in_each_equals_the_uninterrupted_r
     let err = run(&flaky, &[c.path(), d.path()], &names, &export)
         .await
         .expect_err("refused");
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN);
     let run_id = the_run_id(&err);
     flaky.set(Outage::default());
     let outcome = resume(&flaky, &run_id, Some(export.clone()))
