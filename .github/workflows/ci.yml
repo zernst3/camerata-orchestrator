@@ -6,7 +6,8 @@ name: CI
 #
 # Every gate is its own job, so they run in parallel (issue #340):
 #
-#   paths, fmt, clippy, self-measurement, doctests, deny, strict-frontier   start at once
+#   paths, fmt, clippy, self-measurement, doctests, deny, strict-frontier,
+#   clean-container                                                         start at once
 #   build                    compiles every test binary ONCE into a nextest archive
 #   test (partitions 1..N)   need `build`; each runs 1/N of the tests from the archive, except
 #                            the two very long tests
@@ -356,6 +357,30 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # Gate 4d: a clean machine completes an inspection, PDF included (#587). The test runs inside a
+  # bare Ubuntu image with no python3, node, git, typst or ruff: every scan tool and runtime
+  # comes from Camerata's tooling folder (seeded by the fixture source, offline), and the PDF is
+  # rendered by the pinned Typst, installed from the official release file through its real pin
+  # and checksum. See scripts/ci-clean-container-inspection.sh.
+  clean-container:
+    name: Clean container inspection (no python3, node, git, typst or ruff)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        run: ./scripts/ci-free-disk.sh
+      - name: Install system packages
+        run: ./scripts/ci-apt-deps.sh
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Clean container inspection
+        run: ./scripts/ci-gate.sh "Clean container inspection" ./scripts/ci-clean-container-inspection.sh
+
   # Gate 4c: doctests. nextest does not run them, so they run here, in parallel with the rest.
   doctests:
     name: Doctest gate
@@ -384,7 +409,7 @@ jobs:
   # tests of the run into the job summary.
   govern:
     name: Camerata governs its own code
-    needs: [paths, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests, deny]
+    needs: [paths, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests, deny, clean-container]
     if: always()
     runs-on: ubuntu-latest
     steps:

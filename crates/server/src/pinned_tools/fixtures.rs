@@ -471,3 +471,30 @@ pub async fn seed_fakes_under_the_real_pins(tooling: &Path) {
         .unwrap_or_else(|refusal| panic!("seeding the fake tools: {refusal}"));
     assert!(source.fetched().is_empty(), "seeding downloads nothing");
 }
+
+/// Replace the Typst in a seeded `tooling` folder with the REAL Typst release, installed through
+/// the REAL pin: `archive` (the official release file, which the caller fetched) is served by a
+/// fixture source at the pin's own URL, and the install checks it against the pin's SHA-256 like
+/// any first run. Returns the installed binary. The clean-container proof uses it, so its PDF is
+/// rendered by the pinned Typst and nothing else.
+pub async fn seed_real_typst_from_archive(tooling: &Path, archive: Vec<u8>) -> PathBuf {
+    let real = pins::pins(Artifact::Typst);
+    let platform = Platform::current().expect("the real Typst is pinned for this machine");
+    let pin = real
+        .for_platform(platform)
+        .expect("the real pins cover every platform");
+    let _ = std::fs::remove_dir_all(super::fetch::install_dir(tooling, real));
+    let source = Arc::new(FakeSource::default());
+    source.serve(pin.url, archive);
+    let env = ToolEnv::new(tooling, Some(platform), source.clone());
+    let typst = env
+        .ensure(Artifact::Typst)
+        .await
+        .unwrap_or_else(|e| panic!("the real Typst archive did not install under its pin: {e}"));
+    assert_eq!(
+        source.fetched(),
+        vec![pin.url.to_string()],
+        "fetched at the pin's URL"
+    );
+    typst
+}
