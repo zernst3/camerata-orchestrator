@@ -108,6 +108,7 @@ exceptions = [
     { crate = "camerata-deploy", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-fleet", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-gateway", allow = ["PolyForm-Noncommercial-1.0.0"] },
+    { crate = "camerata-key-reader", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-intake", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-linter-registry", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-liveness", allow = ["PolyForm-Noncommercial-1.0.0"] },
