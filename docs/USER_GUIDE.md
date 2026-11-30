@@ -2767,7 +2767,8 @@ dependency ships the fix and the registry is not asked, so the fix names the low
 the package with the advisory and offers an override as the alternative. A package no direct
 dependency reaches gets an override fix, and an advisory with no fixed version yet gets its own fix.
 Direct and transitive status is read from `package-lock.json` (lockfile version 2 and 3) and classic
-`yarn.lock`, each with the `package.json` beside it; other lockfiles group by package. The grouping
+`yarn.lock`, each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a dependency fix's places by package in a lockfile, not by advisory,
+and a fix whose advisories were all carried by the baseline or waived is not a fix to do. The grouping
 is deterministic, uses no model, and `--recheck-saved` applies it to a saved inspection. It stores
 the result on each row, so a saved report regroups without the folders again. The Fix ids of the
 dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
