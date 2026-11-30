@@ -288,23 +288,25 @@ fn subgroup_facts_with(
         if !dep_in_group.is_empty() {
             // An advisory the baseline or a waiver carries is shown in the Fix (it is still a row
             // of the group) and is never a change to make: it drives no severity, no order and
-            // no place count, as a suppressed problem row drives none. The Fix plan leaves out a
-            // Fix of only such advisories, so `open` is empty only for a Fix nobody reads.
+            // no place count, as a suppressed problem row drives none. A Fix of only such advisories
+            // has nothing still to fix: `open` is empty, and its severity and order are read from
+            // all of its advisories (the Fix plan leaves it out, so only the sheets that list
+            // every Fix show them).
             let is_open = |d: &&DepRow| !crate::finding_status::is_suppressed(&d.status);
-            let driving: Vec<&DepRow> = if dep_in_group.iter().any(&is_open) {
-                dep_in_group
-                    .iter()
-                    .copied()
-                    .filter(|d| is_open(d))
-                    .collect()
-            } else {
-                dep_in_group.clone()
-            };
-            let rank = driving
+            let driving: Vec<&DepRow> = dep_in_group
                 .iter()
-                .map(|d| severity_rank(&d.severity))
-                .min()
-                .unwrap_or(3);
+                .copied()
+                .filter(|d| is_open(d))
+                .collect();
+            let rank = (if driving.is_empty() {
+                &dep_in_group
+            } else {
+                &driving
+            })
+            .iter()
+            .map(|d| severity_rank(&d.severity))
+            .min()
+            .unwrap_or(3);
             let severity = severity_title(rank).to_string();
             let site_of_dep = |d: &&DepRow| SiteFact {
                 site_id: d.facts.site_id.clone(),
@@ -358,7 +360,15 @@ fn subgroup_facts_with(
                 rule_title: "Known vulnerable dependency".to_string(),
                 citation: String::new(),
                 category: "Dependencies".to_string(),
-                class: class_of_fix(open_sites.iter().map(|s| s.class)),
+                class: class_of_fix(
+                    (if open_sites.is_empty() {
+                        &sites
+                    } else {
+                        &open_sites
+                    })
+                    .iter()
+                    .map(|s| s.class),
+                ),
                 severity,
                 live: sites,
                 open: open_sites,

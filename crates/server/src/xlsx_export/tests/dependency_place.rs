@@ -2,6 +2,7 @@
 //! in the workbook's Fix (#610). Every test runs the real path: the rows are regrouped by
 //! `settle_dependency_upgrades` before they are exported, as a scan and a recheck do.
 
+use super::tables::Cell;
 use super::*;
 
 fn advisory_at(lock: &str, coord: &str, severity: &str, id: &str) -> Finding {
@@ -210,18 +211,78 @@ fn a_dependency_fix_with_one_live_advisory_among_suppressed_ones_is_in_the_plan(
     assert_eq!(fix.open.len(), 1);
 }
 
+/// The "Go to" cell of the one dependency Fix on the Fix plan, and the Dependencies rows (sorted,
+/// as the sheet prints them) its link can land on.
+fn go_cell_and_deps(report: ScanReport) -> (Cell, Vec<(String, bool)>) {
+    let mut report = report;
+    report.assign_site_keys();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &[]);
+    let sealed = report.seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let (rows, deps) = partition_rows_for(&reviewed, None, &HashMap::new(), false);
+    let groups =
+        subgroups::in_plan_order(subgroups::fix_facts(&reviewed, &rows, &deps, None, false));
+    let sorted = sheets::sorted_deps(&deps);
+    let lay = sheets::Layout::new(&rows, &groups, &sorted, false, false);
+    let table = sheets::fix_plan_table(&lay, "");
+    let col = table
+        .cols
+        .iter()
+        .position(|c| c.header == vocabulary::H_GO_TO_PLACES)
+        .expect("the Go to column");
+    assert_eq!(table.rows.len(), 1, "one Fix in the plan");
+    let deps_listed = sorted
+        .iter()
+        .map(|d| {
+            (
+                d.advisory.clone(),
+                crate::finding_status::is_suppressed(&d.status),
+            )
+        })
+        .collect();
+    (table.rows[0][col].clone(), deps_listed)
+}
+
 #[test]
-fn the_plan_link_of_a_dependency_fix_counts_advisories_not_places() {
+fn the_plan_link_counts_distinct_advisories_still_to_fix_once_each() {
+    // One advisory found in two lockfiles, and a second advisory in one: three rows, two advisories.
     let report = report_with(
         vec![
-            advisory("qs@6.0.1", "high", "G1"),
-            advisory("qs@6.0.1", "high", "G2"),
-            advisory("qs@6.0.1", "high", "G3"),
+            advisory_at("a/package-lock.json", "qs@6.0.1", "high", "GHSA-1"),
+            advisory_at("b/package-lock.json", "qs@6.0.1", "high", "GHSA-1"),
+            advisory_at("a/package-lock.json", "qs@6.0.1", "high", "GHSA-2"),
         ],
         vec![],
     );
-    let (_, fix) = one_fix(report);
-    assert_eq!(fix.open_site_total, 1, "one package in one lockfile");
-    assert_eq!(sheets::dependency_go_text(fix.open.len()), "3 advisories");
+    let (cell, _) = go_cell_and_deps(report);
+    match cell {
+        Cell::Link { text, .. } => assert_eq!(text, "2 advisories"),
+        other => panic!("the cell is not a link: {other:?}"),
+    }
     assert_eq!(sheets::dependency_go_text(1), "1 advisory");
+}
+
+#[test]
+fn the_plan_link_of_a_mixed_fix_lands_on_the_first_advisory_still_to_fix() {
+    // The carried High sorts first on the Dependencies sheet; the link must skip it.
+    let report = report_with(
+        vec![
+            carried(advisory("qs@6.0.1", "high", "GHSA-1")),
+            advisory("qs@6.0.1", "medium", "GHSA-2"),
+        ],
+        vec![],
+    );
+    let (cell, listed) = go_cell_and_deps(report);
+    assert!(listed[0].1, "the carried advisory is first on the sheet");
+    match cell {
+        Cell::Link { row, text, .. } => {
+            let first_open = listed
+                .iter()
+                .position(|(_, suppressed)| !suppressed)
+                .unwrap();
+            assert_eq!(row as usize, first_open + 1, "a row still to fix");
+            assert_eq!(text, "1 advisory");
+        }
+        other => panic!("the cell is not a link: {other:?}"),
+    }
 }

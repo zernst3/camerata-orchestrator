@@ -346,6 +346,10 @@ struct DepRow {
     /// active, so an export written before the field has the same shape.
     #[serde(default, skip_serializing_if = "status_is_active")]
     status: String,
+    /// The advisory's id (`GHSA-...`), to count an advisory found in two lockfiles once. Not
+    /// exported: the Dependencies sheet has one row for each advisory in each lockfile.
+    #[serde(skip)]
+    advisory_id: String,
 }
 
 fn status_is_active(status: &String) -> bool {
@@ -522,6 +526,11 @@ fn partition_rows_for(
                     .unwrap_or("")
                     .to_string(),
                 status: f.status.clone(),
+                advisory_id: f
+                    .captures
+                    .get(crate::dep_audit::ADVISORY_CAPTURE)
+                    .cloned()
+                    .unwrap_or_else(|| f.detail.clone()),
             });
             continue;
         }
