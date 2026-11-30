@@ -6,7 +6,7 @@ name: CI
 #
 # Every gate is its own job, so they run in parallel (issue #340):
 #
-#   paths, fmt, clippy, self-measurement, doctests, deny, strict-frontier   start at once
+#   paths, filesize, fmt, clippy, self-measurement, doctests, deny, strict-frontier   start at once
 #   build                    compiles every test binary ONCE into a nextest archive
 #   test (partitions 1..N)   need `build`; each runs 1/N of the tests from the archive, except
 #                            the two very long tests
@@ -54,6 +54,51 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Personal path gate
         run: ./scripts/ci-gate.sh "Personal path gate" ./scripts/check-personal-paths.sh
+
+  # Gate 0b: the file size ratchet (issue #278). A tracked .rs file over 2,000 lines must be on
+  # scripts/file-size-exceptions.txt and may not grow; against the base the list may only
+  # shrink and a newly added .rs file is capped at 1,500 lines. Full history, so the base
+  # commit is in the clone. Seconds long and needs no toolchain.
+  filesize:
+    name: File size gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      # The gate's own tests first, so a broken gate cannot pass the tree by accident.
+      - name: File size gate self-test
+        run: ./scripts/ci-gate.sh "File size gate self-test" ./scripts/test-check-file-sizes.sh
+      # The base is the target branch on a pull request and the previous tip on a push. The
+      # first push of a new branch has no previous tip (all zeros), and a force push can leave
+      # it outside the clone: then only the base checks are skipped, with a notice, and the
+      # pull request run still makes them. Values come in through env, never pasted into the
+      # script, so a branch name cannot inject shell.
+      - name: File size gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base="origin/$BASE_REF"
+          else
+            base="$BEFORE"
+          fi
+          skip=''
+          case "$base" in
+            *[!0]*) ;;
+            *) skip='No base commit (first push of a branch)' ;;
+          esac
+          if [ -z "$skip" ] && ! git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
+            skip="Base $base is not in the clone (force push?)"
+          fi
+          if [ -n "$skip" ]; then
+            echo "::notice title=File size gate::${skip}: base checks skipped, size checks still run"
+            ./scripts/ci-gate.sh "File size gate" ./scripts/check-file-sizes.sh
+          else
+            ./scripts/ci-gate.sh "File size gate" ./scripts/check-file-sizes.sh "$base"
+          fi
 
   # Gate 1: formatting is mechanically enforced (no "looks fine to me"). Needs rustfmt only,
   # so no system packages, no cache and no build.
@@ -384,7 +429,7 @@ jobs:
   # tests of the run into the job summary.
   govern:
     name: Camerata governs its own code
-    needs: [paths, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests, deny]
+    needs: [paths, filesize, fmt,clippy, self-measurement, build, test, test-long, verify-tests, doctests, deny]
     if: always()
     runs-on: ubuntu-latest
     steps:
