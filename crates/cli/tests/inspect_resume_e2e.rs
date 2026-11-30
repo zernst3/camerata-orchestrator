@@ -1176,9 +1176,14 @@ mod batch {
             items
                 .iter()
                 .map(|item| {
+                    // A row as the Message Batches client parses it: the batch backend, and the
+                    // model that answered (the one the item asked for).
+                    let mut response = self.0.model.answer(&request_of(item))?;
+                    response.model.clone_from(&item.params.model);
+                    response.backend = "api/batch".to_string();
                     Ok(BatchResultRow {
                         custom_id: item.custom_id.clone(),
-                        response: Some(self.0.model.answer(&request_of(item))?),
+                        response: Some(response),
                         error: None,
                         billed: None,
                     })

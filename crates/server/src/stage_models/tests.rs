@@ -160,3 +160,50 @@ fn a_partial_record_stays_partial_through_a_save_and_a_later_stage() {
     let full = RecordedStageModels::from_telemetry(&later.snapshot(0));
     assert!(!serde_json::to_string(&full).unwrap().contains("partial"));
 }
+
+/// Work a newer step does on a saved run (the app's rescan of alternatives re-runs scan passes,
+/// alternatives, calibration and detail for a few rules) ADDS its calls to the run's stages: the
+/// stages the first build ran keep their models, and the new calls are listed too.
+#[test]
+fn later_calls_on_a_saved_run_add_to_its_stages() {
+    let first = StageMeter::default();
+    first.record(Stage::ScanPass, &call("acme-scan", "api/batch"));
+    first.record(Stage::ScanPass, &call("acme-scan", "api/batch"));
+    first.record(Stage::GroupReview, &call("acme-review", "api"));
+    let saved = RecordedStageModels::from_telemetry(&first.snapshot(0));
+
+    let rescan = StageMeter::default();
+    rescan.record(Stage::ScanPass, &call("acme-other-scan", "api"));
+    rescan.record(Stage::Alternatives, &call("acme-alt", "api"));
+    let folded = RecordedStageModels::with_later_calls(Some(&saved), &rescan.snapshot(0));
+    assert!(!folded.partial);
+    assert_eq!(
+        folded.stages.iter().map(|s| s.stage).collect::<Vec<_>>(),
+        vec![Stage::ScanPass, Stage::Alternatives, Stage::GroupReview]
+    );
+    let scan = folded.stage(Stage::ScanPass).expect("the scan stays");
+    assert_eq!(
+        scan.models,
+        map(&[("acme-scan", 2), ("acme-other-scan", 1)])
+    );
+    assert_eq!(scan.modes, map(&[("batch", 2), ("live", 1)]));
+    assert_eq!(
+        folded.stage(Stage::GroupReview),
+        saved.stage(Stage::GroupReview),
+        "a stage the later work did not run is unchanged"
+    );
+    assert_eq!(
+        folded.stage(Stage::Alternatives).map(|s| s.models.clone()),
+        Some(map(&[("acme-alt", 1)]))
+    );
+
+    // A run saved before the record existed starts a partial record of the later calls.
+    let older = RecordedStageModels::with_later_calls(None, &rescan.snapshot(0));
+    assert!(older.partial);
+    assert_eq!(older.stages.len(), 2);
+
+    // Later work that called no model leaves the record as it was.
+    let idle =
+        RecordedStageModels::with_later_calls(Some(&saved), &StageMeter::default().snapshot(0));
+    assert_eq!(idle, saved);
+}

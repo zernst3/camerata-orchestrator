@@ -130,6 +130,11 @@ impl RecordedStageModels {
         }
     }
 
+    /// The record after later work on a saved run (STUB, #584 round 2 red run).
+    pub fn with_later_calls(saved: Option<&Self>, _fresh: &StageTelemetry) -> Self {
+        saved.cloned().unwrap_or_default()
+    }
+
     /// The record of `stage`, when the run made a call in it.
     pub fn stage(&self, stage: Stage) -> Option<&StageModelRecord> {
         self.stages.iter().find(|s| s.stage == stage)

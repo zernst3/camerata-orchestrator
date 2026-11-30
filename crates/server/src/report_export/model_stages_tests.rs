@@ -610,3 +610,72 @@ fn an_older_run_names_a_stage_a_newer_build_ran_later() {
     );
     assert_eq!(stages.note.as_deref(), Some(OLDER_RUN_NOTE));
 }
+
+// ── The resumed run reads like the uninterrupted one; no empty model is printed ────────────────
+
+/// A batch stage's live calls (the cache warm call, a live second try) are part of its batch
+/// work: the stage reads "batch" with them or without them. A resumed run skips the warm call,
+/// so without this its export differed from the uninterrupted run's.
+#[test]
+fn a_batch_stage_that_warmed_its_cache_live_reads_batch() {
+    let stages_of = |warmed: bool| {
+        let meter = StageMeter::default();
+        if warmed {
+            meter.record(Stage::GroupReview, &call("acme-review-model", "api"));
+        }
+        meter.record(Stage::GroupReview, &call("acme-review-model", "api/batch"));
+        let mut report = report_with(vec![finding("SEC-1", "a.rs", 1, "high")], vec!["SEC-1"]);
+        report
+            .ledger
+            .record_model_stages(RecordedStageModels::from_telemetry(&meter.snapshot(0)));
+        lines(&model_stages(&report))
+    };
+    assert_eq!(
+        stages_of(true),
+        vec!["Group review: acme-review-model, batch."]
+    );
+    assert_eq!(stages_of(false), stages_of(true));
+}
+
+/// A client stage made of a batch stage and a live one still says both: the finder's scan
+/// passes ran in batch and the agent finder live.
+#[test]
+fn a_client_stage_of_a_batch_and_a_live_stage_reads_batch_and_live() {
+    let json = pdf_data(&run_with_mixed_stages());
+    assert_eq!(
+        json.cover.model_stages.stages[0].line,
+        "Finder: acme-scan-model, batch and live."
+    );
+}
+
+/// A response that did not say which model answered (an empty model id) never prints as an
+/// empty name: a stage with no named model reads "model not recorded", and a stage with one
+/// lists only the named one.
+#[test]
+fn an_empty_model_id_is_never_printed() {
+    let meter = StageMeter::default();
+    meter.record(Stage::ScanPass, &call("", "api/batch"));
+    meter.record(Stage::Calibration, &call("", "api"));
+    meter.record(Stage::Calibration, &call("acme-cal-model", "api"));
+    let mut report = report_with(vec![finding("SEC-1", "a.rs", 1, "high")], vec!["SEC-1"]);
+    report
+        .ledger
+        .record_model_stages(RecordedStageModels::from_telemetry(&meter.snapshot(0)));
+    let stages = model_stages(&report);
+    assert_eq!(
+        lines(&stages),
+        vec![
+            "Finder: model not recorded.",
+            "Calibration: acme-cal-model, live.",
+        ]
+    );
+    assert_eq!(stages.stages[0].status, "not_recorded");
+    for stage in &stages.stages {
+        assert!(
+            stage.models.iter().all(|m| !m.trim().is_empty()),
+            "{stage:?}"
+        );
+        assert!(!stage.line.contains(": ,"), "{}", stage.line);
+        assert!(!stage.line.contains("  "), "{}", stage.line);
+    }
+}
