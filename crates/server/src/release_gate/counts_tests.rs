@@ -1259,7 +1259,8 @@ fn every_surface_gives_a_fix_the_one_order_and_the_gate_passes() {
         (1, 0, 1, 1, 1),
         "{p:?}"
     );
-    // The summary, the box of three things and the fix lines say First for the one fix to do.
+    // The summary, the box of three things and the fix lines say First for the one fix to act on
+    // and Needs a decision for the held one.
     assert!(
         report
             .executive_summary
@@ -1285,7 +1286,8 @@ fn every_surface_gives_a_fix_the_one_order_and_the_gate_passes() {
         ["First", "Needs a decision"]
     );
     assert!(lines.iter().all(|l| !l.fix_id.is_empty()));
-    // The workbook: one Fix plan row, First; All problems says each place's own word.
+    // The workbook: two Fix plan rows, First and Needs a decision; All problems says each place's
+    // own word.
     let xlsx = &entries[&xlsx_name()];
     let plan = super::archive::xlsx_sheet_grid(xlsx, "Fix plan").unwrap();
     let order = plan[0].iter().position(|h| h == "Fix order").unwrap();
@@ -2419,9 +2421,10 @@ fn the_headline_counts_the_fixes_the_plan_lists_and_states_the_accepted_ones_in_
         ["0", "2", "0", "0", "2"]
     );
     assert!(
-        start
-            .iter()
-            .any(|r| r.first().is_some_and(|c| c == "Not counted above") && r[1] == ACCEPTED_WORDS),
+        start.iter().any(|r| r
+            .first()
+            .is_some_and(|c| c == "Fixes with nothing left to do")
+            && r[1] == ACCEPTED_WORDS),
         "{start:?}"
     );
     let problems = counts_problems(&entries, &report);
@@ -2622,5 +2625,40 @@ fn the_fix_sentences_use_one_verb_and_name_advisories() {
     assert_eq!(
         report.scorecard.footnote,
         "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers."
+    );
+}
+
+#[test]
+fn a_held_fixs_ticket_opens_with_the_decision_line_and_an_ordinary_one_does_not() {
+    let mut held = plain_row("SYN-B-1", "src/b.rs", 9, "high");
+    held.needs_review = true;
+    let (entries, _) =
+        package_of_rows(vec![held, plain_row("SYN-C-1", "src/c.rs", 7, "high")], &[]);
+    let tickets: Vec<csv::StringRecord> =
+        csv::Reader::from_reader(entries["csv/tickets.csv"].as_slice())
+            .records()
+            .map(|r| r.unwrap())
+            .collect();
+    assert_eq!(tickets.len(), 2);
+    let marked: Vec<&csv::StringRecord> = tickets
+        .iter()
+        .filter(|t| t[1].starts_with("Needs a decision before work starts: "))
+        .collect();
+    assert_eq!(
+        marked.len(),
+        1,
+        "exactly the held Fix's ticket: {tickets:?}"
+    );
+    let first_line = marked[0][1].lines().next().unwrap();
+    assert!(
+        first_line.len() > "Needs a decision before work starts: ".len(),
+        "the line says why: {first_line}"
+    );
+    assert!(
+        tickets
+            .iter()
+            .filter(|t| !t[1].starts_with("Needs a decision"))
+            .all(|t| !t[1].contains("Needs a decision before work starts")),
+        "an ordinary ticket carries no such line"
     );
 }

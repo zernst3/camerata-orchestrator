@@ -275,7 +275,7 @@ pub const FIXES_ROW: &str = "Fixes";
 /// The note under the Fixes row.
 pub const FIXES_BY_SEVERITY_NOTE: &str = "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area.";
 /// The Start here row that states the Fixes the headline leaves out, in words.
-pub const FIXES_NOT_COUNTED: &str = "Not counted above";
+pub const FIXES_NOT_COUNTED: &str = "Fixes with nothing left to do";
 pub const H_AREAS: &str = "Areas";
 pub const H_RULE: &str = "Rule";
 pub const H_RULES: &str = "Rules";
@@ -594,6 +594,16 @@ pub fn fix_covers(is_dependency: bool, advisories: usize, places: usize) -> Stri
     }
 }
 
+/// The first line of the ticket of a Fix that waits for a decision.
+pub fn needs_a_decision_line(why: &str) -> String {
+    let why = if why.is_empty() {
+        "a reviewer has not ruled on it yet"
+    } else {
+        why
+    };
+    format!("Needs a decision before work starts: {why}")
+}
+
 /// The same facts as a ticket line: "Covers: 2 places in one change." or "Covers: 2 advisories in
 /// 1 place (one package upgrade)."
 pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize) -> String {
@@ -773,7 +783,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Fix order",
-        "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones.",
+        "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only.",
         "Fix plan; All problems; Needs a decision",
     ),
     e(
@@ -789,6 +799,11 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Later",
         "Fix order: plan this fix after the Next ones. The low fixes.",
+        "Fix plan; All problems",
+    ),
+    e(
+        "Information only",
+        "A fix or a place with nothing to change now, only something to read. A fix that is information only is a Fix plan row and is counted with the fixes to do.",
         "Fix plan; All problems",
     ),
     e(
@@ -818,8 +833,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Needs a decision",
-        "A reviewer must rule on the problem before you act on it.",
-        "The Needs a decision sheet; the column of that name on All problems",
+        "A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do.",
+        "The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan",
     ),
     e(
         "Ruled out",

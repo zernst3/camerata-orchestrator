@@ -1841,10 +1841,19 @@ fn a_no_carried_from_an_earlier_run_still_has_its_card() {
 
 // ── the Fix counts in the review shell (#626) ──────────────────────────────────────────────
 
+fn shell_fixes_with(
+    reviewed: &crate::report_export::ReviewedReport,
+    cache: &super::FixCountsCache,
+) -> camerata_api_types::review_view::FixHeadline {
+    super::test_support::compose_with(reviewed, &Stores::default(), Some(cache), |c| {
+        c.shell().fixes
+    })
+}
+
 fn shell_fixes(
     reviewed: &crate::report_export::ReviewedReport,
 ) -> camerata_api_types::review_view::FixHeadline {
-    compose(reviewed, &Stores::default(), |c| c.shell().fixes)
+    shell_fixes_with(reviewed, &super::FixCountsCache::new())
 }
 
 fn report_fixes(
@@ -1886,7 +1895,7 @@ fn the_shell_fixes_equal_the_report_counts_on_one_fixture() {
 }
 
 #[test]
-fn a_decision_changes_the_shell_fixes_so_the_cache_is_not_stale() {
+fn a_second_read_hits_the_cache_and_a_decision_misses_it() {
     let sealed = sealed(
         vec![
             row("SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs", 5, "high"),
@@ -1894,14 +1903,13 @@ fn a_decision_changes_the_shell_fixes_so_the_cache_is_not_stale() {
         ],
         |_| {},
     );
+    let cache = super::FixCountsCache::new();
     let before = apply_overlay(&sealed, &[], &[], &[]);
-    let first = shell_fixes(&before);
+    let first = shell_fixes_with(&before, &cache);
     assert_eq!(first.to_do, 2);
-    assert_eq!(
-        shell_fixes(&before),
-        first,
-        "the second read is the cached one"
-    );
+    assert_eq!(cache.walks(), 1, "the first read walks the report");
+    assert_eq!(shell_fixes_with(&before, &cache), first);
+    assert_eq!(cache.walks(), 1, "the second read is a hit");
     let key = key_of(&sealed, "src/a.rs");
     let ruled = apply_overlay(
         &sealed,
@@ -1909,65 +1917,87 @@ fn a_decision_changes_the_shell_fixes_so_the_cache_is_not_stale() {
         &[],
         &[],
     );
-    let after = shell_fixes(&ruled);
+    let after = shell_fixes_with(&ruled, &cache);
+    assert_eq!(cache.walks(), 2, "a decision is a miss");
     assert_eq!(after.to_do, 1, "{after:?}");
     assert_eq!(after, report_fixes(&ruled));
 }
 
 #[test]
-fn the_fix_counts_of_a_thirty_thousand_site_review_shell_are_cached_after_one_walk() {
+fn the_cache_key_changes_with_the_engine_version_the_corpus_free_inputs_and_the_stored_fixes() {
+    let rows = || {
+        vec![
+            row("SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs", 5, "high"),
+            row("SEC-AUTHZ-4", "src/z.rs", 5, "high"),
+        ]
+    };
+    let with_fixes = |r: &mut crate::onboard::ScanReport| {
+        let findings = r.findings.clone();
+        if let Some(t) = r.tree.as_mut() {
+            t.refresh_fixes(&findings);
+        }
+    };
+    let a = apply_overlay(&sealed(rows(), with_fixes), &[], &[], &[]);
+    assert!(
+        !a.report().tree.as_ref().unwrap().fixes.is_empty(),
+        "anti-vacuity: the tree stores Fixes"
+    );
+    let key = |r: &crate::report_export::ReviewedReport, v: &str| super::fix_counts_key(r, None, v);
+    assert_eq!(key(&a, "1"), key(&a, "1"));
+    assert_ne!(key(&a, "1"), key(&a, "2"), "the engine version");
+    // The same rows grouped another way (a regroup): the group path, and with it the Fixes the
+    // tree stores, are part of the key.
+    let regrouped = apply_overlay(
+        &sealed(
+            {
+                let mut r = rows();
+                r[0].group_path = vec![
+                    "cat:other".to_string(),
+                    "rule:other".to_string(),
+                    "sub:other/0".to_string(),
+                ];
+                r
+            },
+            with_fixes,
+        ),
+        &[],
+        &[],
+        &[],
+    );
+    assert_ne!(key(&a, "1"), key(&regrouped, "1"), "the grouping");
+    let severity = apply_overlay(
+        &sealed(
+            {
+                let mut r = rows();
+                r[0].severity = "low".to_string();
+                r
+            },
+            with_fixes,
+        ),
+        &[],
+        &[],
+        &[],
+    );
+    assert_ne!(key(&a, "1"), key(&severity, "1"), "a row's severity");
+}
+
+#[test]
+fn the_fix_counts_of_a_thirty_thousand_site_review_shell_are_worked_out_once() {
     let sealed = thirty_thousand();
     let reviewed = apply_overlay(&sealed, &[], &[], &[]);
-    super::clear_fix_counts_cache();
+    let cache = super::FixCountsCache::new();
     let t = Instant::now();
-    let (cold_counts, warm_counts, shell_time, first) =
-        compose(&reviewed, &Stores::default(), |c| {
-            let t = Instant::now();
-            let first = c.fix_headline();
-            let cold_counts = t.elapsed();
-            let t = Instant::now();
-            let again = c.fix_headline();
-            let warm_counts = t.elapsed();
-            assert_eq!(again, first);
-            let t = Instant::now();
-            let shell = c.shell();
-            assert_eq!(shell.fixes, first);
-            (cold_counts, warm_counts, t.elapsed(), first)
-        });
-    let total_cold = t.elapsed();
-    // The shell WITH the counts, held to the tree view's budget: the fastest of three composes,
-    // the counts cached after the first read as they are between two reads of one report.
-    let mut fastest = std::time::Duration::MAX;
-    for _ in 0..3 {
-        let t = Instant::now();
-        let shell = compose(&reviewed, &Stores::default(), |c| c.shell());
-        assert_eq!(shell.fixes, first);
-        fastest = fastest.min(t.elapsed());
+    let first = shell_fixes_with(&reviewed, &cache);
+    let first_shell = t.elapsed();
+    for _ in 0..2 {
+        assert_eq!(shell_fixes_with(&reviewed, &cache), first);
     }
-    eprintln!(
-        "30,000 sites: Fix counts cold {cold_counts:?}, cached {warm_counts:?}; shell after the counts {shell_time:?}; first compose with the counts {total_cold:?}; shell with the counts, fastest of three {fastest:?}; {first:?}"
-    );
+    eprintln!("30,000 sites: first shell with the Fix counts {first_shell:?}, {first:?}");
     assert!(first.to_do > 0, "{first:?}");
-    // The cached read of the counts is a pass over the rows' hash, never the walk of the report:
-    // it adds well under the tree view's 2 s budget to the shell, and a second read of the shell
-    // does not pay for the counts again. The cold read is one pass over the report, paid once for
-    // each decision, edit or run (a debug build on a busy machine; the bound is loose on purpose
-    // and the measured time is printed).
+    assert_eq!(cache.walks(), 1, "three shells, one walk of the report");
+    // One loose bound for the whole first read (a debug build on a busy machine).
     assert!(
-        warm_counts.as_secs_f64() < 2.0,
-        "a cached read of the Fix counts took {warm_counts:?}"
-    );
-    assert!(
-        warm_counts.as_millis() * 10 < cold_counts.as_millis(),
-        "the cache does not save the walk: cold {cold_counts:?}, cached {warm_counts:?}"
-    );
-    assert!(
-        cold_counts.as_secs_f64() < 30.0,
-        "the cold read of the Fix counts took {cold_counts:?}"
-    );
-    // The shell with the cached counts costs what the shell costs without them.
-    assert!(
-        fastest.as_secs_f64() < shell_time.as_secs_f64() * 1.5 + 1.0,
-        "the shell with cached counts took {fastest:?}, the first shell after the counts {shell_time:?}"
+        first_shell.as_secs_f64() < 60.0,
+        "the first shell with the Fix counts took {first_shell:?}"
     );
 }
