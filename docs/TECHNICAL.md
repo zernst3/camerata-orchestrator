@@ -7831,7 +7831,7 @@ strip. Navigation between phases is free (no forced advance); status is **inform
 blocking (the stages still exist in `UowStage` for the server's gate logic, but the UI no longer
 locks the user to the current stage).
 
-The phases are backed by `PhaseTab` (`crates/ui/src/cockpit/uow.rs`):
+The phases are backed by `PhaseTab` (`crates/ui/src/cockpit/uow/types.rs`):
 
 ```rust
 enum PhaseTab { Intake, Investigation, Development }
@@ -7886,7 +7886,7 @@ independent of the `UowStage` gate — it applies even if the stage machine is a
 The Development phase exposes a **per-repo Ship panel** derived from the in-scope repos set during
 Intake. Each repo in scope gets its own ship row (push → open PR). A **"Ship all repos →"** chain
 button runs the sequence across every in-scope repo. The per-repo rows and the chain button both
-live in the Development phase component in `crates/ui/src/cockpit/uow.rs`.
+live in the Development phase component in `crates/ui/src/cockpit/uow/development_phase.rs`.
 
 ### Done / archive
 
@@ -8347,7 +8347,7 @@ on trivial loads. A `LoadingGuard` is therefore created ONLY around AI / long-ru
 never around a quick list fetch. The guard call sites are the only things that animate it:
 
 - **Chat turns** (`crates/ui/src/chat.rs`): the guard lives for the whole streamed reply.
-- **Authoring / investigation / live-run** (`crates/ui/src/cockpit/uow.rs`,
+- **Authoring / investigation / live-run** (`crates/ui/src/cockpit/uow/`,
   `crates/ui/src/cockpit/live_run.rs`).
 - **Scans / audits** (`crates/ui/src/cockpit/scan.rs`).
 
