@@ -1,0 +1,84 @@
+# File size exceptions (issue #278), checked by scripts/check-file-sizes.sh.
+#
+# One line per tracked .rs file over 2000 lines: "<path> <lines>", sorted by path. The number is
+# the most lines that file may have. This list may only shrink: never add an entry and never raise
+# a number. A .rs file added in a change is capped at 1500 lines, so split a big file into
+# pieces at or under that size instead.
+#
+# After a listed file shrinks, run scripts/check-file-sizes.sh --prune to lower its number, or to
+# drop it once it is at or under 2000 lines. Lines starting with # are comments.
+crates/checks/src/extract/ecma.rs 3023
+crates/checks/src/multilang.rs 3148
+crates/checks/src/shared_constant_checker.rs 4504
+crates/checks/src/vcs_action.rs 2186
+crates/cli/src/inspect_cmd.rs 4373
+crates/cli/src/main.rs 2191
+crates/gateway/src/lib.rs 3683
+crates/gateway/src/main.rs 2292
+crates/llm/src/llm.rs 7214
+crates/llm/src/model_registry.rs 3176
+crates/rules/src/lib.rs 7168
+crates/server/src/ai_audit/agent_finder/api_agent_tests.rs 2894
+crates/server/src/ai_audit/detail_regen.rs 2089
+crates/server/src/ai_audit/detail_regen_tests.rs 3756
+crates/server/src/ai_audit/fix_stage.rs 2065
+crates/server/src/ai_audit/group_review.rs 2572
+crates/server/src/ai_audit/group_review_tests.rs 3424
+crates/server/src/ai_audit/stage_batch.rs 2779
+crates/server/src/ai_audit/stage_batch_tests.rs 3272
+crates/server/src/ai_audit/tests/audit_repo.rs 2855
+crates/server/src/api_agent_driver.rs 6204
+crates/server/src/cockpit_resume_tests.rs 2030
+crates/server/src/decisions/tests.rs 2292
+crates/server/src/dep_audit.rs 2292
+crates/server/src/dev_implement_run.rs 4234
+crates/server/src/integrity_gate.rs 2019
+crates/server/src/investigation_run.rs 2161
+crates/server/src/lib.rs 5391
+crates/server/src/onboard.rs 9205
+crates/server/src/onboard/files.rs 3526
+crates/server/src/onboard/propose.rs 2385
+crates/server/src/release_gate/consistency.rs 2320
+crates/server/src/release_gate/tests.rs 2205
+crates/server/src/report_export.rs 3062
+crates/server/src/report_export/export_invariants_gate.rs 2288
+crates/server/src/report_export/tests/citations_fixes.rs 2428
+crates/server/src/report_export/tests/healthy_pdf_marking.rs 2292
+crates/server/src/routes/onboarding.rs 2714
+crates/server/src/routes/projects.rs 2050
+crates/server/src/run_store.rs 2513
+crates/server/src/run_store/recheck/tests.rs 2748
+crates/server/src/run_store/tests.rs 4057
+crates/server/src/runtime_audit/tests.rs 2496
+crates/server/src/scan_ledger.rs 4806
+crates/server/src/scan_tools.rs 5707
+crates/server/src/tests/exports_context.rs 2361
+crates/server/src/tests/runs_feedback.rs 3057
+crates/server/src/tests/scan_dedup_ci.rs 2988
+crates/server/src/tests/settings_projects.rs 2461
+crates/server/src/tests/uow_design_drift.rs 2494
+crates/server/src/tool_provisioning.rs 2723
+crates/server/src/uow.rs 5097
+crates/server/src/workspace.rs 4252
+crates/server/src/xlsx_export.rs 7724
+crates/server/src/xlsx_export/sheets.rs 2075
+crates/server/src/xlsx_export/vocabulary.rs 2123
+crates/ui-core/src/edits.rs 2027
+crates/ui-core/src/edits/tests.rs 2078
+crates/ui-core/src/scan.rs 4203
+crates/ui-core/src/test_support/review_fixtures/dataset.rs 2268
+crates/ui-core/src/triage.rs 5116
+crates/ui-core/src/viewer.rs 2875
+crates/ui/src/chat.rs 3535
+crates/ui/src/cockpit.rs 6743
+crates/ui/src/cockpit/rules.rs 8283
+crates/ui/src/cockpit/scan/findings_table.rs 2541
+crates/ui/src/cockpit/scan/scan_results.rs 2354
+crates/ui/src/cockpit/stack.rs 4394
+crates/ui/src/cockpit/tree.rs 2155
+crates/ui/src/cockpit/uow.rs 10176
+crates/ui/src/cockpit/viewer.rs 5617
+crates/ui/src/routines.rs 2092
+crates/ui/src/style.rs 7489
+crates/ui/src/workspace.rs 2438
+crates/ui/tests/clickthrough.rs 2060
