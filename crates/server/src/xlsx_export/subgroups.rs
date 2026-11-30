@@ -291,7 +291,7 @@ fn subgroup_facts_with(
             // no place count, as a suppressed problem row drives none. The Fix plan leaves out a
             // Fix of only such advisories, so `open` is empty only for a Fix nobody reads.
             let is_open = |d: &&DepRow| !crate::finding_status::is_suppressed(&d.status);
-            let driving: Vec<&DepRow> = if dep_in_group.iter().any(|d| is_open(d)) {
+            let driving: Vec<&DepRow> = if dep_in_group.iter().any(&is_open) {
                 dep_in_group
                     .iter()
                     .copied()
