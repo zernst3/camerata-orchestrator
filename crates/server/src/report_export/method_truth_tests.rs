@@ -75,7 +75,8 @@ fn a_reviewed_report_with_places_below_the_line_never_says_every_advisory_findin
     );
     assert!(
         note.contains(
-            "including every critical problem and every problem the review marked unsure"
+            "Every critical problem and every problem the review marked unsure was shown to me and \
+             decided, on its own or together with the other problems of its fix."
         ),
         "{note}"
     );
@@ -97,7 +98,7 @@ fn the_every_critical_clause_is_printed_only_when_the_gate_guarantees_it() {
     let json = build_report_json(&reviewed, None, &empty_opts());
     let note = &json.methodology.ai_tier_note;
     assert!(note.contains("I reviewed 1 place in person"), "{note}");
-    assert!(!note.contains("including every critical"), "{note}");
+    assert!(!note.contains("Every critical problem"), "{note}");
 }
 
 #[test]

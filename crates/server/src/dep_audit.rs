@@ -84,6 +84,9 @@ pub const DISABLE_ENV_VAR: &str = "CAMERATA_DISABLE_DEP_AUDIT";
 /// and visible in the UI without polluting the rule_id namespace.
 pub const DEP_AUDIT_RULE_ID: &str = "DEP-AUDIT-1";
 
+/// The rule node of the dependency rule in the review tree.
+pub const DEP_AUDIT_RULE_NODE: &str = "rule:DEP-AUDIT-1";
+
 /// The tool name carried on every dep-audit finding and coverage note.
 const TOOL_NAME: &str = "osv-scanner";
 
