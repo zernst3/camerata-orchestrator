@@ -2657,6 +2657,36 @@ Two things about this are worth internalising because both have already bitten:
   and so is a `deviation_ceiling` ranking above the same rule's `max_severity`,
   which is unreachable by construction.
 
+#### Fix text: code spans and the one parser (#391)
+
+Fix text (a rule's authored remediation and a model-written `fix_specific`) can hold code. One Rust
+parser, `report_export::fix_text::segments`, splits the prepared text into prose and code runs. The
+PDF template never parses backticks: Rust sends it the runs (`fix_specific_raw` and `fix_raw` are
+`serde(skip)`, so the JSON wire contract is unchanged), and `fix_text::plain` (the workbook, the
+CSV and `json/inspection.json`) is the same runs joined with the span delimiters dropped. The rules,
+all in `segments`:
+
+- CommonMark code spans of one or two backticks: a span closes at the next run of the same length,
+  and one space inside each end is stripped. A run of three or more is a fence and prints
+  literally, so `` echo `date` `` is code holding `echo` and its inner backticks.
+- A bare tagged template (an identifier glued to a backtick, with a body that reads as code, such
+  as sql`select 1`) is code with both backticks kept. Adjacent templates join into one run.
+- Ambiguity: any other backtick glued to a word character on its outside, a span body with
+  unbalanced brackets (quoted brackets, a `[...]` class and bodies with no letter or digit do not
+  count), or a closer followed by `$`, `<` or `{` makes the whole text one literal prose run with
+  every backtick printed. No pairing heuristics beyond this.
+- The PDF card's cut (`first_sentences_raw`) never lands inside code. The literal cut
+  (`cut_literal`) is for the fix text path only, is bounded at twice the card cap, and never cuts
+  inside the region between a literal text's first and last backtick. Dependency advisories keep
+  the plain cut (`first_sentences`).
+
+The fix prompts (`ai_audit/fix_stage.rs`) tell the model to wrap code that holds backticks in a
+longer run, and identifier grounding (`find_ungrounded_identifier_in`) reads code spans with the
+same parser, so a double-backtick span is grounded like a single one. Tests in
+`report_export/fix_text_tests.rs`: `plain_and_segments_agree_on_every_case` (parity over
+`backtick_cases`) and `the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases` (every
+rule-library remediation and fixture fix text, parsed by the pre-change parser and this one).
+
 ### The report seal
 
 `ScanReport::seal()` returns a `SealedReport` - a `Deref`-only newtype over
