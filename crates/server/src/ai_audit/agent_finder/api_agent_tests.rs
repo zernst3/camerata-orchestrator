@@ -2860,9 +2860,9 @@ async fn a_reply_time_out_on_every_attempt_ends_with_the_reply_timeout_prefix_an
     );
     assert_eq!(wire.calls(), 4, "tried, then 3 retries");
 
-    // A connect time-out is the network: tried, 3 retries, then the 4 steps of the long network
+    // A connect time-out is the network: tried, 3 retries, then every step of the long network
     // wait (#582).
-    let connect_timeouts = (0..8)
+    let connect_timeouts = (0..(4 + NETWORK_WAIT_STEPS.len()))
         .map(|_| {
             Err(AnthropicPostError::Network(
                 "connect: operation timed out".into(),
@@ -2945,7 +2945,12 @@ async fn a_network_drop_past_the_quick_retries_waits_for_the_network_and_the_pie
 
 #[tokio::test]
 async fn a_network_drop_past_the_whole_wait_stops_the_run_at_once() {
-    let wire = ScriptedWire::new((0..8).map(|_| connection_reset()).collect());
+    // The first send, 3 quick retries and one send after each step of the network wait.
+    let wire = ScriptedWire::new(
+        (0..(4 + NETWORK_WAIT_STEPS.len()))
+            .map(|_| connection_reset())
+            .collect(),
+    );
     let meter = Arc::new(UsageMeter::default());
     let (agent, pauses) = metered(&wire, &meter);
     let run = run_ok(&agent, &room(), &limits()).await;

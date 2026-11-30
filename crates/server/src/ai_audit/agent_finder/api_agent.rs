@@ -104,8 +104,8 @@ const CONTINUE_MESSAGE: &str =
 /// overload, by the engine's schedule (`crates/llm/src/retry.rs`): 2, 8 and 30 seconds, then the
 /// call fails. Every wait is jittered ([`jittered`]).
 const BACKOFF_SECS: [u64; 3] = [2, 8, 30];
-// After `BACKOFF_SECS`, a network failure waits the engine's long network wait (1, 2, 4 and 8
-// minutes, `camerata_llm::network_wait`) before the run's outage stop (#582).
+// After `BACKOFF_SECS`, a network failure waits the engine's long network wait (30 seconds, then
+// 1, 2, 4 and 8 minutes, `camerata_llm::network_wait`) before the run's outage stop (#582).
 use camerata_llm::network_wait::NETWORK_WAIT_STEPS;
 /// A rate limit (429) or an overload (529, 503) is waited out, never counted out: the wait when
 /// the provider gave no `retry-after`, before jitter.
@@ -431,7 +431,7 @@ impl ApiPieceAgent {
         let mut attempts: Vec<AttemptRecord> = Vec::new();
         let mut retries = 0usize;
         // Steps of the long network wait taken (#582): after the transport schedule, a network
-        // failure waits 1, 2, 4 and 8 minutes before the outage stop.
+        // failure waits 30 seconds, then 1, 2, 4 and 8 minutes before the outage stop.
         let mut network_steps = 0usize;
         let mut waited = Duration::ZERO;
         // What the run had succeeded at when this call started: a wait that runs out stops the

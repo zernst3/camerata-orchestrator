@@ -1568,8 +1568,8 @@ async fn group_review_outage_ends_in_bounded_time(mode: &str) {
     );
     // What the policy decided: it waited, each send spent no more than its 60 s budget on the
     // transport's quick retries (5, 20, 60 clipped to 35 for a 503; 2, 8, 30 for a lost
-    // connection), and between sends the call waited the long network wait (#582: 1, 2, 4 and 8
-    // minutes), five sends and fifteen minutes of network wait a call.
+    // connection), and between sends the call waited the long network wait (#582: 30 seconds,
+    // then 1, 2, 4 and 8 minutes), six sends and about fifteen minutes of network wait a call.
     let waits = recorder.0.secs();
     assert!(!waits.is_empty(), "the outage was retried: {waits:?}");
     let quick: &[u64] = if mode == "transport" {

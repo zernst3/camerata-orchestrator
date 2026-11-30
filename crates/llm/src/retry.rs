@@ -293,6 +293,10 @@ where
                 );
                 trail.push(record);
                 sleeper.sleep(delay).await;
+                if crate::network_wait::send_stopped() {
+                    // The run stopped while this call slept (#583): it is not sent again.
+                    return Err((last, trail));
+                }
                 attempt += 1;
             }
         }

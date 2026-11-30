@@ -1,7 +1,7 @@
 //! The run's model seam with the long wait for the network (#582).
 //!
-//! [`camerata_llm::network_wait`] holds the schedule and the rules (1, 2, 4 and 8 minutes, a
-//! transport failure only, an auth failure never). This module puts it around the two seams a run
+//! [`camerata_llm::network_wait`] holds the schedule and the rules (30 seconds, then 1, 2, 4 and
+//! 8 minutes, a transport failure only, an auth failure never). This module puts it around the two seams a run
 //! sends through: the real-time [`LlmPort`] and the Message Batches [`BatchApi`]. A batch seam
 //! stays a batch seam: the batch dispatch finds a [`BatchSeam`] by downcast, so a seam that carries
 //! one is rebuilt as a [`BatchSeam`] over a [`WaitingBatchApi`], exactly as the run journal

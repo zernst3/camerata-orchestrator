@@ -6,9 +6,9 @@
 //! fired, and the run ended with the remaining repos unread.
 //!
 //! [`NetworkWait::run`] sits above those retries. When a call still fails with a transport-class
-//! error (a dropped connection, a timeout, a 5xx), it waits [`NETWORK_WAIT_STEPS`] (1, 2, 4 and 8
-//! minutes, [`NETWORK_WAIT_TOTAL`] in all) and sends the SAME request again each time. Owner
-//! approved, 2026-11-27.
+//! error (a dropped connection, a timeout, a 5xx), it waits [`NETWORK_WAIT_STEPS`] (30 seconds,
+//! then 1, 2, 4 and 8 minutes, [`NETWORK_WAIT_TOTAL`] in all, about 15 minutes) and sends the SAME
+//! request again each time. Owner's binding answer, 2026-11-30.
 //!
 //! * Only [`FailureClass::Transport`] waits. An auth or billing failure never waits (waiting does
 //!   not fix a key or a balance), and it stops every other call's wait at its next step: one auth
@@ -30,6 +30,7 @@
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::failure::{classify_error, FailureClass};
@@ -37,15 +38,17 @@ use crate::retry::{ProcessSleeper, Sleeper};
 
 /// The waits between sends of a request whose network is down, in order. Their sum is
 /// [`NETWORK_WAIT_TOTAL`].
-pub const NETWORK_WAIT_STEPS: [Duration; 4] = [
+pub const NETWORK_WAIT_STEPS: [Duration; 5] = [
+    Duration::from_secs(30),
     Duration::from_secs(60),
     Duration::from_secs(2 * 60),
     Duration::from_secs(4 * 60),
     Duration::from_secs(8 * 60),
 ];
 
-/// The longest one request waits for the network, in all, before the run's outage stop.
-pub const NETWORK_WAIT_TOTAL: Duration = Duration::from_secs(15 * 60);
+/// The longest one request waits for the network, in all, before the run's outage stop: 15
+/// and a half minutes ("about 15 minutes" in the owner's words).
+pub const NETWORK_WAIT_TOTAL: Duration = Duration::from_secs(30 + 15 * 60);
 
 // The steps and the total are one schedule: a change to one without the other fails the build.
 const _: () = {
@@ -90,10 +93,36 @@ pub fn network_wait_exhausted_of(e: &anyhow::Error) -> Option<&NetworkWaitExhaus
     e.downcast_ref::<NetworkWaitExhausted>()
 }
 
+tokio::task_local! {
+    /// The stop flag of the [`NetworkWait`] whose send runs in this task ([`NetworkWait::run`]).
+    static SEND_STOP: Arc<AtomicBool>;
+}
+
+/// True when the send running in this task belongs to a wait that was stopped. The transport's
+/// own quick retries ([`crate::retry`]) read it after each of their sleeps, so a stop that lands
+/// between two of them sends nothing more (#583). False outside [`NetworkWait::run`].
+pub(crate) fn send_stopped() -> bool {
+    SEND_STOP
+        .try_with(|s| s.load(Ordering::SeqCst))
+        .unwrap_or(false)
+}
+
+/// `d` in the operator's words: whole minutes when it is one, else seconds.
+pub(crate) fn spoken_wait(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs > 0 && secs % 60 == 0 {
+        let m = secs / 60;
+        format!("{m} minute{}", if m == 1 { "" } else { "s" })
+    } else {
+        format!("{secs} second{}", if secs == 1 { "" } else { "s" })
+    }
+}
+
 /// The run's shared wait: one per run, handed to every seam that sends a request.
 #[derive(Debug, Default)]
 pub struct NetworkWait {
-    stopped: AtomicBool,
+    /// Shared with each send in flight ([`send_stopped`]).
+    stopped: Arc<AtomicBool>,
 }
 
 impl NetworkWait {
@@ -129,7 +158,7 @@ impl NetworkWait {
         let mut waited = Duration::ZERO;
         let mut step = 0usize;
         loop {
-            let e = match attempt().await {
+            let e = match SEND_STOP.scope(self.stopped.clone(), attempt()).await {
                 Ok(v) => return Ok(v),
                 Err(e) => e,
             };
@@ -150,11 +179,10 @@ impl NetworkWait {
             };
             step += 1;
             eprintln!(
-                "[camerata] the model provider could not be reached; waiting {} minute{} for the \
-                 network before sending the request again ({} of {} minutes waited so far)",
-                delay.as_secs() / 60,
-                if delay.as_secs() == 60 { "" } else { "s" },
-                waited.as_secs() / 60,
+                "[camerata] the model provider could not be reached; waiting {} for the network \
+                 before sending the request again ({} of about {} minutes waited so far)",
+                spoken_wait(delay),
+                spoken_wait(waited),
                 NETWORK_WAIT_TOTAL.as_secs() / 60
             );
             ProcessSleeper.sleep(delay).await;
@@ -237,6 +265,36 @@ mod tests {
         assert_eq!(waits, NETWORK_WAIT_STEPS[..2].to_vec());
     }
 
+    /// The owner's schedule (binding answer, 2026-11-30): a dropped connection is sent again
+    /// after 30 seconds, then after 1, 2, 4 and 8 minutes (about 15 minutes in all), and only
+    /// then is the outage declared.
+    #[test]
+    fn the_wait_is_thirty_seconds_then_one_two_four_and_eight_minutes() {
+        let secs: Vec<u64> = NETWORK_WAIT_STEPS.iter().map(Duration::as_secs).collect();
+        assert_eq!(
+            secs,
+            vec![30, 60, 120, 240, 480],
+            "the owner's backoff schedule"
+        );
+        assert_eq!(NETWORK_WAIT_TOTAL, Duration::from_secs(930));
+    }
+
+    /// The operator reads each step in plain words: the 30 second step is never "0 minutes".
+    #[test]
+    fn each_wait_step_is_spoken_in_seconds_or_minutes() {
+        let spoken: Vec<String> = NETWORK_WAIT_STEPS.iter().map(|d| spoken_wait(*d)).collect();
+        assert_eq!(
+            spoken,
+            vec![
+                "30 seconds",
+                "1 minute",
+                "2 minutes",
+                "4 minutes",
+                "8 minutes"
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn a_long_drop_waits_fifteen_minutes_then_is_tagged_for_the_outage_stop() {
         let _g = SERIAL.lock().await;
@@ -256,7 +314,8 @@ mod tests {
         assert_eq!(classify_error(&e), FailureClass::Transport);
         assert_eq!(waits, NETWORK_WAIT_STEPS.to_vec());
         assert_eq!(waits.iter().sum::<Duration>(), NETWORK_WAIT_TOTAL);
-        assert_eq!(sends.load(Ordering::SeqCst), 5);
+        // The first send and one more after each of the five waits.
+        assert_eq!(sends.load(Ordering::SeqCst), 6);
     }
 
     #[tokio::test]
@@ -348,6 +407,58 @@ mod tests {
         assert!(out.is_err());
         assert_eq!(sends.load(Ordering::SeqCst), 1);
         assert!(waits.is_empty());
+    }
+
+    /// A sleeper for the transport's own quick retries that stops the run's wait as it sleeps:
+    /// the operator's stop lands while a call is between two quick retries.
+    struct StopWhileRetrying(Arc<NetworkWait>);
+
+    impl Sleeper for StopWhileRetrying {
+        fn sleep<'a>(
+            &'a self,
+            _d: Duration,
+        ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+            self.0.stop();
+            Box::pin(async {})
+        }
+    }
+
+    /// The stop reaches the transport's own quick retries too (#583): a call that is between two
+    /// of them when the run stops never sends again. The first network step (30 seconds) is as
+    /// long as the last quick retry, so a stop can land in either wait.
+    #[tokio::test]
+    async fn a_stop_between_the_transports_quick_retries_ends_them_without_another_send() {
+        let _g = SERIAL.lock().await;
+        let wait = Arc::new(NetworkWait::new());
+        let quick = StopWhileRetrying(wait.clone());
+        let sends = AtomicU64::new(0);
+        let (out, waits) = with_recorder(wait.run(
+            || async {
+                crate::retry::drive::<(), String, _, _>(&quick, |_attempt| {
+                    sends.fetch_add(1, Ordering::SeqCst);
+                    async {
+                        crate::retry::Step::Retry {
+                            reason: crate::retry::RetryReason::Network,
+                            retry_after: None,
+                            record: crate::failure::AttemptRecord::new("api", "claude-sonnet-5-5"),
+                            last: "connection reset".to_string(),
+                        }
+                    }
+                })
+                .await
+                .map(|(v, _)| v)
+                .map_err(|_| transport())
+            },
+            &|| true,
+        ))
+        .await;
+        assert!(out.is_err());
+        assert_eq!(
+            sends.load(Ordering::SeqCst),
+            1,
+            "a quick retry sent the request again after the stop"
+        );
+        assert!(waits.is_empty(), "a stopped run waited: {waits:?}");
     }
 
     #[tokio::test]
