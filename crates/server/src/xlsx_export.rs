@@ -2686,6 +2686,34 @@ pub struct FindingsExport {
     pub fixes: Vec<crate::review_tree::FixNode>,
 }
 
+/// The Place ids of the rows shown at critical severity once the rule corpus's own bounds are
+/// applied to each row (`corpus`; none loaded applies the bounds that need no rule). The release
+/// gate holds each of these to a decision ([`crate::release_gate::needs_decision`]); a review
+/// screen lists them too. The same bound function the exporters partition with
+/// ([`crate::severity_bounds::bounded_severity`]), applied row by row, so the screen does not
+/// build the whole findings export.
+pub(crate) fn shown_critical_site_ids_of(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> ShownCritical {
+    let mut shown = ShownCritical::default();
+    for f in &reviewed.report().findings {
+        if crate::severity_bounds::bounded_severity(f, corpus) == "critical" {
+            shown.ids.insert(crate::report_export::site_id(&f.site_key));
+            shown.keys.insert(f.site_key.clone());
+        }
+    }
+    shown
+}
+
+/// The rows shown at critical severity, by Place id (what the gate reads) and by site key (what a
+/// review screen reads).
+#[derive(Debug, Default)]
+pub(crate) struct ShownCritical {
+    pub ids: std::collections::HashSet<String>,
+    pub keys: std::collections::HashSet<String>,
+}
+
 impl FindingsExport {
     /// The Place ids ([`crate::report_export::RowFacts::site_id`]) of the rows shown at critical
     /// severity: the severity the PDF and the workbook print, with every bound applied. The release

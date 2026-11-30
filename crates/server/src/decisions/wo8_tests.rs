@@ -907,3 +907,143 @@ fn a_split_out_problem_is_held_and_a_group_decision_leaves_it_undecided() {
         1
     );
 }
+
+// ── a decision on a Fix or rule group covers its critical and unsure rows (#611) ─────────────
+
+/// The id of the one rule group (`sub:`) the six rows of [`fix_decision_rows`] share.
+fn the_rule_group_of(entry: &InspectionEntry) -> String {
+    let tree = entry.report.tree.as_ref().unwrap();
+    let subs: Vec<&crate::review_tree::TreeNode> = tree
+        .nodes
+        .iter()
+        .filter(|n| n.level == crate::review_tree::NodeLevel::Subgroup)
+        .collect();
+    assert_eq!(subs.len(), 1, "the six rows share one rule group: {subs:?}");
+    subs[0].id.clone()
+}
+
+fn fix_decision_rows() -> Vec<Finding> {
+    let mut critical = row("SEC-1", "src/critical.rs", 1, "let a = critical();");
+    critical.severity = "critical".to_string();
+    let mut unsure = row("SEC-1", "src/unsure.rs", 2, "let b = unsure();");
+    unsure.needs_review = true;
+    let plain = row("SEC-1", "src/plain.rs", 3, "let c = plain();");
+    let mut unverified = row("SEC-1", "src/unverified.rs", 4, "let d = unverified();");
+    unverified.severity = "critical".to_string();
+    unverified.captures.insert(
+        crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
+        "not found near the cited line".to_string(),
+    );
+    let mut own = row("SEC-1", "src/own.rs", 5, "let e = own();");
+    own.severity = "critical".to_string();
+    let mut outlier = row("SEC-1", "src/outlier.rs", 6, "let f = outlier();");
+    outlier.severity = "critical".to_string();
+    vec![critical, unsure, plain, unverified, own, outlier]
+}
+
+#[tokio::test]
+async fn a_rule_group_decision_covers_critical_and_unsure_rows_and_leaves_the_rest() {
+    let (state, app, pid) = app_with_project();
+    let entry = state
+        .inspections
+        .append(InspectionEntry::from_report(
+            &pid,
+            report_of(fix_decision_rows()),
+            InspectionKind::Full,
+        ))
+        .unwrap();
+    let key_of = |path: &str| {
+        entry
+            .report
+            .findings
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap()
+            .site_key
+            .clone()
+    };
+    // The reviewer already decided one critical row in person: a group record must not overwrite.
+    state
+        .decisions
+        .record_site(
+            &pid,
+            &req(
+                &key_of("src/own.rs"),
+                DecisionState::TechDebtLater,
+                "own call",
+            ),
+            ctx(&entry.id),
+        )
+        .unwrap();
+    let node = the_rule_group_of(&entry);
+    let mut body = node_req(
+        &node,
+        DecisionState::Confirmed,
+        "read every row, same cause",
+    );
+    // The reviewer unticked one critical row as an outlier.
+    body.except = vec![key_of("src/outlier.rs")];
+    let (status, value) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(body))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    let mut covered = done.decision.applies_to.clone();
+    covered.sort();
+    let mut want = vec![
+        key_of("src/critical.rs"),
+        key_of("src/unsure.rs"),
+        key_of("src/plain.rs"),
+    ];
+    want.sort();
+    assert_eq!(covered, want, "{:?}", done.decision);
+    assert_eq!(done.inherited_count, 3);
+}
+
+/// A rule decision still leaves every critical and unsure row out: only a Fix or a rule group is
+/// read as the reviewer looking at the rows.
+#[tokio::test]
+async fn a_rule_decision_still_leaves_critical_and_unsure_rows_out() {
+    let (state, app, pid) = app_with_project();
+    let entry = state
+        .inspections
+        .append(InspectionEntry::from_report(
+            &pid,
+            report_of(fix_decision_rows()),
+            InspectionKind::Full,
+        ))
+        .unwrap();
+    let rule = entry
+        .report
+        .tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.level == crate::review_tree::NodeLevel::Rule)
+        .unwrap()
+        .id
+        .clone();
+    let (status, value) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(node_req(
+            &rule,
+            DecisionState::Confirmed,
+            "the rule is real",
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        done.inherited_count, 1,
+        "only the plain row: {:?}",
+        done.decision
+    );
+}

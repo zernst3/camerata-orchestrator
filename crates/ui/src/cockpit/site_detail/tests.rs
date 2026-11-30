@@ -121,6 +121,8 @@ fn carried_rule(n: usize, severity: &str) -> camerata_api_types::review_view::Ca
         escalation_reason: None,
         escalation_rank: None,
         decision: None,
+        needs_own_decision: false,
+        decided_alone: false,
     }
 }
 
