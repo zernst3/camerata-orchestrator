@@ -264,21 +264,22 @@ fn subgroup_facts_with(
     {
         // A rule group with rows in several repositories is in one Fix for each (#612): the group
         // is read once for each, over the rows of that repository.
-        let variants: Vec<(String, String)> = match fixes.fixes_of_subgroup(&node.id) {
-            [] => vec![(String::new(), String::new())],
-            list => list
-                .iter()
-                .map(|(repo, id)| (repo.clone(), id.clone()))
-                .collect(),
+        let variants: Vec<(Option<String>, String)> = match fixes.fixes_of_subgroup(&node.id) {
+            [] => vec![(None, String::new())],
+            list => list.to_vec(),
         };
         for (fix_repo, fix_id) in variants {
             let in_group: Vec<&FindingRow> = rows
                 .iter()
-                .filter(|r| r.facts.group == node.id && (fix_repo.is_empty() || r.repo == fix_repo))
+                .filter(|r| {
+                    r.facts.group == node.id && fix_repo.as_ref().is_none_or(|x| r.repo == *x)
+                })
                 .collect();
             let dep_in_group: Vec<&DepRow> = deps
                 .iter()
-                .filter(|d| d.facts.group == node.id && (fix_repo.is_empty() || d.repo == fix_repo))
+                .filter(|d| {
+                    d.facts.group == node.id && fix_repo.as_ref().is_none_or(|x| d.repo == *x)
+                })
                 .collect();
             let label = client_text("label", &node.label);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());

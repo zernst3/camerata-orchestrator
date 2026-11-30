@@ -2389,3 +2389,48 @@ fn a_fix_decision_made_before_the_split_reads_on_each_repo_fix_and_loses_no_row_
         "{applied2:?}"
     );
 }
+
+#[tokio::test]
+async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_repo_fix_is_taken() {
+    let (state, app, pid) = app_with_project();
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+    ];
+    let entry = state
+        .inspections
+        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .unwrap();
+    let tree = entry.report.tree.clone().unwrap();
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    let former = format!("fix:{}", tree.fixes[0].split_from);
+    let uri = format!("/api/projects/{pid}/decisions");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(to_json(&PostDecisionsReq::Decide(node_req(
+            &former,
+            DecisionState::Confirmed,
+            "all repos at once",
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        serde_json::from_value::<DecisionError>(body).unwrap().code,
+        "fix_was_split"
+    );
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(to_json(&PostDecisionsReq::Decide(node_req(
+            &tree.fixes[0].node_id(),
+            DecisionState::Confirmed,
+            "this repo",
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

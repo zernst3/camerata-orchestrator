@@ -207,3 +207,71 @@ fn the_index_gives_each_row_the_fix_of_its_repo_and_splits_a_stored_unsplit_fix(
     let again = FixIndex::new(Some(&tree), &rows);
     assert_eq!(again.fixes().len(), 3);
 }
+
+// ── round 2 ───────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_contained_group_split_keeps_the_merge_block_integral_and_lists_the_folded_group() {
+    // api [A], web [A, B]: two groups in, three Fixes out is wrong; two in, one extra, two out
+    // and one folded (B, into the Fix it joined) is whole.
+    let rows = vec![
+        row_in("acme/web", "sub:A/1", "A", "src/a.ts", 4),
+        row_in("acme/api", "sub:A/1", "A", "src/a.ts", 4),
+        row_in("acme/web", "sub:B/1", "B", "src/a.ts", 4),
+    ];
+    let block = tree_of(&rows).fix_merge_block();
+    assert!(block.is_integral(), "{block:?}");
+    assert_eq!(block.sub_groups_in, 2);
+    assert_eq!(block.fixes_out, 2);
+    assert_eq!(block.split_extra, 1);
+    assert_eq!(block.folded.len(), 1, "{block:?}");
+    assert_eq!(block.folded[0].0, "sub:B/1");
+}
+
+#[test]
+fn a_split_of_several_groups_into_three_repos_stays_integral() {
+    let mut rows = same_change_in_three_repos();
+    rows.push(row_in("acme/web", "sub:B/1", "B", "src/a.ts", 4));
+    rows.push(row_in("acme/api", "sub:B/1", "B", "src/a.ts", 4));
+    rows.push(row_in("acme/web", "sub:C/1", "C", "src/a.ts", 4));
+    let tree = tree_of(&rows);
+    assert_eq!(tree.fixes.len(), 3, "{:?}", tree.fixes);
+    let block = tree.fix_merge_block();
+    assert_eq!(block.sub_groups_in, 3);
+    assert_eq!(block.split_extra, 2);
+    assert_eq!(block.folded.len(), 2, "{block:?}");
+    assert!(block.is_integral(), "{block:?}");
+}
+
+#[test]
+fn a_row_with_no_repo_beside_named_repos_is_in_exactly_one_fix() {
+    let rows = vec![
+        row_in("", "sub:A/1", "A", "src/a.ts", 4),
+        row_in("acme/web", "sub:A/1", "A", "src/a.ts", 4),
+        row_in("acme/api", "sub:A/1", "A", "src/a.ts", 4),
+    ];
+    let tree = tree_of(&rows);
+    assert_eq!(tree.fixes.len(), 3, "{:?}", tree.fixes);
+    let index = FixIndex::new(Some(&tree), &rows);
+    let ids: std::collections::BTreeSet<String> = rows.iter().map(|f| index.fix_id_of(f)).collect();
+    assert_eq!(ids.len(), 3, "each row in its own Fix: {ids:?}");
+    for f in &rows {
+        let fx = tree.fix_of_row("sub:A/1", &f.repo).unwrap();
+        assert_eq!(fx.repo, f.repo, "{f:?}");
+        assert_eq!(fx.id, index.fix_id_of(f));
+    }
+}
+
+#[test]
+fn a_split_fix_that_lost_its_site_keys_covers_no_row_of_another_repo() {
+    let mut tree = tree_of(&same_change_in_three_repos());
+    for fx in &mut tree.fixes {
+        fx.site_keys.clear();
+    }
+    let id = tree.fixes[0].node_id();
+    assert!(
+        tree.batch_members(&id).is_empty(),
+        "fail closed: {:?}",
+        tree.batch_members(&id)
+    );
+}
