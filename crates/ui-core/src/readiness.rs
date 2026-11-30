@@ -963,7 +963,7 @@ mod tests {
         let block = OverLimitBlock::default().with_generated(1, 1);
         assert_eq!(
             generated_text(&block, true),
-            "1 file (1 line) will not be read for the inspection, generated: searched for secrets only, not billed."
+            "1 file (1 line) will not be read for the inspection, generated: searched for secrets and by the linters, not billed."
         );
         let block = OverLimitBlock::default().with_generated(4, 1_234_567);
         assert!(generated_text(&block, true).starts_with("4 files (1,234,567 lines)"));

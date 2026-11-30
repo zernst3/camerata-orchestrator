@@ -101,6 +101,10 @@ A report that no human reviewer has signed off carries a draft banner on every p
 
 The last page, after the signature block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
 
+## What Coverage says about files that are not read
+
+Coverage names every file the inspection did not read and says what each class got. Generated files that declare themselves generated are searched for secrets and by the linters and not billed. Build output (`dist/`, `build/`, minified bundles), vendored code (a committed `node_modules/`) and lockfiles are never read, billed or counted; the secret checks search their contents by pattern with no model call, and Coverage states how many files of each class were searched and how many were not (a file over 20 MB, a file that is not text, or a file past the search limits of 256 MB in one run and 100,000 files per repository). Generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still be given to the architectural check as reference text, which is not billed or counted.
+
 ## How the escalation line works
 
 The inspection finds more problems than a person can read one by one. A group reviewer first reads each rule's problems together and sorts them into rule groups, one for each shared cause. Rule groups whose places are the same, or sit inside one another, are one fix. The reviewer then ranks the places that most need a person's eyes. A budget decides how many of those places the architect reads in person. By default it is one place for every 1,000 counted lines of code, with a minimum of 20. The places above that line are the escalated places. A critical place whose reason is one of the severe kinds (unauthenticated reach, a secret exposed, data loss, cross-tenant access, authorization bypass, injection, unverified evidence) is escalated even past the budget. A high place passes the budget too when its reason is a secret exposed, data loss, cross-tenant access, authorization bypass or injection. Each one is read in person, and the workbook marks it "Reviewed in person".
@@ -129,10 +133,11 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 
 | Term | Plain meaning | Where you meet it |
 |---|---|---|
-| Fix | One cause and one change that clears a whole set of problems, wherever they appear. | Fix plan; the Fix column on All problems |
+| Fix | One cause and one change that clears a whole set of problems in one repository. | Fix plan; the Fix column on All problems |
 | Rule group | The places of one rule that share one cause. A fix is made of one or more rule groups. | How problems were grouped |
 | Open | A fix or a place with at least one rule no reviewer has ruled on yet. The count says how many rules are decided. | The Decision so far column of Fix plan and All problems |
 | Mixed | Shown as Mixed, see rules: the rules of a fix were decided differently, so the Rules column and the reviewer decisions say which way each went. | The Decision so far column of Fix plan and All problems |
+| Same change in | The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each. | Fix plan; the tickets file |
 | Shares places with | The other fixes that list the same place without one containing the other, with how many places they share. | Fix plan |
 | Place | One file and line, or one whole file, where a problem was seen. | File and Line columns; every Places count |
 | Problem | What was found at a place. A problem lists every rule it breaks. | All problems; the Problem column |

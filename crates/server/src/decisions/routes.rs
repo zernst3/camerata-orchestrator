@@ -241,6 +241,16 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             if !tree.is_decidable(node_id) {
                 return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
             }
+            // A Fix that was split by repository is decided one repository at a time: the former
+            // id is read for decisions made before the split, never written to.
+            if tree.is_split_origin(node_id) {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "fix_was_split",
+                    "This Fix was split into one Fix for each repository. Decide each repository's \
+                     Fix on its own.",
+                );
+            }
             let members = tree.batch_members(node_id);
             // Held rows are never covered by a batch: the gate needs a ruling on them by name,
             // and an inherited record would hide that nobody looked (spec U3). The one hold
@@ -446,6 +456,14 @@ pub(crate) async fn revoke_decision(
     }
 }
 
+/// The optional body of apply-to-kept: the per-repository Fix whose rows the action is for. It is
+/// required when the decision was made on a Fix before the split by repository (#612).
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct ApplyKeptReq {
+    #[serde(default)]
+    pub fix: Option<String>,
+}
+
 /// `POST /api/projects/:id/decisions/:decision_id/apply-to-kept`: the explicit action a group
 /// decision offers for the rows that kept their own decision. It applies the group decision to
 /// each of them, with a record per row that names the record it replaced. Nothing else ever
@@ -453,6 +471,7 @@ pub(crate) async fn revoke_decision(
 pub(crate) async fn apply_to_kept(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    body: Option<Json<ApplyKeptReq>>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
@@ -489,8 +508,34 @@ pub(crate) async fn apply_to_kept(
             )
         }
     };
-    let allowed =
+    let mut allowed =
         crate::release_gate::holds::kept_out_for_node(&reviewed, &node_id, Some(&corpus)).kept_own;
+    // A decision made on a Fix before it was split by repository covers every repository. The
+    // explicit action acts on what the reviewer sees, so it names the per-repository Fix and
+    // changes only that repository's rows (#611).
+    if let Some(tree) = latest.report.tree.as_ref() {
+        if tree.is_split_origin(&node_id) {
+            let fix = body.and_then(|Json(b)| b.fix).unwrap_or_default();
+            let bare = fix
+                .strip_prefix(crate::review_tree::FIX_PREFIX)
+                .unwrap_or(&fix);
+            let named = tree.fix(bare).filter(|fx| {
+                fx.is_split()
+                    && format!("{}{}", crate::review_tree::FIX_PREFIX, fx.split_from) == node_id
+            });
+            let Some(named) = named else {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "fix_was_split",
+                    "This Fix was split into one Fix for each repository. Name the repository's \
+                     Fix to apply the decision to its rows.",
+                );
+            };
+            let own: std::collections::HashSet<&str> =
+                named.site_keys.iter().map(String::as_str).collect();
+            allowed.retain(|k| own.contains(k.as_str()));
+        }
+    }
     let when = now();
     let ctx = DecisionCtx {
         run_id: &latest.id,
