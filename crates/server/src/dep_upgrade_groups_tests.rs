@@ -690,6 +690,14 @@ fn an_npm_workspace_members_direct_dependency_is_an_upgrade_not_an_override() {
     )];
     let mut report = report_of(rows);
     settle_dependency_upgrades(&mut report, &sources(dir.path()));
+    assert_eq!(
+        report.findings[0]
+            .captures
+            .get(UPGRADE_CAPTURE)
+            .map(String::as_str),
+        Some("direct:qs"),
+        "the member's dependency is direct"
+    );
     let text = tree_label_of(&report, 0);
     assert!(text.starts_with("Upgrade qs to >= 6.0.4"), "{text}");
     assert!(!text.contains("override"), "{text}");
@@ -701,7 +709,7 @@ fn a_yarn_workspace_members_direct_dependency_is_an_upgrade_not_an_override() {
     write(
         dir.path(),
         "package.json",
-        r#"{"name":"root","workspaces":{"packages":["packages/*"]}}"#,
+        r#"{"name":"root","dependencies":{"lodash":"^4.0.0"},"workspaces":{"packages":["packages/*"]}}"#,
     );
     write(
         dir.path(),
@@ -711,7 +719,7 @@ fn a_yarn_workspace_members_direct_dependency_is_an_upgrade_not_an_override() {
     write(
         dir.path(),
         "yarn.lock",
-        "# yarn lockfile v1\n\n\nqs@^6.0.0:\n  version \"6.0.1\"\n",
+        "# yarn lockfile v1\n\n\nlodash@^4.0.0:\n  version \"4.17.0\"\n\nqs@^6.0.0:\n  version \"6.0.1\"\n",
     );
     let rows = vec![advisory(
         "acme/app",
@@ -781,5 +789,126 @@ fn a_workspace_member_that_is_a_link_out_of_the_repo_is_not_read() {
         r#"{"workspaces":["packages/app"]}"#,
     );
     assert!(members.is_empty(), "{members:?}");
+    assert!(
+        !complete,
+        "a listed member that was not read makes the tree incomplete"
+    );
+}
+
+fn root_real_of(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap()
+}
+
+#[test]
+fn a_listed_member_with_no_package_json_makes_the_tree_incomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "packages/ok/package.json", r#"{"name":"ok"}"#);
+    std::fs::create_dir_all(dir.path().join("packages/empty")).unwrap();
+    let root = r#"{"workspaces":["packages/*"]}"#;
+    let (members, complete) = workspace_manifests(dir.path(), &root_real_of(dir.path()), root);
+    assert_eq!(members.len(), 1);
+    assert!(
+        !complete,
+        "the folder with no package.json was listed and not read"
+    );
+    // An explicit path with no manifest is the same.
+    let (_, complete) = workspace_manifests(
+        dir.path(),
+        &root_real_of(dir.path()),
+        r#"{"workspaces":["packages/missing"]}"#,
+    );
+    assert!(!complete);
+}
+
+#[test]
+fn a_listed_member_whose_package_json_does_not_parse_makes_the_tree_incomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "packages/bad/package.json", "{ not json");
+    let (members, complete) = workspace_manifests(
+        dir.path(),
+        &root_real_of(dir.path()),
+        r#"{"workspaces":["packages/bad"]}"#,
+    );
+    assert!(members.is_empty());
+    assert!(!complete);
+}
+
+#[test]
+fn every_member_read_leaves_the_tree_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "packages/a/package.json", r#"{"name":"a"}"#);
+    write(dir.path(), "packages/b/package.json", r#"{"name":"b"}"#);
+    let (members, complete) = workspace_manifests(
+        dir.path(),
+        &root_real_of(dir.path()),
+        r#"{"workspaces":["packages/*"]}"#,
+    );
+    assert_eq!(members.len(), 2);
     assert!(complete);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workspace_folder_that_is_a_link_out_of_the_repo_is_not_listed() {
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "secret-a/package.json", r#"{"name":"a"}"#);
+    let repo = tempfile::tempdir().unwrap();
+    // `packages` itself is a link to a folder outside the repo.
+    std::os::unix::fs::symlink(outside.path(), repo.path().join("packages")).unwrap();
+    let (members, complete) = workspace_manifests(
+        repo.path(),
+        &root_real_of(repo.path()),
+        r#"{"workspaces":["packages/*"]}"#,
+    );
+    assert!(members.is_empty(), "nothing outside is read");
+    assert!(!complete);
+    // A linked entry inside a folder that is inside the repo is not followed either.
+    let repo2 = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(repo2.path().join("packages")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret-a"),
+        repo2.path().join("packages/a"),
+    )
+    .unwrap();
+    let (members, complete) = workspace_manifests(
+        repo2.path(),
+        &root_real_of(repo2.path()),
+        r#"{"workspaces":["packages/*"]}"#,
+    );
+    assert!(members.is_empty());
+    assert!(!complete);
+}
+
+#[test]
+fn a_package_with_no_version_is_classed_like_the_same_package_with_one() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "package.json", PKG_JSON);
+    write(dir.path(), "package-lock.json", NPM_LOCK);
+    let rows = vec![
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "lodash@",
+            Some("4.17.5"),
+            "high",
+            "G1",
+        ),
+        advisory(
+            "acme/app",
+            "package-lock.json",
+            "lodash@4.17.0",
+            Some("4.17.21"),
+            "high",
+            "G2",
+        ),
+    ];
+    let mut report = report_of(rows);
+    settle_dependency_upgrades(&mut report, &sources(dir.path()));
+    let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
+    assert_eq!(
+        sub_of(&report, &keys[0]),
+        sub_of(&report, &keys[1]),
+        "one upgrade, one Fix"
+    );
+    assert_eq!(fix_count(&report), 1);
 }

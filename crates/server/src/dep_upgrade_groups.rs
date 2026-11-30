@@ -28,8 +28,11 @@
 //! Nothing here asks a model or the network.
 //!
 //! Package manifests and lockfiles read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile
-//! version 2 and 3) and the classic `yarn.lock`, each with the `package.json` beside it. Other
-//! formats group by package.
+//! version 2 and 3, workspace members included) and the classic `yarn.lock`, each with the
+//! `package.json` beside it and, for Yarn, the `package.json` of each workspace member the root
+//! lists (a folder path or `folder/*`), read only inside the repository. A member that is listed
+//! and not read, or a pattern not resolved, makes the tree incomplete and the stage then claims
+//! nothing about who brings a package in. Other formats group by package.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
@@ -126,6 +129,25 @@ fn version_key(v: &str) -> (u64, u64, u64, String) {
 struct Reach {
     map: BTreeMap<(String, String), BTreeSet<String>>,
     complete: bool,
+}
+
+impl Reach {
+    /// The direct dependencies that reach `package` at `version`. With no version (`name@`) the
+    /// package is looked up at every installed version, so it is classed as `name@version` is.
+    fn parents_of(&self, package: &str, version: &str) -> Option<BTreeSet<String>> {
+        if version.is_empty() {
+            let all: BTreeSet<String> = self
+                .map
+                .iter()
+                .filter(|((name, _), _)| name == package)
+                .flat_map(|(_, parents)| parents.iter().cloned())
+                .collect();
+            return (!all.is_empty()).then_some(all);
+        }
+        self.map
+            .get(&(package.to_string(), version.to_string()))
+            .cloned()
+    }
 }
 
 /// Walk `edges` from each direct dependency and record what each one reaches.
@@ -438,21 +460,44 @@ fn workspace_manifests(dir: &Path, root_real: &Path, root_manifest: &str) -> (Ve
             complete = false;
             continue;
         }
-        let folders: Vec<PathBuf> = if each {
-            let mut subs: Vec<PathBuf> = std::fs::read_dir(dir.join(base))
+        // The folders the pattern names. A folder that cannot be listed safely, or that holds no
+        // readable `package.json`, is a member that was listed and not read: the answer is then
+        // "not complete", so no claim is made about who brings a package in.
+        let mut folders: Vec<PathBuf> = Vec::new();
+        if each {
+            let base_dir = dir.join(base);
+            let inside = std::fs::canonicalize(&base_dir)
+                .map(|real| real.starts_with(root_real))
+                .unwrap_or(false);
+            if !inside {
+                complete = false;
+                continue;
+            }
+            let mut subs: Vec<PathBuf> = std::fs::read_dir(&base_dir)
                 .into_iter()
                 .flatten()
                 .flatten()
-                .map(|e| e.path())
+                .filter_map(|e| {
+                    let meta = std::fs::symlink_metadata(e.path()).ok()?;
+                    if meta.file_type().is_symlink() {
+                        // A linked folder is a member that is not followed.
+                        complete = false;
+                        return None;
+                    }
+                    meta.file_type().is_dir().then(|| e.path())
+                })
                 .collect();
             subs.sort();
-            subs
+            folders.extend(subs);
         } else {
-            vec![dir.join(base)]
-        };
+            folders.push(dir.join(base));
+        }
         for folder in folders {
-            if let Some(text) = read_inside(&folder.join("package.json"), root_real) {
-                texts.push(text);
+            match read_inside(&folder.join("package.json"), root_real) {
+                Some(text) if serde_json::from_str::<serde_json::Value>(&text).is_ok() => {
+                    texts.push(text);
+                }
+                _ => complete = false,
             }
         }
     }
@@ -520,9 +565,6 @@ fn regroup(
             .and_then(|s| Action::decode(s))
         {
             stored
-        } else if version.is_empty() {
-            // A package with no installed version: no tree entry to look up.
-            Action::Package(package.clone())
         } else {
             let reach = reach_cache
                 .entry((f.repo.clone(), f.path.clone()))
@@ -534,7 +576,7 @@ fn regroup(
                 });
             match reach {
                 None => Action::Package(package.clone()),
-                Some(reach) => match reach.map.get(&(package.clone(), version)) {
+                Some(reach) => match reach.parents_of(&package, &version) {
                     Some(parents) if parents.contains(&package) => Action::Direct(package.clone()),
                     Some(parents) if !parents.is_empty() => {
                         Action::Via(parents.iter().next().cloned().unwrap_or_default())
