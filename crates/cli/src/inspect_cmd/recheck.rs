@@ -11,6 +11,7 @@ use camerata_server::run_store as rs;
 use camerata_server::run_store::recheck::{
     recheck_saved_run, ReaskFlag, RecheckError, RecheckInputs, Rechecked,
 };
+use camerata_server::run_store::ExportRefusal;
 
 use super::{
     api_key_present, finish_run, release_product_export, render_ledger_summary, save_ledger,
@@ -362,9 +363,7 @@ pub async fn recheck_saved_inspect(
                 }
                 store.keep_changes();
                 store.commit_recheck(rerun);
-                let release_blocked = super::gate_block_is_only_decisions(&e);
-                finish_run(Some(&store), &report, false, release_blocked);
-                super::note_export_refusal(Some(&store), &report, &e, release_blocked);
+                finish_run(Some(&store), &report, false, super::export_refusal_of(&e));
                 return Err(e);
             }
             // Any other refusal changes nothing: the store puts the run's record back when it
@@ -424,7 +423,7 @@ pub async fn recheck_saved_inspect(
     }
     store.keep_changes();
     store.commit_recheck(rerun);
-    finish_run(Some(&store), &report, true, false);
+    finish_run(Some(&store), &report, true, ExportRefusal::None);
     let run_notes = store.record().notes;
     let release_gate = format!(
         "release gate: passed ({} checks)",

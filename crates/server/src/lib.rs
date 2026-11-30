@@ -3632,7 +3632,14 @@ pub(crate) async fn start_audit_job(
             // resumed with "Run what remains". The export is the operator's own later step.
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
-                crate::run_store::finish_run(store, &report, true, false);
+                if let Err(e) = crate::run_store::finish_run(
+                    store,
+                    &report,
+                    true,
+                    crate::run_store::ExportRefusal::None,
+                ) {
+                    tracing::warn!(error = %e, "could not record the end of the run");
+                }
                 // What the run wants the operator to know (a model call made with no prompt
                 // seed in scope, say) goes on the report the cockpit shows, not run.json alone.
                 crate::run_store::note_report(store, &mut report);

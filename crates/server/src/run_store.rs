@@ -604,31 +604,35 @@ impl RunRecord {
         }
     }
 
-    /// True when every part is done and only the client release gate refused the export, so the
-    /// owner decides the held rows in the app and exports there. It is the flag a finish set, or,
-    /// for a run saved before the flag existed, the shape such a run was left in: incomplete, no
-    /// incomplete reasons, a failed (refused) export part and every other part done. A run with any failed, pending or
-    /// running part is never held.
+    /// True when every part is done and the client release gate refused the export for missing
+    /// reviewer decisions alone, so the owner decides the held rows in the app and exports there.
+    /// It is the flag a finish set, in the same write as the rest of the record, and nothing else.
+    /// A run saved before the flag existed is NOT held, whatever shape it has: its gate refusal
+    /// was never stored, so a secret in a path looks exactly like a missing decision. It reads as
+    /// incomplete ([`Self::export_part_failed_alone`]) until `camerata inspect --recheck-saved`
+    /// runs the gate again on a build that records why. Fail closed.
     pub fn export_held(&self) -> bool {
-        if self.status != RunStatus::Incomplete {
+        self.status == RunStatus::Incomplete && self.export_held
+    }
+
+    /// The shape a gate refusal left in a build that did not record why: incomplete, no incomplete
+    /// reason, the export part failed and every other part done. The record cannot say whether
+    /// the refusal was for missing decisions, a secret or anything else, so the run is not held;
+    /// a recheck runs the gate again and records the answer.
+    pub fn export_part_failed_alone(&self) -> bool {
+        if self.status != RunStatus::Incomplete || !self.incomplete_reasons.is_empty() {
             return false;
         }
-        if self.export_held {
-            return true;
-        }
+        let export_failed = self
+            .plan
+            .iter()
+            .any(|p| p.kind == PartKind::Export && p.status == PartStatus::Failed);
         let mut non_export = self
             .plan
             .iter()
             .filter(|p| p.kind != PartKind::Export)
             .peekable();
-        // The shape a gate block left in a build that did not record the flag: the export part
-        // failed (it was refused) and nothing else did.
-        let export_refused = self
-            .plan
-            .iter()
-            .any(|p| p.kind == PartKind::Export && p.status == PartStatus::Failed);
-        export_refused
-            && self.incomplete_reasons.is_empty()
+        export_failed
             && non_export.peek().is_some()
             && non_export.all(|p| p.status == PartStatus::Done)
     }
@@ -1407,20 +1411,6 @@ impl RunStore {
         true
     }
 
-    /// Record why the run is not complete although its report has nothing unfinished (the report
-    /// could not be saved): it is then never read as a held export, so it stays resumable. The
-    /// next finish replaces the reasons with the report's own.
-    pub fn add_incomplete_reason(&self, reason: &str) {
-        {
-            let mut state = self.lock_state();
-            if !state.record.incomplete_reasons.iter().any(|r| r == reason) {
-                state.record.incomplete_reasons.push(reason.to_string());
-            }
-            state.record.export_held = false;
-        }
-        let _ = self.persist();
-    }
-
     pub(crate) fn lock_state(&self) -> std::sync::MutexGuard<'_, StoreState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -1522,18 +1512,30 @@ impl RunStore {
     /// Record the working-tree state at the end of an attempt, so a resume accepts the tree the
     /// run itself left behind.
     pub fn record_tree_end(&self) {
+        let _ = self.try_record_tree_end();
+    }
+
+    /// [`Self::record_tree_end`] that says when the record could not be written.
+    pub fn try_record_tree_end(&self) -> Result<(), RunStoreError> {
         {
             let mut state = self.lock_state();
             for repo in &mut state.record.repos {
                 repo.tree_at_end = Some(tree_state(Path::new(&repo.dir)).digest);
             }
         }
-        let _ = self.persist();
+        self.persist()
     }
 
     /// The end of an attempt: sets aside replies a later step rejected, decides which parts are
     /// done, and marks the run complete or incomplete.
     pub fn finish(&self, outcome: &FinishOutcome) {
+        let _ = self.finish_checked(outcome);
+    }
+
+    /// [`Self::finish`] that says when the run's record could not be written. The status, the
+    /// reasons and the held flag are one record and one write, so a run is never left half
+    /// described.
+    pub fn finish_checked(&self, outcome: &FinishOutcome) -> Result<(), RunStoreError> {
         self.end_segment();
         journal::quarantine_rejected(self, &outcome.failures);
         journal::count_calls(self);
@@ -1608,7 +1610,7 @@ impl RunStore {
                 && outcome.failures.iter().all(|f| f.scope_note)
                 && outcome.not_run.is_empty();
         }
-        self.record_tree_end();
+        self.try_record_tree_end()
     }
 }
 
@@ -2259,20 +2261,38 @@ pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailur
     }
 }
 
+/// Why the export of a finished attempt was not written, when it was not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportRefusal {
+    /// The export was written, or the run never reached the export.
+    None,
+    /// The client release gate refused for missing reviewer decisions alone: with every part done
+    /// the run is held for the owner's decisions in the app ([`RunRecord::export_held`]).
+    HeldForDecisions,
+    /// The export was refused or failed for any other reason: the run is incomplete and this
+    /// reason is recorded with it, in the same write, so it is never read as held.
+    Other(String),
+}
+
 /// The end of an attempt, from the finished report: tells the store which parts failed and
-/// whether the run is complete. Shared by the command line and the cockpit's scan job.
-/// `release_blocked` is set when the client release gate alone refused the export: with every part
-/// done (no incomplete reason) the run is then held for the owner's decisions in the app
-/// ([`RunRecord::export_held`]); with a failed part it is only incomplete.
+/// whether the run is complete. Shared by the command line and the cockpit's scan job. The record
+/// is written once; a write that fails is returned, and the run then reads as it did before.
 pub fn finish_run(
     store: &RunStore,
     report: &crate::onboard::ScanReport,
     export_written: bool,
-    release_blocked: bool,
-) {
-    let reasons = report.incomplete_reasons();
-    let held = release_blocked && reasons.is_empty() && !export_written;
-    store.finish(&FinishOutcome {
+    refusal: ExportRefusal,
+) -> Result<(), RunStoreError> {
+    let mut reasons = report.incomplete_reasons();
+    let mut held = false;
+    if !export_written && reasons.is_empty() {
+        match refusal {
+            ExportRefusal::HeldForDecisions => held = true,
+            ExportRefusal::Other(reason) => reasons.push(reason),
+            ExportRefusal::None => {}
+        }
+    }
+    store.finish_checked(&FinishOutcome {
         failures: report.failed_passes.iter().map(finish_failure_of).collect(),
         not_run: Vec::new(),
         scan_reached_end: true,
@@ -2280,7 +2300,7 @@ pub fn finish_run(
         complete: reasons.is_empty() && export_written,
         incomplete_reasons: reasons,
         export_held: held,
-    });
+    })
 }
 
 /// The saved runs under `runs_root` that cover `checkout` (a run lists the folders it inspected).

@@ -990,3 +990,39 @@ fn the_strings_the_exports_print_for_a_severity_edit_follow_the_text_rules() {
     assert!(!problem.contains("positive, or"), "{problem}");
     assert!(!crate::xlsx_export::vocabulary::SEVERITY_SET_BY_REVIEWER.contains(','));
 }
+
+/// Held through a REAL gate block: the release gate run on a real package whose critical row has no
+/// decision refuses for that alone, and a run finished with that refusal is saved held (incomplete
+/// on disk, no reason, the flag set, read as held), while any other refusal is incomplete with its
+/// reason.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_real_gate_block_over_an_undecided_critical_holds_the_run() {
+    use crate::run_store::{finish_run, read_record, ExportRefusal, RunState, RunStatus};
+    let (_state, _guard) = crate::ai_audit::rejection_reason_tests::state_dir();
+    let report = report_with(critical_below_the_line());
+    let failure = match release(package_with(report.clone(), &HashMap::new())) {
+        Err(ReleaseError::Blocked(failure)) => failure,
+        other => panic!("an undecided critical must block the release: {other:?}"),
+    };
+    assert!(
+        failure.report.only_missing_decisions(),
+        "{:?}",
+        failure.report
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::ai_audit::rejection_reason_tests::new_run(dir.path());
+    let id = store.run_id();
+    let sealed = report.seal();
+    assert!(sealed.incomplete_reasons().is_empty());
+    finish_run(&store, &sealed, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    let record = read_record(&id).unwrap();
+    assert_eq!(record.status, RunStatus::Incomplete);
+    assert!(record.incomplete_reasons.is_empty());
+    assert!(record.export_held());
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        RunState::ExportHeld
+    );
+}

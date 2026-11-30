@@ -3980,42 +3980,38 @@ fn a_later_finish_that_is_not_blocked_clears_the_hold() {
     assert_eq!(record.state(Liveness::None), RunState::Complete);
 }
 
-/// A run saved before the flag existed is held exactly when the legacy rule says: incomplete, no
-/// reasons, every part but the export done.
+/// A run saved before the flag existed is never held, whatever shape it has: its gate refusal was
+/// not stored, so a secret in a path looks exactly like a missing decision. Its shape (nothing
+/// failed but the export part) is only the cue a recheck accepts.
 #[test]
 #[serial_test::serial(process_env)]
-fn an_old_run_json_without_the_field_is_held_exactly_when_the_legacy_rule_says() {
+fn an_old_run_json_without_the_field_is_never_held_but_a_failed_export_part_alone_is_noted() {
     let (_s, _g) = state_dir();
     let repo = git_repo();
     let store = new_run(&repo);
     let id = store.run_id();
-    // Every non-export part done, the export part failed: what the gate block left in old builds.
+    // Every non-export part done, the export part failed: what a gate refusal left in old builds.
     store.finish(&finished_outcome(false));
     drop(store);
     let mut base = read_record(&id).unwrap();
     base.export_held = false;
     assert!(base.plan.iter().any(|p| p.kind == PartKind::Export));
-    assert!(base
-        .plan
-        .iter()
-        .filter(|p| p.kind != PartKind::Export)
-        .all(|p| p.status == PartStatus::Done));
-    // Old file: the field is absent.
     let mut json = serde_json::to_value(&base).unwrap();
     json.as_object_mut().unwrap().remove("export_held");
     let old: RunRecord = serde_json::from_value(json).unwrap();
-    assert!(old.export_held(), "the legacy shape is held");
-    assert_eq!(old.state(Liveness::None), RunState::ExportHeld);
+    assert!(!old.export_held(), "fail closed: no flag, not held");
+    assert!(old.export_part_failed_alone());
+    assert_eq!(old.state(Liveness::None), RunState::Incomplete);
 
-    let check = |edit: &dyn Fn(&mut RunRecord)| {
+    let alone = |edit: &dyn Fn(&mut RunRecord)| {
         let mut r = old.clone();
         edit(&mut r);
-        r.export_held()
+        r.export_part_failed_alone()
     };
-    assert!(!check(
+    assert!(!alone(
         &|r| r.incomplete_reasons = vec!["a part failed".to_string()]
     ));
-    assert!(!check(&|r| {
+    assert!(!alone(&|r| {
         let part = r
             .plan
             .iter_mut()
@@ -4023,15 +4019,7 @@ fn an_old_run_json_without_the_field_is_held_exactly_when_the_legacy_rule_says()
             .unwrap();
         part.status = PartStatus::Failed;
     }));
-    assert!(!check(&|r| {
-        let part = r
-            .plan
-            .iter_mut()
-            .find(|p| p.kind != PartKind::Export)
-            .unwrap();
-        part.status = PartStatus::Pending;
-    }));
-    assert!(!check(&|r| {
+    assert!(!alone(&|r| {
         let export = r
             .plan
             .iter_mut()
@@ -4039,10 +4027,16 @@ fn an_old_run_json_without_the_field_is_held_exactly_when_the_legacy_rule_says()
             .unwrap();
         export.status = PartStatus::Pending;
     }));
-    assert!(!check(&|r| r.plan.retain(|p| p.kind != PartKind::Export)));
-    assert!(!check(&|r| r.status = RunStatus::Complete));
-    assert!(!check(&|r| r.status = RunStatus::Running));
-    assert!(!check(&|r| r.plan.clear()));
+    assert!(!alone(&|r| r.plan.retain(|p| p.kind != PartKind::Export)));
+    assert!(!alone(&|r| r.status = RunStatus::Complete));
+    assert!(!alone(&|r| r.status = RunStatus::Running));
+    assert!(!alone(&|r| r.plan.clear()));
+    // The flag is the only way to be held, and only while incomplete.
+    let mut flagged = old.clone();
+    flagged.export_held = true;
+    assert!(flagged.export_held());
+    flagged.status = RunStatus::Complete;
+    assert!(!flagged.export_held());
 }
 
 #[test]

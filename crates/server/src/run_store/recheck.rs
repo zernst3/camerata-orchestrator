@@ -382,6 +382,7 @@ async fn prepare(
     if report.incomplete_reasons().is_empty()
         && record.incomplete_reasons.is_empty()
         && !record.export_held()
+        && !record.export_part_failed_alone()
     {
         return Err(RecheckError::AlreadyComplete(format!(
             "the saved report of run {run_id} has nothing left unfinished, so there is nothing \

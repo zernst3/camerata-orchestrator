@@ -17,8 +17,8 @@ use crate::onboard::clone_advisory::{judge_clone_candidates, JudgeRequest, Verdi
 use crate::onboard::Finding;
 use crate::review_tree::FlaggedBy;
 use crate::run_store::engine_pin::BuildId;
-use crate::run_store::finish_run;
 use crate::run_store::journal::JournalLlm;
+use crate::run_store::{finish_run, ExportRefusal};
 use crate::scan_ledger::{ScanLedger, INTEGRITY_PASS_PREFIX};
 
 const RULE: CloneRule = CloneRule::SingleSourceLogic;
@@ -359,7 +359,7 @@ async fn saved_run(spec: Spec) -> Saved {
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
     let ledger_file = state.0.path().join("o-r.ledger.json");
     std::fs::write(&ledger_file, serde_json::to_vec(&sealed.ledger).unwrap()).unwrap();
-    finish_run(&store, &sealed, false, false);
+    finish_run(&store, &sealed, false, ExportRefusal::None).unwrap();
     let run_id = store.run_id();
     drop(store);
     // The run was made by an older build.
@@ -1616,7 +1616,7 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
     let ledger_file = state.0.path().join("o-r.ledger.json");
     std::fs::write(&ledger_file, serde_json::to_vec(&sealed.ledger).unwrap()).unwrap();
-    finish_run(&store, &sealed, false, false);
+    finish_run(&store, &sealed, false, ExportRefusal::None).unwrap();
     let run_id = store.run_id();
     drop(store);
     let path = crate::run_store::runs_dir().join(&run_id).join("run.json");
@@ -2408,7 +2408,7 @@ async fn held_run() -> Saved {
     .unwrap();
     store.keep_changes();
     store.commit_recheck(record);
-    finish_run(&store, &report, false, true);
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     saved
 }
@@ -2432,7 +2432,7 @@ async fn a_gate_block_over_a_clean_report_holds_the_run_and_a_failed_part_does_n
     .unwrap();
     assert!(!report.incomplete_reasons().is_empty());
     let store = RunStore::open(&other.run_id).unwrap();
-    finish_run(&store, &report, false, true);
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     assert!(!read_record(&other.run_id).unwrap().export_held());
 }
@@ -2463,7 +2463,7 @@ async fn a_held_run_rechecked_on_a_newer_build_is_regrouped_with_zero_calls_and_
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
     store.keep_changes();
     store.commit_recheck(record);
-    finish_run(&store, &report, false, true);
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     let again = read_record(&saved.run_id).unwrap();
     assert!(again.export_held(), "held again");
@@ -2482,4 +2482,81 @@ async fn a_dry_run_plan_of_a_held_run_names_the_final_checks_only() {
         plan.contains("only the final checks would run again"),
         "{plan}"
     );
+}
+
+/// A run a pre-flag build left with the export part failed and nothing else (the shape a gate
+/// refusal left, whatever the refusal was) is NOT held: the record cannot say a secret from a
+/// missing decision, so it is incomplete, fail closed. A recheck accepts it (and runs the gate
+/// again, which records the answer), though its report has nothing unfinished.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_saved_before_the_flag_with_a_failed_export_part_is_not_held_but_is_rechecked() {
+    let saved = held_run().await;
+    // The file as an older build wrote it: no flag.
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    assert!(
+        !record.export_held(),
+        "no flag, no proof it was only decisions"
+    );
+    assert!(record.export_part_failed_alone());
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Incomplete
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the legacy shape is rechecked, so the gate answer can be recorded");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+/// The reason, the status and the held flag are one write: after a finish that records a reason
+/// no read can see the run held, and a finish whose write fails says so.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_export_refusal_is_written_with_the_run_record_in_one_write_and_a_failed_write_is_reported(
+) {
+    let saved = held_run().await;
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    assert!(report.incomplete_reasons().is_empty());
+    let store = RunStore::open(&saved.run_id).unwrap();
+    finish_run(
+        &store,
+        &report,
+        false,
+        ExportRefusal::Other("the release gate refused the export (secrets)".to_string()),
+    )
+    .unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    assert!(!record.export_held && !record.export_held());
+    assert_eq!(
+        record.incomplete_reasons,
+        vec!["the release gate refused the export (secrets)".to_string()]
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::run_store::runs_dir().join(&saved.run_id);
+        let before = std::fs::read(dir.join("run.json")).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let wrote = finish_run(&store, &report, false, ExportRefusal::HeldForDecisions);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(wrote.is_err(), "a write that cannot be made is reported");
+        assert_eq!(
+            std::fs::read(dir.join("run.json")).unwrap(),
+            before,
+            "nothing half written"
+        );
+    }
 }
