@@ -197,6 +197,31 @@ fn authored_pdf_prose_has_no_second_person() {
         ("prose_checks.rs", include_str!("../prose_checks.rs"), false),
         ("scan_tools.rs", include_str!("../../scan_tools.rs"), false),
         (
+            "scan_tools/eslint.rs",
+            include_str!("../../scan_tools/eslint.rs"),
+            false,
+        ),
+        (
+            "scan_tools/invoke.rs",
+            include_str!("../../scan_tools/invoke.rs"),
+            false,
+        ),
+        (
+            "scan_tools/languages.rs",
+            include_str!("../../scan_tools/languages.rs"),
+            false,
+        ),
+        (
+            "scan_tools/parsers.rs",
+            include_str!("../../scan_tools/parsers.rs"),
+            false,
+        ),
+        (
+            "scan_tools/routing.rs",
+            include_str!("../../scan_tools/routing.rs"),
+            false,
+        ),
+        (
             "audit_report.typ",
             include_str!("../../../templates/audit_report.typ"),
             true,
@@ -230,6 +255,31 @@ fn prose_sources() -> [(&'static str, &'static str, bool); 23] {
         ("scan.rs", include_str!("../../routes/scan.rs"), false),
         ("ownership.rs", include_str!("../../ownership.rs"), false),
         ("scan_tools.rs", include_str!("../../scan_tools.rs"), false),
+        (
+            "scan_tools/eslint.rs",
+            include_str!("../../scan_tools/eslint.rs"),
+            false,
+        ),
+        (
+            "scan_tools/invoke.rs",
+            include_str!("../../scan_tools/invoke.rs"),
+            false,
+        ),
+        (
+            "scan_tools/languages.rs",
+            include_str!("../../scan_tools/languages.rs"),
+            false,
+        ),
+        (
+            "scan_tools/parsers.rs",
+            include_str!("../../scan_tools/parsers.rs"),
+            false,
+        ),
+        (
+            "scan_tools/routing.rs",
+            include_str!("../../scan_tools/routing.rs"),
+            false,
+        ),
         (
             "xlsx_export.rs",
             include_str!("../../xlsx_export.rs"),
@@ -305,14 +355,14 @@ fn prose_sources() -> [(&'static str, &'static str, bool); 23] {
     ]
 }
 
-/// No em or en dash in the literals of those files, except `scan_tools.rs`: it also holds the
+/// No em or en dash in the literals of those files, except `scan_tools.rs` and its module files: they also hold the
 /// operator's own diagnostics (log and panic text), which no client reads, and its client-facing
 /// strings are held by the release gate's text-style check on the finished files.
 #[test]
 fn authored_prose_has_no_em_or_en_dash() {
     let mut offenders = Vec::new();
     for (name, source, is_template) in prose_sources() {
-        if name == "scan_tools.rs" {
+        if name == "scan_tools.rs" || name.starts_with("scan_tools/") {
             continue;
         }
         for prose in authored_prose(source, is_template) {
