@@ -88,6 +88,7 @@ fn report_of(code_lines: usize, fixes: &[Fx], extra: Vec<Finding>) -> ScanReport
             places,
             rules: vec![rule_id],
             shares: Vec::new(),
+            ..FixNode::default()
         });
     }
     report.findings.extend(extra);
