@@ -360,7 +360,7 @@
         "excluded_false_positive": 0,
         "held_for_review": 0,
         "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem need a reviewer's decision. Second, a retest: the reviewing engineer re-scans the repository once the fixes are in and signs a short addendum confirming each item is closed. Third, ongoing coverage: a monthly delta rescan plus on-call architect availability for anything new the codebase introduces between engagements.",
-        "deterministic_note": "Camerata runs a two-tier engine. A deterministic security floor (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level Security) produces findings that either hold or do not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets only, not billed. A file of a type not inspected yet is listed under Coverage as not read.",
+        "deterministic_note": "Camerata runs a two-tier engine. A deterministic security floor (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level Security) produces findings that either hold or do not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets and by the linters, not billed. Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run. A file of a type not inspected yet is listed under Coverage as not read.",
         "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence items are marked needs-review.",
         "not_done": [
           "No penetration testing or live exploitation was performed.",
@@ -716,7 +716,7 @@
             ],
             [
               "C",
-              "135"
+              "136"
             ]
           ],
           [
@@ -1105,7 +1105,7 @@
             ],
             [
               "B",
-              "One cause and one change that clears a whole set of problems, wherever they appear."
+              "One cause and one change that clears a whole set of problems in one repository."
             ],
             [
               "C",
@@ -1152,6 +1152,20 @@
             [
               "C",
               "The Decision so far column of Fix plan and All problems"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Same change in"
+            ],
+            [
+              "B",
+              "The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each."
+            ],
+            [
+              "C",
+              "Fix plan; the tickets file"
             ]
           ],
           [
@@ -3064,14 +3078,18 @@
             ],
             [
               "R",
-              "Go to places"
+              "Same change in"
             ],
             [
               "S",
-              "Back to Start here"
+              "Go to places"
             ],
             [
               "T",
+              "Back to Start here"
+            ],
+            [
+              "U",
               "Fix id"
             ]
           ],
@@ -3121,11 +3139,11 @@
               "Open"
             ],
             [
-              "R",
+              "S",
               "1 place"
             ],
             [
-              "T",
+              "U",
               "ec3a42e3e5d0"
             ]
           ]
@@ -4859,7 +4877,7 @@
         "excluded_false_positive": 0,
         "held_for_review": 0,
         "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem need a reviewer's decision. Second, a retest: the reviewing engineer re-scans the repository once the fixes are in and signs a short addendum confirming each item is closed. Third, ongoing coverage: a monthly delta rescan plus on-call architect availability for anything new the codebase introduces between engagements.",
-        "deterministic_note": "Camerata runs a two-tier engine. A deterministic security floor (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level Security) produces findings that either hold or do not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets only, not billed. A file of a type not inspected yet is listed under Coverage as not read.",
+        "deterministic_note": "Camerata runs a two-tier engine. A deterministic security floor (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level Security) produces findings that either hold or do not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets and by the linters, not billed. Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run. A file of a type not inspected yet is listed under Coverage as not read.",
         "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence items are marked needs-review.",
         "not_done": [
           "No penetration testing or live exploitation was performed.",
@@ -5215,7 +5233,7 @@
             ],
             [
               "C",
-              "135"
+              "136"
             ]
           ],
           [
@@ -5604,7 +5622,7 @@
             ],
             [
               "B",
-              "One cause and one change that clears a whole set of problems, wherever they appear."
+              "One cause and one change that clears a whole set of problems in one repository."
             ],
             [
               "C",
@@ -5651,6 +5669,20 @@
             [
               "C",
               "The Decision so far column of Fix plan and All problems"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Same change in"
+            ],
+            [
+              "B",
+              "The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each."
+            ],
+            [
+              "C",
+              "Fix plan; the tickets file"
             ]
           ],
           [
@@ -7563,14 +7595,18 @@
             ],
             [
               "R",
-              "Go to places"
+              "Same change in"
             ],
             [
               "S",
-              "Back to Start here"
+              "Go to places"
             ],
             [
               "T",
+              "Back to Start here"
+            ],
+            [
+              "U",
               "Fix id"
             ]
           ],
@@ -7616,11 +7652,11 @@
               "Open"
             ],
             [
-              "R",
+              "S",
               "1 place"
             ],
             [
-              "T",
+              "U",
               "ec3a42e3e5d0"
             ]
           ]
