@@ -65,11 +65,22 @@ pub(crate) fn join_with_and(items: &[String]) -> String {
 
 /// The method text's sentence on what the inspection reads and the one exception to "everything
 /// read is billed".
-pub fn inspected_types_sentence() -> String {
+///
+/// `pruned_searched` is whether the secret checks ran over build output, vendored code and
+/// lockfiles in this run (`SkippedTotals::secret_only.ran`): the sentence claims the search only
+/// when it happened, and says it did not when it did not (the security floor was off, or a
+/// recheck could not run it).
+pub fn inspected_types_sentence(pruned_searched: bool) -> String {
+    let pruned = if pruned_searched {
+        "Build output, vendored code and lockfiles are not read or counted; Coverage states how \
+         many of them the pattern checks for secrets searched."
+    } else {
+        "Build output, vendored code and lockfiles are not read or counted, and were not \
+         searched for secrets in this run."
+    };
     format!(
         "The inspection reads {}. A file that declares itself generated in a \
-         comment near its top is listed under Coverage as {}. Build output, vendored code and \
-         lockfiles are not read or counted; the pattern checks for secrets search them. A file of \
+         comment near its top is listed under Coverage as {}. {pruned} A file of \
          a type not inspected yet is listed under Coverage as not read.",
         inspected_types(),
         generated_label()
@@ -1244,7 +1255,7 @@ impl WalkSink {
             self.secret_only_unnamed.add(one);
             return;
         }
-        if self.secret_only.len() >= super::secret_only::MAX_SECRET_ONLY_FILES {
+        if self.secret_only.len() >= secret_only_list_limit() {
             let mut one = crate::scan_ledger::SecretOnlyTotals::default();
             match class {
                 super::secret_only::SecretOnlyClass::Generated => one.generated.files = 1,
@@ -1403,6 +1414,31 @@ impl WalkSink {
         }
         .sorted()
     }
+}
+
+/// The most files of the pruned classes one repository names for the secret search:
+/// [`super::secret_only::MAX_SECRET_ONLY_FILES`], or a small number a test sets
+/// ([`with_secret_only_limit`]) to prove what happens past it.
+fn secret_only_list_limit() -> usize {
+    #[cfg(test)]
+    if let Some(n) = TEST_SECRET_ONLY_LIMIT.with(std::cell::Cell::get) {
+        return n;
+    }
+    super::secret_only::MAX_SECRET_ONLY_FILES
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SECRET_ONLY_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with the per-repository list limit set to `limit` on this thread (tests only).
+#[cfg(test)]
+pub(crate) fn with_secret_only_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
+    TEST_SECRET_ONLY_LIMIT.with(|c| c.set(Some(limit)));
+    let out = f();
+    TEST_SECRET_ONLY_LIMIT.with(|c| c.set(None));
+    out
 }
 
 /// How much of the start of a file is searched for a generated-file marker.
@@ -3388,21 +3424,27 @@ mod tests {
     #[test]
     fn the_method_sentence_states_the_not_read_listing() {
         assert!(
-            inspected_types_sentence().contains(
+            inspected_types_sentence(true).contains(
                 "A file of a type not inspected yet is listed under Coverage as not read."
             ),
             "{}",
-            inspected_types_sentence()
+            inspected_types_sentence(true)
         );
     }
 
-    /// #619: the method text says what build output, vendored code and lockfiles get.
+    /// #619: the method text claims the secret search over build output, vendored code and
+    /// lockfiles only when it ran, and says it did not when it did not.
     #[test]
-    fn the_method_sentence_says_build_output_vendored_code_and_lockfiles_are_searched_for_secrets()
-    {
-        assert!(inspected_types_sentence().contains(
-            "Build output, vendored code and lockfiles are not read or counted; the pattern checks for secrets search them."
-        ));
+    fn the_method_sentence_claims_the_search_over_pruned_files_only_when_it_ran() {
+        let ran = inspected_types_sentence(true);
+        assert!(ran.contains(
+            "Build output, vendored code and lockfiles are not read or counted; Coverage states how many of them the pattern checks for secrets searched."
+        ), "{ran}");
+        let not_ran = inspected_types_sentence(false);
+        assert!(not_ran.contains(
+            "Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run."
+        ), "{not_ran}");
+        assert!(!not_ran.contains("searched for secrets by"), "{not_ran}");
     }
 
     #[test]

@@ -2917,20 +2917,22 @@ async fn the_dry_run_prints_the_new_rows_per_class_and_the_real_run_adds_exactly
         .unwrap();
     assert!(
         plan.contains(
-            "generated files (by name or folder): 1 file(s) met, 1 opened, would add 2 new row(s)"
+            "generated files (by name or folder): 1 file(s) met, 1 opened, would add up to 2 new row(s)"
         ),
         "{plan}"
     );
     assert!(
-        plan.contains("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add 4 new row(s)"),
+        plan.contains("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add up to 4 new row(s)"),
         "{plan}"
     );
     assert!(
-        plan.contains("lockfiles: 1 file(s) met, 1 opened, would add 2 new row(s)"),
+        plan.contains("lockfiles: 1 file(s) met, 1 opened, would add up to 2 new row(s)"),
         "{plan}"
     );
     assert!(
-        plan.contains("4 file(s) opened, would add 8 new row(s)"),
+        plan.contains(
+            "4 file(s) opened, would add up to 8 new row(s) (counted before the merge steps)"
+        ),
         "{plan}"
     );
     let done = recheck(&saved, ReaskFlag::Off, &Counting::garbage())
@@ -2957,10 +2959,11 @@ async fn the_dry_run_prints_the_new_rows_per_class_and_the_real_run_adds_exactly
     assert_eq!(all, 8, "the rows the dry run said it would add");
 }
 
-/// A run that already had the extended search (its ledger says so) is not searched again.
+/// A run whose security floor did not run on the repo did not search for secrets at all: the
+/// recheck does not add a search to it, says so, and the report claims nothing about these files.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_run_that_already_had_the_search_adds_no_rows_and_says_so() {
+async fn a_run_whose_floor_did_not_run_is_not_searched_and_claims_nothing() {
     let saved = saved_run(NORMAL).await;
     let c = ctx(&saved);
     let plan = plan_saved_run(&inputs(&saved, &c, ReaskFlag::Off, false))
@@ -2982,4 +2985,132 @@ async fn a_run_that_already_had_the_search_adds_no_rows_and_says_so() {
         .unwrap()
         .secret_search
         .is_none());
+}
+
+/// A saved run whose ledger says the three classes were already searched is not searched again.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_that_already_had_the_search_is_not_searched_again() {
+    let saved = saved_run(WITH_SECRETS).await;
+    let c = ctx(&saved);
+    let mut report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    report.ledger.record_secret_only_recheck(SecretOnlyTotals {
+        ran: true,
+        ..Default::default()
+    });
+    let record = read_record(&saved.run_id).unwrap();
+    let step =
+        plan_secret_search(&inputs(&saved, &c, ReaskFlag::Off, false), &record, &report).await;
+    assert!(matches!(step, SecretStep::AlreadySearched));
+    let lines = secret_lines(&step, false);
+    assert!(
+        lines[0].contains("the saved run already had it"),
+        "{lines:?}"
+    );
+}
+
+/// A clone that is no longer at the recorded commit is not searched, and nothing is claimed.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_checkout_that_moved_off_the_recorded_commit_is_not_searched() {
+    let saved = saved_run(WITH_SECRETS).await;
+    let c = ctx(&saved);
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(saved.repo.path())
+        .args(["commit", "-q", "--allow-empty", "-m", "moved"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let record = read_record(&saved.run_id).unwrap();
+    let step =
+        plan_secret_search(&inputs(&saved, &c, ReaskFlag::Off, false), &record, &report).await;
+    let SecretStep::NotRun(why) = step else {
+        panic!("expected a skip");
+    };
+    assert!(
+        why.contains("was not run") && why.contains("commit"),
+        "{why}"
+    );
+}
+
+/// A row at the rule, path and line of a saved row is not added again.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_already_in_the_saved_report_is_not_added_twice() {
+    let saved = saved_run(WITH_SECRETS).await;
+    let c = ctx(&saved);
+    let mut report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    let all =
+        plan_secret_search(&inputs(&saved, &c, ReaskFlag::Off, false), &record, &report).await;
+    let SecretStep::Planned(all) = all else {
+        panic!("planned")
+    };
+    assert_eq!(all.new_rows.total(), 8);
+    let mut saved_row = finding("SEC-NO-VENDOR-TOKEN-1", "dist/app.bundle.js", 3);
+    saved_row.snippet = "x".to_string();
+    report.findings.push(saved_row);
+    let some =
+        plan_secret_search(&inputs(&saved, &c, ReaskFlag::Off, false), &record, &report).await;
+    let SecretStep::Planned(some) = some else {
+        panic!("planned")
+    };
+    assert_eq!(
+        some.new_rows.total(),
+        7,
+        "the saved place is not found again"
+    );
+    assert_eq!(
+        some.new_rows.generated, 1,
+        "the other rule's row at that place is still new"
+    );
+}
+
+/// The rows the recheck reports as added are the rows that are in the report, by class.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_rows_the_recheck_says_it_added_are_the_rows_in_the_report() {
+    let saved = saved_run(WITH_SECRETS).await;
+    let done = recheck(&saved, ReaskFlag::Off, &Counting::garbage())
+        .await
+        .unwrap();
+    let detail = done.record.recheck.as_ref().unwrap().secret_search.unwrap();
+    let in_report = |class: SecretOnlyClass| {
+        done.report
+            .findings
+            .iter()
+            .filter(|f| secret_only::class_of_searched_path(&f.path) == Some(class))
+            .count()
+    };
+    assert_eq!(
+        detail.new_rows.generated,
+        in_report(SecretOnlyClass::Generated)
+    );
+    assert_eq!(
+        detail.new_rows.vendored,
+        in_report(SecretOnlyClass::Vendored)
+    );
+    assert_eq!(
+        detail.new_rows.lockfile,
+        in_report(SecretOnlyClass::Lockfile)
+    );
+    assert!(
+        done.lines.iter().any(|l| l.contains("added 8 new row(s)")),
+        "{:?}",
+        done.lines
+    );
 }

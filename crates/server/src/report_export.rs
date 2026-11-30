@@ -2097,7 +2097,10 @@ pub fn build_report_json_with_counts(
         held_for_review: held_for_review_total,
         next_steps: counts_prose::next_steps(counts, multi_repo, review_state, opts.internal),
         deterministic_note: {
-            let base = deterministic_note_for(method_facts.finder);
+            let base = deterministic_note_for(
+                method_facts.finder,
+                report.ledger.input().skipped_totals.secret_only.ran,
+            );
             let base = if pom_checked(report.ledger.audited_dependency_files()) {
                 format!("{base} {MAVEN_DECLARED_ONLY}")
             } else {

@@ -2685,8 +2685,9 @@ pub async fn audit_repos_with_llm_controlled(
                     // searched for secrets by the same pattern checks, on their own byte budget.
                     // No model call.
                     let (root, repo_name) = (repo_root_for_history.clone(), spec.to_string());
-                    let mut used = secret_only_bytes_used;
-                    let (mut result, used) = tokio::task::spawn_blocking(move || {
+                    let spent_before = secret_only_bytes_used;
+                    let mut used = spent_before;
+                    let joined = tokio::task::spawn_blocking(move || {
                         let r = secret_only::search(
                             &root,
                             &repo_name,
@@ -2697,12 +2698,26 @@ pub async fn audit_repos_with_llm_controlled(
                         );
                         (r, used)
                     })
-                    .await
-                    .unwrap_or_default();
+                    .await;
+                    let (mut result, used, failure) =
+                        secret_only::settle_join(joined, spent_before);
                     secret_only_bytes_used = used;
-                    audit::enrich_secret_context(&mut result.findings, &files);
-                    oversize_secret_findings.extend(result.findings);
-                    secret_only_totals.push(result.totals);
+                    if let Some(reason) = failure {
+                        all_failed_passes.push(crate::ai_audit::FailedPass {
+                            repo: spec.to_string(),
+                            pass: secret_only::FAILED_PASS_NAME.to_string(),
+                            reason,
+                            files_not_reviewed: 0,
+                            class: crate::ai_audit::FailureClass::Io,
+                            files: Vec::new(),
+                            attempts: Vec::new(),
+                            scope_note: false,
+                        });
+                    } else {
+                        audit::enrich_secret_context(&mut result.findings, &files);
+                        oversize_secret_findings.extend(result.findings);
+                        secret_only_totals.push(result.totals);
+                    }
                 }
                 let unread_paths: Vec<String> = skipped_oversize
                     .iter()
@@ -4236,12 +4251,23 @@ pub(crate) async fn attach_secret_history_capture(
         .filter(|(_, f)| audit::SECRET_SHAPED_RULES.contains(&f.rule_id.as_str()))
         .map(|(i, _)| i)
         .collect();
+    // One `git rev-list` per distinct path, however many rows the path has.
+    let mut counted: std::collections::HashMap<String, Option<usize>> =
+        std::collections::HashMap::new();
     for i in secret_indices {
         if findings[i].captures.contains_key("history-status") {
             continue;
         }
         let path = findings[i].path.clone();
-        if let Some(count) = commits_touching_path(repo_root, &path).await {
+        let count = match counted.get(&path) {
+            Some(c) => *c,
+            None => {
+                let c = commits_touching_path(repo_root, &path).await;
+                counted.insert(path.clone(), c);
+                c
+            }
+        };
+        if let Some(count) = count {
             let status = if count > 1 {
                 format!(
                     "also present in {} earlier commit(s) in this repository's history — \
@@ -4258,10 +4284,18 @@ pub(crate) async fn attach_secret_history_capture(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many `git rev-list` queries this thread made (tests only).
+    static HISTORY_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `git rev-list --all --count -- <path>`, run in `repo_root`. `None` on any failure (no
 /// `.git` in `repo_root`, no `git` on PATH, non-zero exit, non-UTF8/unparseable output) — the
 /// caller treats that as "unknown," never a hard error.
 async fn commits_touching_path(repo_root: &std::path::Path, path: &str) -> Option<usize> {
+    #[cfg(test)]
+    HISTORY_QUERIES.with(|c| c.set(c.get() + 1));
     let output = tokio::process::Command::new("git")
         .args(crate::workspace::GIT_NO_REPO_COMMANDS)
         .args(["rev-list", "--all", "--count", "--", path])
@@ -8756,6 +8790,30 @@ mod tests {
             status.contains("earlier commit"),
             "expected an earlier-commit note, got: {status:?}"
         );
+    }
+
+    /// Two rows on one path ask git about that path once, not once per row.
+    #[tokio::test]
+    async fn attach_secret_history_capture_asks_git_once_per_path() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let root = dir.path();
+        git_init(root);
+        std::fs::write(root.join(".env"), "SECRET=first\n").expect("write");
+        git_add(root, &[".env"]);
+        git_commit(root, "add");
+        let row = |rule: &str| Finding {
+            repo: "me/api".to_string(),
+            path: ".env".to_string(),
+            rule_id: rule.to_string(),
+            ..Finding::default()
+        };
+        let mut findings = vec![row("SEC-NO-SECRET-FILE-1"), row("SEC-NO-VENDOR-TOKEN-1")];
+        let before = HISTORY_QUERIES.with(std::cell::Cell::get);
+        attach_secret_history_capture(&mut findings, root).await;
+        assert_eq!(HISTORY_QUERIES.with(std::cell::Cell::get) - before, 1);
+        assert!(findings
+            .iter()
+            .all(|f| f.captures.contains_key("history-status")));
     }
 
     #[tokio::test]

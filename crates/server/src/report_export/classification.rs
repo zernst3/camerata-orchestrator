@@ -1016,11 +1016,11 @@ pub(crate) const NOT_ASSESSED_LINE: &str =
     "Team, process and roadmap were not assessed; this inspection reads the code.";
 
 /// The first method paragraph, for the finder that ran.
-pub(crate) fn deterministic_note_for(finder: FinderRan) -> String {
+pub(crate) fn deterministic_note_for(finder: FinderRan, pruned_searched: bool) -> String {
     format!(
         "{} {}",
         deterministic_checks_note(finder),
-        crate::onboard::files::inspected_types_sentence()
+        crate::onboard::files::inspected_types_sentence(pruned_searched)
     )
 }
 

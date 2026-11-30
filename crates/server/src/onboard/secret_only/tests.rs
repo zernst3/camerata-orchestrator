@@ -76,6 +76,14 @@ fn excluding_the_agreed_folder() -> RepoScope {
 }
 
 async fn inspect(dir: &std::path::Path, scope: ScanScope) -> crate::onboard::ScanReport {
+    inspect_with(dir, scope, true).await
+}
+
+async fn inspect_with(
+    dir: &std::path::Path,
+    scope: ScanScope,
+    floor: bool,
+) -> crate::onboard::ScanReport {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
     let sources = vec![("me/api".to_string(), dir.to_path_buf())];
     let controls = crate::cost_cap::RunControls {
@@ -97,7 +105,7 @@ async fn inspect(dir: &std::path::Path, scope: ScanScope) -> crate::onboard::Sca
         false,
         true,
         false,
-        true,
+        floor,
         None,
         crate::llm::BackendResolution::Api,
         None,
@@ -249,12 +257,12 @@ async fn the_ledger_and_coverage_say_what_each_class_got() {
         .expect("the pruned files are stated");
     assert!(
         summary.contains(
-            "Build output, vendored code and lockfiles are not read for the inspection, billed or counted, and their contents were searched for secrets by pattern checks, never by the model: 1 generated file (by name or folder), 2 files of vendored code or installed dependencies and 1 lockfile."
+            "Build output, vendored code and lockfiles are not read for the inspection, billed or counted, and their contents were searched for secrets by pattern checks, with no model call: 1 generated file (by name or folder), 2 files of vendored code or installed dependencies and 1 lockfile."
         ),
         "{summary}"
     );
     assert!(
-        summary.contains("A file over 20 MB or not text is checked by name only"),
+        summary.contains("A file over 20 MB or not text is not searched"),
         "{summary}"
     );
 }
@@ -385,4 +393,302 @@ fn secret_only_perf_on_a_large_synthetic_vendored_tree() {
                 .all(|f| f.path == format!("node_modules/pkg-{:05}/index.js", packages - 1)),
         "the planted token in the last package is the only place a row comes from"
     );
+}
+
+// ── Round 2 (Fable review) ────────────────────────────────────────────────────────────────────
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// A real git checkout: what is committed is searched, whether or not a later `.gitignore` rule
+/// covers it (tracked but ignored); what is untracked and not ignored is searched too; what is
+/// ignored and never committed is not walked.
+#[test]
+fn a_real_git_checkout_searches_committed_and_tracked_but_ignored_files_and_not_ignored_untracked_ones(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.email", "t@example.com"]);
+    git(root, &["config", "user.name", "T"]);
+    write(root, "src/lib.rs", "fn ok() {}\n");
+    write(root, ".gitignore", "dist/\nnode_modules/\n");
+    write(
+        root,
+        "vendor/acme-lib/index.js",
+        with_token_on_line(1, &token(21)),
+    );
+    write(root, "dist/tracked.js", with_token_on_line(1, &token(22)));
+    git(root, &["add", "src", ".gitignore", "vendor"]);
+    // Tracked although `.gitignore` covers it: added by force.
+    git(root, &["add", "-f", "dist/tracked.js"]);
+    git(root, &["commit", "-q", "-m", "committed"]);
+    // Ignored and never committed: not walked. Untracked and not ignored: walked.
+    write(
+        root,
+        "node_modules/acme-pkg/index.js",
+        with_token_on_line(1, &token(23)),
+    );
+    write(
+        root,
+        "dist/untracked-ignored.js",
+        with_token_on_line(1, &token(24)),
+    );
+    write(
+        root,
+        "build/untracked.js",
+        with_token_on_line(1, &token(25)),
+    );
+    let got = files::read_local_repo_files(root, &RepoScope::none()).unwrap();
+    let named: Vec<&str> = got.secret_only.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        named,
+        ["build/untracked.js", "dist/tracked.js", "vendor/acme-lib/index.js"],
+        "committed, tracked-but-ignored and untracked-not-ignored are searched; ignored untracked are not"
+    );
+}
+
+/// The per-repository list limit: past it the walk counts and names none, and the search says the
+/// rest were met and not searched.
+#[test]
+fn past_the_list_limit_files_are_counted_not_named_and_not_searched() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+    for i in 0..5 {
+        write(
+            dir.path(),
+            &format!("node_modules/acme-{i}/index.js"),
+            with_token_on_line(1, &token(30 + i)),
+        );
+    }
+    let got = files::with_secret_only_limit(2, || {
+        files::read_local_repo_files(dir.path(), &RepoScope::none()).unwrap()
+    });
+    assert_eq!(got.secret_only.len(), 2);
+    assert_eq!(got.secret_only_unnamed.vendored.files, 3);
+    let mut used = 0;
+    let r = search(
+        dir.path(),
+        "me/api",
+        &got.secret_only,
+        &got.secret_only_unnamed,
+        &mut used,
+        MAX_SECRET_ONLY_TOTAL_BYTES,
+    );
+    assert_eq!(
+        (r.totals.vendored.files, r.totals.vendored.searched),
+        (5, 2)
+    );
+    assert_eq!(r.totals.vendored.unsearched(), 3);
+    let text = coverage_sentence(&r.totals).unwrap();
+    assert!(
+        text.contains("5 files of vendored code or installed dependencies (3 not searched)"),
+        "{text}"
+    );
+}
+
+/// One byte budget across repos: what the first repo spent is not there for the second.
+#[test]
+fn the_budget_is_shared_across_repos() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let mk = |root: &std::path::Path| {
+        write(
+            root,
+            "node_modules/acme/index.js",
+            with_token_on_line(1, &token(40)),
+        );
+        SecretOnlyFile {
+            path: "node_modules/acme/index.js".to_string(),
+            class: SecretOnlyClass::Vendored,
+            bytes: std::fs::metadata(root.join("node_modules/acme/index.js"))
+                .unwrap()
+                .len(),
+        }
+    };
+    let (fa, fb) = (mk(a.path()), mk(b.path()));
+    let budget = fa.bytes + fb.bytes / 2;
+    let mut used = 0;
+    let none = SecretOnlyTotals::default();
+    let ra = search(a.path(), "o/a", &[fa], &none, &mut used, budget);
+    let rb = search(b.path(), "o/b", &[fb], &none, &mut used, budget);
+    assert_eq!(ra.totals.vendored.searched, 1);
+    assert_eq!(
+        rb.totals.vendored.searched, 0,
+        "the second repo's file does not fit"
+    );
+    assert!(rb.findings.is_empty());
+}
+
+/// Every read is charged to the budget, even a file that turns out not to be text.
+#[test]
+fn a_file_that_is_not_text_still_spends_the_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "node_modules/a-binary/index.js",
+        vec![0xFFu8; 100],
+    );
+    write(
+        dir.path(),
+        "node_modules/b-text/index.js",
+        with_token_on_line(1, &token(41)),
+    );
+    let text_len = std::fs::metadata(dir.path().join("node_modules/b-text/index.js"))
+        .unwrap()
+        .len();
+    let named = vec![
+        SecretOnlyFile {
+            path: "node_modules/a-binary/index.js".to_string(),
+            class: SecretOnlyClass::Vendored,
+            bytes: 100,
+        },
+        SecretOnlyFile {
+            path: "node_modules/b-text/index.js".to_string(),
+            class: SecretOnlyClass::Vendored,
+            bytes: text_len,
+        },
+    ];
+    let mut used = 0;
+    let r = search(
+        dir.path(),
+        "me/api",
+        &named,
+        &SecretOnlyTotals::default(),
+        &mut used,
+        100 + text_len - 1,
+    );
+    assert_eq!(used, 100, "the unreadable file was charged");
+    assert_eq!(
+        r.totals.vendored.searched, 0,
+        "the text file no longer fits"
+    );
+    assert!(r.findings.is_empty());
+}
+
+/// A search task that panics keeps the budget the run had, is not marked as having run, and says why.
+#[tokio::test]
+async fn a_panicking_search_task_keeps_the_prior_budget_and_is_not_claimed() {
+    let joined =
+        tokio::task::spawn_blocking(|| -> (SecretOnlyResult, u64) { panic!("boom") }).await;
+    let (result, used, failure) = settle_join(joined, 777);
+    assert_eq!(used, 777, "the budget spent before is kept, not reset");
+    assert!(!result.totals.ran, "no claim for these files");
+    assert!(result.findings.is_empty());
+    assert!(failure
+        .unwrap()
+        .contains("were not searched in this repository"));
+}
+
+/// A row is never in the report without its rule's count, even for a rule the scan never recorded.
+#[test]
+fn a_rule_the_scan_never_recorded_still_gets_its_count_when_rows_are_added() {
+    let mut ledger = crate::scan_ledger::ScanLedger::new();
+    ledger.add_rule_rows("me/api", "SEC-NO-VENDOR-TOKEN-1", 2);
+    let e = ledger
+        .rule_for_repo("SEC-NO-VENDOR-TOKEN-1", "me/api")
+        .expect("recorded");
+    assert_eq!(e.findings_emitted, 2);
+    ledger.add_rule_rows("me/api", "SEC-NO-VENDOR-TOKEN-1", 1);
+    assert_eq!(
+        ledger
+            .rule_for_repo("SEC-NO-VENDOR-TOKEN-1", "me/api")
+            .unwrap()
+            .findings_emitted,
+        3
+    );
+}
+
+/// The Coverage sentence says "not searched" for what was not opened, claims no model call for the
+/// searched files, and states the reference-text exception only when generated files were met.
+#[test]
+fn the_coverage_sentence_says_what_is_true_about_the_model_and_about_files_not_opened() {
+    use crate::scan_ledger::ClassSearch;
+    let totals = SecretOnlyTotals {
+        generated: ClassSearch {
+            files: 2,
+            searched: 1,
+        },
+        vendored: ClassSearch {
+            files: 1,
+            searched: 1,
+        },
+        lockfile: ClassSearch::default(),
+        ran: true,
+    };
+    let text = coverage_sentence(&totals).unwrap();
+    assert!(text.contains("with no model call"), "{text}");
+    assert!(!text.contains("never by the model"), "{text}");
+    assert!(!text.contains("checked by name"), "{text}");
+    assert!(
+        text.contains("2 generated files (by name or folder) (1 not searched)"),
+        "{text}"
+    );
+    assert!(text.contains(REFERENCE_TEXT_SENTENCE), "{text}");
+    let only_vendored = SecretOnlyTotals {
+        generated: ClassSearch::default(),
+        ..totals
+    };
+    assert!(!coverage_sentence(&only_vendored)
+        .unwrap()
+        .contains(REFERENCE_TEXT_SENTENCE));
+}
+
+/// The `.gitignore` matcher is built once per call, however many rows there are.
+#[test]
+fn the_gitignore_matcher_is_built_once_for_all_rows() {
+    let files = vec![(".gitignore".to_string(), "*.js\n".to_string())];
+    let mut rows: Vec<crate::onboard::Finding> = (0..6)
+        .map(|i| crate::onboard::Finding {
+            repo: "me/api".to_string(),
+            path: format!("dist/f{i}.js"),
+            line: 1,
+            rule_id: "SEC-NO-VENDOR-TOKEN-1".to_string(),
+            snippet: "ghp_...".to_string(),
+            ..Default::default()
+        })
+        .collect();
+    let before = crate::onboard::audit::GITIGNORE_BUILDS.with(std::cell::Cell::get);
+    crate::onboard::audit::enrich_secret_context(&mut rows, &files);
+    let built = crate::onboard::audit::GITIGNORE_BUILDS.with(std::cell::Cell::get) - before;
+    assert_eq!(built, 1);
+    assert!(rows
+        .iter()
+        .all(|f| f.captures["gitignore-status"].contains("already listed")));
+}
+
+/// A run with the floor off did not search these files, and the method text says so.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_with_the_floor_off_claims_no_search_in_its_method_text() {
+    let dir = fixture(true);
+    let off = inspect_with(dir.path(), ScanScope::none(), false).await;
+    assert!(!off.ledger.input().skipped_totals.secret_only.ran);
+    let on = inspect(dir.path(), ScanScope::none()).await;
+    assert!(on.ledger.input().skipped_totals.secret_only.ran);
+    let note = |r: &crate::onboard::ScanReport| {
+        let opts = crate::report_export::ReportOptions::default();
+        let reviewed = crate::report_export::ReviewedReport::unreviewed(
+            &r.clone().seal(),
+            &std::collections::HashMap::new(),
+        );
+        crate::report_export::build_report_json(&reviewed, None, &opts)
+            .methodology
+            .deterministic_note
+    };
+    assert!(
+        note(&off).contains("were not searched for secrets in this run"),
+        "{}",
+        note(&off)
+    );
+    assert!(!note(&off).contains("Coverage states how many of them"));
+    assert!(note(&on)
+        .contains("Coverage states how many of them the pattern checks for secrets searched"));
 }

@@ -180,9 +180,11 @@ pub fn search(
         if used.saturating_add(f.bytes) > budget {
             continue;
         }
+        // Every read is charged, whether or not the file turns out to be text: the budget bounds
+        // the bytes opened, not the bytes searched.
+        *used += f.bytes;
         match files::read_for_secret_search(root, &f.path) {
             SecretRead::Text(text) => {
-                *used += f.bytes;
                 slot.searched += 1;
                 out.findings
                     .extend(super::audit::secret_findings_in(repo, &f.path, &text));
@@ -210,6 +212,29 @@ fn counted(class: SecretOnlyClass, n: usize) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// The pass name a failed search is recorded under. Stable: a saved report carries it.
+pub const FAILED_PASS_NAME: &str = "secret search over build output, vendored code and lockfiles";
+
+/// What the blocking task that ran [`search`] gave back, settled: when the task panicked or was
+/// cancelled, the run keeps the byte budget it had spent before it, the result is empty and not
+/// marked as having run (Coverage then claims nothing for these files), and the reason is returned
+/// so the caller records a failed pass.
+pub fn settle_join(
+    joined: Result<(SecretOnlyResult, u64), tokio::task::JoinError>,
+    spent_before: u64,
+) -> (SecretOnlyResult, u64, Option<String>) {
+    match joined {
+        Ok((result, used)) => (result, used, None),
+        Err(e) => (
+            SecretOnlyResult::default(),
+            spent_before,
+            Some(format!(
+                "the secret search over build output, vendored code and lockfiles stopped before it finished ({e}); these files were not searched in this repository"
+            )),
+        ),
+    }
+}
+
 /// The sentence Coverage carries for these files, or `None` when the run met none. States what each
 /// class got and the three limits, so the label says exactly what happened.
 pub fn coverage_sentence(totals: &SecretOnlyTotals) -> Option<String> {
@@ -225,22 +250,37 @@ pub fn coverage_sentence(totals: &SecretOnlyTotals) -> Option<String> {
                 if by_name == 0 {
                     counted(*c, t.files)
                 } else {
-                    format!("{} ({by_name} checked by name only)", counted(*c, t.files))
+                    format!("{} ({by_name} not searched)", counted(*c, t.files))
                 }
             })
         })
         .collect();
-    Some(format!(
-        "Build output, vendored code and lockfiles are not read for the inspection, billed or counted, and their contents were searched for secrets by pattern checks, never by the model: {}. {}",
+    let mut out = format!(
+        "Build output, vendored code and lockfiles are not read for the inspection, billed or counted, and their contents were searched for secrets by pattern checks, with no model call: {}. {}",
         super::files::join_with_and(&parts),
         limits_sentence()
-    ))
+    );
+    // Generated code in a generated folder or with a generated suffix is still handed to the
+    // architectural check as reference text; the sentence says so rather than claiming no model
+    // sees it.
+    if totals.generated.files > 0 {
+        out.push(' ');
+        out.push_str(REFERENCE_TEXT_SENTENCE);
+    }
+    Some(out)
 }
 
-/// The limits of the search over these files, as a client reads them.
+/// What is true of generated code that is not a build folder: the architectural check may be
+/// given it as reference text (it is the only importer of hand-written files in some stacks).
+/// Not billed, not counted, not audited.
+pub const REFERENCE_TEXT_SENTENCE: &str = "Generated code in a generated folder or with a .gen or .generated suffix may still be given to the architectural check as reference text; it is not billed or counted.";
+
+/// The limits of the search over these files, as a client reads them. A file that is not opened is
+/// not searched: its contents are not looked at and its name is not checked either. Binary files
+/// (images, fonts, archives) and version control data are not opened and are not counted here.
 pub fn limits_sentence() -> String {
     format!(
-        "A file over {} or not text is checked by name only; the search opens at most {} of these files in one run and at most {} files per repository, and what does not fit is checked by name only.",
+        "A file over {} or not text is not searched; the search opens at most {} of these files in one run and at most {} files per repository, and what does not fit is not searched. Binary files and version control data are not opened and are not counted here.",
         files::secret_scan_label(),
         total_budget_label(),
         crate::report_export::coverage_gaps::group_digits(MAX_SECRET_ONLY_FILES)

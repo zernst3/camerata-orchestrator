@@ -2135,14 +2135,23 @@ impl ScanLedger {
 
     /// Add `new_rows` to the count of rows rule `rule_id` emitted in `repo`: the recheck's secret
     /// search puts rows on the report after the scan recorded its counts, so the rule's count
-    /// follows the rows. A rule the scan never recorded for the repo is left alone.
-    pub fn add_rule_rows(&mut self, repo: &str, rule_id: &str, new_rows: usize) -> bool {
-        let Some(entry) = self.rules.get_mut(&(rule_id.to_string(), repo.to_string())) else {
-            return false;
-        };
-        entry.findings_emitted += new_rows;
-        self.invalidate_merged();
-        true
+    /// follows the rows. A rule the scan never recorded for the repo gets an entry, so a row is
+    /// never in the report without its rule's count (the entry says the rule ran and emitted it).
+    pub fn add_rule_rows(&mut self, repo: &str, rule_id: &str, new_rows: usize) {
+        if let Some(entry) = self.rules.get_mut(&(rule_id.to_string(), repo.to_string())) {
+            entry.findings_emitted += new_rows;
+            self.invalidate_merged();
+        } else {
+            self.record_rule(
+                repo,
+                rule_id,
+                RuleTier::Deterministic,
+                true,
+                None,
+                0,
+                new_rows,
+            );
+        }
     }
 
     /// Record that the secret checks ran over build output, vendored code and lockfiles on a

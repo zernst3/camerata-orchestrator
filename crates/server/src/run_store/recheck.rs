@@ -658,7 +658,7 @@ async fn plan_secret_search(
     // A run that did not run the security floor did not search for secrets at all, so there is
     // nothing to extend: it is not made to.
     let floor_ran = |repo: &str| {
-        crate::onboard::AUDIT_RULES.iter().any(|rid| {
+        crate::onboard::AUDIT_RULES.iter().all(|rid| {
             report
                 .ledger
                 .rule_for_repo(rid, repo)
@@ -761,10 +761,16 @@ fn secret_lines(step: &SecretStep, done: bool) -> Vec<String> {
             "secret search over build output, vendored code and lockfiles: {why}"
         )],
         SecretStep::Planned(plan) => {
-            let verb = if done { "added" } else { "would add" };
+            // A dry run counts the rows found, before the scan's own merge steps (a collapse can
+            // join two of them); the real run counts the rows it added.
+            let (verb, note) = if done {
+                ("added", "")
+            } else {
+                ("would add up to", " (counted before the merge steps)")
+            };
             let mut lines = vec![format!(
                 "secret search over build output, vendored code and lockfiles, on this build, no \
-                 model call: {} file(s) opened, {verb} {} new row(s)",
+                 model call: {} file(s) opened, {verb} {} new row(s){note}",
                 plan.totals.searched(),
                 plan.new_rows.total()
             )];
@@ -980,9 +986,12 @@ pub async fn recheck_saved_run(
         ));
     }
     // ── The secret search over build output, vendored code and lockfiles ──────────────────────
-    lines.extend(secret_lines(&secret, true));
-    if let SecretStep::Planned(plan) = secret {
-        for repo in plan.repos {
+    let mut secret = secret;
+    if let SecretStep::Planned(plan) = &mut secret {
+        // The rows the search ADDED, by class, counted from the rows the scan's own steps
+        // returned (a collapse or a stack exception can join or set aside some of those found).
+        plan.new_rows = SecretOnlyRows::default();
+        for repo in std::mem::take(&mut plan.repos) {
             let rows_in = report.findings.len();
             let by_rule: Vec<String> = repo.rows.iter().map(|f| f.rule_id.clone()).collect();
             let rows = post_judge_steps(
@@ -994,6 +1003,14 @@ pub async fn recheck_saved_run(
                 inputs.corpus,
             );
             let added = rows.len();
+            for f in &rows {
+                match secret_only::class_of_searched_path(&f.path) {
+                    Some(SecretOnlyClass::Generated) => plan.new_rows.generated += 1,
+                    Some(SecretOnlyClass::Vendored) => plan.new_rows.vendored += 1,
+                    Some(SecretOnlyClass::Lockfile) => plan.new_rows.lockfile += 1,
+                    None => {}
+                }
+            }
             // The rule ledger counts what each rule emitted at detection, as the scan does.
             let mut per_rule: std::collections::BTreeMap<&str, usize> =
                 std::collections::BTreeMap::new();
@@ -1022,6 +1039,7 @@ pub async fn recheck_saved_run(
             });
         }
     }
+    lines.extend(secret_lines(&secret, true));
     add_spend(&mut report, &spent);
     // The scan settles tool causes after its last row-adding stage, over the whole report.
     crate::settle_tool_causes(&mut report, inputs.corpus);
