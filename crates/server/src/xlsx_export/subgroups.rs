@@ -813,10 +813,19 @@ fn fold_fix(
     for (rule_id, acc) in extra {
         accs.entry(rule_id).or_insert(acc);
     }
+    // The places of the Fix, each once. A dependency Fix lists each advisory, so its sites are
+    // counted by place (a package in a lockfile), not by advisory.
+    let distinct_places = |sites: &[SiteFact]| -> usize {
+        sites
+            .iter()
+            .map(SiteFact::place)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    };
     let fix_places = if open_all.is_empty() {
-        live_all.len()
+        distinct_places(&live_all)
     } else {
-        open_all.len()
+        distinct_places(&open_all)
     };
     let mut rules: Vec<(u8, usize, String, FixRule)> = accs
         .into_iter()
@@ -912,8 +921,16 @@ fn fold_fix(
             .iter()
             .filter(|s| !open_keys.contains(&s.place()))
             .count(),
-        live_sites: live_all.iter().map(|s| s.count).sum(),
-        open_site_total: open_all.iter().map(|s| s.count).sum(),
+        live_sites: if is_dependency {
+            distinct_places(&live_all)
+        } else {
+            live_all.iter().map(|s| s.count).sum()
+        },
+        open_site_total: if is_dependency {
+            distinct_places(&open_all)
+        } else {
+            open_all.iter().map(|s| s.count).sum()
+        },
         review_levels,
         escalated: live_all.iter().filter(|s| s.escalated).count(),
         effort,
