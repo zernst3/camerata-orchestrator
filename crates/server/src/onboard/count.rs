@@ -623,6 +623,51 @@ mod tests {
         assert!(text.contains("src/alias.rs"), "{text}");
     }
 
+    /// GitHub #357: a link under an excluded folder and a link of an excluded file type are
+    /// counted as excluded by agreement, not as links; a link the list does not name is still
+    /// listed as a link. A pattern that matches only a link is not reported as matching nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_exclusion_list_names_is_counted_as_excluded_by_agreement() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "src/main.rs", "fn main() {}\n\nfn a() {}\n");
+        write(dir.path(), "db/schema.sql", "select 1;\n");
+        std::fs::create_dir_all(dir.path().join("seeds")).unwrap();
+        std::os::unix::fs::symlink("../src/main.rs", dir.path().join("seeds/alias.rs")).unwrap();
+        std::os::unix::fs::symlink("schema.sql", dir.path().join("db/alias.sql")).unwrap();
+        std::os::unix::fs::symlink("main.rs", dir.path().join("src/alias.rs")).unwrap();
+        let c = count_repo(dir.path(), &scope_of(&["demo/seeds/**", "demo/**/*.sql"])).unwrap();
+        assert_eq!((c.total_files, c.total_lines), (1, 2));
+        let reasons: Vec<(&str, Vec<&str>)> = c
+            .not_read
+            .iter()
+            .map(|g| {
+                (
+                    g.reason.as_str(),
+                    g.files.iter().map(|f| f.path.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                (
+                    "excluded by agreement",
+                    vec!["db/alias.sql", "db/schema.sql", "seeds/alias.rs"]
+                ),
+                (
+                    "a symbolic link; what it points to is not read through it",
+                    vec!["src/alias.rs"]
+                ),
+            ]
+        );
+        assert!(
+            c.unmatched_patterns.is_empty(),
+            "{:?}",
+            c.unmatched_patterns
+        );
+    }
+
     /// V1 item 32: generated files are listed (count, lines and each path) and are not in the
     /// billed total.
     #[test]

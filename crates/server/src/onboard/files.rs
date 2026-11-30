@@ -943,7 +943,8 @@ pub struct ExtractedRepo {
     pub not_inspected: Vec<String>,
     /// Symbolic links the walk met (a tracked one included), by path: never followed, so neither
     /// the file nor the folder a link points to is read, sized or counted through it. Listed under
-    /// Coverage with [`symlink_label`], never dropped silently.
+    /// Coverage with [`symlink_label`], never dropped silently. A link the project's exclusion
+    /// list names is in `excluded_by_agreement` instead, never here.
     pub symlinks: Vec<String>,
     /// Tracked paths whose name is not UTF-8 text, shown with each invalid byte as an uppercase
     /// hex escape (`caf\xE9.py`), so two different names never read the same: the file is not read. Listed under Coverage with [`name_not_text_label`].
@@ -1200,8 +1201,18 @@ impl WalkSink {
 
     /// Name a symbolic link as not read. It is never opened, sized or followed, so what it points
     /// to (a file in the repository, a folder, a file outside it, or nothing) is not read through
-    /// it. Noise paths are left out, as for any file.
+    /// it. The project's exclusion list decides first, as it does for every file (GitHub #357): a
+    /// link it names, under an excluded folder or of an excluded file type, is excluded by
+    /// agreement (with no size, and its pattern marked matched), never listed as a link. Noise
+    /// paths are left out, as for any file. Every walk names a link through here, the three walk
+    /// bodies and the `git ls-files` union alike.
     fn symlink(&mut self, rel: String) {
+        let hits = self.scope.matching(&rel);
+        self.matched_patterns.extend(hits.iter().copied());
+        if !hits.is_empty() {
+            self.excluded_by_agreement.push(rel);
+            return;
+        }
         if !is_noise_path(&rel, &self.extra_dirs) {
             self.symlinks.push(rel);
         }
@@ -3522,5 +3533,121 @@ mod tests {
             [0],
             "and the pattern is marked matched"
         );
+    }
+
+    // ── GitHub #357: a link gets the agreement exclusion like any file ─────────────────────
+
+    /// `git init` and `git add .` in `root`.
+    fn git_init_and_add(root: &std::path::Path) {
+        for args in [&["init", "-q"][..], &["add", "."][..]] {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+    }
+
+    /// A link under an excluded folder, a link of an excluded file type and a link the list does
+    /// not name, plus the real files they point to.
+    #[cfg(unix)]
+    fn linked_exclusion_fixture(root: &std::path::Path) {
+        use std::os::unix::fs::symlink;
+        write(root, "src/main.rs", "fn main() {}\n");
+        write(root, "db/schema.sql", "select 1;\n");
+        fs::create_dir_all(root.join("seeds")).unwrap();
+        symlink("../src/main.rs", root.join("seeds/alias.rs")).unwrap();
+        symlink("schema.sql", root.join("db/alias.sql")).unwrap();
+        symlink("main.rs", root.join("src/alias.rs")).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn expect_linked_exclusion(extracted: &ExtractedRepo) {
+        assert_eq!(
+            extracted.excluded_by_agreement,
+            ["db/alias.sql", "db/schema.sql", "seeds/alias.rs"],
+            "a link the exclusion list names is excluded by agreement, not listed as a link"
+        );
+        assert_eq!(
+            extracted.symlinks,
+            ["src/alias.rs"],
+            "a link the list does not name is still listed as a link"
+        );
+        assert_eq!(
+            extracted.matched_patterns,
+            [0, 1],
+            "a pattern that matches only a link is matched"
+        );
+        assert_eq!(paths(extracted), ["src/main.rs"]);
+        // The Coverage counts: the agreement reason for the named links, the link note for the
+        // true one only.
+        let mut list = crate::scan_ledger::SkippedFileList::default();
+        list.record_repo(
+            "acme/app",
+            crate::scan_ledger::RepoSkips {
+                oversize: extracted.skipped_oversize.clone(),
+                beyond_cap: extracted.skipped_beyond_cap.clone(),
+                not_text: extracted.skipped_unreadable.clone(),
+                excluded_by_agreement: extracted.excluded_by_agreement.clone(),
+                long_line: extracted.skipped_long_line.clone(),
+                generated: extracted.generated.clone(),
+                generated_unsearched: Vec::new(),
+                not_inspected_type: extracted.not_inspected.clone(),
+                excluded_never_read: Vec::new(),
+                symlink: extracted.symlinks.clone(),
+                name_not_text: extracted.names_not_text.clone(),
+                sizes: &extracted.skipped_sizes,
+                file_cap: extracted.file_cap,
+            },
+        );
+        let totals = list.totals();
+        assert_eq!(totals.symlink, 1);
+        assert_eq!(totals.excluded_by_agreement, 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_exclusion_list_names_is_excluded_by_agreement_in_a_non_git_tree() {
+        let dir = tempfile::TempDir::new().unwrap();
+        linked_exclusion_fixture(dir.path());
+        expect_linked_exclusion(&scan_excluding(
+            dir.path(),
+            &["app/seeds/**", "app/**/*.sql"],
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_exclusion_list_names_is_excluded_by_agreement_in_a_git_tree() {
+        let dir = tempfile::TempDir::new().unwrap();
+        linked_exclusion_fixture(dir.path());
+        git_init_and_add(dir.path());
+        expect_linked_exclusion(&scan_excluding(
+            dir.path(),
+            &["app/seeds/**", "app/**/*.sql"],
+        ));
+    }
+
+    /// A tracked link the walk does not meet (it is gitignored) reaches the `git ls-files` union,
+    /// which gets the same check.
+    #[cfg(unix)]
+    #[test]
+    fn a_tracked_but_gitignored_link_under_an_excluded_folder_is_excluded_by_agreement() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        linked_exclusion_fixture(root);
+        write(root, ".gitignore", "seeds/\n");
+        git_init_and_add(root);
+        let out = std::process::Command::new("git")
+            .current_dir(root)
+            .args(["add", "-f", "seeds/alias.rs"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let extracted = scan_excluding(root, &["app/seeds/**"]);
+        assert_eq!(extracted.excluded_by_agreement, ["seeds/alias.rs"]);
+        assert_eq!(extracted.symlinks, ["db/alias.sql", "src/alias.rs"]);
     }
 }
