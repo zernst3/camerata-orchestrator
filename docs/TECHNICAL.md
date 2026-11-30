@@ -2687,6 +2687,45 @@ same parser, so a double-backtick span is grounded like a single one. Tests in
 `backtick_cases`) and `the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases` (every
 rule-library remediation and fixture fix text, parsed by the pre-change parser and this one).
 
+#### Model stages in the client report (#584)
+
+Every client export lists each model stage the run used and the model it ran on. One builder,
+`report_export::model_stages(&ScanReport) -> ModelStagesJson`, feeds `CoverJson.model_stages` (the
+PDF data), `FindingsExport.provenance.model_stages` (`json/inspection.json`) and the workbook's
+Start here rows, so the three cannot disagree. It reads only the run's own record and never the
+current defaults.
+
+- **The record.** `ScanLedger.model_stages` (`stage_models::RecordedStageModels`) is a client-facing
+  copy of the operator telemetry (`StageUsage.models` and `StageUsage.modes` per stage, plus the fix
+  stage's standard-fix fallbacks) with no cost, token or timing figure. `onboard.rs` writes it at the
+  end of a scan (`from_telemetry`). The group review and the duplicate check replace their own stage
+  (`absorb`). A recheck's re-asked clone check part adds its calls (`add_calls`), and the app's rescan
+  of alternatives (`routes/projects.rs`) adds every stage it ran (`with_later_calls`), so the first
+  build's models stay listed. A newer build working on a run saved before the record existed starts a
+  `partial` record.
+- **Client stages.** The finder is `ScanPass` and `Finder` together (the joint checks across
+  repositories are finder turns); every other pipeline `Stage` maps to one client stage. A stage
+  with no call is left off.
+- **Mode.** Each pipeline stage has one mode: `batch` when any of its calls was a Message Batches
+  row (backend `api/batch`), else `live` (`stage_mode`). A batch stage's live calls (the prompt cache
+  warm call, a live second try) are part of its batch work, because a resumed run skips the warm
+  call and its export must equal the uninterrupted run's (`inspect_resume_e2e`). A client stage of
+  a batch and a live pipeline stage reads `batch and live`. The per-call counts stay in the operator
+  telemetry.
+- **Model names.** An empty model id (a response that did not say which model answered) is dropped;
+  a stage left with no named model reads "model not recorded". A CLI backend id carries
+  " (requested)" (`stage_telemetry::model_key_of`).
+- **Older runs.** With no record (or a `partial` one), the list comes from that run's
+  `ScanProvenance`: the finder and clone check models, calibration and group review only when the
+  run's stage telemetry shows their calls, and "model not recorded" for the fix text, duplicate
+  check and deep review when the run shows they ran. A note says the run predates the record.
+- **Carried findings.** An incremental run that carried model findings never says no model was
+  used; its note says the carried findings' models are not listed.
+
+Tests: `report_export/model_stages_tests.rs` (the three surfaces agree, mixed and non-default
+models, older runs, carried notes, the client text rules, the mode and empty-model rules),
+`stage_models/tests.rs`, `run_store/recheck/tests.rs` and `tests/fix_stage_model_e2e.rs`.
+
 ### The report seal
 
 `ScanReport::seal()` returns a `SealedReport` - a `Deref`-only newtype over

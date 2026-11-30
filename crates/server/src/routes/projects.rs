@@ -1545,6 +1545,16 @@ pub(crate) async fn rescan_alternatives_handler(
             std::mem::take(&mut all_discarded),
         );
         report.fold_rescan_recommendations(all_recs_by_repo.clone());
+        // #584: the rows folded in came from this rescan's model calls, so the client report's
+        // list of model stages adds them to the run's own record.
+        let rescan_telemetry = rescan_meter.stage_telemetry(0);
+        if rescan_telemetry.stages.iter().any(|s| s.usage.calls > 0) {
+            let stages = crate::stage_models::RecordedStageModels::with_later_calls(
+                report.ledger.model_stages(),
+                &rescan_telemetry,
+            );
+            report.ledger.record_model_stages(stages);
+        }
         // W6: fold any freshly-failed pass into the stored report so a LATER export still
         // discloses it — never let a rescan's failure disappear once this handler returns.
         report.failed_passes.extend(all_failed_passes.clone());

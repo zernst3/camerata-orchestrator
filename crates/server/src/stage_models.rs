@@ -130,9 +130,73 @@ impl RecordedStageModels {
         }
     }
 
-    /// The record after later work on a saved run (STUB, #584 round 2 red run).
-    pub fn with_later_calls(saved: Option<&Self>, _fresh: &StageTelemetry) -> Self {
-        saved.cloned().unwrap_or_default()
+    /// The record of a saved run after later work on it that re-ran some of its stages for a few
+    /// rules (the app's rescan of alternatives): each stage's calls are ADDED to what the run
+    /// already holds, so the models the first build used stay listed beside the new ones. A run
+    /// saved before this record existed starts a [`Self::partial`] record. Contrast
+    /// [`Self::absorb`], for a stage that is run again as a whole and replaces its record.
+    pub fn with_later_calls(saved: Option<&Self>, fresh: &StageTelemetry) -> Self {
+        let mut record = saved.cloned().unwrap_or_else(Self::partial);
+        let fresh = Self::from_telemetry(fresh);
+        for later in fresh.stages {
+            for (model, calls) in &later.models {
+                // Counted once per call: the modes are added below, from the same calls.
+                record.add_model_calls(later.stage, model, *calls);
+            }
+            for (mode, calls) in &later.modes {
+                record.add_mode_calls(later.stage, mode, *calls);
+            }
+        }
+        if let Some(n) = fresh.standard_fix_fallbacks {
+            record.standard_fix_fallbacks =
+                Some(record.standard_fix_fallbacks.unwrap_or(0).saturating_add(n));
+        }
+        record
+    }
+
+    /// The stage's record, added in pipeline order when the run had none.
+    fn stage_entry(&mut self, stage: Stage) -> &mut StageModelRecord {
+        let index = match self.stages.iter().position(|s| s.stage == stage) {
+            Some(i) => i,
+            None => {
+                let order = |s: Stage| Stage::ALL.iter().position(|a| *a == s);
+                let at = self
+                    .stages
+                    .iter()
+                    .position(|s| order(s.stage) > order(stage))
+                    .unwrap_or(self.stages.len());
+                self.stages.insert(
+                    at,
+                    StageModelRecord {
+                        stage,
+                        models: BTreeMap::new(),
+                        modes: BTreeMap::new(),
+                    },
+                );
+                at
+            }
+        };
+        &mut self.stages[index]
+    }
+
+    fn add_model_calls(&mut self, stage: Stage, model: &str, calls: u64) {
+        if calls > 0 {
+            *self
+                .stage_entry(stage)
+                .models
+                .entry(model.to_string())
+                .or_default() += calls;
+        }
+    }
+
+    fn add_mode_calls(&mut self, stage: Stage, mode: &str, calls: u64) {
+        if calls > 0 {
+            *self
+                .stage_entry(stage)
+                .modes
+                .entry(mode.to_string())
+                .or_default() += calls;
+        }
     }
 
     /// The record of `stage`, when the run made a call in it.

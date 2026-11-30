@@ -188,11 +188,13 @@ fn from_record(record: &RecordedStageModels, multi_repo: bool) -> Vec<ModelStage
         let mut models: BTreeMap<&str, u64> = BTreeMap::new();
         let mut modes: BTreeMap<&str, u64> = BTreeMap::new();
         for r in &records {
-            for (model, calls) in &r.models {
+            // A response that did not say which model answered has an empty id: it names no
+            // model, and is never printed as an empty name.
+            for (model, calls) in r.models.iter().filter(|(m, _)| !m.trim().is_empty()) {
                 *models.entry(model.as_str()).or_default() += calls;
             }
-            for (mode, calls) in &r.modes {
-                *modes.entry(mode.as_str()).or_default() += calls;
+            if let Some(mode) = stage_mode(&r.modes) {
+                *modes.entry(mode).or_default() += 1;
             }
         }
         if models.is_empty() {
@@ -311,7 +313,24 @@ fn from_older_run(
     }
 }
 
-/// `batch`, `live` or `batch and live`, from a stage's calls per mode.
+/// The one mode a pipeline stage ran in: `batch` when any of its calls went through the Message
+/// Batches API, else `live`. A batch stage's live calls (the cache warm call, a live second try
+/// after a failed row) are part of its batch work: a resumed run skips the warm call, and its
+/// export must read like the uninterrupted run's. The per-call counts stay in the operator's
+/// telemetry. `None` when the record holds no mode.
+fn stage_mode(modes: &BTreeMap<String, u64>) -> Option<&'static str> {
+    let has = |mode: &str| modes.get(mode).is_some_and(|n| *n > 0);
+    if has(MODE_BATCH) {
+        Some(MODE_BATCH)
+    } else if has(MODE_LIVE) {
+        Some(MODE_LIVE)
+    } else {
+        None
+    }
+}
+
+/// `batch`, `live` or `batch and live`, from the modes of the pipeline stages a client stage is
+/// made of (the finder's scan passes in batch and its agent turns live read `batch and live`).
 fn mode_words(modes: &BTreeMap<&str, u64>) -> Option<&'static str> {
     let has = |mode: &str| modes.get(mode).is_some_and(|n| *n > 0);
     match (has(MODE_BATCH), has(MODE_LIVE)) {
