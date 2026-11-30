@@ -175,13 +175,74 @@ async fn with_composer(
     run_id: Option<&str>,
     compose: impl FnOnce(&ReviewComposer<'_>) -> Response,
 ) -> Response {
-    // The rule's bounds ride on each row: the rules the inspection ran with (its run's
-    // snapshot), never the live library. An inspection without verified rules shows none, and
-    // its export refuses with the reason (#560).
-    let corpus = state.inspections.latest(id).and_then(|latest| {
-        crate::export_rules::rules_for_review(state, id, latest.report.run_id.as_deref())
-    });
+    let corpus = load_review_corpus(state, id).await;
     with_composer_using(state, id, run_id, corpus.as_ref(), compose)
+}
+
+/// The rules the review screens, the decision routes and the release gate read for project
+/// `id`'s current inspection: the rules it ran with (its run's snapshot, #560), never the live
+/// library. The rule's bounds ride on each row, and an inspection without verified rules shows
+/// none (its export refuses with the reason). One loader, so the screens, the routes and the
+/// release gate agree on which rows are critical at export (#611).
+pub(crate) async fn load_review_corpus(
+    state: &AppState,
+    id: &str,
+) -> Option<camerata_rules::RuleSet> {
+    state.inspections.latest(id).and_then(|latest| {
+        crate::export_rules::rules_for_review(state, id, latest.report.run_id.as_deref())
+    })
+}
+
+/// The rules the inspection of project `id` made from the run `run_id` ran with (as
+/// [`load_review_corpus`] reads them for the current one), and what is wrong with them when they
+/// could not be read: not kept, not verifying against the run's pin, or holding no rules. Plain
+/// words for the reviewer. A caller whose answer feeds a write must not trust the result when a
+/// problem comes back.
+pub(crate) async fn load_review_corpus_checked(
+    state: &AppState,
+    id: &str,
+    run_id: Option<&str>,
+) -> (Option<camerata_rules::RuleSet>, Option<String>) {
+    match crate::export_rules::rules_for_run(state, id, run_id) {
+        Ok(set) if set.is_empty() => (
+            Some(set),
+            Some(
+                "The rules this inspection ran with hold no rules, so the rules that raise a \
+                 problem to critical at export cannot be checked."
+                    .to_string(),
+            ),
+        ),
+        Ok(set) => (Some(set), None),
+        Err(refusal) => {
+            tracing::warn!(project = id, code = refusal.code(), "{refusal}");
+            (
+                None,
+                Some(format!(
+                    "The rules this inspection ran with could not be read ({refusal}), so the \
+                     rules that raise a problem to critical at export cannot be checked."
+                )),
+            )
+        }
+    }
+}
+
+/// The rules for a decision that must not misjudge which rows the release gate holds: the same
+/// rules as [`load_review_corpus`], but any problem ([`load_review_corpus_checked`]) is an error
+/// in plain words, never a quiet fallback to fewer rules. A group decision made on rules that
+/// read short could overwrite a decision made on a row that a rule raises to critical at export.
+pub(crate) async fn load_review_corpus_strict(
+    state: &AppState,
+    id: &str,
+    run_id: Option<&str>,
+) -> Result<camerata_rules::RuleSet, String> {
+    match load_review_corpus_checked(state, id, run_id).await {
+        (Some(set), None) => Ok(set),
+        (_, Some(problem)) => Err(format!(
+            "{problem} Nothing was recorded. Restore the rules the inspection ran with, or decide \
+             the rows one at a time."
+        )),
+        (None, None) => Err("The rules this inspection ran with could not be read.".to_string()),
+    }
 }
 
 /// [`with_composer`] with the corpus already in hand.
@@ -257,9 +318,11 @@ pub(crate) async fn get_shell(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer_using(&state, &id, q.run_id.as_deref(), None, |c| {
+    // The held counts read the rows a rule raises to critical at export, so the corpus is loaded.
+    with_composer(&state, &id, q.run_id.as_deref(), |c| {
         Json(c.shell()).into_response()
     })
+    .await
 }
 
 /// `GET /api/projects/:id/review/tree`.
@@ -268,9 +331,10 @@ pub(crate) async fn get_tree(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer_using(&state, &id, q.run_id.as_deref(), None, |c| {
+    with_composer(&state, &id, q.run_id.as_deref(), |c| {
         Json(c.tree()).into_response()
     })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -415,8 +479,18 @@ pub(crate) async fn get_export_gate(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer_using(&state, &id, q.run_id.as_deref(), None, |c| {
-        Json(c.export_gate()).into_response()
+    // The panel lists the rows the gate holds, including rows a rule raises to critical at export.
+    // A screen's group action reads this list to leave those rows alone, so a corpus that did not
+    // read in full is reported on the gate itself and the screen waits.
+    let latest_run = state
+        .inspections
+        .latest(&id)
+        .and_then(|latest| latest.report.run_id);
+    let (corpus, problem) = load_review_corpus_checked(&state, &id, latest_run.as_deref()).await;
+    with_composer_using(&state, &id, q.run_id.as_deref(), corpus.as_ref(), |c| {
+        let mut gate = c.export_gate();
+        gate.corpus_problem = problem;
+        Json(gate).into_response()
     })
 }
 

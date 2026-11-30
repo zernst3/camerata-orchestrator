@@ -726,6 +726,8 @@ fn the_most_serious_problems_say_for_review_until_they_are_reviewed() {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     };
     let reviewed = build_report_json(

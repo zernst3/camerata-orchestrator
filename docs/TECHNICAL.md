@@ -4021,7 +4021,7 @@ this script is deliberate duplication. The point is that the signal is NAMED and
 FIRST rather than buried among thousands of other tests: these are the checks whose
 failures are the expensive kind, and a developer who has just changed the merge or
 an exporter should be able to ask the one question that matters in two seconds. It
-runs in CI as its own named step, ahead of the full test gate
+runs in CI as its own named job, in parallel with the test gate
 (`.github/workflows/ci.yml`).
 
 `--include-known-red` exists for the next deliberately-`#[ignore]`d measurement.
@@ -4108,7 +4108,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`), and a group decision leaves them out, so each is decided in person (outside review item 2) |
+| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin or hold no rule are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
@@ -4292,7 +4292,7 @@ stage numbers, not the steps above.)
 | 16 evidence check | 6d "The evidence check" |
 | 17 Fix merge and place merge | 6l |
 | 18 external tool previews, tool provisioning | 6 "Scan-time deterministic preview", 6d "Tool provisioning" |
-| 19, 19a runtime and dependency audits, evidence gate | 6a, 6d steps 10 and 11 (#610 will change the dependency Fixes) |
+| 19, 19a runtime and dependency audits, evidence gate | 6a, 6d steps 10 and 11, 6m (dependency Fixes) |
 | 20 group reviewer | 6g, 6l |
 | 21 duplicate check | 6h |
 | 22 settle tool causes | 6h "One cause per problem" |
@@ -6054,8 +6054,7 @@ sentence is the rerun's, so both appear in the same two places.
 > `crates/server/src/onboard.rs` (`attach_tree`, `assign_site_keys`) and
 > `crates/server/src/onboard/patterns_matrix.rs`. The terms follow the key to the grouping words
 > kept with the audit handoff. Open issues will change parts of this section: #612 (a Fix sits in
-> one repo), #610 (one Fix per dependency upgrade, so the "a dependency sub-group never merges" rule
-> below changes), #614 (one word for each concept, so "rule group" and "sub-group" become one word)
+> one repo), #614 (one word for each concept, so "rule group" and "sub-group" become one word)
 > and #611 (a decision on a Fix). Until they land, this text states what the code does today.
 
 ### The words
@@ -6187,8 +6186,7 @@ and nothing in it removes, hides or changes a row.
   one of them holds a place of the class through its whole file, the class folds into that one
   (R-4a).
 - **Never merged.** A dependency sub-group (one that holds a `DEP-AUDIT-1` row) and a sub-group with
-  no problem places never merge; each is its own Fix. (#610 changes the dependency half: one Fix per
-  upgrade.)
+  no problem places never merge; each is its own Fix. A dependency sub-group is one upgrade (section 6m).
 - **The Fix id.** `fix_id_of`: the first six bytes (twelve hex digits) of the SHA-256 of the sorted
   member sub-group ids joined by newlines. The same members give the same id on every run. The first
   member is the anchor. A Fix lists its places, its rules and the Fixes it only partly overlaps
@@ -6268,6 +6266,44 @@ problem 1.
   across services shows the rule Violated in both repos when both have open problems.
 
 ---
+
+## 6m. Dependency advisories: one Fix per upgrade
+
+The dependency check writes one row for each advisory, package and lockfile. After the group review, `dep_upgrade_groups::settle_dependency_upgrades` regroups those rows so a Fix is one upgrade action (#610). It runs after `settle_tool_causes` in a scan and in the recheck, asks no model and makes no network call.
+
+Each row gets an action, and one repo plus one action is one rule group and so one Fix (a dependency rule group never merges with another):
+
+| Action | When | Fix text |
+|---|---|---|
+| direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
+| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to a release that ships fixed dependencies", with the minimum fixed version of each transitive package |
+| override | transitive and no direct dependency reaches it | "Add an override for P to >= V" |
+| package | the lockfile tree could not be read | "Upgrade P to >= V" |
+| no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
+
+The registry is never asked, so a via Fix states the minimum fixed version of the transitive package and not the parent version that carries it. Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
+
+**Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
+
+**Ids.** Rule group ids are `sub:DEP-AUDIT-1/<n>`, numbered over the sorted (repo, action) keys, and a Fix id is the hash of its rule group ids, so the Fix ids of dependency advisories change when a saved run is regrouped. A node decision recorded on an old id is stale. Regroup before reviewing. A decision on a dependency Fix covers its critical and unsure rows under the per-Fix decision (#611), so the reviewer rules once for each upgrade. The node text is written by this stage and replaces any earlier text for the same id.
+
+**Places.** An advisory row's place is its package in its lockfile (`review_tree::place_subject`, the name from the snippet `name@version`), so a lockfile with many packages is many places and a package at two versions is one. The review tree and the workbook Fix use it. The export rows and the gate's `place_key_of` read an optional `place_subject` field with the same key, but advisories are exported as dependency rows and the export counts them as `rows.dependency`, never as problem places, so those fields are empty today and the gate has no advisory place to recount. An export written before the field existed has no value to read and keeps the old key.
+
+**Rows that join no upgrade.** A suppressed advisory (its `status` is `carried-baseline` or `waived-inline`, the word the problem rows carry as Status) is grouped with its upgrade like any other advisory, since it is still an advisory of that package. Nothing in a run stamps that status on a dependency row today (the dependency check writes `active`), so it only appears in an old sealed report. A Fix whose advisories are all suppressed is not a Fix to do: the Fix plan, the counts and the gate's recount leave it out, as they leave out a suppressed problem row. The Dependencies dataset carries `status` for such a row and leaves it out while the row is active. A row with a package and no version (`pkg@`) joins its package's group, classed like `pkg@version`. A row with no package name (an empty snippet or no `@`) joins no upgrade. It takes the rule's `unplaced` rule group (`sub:DEP-AUDIT-1/unplaced`), whose id cannot be a numbered group's, so a path kept from an earlier grouping never collides with a new group's number. That group's text says the rows name no package, and it counts as one Fix to do. A row the engine threw out keeps its thrown-out place.
+
+**Workspaces.** In an npm lockfile (version 2 and 3) each workspace member is an entry outside `node_modules` with its own dependency fields, and those dependencies are direct like the root's. For a classic `yarn.lock` the root `package.json` `workspaces` field (an array, or an object with `packages`) is read: a folder path, or `folder/*` for the folders directly under a folder, each member's `package.json` read with the same stay-inside-the-repository limit as the lockfile. Any other pattern (`**`, braces, negation) is not resolved and the tree is then not complete: a package no direct dependency reaches is not claimed to be unreached, and the Fix says "Upgrade P to >= V" (the package action) instead of the override sentence.
+
+**A suppressed advisory in a mixed Fix.** A carried or waived advisory is shown in its Fix and does not drive the Fix's severity, its order, the Places cell or the rule line's place count. The workbook, the review tree (whose places leave out suppressed rows) and the gate's recount read this one rule. By design it still counts, as an accepted problem row does, among the Fix's live places (`inspection.json` `fixes[].places` and the PDF's place count), the ignored count and the Reviewed by levels, because those describe every row the Fix holds. The "Go to" link of a dependency Fix on the Fix plan says how many distinct advisories are still to fix (an advisory in two lockfiles counts once) and lands on the first Dependencies row still to fix, never a carried or waived one. A Fix of only suppressed advisories has nothing still to fix, so it is not in the plan.
+
+The release gate's check that every critical row has a reviewer decision reads each row's severity and not its status, so a carried or waived critical advisory needs a decision like any other critical row, as a carried critical problem row does. A decision on its Fix covers it (#611).
+
+**Where the stage reads.** A lockfile or its `package.json` is read only when its real path (symbolic links resolved) is inside the inspected repository, so a linked folder or a linked file cannot lead outside it. A lockfile that is itself a link is not read, and a linked manifest is ignored.
+
+**Decisions after a regroup.** Row decisions are keyed by site key, which the regroup does not change, so a decided row stays decided. A decision recorded on a rule group or Fix id that the regroup no longer makes is dropped. When a number is reused by a new group, the rows of the new group that have no decision of their own show "new since decision" and stay Unresolved.
+
+**Counts.** A dependency Fix lists each advisory, but counts its places by package in a lockfile: the Fix plan Places cell and the rule line's place count are that count, and a rule line names no "at" places when it is at every place of the Fix.
+
+**Not done here.** Lockfiles other than `package-lock.json`, `npm-shrinkwrap.json` and classic `yarn.lock` (pnpm and the other ecosystems) group by package. The registry is not asked, so a via Fix never names the parent version that carries the fix.
 
 ## 7. Persistence
 
@@ -8551,7 +8587,7 @@ in full in section 6b and are only summarised here so this section is not mislea
   harness, the integrity gate's own suites, and the eslint regression suite. Roughly 52 tests, about
   two seconds, no network and no model calls. Its contents also run under plain
   `cargo test --workspace`; the script exists so the signal is NAMED and FIRST rather than buried,
-  and it runs in CI as its own step ahead of the full test gate.
+  and it runs in CI as its own job, in parallel with the test gate.
 - **The requirement-traceability gate** (`crates/server/tests/requirement_traceability.rs`): fails
   the build when a product requirement has zero tests referencing it, with four auditable coverage
   categories (`Required` / `InFlight` / `Exempt` / `Collision`).
@@ -8929,3 +8965,18 @@ when a newer complete run exists for the same commits; a run a live process work
     (network download, subprocess, filesystem-over-network) carries an explicit
     deadline; an unbounded wait is treated as a correctness defect, not a
     performance tradeoff. See §4a.
+
+### The held export state (`RunRecord::export_held`)
+
+A run whose every part is done and whose only unfinished step is the client release gate (exit 3, a refusal that waits for reviewer decisions) is held. There is no new status: `RunStatus` stays `incomplete` on disk, because a new enum variant would make `run.json` unreadable to an older build. `RunRecord` carries `#[serde(default, skip_serializing_if = "Not::not")] export_held: bool`, and `RunRecord::export_held()` is true for an `incomplete` run when the flag is set, and for nothing else: a run saved before the flag existed is not held (see "Pre-flag runs fail closed" below), and a run with a failed, pending or running part is never held, because the flag is stored only when nothing failed. `RunRecord::state` reports it as `RunState::ExportHeld` (the cockpit listing maps it to `incomplete`).
+
+- **Where it is set.** `finish_run(store, report, export_written, refusal)` takes an `ExportRefusal`: `None`, `HeldForDecisions` or `Other(reason)`. The CLI maps the export error with `export_refusal_of`: `HeldForDecisions` only when the refusal is `ReleaseBlocked` AND every blocking check is a missing reviewer decision (`CheckId::is_missing_decision`, `GateReport::only_missing_decisions`: evidence, merged, restored, split-out, engine-check correction, critical or unsure and split-rule decisions; a problem naming an unreadable Engine Check file, `ENGINE_CHECK_FILE_LOCATION`, never counts); any other gate check (a secret in a path) or error (a zip that cannot be written, the sealed report that could not be saved) is `Other` with a reason naming the checks, never their text. `finish_checked` writes the status, the incomplete reasons and the held flag in ONE `run.json` write and returns a write error (the CLI prints it, and the run then reads as before, never as held). The flag is stored only when the report has no incomplete reason and no export was written, and every later finish rewrites it.
+- **Pre-flag runs fail closed.** `RunRecord::export_held()` is the flag (on an incomplete run) and nothing else. A run saved before the flag whose export part failed alone, with no reason (`RunRecord::export_part_failed_alone()`), is NOT held: its gate refusal was never stored, so a secret in a path cannot be told from a missing decision. The import tells it to run `--recheck-saved`, which accepts that shape and records the gate's answer.
+- **Interrupted rechecks fail closed.** `RunStore::open` writes the run `running`, clears its reasons and bumps the attempt in one write, and in the SAME write records `RunRecord::reopened_from` (`Held`, or `ExportRefused` for a pre-flag run whose export part failed alone). While the run is `running` with no live process, `export_held()`, `export_part_failed_alone()` and `state()` read it by that settled state: a held run stays held (a resume is refused, a recheck accepted, the import takes it, the listing says held, not interrupted). Every finish clears the field. A run that was neither stays interrupted. `commit_recheck` and `try_add_note` return their write errors, and the CLI says (`record_not_saved_message`, one text per kind of run: held, export refused, other) that the attempt had already marked the run running and raised its attempt number, that the report in the run folder may be newer than the record, what the run reads as and which command to run next. A held run whose recheck gate refuses for another reason is demoted to `ExportRefused` in its own write (`demote_held_to_export_refused`) before the report is replaced. `finish` writes the whole record, so a failed `commit_recheck` followed by a good finish says nothing, and both failing say it once.
+- **A refused recheck of a pre-flag run.** `check_pin_for_rerun` refuses when the prompt schema or the rule library changed since the run's build. For a run in the pre-flag shape the recheck and the import both say so and name the way on (a matching build and library, or a new inspection) instead of pointing at the refused recheck.
+- **Resume and rerun refuse it.** `check_resume_as` answers "every part is done; decide the held rows in the app, then export there".
+- **Recheck accepts it.** `recheck::prepare` stops with `AlreadyComplete` only when the report has nothing unfinished, the record carries no reason and the run is neither held nor in the pre-flag shape (`export_part_failed_alone`); a held run, a pre-flag run or one with a recorded reason, runs the final checks, the seal, the gate and the export again on the newer build with no model call. If the gate still refuses for decisions the run is saved held again with one more entry in `reruns`.
+- **Cleanup.** `prune_runs_in` counts only `RunStatus::Complete` as a complete run, so a held run never stands in for one; a client engagement's run is never pruned anyway.
+- **Import (`run_import`).** The import accepts `Complete` or held, refuses a run a live process works on (`RunBusy`), and still requires the report's `incomplete_reasons()` to be empty (`HeldReportUnfinished`). The project must hold exactly the run's repositories, and its client engagement setting must equal the run's (`args.client_engagement`, default on), because the app export sets `internal = !project.client_engagement`.
+- **Re-import of a rechecked run.** A report whose ledger names a later rerun than the stored entry's replaces that entry in place (`InspectionStore::replace_report`, same entry id), after the same project, exact-repos and engagement checks. Reviewer work lives in the decision and edit stores keyed by site key, so it carries over by key, but site key ordinals are always unique, so `reviewer_losses` compares the (repo, path, fingerprint) group of each key (size and, for repeats, the lines and advisory ids the ordinal follows) between the stored and the new report. It covers decisions (and merge targets), site edits (a split, a Subgroup edit keyed by the site, survives while its site does: its sub-group is built by the overlay from the reviewer's label and never exists as a sealed node), text edits of a tree node (Summary, WhyBusiness, WhyTechnical, keyed by node id: refused when the stored tree had the node and the rechecked tree does not) and standards rulings (the rule and option must exist), for sites the stored inspection holds only. A site gone or a group changed refuses with counts per kind (`DecisionsWouldBeLost`, no client text), leaving the store byte-identical. An entry with a package (`AlreadyExported`) or amended by an alternatives rescan (`InspectionEntry.amended`, `AmendedInApp`) is not replaced. The app's recorded model sessions are kept (union), except that sessions forgotten with a deleted checkout (`model_sessions_cleared`) are not added back. The liveness probe runs before the record is read and again after the report.
+- **Not carried.** The run's pin and reruns have no field in `InspectionEntry` (the ledger keeps the last rerun), and an app export does not update `run.json`.

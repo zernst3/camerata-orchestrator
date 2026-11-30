@@ -370,13 +370,33 @@ async fn prepare(
         &inputs.pin.build,
         &inputs.pin.corpus_version,
     )
-    .map_err(RecheckError::Refused)?;
+    .map_err(|why| {
+        if record.export_part_failed_alone() && !record.export_held() {
+            // The one way to import this run is a recheck that records why its export was
+            // refused; saying so keeps the refusal from being a dead end.
+            RecheckError::Refused(format!(
+                "{why} This run's export was refused and its record does not say why (it was \
+                 saved before the record kept the reason), so it cannot be imported until a \
+                 recheck records it. With this recheck refused, either use a build and rule \
+                 library that match the run's, or run a new inspection."
+            ))
+        } else {
+            RecheckError::Refused(why)
+        }
+    })?;
     let Some(saved_pin) = record.pin.clone() else {
         return refused("this run did not record the build it started on");
     };
     let run_dir = runs_dir().join(run_id);
     let report = load_saved_report(&run_dir, inputs.ledger_file)?;
-    if report.incomplete_reasons().is_empty() {
+    // A held run (every part done, only the client release gate refused) has a report with nothing
+    // unfinished, and is rechecked all the same: the final checks and the export run again on this
+    // build, so a later fix to them reaches the saved run with no model call.
+    if report.incomplete_reasons().is_empty()
+        && record.incomplete_reasons.is_empty()
+        && !record.export_held()
+        && !record.export_part_failed_alone()
+    {
         return Err(RecheckError::AlreadyComplete(format!(
             "the saved report of run {run_id} has nothing left unfinished, so there is nothing \
              to recheck"
@@ -778,6 +798,7 @@ pub async fn recheck_saved_run(
     add_spend(&mut report, &spent);
     // The scan settles tool causes after its last row-adding stage, over the whole report.
     crate::settle_tool_causes(&mut report, inputs.corpus);
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, inputs.sources);
     run_integrity_checks(&mut report);
 
     let record_of_rerun = RerunRecord::for_recheck(&saved_pin.build, &inputs.pin.build, detail);

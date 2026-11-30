@@ -306,6 +306,9 @@ pub struct FindingRefJson {
     pub repo: String,
     pub path: String,
     pub line: usize,
+    /// The package of a dependency advisory row (empty for any other row): part of the place key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub place_subject: String,
     pub severity: String,
     /// The DEFECT at this specific object ("profiles table has no RLS: all member PII
     /// publicly readable and writable with the anon key."), never the rule's own invariant
@@ -488,6 +491,9 @@ pub(crate) fn problem_places(
 }
 
 impl crate::review_tree::PlaceRow for FindingRefJson {
+    fn place_subject(&self) -> &str {
+        &self.place_subject
+    }
     fn place_repo(&self) -> &str {
         &self.repo
     }

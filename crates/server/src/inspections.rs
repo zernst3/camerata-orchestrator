@@ -108,6 +108,11 @@ pub struct InspectionEntry {
     /// for an inspection recorded before snapshots were kept, or whose run kept none.
     #[serde(default)]
     pub rule_digest: Option<String>,
+    /// Set when an alternatives rescan was merged into this entry's report in the app
+    /// ([`InspectionStore::update_latest_report`]). A report replaced from a run's folder would
+    /// drop that merge, so the import refuses to replace an amended entry.
+    #[serde(default)]
+    pub amended: bool,
 }
 
 impl InspectionEntry {
@@ -129,6 +134,7 @@ impl InspectionEntry {
             model_sessions_cleared: false,
             package: None,
             rule_digest: None,
+            amended: false,
             report,
         }
     }
@@ -205,7 +211,7 @@ pub(crate) fn site_keys_of(findings: &[Finding]) -> Vec<String> {
 }
 
 /// The advisory id of a dependency row; empty for every other row.
-fn advisory_of(f: &Finding) -> &str {
+pub(crate) fn advisory_of(f: &Finding) -> &str {
     if f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
         f.captures
             .get(crate::dep_audit::ADVISORY_CAPTURE)
@@ -304,6 +310,59 @@ impl InspectionStore {
         result.map(|()| entry)
     }
 
+    /// The entry recorded for the saved run `run_id` (its report's `run_id`), in any project.
+    /// How an import knows a run is already in the store.
+    pub fn find_run(&self, run_id: &str) -> Option<InspectionEntry> {
+        self.lock()
+            .values()
+            .flatten()
+            .find(|e| e.report.run_id.as_deref() == Some(run_id))
+            .cloned()
+    }
+
+    /// Replace the report of the entry `entry_id` in place, keeping its id and its place in the
+    /// list, and refresh the fields copied from the report. How an import of a rechecked run
+    /// replaces the earlier import of the same run. `Ok(false)` when no entry has that id.
+    pub fn replace_report(
+        &self,
+        entry_id: &str,
+        mut report: ScanReport,
+    ) -> Result<bool, std::io::Error> {
+        report.normalize_loaded();
+        let mut guard = self.lock();
+        for (project_id, list) in guard.iter_mut() {
+            let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
+                continue;
+            };
+            let p = &report.provenance;
+            entry.started_at = p.started_at.clone();
+            entry.finished_at = p.finished_at.clone();
+            entry.repos = p.audited_refs.clone();
+            entry.rules_fingerprint = p.rules_fingerprint.clone();
+            entry.camerata_version = p.camerata_version.clone();
+            // The sessions the app recorded since (a rescan) stay: the union with the report's.
+            // Unless the sessions were forgotten with a deleted checkout: those must not come back.
+            let sessions: &[ModelSession] = if entry.model_sessions_cleared {
+                &[]
+            } else {
+                &p.model_sessions
+            };
+            for session in sessions {
+                if !entry
+                    .model_sessions
+                    .iter()
+                    .any(|s| s.session_id == session.session_id)
+                {
+                    entry.model_sessions.push(session.clone());
+                }
+            }
+            entry.report = report;
+            let project_id = project_id.clone();
+            return self.persist_locked(&project_id, list).map(|()| true);
+        }
+        Ok(false)
+    }
+
     /// The newest entry for a project.
     pub fn latest(&self, project_id: &str) -> Option<InspectionEntry> {
         self.lock().get(project_id).and_then(|l| l.last()).cloned()
@@ -365,7 +424,10 @@ impl InspectionStore {
         mut report: ScanReport,
     ) -> Result<bool, std::io::Error> {
         report.normalize_loaded();
-        self.update_latest(project_id, |e| e.report = report)
+        self.update_latest(project_id, |e| {
+            e.report = report;
+            e.amended = true;
+        })
     }
 
     /// Remember one more Claude Code session on the latest entry (an alternatives rescan makes

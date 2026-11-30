@@ -692,6 +692,8 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
             escalation_reason: None,
             escalation_rank: None,
             decision: None,
+            needs_own_decision: false,
+            decided_alone: false,
         }];
         rows[1].markers = vec![Marker::Carried];
         rows[1].carried_by = Some(CarriedByView {
@@ -746,4 +748,196 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
         "the held rule is named with its reason"
     );
     assert!(!html.contains('\0'));
+}
+
+// ── rows that kept their own decision, and the explicit action (PO ruling on #611) ────────────
+
+mod kept_own {
+    use super::*;
+    use camerata_api_types::review_view::NodeDecisionSummary;
+    use dioxus::dioxus_core::{ElementId, Mutation, Mutations};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local! {
+        static APPLIED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static DISMISSED: RefCell<u32> = const { RefCell::new(0) };
+        static NODE: RefCell<Option<TreeNodeView>> = const { RefCell::new(None) };
+        static OFFER: RefCell<Option<KeptOffer>> = const { RefCell::new(None) };
+    }
+
+    /// A sub-group of the base set carrying a group decision that left `kept` rows alone.
+    fn node_with_kept(kept: usize) -> TreeNodeView {
+        let ds = dataset_base();
+        let mut node = ds
+            .tree
+            .nodes
+            .iter()
+            .find(|n| n.level == camerata_api_types::review_view::TreeLevel::Subgroup)
+            .cloned()
+            .expect("a sub-group");
+        node.decision = Some(NodeDecisionSummary {
+            id: "dec-000007".to_string(),
+            state: DecisionState::Confirmed,
+            reason: "the pattern is real".to_string(),
+            decided_at: "2026-11-04T09:00:00Z".to_string(),
+            covered: 3,
+            left_out: kept,
+            kept_own: kept,
+        });
+        node
+    }
+
+    #[component]
+    fn NodeApp() -> Element {
+        let node = NODE.with(|n| n.borrow().clone().expect("a node"));
+        rsx! {
+            NodeSide {
+                crumbs: Vec::<(String, String)>::new(),
+                node,
+                prompt: None,
+                on_batch: Callback::new(|_: TriageState| {}),
+                on_edit_summary: Callback::new(|()| {}),
+                on_edit_why: Callback::new(|_: EditField| {}),
+                on_prompt_reason: Callback::new(|_: String| {}),
+                on_prompt_text: Callback::new(|_: String| {}),
+                on_prompt_commit: Callback::new(|()| {}),
+                on_prompt_cancel: Callback::new(|()| {}),
+                on_apply_kept: Callback::new(|id: String| APPLIED.with(|a| a.borrow_mut().push(id))),
+            }
+        }
+    }
+
+    #[component]
+    fn OfferApp() -> Element {
+        let offer = OFFER.with(|o| o.borrow().clone());
+        rsx! {
+            KeptOfferBar {
+                offer: offer.expect("an offer"),
+                on_apply: Callback::new(|id: String| APPLIED.with(|a| a.borrow_mut().push(id))),
+                on_dismiss: Callback::new(|()| DISMISSED.with(|d| *d.borrow_mut() += 1)),
+            }
+        }
+    }
+
+    /// The element each `id` attribute landed on.
+    fn ids_of(mutations: &Mutations) -> HashMap<String, ElementId> {
+        mutations
+            .edits
+            .iter()
+            .filter_map(|m| match m {
+                Mutation::SetAttribute {
+                    name: "id",
+                    value: dioxus::dioxus_core::AttributeValue::Text(text),
+                    id,
+                    ..
+                } => Some((text.clone(), *id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn click(vdom: &VirtualDom, id: ElementId) {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let data: Box<dyn std::any::Any> = Box::new(dioxus::html::SerializedMouseData::default());
+        let platform: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+        vdom.runtime()
+            .handle_event("click", dioxus::dioxus_core::Event::new(platform, true), id);
+    }
+
+    #[test]
+    fn a_node_head_says_how_many_rows_kept_their_own_decision_and_the_button_applies() {
+        NODE.with(|n| *n.borrow_mut() = Some(node_with_kept(2)));
+        APPLIED.with(|a| a.borrow_mut().clear());
+        let mut vdom = VirtualDom::new(NodeApp);
+        let ids = ids_of(&vdom.rebuild_to_vec());
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("2 rows kept their own decision."), "{html}");
+        let button = *ids.get(NODE_APPLY_KEPT_ID).expect("the apply button");
+        click(&vdom, button);
+        assert_eq!(
+            APPLIED.with(|a| a.borrow().clone()),
+            vec!["dec-000007".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_apply_toast_never_says_zero_rows() {
+        assert!(applied_message(0).starts_with("Nothing was applied"));
+        assert!(applied_message(1).contains("1 row that kept its own decision"));
+        assert!(applied_message(3).contains("3 rows that kept their own decision"));
+    }
+
+    #[test]
+    fn a_node_head_with_no_kept_rows_offers_no_action() {
+        NODE.with(|n| *n.borrow_mut() = Some(node_with_kept(0)));
+        let mut vdom = VirtualDom::new(NodeApp);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(!html.contains("kept their own decision"), "{html}");
+        assert!(!html.contains(NODE_APPLY_KEPT_ID), "{html}");
+    }
+
+    #[test]
+    fn the_offer_after_a_group_decision_applies_or_dismisses() {
+        OFFER.with(|o| {
+            *o.borrow_mut() = Some(KeptOffer {
+                decision_id: "dec-000009".to_string(),
+                count: 1,
+            })
+        });
+        APPLIED.with(|a| a.borrow_mut().clear());
+        DISMISSED.with(|d| *d.borrow_mut() = 0);
+        let mut vdom = VirtualDom::new(OfferApp);
+        let ids = ids_of(&vdom.rebuild_to_vec());
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("1 row kept its own decision."), "{html}");
+        click(&vdom, *ids.get(OFFER_DISMISS_KEPT_ID).expect("dismiss"));
+        assert_eq!(DISMISSED.with(|d| *d.borrow()), 1);
+        assert!(
+            APPLIED.with(|a| a.borrow().is_empty()),
+            "dismissing changes nothing"
+        );
+        click(&vdom, *ids.get(OFFER_APPLY_KEPT_ID).expect("apply"));
+        assert_eq!(
+            APPLIED.with(|a| a.borrow().clone()),
+            vec!["dec-000009".to_string()]
+        );
+    }
+
+    /// The write side: the commit answers which rows kept their own decision, and the explicit
+    /// action is its own write that names the group decision.
+    #[tokio::test]
+    async fn committing_a_batch_reports_the_kept_rows_and_apply_is_its_own_write() {
+        let node = node_with_outlier_and_held();
+        let reads = FixtureReviewSource::base();
+        let writes = RecordingWrites::default();
+        *writes.kept_own.borrow_mut() = vec!["k1".to_string(), "k2".to_string()];
+        let plan = plan_batch(
+            &reads,
+            &node,
+            &DecisionState::Confirmed,
+            &BTreeSet::new(),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let recorded = commit_batch_recorded(&writes, &plan, "same pattern", "insp-1")
+            .await
+            .unwrap();
+        assert_eq!(recorded.decision.kept_own.len(), 2);
+        {
+            let log = writes.log.borrow();
+            assert_eq!(log.len(), 1, "a group decision writes only the decision");
+        }
+        let applied =
+            camerata_ui::review_io::ReviewWrites::apply_to_kept(&writes, &recorded.decision.id)
+                .await
+                .unwrap();
+        assert_eq!(applied.inherited_count, 2);
+        assert!(matches!(
+            writes.log.borrow().last(),
+            Some(Written::ApplyToKept(id)) if *id == recorded.decision.id
+        ));
+    }
 }

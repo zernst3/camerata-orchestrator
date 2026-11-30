@@ -61,3 +61,19 @@ pub(crate) fn attach_rules(
         "the project has an inspection to attach the rules to"
     );
 }
+
+/// `entry` kept with the bundled rule library as the rules it ran with, for a fixture that appends
+/// an inspection straight to the store. The review screens, the decision routes and the release
+/// gate read an inspection's own rules (#560), as they read the live library before.
+pub(crate) fn with_bundled_rules(
+    state: &crate::AppState,
+    mut entry: crate::inspections::InspectionEntry,
+) -> crate::inspections::InspectionEntry {
+    let (digest, bytes) = crate::run_store::rule_snapshot::encode(bundled_rules());
+    state
+        .inspections
+        .keep_rule_snapshot(&digest, &bytes)
+        .expect("keep the rules");
+    entry.rule_digest = Some(digest);
+    entry
+}

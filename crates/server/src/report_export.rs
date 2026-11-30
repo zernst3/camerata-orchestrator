@@ -1765,8 +1765,7 @@ pub fn build_report_json_with_counts(
     // The box lists only places that are First by the one place rule: a do-now row at a place
     // another row holds for a decision is not First, so the box is empty exactly when no problem
     // is First.
-    let mut buckets_at: std::collections::HashMap<(&str, &str, usize, &str), Vec<&str>> =
-        std::collections::HashMap::new();
+    let mut buckets_at: std::collections::HashMap<_, Vec<&str>> = std::collections::HashMap::new();
     for f in matrix
         .do_now
         .iter()
@@ -1778,7 +1777,11 @@ pub fn build_report_json_with_counts(
     {
         buckets_at
             .entry(crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .or_default()
             .push(f.bucket.as_str());
@@ -1789,7 +1792,11 @@ pub fn build_report_json_with_counts(
         }
         let first_place = buckets_at
             .get(&crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .is_some_and(|b| {
                 crate::review_tree::class_of_place(b.iter().copied())

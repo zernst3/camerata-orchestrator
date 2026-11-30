@@ -523,6 +523,29 @@ pub struct RunRecord {
     /// figures, never exported. Empty for a run saved before this existed.
     #[serde(default)]
     pub segments: Vec<RunSegment>,
+    /// The run finished every part and only the client release gate refused the export, pending
+    /// the reviewer's decisions in the app (see [`RunRecord::export_held`]). On disk the status
+    /// stays `incomplete`, so a build that does not know this field reads the run as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub export_held: bool,
+    /// What the run was before a process opened it and marked it running, kept only for a run
+    /// that was held or whose export alone was refused. The run is written `running` the moment a
+    /// recheck opens it, so a kill or a failed final write would otherwise strand it as running:
+    /// no longer held, not rechecked, resumable. While the run is running with no live process it
+    /// is read by this settled state instead (fail closed). Every finish clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopened_from: Option<ReopenedFrom>,
+}
+
+/// What a run that is marked running was before it was opened (see [`RunRecord::reopened_from`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReopenedFrom {
+    /// Held for the owner's decisions: [`RunRecord::export_held`].
+    Held,
+    /// Only the export part failed and the record does not say why:
+    /// [`RunRecord::export_part_failed_alone`].
+    ExportRefused,
 }
 
 /// One session's wall-clock time on a run: from the moment the process opened the run to the
@@ -586,6 +609,9 @@ pub enum RunState {
     Interrupted,
     Complete,
     Incomplete,
+    /// Every part is done and only the client release gate refused the export: the owner decides
+    /// the held rows in the app and exports there. Never written to disk as a status.
+    ExportHeld,
 }
 
 impl RunRecord {
@@ -593,15 +619,64 @@ impl RunRecord {
     pub fn state(&self, liveness: Liveness) -> RunState {
         match self.status {
             RunStatus::Complete => RunState::Complete,
+            RunStatus::Incomplete if self.export_held() => RunState::ExportHeld,
             RunStatus::Incomplete => RunState::Incomplete,
             RunStatus::Running => {
                 if liveness == Liveness::Live {
                     RunState::Running
                 } else {
-                    RunState::Interrupted
+                    // Left running with no process: a run that was held (or whose export alone
+                    // was refused) reads as that, not as interrupted work.
+                    match self.reopened_from {
+                        Some(ReopenedFrom::Held) => RunState::ExportHeld,
+                        Some(ReopenedFrom::ExportRefused) => RunState::Incomplete,
+                        None => RunState::Interrupted,
+                    }
                 }
             }
         }
+    }
+
+    /// True when every part is done and the client release gate refused the export for missing
+    /// reviewer decisions alone, so the owner decides the held rows in the app and exports there.
+    /// It is the flag a finish set, in the same write as the rest of the record, and nothing else.
+    /// A run saved before the flag existed is NOT held, whatever shape it has: its gate refusal
+    /// was never stored, so a secret in a path looks exactly like a missing decision. It reads as
+    /// incomplete ([`Self::export_part_failed_alone`]) until `camerata inspect --recheck-saved`
+    /// runs the gate again on a build that records why. Fail closed.
+    pub fn export_held(&self) -> bool {
+        match self.status {
+            RunStatus::Incomplete => self.export_held,
+            // Left running by a recheck that was killed or could not write its end: the state
+            // it was opened from stands.
+            RunStatus::Running => self.reopened_from == Some(ReopenedFrom::Held),
+            RunStatus::Complete => false,
+        }
+    }
+
+    /// The shape a gate refusal left in a build that did not record why: incomplete, no incomplete
+    /// reason, the export part failed and every other part done. The record cannot say whether
+    /// the refusal was for missing decisions, a secret or anything else, so the run is not held;
+    /// a recheck runs the gate again and records the answer.
+    pub fn export_part_failed_alone(&self) -> bool {
+        if self.status == RunStatus::Running {
+            return self.reopened_from == Some(ReopenedFrom::ExportRefused);
+        }
+        if self.status != RunStatus::Incomplete || !self.incomplete_reasons.is_empty() {
+            return false;
+        }
+        let export_failed = self
+            .plan
+            .iter()
+            .any(|p| p.kind == PartKind::Export && p.status == PartStatus::Failed);
+        let mut non_export = self
+            .plan
+            .iter()
+            .filter(|p| p.kind != PartKind::Export)
+            .peekable();
+        export_failed
+            && non_export.peek().is_some()
+            && non_export.all(|p| p.status == PartStatus::Done)
     }
 
     /// Parts a resume has to do: every part that is not done (pending, running, failed).
@@ -1176,6 +1251,8 @@ impl RunStore {
             incomplete_reasons: Vec::new(),
             notes: Vec::new(),
             segments: vec![session.segment_now()],
+            export_held: false,
+            reopened_from: None,
         };
         let lock = RunLock::acquire(&dir)?;
         let store = Arc::new(Self {
@@ -1221,6 +1298,14 @@ impl RunStore {
         let dir = runs_dir().join(run_id);
         let mut record = load_record(&dir)?;
         let lock = RunLock::acquire(&dir)?;
+        // Remember what the run was, in the same write that marks it running.
+        record.reopened_from = if record.export_held() {
+            Some(ReopenedFrom::Held)
+        } else if record.export_part_failed_alone() {
+            Some(ReopenedFrom::ExportRefused)
+        } else {
+            None
+        };
         record.attempt += 1;
         record.status = RunStatus::Running;
         record.incomplete_reasons.clear();
@@ -1294,22 +1379,44 @@ impl RunStore {
             .take();
     }
 
+    /// A recheck of a held run is about to replace the run's saved report with one the release gate
+    /// refuses for a reason that is not a missing decision. The run is written as one whose export
+    /// was refused, in its own write and BEFORE the report is replaced, so a kill or a failed
+    /// final write after the replacement cannot leave the newer report reading as held. Anything
+    /// that was not held is left as it is.
+    pub fn demote_held_to_export_refused(&self) -> Result<(), RunStoreError> {
+        {
+            let mut state = self.lock_state();
+            if state.record.reopened_from != Some(ReopenedFrom::Held) {
+                return Ok(());
+            }
+            state.record.reopened_from = Some(ReopenedFrom::ExportRefused);
+        }
+        self.persist()
+    }
+
     /// The recheck of this saved run reached its end with the export written: put what ran again
     /// on the run (see [`RunRecord::reruns`]) and its note. Called once, after the export.
-    pub fn commit_recheck(&self, rerun: engine_pin::RerunRecord) {
+    pub fn commit_recheck(&self, rerun: engine_pin::RerunRecord) -> Result<(), RunStoreError> {
         let redone = rerun.recheck.as_ref().map_or(0, |d| d.clone_parts.len());
         let asked: usize = rerun
             .recheck
             .as_ref()
             .map_or(0, |d| d.clone_parts.iter().map(|p| p.asked_again).sum());
-        self.add_note(&format!(
+        let note = format!(
             "Recheck of a saved run: the model work is build {}; the final checks and the export \
              ran on build {}; {redone} clone check part(s) were redone, {asked} call(s) made.",
             rerun.model_build.short_commit().unwrap_or_default(),
             rerun.deterministic_build.short_commit().unwrap_or_default(),
-        ));
-        self.lock_state().record.reruns.push(rerun);
-        let _ = self.persist();
+        );
+        {
+            let mut state = self.lock_state();
+            if !state.record.notes.contains(&note) {
+                state.record.notes.push(note);
+            }
+            state.record.reruns.push(rerun);
+        }
+        self.persist()
     }
 
     /// Where the run's stage checkpoints live: inside the run's own folder, so they go when the
@@ -1412,15 +1519,25 @@ impl RunStore {
     /// Record a note on the run (once: the same text is not added twice) and write the record.
     /// Returns whether the note is new.
     pub fn add_note(&self, note: &str) -> bool {
+        match self.try_add_note(note) {
+            Ok(new) => new,
+            Err(e) => {
+                tracing::warn!(error = %e, "the run's record could not be saved with a note");
+                true
+            }
+        }
+    }
+
+    /// [`Self::add_note`] that says when the record could not be written.
+    pub fn try_add_note(&self, note: &str) -> Result<bool, RunStoreError> {
         {
             let mut state = self.lock_state();
             if state.record.notes.iter().any(|n| n == note) {
-                return false;
+                return Ok(false);
             }
             state.record.notes.push(note.to_string());
         }
-        let _ = self.persist();
-        true
+        self.persist().map(|()| true)
     }
 
     pub(crate) fn lock_state(&self) -> std::sync::MutexGuard<'_, StoreState> {
@@ -1524,18 +1641,30 @@ impl RunStore {
     /// Record the working-tree state at the end of an attempt, so a resume accepts the tree the
     /// run itself left behind.
     pub fn record_tree_end(&self) {
+        let _ = self.try_record_tree_end();
+    }
+
+    /// [`Self::record_tree_end`] that says when the record could not be written.
+    pub fn try_record_tree_end(&self) -> Result<(), RunStoreError> {
         {
             let mut state = self.lock_state();
             for repo in &mut state.record.repos {
                 repo.tree_at_end = Some(tree_state(Path::new(&repo.dir)).digest);
             }
         }
-        let _ = self.persist();
+        self.persist()
     }
 
     /// The end of an attempt: sets aside replies a later step rejected, decides which parts are
     /// done, and marks the run complete or incomplete.
     pub fn finish(&self, outcome: &FinishOutcome) {
+        let _ = self.finish_checked(outcome);
+    }
+
+    /// [`Self::finish`] that says when the run's record could not be written. The status, the
+    /// reasons and the held flag are one record and one write, so a run is never left half
+    /// described.
+    pub fn finish_checked(&self, outcome: &FinishOutcome) -> Result<(), RunStoreError> {
         self.end_segment();
         journal::quarantine_rejected(self, &outcome.failures);
         journal::count_calls(self);
@@ -1603,8 +1732,15 @@ impl RunStore {
                 .record
                 .incomplete_reasons
                 .clone_from(&outcome.incomplete_reasons);
+            // Held only when nothing failed, nothing was left unrun and no reason remains.
+            state.record.reopened_from = None;
+            state.record.export_held = outcome.export_held
+                && !outcome.complete
+                && outcome.incomplete_reasons.is_empty()
+                && outcome.failures.iter().all(|f| f.scope_note)
+                && outcome.not_run.is_empty();
         }
-        self.record_tree_end();
+        self.try_record_tree_end()
     }
 }
 
@@ -1637,6 +1773,8 @@ pub struct FinishOutcome {
     /// Whether the run is complete: no failed part, nothing not run, export written.
     pub complete: bool,
     pub incomplete_reasons: Vec<String>,
+    /// The release gate alone refused the export of a run whose every part is done.
+    pub export_held: bool,
 }
 
 /// One failed pass of the report, as the store needs it.
@@ -1769,7 +1907,7 @@ impl From<RunState> for InspectionStatus {
             RunState::Running => Self::Live,
             RunState::Interrupted => Self::Interrupted,
             RunState::Complete => Self::Complete,
-            RunState::Incomplete => Self::Incomplete,
+            RunState::Incomplete | RunState::ExportHeld => Self::Incomplete,
         }
     }
 }
@@ -1946,6 +2084,13 @@ fn check_resume_as(check: &ResumeCheck<'_>, rerun: bool) -> Result<(), RunStoreE
         )));
     }
     let refuse = |why: String| Err(RunStoreError::Refused(why));
+    if record.export_held() {
+        return refuse(format!(
+            "run {} cannot be resumed: every part is done; decide the held rows in the app, then \
+             export there",
+            record.run_id
+        ));
+    }
     if rerun {
         engine_pin::check_pin_for_rerun(
             record.pin.as_ref(),
@@ -2269,18 +2414,46 @@ pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailur
     }
 }
 
+/// Why the export of a finished attempt was not written, when it was not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportRefusal {
+    /// The export was written, or the run never reached the export.
+    None,
+    /// The client release gate refused for missing reviewer decisions alone: with every part done
+    /// the run is held for the owner's decisions in the app ([`RunRecord::export_held`]).
+    HeldForDecisions,
+    /// The export was refused or failed for any other reason: the run is incomplete and this
+    /// reason is recorded with it, in the same write, so it is never read as held.
+    Other(String),
+}
+
 /// The end of an attempt, from the finished report: tells the store which parts failed and
-/// whether the run is complete. Shared by the command line and the cockpit's scan job.
-pub fn finish_run(store: &RunStore, report: &crate::onboard::ScanReport, export_written: bool) {
-    let reasons = report.incomplete_reasons();
-    store.finish(&FinishOutcome {
+/// whether the run is complete. Shared by the command line and the cockpit's scan job. The record
+/// is written once; a write that fails is returned, and the run then reads as it did before.
+pub fn finish_run(
+    store: &RunStore,
+    report: &crate::onboard::ScanReport,
+    export_written: bool,
+    refusal: ExportRefusal,
+) -> Result<(), RunStoreError> {
+    let mut reasons = report.incomplete_reasons();
+    let mut held = false;
+    if !export_written && reasons.is_empty() {
+        match refusal {
+            ExportRefusal::HeldForDecisions => held = true,
+            ExportRefusal::Other(reason) => reasons.push(reason),
+            ExportRefusal::None => {}
+        }
+    }
+    store.finish_checked(&FinishOutcome {
         failures: report.failed_passes.iter().map(finish_failure_of).collect(),
         not_run: Vec::new(),
         scan_reached_end: true,
         export_written,
         complete: reasons.is_empty() && export_written,
         incomplete_reasons: reasons,
-    });
+        export_held: held,
+    })
 }
 
 /// The saved runs under `runs_root` that cover `checkout` (a run lists the folders it inspected).

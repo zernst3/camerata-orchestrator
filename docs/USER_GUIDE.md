@@ -27,10 +27,11 @@ assistant that describes a feature that doesn't exist undercuts the whole point.
 | 0 | Credentials, the backend (CLI or API), launching the app |
 | 1, 2 | Projects, the nav and its pages |
 | 2a | The guided inspection (walkthrough) |
-| 3 | Onboarding a repo: stack, rules, the scan, triage, apply, CI wiring |
+| 3 | The Inspection screen (onboarding a repo): stack, rules, the scan, triage, apply, CI wiring |
 | 3a | The review screen: Tree, Escalations, Engine Check, Flat view, Settings |
 | 3b | The finder: agent or engine, and how to run Opus 5.5 as finder and group reviewer |
 | 3c | Running a scan: estimate, spend limit, live cost, approve and continue, run to completion |
+| 3d | Review a command line inspection in the app (`camerata run import`) |
 | 4 to 5a | The Rules view, repo paths, deleting a client's source |
 | 6 to 6b | Governed development, L3 code review, Design Canvas |
 | 7 to 10 | The rules that govern it, the assistant, updates, single-rule editing |
@@ -279,7 +280,7 @@ control does not exist, it points at the nearest control that does.
 
 ## 3. Onboarding a repo (the main flow)
 
-Open **Onboard repos**. The flow: **detect stack → pick rules → scan the repo for violations (audit)
+Open **Inspection** in the project's navigation. The flow: **detect stack → pick rules → scan the repo for violations (audit)
 → triage findings → apply governance → (optional: wire CI) → onboarded.** The **violation scan is a
 core part of onboarding**, not an afterthought: it is where Camerata reads the operator's existing code and
 surfaces what already violates the rules (existing hardcoded secrets, SQL injection, disabled TLS,
@@ -714,7 +715,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    back, also in the Queue's table. The same Undo now follows every way of deciding a finding in the Queue:
    the rule-level bar's **Confirm all N**, all the toolbar buttons (**Confirm**, **Save as tech
    debt**, the **Move to ...** buttons and their reason prompts), as well as the pane's keys. A
-   blank reason is refused in the same words everywhere, and **Move to Ignored** in the Tech debt
+   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group bars and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded, or hold no rule. **Move to Ignored** in the Tech debt
    table now asks for the reason Ignored requires. The cards the operator decided update in place and the stack stays open,
    so the operator can leave a few unchecked, confirm the rest and then deal with the exceptions one by
    one. A card the operator left unchecked stays Unresolved. If nothing is checked, a decision key says so
@@ -918,7 +919,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | `.camerata/rules.json` | Armed rule ids: the gate config read by Layer 1. |
    | `.camerata/baseline.json` | Accepted pre-existing debt (the full active-finding set at apply time). |
    | **`.camerata/checks.toml`** | **The SSOT check manifest** read by both Layer 2 (dev-loop runner) and Layer 4 (CI). Each applied CI-tier rule becomes one `[[check]]` entry; mechanical rules carry a concrete command, architectural rules carry a TODO placeholder for the team to fill in. This is the single file the operator edits to add, remove or change a custom gate check; one edit covers both the dev loop and CI. |
-   | **`.github/workflows/camerata-gates.yml`** | **The generated CI workflow** (a real, runnable workflow file, not a placeholder). It is derived directly from `.camerata/checks.toml`, so it is always consistent with the manifest. Regenerate it any time by clicking **Regenerate CI workflow** in the Rules view. |
+   | **`.github/workflows/camerata-gates.yml`** | **The generated CI workflow** (a real, runnable workflow file, not a placeholder). It is derived directly from `.camerata/checks.toml`, so it is always consistent with the manifest. It is written again each time the rules are emitted to the repository (**Emit rules locally** in the Rules view), so it follows the manifest. |
 
    **Apply scaffolds the CI layer; it does not turn CI enforcement on for the operator.** The two files above
    (the workflow and the `checks.toml` manifest) are *generated and committed to the branch*, and
@@ -1068,12 +1069,14 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   on an outlier row). The note reads "N outliers are excluded unless you tick them".
 - **Held rows** are always left out ("N held rows are always excluded").
 - **Merged rows** are left out.
+- **Critical and unsure rows** are covered by a decision on a Fix or a rule group, because the screen shows each one before the decision. A critical or unsure outlier is always left out, and a rule, an area or a place decision leaves every such row for its own decision.
+- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").
 
 If nothing is left to write, the prompt says "Nothing to write: every site here is held, an outlier
-you did not tick, or already recorded." After a batch the Undo bar shows for five seconds.
+you did not tick, already recorded or kept its own decision." After a batch the Undo bar shows for five seconds.
 
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
@@ -1154,7 +1157,7 @@ reasons, in the gate's words: evidence unverified (the quoted code was not found
 line); junk text (a placeholder, a refusal or an untranslated fragment); put back after the engine
 threw it out, no decision; split out of a ruled-out problem, no decision; merged with no decision
 record; Engine Check said No, no correction yet; shown at critical severity or marked unsure, with no
-decision. A held row is never covered by a batch decision. Decide it by name to release it.
+decision. A held row is covered by no batch decision, with one exception: a decision on a Fix or a rule group covers the rows that are held only because they are critical or unsure and have no decision yet, because the screen shows each one before you decide (a critical or unsure outlier is always left out, and a rule, an area or a place decision never covers one). Decide any other held row by name to release it. A row you already decided yourself never changes under a group or Fix decision; see "N rows kept their own decision" below.
 Changing a row's severity yourself (in Review, or as an Engine Check correction) is a decision:
 the row is released whichever way the severity moved. The workbook's Decision so far column reads
 "Severity set by the reviewer" for it, and the Reviewer decisions sheet records it. Editing its
@@ -1721,6 +1724,93 @@ asynchronously). The **CLI** backend drives the operator's own Claude Code subsc
 the operator's own development only (a client engagement refuses it), it has no batch discount, and
 each call is its own subprocess. The estimate is priced for the backend in use. On the command line
 `--backend api` is the default and `--backend cli` is an explicit choice for internal runs.
+
+---
+
+## 3d. Review a command line inspection in the app
+
+The review screens open only inspections in the app's own store. An inspection run with
+`camerata inspect` saves its sealed report in its run folder (`runs/<run id>/report.json` in the
+state folder); `camerata run import` brings it into the app:
+
+```bash
+camerata run import --run <RUN-ID>
+```
+
+- **Close the app first.** The app reads its store when it opens, so an import made while it is
+  open shows only once the app is opened again.
+- **Which project.** The inspection goes into the one project whose repositories include every
+  repository of the run and no other. When there is none, create the project in the app with
+  exactly those repositories; when there are several, name one with `--project <PROJECT-ID>`.
+  The project and the run must also agree on client engagement: a client inspection goes only into
+  a project set up as a client engagement, and an internal one only into a project that is not,
+  because the app chooses the client or internal export from the project's setting.
+- **What it checks.** The run must be complete (finish it with `camerata inspect --resume <ID>`)
+  or held (see "A held inspection" below).
+  Its engine pin must name its build. The saved report must be the one that build made for this
+  run. The rule library this copy of Camerata loads must be the one the run was pinned to (the
+  review screens and every export read rules from the library loaded now). The report must
+  be there and readable. Each refusal says which of these failed, writes nothing and exits 1.
+- **What it does.** The report goes through the same steps an app inspection goes through before
+  it is stored (the reviewer's restores, the patterns across services and the secret sweep), then
+  opens on the review screens like an inspection run in the app.
+- **Nothing changes in the run folder.** Importing the same run again says it is already in the
+  app and changes nothing. A run goes into one project only.
+
+### A held inspection
+
+When every part of a client inspection is done and the client release gate refused only because
+reviewer decisions are missing (it names the rows), the command stops with exit code 3 and the run
+is saved as held. Nothing is lost: the sealed report and every stored reply are kept. A refusal for
+any other reason (for example a key in a file name, or an export file that could not be written) is
+not a held run: the run is incomplete and its reason names what refused, so it is never offered for
+review as if it only needed decisions. The reason is written in the same record as the run's status,
+so an interrupted write cannot leave a run that looks held. A run saved by an older build, which did
+not record why its export was refused, is not offered either: `camerata run import` tells you to run
+`camerata inspect --recheck-saved <RUN-ID>` once on this build, which runs the gate again and
+records the answer. That recheck is refused when the questions Camerata asks the model or the
+rule library changed since the build that made the run (a recheck never asks a model again), and
+then both the import and the recheck say so and name the way on: run the recheck on a build and
+rule library that match the run's, then import it again, or run a new inspection. An unreadable
+Engine Check file is a file to restore, not a decision, and is never a held run.
+
+A recheck that is killed, or whose last write fails, changes the run's record as soon as it opens
+the run (it is marked running and its attempt number goes up), and the report in the run folder may
+already be the newer one. The run still reads by what it was: a held run stays held (a resume is
+still refused, a recheck is still accepted, the import still takes it), and a run whose export was
+refused stays a run to recheck. If the gate now refuses for another reason, the run stops reading
+as held before the report is replaced. If the record cannot be written at the end, the message says
+what the run reads as and which command to run next.
+
+1. Import it: `camerata run import --run <RUN-ID>`. A held run is accepted although it is not
+   complete.
+2. Open the app, triage the rows the gate named (decide each one), and export the client package
+   from the app. The app's export runs the same release gate with your decisions.
+3. `camerata inspect --resume <RUN-ID>` refuses a held run and says so: every part is done, decide
+   the held rows in the app, then export there.
+
+If a later build changes the final checks, run `camerata inspect --recheck-saved <RUN-ID>` on the
+held run. It runs the final checks and the export again with no model call and saves the run held
+again when the gate still refuses for decisions. Then import the run again with the same command.
+
+**Importing a rechecked run again.** The rechecked report replaces the earlier import in place (same
+inspection), and your decisions, edits and rulings carry over only when each one still lands on the
+same row. The import is refused, with the count of each kind of reviewer work affected and nothing
+changed in the app, when:
+
+- a site you decided or edited is gone from the rechecked report, or the rows that look the same as
+  it (same file and same code) are now a different number, so its decision would land on another row;
+- a text edit of a group's summary or of a fix's explanation names a group the rechecked report no
+  longer has, or a ruling on a standard names an option the rechecked report no longer has;
+- a split you made (a move of rows into a sub-group of their own) has lost rows: the sub-group
+  itself is built from your label, so it carries over while its rows are still there;
+- the inspection was already exported from the app, or an alternatives rescan was merged into it in
+  the app (the run's report does not hold that work, so it would be dropped);
+- the project no longer holds exactly the run's repositories, or its client engagement setting now
+  differs from the run's;
+- a process is working on the run right now (wait for it to finish).
+
+Only work on sites the stored inspection holds counts. The model sessions the app recorded are kept.
 
 ---
 
@@ -2872,6 +2962,26 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Reviewer decisions** | Every decision a reviewer recorded. |
 | **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |
 
+**Dependency advisories are grouped by upgrade.** Each fix for a dependency advisory is one upgrade
+action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
+with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
+closes, across every lockfile of the repo. A package that comes in through another package is grouped
+under the direct dependency that brings it in. The lockfile does not say which release of that
+dependency ships the fix and the registry is not asked, so the fix names the lowest fixed version of
+the package with the advisory and offers an override as the alternative. A package no direct
+dependency reaches gets an override fix (unless a workspace folder pattern could not be read, when
+the fix says to upgrade the package and makes no claim about who brings it in), and an advisory with
+no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`
+and `npm-shrinkwrap.json` (lockfile version 2 and 3, workspace members included) and classic
+`yarn.lock` (with the workspace members the root `package.json` lists as folders or `folder/*`),
+each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a
+dependency fix's places by package in a lockfile, not by advisory, and a fix whose advisories were
+all carried by the baseline or waived is not a fix to do. A carried or waived advisory is shown in
+its fix but does not set the fix's severity or order and is not counted in its places still to fix. The grouping is deterministic, uses
+no model and `--recheck-saved` applies it to a saved inspection. It stores the result on each row,
+so a saved report regroups without the folders again. The Fix ids of the
+dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
+
 **Known exploited and exploit probability on dependency advisories.** Each vulnerable dependency is
 checked against two public feeds: the CISA Known Exploited Vulnerabilities (KEV) catalog and the
 FIRST.org EPSS exploit-probability scores. Matching is by CVE, including a CVE that a GitHub or
@@ -3005,6 +3115,8 @@ A whole rerun cannot finish a run when the newer build changes anything a model 
 - The final checks run again on the rows as saved: the convention accounting, the seal and the release gate. Only the convention accounting is run again, and the failure the first build stored for it is replaced by this build's result of the same check. The stored stage checks (the row accounting of each stage) are not run again: their stored result stands.
 - The delta: each clone check part that failed because the judge's reply could not be read. Its request is rebuilt exactly as the inspection built it from the unchanged repository, its stored reply is read with the current reader, and no model is asked. A confirmed clone gets the rule's standard fix text at export.
 - Nothing else runs: no tool preview, dependency audit, finder, fix stage or group review.
+
+A held run (every part done, and only the client release gate refused for reviewer decisions not made yet) is accepted too: with no failed clone check part left, only the final checks and the export run again, with no model call, and the run is saved held again if the gate still refuses for decisions. A run whose gate refused for any other reason (for example a key in a file name) is incomplete with the refusing checks named, and is accepted the same way.
 
 If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the run is complete, the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
 
@@ -3733,9 +3845,10 @@ Rules that hold everywhere:
 | Tree | `Right` / `Left` | Open or step into a node / close or go up one level |
 | Tree | `Shift+Left` | Close everything |
 | Tree | `Enter` | On a node: open it and step into its sites |
-| Tree, node | `C` `I` `F` `T` | Batch decision: always asks for a reason |
+| Tree, node | `C` `I` `F` `T` | Batch decision: always asks for a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
 | Tree, node | `E` | Edit the node's summary (reason required) |
-| Tree, outlier row | `Space` | Tick or untick the outlier for the next batch |
+| Tree, outlier row | `Space` | Tick or untick the outlier for the next batch. A critical or unsure outlier is always left out, and a ticked one stays out |
+| Tree, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision; **Keep their own** dismisses the offer |
 | Tree, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
 | Tree, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
 | Tree, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` sub-group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
@@ -3824,7 +3937,7 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Ruled out** (the workbook's word): looked at and not a problem. The Ruled out sheet holds what a
   reviewer marked False positive and what the engine threw out, each with its reason.
 - **Needs a decision** (also **Needs review**): a reviewer must rule on the row before the client acts.
-- **Held**: the release gate refuses the row until it is decided (§3a lists the six reasons).
+- **Held**: the release gate refuses the row until it is decided (§3a lists the reasons). A decision on a Fix or a rule group covers the rows held only for being critical or unsure; every other hold needs its own decision.
 - **Thrown out** (**Thrown out by the engine**): the engine dropped the row; it is in no package.
 - **Stage 1** (calibration): the per-place review. **Stage 2** (group review): the group reviewer.
 - **Disagreement**: stage 2 disagreeing with stage 1; stored beside stage 1's answer.
@@ -3835,7 +3948,8 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Over budget** (**over**): escalated past the budget for a reason that may exceed it.
 - **Candidate** (**below the line**): wanted by the group reviewer but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
-- **Outlier**: a place that does not share its group's cause (reason from a closed list).
+- **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a critical or unsure outlier is always left out.
+- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
 - **Carried by** / **Also matches**: a rule that fires at a place where another row already stands;
@@ -3844,7 +3958,9 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Engine Check**: the internal quality control sample. **Second look**: its check on rows the
   operator ruled out while they were flagged. **Verdict**: one Yes or No.
 - **Review level**: personally reviewed, reviewed as a pattern or engine verified. The workbook prints
-  the first two as **Reviewed in person** and **Reviewed with others like it**. Here "pattern" means a
+  the first two as **Reviewed in person** and **Reviewed with others like it**. A critical or unsure
+  row decided with its Fix reads **Reviewed with others like it**, and the PDF says it was shown and
+  decided on its own or together with the others of its fix. Here "pattern" means a
   group of rows decided together; it is not a **Pattern** (below).
 - **Review timer**: the internal clock on the Flat view's strip (§3).
 - **Order**: how the Queue is cut (Curated, By file, By rule, Critical first).
@@ -3894,6 +4010,7 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 | Finish a scan that failed or was interrupted | **Run what remains** (§3c, §11a). |
 | Do a free pass first | Untick **AI architectural review** (§3c). |
 | Open the review screen | **Review** next to the kind tabs (§3a). |
+| Review an inspection run with `camerata inspect` | Close the app, run `camerata run import --run <ID>`, open the app (§3d). |
 | Decide a whole group at once | Tree > the node > **Confirm all** / **Ignore all** / **False positive all** / **Tech debt all** (§3a). |
 | Decide one row from the keyboard | `C`, `I`, `T`, `F` on the row (§19). |
 | Undo a decision | **Undo** in the bar (five seconds). After that, decide the row again, or move it back to Unresolved in the Flat view (§3, §3a). |
@@ -3908,7 +4025,8 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 | Change the escalation budget | Review > Settings > Escalation formula, or **Change** in the Escalations lane (§3a). |
 | Turn the Engine Check off or on | Review > Settings > **Sample size per run** (0 is off) (§3a). |
 | Answer an Engine Check card | **Yes (Y)** or **No (N)**, then pick what was wrong (§3a). |
-| Release a held row | Open it (the export panel's **open**) and decide it (§3a). |
+| Release a held row | Open it (the export panel's **open**) and decide it, or decide its Fix (§3a). |
+| Apply a group decision to rows I decided myself | After the decision, press **Apply to them too** in the bar or on the node head (§3a). Without it they keep their own decision. |
 | Export the package | Set the **Client name**, resolve held rows, fill **Project title** and **Prepared by** (the name on the package; the app has no signing step), then **Export product (ZIP: PDF + Excel + JSON)** (§11a). |
 | Export a package from a terminal | `camerata inspect --export` (§11a). |
 | Check a package | `camerata release-gate <zip>` (§11a). |
@@ -3973,9 +4091,9 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This inspection was not reviewed by the group reviewer..." | An old inspection with no stage 2. | Re-run the scan to get the summaries. |
 | "Decisions not loaded: the decision store could not be reached... You are seeing your decisions as of the last time it could be..." | The server cannot be reached; changes are saved here and stored when it is reachable. **An export waits until they are.** | Wait for the server; the export button works again afterwards. |
 | "Decisions not loaded: ... so what you have decided on these findings is unknown. It is not shown as Unresolved." | Nothing earlier to show. | Retry once the server is reachable. |
-| "Export blocked: N rows need a decision before the package can be built." | The release gate refuses held rows or group decisions with missing records. | Press **open** on each line and decide the row (§3a). |
+| "Export blocked: N rows need a decision before the package can be built." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Press **open** on each line and decide the row, or decide its Fix (§3a). |
 | "A reason is required to move 1 site to “X”." (the Escalations lane says "this place" or "1 site") / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
-| "Nothing to write: every site here is held, an outlier you did not tick, or already recorded." | The batch has nothing it may write. | Tick outliers or decide held rows by name. |
+| "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
 | "A row can be moved to the kind defect. A deviation needs the convention numbers the engine measured, so it cannot be set by hand." | Kind edits only go to defect. | Choose defect or leave the kind. |
@@ -4100,7 +4218,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Command palette | Ctrl+K or Cmd+K, **Commands** | 3, 19 |
 | Review screen | Lane tabs and `1` to `5`, progress strip | 3a |
 | Tree lane | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
-| Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes | 3a |
+| Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
 | Tree lane | Site table, markers, **Undo**, **Retry** | 3a |
 | Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to sub-group | 3a |
 | Site detail | **Possible duplicate of**, **merge into**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier** | 3a |
