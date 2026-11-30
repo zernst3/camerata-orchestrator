@@ -36,6 +36,7 @@ pub mod api_agent_driver;
 pub mod app_dirs;
 pub mod arm;
 pub mod auto_fire;
+mod chat_finding;
 mod chat_review_context;
 pub mod checkpoint;
 pub mod clarify;
@@ -2090,6 +2091,11 @@ pub fn router(state: AppState) -> Router {
         // that the Project mode chat panel injects as a system-prompt grounding
         // context. Read-only; no model call happens here.
         .route("/api/projects/active/context", get(active_project_context))
+        // #454: the focused context of one finding, with a scoped, redacted read of the clone.
+        .route(
+            "/api/projects/:id/chat/finding",
+            get(chat_finding::finding_route),
+        )
         // ── Feature flags ─────────────────────────────────────────────────────
         .route("/api/feature-flags", get(get_feature_flags))
         // ── Development context ───────────────────────────────────────────────

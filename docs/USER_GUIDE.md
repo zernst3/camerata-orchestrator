@@ -2777,6 +2777,8 @@ Rule scopes: **corpus-global**, **repo-local** (from onboarding), **cross-repo**
 
 The floating chat bubble is a single, context-rich assistant. There are no modes to pick. Every turn it is grounded in all of its sources at once, and the prompt decides which it leans on: ask "how do I onboard a repo" and it draws on the docs; ask "what did my last audit find" and it draws on the live project state; ask "where are we at" and it draws on the development state across every Unit of Work.
 
+**Asking about one finding.** When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule, and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
+
 **Conversation context is retained** across messages; the operator can ask follow-up questions in the same session and the assistant remembers what was said earlier in the thread. The assistant is also **grounded on the operator's active project** (its repos, ruleset, onboarded state) and on **any issues the operator has pulled in** via the Issue Management panel.
 
 ### What the assistant can see

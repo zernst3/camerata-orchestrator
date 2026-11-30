@@ -189,12 +189,12 @@ pub(crate) fn unified_system_prompt(
             if !f.detail.is_empty() {
                 p.push_str(&format!("Gate detail: {}\n", f.detail));
             }
-            p.push_str(
-                "\nThe architect wants to understand WHY this was flagged and HOW to fix it. \
-                 Answer from the gate detail and rule context in the layers above. If you need \
-                 to reference the rule's rationale and it is not in the layers, say so clearly \
-                 using the not-covered phrase.\n",
-            );
+            if !f.focused.trim().is_empty() {
+                p.push_str("\nEverything the review holds about this row:\n");
+                p.push_str(f.focused.trim_end());
+                p.push('\n');
+            }
+            p.push_str(FOCUSED_FINDING_GUIDE);
         }
     }
 

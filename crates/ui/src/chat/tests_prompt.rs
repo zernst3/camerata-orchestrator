@@ -12,6 +12,7 @@ fn make_finding() -> FindingContext {
         detail: "Hardcoded password literal found.".to_string(),
         repo: "me/api".to_string(),
         project_id: "proj-16".to_string(),
+        focused: String::new(),
     }
 }
 

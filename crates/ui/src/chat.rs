@@ -603,3 +603,6 @@ fn rules_catalog_loaded(catalog: &str) -> bool {
 mod tests_context;
 #[cfg(test)]
 mod tests_prompt;
+#[cfg(test)]
+#[path = "chat_focus_tests.rs"]
+mod focus_tests;

@@ -321,4 +321,25 @@ pub struct FindingContext {
     /// is the one open on screen; a blank or different id is dropped (fail closed), so a client
     /// project's finding can never ride under another project.
     pub project_id: String,
+    /// The server's focused context of the row (#454, `GET /api/projects/:id/chat/finding`): the
+    /// rule's full text, the evidence and fix, why it is held, the group reviewer's columns and
+    /// the stage 2 verdict, duplicates and merges, earlier decisions on the rule and a wide code
+    /// window read from the project's clone, redacted. Empty until it is read.
+    pub focused: String,
 }
+
+/// How the assistant answers about a focused finding (#454): the explanation modes the reviewer
+/// can ask for, honest uncertainty, and never a ruling.
+pub(crate) const FOCUSED_FINDING_GUIDE: &str = "\nThe reviewer is asking about this finding. \
+Answer from the focused context above and the rule context in the layers above. The reviewer may \
+ask for one of these explanations:\n\
+- Plain language: explain it with every term defined.\n\
+- How it would break or be exploited: the concrete path from the code to the harm.\n\
+- The strongest case that it is a false alarm: argue it as well as the code allows.\n\
+- A short checklist to check it by hand.\n\
+- What the fix changes, and its risk.\n\
+- Why this severity.\n\
+Say when you cannot tell from what you can see, and say what would settle it (a file, a \
+config, a runtime fact). Never rule for the reviewer: give the evidence both ways and leave \
+the decision to them. If you need the rule's rationale and it is not in the layers, say so \
+using the not-covered phrase.\n";
