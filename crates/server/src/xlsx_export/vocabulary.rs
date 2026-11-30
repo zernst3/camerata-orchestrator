@@ -286,6 +286,10 @@ pub const H_STANDARD_CITED: &str = "Standard cited";
 pub const H_CODE_SEEN: &str = "Code seen";
 pub const H_FIX_TYPE: &str = "Fix type";
 pub const H_ALSO_FOUND_AT: &str = "Also found at";
+/// The Fix plan column that names the Fixes split from the same Fix: the same change in another
+/// repository (#612).
+pub const H_SAME_CHANGE_IN: &str = "Same change in";
+
 /// The Fix plan column that names the other fixes a fix shares a place with.
 pub const H_SHARES_PLACES_WITH: &str = "Shares places with";
 pub const H_SEVERITY_NOTE: &str = "Why the severity changed";
@@ -621,6 +625,16 @@ pub fn open_with_counts(decided: usize, total: usize, state: &str, open: usize) 
     )
 }
 
+/// What a Fix says of a Fix split from the same one: the same change, in another repository.
+pub fn same_change_in(fix_id: &str, repo: &str) -> String {
+    format!("{repo}: Fix {fix_id}")
+}
+
+/// What a Fix says of itself when it is one repository's part of a change found in several.
+pub fn repository_line(repo: &str) -> String {
+    format!("Repository: {repo}")
+}
+
 /// What a fix says of another it shares places with.
 pub fn shares_places_with(fix_id: &str, places: usize) -> String {
     format!("{places} {} with Fix {fix_id}", places_word(places))
@@ -656,7 +670,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     // The nouns of the package.
     e(
         "Fix",
-        "One cause and one change that clears a whole set of problems, wherever they appear.",
+        "One cause and one change that clears a whole set of problems in one repository.",
         "Fix plan; the Fix column on All problems",
     ),
     e(
@@ -673,6 +687,11 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Mixed",
         "Shown as Mixed, see rules: the rules of a fix were decided differently, so the Rules column and the reviewer decisions say which way each went.",
         "The Decision so far column of Fix plan and All problems",
+    ),
+    e(
+        "Same change in",
+        "The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each.",
+        "Fix plan; the tickets file",
     ),
     e(
         "Shares places with",

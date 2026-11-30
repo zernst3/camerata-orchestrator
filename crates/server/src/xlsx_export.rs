@@ -2891,6 +2891,10 @@ pub fn build_findings_export(
                     .fixes()
                     .to_vec();
             // The places are the client's own paths, so they pass the same sanitising as the rows.
+            // The site keys of a split Fix are the reviewer's own handles, not a client's data.
+            for fx in fixes.iter_mut() {
+                fx.site_keys.clear();
+            }
             for place in fixes.iter_mut().flat_map(|f| f.places.iter_mut()) {
                 place.path = crate::report_export::strip_zero_width(&place.path).into_owned();
             }

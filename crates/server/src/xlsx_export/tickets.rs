@@ -110,6 +110,16 @@ fn ticket_row(g: &FixFacts) -> [String; 8] {
     if !g.worked_example.is_empty() {
         description.push(format!("Example from your code: {}", g.worked_example));
     }
+    if !g.repo.is_empty() {
+        description.push(v::repository_line(&g.repo));
+    }
+    if !g.siblings.is_empty() {
+        description.push(format!(
+            "{}: {}",
+            v::H_SAME_CHANGE_IN,
+            g.siblings.join("; ")
+        ));
+    }
     description.push(format!(
         "{} {}, listed as rows below and on the {} sheet (filter {} = {}).",
         g.open_site_total,

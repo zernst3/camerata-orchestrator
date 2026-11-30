@@ -211,6 +211,9 @@
               ]
             }
           ],
+          "fix_siblings": [
+            "empty"
+          ],
           "fix_type": "string",
           "flagged_by": [
             {
@@ -446,6 +449,9 @@
           "fix_rules": [
             "string"
           ],
+          "fix_siblings": [
+            "empty"
+          ],
           "fix_type": "string",
           "flagged_by": [
             "empty"
@@ -555,6 +561,9 @@
           "fix_id": "string",
           "fix_rules": [
             "string"
+          ],
+          "fix_siblings": [
+            "empty"
           ],
           "fix_type": "string",
           "flagged_by": [
@@ -793,6 +802,9 @@
         "fix_id": "string",
         "fix_rules": [
           "string"
+        ],
+        "fix_siblings": [
+          "empty"
         ],
         "fix_type": "string",
         "flagged_by": [
