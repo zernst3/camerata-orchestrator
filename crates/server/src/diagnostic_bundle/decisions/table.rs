@@ -264,6 +264,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("stage", Enum(e::LEDGER_STAGE)),
             ("sub_groups_in", Number),
             ("fixes_out", Number),
+            ("split_extra", Number),
         ],
     );
     // (open) Pairs of fix and member ids: the design keeps only the counts, so dropped (the

@@ -183,8 +183,12 @@ pub fn merge_places_where(
                 rows.iter().map(|&i| findings[i].rule_id.clone()).collect();
             let fix_ids: BTreeSet<String> = rows
                 .iter()
-                .filter_map(|&i| findings[i].group_path.get(2))
-                .filter_map(|sub| tree.fix_of(sub))
+                .filter_map(|&i| {
+                    let f = &findings[i];
+                    f.group_path
+                        .get(2)
+                        .and_then(|sub| tree.fix_of_row(sub, &f.repo))
+                })
                 .map(|fx| fx.id.clone())
                 .collect();
             let members: Vec<String> = rows.iter().map(|&i| findings[i].site_key.clone()).collect();

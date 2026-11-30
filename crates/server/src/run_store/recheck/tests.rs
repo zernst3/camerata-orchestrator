@@ -2746,3 +2746,39 @@ async fn a_held_run_demoted_before_its_report_is_replaced_reads_as_export_refuse
     store.demote_held_to_export_refused().unwrap();
     assert_eq!(store.record().reopened_from, None);
 }
+
+/// #612: a saved run with one cause in two repositories rechecks into one Fix for each repository,
+/// with no model call, and the ledger's bookkeeping stays whole.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_saved_run_with_a_cross_repo_fix_rechecks_into_one_fix_per_repo_with_zero_calls() {
+    let saved = saved_run(NORMAL).await;
+    let dir = crate::run_store::runs_dir().join(&saved.run_id);
+    edit_saved_findings(&dir, |rows| {
+        let mut other = rows[0].clone();
+        other["repo"] = serde_json::json!("acme/other");
+        other["site_key"] = serde_json::json!("");
+        rows.push(other);
+    });
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 0, "no model call at all");
+    let report = &done.report;
+    let tree = report.tree.as_ref().unwrap();
+    for fx in &tree.fixes {
+        let repos: std::collections::BTreeSet<&str> =
+            fx.places.iter().map(|p| p.repo.as_str()).collect();
+        assert!(repos.len() <= 1, "no Fix lists two repositories: {fx:?}");
+    }
+    let split: Vec<_> = tree.fixes.iter().filter(|f| f.is_split()).collect();
+    assert_eq!(split.len(), 2, "{:?}", tree.fixes);
+    assert!(split.iter().all(|f| f.siblings.len() == 1));
+    let block = report
+        .ledger
+        .fix_merge()
+        .expect("the fix merge is recorded");
+    assert!(block.is_integral(), "{block:?}");
+    assert_eq!(report.ledger.total_unaccounted(), 0);
+}

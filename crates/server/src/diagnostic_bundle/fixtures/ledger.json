@@ -132,6 +132,7 @@
     "stage": "fix-merge",
     "sub_groups_in": 5,
     "fixes_out": 4,
+    "split_extra": 0,
     "folded": [["fix-member-acme-1", "fix-acme-2"]]
   },
   "place_merge": {"stage": "place-merge", "rows_in": 30, "places_out": 25, "carried": 5},
