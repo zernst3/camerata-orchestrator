@@ -1,8 +1,8 @@
 use super::*;
 
 // Helpers shared with the other halves of the old `tests` module.
-use super::tests_a::rt;
-use super::tests_c::shape_request;
+use super::part_a_tests::rt;
+use super::part_c_tests::shape_request;
 
 // ── OpenRouter LlmPort + factory ────────────────────────────────────────────
 

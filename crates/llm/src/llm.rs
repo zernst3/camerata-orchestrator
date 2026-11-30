@@ -1106,11 +1106,11 @@ mod room_output_tests;
 mod stream_tests;
 
 #[cfg(test)]
-mod tests_a;
+mod part_a_tests;
 #[cfg(test)]
-mod tests_b;
+mod part_b_tests;
 #[cfg(test)]
-mod tests_c;
+mod part_c_tests;
 
 /// The OpenRouter post keeps the typed `reqwest` timeout, so a stalled provider classifies as a
 /// retryable transport failure (reqwest's `Display` omits its source, so flattening to text

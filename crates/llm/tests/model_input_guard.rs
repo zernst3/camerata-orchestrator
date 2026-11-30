@@ -165,7 +165,7 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", ".spawn(", ".output("],
     ),
     (
-        "crates/llm/src/llm/tests_c.rs",
+        "crates/llm/src/llm/part_c_tests.rs",
         "the transports' test module that runs fake `claude` scripts from a scratch dir; the \
          request itself goes through the transports",
         &["reqwest::", ".post(", "api.anthropic.com"],
