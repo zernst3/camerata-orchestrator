@@ -27,10 +27,11 @@ assistant that describes a feature that doesn't exist undercuts the whole point.
 | 0 | Credentials, the backend (CLI or API), launching the app |
 | 1, 2 | Projects, the nav and its pages |
 | 2a | The guided inspection (walkthrough) |
-| 3 | Onboarding a repo: stack, rules, the scan, triage, apply, CI wiring |
+| 3 | The Inspection screen (onboarding a repo): stack, rules, the scan, triage, apply, CI wiring |
 | 3a | The review screen: Tree, Escalations, Engine Check, Flat view, Settings |
 | 3b | The finder: agent or engine, and how to run Opus 5.5 as finder and group reviewer |
 | 3c | Running a scan: estimate, spend limit, live cost, approve and continue, run to completion |
+| 3d | Review a command line inspection in the app (`camerata run import`) |
 | 4 to 5a | The Rules view, repo paths, deleting a client's source |
 | 6 to 6b | Governed development, L3 code review, Design Canvas |
 | 7 to 10 | The rules that govern it, the assistant, updates, single-rule editing |
@@ -253,7 +254,7 @@ control does not exist, it points at the nearest control that does.
 
 ## 3. Onboarding a repo (the main flow)
 
-Open **Onboard repos**. The flow: **detect stack → pick rules → scan the repo for violations (audit)
+Open **Inspection** in the project's navigation. The flow: **detect stack → pick rules → scan the repo for violations (audit)
 → triage findings → apply governance → (optional: wire CI) → onboarded.** The **violation scan is a
 core part of onboarding**, not an afterthought: it is where Camerata reads the operator's existing code and
 surfaces what already violates the rules (existing hardcoded secrets, SQL injection, disabled TLS,
@@ -885,7 +886,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | `.camerata/rules.json` | Armed rule ids: the gate config read by Layer 1. |
    | `.camerata/baseline.json` | Accepted pre-existing debt (the full active-finding set at apply time). |
    | **`.camerata/checks.toml`** | **The SSOT check manifest** read by both Layer 2 (dev-loop runner) and Layer 4 (CI). Each applied CI-tier rule becomes one `[[check]]` entry; mechanical rules carry a concrete command, architectural rules carry a TODO placeholder for the team to fill in. This is the single file the operator edits to add, remove or change a custom gate check; one edit covers both the dev loop and CI. |
-   | **`.github/workflows/camerata-gates.yml`** | **The generated CI workflow** (a real, runnable workflow file, not a placeholder). It is derived directly from `.camerata/checks.toml`, so it is always consistent with the manifest. Regenerate it any time by clicking **Regenerate CI workflow** in the Rules view. |
+   | **`.github/workflows/camerata-gates.yml`** | **The generated CI workflow** (a real, runnable workflow file, not a placeholder). It is derived directly from `.camerata/checks.toml`, so it is always consistent with the manifest. It is written again each time the rules are emitted to the repository (**Emit rules locally** in the Rules view), so it follows the manifest. |
 
    **Apply scaffolds the CI layer; it does not turn CI enforcement on for the operator.** The two files above
    (the workflow and the `checks.toml` manifest) are *generated and committed to the branch*, and
@@ -1643,6 +1644,93 @@ asynchronously). The **CLI** backend drives the operator's own Claude Code subsc
 the operator's own development only (a client engagement refuses it), it has no batch discount, and
 each call is its own subprocess. The estimate is priced for the backend in use. On the command line
 `--backend api` is the default and `--backend cli` is an explicit choice for internal runs.
+
+---
+
+## 3d. Review a command line inspection in the app
+
+The review screens open only inspections in the app's own store. An inspection run with
+`camerata inspect` saves its sealed report in its run folder (`runs/<run id>/report.json` in the
+state folder); `camerata run import` brings it into the app:
+
+```bash
+camerata run import --run <RUN-ID>
+```
+
+- **Close the app first.** The app reads its store when it opens, so an import made while it is
+  open shows only once the app is opened again.
+- **Which project.** The inspection goes into the one project whose repositories include every
+  repository of the run and no other. When there is none, create the project in the app with
+  exactly those repositories; when there are several, name one with `--project <PROJECT-ID>`.
+  The project and the run must also agree on client engagement: a client inspection goes only into
+  a project set up as a client engagement, and an internal one only into a project that is not,
+  because the app chooses the client or internal export from the project's setting.
+- **What it checks.** The run must be complete (finish it with `camerata inspect --resume <ID>`)
+  or held (see "A held inspection" below).
+  Its engine pin must name its build. The saved report must be the one that build made for this
+  run. The rule library this copy of Camerata loads must be the one the run was pinned to (the
+  review screens and every export read rules from the library loaded now). The report must
+  be there and readable. Each refusal says which of these failed, writes nothing and exits 1.
+- **What it does.** The report goes through the same steps an app inspection goes through before
+  it is stored (the reviewer's restores, the patterns across services and the secret sweep), then
+  opens on the review screens like an inspection run in the app.
+- **Nothing changes in the run folder.** Importing the same run again says it is already in the
+  app and changes nothing. A run goes into one project only.
+
+### A held inspection
+
+When every part of a client inspection is done and the client release gate refused only because
+reviewer decisions are missing (it names the rows), the command stops with exit code 3 and the run
+is saved as held. Nothing is lost: the sealed report and every stored reply are kept. A refusal for
+any other reason (for example a key in a file name, or an export file that could not be written) is
+not a held run: the run is incomplete and its reason names what refused, so it is never offered for
+review as if it only needed decisions. The reason is written in the same record as the run's status,
+so an interrupted write cannot leave a run that looks held. A run saved by an older build, which did
+not record why its export was refused, is not offered either: `camerata run import` tells you to run
+`camerata inspect --recheck-saved <RUN-ID>` once on this build, which runs the gate again and
+records the answer. That recheck is refused when the questions Camerata asks the model or the
+rule library changed since the build that made the run (a recheck never asks a model again), and
+then both the import and the recheck say so and name the way on: run the recheck on a build and
+rule library that match the run's, then import it again, or run a new inspection. An unreadable
+Engine Check file is a file to restore, not a decision, and is never a held run.
+
+A recheck that is killed, or whose last write fails, changes the run's record as soon as it opens
+the run (it is marked running and its attempt number goes up), and the report in the run folder may
+already be the newer one. The run still reads by what it was: a held run stays held (a resume is
+still refused, a recheck is still accepted, the import still takes it), and a run whose export was
+refused stays a run to recheck. If the gate now refuses for another reason, the run stops reading
+as held before the report is replaced. If the record cannot be written at the end, the message says
+what the run reads as and which command to run next.
+
+1. Import it: `camerata run import --run <RUN-ID>`. A held run is accepted although it is not
+   complete.
+2. Open the app, triage the rows the gate named (decide each one), and export the client package
+   from the app. The app's export runs the same release gate with your decisions.
+3. `camerata inspect --resume <RUN-ID>` refuses a held run and says so: every part is done, decide
+   the held rows in the app, then export there.
+
+If a later build changes the final checks, run `camerata inspect --recheck-saved <RUN-ID>` on the
+held run. It runs the final checks and the export again with no model call and saves the run held
+again when the gate still refuses for decisions. Then import the run again with the same command.
+
+**Importing a rechecked run again.** The rechecked report replaces the earlier import in place (same
+inspection), and your decisions, edits and rulings carry over only when each one still lands on the
+same row. The import is refused, with the count of each kind of reviewer work affected and nothing
+changed in the app, when:
+
+- a site you decided or edited is gone from the rechecked report, or the rows that look the same as
+  it (same file and same code) are now a different number, so its decision would land on another row;
+- a text edit of a group's summary or of a fix's explanation names a group the rechecked report no
+  longer has, or a ruling on a standard names an option the rechecked report no longer has;
+- a split you made (a move of rows into a sub-group of their own) has lost rows: the sub-group
+  itself is built from your label, so it carries over while its rows are still there;
+- the inspection was already exported from the app, or an alternatives rescan was merged into it in
+  the app (the run's report does not hold that work, so it would be dropped);
+- the project no longer holds exactly the run's repositories, or its client engagement setting now
+  differs from the run's;
+- a process is working on the run right now (wait for it to finish).
+
+Only work on sites the stored inspection holds counts. The model sessions the app recorded are kept.
 
 ---
 
@@ -2894,6 +2982,8 @@ A whole rerun cannot finish a run when the newer build changes anything a model 
 - The delta: each clone check part that failed because the judge's reply could not be read. Its request is rebuilt exactly as the inspection built it from the unchanged repository, its stored reply is read with the current reader, and no model is asked. A confirmed clone gets the rule's standard fix text at export.
 - Nothing else runs: no tool preview, dependency audit, finder, fix stage or group review.
 
+A held run (every part done, and only the client release gate refused for reviewer decisions not made yet) is accepted too: with no failed clone check part left, only the final checks and the export run again, with no model call, and the run is saved held again if the gate still refuses for decisions. A run whose gate refused for any other reason (for example a key in a file name) is incomplete with the refusing checks named, and is accepted the same way.
+
 If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the run is complete, the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
 
 ```
@@ -3786,6 +3876,7 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 | Finish a scan that failed or was interrupted | **Run what remains** (§3c, §11a). |
 | Do a free pass first | Untick **AI architectural review** (§3c). |
 | Open the review screen | **Review** next to the kind tabs (§3a). |
+| Review an inspection run with `camerata inspect` | Close the app, run `camerata run import --run <ID>`, open the app (§3d). |
 | Decide a whole group at once | Tree > the node > **Confirm all** / **Ignore all** / **False positive all** / **Tech debt all** (§3a). |
 | Decide one row from the keyboard | `C`, `I`, `T`, `F` on the row (§19). |
 | Undo a decision | **Undo** in the bar (five seconds). After that, decide the row again, or move it back to Unresolved in the Flat view (§3, §3a). |
