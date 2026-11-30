@@ -346,7 +346,7 @@ fn the_method_text_and_the_about_sheet_list_the_inspected_file_types() {
         "{note}"
     );
     assert!(
-        note.contains("listed under Coverage as generated: searched for secrets only, not billed."),
+        note.contains("listed under Coverage as generated: searched for secrets and by the linters, not billed."),
         "{note}"
     );
 

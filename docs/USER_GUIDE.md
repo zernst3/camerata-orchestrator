@@ -295,6 +295,41 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    visible to anyone with repo access. The scan is enforcing what git sees, not what the filename
    suggests. For directories without `.git`, Camerata falls back to its built-in noise denylist
    (`node_modules`, `target`, build/cache/generated dirs, lockfiles, …).
+
+   **Build output, vendored code and lockfiles get the secret search, and nothing else.** The
+   inspection does not read them, bill them or count their lines. The pattern checks for secrets
+   (hardcoded secrets, private keys, vendor tokens, secret files) open the committed ones, and the
+   ones in the working tree that are neither tracked nor ignored, with no model call, because a
+   build bakes environment values into bundles and a lockfile can carry a registry token. Three
+   classes, each named in Coverage: generated files by name or folder (`dist/`, `build/`,
+   minified bundles, source maps, codegen output), vendored code and installed dependencies (a
+   committed `node_modules/`, `vendor/`), and lockfiles. A found secret is a normal row with its
+   file and line, masked like any other. One exception to "nothing else": generated code in a
+   `generated/` folder or with a `.gen` or `.generated` suffix may still be given to the
+   architectural check as reference text (it is not billed or counted, and nothing in this
+   paragraph changes what that check reads). Coverage states this only when the run met such a
+   file: a `dist/` bundle, a minified file or a source map is not given to that check.
+
+   The search has limits, stated in Coverage. A file over 20 MB or that is not text (UTF-8, or
+   UTF-16 with a byte order mark) is **not searched**: its contents are not looked at and its name
+   is not checked either. The search opens at most 256 MB of these files in one run, all repos
+   together, charging every file it opens, and names at most 100,000 files per repository; what
+   does not fit is not searched, and Coverage counts it ("N not searched"). Binary files (an image,
+   a font, an archive), version control data and a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS`
+   are not opened and are in no Coverage count. A file excluded by agreement is never opened, and
+   an ignored folder that was never committed is never walked. In a folder that is not a git
+   checkout the search covers lockfiles and files named as generated, but not `node_modules/`,
+   `vendor/` or build folders, because the folder cannot say which of them are committed;
+   inspections of clones are git checkouts. When the security floor is off ("AI review only"), or a
+   recheck could not run the search, the method text says these files "were not searched for
+   secrets in this run" and Coverage claims nothing about them; when the search ran and met none
+   of these files, the method text says so. If the search task itself stops before it finishes,
+   Coverage lists it as a failed pass ("secret search over build output, vendored code and
+   lockfiles") and the repository's files of these classes were not searched; `--recheck-saved`
+   cannot clear that pass (it is a failed part it does not redo), so run the inspection again in
+   full to clear it. A saved run that has no search record is searched by a recheck only when its
+   security floor ran the secret checks on every repository; a recheck of a run that spans more
+   than one repository whose search already ran adds nothing.
 3. **Pick rules**: each repo has its **own** recommended-rule table; a repo single-select switches
    which repo the operator is editing. Selection is **per repo**: a rule ticked for repo A is bound to A only.
    **Project-level rules** apply to every repo. Click any rule to read its decision question, the
@@ -428,7 +463,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    beside the first 10 paths. A project file or `Gemfile` is still opened for its declared runtime and package
    versions, so it is listed as "this file type is not inspected yet; only its declared runtime and package versions
    are checked", never plainly not read. The report's method text says the same in one sentence. `camerata count
-   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. A pattern that removed nothing is not a file: Coverage counts it in its own
+   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
+   as they do over any file); a generated file the secret checks could not open is "generated: not
+   billed, not searched for secrets, run through the linters". Build output, vendored code and
+   lockfiles are not in the count of files not read: Coverage gives them their own sentence ("Build output, vendored
+   code and lockfiles are not read for the inspection, billed or counted, and their contents were searched for
+   secrets by pattern checks, with no model call: 1 generated file (by name or folder), 2 files of vendored code or
+   installed dependencies and 1 lockfile."), then the limits above.
+   A pattern that removed nothing is not a file: Coverage counts it in its own
    sentence ("1 pattern is excluded by agreement; nothing here is read by default.").
 
    **Scan tools auto-install on first use.** Camerata auto-provisions Semgrep and ESLint into its
@@ -3003,6 +3046,7 @@ A whole rerun cannot finish a run when the newer build changes anything a model 
 
 - The final checks run again on the rows as saved: the convention accounting, the seal and the release gate. Only the convention accounting is run again, and the failure the first build stored for it is replaced by this build's result of the same check. The stored stage checks (the row accounting of each stage) are not run again: their stored result stands.
 - The delta: each clone check part that failed because the judge's reply could not be read. Its request is rebuilt exactly as the inspection built it from the unchanged repository, its stored reply is read with the current reader, and no model is asked. A confirmed clone gets the rule's standard fix text at export.
+- The secret search over build output, vendored code and lockfiles, when the saved run was made by a build without it. It opens the files of those three classes in the inspected clones, at the commits the run recorded, with no model call, and a new row joins the report through the same deterministic steps as the rows of a redone clone check. A row at the rule, path and line of a saved row is not added. "How this was done" names the classes of file that were searched on the newer build, the number of files opened and the rows added. `--dry-run` prints, before the real run, the most new rows it would add for each class ("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add up to 4 new row(s)"); it counts the rows found, before the same merge steps the real run applies, and the real run reports the rows it added. A run whose security floor did not run, or a clone that is no longer at the recorded commit, is not searched, and the command says so; the report then claims nothing about those files.
 - Nothing else runs: no tool preview, dependency audit, finder, fix stage or group review.
 
 A held run (every part done, and only the client release gate refused for reviewer decisions not made yet) is accepted too: with no failed clone check part left, only the final checks and the export run again, with no model call, and the run is saved held again if the gate still refuses for decisions. A run whose gate refused for any other reason (for example a key in a file name) is incomplete with the refusing checks named, and is accepted the same way.
