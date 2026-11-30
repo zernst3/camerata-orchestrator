@@ -8196,7 +8196,7 @@ descriptive message when no local workspace is configured.
 
 ### UI surface
 
-The single **"Emit rules locally"** button in the **Rules view** (`crates/ui/src/cockpit/rules.rs`)
+The single **"Emit rules locally"** button in the **Rules view** (`crates/ui/src/cockpit/rules/rules_view.rs`)
 calls `POST /api/projects/:id/emit-local`, sending the three cascading toggles (Save emits on a new
 branch → Push to GitHub → Open a PR). The old separate "Emit ruleset to repos (re-emit)" PR button
 is removed. The label switches to "Emitting..." while in flight.

@@ -11,7 +11,7 @@ Every inspection is treated as a client engagement unless the operator says it i
 <!-- crates/cli/src/main.rs: Command::Inspect, `internal` flag -> InspectArgs::client_engagement = !internal -->
 <!-- crates/app-core/src/project.rs: Project::client_engagement, serde default default_client_engagement() = true -->
 <!-- crates/server/src/project.rs: ProjectStore::create and import_or_overwrite set client_engagement: true -->
-<!-- crates/ui/src/cockpit/rules.rs: ClientEngagementEditor -->
+<!-- crates/ui/src/cockpit/rules/editors_policy.rs: ClientEngagementEditor -->
 
 A client engagement refuses two things before any file is read or any model is called: the `cli` backend (the operator's own Claude Code subscription) and any model that is not an Anthropic model, which includes every model offered through OpenRouter. The run stops with a message that names what was refused. A scan started with no active project in the desktop app is treated as a client engagement and refused the same way.
 <!-- crates/server/src/client_lock.rs: refusal, is_anthropic_api_model, models_a_scan_may_use -->
