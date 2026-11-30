@@ -97,6 +97,10 @@ The PDF is a summary. Its outline has fifteen sections, in this order:
 
 A report that no human reviewer has signed off carries a draft banner on every page.
 
+## What Coverage says about files that are not read
+
+Coverage names every file the inspection did not read and says what each class got. Generated files that declare themselves generated are searched for secrets and by the linters and not billed. Build output (`dist/`, `build/`, minified bundles), vendored code (a committed `node_modules/`) and lockfiles are never read, billed or counted; the secret checks search their contents by pattern, never by the model, and Coverage states how many files of each class were searched and how many were checked by name only (a file over 20 MB, a file that is not text, or a file past the search limits of 256 MB in one run and 100,000 files per repository).
+
 ## How the escalation line works
 
 The inspection finds more problems than a person can read one by one. A group reviewer first reads each rule's problems together and sorts them into rule groups, one for each shared cause. Rule groups whose places are the same, or sit inside one another, are one fix. The reviewer then ranks the places that most need a person's eyes. A budget decides how many of those places the architect reads in person. By default it is one place for every 1,000 counted lines of code, with a minimum of 20. The places above that line are the escalated places. A critical place whose reason is one of the severe kinds (unauthenticated reach, a secret exposed, data loss, cross-tenant access, authorization bypass, injection, unverified evidence) is escalated even past the budget. A high place passes the budget too when its reason is a secret exposed, data loss, cross-tenant access, authorization bypass or injection. Each one is read in person, and the workbook marks it "Reviewed in person".
