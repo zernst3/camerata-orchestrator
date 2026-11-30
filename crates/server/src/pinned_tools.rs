@@ -50,6 +50,8 @@ pub mod typst;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 #[cfg(test)]
+mod layer2_ruff_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod typst_tests;
@@ -264,6 +266,21 @@ impl ToolEnv {
             home: Some(self.tooling.join("npm")),
         }
     }
+}
+
+/// Register the product's pinned ruff as the one the layer-2 Python check runs
+/// ([`camerata_checks::multilang::set_ruff_provider`]): provisioned on first use into the
+/// product tooling folder, started by its absolute path. Called once by the server's router;
+/// later calls change nothing.
+pub fn register_ruff_for_layer2_checks() {
+    camerata_checks::multilang::set_ruff_provider(Arc::new(
+        || -> camerata_checks::multilang::RuffFuture {
+            Box::pin(async {
+                let env = ToolEnv::product()?;
+                env.ensure_ruff().await.map_err(|e| e.to_string())
+            })
+        },
+    ));
 }
 
 /// The paths of a pinned Node.js install.

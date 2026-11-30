@@ -1509,6 +1509,8 @@ pub struct RuleDto {
 /// Build the router for a given state. Separated from [`serve`] so it can be
 /// exercised in tests without binding a socket.
 pub fn router(state: AppState) -> Router {
+    // The dev loop's Python check runs Camerata's pinned ruff (#587).
+    crate::pinned_tools::register_ruff_for_layer2_checks();
     // The operations that scan or write into a repo's source answer `409 source_deleted` when a
     // repo in their scope had its source deleted, before any handler tries to read the folder.
     let source_gate = axum::middleware::from_fn_with_state(
