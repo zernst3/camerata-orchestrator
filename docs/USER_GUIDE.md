@@ -2765,12 +2765,17 @@ closes, across every lockfile of the repo. A package that comes in through anoth
 under the direct dependency that brings it in. The lockfile does not say which release of that
 dependency ships the fix and the registry is not asked, so the fix names the lowest fixed version of
 the package with the advisory and offers an override as the alternative. A package no direct
-dependency reaches gets an override fix, and an advisory with no fixed version yet gets its own fix.
-Direct and transitive status is read from `package-lock.json` (lockfile version 2 and 3) and classic
-`yarn.lock`, each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a dependency fix's places by package in a lockfile, not by advisory,
-and a fix whose advisories were all carried by the baseline or waived is not a fix to do. The grouping
-is deterministic, uses no model, and `--recheck-saved` applies it to a saved inspection. It stores
-the result on each row, so a saved report regroups without the folders again. The Fix ids of the
+dependency reaches gets an override fix (unless a workspace folder pattern could not be read, when
+the fix says to upgrade the package and makes no claim about who brings it in), and an advisory with
+no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`
+and `npm-shrinkwrap.json` (lockfile version 2 and 3, workspace members included) and classic
+`yarn.lock` (with the workspace members the root `package.json` lists as folders or `folder/*`),
+each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a
+dependency fix's places by package in a lockfile, not by advisory, and a fix whose advisories were
+all carried by the baseline or waived is not a fix to do. A carried or waived advisory is shown in
+its fix but changes none of the fix's severity, order or counts. The grouping is deterministic, uses
+no model and `--recheck-saved` applies it to a saved inspection. It stores the result on each row,
+so a saved report regroups without the folders again. The Fix ids of the
 dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
 
 **Known exploited and exploit probability on dependency advisories.** Each vulnerable dependency is
