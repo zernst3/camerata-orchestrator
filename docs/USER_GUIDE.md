@@ -689,7 +689,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    back, also in the Queue's table. The same Undo now follows every way of deciding a finding in the Queue:
    the rule-level bar's **Confirm all N**, all the toolbar buttons (**Confirm**, **Save as tech
    debt**, the **Move to ...** buttons and their reason prompts), as well as the pane's keys. A
-   blank reason is refused in the same words everywhere, and **Move to Ignored** in the Tech debt
+   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group bars and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rule corpus message ("The rule corpus could not be found..." or the rule files it could not read, with "Nothing was decided"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same corpus message (HTTP 503, nothing recorded) when the rule corpus is missing, a rule file does not parse or the folder holds no rules. **Move to Ignored** in the Tech debt
    table now asks for the reason Ignored requires. The cards the operator decided update in place and the stack stays open,
    so the operator can leave a few unchecked, confirm the rest and then deal with the exceptions one by
    one. A card the operator left unchecked stays Unresolved. If nothing is checked, a decision key says so
@@ -1036,12 +1036,14 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   on an outlier row). The note reads "N outliers are excluded unless you tick them".
 - **Held rows** are always left out ("N held rows are always excluded").
 - **Merged rows** are left out.
+- **Critical and unsure rows** are covered by a decision on a Fix or a rule group, because the screen shows each one before the decision. A critical or unsure outlier is always left out, and a rule, an area or a place decision leaves every such row for its own decision.
+- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").
 
 If nothing is left to write, the prompt says "Nothing to write: every site here is held, an outlier
-you did not tick, or already recorded." After a batch the Undo bar shows for five seconds.
+you did not tick, already recorded or kept its own decision." After a batch the Undo bar shows for five seconds.
 
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
@@ -1122,7 +1124,7 @@ reasons, in the gate's words: evidence unverified (the quoted code was not found
 line); junk text (a placeholder, a refusal or an untranslated fragment); put back after the engine
 threw it out, no decision; split out of a ruled-out problem, no decision; merged with no decision
 record; Engine Check said No, no correction yet; shown at critical severity or marked unsure, with no
-decision. A held row is never covered by a batch decision. Decide it by name to release it.
+decision. A held row is covered by no batch decision, with one exception: a decision on a Fix or a rule group covers the rows that are held only because they are critical or unsure and have no decision yet, because the screen shows each one before you decide (a critical or unsure outlier is always left out, and a rule, an area or a place decision never covers one). Decide any other held row by name to release it. A row you already decided yourself never changes under a group or Fix decision; see "N rows kept their own decision" below.
 Changing a row's severity yourself (in Review, or as an Engine Check correction) is a decision:
 the row is released whichever way the severity moved. The workbook's Decision so far column reads
 "Severity set by the reviewer" for it, and the Reviewer decisions sheet records it. Editing its
@@ -3706,9 +3708,10 @@ Rules that hold everywhere:
 | Tree | `Right` / `Left` | Open or step into a node / close or go up one level |
 | Tree | `Shift+Left` | Close everything |
 | Tree | `Enter` | On a node: open it and step into its sites |
-| Tree, node | `C` `I` `F` `T` | Batch decision: always asks for a reason |
+| Tree, node | `C` `I` `F` `T` | Batch decision: always asks for a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
 | Tree, node | `E` | Edit the node's summary (reason required) |
-| Tree, outlier row | `Space` | Tick or untick the outlier for the next batch |
+| Tree, outlier row | `Space` | Tick or untick the outlier for the next batch. A critical or unsure outlier is always left out, and a ticked one stays out |
+| Tree, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision; **Keep their own** dismisses the offer |
 | Tree, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
 | Tree, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
 | Tree, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` sub-group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
@@ -3797,7 +3800,7 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Ruled out** (the workbook's word): looked at and not a problem. The Ruled out sheet holds what a
   reviewer marked False positive and what the engine threw out, each with its reason.
 - **Needs a decision** (also **Needs review**): a reviewer must rule on the row before the client acts.
-- **Held**: the release gate refuses the row until it is decided (§3a lists the six reasons).
+- **Held**: the release gate refuses the row until it is decided (§3a lists the reasons). A decision on a Fix or a rule group covers the rows held only for being critical or unsure; every other hold needs its own decision.
 - **Thrown out** (**Thrown out by the engine**): the engine dropped the row; it is in no package.
 - **Stage 1** (calibration): the per-place review. **Stage 2** (group review): the group reviewer.
 - **Disagreement**: stage 2 disagreeing with stage 1; stored beside stage 1's answer.
@@ -3808,7 +3811,8 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Over budget** (**over**): escalated past the budget for a reason that may exceed it.
 - **Candidate** (**below the line**): wanted by the group reviewer but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
-- **Outlier**: a place that does not share its group's cause (reason from a closed list).
+- **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a critical or unsure outlier is always left out.
+- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
 - **Carried by** / **Also matches**: a rule that fires at a place where another row already stands;
@@ -3817,7 +3821,9 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Engine Check**: the internal quality control sample. **Second look**: its check on rows the
   operator ruled out while they were flagged. **Verdict**: one Yes or No.
 - **Review level**: personally reviewed, reviewed as a pattern or engine verified. The workbook prints
-  the first two as **Reviewed in person** and **Reviewed with others like it**. Here "pattern" means a
+  the first two as **Reviewed in person** and **Reviewed with others like it**. A critical or unsure
+  row decided with its Fix reads **Reviewed with others like it**, and the PDF says it was shown and
+  decided on its own or together with the others of its fix. Here "pattern" means a
   group of rows decided together; it is not a **Pattern** (below).
 - **Review timer**: the internal clock on the Flat view's strip (§3).
 - **Order**: how the Queue is cut (Curated, By file, By rule, Critical first).
@@ -3882,7 +3888,8 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 | Change the escalation budget | Review > Settings > Escalation formula, or **Change** in the Escalations lane (§3a). |
 | Turn the Engine Check off or on | Review > Settings > **Sample size per run** (0 is off) (§3a). |
 | Answer an Engine Check card | **Yes (Y)** or **No (N)**, then pick what was wrong (§3a). |
-| Release a held row | Open it (the export panel's **open**) and decide it (§3a). |
+| Release a held row | Open it (the export panel's **open**) and decide it, or decide its Fix (§3a). |
+| Apply a group decision to rows I decided myself | After the decision, press **Apply to them too** in the bar or on the node head (§3a). Without it they keep their own decision. |
 | Export the package | Set the **Client name**, resolve held rows, fill **Project title** and **Prepared by** (the name on the package; the app has no signing step), then **Export product (ZIP: PDF + Excel + JSON)** (§11a). |
 | Export a package from a terminal | `camerata inspect --export` (§11a). |
 | Check a package | `camerata release-gate <zip>` (§11a). |
@@ -3945,9 +3952,9 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This inspection was not reviewed by the group reviewer..." | An old inspection with no stage 2. | Re-run the scan to get the summaries. |
 | "Decisions not loaded: the decision store could not be reached... You are seeing your decisions as of the last time it could be..." | The server cannot be reached; changes are saved here and stored when it is reachable. **An export waits until they are.** | Wait for the server; the export button works again afterwards. |
 | "Decisions not loaded: ... so what you have decided on these findings is unknown. It is not shown as Unresolved." | Nothing earlier to show. | Retry once the server is reachable. |
-| "Export blocked: N rows need a decision before the package can be built." | The release gate refuses held rows or group decisions with missing records. | Press **open** on each line and decide the row (§3a). |
+| "Export blocked: N rows need a decision before the package can be built." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Press **open** on each line and decide the row, or decide its Fix (§3a). |
 | "A reason is required to move 1 site to “X”." (the Escalations lane says "this place" or "1 site") / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
-| "Nothing to write: every site here is held, an outlier you did not tick, or already recorded." | The batch has nothing it may write. | Tick outliers or decide held rows by name. |
+| "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
 | "A row can be moved to the kind defect. A deviation needs the convention numbers the engine measured, so it cannot be set by hand." | Kind edits only go to defect. | Choose defect or leave the kind. |
@@ -4072,7 +4079,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Command palette | Ctrl+K or Cmd+K, **Commands** | 3, 19 |
 | Review screen | Lane tabs and `1` to `5`, progress strip | 3a |
 | Tree lane | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
-| Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes | 3a |
+| Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
 | Tree lane | Site table, markers, **Undo**, **Retry** | 3a |
 | Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to sub-group | 3a |
 | Site detail | **Possible duplicate of**, **merge into**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier** | 3a |

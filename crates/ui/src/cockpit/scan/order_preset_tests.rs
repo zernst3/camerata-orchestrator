@@ -364,6 +364,8 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
             needed_me: None,
             sample_verdict: None,
             confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
             revoked_at: None,
         },
         inherited_count: 0,
