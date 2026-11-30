@@ -67,6 +67,11 @@ pub trait ReviewWrites {
     fn add_finding(&self, _req: AddFindingReq) -> SourceFuture<'_, FindingAdded> {
         unsupported("adding a finding")
     }
+    /// `POST /api/projects/:id/decisions/:id/apply-to-kept`: apply a group decision to the rows
+    /// that kept their own decision. The explicit action; nothing else changes such a row.
+    fn apply_to_kept<'a>(&'a self, _decision_id: &'a str) -> SourceFuture<'a, DecisionRecorded> {
+        unsupported("applying a group decision to rows with their own decision")
+    }
     /// `POST /api/projects/:id/decisions/:id/client-ack`: the client accepted an Ignored row.
     fn client_ack<'a>(
         &'a self,
@@ -397,6 +402,16 @@ impl ReviewWrites for HttpReviewSource {
         Box::pin(async move { self.post_json("edits", &req).await })
     }
 
+    fn apply_to_kept<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, DecisionRecorded> {
+        Box::pin(async move {
+            self.post_json(
+                &format!("decisions/{decision_id}/apply-to-kept"),
+                &serde_json::json!({}),
+            )
+            .await
+        })
+    }
+
     fn discard_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {
         Box::pin(async move {
             let body = camerata_api_types::edits::DiscardReq::default();
@@ -534,6 +549,8 @@ pub enum Written {
     EngineVerdict(String, EngineCheckVerdictReq),
     /// The Needed me flag, as (decision id, value).
     NeededMe(String, bool),
+    /// The group decision with this id was applied to the rows that kept their own decision.
+    ApplyToKept(String),
 }
 
 /// A write side that records what it is given and answers with a made-up record. For tests and
@@ -543,6 +560,8 @@ pub struct RecordingWrites {
     pub log: RefCell<Vec<Written>>,
     /// When set, every write is refused with this message.
     pub refuse: RefCell<Option<String>>,
+    /// The rows a group decision it records says kept their own decision.
+    pub kept_own: RefCell<Vec<String>>,
 }
 
 impl RecordingWrites {
@@ -580,12 +599,50 @@ impl ReviewWrites for RecordingWrites {
                     needed_me: req.needed_me,
                     sample_verdict: None,
                     confirmed_by_client: None,
+                    kept_own: self.kept_own.borrow().clone(),
+                    replaces: None,
                     revoked_at: None,
                 };
                 self.log.borrow_mut().push(Written::Decision(req));
                 Ok(DecisionRecorded {
                     decision,
                     inherited_count: 0,
+                })
+            }
+        };
+        Box::pin(std::future::ready(result))
+    }
+
+    fn apply_to_kept<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, DecisionRecorded> {
+        let result = match self.refused() {
+            Some(e) => Err(e),
+            None => {
+                let applied = std::mem::take(&mut *self.kept_own.borrow_mut());
+                self.log
+                    .borrow_mut()
+                    .push(Written::ApplyToKept(decision_id.to_string()));
+                Ok(DecisionRecorded {
+                    decision: Decision {
+                        id: decision_id.to_string(),
+                        key: "node".to_string(),
+                        state: DecisionState::Confirmed,
+                        reason: "r".to_string(),
+                        scope: camerata_api_types::decisions::Scope::Node("node".to_string()),
+                        applies_to: applied.clone(),
+                        except: Vec::new(),
+                        inherited_from: None,
+                        decided_by: "reviewer".to_string(),
+                        decided_at: "2026-11-04T09:00:00Z".to_string(),
+                        run_id: "insp-1".to_string(),
+                        engine_version: "0.0.0-test".to_string(),
+                        needed_me: None,
+                        sample_verdict: None,
+                        confirmed_by_client: None,
+                        kept_own: Vec::new(),
+                        replaces: None,
+                        revoked_at: None,
+                    },
+                    inherited_count: applied.len(),
                 })
             }
         };
@@ -716,6 +773,8 @@ impl ReviewWrites for RecordingWrites {
                         note: req.note.clone(),
                     }),
                     revoked_at: None,
+                    kept_own: Vec::new(),
+                    replaces: None,
                 };
                 self.log
                     .borrow_mut()
@@ -848,6 +907,8 @@ impl RecordingWrites {
             needed_me: Some(needed_me),
             sample_verdict: None,
             confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
             revoked_at: None,
         })
     }

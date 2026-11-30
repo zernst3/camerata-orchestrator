@@ -56,6 +56,8 @@ mod severity_bounds;
 mod tree;
 
 #[cfg(test)]
+mod needs_own_tests;
+#[cfg(test)]
 mod severity_bounds_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -124,6 +126,8 @@ pub struct ReviewComposer<'a> {
     /// The rows the release gate refuses, and why (the first reason a row has).
     gate: ExportGateView,
     held: HashMap<String, HoldReason>,
+    /// The site keys of the rows the gate needs a decision on, decided or not.
+    needs_own: std::collections::HashSet<String>,
     verdicts: HashMap<&'a str, &'a EngineCheckVerdict>,
     /// The engine's reasons to doubt each kept row, worked out once for the report.
     fp: crate::possible_false_positive::FpIndex,
@@ -227,7 +231,20 @@ impl<'a> ReviewComposer<'a> {
 
         // What the release gate refuses, from its own refusal functions (the Engine Check's
         // pending No among them: the reviewed report carries the store's evidence).
-        let gate = crate::release_gate::holds::gate_holds(inputs.reviewed);
+        let shown = crate::xlsx_export::shown_critical_site_ids_of(inputs.reviewed, inputs.corpus);
+        let mut gate =
+            crate::release_gate::holds::gate_holds_with_shown(inputs.reviewed, &shown.ids);
+        let needs_own = crate::release_gate::needs_decision::needs_own_decision_keys(
+            &report.findings,
+            &shown.keys,
+        );
+        // The Queue leaves each of these rows alone in a group action: one set, from the gate's
+        // own rule, for every screen.
+        gate.needs_own_decision = {
+            let mut keys: Vec<String> = needs_own.iter().cloned().collect();
+            keys.sort();
+            keys
+        };
         let mut held: HashMap<String, HoldReason> = HashMap::new();
         for h in gate.held.iter().chain(&gate.merged_without_decision) {
             held.entry(h.key.clone()).or_insert(h.reason);
@@ -256,6 +273,7 @@ impl<'a> ReviewComposer<'a> {
             stale_edits,
             gate,
             held,
+            needs_own,
             verdicts,
             fp: crate::possible_false_positive::FpIndex::new(&report.findings),
             dup: crate::possible_duplicate::DupIndex::new(

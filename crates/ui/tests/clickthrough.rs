@@ -265,9 +265,11 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     let subgroup = format!("sub:{rule}/0");
 
     // What the batch covers, worked out from the fixture: the sub-group's sites, less the held
-    // rows (always excluded), the ones that already say Confirmed and the row a merge took
-    // out of play (a batch never overwrites a merge). The two outliers are ticked; one of
-    // them is held, so it stays out and the other goes in.
+    // rows (always excluded), the row a merge took out of play (a batch never overwrites a merge)
+    // and every row the reviewer already decided on the row itself, whatever its state
+    // (#611: a group decision never changes such a row; it says how many kept their own
+    // decision). The two outliers are ticked; one of them is held, so it stays out and the other
+    // goes in.
     let members = model.subgroup_of_rule(rule);
     let held = model.held();
     let prior = model.prior_states();
@@ -283,33 +285,33 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     );
     let covered: Vec<&String> = members
         .iter()
-        .filter(|m| {
-            !held.contains(*m)
-                && !matches!(
-                    prior.get(*m).map(String::as_str),
-                    Some("confirmed" | "merged")
-                )
-        })
+        .filter(|m| !held.contains(*m) && !prior.contains_key(*m))
         .collect();
     let held_here = members.iter().filter(|m| held.contains(*m)).count();
     let merged_here = members
         .iter()
         .filter(|m| !held.contains(*m) && prior.get(*m).map(String::as_str) == Some("merged"))
         .count();
-    let already = members
+    let kept_own = members
         .iter()
-        .filter(|m| !held.contains(*m) && prior.get(*m).map(String::as_str) == Some("confirmed"))
+        .filter(|m| {
+            !held.contains(*m)
+                && prior
+                    .get(*m)
+                    .is_some_and(|state| state.as_str() != "merged")
+        })
         .count();
     assert_eq!(
         (
             members.len(),
             held_here,
             merged_here,
-            already,
+            kept_own,
             covered.len()
         ),
-        (13, 5, 1, 2, 5),
-        "the fixture's arithmetic"
+        (13, 5, 1, 4, 3),
+        "the fixture's arithmetic: two confirmed, one false positive and one tech debt row were \
+         decided on the row itself and keep their own decision"
     );
 
     open_subgroup(
@@ -363,7 +365,7 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
         "{sentence}"
     );
     assert!(
-        sentence.contains(&format!("{already} already hold this decision")),
+        sentence.contains(&format!("{kept_own} rows kept their own decision.")),
         "{sentence}"
     );
 
