@@ -106,7 +106,7 @@ cargo run -p camerata -- acceptance         # the gate denies planted violations
 cargo run -p camerata -- count <PATH>       # size a repository the way an inspection counts it, no model
 ```
 
-Camerata never downloads git, and its re-fetch of a repository needs none: the clone, the remote probe and the one-commit fetch run in-process through [gitoxide](https://github.com/GitoxideLabs/gitoxide) (MIT or Apache-2.0), over HTTPS with rustls. Copying a repository from a local folder, and the desktop app's branch, commit and push controls, still use the system `git` when it is installed; a step that needs it and cannot find it stops before any model call with one plain line ([`docs/TECHNICAL.md`](docs/TECHNICAL.md#git-handling-without-a-system-git-587)).
+Camerata never downloads git, and its re-fetch of a repository needs none: the clone, the remote probe and the one-commit fetch run in-process through [gitoxide](https://github.com/GitoxideLabs/gitoxide) (MIT or Apache-2.0; notices in [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)), over HTTPS with rustls. Copying a repository from a local folder, and the desktop app's branch, commit and push controls, still use the system `git` when it is installed; a step that needs it and cannot find it stops before any model call with one plain line ([`docs/TECHNICAL.md`](docs/TECHNICAL.md#git-handling-without-a-system-git-587)).
 
 A real inspection costs model tokens and needs an Anthropic key (saved in the app, or in `ANTHROPIC_API_KEY`); `--max-cost-usd` caps the spend:
 
