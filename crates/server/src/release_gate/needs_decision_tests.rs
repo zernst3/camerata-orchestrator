@@ -1033,6 +1033,8 @@ fn a_real_gate_block_over_an_undecided_critical_holds_the_run() {
     assert_eq!(
         record.state(crate::run_store::Liveness::None),
         RunState::ExportHeld
+    );
+}
 
 // ── a decision on a Fix covers its critical and unsure rows (#611) ──────────────────────────────
 
