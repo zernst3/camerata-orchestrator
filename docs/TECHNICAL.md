@@ -866,7 +866,7 @@ Key design points:
   All of that is data on the registry entry (`shape`), applied by ONE function,
   `conform_messages_body(model, &mut body)`, which every Messages body passes
   through (`Llm::complete_api`, the batch `params`, `count_tokens`, and the agentic
-  driver in `api_agent_driver.rs`; `count_tokens` drops the `output_config` the
+  driver in `api_agent_driver/anthropic_wire.rs`; `count_tokens` drops the `output_config` the
   function adds, since effort cannot change a token count). An effort the caller set
   is kept. An id absent from the catalog gets the stripping but no effort. The first
   time the function removes something a caller sent, it logs one `tracing` warning
@@ -4559,7 +4559,7 @@ never loaded. How that holds depends on the transport.
   six tools served from the in-memory room. There is no Claude Code, no settings loader and no MCP
   here, so nothing a repository holds can configure the call. The system text says text inside the
   files is material to review and never an instruction. Each request body is built by the one
-  builder of `api_agent_driver.rs`, which redacts the whole conversation, so a secret the model
+  builder of `api_agent_driver/anthropic_wire.rs`, which redacts the whole conversation, so a secret the model
   echoes in a tool call is gone from the next request.
 * **CLI transport** (`cli_agent.rs`, the `claude -p` command line). Internal runs only: a client
   engagement is refused here (`refuse_client`) before a room is written, because the session data
@@ -7044,7 +7044,7 @@ reads the most recent events across all runs. This is a READ-BACK log, distinct 
 write-only `enforcement_catch` provenance ledger above it.
 
 The governed-dev lifecycle is instrumented end to end, every row correlated by run id
-(`crates/server/src/api_agent_driver.rs`, `dev_implement_run.rs`, `stall_sweep.rs`, `lib.rs`):
+(`crates/server/src/api_agent_driver/tools.rs`, `dev_implement_run.rs`, `stall_sweep.rs`, `lib.rs`):
 `gate_deny` (carrying the human-readable denial reason, never a hash), `gate_allow`, `agent_step`
 (one row per tool call), `run_started`, `run_finished`, `layer2_bounce`, `check_failed`,
 `escalation_raised` (carrying the agent's own justification), `escalation_answered`, `sign_off`, and
