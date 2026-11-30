@@ -2775,7 +2775,7 @@ and `npm-shrinkwrap.json` (lockfile version 2 and 3, workspace members included)
 each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a
 dependency fix's places by package in a lockfile, not by advisory, and a fix whose advisories were
 all carried by the baseline or waived is not a fix to do. A carried or waived advisory is shown in
-its fix but changes none of the fix's severity, order or counts. The grouping is deterministic, uses
+its fix but does not set the fix's severity or order and is not counted in its places still to fix. The grouping is deterministic, uses
 no model and `--recheck-saved` applies it to a saved inspection. It stores the result on each row,
 so a saved report regroups without the folders again. The Fix ids of the
 dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
