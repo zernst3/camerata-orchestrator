@@ -1,0 +1,581 @@
+//! The projects home: project gate, home nav, project list, and export/import/delete.
+
+use super::*;
+
+/// Which surface the projects-home navbar is showing. The home screen exposes only the
+/// project-INDEPENDENT surfaces (Docs + global Settings) alongside the project list, so docs and
+/// the global settings (credentials, the global chat-assistant model, Bombe) are reachable before
+/// any project exists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HomeView {
+    /// The project list (pick / create / import).
+    Projects,
+    /// The in-app docs viewer (project-independent).
+    Docs,
+    /// Global-only settings (credentials, chat-assistant model, Bombe).
+    Settings,
+}
+
+/// Outcome of an export attempt. `Cancelled` (the user dismissed the Save dialog)
+/// is distinct from `Failed` (network / non-2xx / write error) so the caller can
+/// toast only on real failures.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportOutcome {
+    Saved,
+    Cancelled,
+    Failed,
+}
+
+/// Export a project as a JSON file (native save dialog).
+async fn export_project_json(id: &str, name: &str) -> ExportOutcome {
+    let Ok(resp) = reqwest::get(format!("{}/api/projects/{}/export", crate::bff_base(), id)).await
+    else {
+        return ExportOutcome::Failed;
+    };
+    // A 404/500 still has a body; writing it would produce a corrupt "successful"
+    // export. Reject non-2xx before opening the Save dialog.
+    if !resp.status().is_success() {
+        return ExportOutcome::Failed;
+    }
+    let Ok(text) = resp.text().await else {
+        return ExportOutcome::Failed;
+    };
+    // Slug the project name for the filename: lowercase, spaces → hyphens, strip non-alnum.
+    let slug: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let filename = format!("camerata-project-{slug}.json");
+    use camerata_ui::platform::SaveOutcome;
+    match camerata_ui::platform::current()
+        .save_file(&filename, text.as_bytes())
+        .await
+    {
+        SaveOutcome::Saved => ExportOutcome::Saved,
+        SaveOutcome::Failed => ExportOutcome::Failed,
+        SaveOutcome::Cancelled => ExportOutcome::Cancelled,
+    }
+}
+
+/// Result of an import attempt (first pass with `overwrite: false`).
+#[derive(Clone, PartialEq)]
+pub(super) enum ImportResult {
+    /// The project was created or silently overwritten; the returned project is active.
+    /// Boxed: `ProjectView` is far larger than every other variant.
+    Imported(Box<ProjectView>),
+    /// A project with the same name already exists; the user must confirm before we overwrite.
+    /// Holds the name for display and the raw JSON body to re-POST with `overwrite: true`.
+    Conflict { name: String, payload: String },
+    /// Something went wrong (network, parse, etc.).
+    Failed,
+    /// The user dismissed the file picker; no error, nothing to report.
+    Cancelled,
+}
+
+/// Remove a project from the list by id. This does not delete its data: the server refuses
+/// while the project still holds any, and `Err` carries the server's sentence for that (or a
+/// generic one when the server could not be reached).
+pub(super) async fn delete_project(id: &str) -> Result<(), String> {
+    let resp = reqwest::Client::new()
+        .delete(format!("{}/api/projects/{}", crate::bff_base(), id))
+        .send()
+        .await
+        .map_err(|_| "Could not reach the Camerata server.".to_string())?;
+    if resp.status().is_success() {
+        return Ok(());
+    }
+    let body: serde_json::Value = resp.json().await.unwrap_or_default();
+    Err(body
+        .get("message")
+        .and_then(|m| m.as_str())
+        .unwrap_or("Could not remove the project from the list.")
+        .to_string())
+}
+
+/// Clear a project's onboarded marker (keeping its repos and ruleset) so it can be
+/// re-scanned from a clean slate. Returns true on success.
+async fn reset_project_onboarding(id: &str) -> bool {
+    reqwest::Client::new()
+        .post(format!(
+            "{}/api/projects/{}/reset-onboarding",
+            crate::bff_base(),
+            id
+        ))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
+/// Open a file picker, read the JSON, and POST it to the import endpoint with
+/// `overwrite: false`. Returns `ImportResult` so the caller can decide whether to
+/// prompt for overwrite confirmation.
+async fn import_project_json() -> ImportResult {
+    let Some(file) = camerata_ui::platform::current()
+        .pick_file("JSON", &["json"])
+        .await
+    else {
+        return ImportResult::Cancelled;
+    };
+    let Ok(raw) = String::from_utf8(file.bytes) else {
+        return ImportResult::Failed;
+    };
+    import_project_payload(&raw, false).await
+}
+
+/// POST `payload` to /api/projects/import with the given `overwrite` flag. Shared by
+/// the first-pass attempt and the confirmed overwrite.
+pub(super) async fn import_project_payload(payload: &str, overwrite: bool) -> ImportResult {
+    // Merge the `overwrite` flag into the payload without re-parsing the whole doc:
+    // parse into a Value, set the flag, then re-serialise.
+    let mut body: serde_json::Value = match serde_json::from_str(payload) {
+        Ok(v) => v,
+        Err(_) => return ImportResult::Failed,
+    };
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("overwrite".to_string(), serde_json::Value::Bool(overwrite));
+    }
+    let Ok(body_str) = serde_json::to_string(&body) else {
+        return ImportResult::Failed;
+    };
+    let Ok(resp) = reqwest::Client::new()
+        .post(format!("{}/api/projects/import", crate::bff_base()))
+        .header("content-type", "application/json")
+        .body(body_str)
+        .send()
+        .await
+    else {
+        return ImportResult::Failed;
+    };
+    let Ok(v) = resp.json::<serde_json::Value>().await else {
+        return ImportResult::Failed;
+    };
+    if v.get("conflict").and_then(|b| b.as_bool()).unwrap_or(false) {
+        let name = v
+            .get("name")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string();
+        ImportResult::Conflict {
+            name,
+            payload: payload.to_string(),
+        }
+    } else if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+        match serde_json::from_value::<ProjectView>(v.get("project").cloned().unwrap_or_default()) {
+            Ok(p) => ImportResult::Imported(Box::new(p)),
+            Err(_) => ImportResult::Failed,
+        }
+    } else {
+        ImportResult::Failed
+    }
+}
+
+/// The projects-home shell: a LIMITED navbar (Projects · Docs · Settings + the usage meter) over
+/// the project-independent surfaces, so Docs and the GLOBAL settings are reachable before any
+/// project exists. The project list itself is [`ProjectsHome`]; the full cockpit nav only appears
+/// once a project is open.
+#[component]
+pub(super) fn ProjectGate() -> Element {
+    let home_view = use_signal(|| HomeView::Projects);
+    rsx! {
+        div { class: "cockpit",
+            HomeNav { home_view }
+            match home_view() {
+                // The project list owns its own scroll (.project-gate) so it sits directly under
+                // the nav; Docs/Settings render .page and need the tinted cockpit-scroll wrapper.
+                HomeView::Projects => rsx! { ProjectsHome {} },
+                HomeView::Docs => rsx! { div { class: "cockpit-scroll", DocsView {} } },
+                HomeView::Settings => rsx! {
+                    div { class: "cockpit-scroll", SettingsView { global_only: true } }
+                },
+            }
+        }
+    }
+}
+
+/// The projects-home navbar: only the project-INDEPENDENT tabs (Docs + global Settings) plus the
+/// always-on usage meter (token cost), so they work before any project is open.
+#[component]
+pub(super) fn HomeNav(home_view: Signal<HomeView>) -> Element {
+    let mut hv = home_view;
+    let cls = |v: HomeView| {
+        if hv() == v {
+            "cockpit-nav-tab on"
+        } else {
+            "cockpit-nav-tab"
+        }
+    };
+    rsx! {
+        div { class: "cockpit-nav",
+            button {
+                class: cls(HomeView::Projects),
+                onclick: move |_| hv.set(HomeView::Projects),
+                "Projects"
+            }
+            button {
+                class: cls(HomeView::Docs),
+                onclick: move |_| hv.set(HomeView::Docs),
+                "Docs"
+            }
+            // No `data-tour` here: the walkthrough's backend step is about the Settings tab INSIDE
+            // a project, and a click on this one (before any project is open) must not advance it.
+            button {
+                class: cls(HomeView::Settings),
+                onclick: move |_| hv.set(HomeView::Settings),
+                "Settings"
+            }
+            UsageMeter {}
+        }
+    }
+}
+
+/// The project list (pick / create / import), rendered inside [`ProjectGate`]'s shell. Nothing
+/// project-scoped is reachable until one is opened.
+#[component]
+pub(super) fn ProjectsHome() -> Element {
+    let mut screen = use_context::<Signal<CockpitScreen>>();
+    let mut refresh = use_signal(|| 0u32);
+    let projects = use_resource(move || {
+        let _ = refresh();
+        async move { fetch_projects().await }
+    });
+    let mut new_name = use_signal(String::new);
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    // The project id awaiting a delete confirm (two-click, with a warning toast).
+    let mut pending_delete = use_signal(|| Option::<String>::None);
+    // The project id awaiting a reset-onboarding confirm (two-click, with a warning toast) —
+    // mirrors `pending_delete` but clears the onboarded marker instead of the whole project.
+    let mut pending_reset = use_signal(|| Option::<String>::None);
+    // An import that hit a name collision: holds (project name, raw JSON payload).
+    // While set, a confirm modal is visible.
+    let mut pending_import_overwrite = use_signal(|| Option::<(String, String)>::None);
+    // True when the just-opened project has an in-progress onboarding draft: show the
+    // "continue or start over" prompt before entering (the project is already active on
+    // the server, so the draft endpoints are scoped to it).
+    let mut resume_prompt = use_signal(|| false);
+    // Distinguish "still fetching" (outer None) from "resolved, no projects"
+    // (Some(empty)). Without this the home flashes "No projects yet" for ~2.5s
+    // on launch while the resource is pending.
+    let loading = projects.read().is_none();
+    let list = projects.read().clone().flatten().unwrap_or_default();
+
+    rsx! {
+        // Overwrite-confirm modal — shown when an import collides with an existing name.
+        if let Some((ref conflict_name, ref conflict_payload)) = pending_import_overwrite() {
+            {
+                let conflict_name = conflict_name.clone();
+                let conflict_payload = conflict_payload.clone();
+                rsx! {
+                    div { class: "rule-modal-overlay", onclick: move |_| pending_import_overwrite.set(None),
+                        div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
+                            div { class: "rule-modal-head",
+                                span { class: "rule-modal-id", "Overwrite project?" }
+                                button {
+                                    class: "rule-modal-close",
+                                    onclick: move |_| pending_import_overwrite.set(None),
+                                    "\u{2715}"
+                                }
+                            }
+                            p { class: "rule-modal-detail",
+                                "A project named \u{201c}{conflict_name}\u{201d} already exists. \
+                                 Overwriting will replace its repos, ruleset, and onboarded state \
+                                 but keep its id. This cannot be undone."
+                            }
+                            div { class: "onboard-leave-actions",
+                                button {
+                                    class: "btn-edit-sm",
+                                    onclick: move |_| pending_import_overwrite.set(None),
+                                    "Cancel"
+                                }
+                                button {
+                                    class: "btn-edit-sm pg-btn-danger",
+                                    onclick: move |_| {
+                                        pending_import_overwrite.set(None);
+                                        let payload = conflict_payload.clone();
+                                        spawn(async move {
+                                            match import_project_payload(&payload, true).await {
+                                                ImportResult::Imported(p) => {
+                                                    // Set the imported project active so the
+                                                    // cockpit and chat ground on it.
+                                                    let _ = set_active_project(&p.id).await;
+                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Imported. Resolve the repo paths in the Rules view.");
+                                                    refresh += 1;
+                                                    screen.set(CockpitScreen::InProject);
+                                                }
+                                                _ => {
+                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed.");
+                                                }
+                                            }
+                                        });
+                                    },
+                                    "Overwrite"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Resume-onboarding prompt — shown when an opened project has an in-progress draft.
+        if resume_prompt() {
+            {
+                // A variable, not a literal, so the attribute is set at run time (tests find it).
+                let continue_mark = "continue-onboarding";
+                rsx! {
+            div { class: "rule-modal-overlay",
+                div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
+                    div { class: "rule-modal-head",
+                        span { class: "rule-modal-id", "Onboarding in progress" }
+                    }
+                    p { class: "rule-modal-detail",
+                        "This project has an onboarding you didn't finish. Continue where you \
+                         left off, or start over from a fresh scan?"
+                    }
+                    div { class: "onboard-leave-actions",
+                        button {
+                            // Secondary button sized to match the primary beside it (danger tint).
+                            class: "btn-secondary danger",
+                            onclick: move |_| {
+                                spawn(async move {
+                                    // Discard the saved draft, then enter for a fresh onboarding.
+                                    clear_onboarding_draft().await;
+                                    resume_prompt.set(false);
+                                    screen.set(CockpitScreen::InProject);
+                                });
+                            },
+                            "Start over"
+                        }
+                        button {
+                            class: "btn-run",
+                            "data-test": continue_mark,
+                            onclick: move |_| {
+                                // Keep the draft; OnboardView restores it when opened.
+                                resume_prompt.set(false);
+                                screen.set(CockpitScreen::InProject);
+                            },
+                            "Continue where you left off"
+                        }
+                    }
+                }
+            }
+                }
+            }
+        }
+
+        div { class: "project-gate",
+            div { class: "pg-inner",
+                p { class: "eyebrow", "Camerata" }
+                h1 { class: "h1", "Your projects" }
+                p { class: "lede", "A project is the container for everything — its repos, ruleset, baseline, and workspace. Open one to begin, or create a new one." }
+                // The one-time first-launch offer of the guided inspection (no projects yet).
+                crate::walkthrough::WalkthroughOffer {
+                    projects: if loading { None } else { Some(list.len()) },
+                }
+
+                if loading {
+                    p { class: "pg-empty", "Loading projects\u{2026}" }
+                } else if list.is_empty() {
+                    p { class: "pg-empty", "No projects yet. Create one below to begin." }
+                } else {
+                    div { class: "pg-list",
+                        for p in list.iter() {
+                            {
+                                let id_export = p.id.clone();
+                                let name_export = p.name.clone();
+                                let id_open = p.id.clone();
+                                let id_del = p.id.clone();
+                                let name_del = p.name.clone();
+                                let id_reset = p.id.clone();
+                                let has_onboarded = !p.onboarded.is_empty();
+                                let is_pending = pending_delete().as_deref() == Some(p.id.as_str());
+                                let remove_mark = "remove-from-list";
+                                let open_mark = "open-project";
+                                let is_pending_reset = pending_reset().as_deref() == Some(p.id.as_str());
+                                rsx! {
+                                    div { class: "pg-card", key: "{p.id}",
+                                        div { class: "pg-card-main",
+                                            span { class: "pg-card-name", "{p.name}" }
+                                            span { class: "pg-card-meta", "{p.repos.len()} repo(s) · {p.ruleset.selections.len()} repo-rules" }
+                                            {
+                                                let n_on = p.onboarded.iter().filter(|r| p.repos.contains(r)).count();
+                                                let total = p.repos.len();
+                                                let cls = if total > 0 && n_on == total { "pg-onboard-badge done" } else { "pg-onboard-badge" };
+                                                rsx! {
+                                                    span { class: "{cls}",
+                                                        if total > 0 && n_on == total { "✓ onboarded" }
+                                                        else if n_on > 0 { "{n_on}/{total} onboarded" }
+                                                        else { "not yet onboarded" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        div { class: "pg-card-actions",
+                                            button {
+                                                class: "pg-btn-secondary",
+                                                onclick: move |_| {
+                                                    let id = id_export.clone();
+                                                    let name = name_export.clone();
+                                                    spawn(async move {
+                                                        if export_project_json(&id, &name).await == ExportOutcome::Failed {
+                                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Export failed.");
+                                                        }
+                                                    });
+                                                },
+                                                "Export"
+                                            }
+                                            if has_onboarded {
+                                                button {
+                                                    class: if is_pending_reset { "pg-btn-secondary confirm" } else { "pg-btn-secondary" },
+                                                    onclick: move |_| {
+                                                        let id = id_reset.clone();
+                                                        if pending_reset().as_deref() == Some(id.as_str()) {
+                                                            // Second click — reset.
+                                                            pending_reset.set(None);
+                                                            spawn(async move {
+                                                                if reset_project_onboarding(&id).await {
+                                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding reset. Rescan when ready.");
+                                                                    refresh += 1;
+                                                                } else {
+                                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not reset onboarding.");
+                                                                }
+                                                            });
+                                                        } else {
+                                                            // First click — warn + arm the confirm.
+                                                            pending_reset.set(Some(id));
+                                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, "Click Confirm to reset onboarding for this project. This clears the onboarded state so you can rescan. Your repos and ruleset are kept.");
+                                                        }
+                                                    },
+                                                    if is_pending_reset { "Confirm reset" } else { "Reset onboarding" }
+                                                }
+                                            }
+                                            button {
+                                                class: if is_pending { "pg-btn-danger confirm" } else { "pg-btn-danger" },
+                                                "data-test": remove_mark,
+                                                onclick: move |_| {
+                                                    let id = id_del.clone();
+                                                    if pending_delete().as_deref() == Some(id.as_str()) {
+                                                        // Second click — delete.
+                                                        pending_delete.set(None);
+                                                        spawn(async move {
+                                                            match delete_project(&id).await {
+                                                                Ok(()) => {
+                                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Project removed from the list.");
+                                                                    refresh += 1;
+                                                                }
+                                                                Err(message) => {
+                                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, message);
+                                                                }
+                                                            }
+                                                        });
+                                                    } else {
+                                                        // First click — warn + arm the confirm.
+                                                        pending_delete.set(Some(id));
+                                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, format!("Click Confirm to remove \u{201c}{name_del}\u{201d} from the list. This does not delete its data on this machine."));
+                                                    }
+                                                },
+                                                if is_pending { "Confirm remove" } else { "Remove from list" }
+                                            }
+                                            button {
+                                                class: "btn-run",
+                                                "data-test": open_mark,
+                                                onclick: move |_| {
+                                                    let id = id_open.clone();
+                                                    spawn(async move {
+                                                        if set_active_project(&id).await {
+                                                            // If this project has an in-progress onboarding
+                                                            // draft (server scopes the draft to the now-active
+                                                            // project), ask before entering instead of silently
+                                                            // resuming. Otherwise go straight in.
+                                                            match load_onboarding_draft().await {
+                                                                Ok(Some(_)) => resume_prompt.set(true),
+                                                                Ok(None) => screen.set(CockpitScreen::InProject),
+                                                                Err(message) => {
+                                                                    // A draft that cannot be read is said out
+                                                                    // loud, then the project opens as it would
+                                                                    // with none; the file is left as it is.
+                                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, message.message);
+                                                                    screen.set(CockpitScreen::InProject);
+                                                                }
+                                                            }
+                                                        } else {
+                                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not open the project.");
+                                                        }
+                                                    });
+                                                },
+                                                "Open"
+                                            }
+                                        }
+                                        crate::delete_project_ui::ProjectDangerZone {
+                                            project_id: p.id.clone(),
+                                            project_name: p.name.clone(),
+                                            on_changed: move |_| refresh += 1,
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                div {
+                    class: "pg-create",
+                    // The walkthrough's first step points here.
+                    "data-tour": camerata_ui_core::walkthrough::target::PROJECT_NEW,
+                    p { class: "section-label", "Create a project" }
+                    p { class: "section-hint", "A project starts empty — just a name. You add repos, rules, and everything else from inside it (the way an Azure resource group works)." }
+                    div { class: "pg-create-row",
+                        input { class: "addressee-input", placeholder: "project name", value: "{new_name}", oninput: move |e| new_name.set(e.value()) }
+                        button {
+                            class: "btn-run",
+                            onclick: move |_| {
+                                let name = new_name();
+                                if name.trim().is_empty() { return; }
+                                spawn(async move {
+                                    if let Some(p) = create_project(&name, Vec::new()).await {
+                                        // Newly-created project: set it active so chat grounds on it.
+                                        let _ = set_active_project(&p.id).await;
+                                        screen.set(CockpitScreen::InProject);
+                                    } else {
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not create the project.");
+                                    }
+                                });
+                            },
+                            "Create & open"
+                        }
+                    }
+                    button {
+                        class: "btn-edit-sm pg-import",
+                        onclick: move |_| {
+                            spawn(async move {
+                                match import_project_json().await {
+                                    ImportResult::Imported(p) => {
+                                        // Set the imported project active so the cockpit and
+                                        // chat ground on it (mirrors the "Open" button path).
+                                        let _ = set_active_project(&p.id).await;
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Imported. Resolve the repo paths in the Rules view.");
+                                        refresh += 1;
+                                        screen.set(CockpitScreen::InProject);
+                                    }
+                                    ImportResult::Conflict { name, payload } => {
+                                        pending_import_overwrite.set(Some((name, payload)));
+                                    }
+                                    ImportResult::Failed => {
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed.");
+                                    }
+                                    ImportResult::Cancelled => {}
+                                }
+                            });
+                        },
+                        "Import project (JSON)…"
+                    }
+                }
+            }
+        }
+    }
+}

@@ -8177,7 +8177,7 @@ server.
 The cockpit's top-level state machine is `CockpitScreen` (Projects / InProject).
 `CockpitShell` renders `ProjectGate` until a project is opened, then `CockpitApp`.
 
-Inside a project, `CockpitView` (an enum in `crates/ui/src/cockpit.rs`) selects
+Inside a project, `CockpitView` (an enum in `crates/ui/src/cockpit/app.rs`) selects
 the active tab. The nav order is: **Onboard repos · Governed Development · Rules ·
 Routines · Repository Workspace · Settings · Docs.**
 
@@ -8196,7 +8196,7 @@ clicking sets `view.set(...)`.
 
 ### The Governed Development page
 
-`GovernedDevPage` (`crates/ui/src/cockpit.rs`) is the work-item / UoW surface
+`GovernedDevPage` (`crates/ui/src/cockpit/uow.rs`) is the work-item / UoW surface
 reached via the "Governed Development" tab. Its left nav (`GovDevSel`) is an
 "Issue Management" entry plus a card per UoW:
 

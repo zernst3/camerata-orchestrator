@@ -1,0 +1,523 @@
+//! Per-project editors: product brief, operating principles, hierarchy schema, memory.
+
+use super::*;
+
+/// Editor for the per-project PRODUCT BRIEF (#112): a scaffolded free-text area + Save. The brief
+/// feeds agent grounding (the "why / for-whom / quality bar") and travels with the project export.
+#[component]
+pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let mut brief = use_signal(|| project.product_brief.clone());
+    let mut saving = use_signal(|| false);
+    let pid = project.id.clone();
+    rsx! {
+        div { class: "soft-ctx-card",
+            p { class: "soft-ctx-title", "Product brief" }
+            p { class: "soft-ctx-sub",
+                "What this product is, who it's for, the quality bar, the non-negotiables. Agents read \
+                 it ABOVE the rules to make judgment calls the per-story spec didn't anticipate. \
+                 Travels with the project export."
+            }
+            textarea {
+                class: "soft-ctx-brief",
+                rows: 9,
+                placeholder: "## What is this product?\n(one paragraph: what it does, for whom)\n\n## Who uses it, and what do they care about most?\n\n## What does \"good\" look like here? (the quality bar)\n\n## Non-negotiables\n\n## Out of scope / non-goals",
+                value: "{brief}",
+                disabled: saving(),
+                oninput: move |e| brief.set(e.value()),
+            }
+            button {
+                class: "btn-run",
+                disabled: saving(),
+                onclick: move |_| {
+                    let pid = pid.clone();
+                    let b = brief();
+                    saving.set(true);
+                    spawn(async move {
+                        let ok = set_product_brief(&pid, &b).await;
+                        saving.set(false);
+                        let mut refresh = refresh;
+                        if ok {
+                            refresh += 1;
+                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product brief saved.");
+                        } else {
+                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the brief.");
+                        }
+                    });
+                },
+                if saving() { "Saving\u{2026}" } else { "Save brief" }
+            }
+        }
+    }
+}
+
+/// Editor for the per-project OPERATING PRINCIPLES (#112): toggle the shipped defaults, add custom
+/// ones, Save. The ENABLED principles are woven into every agent's context. Travels with export.
+#[component]
+pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let mut principles = use_signal(|| project.operating_principles.clone());
+    let mut new_text = use_signal(String::new);
+    let mut saving = use_signal(|| false);
+    let pid = project.id.clone();
+    rsx! {
+        div { class: "soft-ctx-card",
+            p { class: "soft-ctx-title", "Operating principles" }
+            p { class: "soft-ctx-sub",
+                "How a good engineer works on THIS project (conduct, not the code). Toggle the defaults \
+                 or add your own; the enabled ones are woven into every agent's context. Travels with \
+                 the project export."
+            }
+            div { class: "op-list",
+                for (i, p) in principles().iter().enumerate() {
+                    label {
+                        key: "{p.id}",
+                        class: if p.enabled { "op-row on" } else { "op-row" },
+                        input {
+                            r#type: "checkbox",
+                            checked: p.enabled,
+                            disabled: saving(),
+                            onchange: move |_| {
+                                let mut v = principles();
+                                v[i].enabled = !v[i].enabled;
+                                principles.set(v);
+                            },
+                        }
+                        span { class: "op-text", "{p.text}" }
+                    }
+                }
+            }
+            div { class: "op-add",
+                input {
+                    class: "op-add-input",
+                    placeholder: "Add a custom principle\u{2026}",
+                    value: "{new_text}",
+                    disabled: saving(),
+                    oninput: move |e| new_text.set(e.value()),
+                }
+                button {
+                    class: "btn-restart",
+                    disabled: new_text().trim().is_empty() || saving(),
+                    onclick: move |_| {
+                        let t = new_text().trim().to_string();
+                        if t.is_empty() { return; }
+                        let mut v = principles();
+                        let id = format!("custom-{}", v.len() + 1);
+                        v.push(OperatingPrincipleView { id, text: t, enabled: true });
+                        principles.set(v);
+                        new_text.set(String::new());
+                    },
+                    "Add"
+                }
+            }
+            button {
+                class: "btn-run",
+                disabled: saving(),
+                onclick: move |_| {
+                    let pid = pid.clone();
+                    let list = principles();
+                    saving.set(true);
+                    spawn(async move {
+                        let ok = set_operating_principles(&pid, &list).await;
+                        saving.set(false);
+                        let mut refresh = refresh;
+                        if ok {
+                            refresh += 1;
+                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Operating principles saved.");
+                        } else {
+                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the principles.");
+                        }
+                    });
+                },
+                if saving() { "Saving\u{2026}" } else { "Save principles" }
+            }
+        }
+    }
+}
+
+/// The drag-and-drop WORK HIERARCHY builder (design page, §3): define the project's work-item types
+/// and the allowed parent→child nestings. Drag a type onto another type's "children" zone to allow
+/// that nesting; toggle design roots; add custom types; Save posts the whole graph. Camerata's own,
+/// portable, relationship-aware alternative to GitHub issue types.
+#[component]
+pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let mut schema = use_signal(|| project.hierarchy_schema.clone());
+    let mut dragged = use_signal(String::new);
+    let mut new_type = use_signal(String::new);
+    let mut saving = use_signal(|| false);
+    let pid = project.id.clone();
+
+    rsx! {
+        div { class: "soft-ctx-card",
+            p { class: "soft-ctx-title", "Work hierarchy" }
+            p { class: "soft-ctx-sub",
+                "Define your team's work types and which nest under which (an Epic parents Features; a \
+                 Feature parents Stories and Defects). Drag a type onto another type's \"children\" to \
+                 allow that nesting. Saved per project and travels with the export \u{2014} your own, \
+                 more customizable alternative to GitHub issue types."
+            }
+
+            // Palette: built-in types (draggable onto a parent; click to (re)add) + custom-type add.
+            div { class: "hier-palette",
+                for (name , tip) in DEFAULT_TYPE_PALETTE.iter() {
+                    span {
+                        key: "{name}",
+                        class: "hier-chip hier-palette-chip",
+                        draggable: "true",
+                        title: "{tip}",
+                        ondragstart: {
+                            let n = name.to_string();
+                            move |_| dragged.set(n.clone())
+                        },
+                        onclick: {
+                            let n = name.to_string();
+                            move |_| {
+                                let mut s = schema();
+                                if schema_add_type(&mut s, &n, true) {
+                                    schema.set(s);
+                                }
+                            }
+                        },
+                        "{name} \u{24d8}"
+                    }
+                }
+            }
+            div { class: "hier-add",
+                input {
+                    class: "op-add-input",
+                    placeholder: "Add a custom type\u{2026}",
+                    value: "{new_type}",
+                    disabled: saving(),
+                    oninput: move |e| new_type.set(e.value()),
+                }
+                button {
+                    class: "btn-restart",
+                    disabled: new_type().trim().is_empty() || saving(),
+                    onclick: move |_| {
+                        let t = new_type().trim().to_string();
+                        let mut s = schema();
+                        if schema_add_type(&mut s, &t, false) {
+                            schema.set(s);
+                        }
+                        new_type.set(String::new());
+                    },
+                    "Add type"
+                }
+            }
+
+            // One card per type: draggable name chip, design-root toggle, remove, and a children
+            // drop zone showing the allowed child types (each removable).
+            div { class: "hier-types",
+                for t in schema().types.iter() {
+                    div { key: "{t.name}", class: "hier-type-card",
+                        div { class: "hier-type-head",
+                            span {
+                                class: "hier-chip",
+                                draggable: "true",
+                                ondragstart: {
+                                    let n = t.name.clone();
+                                    move |_| dragged.set(n.clone())
+                                },
+                                "{t.name}"
+                            }
+                            label { class: "hier-root-toggle",
+                                input {
+                                    r#type: "checkbox",
+                                    checked: t.is_design_root,
+                                    onchange: {
+                                        let n = t.name.clone();
+                                        move |_| {
+                                            let mut s = schema();
+                                            schema_toggle_root(&mut s, &n);
+                                            schema.set(s);
+                                        }
+                                    },
+                                }
+                                "design root"
+                            }
+                            button {
+                                class: "hier-remove",
+                                onclick: {
+                                    let n = t.name.clone();
+                                    move |_| {
+                                        let mut s = schema();
+                                        schema_remove_type(&mut s, &n);
+                                        schema.set(s);
+                                    }
+                                },
+                                "\u{2715}"
+                            }
+                        }
+                        div {
+                            class: "hier-children",
+                            ondragover: move |evt| evt.prevent_default(),
+                            ondrop: {
+                                let parent = t.name.clone();
+                                move |evt| {
+                                    evt.prevent_default();
+                                    let child = dragged();
+                                    if child.is_empty() {
+                                        return;
+                                    }
+                                    let mut s = schema();
+                                    let known = DEFAULT_TYPE_PALETTE.iter().any(|(n, _)| *n == child);
+                                    let _ = schema_add_type(&mut s, &child, known);
+                                    match schema_add_relation(&mut s, &parent, &child) {
+                                        Ok(()) => schema.set(s),
+                                        Err(reason) => crate::toast::push_toast(
+                                            toasts,
+                                            crate::toast::ToastKind::Error,
+                                            reason,
+                                        ),
+                                    }
+                                }
+                            },
+                            span { class: "hier-children-label", "children:" }
+                            for r in schema().relations.iter().filter(|r| r.parent == t.name) {
+                                span { key: "{r.child}", class: "hier-chip hier-child-chip",
+                                    "{r.child}"
+                                    button {
+                                        class: "hier-chip-x",
+                                        onclick: {
+                                            let (p, c) = (r.parent.clone(), r.child.clone());
+                                            move |_| {
+                                                let mut s = schema();
+                                                schema_remove_relation(&mut s, &p, &c);
+                                                schema.set(s);
+                                            }
+                                        },
+                                        "\u{2715}"
+                                    }
+                                }
+                            }
+                            span { class: "hier-drop-hint", "drop a type here" }
+                        }
+                    }
+                }
+            }
+
+            button {
+                class: "btn-run",
+                disabled: saving(),
+                onclick: move |_| {
+                    let pid = pid.clone();
+                    let s = schema();
+                    saving.set(true);
+                    spawn(async move {
+                        let ok = set_hierarchy_schema(&pid, &s).await;
+                        saving.set(false);
+                        let mut refresh = refresh;
+                        if ok {
+                            refresh += 1;
+                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Hierarchy saved.");
+                        } else {
+                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the hierarchy.");
+                        }
+                    });
+                },
+                if saving() { "Saving\u{2026}" } else { "Save hierarchy" }
+            }
+        }
+    }
+}
+
+/// Editor for the per-project PROJECT MEMORY (#112, Layer 3): review proposed entries (Approve /
+/// Delete), manage approved/archived ones, and add learnings. Approved entries feed grounding;
+/// everything travels with the project export.
+#[component]
+pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let mut new_text = use_signal(String::new);
+    let mut new_kind = use_signal(|| "decision".to_string());
+    let busy = use_signal(|| false);
+    // View/edit modal: Some(entry-id) while open, with the working draft text + kind.
+    let mut edit_id = use_signal(|| None::<String>);
+    let mut edit_text = use_signal(String::new);
+    let mut edit_kind = use_signal(|| "decision".to_string());
+    let pid = project.id.clone();
+    let pid_modal = project.id.clone();
+
+    // Proposed (review me) first, then approved, then archived.
+    let mut entries = project.memory.clone();
+    let rank = |s: &str| match s {
+        "proposed" => 0,
+        "approved" => 1,
+        _ => 2,
+    };
+    entries.sort_by_key(|m| rank(&m.status));
+    let proposed_count = entries.iter().filter(|m| m.status == "proposed").count();
+
+    rsx! {
+        div { class: "soft-ctx-card",
+            p { class: "soft-ctx-title",
+                "Project memory"
+                if proposed_count > 0 {
+                    span { class: "mem-badge", "{proposed_count} to review" }
+                }
+            }
+            p { class: "soft-ctx-sub",
+                "Durable learnings (decisions, patterns, gotchas, constraints) that carry across runs. \
+                 Approved entries feed every agent's context; agents propose, you curate. Travels with \
+                 the project export."
+            }
+            if entries.is_empty() {
+                p { class: "soft-ctx-sub mem-empty",
+                    "No memory yet. Add a learning below; agents will also propose them as they work."
+                }
+            }
+            div { class: "mem-list",
+                for m in entries.iter() {
+                    {
+                        let (id_app, eid_app) = (pid.clone(), m.id.clone());
+                        let (id_arc, eid_arc) = (pid.clone(), m.id.clone());
+                        let (id_del, eid_del) = (pid.clone(), m.id.clone());
+                        let (open_text, open_kind, open_eid) = (m.text.clone(), m.kind.clone(), m.id.clone());
+                        let approved = m.status == "approved";
+                        rsx! {
+                            div { key: "{m.id}", class: "mem-row mem-{m.status}",
+                                div {
+                                    class: "mem-row-main mem-clickable",
+                                    title: "Click to view / edit",
+                                    onclick: move |_| {
+                                        edit_text.set(open_text.clone());
+                                        edit_kind.set(open_kind.clone());
+                                        edit_id.set(Some(open_eid.clone()));
+                                    },
+                                    span { class: "mem-kind", "{m.kind}" }
+                                    span { class: "mem-text", "{m.text}" }
+                                    if !m.source.is_empty() {
+                                        span { class: "mem-src", "{m.source}" }
+                                    }
+                                }
+                                div { class: "mem-actions",
+                                    if !approved {
+                                        button {
+                                            class: "mem-btn",
+                                            disabled: busy(),
+                                            onclick: move |_| run_mem_action(id_app.clone(), eid_app.clone(), MemAction::Approve, busy, refresh, toasts),
+                                            "Approve"
+                                        }
+                                    }
+                                    if approved {
+                                        button {
+                                            class: "mem-btn",
+                                            disabled: busy(),
+                                            onclick: move |_| run_mem_action(id_arc.clone(), eid_arc.clone(), MemAction::Archive, busy, refresh, toasts),
+                                            "Archive"
+                                        }
+                                    }
+                                    button {
+                                        class: "mem-btn mem-del",
+                                        disabled: busy(),
+                                        onclick: move |_| run_mem_action(id_del.clone(), eid_del.clone(), MemAction::Delete, busy, refresh, toasts),
+                                        "Delete"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "mem-add",
+                select {
+                    class: "mem-kind-select",
+                    disabled: busy(),
+                    value: "{new_kind}",
+                    onchange: move |e| new_kind.set(e.value()),
+                    option { value: "decision", "decision" }
+                    option { value: "pattern", "pattern" }
+                    option { value: "gotcha", "gotcha" }
+                    option { value: "constraint", "constraint" }
+                }
+                input {
+                    class: "op-add-input",
+                    placeholder: "Add a learning\u{2026}",
+                    value: "{new_text}",
+                    disabled: busy(),
+                    oninput: move |e| new_text.set(e.value()),
+                }
+                button {
+                    class: "btn-restart",
+                    disabled: new_text().trim().is_empty() || busy(),
+                    onclick: move |_| {
+                        let id = pid.clone();
+                        let t = new_text();
+                        let k = new_kind();
+                        if t.trim().is_empty() { return; }
+                        let mut busy = busy;
+                        busy.set(true);
+                        spawn(async move {
+                            let ok = add_memory_entry(&id, &k, &t).await;
+                            busy.set(false);
+                            let mut refresh = refresh;
+                            let mut new_text = new_text;
+                            if ok {
+                                new_text.set(String::new());
+                                refresh += 1;
+                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Added to project memory.");
+                            } else {
+                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not add the entry.");
+                            }
+                        });
+                    },
+                    "Add"
+                }
+            }
+
+            // ── View / edit modal ───────────────────────────────────────────
+            if let Some(eid) = edit_id() {
+                div {
+                    class: "rule-modal-overlay",
+                    onclick: move |_| edit_id.set(None),
+                    div {
+                        class: "rule-modal mem-edit-modal",
+                        onclick: move |e| e.stop_propagation(),
+                        div { class: "rule-modal-head",
+                            span { class: "rule-modal-id", "Edit learning" }
+                            button { class: "rule-modal-close", onclick: move |_| edit_id.set(None), "\u{2715}" }
+                        }
+                        select {
+                            class: "mem-kind-select",
+                            value: "{edit_kind}",
+                            onchange: move |e| edit_kind.set(e.value()),
+                            option { value: "decision", "decision" }
+                            option { value: "pattern", "pattern" }
+                            option { value: "gotcha", "gotcha" }
+                            option { value: "constraint", "constraint" }
+                        }
+                        textarea {
+                            class: "mem-edit-text",
+                            rows: 8,
+                            value: "{edit_text}",
+                            oninput: move |e| edit_text.set(e.value()),
+                        }
+                        div { class: "mem-edit-actions",
+                            button {
+                                class: "btn-run",
+                                disabled: edit_text().trim().is_empty(),
+                                onclick: move |_| {
+                                    let id = pid_modal.clone();
+                                    let eid = eid.clone();
+                                    let t = edit_text();
+                                    let k = edit_kind();
+                                    spawn(async move {
+                                        let ok = save_memory_edit(&id, &eid, &k, &t).await;
+                                        let mut refresh = refresh;
+                                        let mut edit_id = edit_id;
+                                        if ok {
+                                            edit_id.set(None);
+                                            refresh += 1;
+                                        }
+                                    });
+                                },
+                                "Save"
+                            }
+                            button { class: "mem-btn", onclick: move |_| edit_id.set(None), "Cancel" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
