@@ -2848,6 +2848,26 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Reviewer decisions** | Every decision a reviewer recorded. |
 | **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |
 
+**Dependency advisories are grouped by upgrade.** Each fix for a dependency advisory is one upgrade
+action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
+with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
+closes, across every lockfile of the repo. A package that comes in through another package is grouped
+under the direct dependency that brings it in. The lockfile does not say which release of that
+dependency ships the fix and the registry is not asked, so the fix names the lowest fixed version of
+the package with the advisory and offers an override as the alternative. A package no direct
+dependency reaches gets an override fix (unless a workspace folder pattern could not be read, when
+the fix says to upgrade the package and makes no claim about who brings it in), and an advisory with
+no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`
+and `npm-shrinkwrap.json` (lockfile version 2 and 3, workspace members included) and classic
+`yarn.lock` (with the workspace members the root `package.json` lists as folders or `folder/*`),
+each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a
+dependency fix's places by package in a lockfile, not by advisory, and a fix whose advisories were
+all carried by the baseline or waived is not a fix to do. A carried or waived advisory is shown in
+its fix but does not set the fix's severity or order and is not counted in its places still to fix. The grouping is deterministic, uses
+no model and `--recheck-saved` applies it to a saved inspection. It stores the result on each row,
+so a saved report regroups without the folders again. The Fix ids of the
+dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
+
 **Known exploited and exploit probability on dependency advisories.** Each vulnerable dependency is
 checked against two public feeds: the CISA Known Exploited Vulnerabilities (KEV) catalog and the
 FIRST.org EPSS exploit-probability scores. Matching is by CVE, including a CVE that a GitHub or

@@ -4277,7 +4277,7 @@ stage numbers, not the steps above.)
 | 16 evidence check | 6d "The evidence check" |
 | 17 Fix merge and place merge | 6l |
 | 18 external tool previews, tool provisioning | 6 "Scan-time deterministic preview", 6d "Tool provisioning" |
-| 19, 19a runtime and dependency audits, evidence gate | 6a, 6d steps 10 and 11 (#610 will change the dependency Fixes) |
+| 19, 19a runtime and dependency audits, evidence gate | 6a, 6d steps 10 and 11, 6m (dependency Fixes) |
 | 20 group reviewer | 6g, 6l |
 | 21 duplicate check | 6h |
 | 22 settle tool causes | 6h "One cause per problem" |
@@ -5958,8 +5958,7 @@ sentence is the rerun's, so both appear in the same two places.
 > `crates/server/src/onboard.rs` (`attach_tree`, `assign_site_keys`) and
 > `crates/server/src/onboard/patterns_matrix.rs`. The terms follow the key to the grouping words
 > kept with the audit handoff. Open issues will change parts of this section: #612 (a Fix sits in
-> one repo), #610 (one Fix per dependency upgrade, so the "a dependency sub-group never merges" rule
-> below changes), #614 (one word for each concept, so "rule group" and "sub-group" become one word)
+> one repo), #614 (one word for each concept, so "rule group" and "sub-group" become one word)
 > and #611 (a decision on a Fix). Until they land, this text states what the code does today.
 
 ### The words
@@ -6091,8 +6090,7 @@ and nothing in it removes, hides or changes a row.
   one of them holds a place of the class through its whole file, the class folds into that one
   (R-4a).
 - **Never merged.** A dependency sub-group (one that holds a `DEP-AUDIT-1` row) and a sub-group with
-  no problem places never merge; each is its own Fix. (#610 changes the dependency half: one Fix per
-  upgrade.)
+  no problem places never merge; each is its own Fix. A dependency sub-group is one upgrade (section 6m).
 - **The Fix id.** `fix_id_of`: the first six bytes (twelve hex digits) of the SHA-256 of the sorted
   member sub-group ids joined by newlines. The same members give the same id on every run. The first
   member is the anchor. A Fix lists its places, its rules and the Fixes it only partly overlaps
@@ -6172,6 +6170,44 @@ problem 1.
   across services shows the rule Violated in both repos when both have open problems.
 
 ---
+
+## 6m. Dependency advisories: one Fix per upgrade
+
+The dependency check writes one row for each advisory, package and lockfile. After the group review, `dep_upgrade_groups::settle_dependency_upgrades` regroups those rows so a Fix is one upgrade action (#610). It runs after `settle_tool_causes` in a scan and in the recheck, asks no model and makes no network call.
+
+Each row gets an action, and one repo plus one action is one rule group and so one Fix (a dependency rule group never merges with another):
+
+| Action | When | Fix text |
+|---|---|---|
+| direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
+| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to a release that ships fixed dependencies", with the minimum fixed version of each transitive package |
+| override | transitive and no direct dependency reaches it | "Add an override for P to >= V" |
+| package | the lockfile tree could not be read | "Upgrade P to >= V" |
+| no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
+
+The registry is never asked, so a via Fix states the minimum fixed version of the transitive package and not the parent version that carries it. Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
+
+**Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
+
+**Ids.** Rule group ids are `sub:DEP-AUDIT-1/<n>`, numbered over the sorted (repo, action) keys, and a Fix id is the hash of its rule group ids, so the Fix ids of dependency advisories change when a saved run is regrouped. A node decision recorded on an old id is stale. Regroup before reviewing. A decision on a dependency Fix covers its critical and unsure rows under the per-Fix decision (#611), so the reviewer rules once for each upgrade. The node text is written by this stage and replaces any earlier text for the same id.
+
+**Places.** An advisory row's place is its package in its lockfile (`review_tree::place_subject`, the name from the snippet `name@version`), so a lockfile with many packages is many places and a package at two versions is one. The review tree and the workbook Fix use it. The export rows and the gate's `place_key_of` read an optional `place_subject` field with the same key, but advisories are exported as dependency rows and the export counts them as `rows.dependency`, never as problem places, so those fields are empty today and the gate has no advisory place to recount. An export written before the field existed has no value to read and keeps the old key.
+
+**Rows that join no upgrade.** A suppressed advisory (its `status` is `carried-baseline` or `waived-inline`, the word the problem rows carry as Status) is grouped with its upgrade like any other advisory, since it is still an advisory of that package. Nothing in a run stamps that status on a dependency row today (the dependency check writes `active`), so it only appears in an old sealed report. A Fix whose advisories are all suppressed is not a Fix to do: the Fix plan, the counts and the gate's recount leave it out, as they leave out a suppressed problem row. The Dependencies dataset carries `status` for such a row and leaves it out while the row is active. A row with a package and no version (`pkg@`) joins its package's group, classed like `pkg@version`. A row with no package name (an empty snippet or no `@`) joins no upgrade. It takes the rule's `unplaced` rule group (`sub:DEP-AUDIT-1/unplaced`), whose id cannot be a numbered group's, so a path kept from an earlier grouping never collides with a new group's number. That group's text says the rows name no package, and it counts as one Fix to do. A row the engine threw out keeps its thrown-out place.
+
+**Workspaces.** In an npm lockfile (version 2 and 3) each workspace member is an entry outside `node_modules` with its own dependency fields, and those dependencies are direct like the root's. For a classic `yarn.lock` the root `package.json` `workspaces` field (an array, or an object with `packages`) is read: a folder path, or `folder/*` for the folders directly under a folder, each member's `package.json` read with the same stay-inside-the-repository limit as the lockfile. Any other pattern (`**`, braces, negation) is not resolved and the tree is then not complete: a package no direct dependency reaches is not claimed to be unreached, and the Fix says "Upgrade P to >= V" (the package action) instead of the override sentence.
+
+**A suppressed advisory in a mixed Fix.** A carried or waived advisory is shown in its Fix and does not drive the Fix's severity, its order, the Places cell or the rule line's place count. The workbook, the review tree (whose places leave out suppressed rows) and the gate's recount read this one rule. By design it still counts, as an accepted problem row does, among the Fix's live places (`inspection.json` `fixes[].places` and the PDF's place count), the ignored count and the Reviewed by levels, because those describe every row the Fix holds. The "Go to" link of a dependency Fix on the Fix plan says how many distinct advisories are still to fix (an advisory in two lockfiles counts once) and lands on the first Dependencies row still to fix, never a carried or waived one. A Fix of only suppressed advisories has nothing still to fix, so it is not in the plan.
+
+The release gate's check that every critical row has a reviewer decision reads each row's severity and not its status, so a carried or waived critical advisory needs a decision like any other critical row, as a carried critical problem row does. A decision on its Fix covers it (#611).
+
+**Where the stage reads.** A lockfile or its `package.json` is read only when its real path (symbolic links resolved) is inside the inspected repository, so a linked folder or a linked file cannot lead outside it. A lockfile that is itself a link is not read, and a linked manifest is ignored.
+
+**Decisions after a regroup.** Row decisions are keyed by site key, which the regroup does not change, so a decided row stays decided. A decision recorded on a rule group or Fix id that the regroup no longer makes is dropped. When a number is reused by a new group, the rows of the new group that have no decision of their own show "new since decision" and stay Unresolved.
+
+**Counts.** A dependency Fix lists each advisory, but counts its places by package in a lockfile: the Fix plan Places cell and the rule line's place count are that count, and a rule line names no "at" places when it is at every place of the Fix.
+
+**Not done here.** Lockfiles other than `package-lock.json`, `npm-shrinkwrap.json` and classic `yarn.lock` (pnpm and the other ecosystems) group by package. The registry is not asked, so a via Fix never names the parent version that carries the fix.
 
 ## 7. Persistence
 
