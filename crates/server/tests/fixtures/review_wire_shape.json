@@ -367,6 +367,10 @@
   },
   "export_gate": {
     "corpus_problem": "null",
+    "fixes": {
+      "sub:SEC-AUTHZ-4/0": "string",
+      "sub:SEC-NO-RAW-SQL-CONCAT-1/0": "string"
+    },
     "held": [
       {
         "detail": "string",
@@ -702,6 +706,10 @@
     "engine_version": "string",
     "export_gate": {
       "corpus_problem": "null",
+      "fixes": {
+        "sub:SEC-AUTHZ-4/0": "string",
+        "sub:SEC-NO-RAW-SQL-CONCAT-1/0": "string"
+      },
       "held": [
         {
           "detail": "string",
