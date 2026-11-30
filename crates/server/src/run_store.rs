@@ -1355,7 +1355,7 @@ impl RunStore {
         );
         {
             let mut state = self.lock_state();
-            if !state.record.notes.iter().any(|n| *n == note) {
+            if !state.record.notes.contains(&note) {
                 state.record.notes.push(note);
             }
             state.record.reruns.push(rerun);
