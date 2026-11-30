@@ -1682,7 +1682,12 @@ reviewer decisions are missing (it names the rows), the command stops with exit 
 is saved as held. Nothing is lost: the sealed report and every stored reply are kept. A refusal for
 any other reason (for example a key in a file name, or an export file that could not be written) is
 not a held run: the run is incomplete and its reason names what refused, so it is never offered for
-review as if it only needed decisions.
+review as if it only needed decisions. The reason is written in the same record as the run's status,
+so an interrupted write cannot leave a run that looks held. A run saved by an older build, which did
+not record why its export was refused, is not offered either: `camerata run import` tells you to run
+`camerata inspect --recheck-saved <RUN-ID>` once on this build, which runs the gate again and
+records the answer. An unreadable Engine Check file is a file to restore, not a decision, and is
+never a held run.
 
 1. Import it: `camerata run import --run <RUN-ID>`. A held run is accepted although it is not
    complete.
@@ -1702,8 +1707,10 @@ changed in the app, when:
 
 - a site you decided or edited is gone from the rechecked report, or the rows that look the same as
   it (same file and same code) are now a different number, so its decision would land on another row;
-- a move to a sub-group has no sub-group to go to, or a ruling on a standard names an option the
-  rechecked report no longer has;
+- a text edit of a group's summary or of a fix's explanation names a group the rechecked report no
+  longer has, or a ruling on a standard names an option the rechecked report no longer has;
+- a split you made (a move of rows into a sub-group of their own) has lost rows: the sub-group
+  itself is built from your label, so it carries over while its rows are still there;
 - the inspection was already exported from the app, or an alternatives rescan was merged into it in
   the app (the run's report does not hold that work, so it would be dropped);
 - the project no longer holds exactly the run's repositories, or its client engagement setting now
