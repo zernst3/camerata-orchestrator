@@ -2174,7 +2174,8 @@ fn upgrade_and_ordinary_fixes_report(advisories: usize) -> crate::onboard::ScanR
 fn fix_severity_counts(report: &AuditReportJson) -> [usize; 4] {
     let v = serde_json::to_value(&report.counts).unwrap();
     let by = &v["fixes"]["by_severity"];
-    ["critical", "high", "medium", "low"].map(|k| by[k].as_u64().unwrap_or(usize::MAX as u64) as usize)
+    ["critical", "high", "medium", "low"]
+        .map(|k| by[k].as_u64().unwrap_or(usize::MAX as u64) as usize)
 }
 
 #[test]
@@ -2216,7 +2217,10 @@ fn the_fix_headline_does_not_grow_with_the_number_of_advisories_one_upgrade_clea
     assert_eq!(fix_severity_counts(&few), [1, 1, 1, 0]);
     assert_eq!(fix_severity_counts(&many), [1, 1, 1, 0]);
     assert_eq!(many.counts.rows.dependency, 40, "the rows still count");
-    assert_eq!(few.cover.strip.split(" · ").take(4).collect::<Vec<_>>(), many.cover.strip.split(" · ").take(4).collect::<Vec<_>>());
+    assert_eq!(
+        few.cover.strip.split(" · ").take(4).collect::<Vec<_>>(),
+        many.cover.strip.split(" · ").take(4).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -2240,7 +2244,9 @@ fn the_gate_refuses_a_cover_that_counts_rows_where_the_counts_give_fixes() {
     report.cover.stats.critical = 6;
     let problems = counts_problems(&entries, &report);
     assert!(
-        problems.iter().any(|p| p.location == "cover.stats.critical"),
+        problems
+            .iter()
+            .any(|p| p.location == "cover.stats.critical"),
         "{}",
         messages(&problems)
     );
@@ -2277,9 +2283,15 @@ fn a_saved_run_regrouped_reports_the_same_fix_counts_as_a_fresh_run() {
     crate::dep_upgrade_groups::settle_dependency_upgrades(&mut regrouped, &[]);
     let (a, a_report) = export_of(fresh);
     let (b, b_report) = export_of(regrouped);
-    assert_eq!(fix_severity_counts(&a_report), fix_severity_counts(&b_report));
+    assert_eq!(
+        fix_severity_counts(&a_report),
+        fix_severity_counts(&b_report)
+    );
     assert_eq!(a_report.cover.strip, b_report.cover.strip);
-    assert_eq!(a_report.executive_summary.narrative, b_report.executive_summary.narrative);
+    assert_eq!(
+        a_report.executive_summary.narrative,
+        b_report.executive_summary.narrative
+    );
     for name in ["json/inspection.json", "csv/tickets.csv"] {
         assert_eq!(a[name], b[name], "{name}");
     }

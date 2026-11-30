@@ -1336,14 +1336,20 @@ async fn cover_critical_count_equals_the_number_of_critical_blocks_actually_rend
         .filter(|s| s.severity == "critical")
         .count();
 
-    assert_eq!(json.cover.stats.critical, 6, "{:?}", json.cover.stats);
+    // The cover counts Fixes (#626); the blocks and the problems still count places, and the six
+    // critical rows are six places in five Fixes.
+    assert_eq!(json.cover.stats.critical, 5, "{:?}", json.cover.stats);
+    assert_eq!(
+        json.cover.stats.critical,
+        json.counts.fixes.by_severity.critical
+    );
     assert_eq!(
         rendered_critical_blocks, 6,
         "every one of the six critical rows must have an actual rendered site block"
     );
     assert_eq!(
-        json.cover.stats.critical, rendered_critical_blocks,
-        "the cover's critical tally must equal the number of critical blocks actually \
+        json.counts.problems.by_severity.critical, rendered_critical_blocks,
+        "the critical problems must equal the number of critical blocks actually \
              rendered, never a count computed independently of rendering"
     );
 
@@ -1359,7 +1365,7 @@ async fn cover_critical_count_equals_the_number_of_critical_blocks_actually_rend
         .expect("compile_pdf must succeed for the six-critical fixture");
     let text = pdf_extract::extract_text_from_mem(&pdf)
         .expect("must be able to extract text from the compiled PDF");
-    assert!(text.contains("6 critical"), "{text:?}");
+    assert!(text.contains("5 critical"), "{text:?}");
 }
 
 /// Every (bucket x severity) combination the report pipeline can actually produce must

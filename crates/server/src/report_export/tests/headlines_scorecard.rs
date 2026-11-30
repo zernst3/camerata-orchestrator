@@ -863,8 +863,10 @@ fn cover_stats_summarize_severity_and_disposition_counts() {
         None,
         &empty_opts(),
     );
+    // The cover counts Fixes (#626): the critical, the high problem and the high dependency
+    // upgrade are three Fixes, and the accepted medium is a fourth.
     assert_eq!(json.cover.stats.critical, 1);
-    assert_eq!(json.cover.stats.high, 1);
+    assert_eq!(json.cover.stats.high, 2);
     assert_eq!(json.cover.stats.medium, 1);
     assert_eq!(json.cover.stats.accepted, 1);
     assert_eq!(json.cover.stats.dependency_advisories, 1);
@@ -1239,14 +1241,24 @@ async fn c5_1_cover_critical_count_equals_rendered_critical_rows_after_merge() {
         .filter(|r| r.severity == "critical")
         .map(|r| (r.repo.as_str(), r.path.as_str(), r.line))
         .collect();
+    // The problems still count places; the cover counts Fixes (#626): the two places are one
+    // change, so one critical Fix.
     assert_eq!(
-        json.cover.stats.critical,
+        json.counts.problems.by_severity.critical,
         critical_places.len(),
-        "the cover's critical count must equal the number of places with a critical problem"
+        "the problems' critical count must equal the number of places with a critical problem"
     );
     assert_eq!(
-        json.cover.stats.critical, 2,
+        json.counts.problems.by_severity.critical, 2,
         "the four critical rows are two places, two rule families at each: two problems"
+    );
+    assert_eq!(
+        json.cover.stats.critical, json.counts.fixes.by_severity.critical,
+        "the cover states the Fixes"
+    );
+    assert_eq!(
+        json.cover.stats.critical, 1,
+        "two places of one change are one Fix"
     );
 }
 

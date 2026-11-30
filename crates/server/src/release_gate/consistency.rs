@@ -1288,7 +1288,9 @@ pub fn pdf_count_reconciliation_problems(
                 problems.push(problem(
                     "PDF data",
                     &format!("cover.stats.{severity}"),
-                    format!("the PDF summary counts {printed} Fixes and {ALL_FINDINGS_JSON} gives {w}"),
+                    format!(
+                        "the PDF summary counts {printed} Fixes and {ALL_FINDINGS_JSON} gives {w}"
+                    ),
                 ));
             }
         }

@@ -293,7 +293,9 @@ pub(super) fn recount(
         *slot = (*slot).min(rank);
     }
     for rank in worst_of_fix.into_values() {
-        c.fixes.by_severity.add(["critical", "high", "medium", "low"][rank.min(3)]);
+        c.fixes
+            .by_severity
+            .add(["critical", "high", "medium", "low"][rank.min(3)]);
     }
     // A Fix is to do while a place of it is still to change: a problem row a reviewer, a baseline
     // record or a waiver has not accepted, at a place that does not wait for a decision, or any
@@ -546,11 +548,7 @@ pub(super) fn counts_problems_with(
     let want = &recounted;
     let stats = &report.cover.stats;
     for (name, printed, w) in [
-        (
-            "critical",
-            stats.critical,
-            want.fixes.by_severity.critical,
-        ),
+        ("critical", stats.critical, want.fixes.by_severity.critical),
         ("high", stats.high, want.fixes.by_severity.high),
         ("medium", stats.medium, want.fixes.by_severity.medium),
         ("low", stats.low, want.fixes.by_severity.low),
