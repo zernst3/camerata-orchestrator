@@ -137,6 +137,8 @@ pub(crate) const SECRET_SHAPED_RULES: &[&str] = &[
 /// `findings`, from the already-fetched `files` set. Pure — never touches the filesystem or
 /// git; see the module comment above. Never overwrites a capture the caller already set.
 pub(crate) fn enrich_secret_context(findings: &mut [Finding], files: &[(String, String)]) {
+    // The `.gitignore` matcher is built once for the whole call, not once per row.
+    let mut matcher: Option<Option<ignore::gitignore::Gitignore>> = None;
     for f in findings.iter_mut() {
         if !SECRET_SHAPED_RULES.contains(&f.rule_id.as_str()) {
             continue;
@@ -146,7 +148,10 @@ pub(crate) fn enrich_secret_context(findings: &mut [Finding], files: &[(String, 
             .or_insert_with(|| classify_secret_kind(&f.rule_id, &f.snippet, &f.path).to_string());
         f.captures
             .entry("gitignore-status".to_string())
-            .or_insert_with(|| gitignore_status_phrase(&f.path, files).to_string());
+            .or_insert_with(|| {
+                let gi = matcher.get_or_insert_with(|| gitignore_matcher(files));
+                gitignore_phrase(gi.as_ref(), &f.path).to_string()
+            });
     }
 }
 
@@ -156,7 +161,9 @@ pub(crate) fn enrich_secret_context(findings: &mut [Finding], files: &[(String, 
 /// touching the filesystem again. General: works whether the `.gitignore` lives at the repo
 /// root or nested in a subdirectory, and for a repo fetched via an API (no local `.git`
 /// checkout) exactly as well as a local clone, since it only reads already-fetched content.
-fn gitignore_status_phrase(path: &str, files: &[(String, String)]) -> &'static str {
+fn gitignore_matcher(files: &[(String, String)]) -> Option<ignore::gitignore::Gitignore> {
+    #[cfg(test)]
+    GITIGNORE_BUILDS.with(|c| c.set(c.get() + 1));
     let mut builder = ignore::gitignore::GitignoreBuilder::new(".");
     for (p, content) in files {
         let name = p.rsplit('/').next().unwrap_or(p.as_str());
@@ -174,10 +181,17 @@ fn gitignore_status_phrase(path: &str, files: &[(String, String)]) -> &'static s
             let _ = builder.add_line(Some(from.clone()), line);
         }
     }
-    let covered = builder
-        .build()
-        .map(|gi| gi.matched(path, false).is_ignore())
-        .unwrap_or(false);
+    builder.build().ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many `.gitignore` matchers this thread built (tests only).
+    pub(crate) static GITIGNORE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn gitignore_phrase(matcher: Option<&ignore::gitignore::Gitignore>, path: &str) -> &'static str {
+    let covered = matcher.is_some_and(|gi| gi.matched(path, false).is_ignore());
     if covered {
         "already listed in this repository's `.gitignore` — it was committed before that rule \
          was added, or with `git add -f`, which overrides `.gitignore`"

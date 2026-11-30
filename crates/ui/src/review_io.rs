@@ -249,8 +249,19 @@ async fn read_json<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, Re
     })
 }
 
+/// What the review says when a decision names a Fix that was split per repository.
+pub const FIX_WAS_SPLIT_MESSAGE: &str =
+    "This Fix was split per repository. Reload to decide each repository's Fix.";
+
 /// The words for a refused request.
 pub fn refusal_message(status: u16, body: &[u8]) -> String {
+    // A stale tab decided a Fix that has since been split per repository (#612). Every route's
+    // error body has the same `code`, so this is read before the shapes below.
+    if serde_json::from_slice::<serde_json::Value>(body)
+        .is_ok_and(|v| v.get("code").and_then(|c| c.as_str()) == Some("fix_was_split"))
+    {
+        return FIX_WAS_SPLIT_MESSAGE.to_string();
+    }
     if let Ok(e) = serde_json::from_slice::<ReviewViewError>(body) {
         return e.message;
     }

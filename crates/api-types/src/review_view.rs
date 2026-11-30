@@ -445,6 +445,11 @@ pub struct SiteRow {
     /// Every rule id of the Fix, so a reviewer sees what a decision on it covers.
     #[serde(default)]
     pub fix_rules: Vec<String>,
+    /// The other Fixes split from the same Fix: the same change in another repository (#612). A
+    /// Fix lists places in one repository, so a change found in several repositories is one Fix
+    /// for each, linked here. Empty when the Fix was not split.
+    #[serde(default)]
+    pub fix_siblings: Vec<String>,
     /// The place this row heads or is carried at (node id `place:<id>`); empty when the row is
     /// alone at its place. Deciding the place writes a record for every rule it covers.
     #[serde(default)]
