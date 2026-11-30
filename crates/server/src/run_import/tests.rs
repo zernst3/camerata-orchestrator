@@ -712,10 +712,18 @@ fn build_json(commit: &str) -> serde_json::Value {
     })
 }
 
-/// The record `inspect --recheck-saved` leaves when only the client release gate refused: status
-/// incomplete, no reasons, every part done but the export, no `export_held` field (an older
-/// build wrote it), and the rerun record of both builds.
+/// The record a build that records why leaves when the client release gate refused for missing
+/// reviewer decisions alone: status incomplete, no reasons, every part done but the export, the
+/// `export_held` flag, and the rerun record of both builds.
 fn held_record_json(run_id: &str) -> serde_json::Value {
+    let mut record = legacy_held_shape_json(run_id);
+    record["export_held"] = true.into();
+    record
+}
+
+/// The same shape as an older build wrote it: no `export_held` field, so the record cannot say
+/// why the export was refused.
+fn legacy_held_shape_json(run_id: &str) -> serde_json::Value {
     let mut record = run_record_json(run_id);
     record["status"] = "incomplete".into();
     record["incomplete_reasons"] = serde_json::json!([]);
@@ -738,7 +746,20 @@ fn held_folder(record: &serde_json::Value, report: ScanReport) -> RunFolder {
 }
 
 #[test]
-fn a_held_run_in_its_real_shape_is_imported() {
+fn a_run_saved_before_the_flag_is_refused_with_a_recheck_hint_not_imported_as_held() {
+    // Nothing failed but the export part and no reason is recorded: a secret in a path looks the
+    // same as a missing decision, so the run is not held and the way on is a recheck.
+    let folder = held_folder(&legacy_held_shape_json(RUN), fixture_report());
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "incomplete");
+    let text = r.to_string();
+    assert!(text.contains("--recheck-saved"), "{text}");
+    assert!(!text.contains("--resume"), "{text}");
+}
+
+#[test]
+fn a_held_run_as_a_build_that_records_why_saves_it_is_imported() {
     let folder = held_folder(&held_record_json(RUN), fixture_report());
     let app = app();
     let done = import_cli_run(&app.state, &request(&folder.dir));
@@ -759,7 +780,7 @@ fn a_run_with_the_held_flag_is_imported() {
 
 #[test]
 fn a_run_with_a_failed_part_and_no_reasons_is_not_held_and_is_refused() {
-    let mut record = held_record_json(RUN);
+    let mut record = legacy_held_shape_json(RUN);
     record["plan"] = serde_json::json!([
         {"id": "merge", "kind": "merge", "status": "failed"},
         {"id": "export", "kind": "export", "status": "failed"}
@@ -1342,4 +1363,203 @@ fn reviewer_work_that_is_gone_or_would_land_on_another_row_is_counted_by_kind() 
         "{text}"
     );
     assert_eq!(store_bytes(&app), before);
+}
+
+// ── Round 3: node edits, sub-group moves, sessions, advisory ordering ───────────────────────
+
+fn node_edit(app: &App, node: &str, entry_id: &str) {
+    app.state
+        .edits
+        .record_edit(
+            &app.project_id,
+            crate::edits::EditDraft {
+                key: node.to_string(),
+                field: crate::edits::EditField::Summary,
+                old: "Queries are built from text.".to_string(),
+                new: "Queries take the caller's text.".to_string(),
+                reason: "clearer".to_string(),
+                by: String::new(),
+                run_id: String::new(),
+                fingerprint: String::new(),
+            },
+            crate::edits::EditCtx {
+                run_id: entry_id,
+                now: "2026-11-29T00:00:00Z",
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_text_edit_of_a_tree_node_the_recheck_drops_refuses_the_reimport() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    // The sealed report's tree has a node for the rule; its summary is edited.
+    let node = "rule:SEC-NO-RAW-SQL-CONCAT-1";
+    let stored = app.state.inspections.latest(&app.project_id).unwrap();
+    assert!(
+        stored
+            .report
+            .tree
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|n| n.id == node),
+        "the stored tree holds the rule's node"
+    );
+    node_edit(&app, node, &done.entry_id);
+    let before = store_bytes(&app);
+    // The recheck no longer reports any row of that rule, so its node is gone: no row decision is
+    // involved, only the text edit of the node.
+    let mut gone = fixture_report();
+    gone.findings
+        .retain(|f| f.rule_id != "SEC-NO-RAW-SQL-CONCAT-1");
+    rechecked(&mut gone, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), gone);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "decisions_would_be_lost");
+    assert!(r.to_string().contains("1 edit of summary"), "{r}");
+    assert_eq!(store_bytes(&app), before);
+    // A recheck whose tree still has the node carries the edit over.
+    let mut kept = fixture_report();
+    rechecked(&mut kept, "2026-11-29T09:00:00Z");
+    let third = held_folder(&held_record_json(RUN), kept);
+    assert!(import_cli_run(&app.state, &request(&third.dir)).is_ok());
+    assert_eq!(app.state.edits.active(&app.project_id).len(), 1);
+}
+
+fn split_of(app: &App, site: &str, entry_id: &str) {
+    app.state
+        .edits
+        .record_edit(
+            &app.project_id,
+            crate::edits::EditDraft {
+                key: site.to_string(),
+                field: crate::edits::EditField::Subgroup,
+                old: "sub:SEC-NO-RAW-SQL-CONCAT-1/1".to_string(),
+                new: "Reads the caller's text".to_string(),
+                reason: "a different cause".to_string(),
+                by: String::new(),
+                run_id: String::new(),
+                fingerprint: "fp".to_string(),
+            },
+            crate::edits::EditCtx {
+                run_id: entry_id,
+                now: "2026-11-29T00:00:00Z",
+            },
+        )
+        .unwrap();
+}
+
+/// A split's destination is a sub-group the overlay builds from the reviewer's label, so it is
+/// never a sealed node id: the split survives when its rows are still there.
+#[test]
+fn a_split_survives_a_recheck_that_keeps_its_rows_and_refuses_one_that_drops_them() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let key = stored_keys_at(&app, "src/q0.rs")[0].1.clone();
+    split_of(&app, &key, &done.entry_id);
+    let before = store_bytes(&app);
+    let mut dropped = fixture_report();
+    dropped.findings.retain(|f| f.path != "src/q0.rs");
+    rechecked(&mut dropped, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), dropped);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "decisions_would_be_lost");
+    assert!(r.to_string().contains("1 move to a sub-group"), "{r}");
+    assert_eq!(store_bytes(&app), before);
+    let mut kept = fixture_report();
+    rechecked(&mut kept, "2026-11-29T09:00:00Z");
+    let third = held_folder(&held_record_json(RUN), kept);
+    assert!(
+        import_cli_run(&app.state, &request(&third.dir)).is_ok(),
+        "the split survives"
+    );
+    assert_eq!(app.state.edits.active(&app.project_id).len(), 1);
+}
+
+#[test]
+fn sessions_forgotten_with_a_deleted_checkout_do_not_come_back_on_a_reimport() {
+    let mut report = fixture_report();
+    report.provenance.model_sessions = vec![serde_json::from_value(
+        serde_json::json!({"session_id": "s-run", "cwd": "/Users/auditor/x"}),
+    )
+    .unwrap()];
+    let first = held_folder(&held_record_json(RUN), report.clone());
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    assert_eq!(
+        app.state
+            .inspections
+            .latest(&app.project_id)
+            .unwrap()
+            .model_sessions
+            .len(),
+        1
+    );
+    app.state
+        .inspections
+        .forget_model_sessions(&app.project_id, &["s-run".to_string()])
+        .unwrap();
+    rechecked(&mut report, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), report);
+    import_cli_run(&app.state, &request(&second.dir)).unwrap();
+    let entry = app.state.inspections.latest(&app.project_id).unwrap();
+    assert!(
+        entry.model_sessions.is_empty(),
+        "{:?}",
+        entry.model_sessions
+    );
+}
+
+fn dependency_row(advisory: &str) -> crate::onboard::Finding {
+    let mut f = row(crate::dep_audit::DEP_AUDIT_RULE_ID, "Cargo.lock", 5, "high");
+    f.snippet = "tokio@1.0.0".to_string();
+    f.captures.insert(
+        crate::dep_audit::ADVISORY_CAPTURE.to_string(),
+        advisory.to_string(),
+    );
+    f
+}
+
+/// Two dependency rows of one package version share a file, a line and a fingerprint; the ordinal
+/// follows the advisory id, so swapping one advisory moves the decided key to the other row.
+#[test]
+fn same_line_dependency_rows_whose_advisories_change_are_refused_not_swapped_unseen() {
+    let mut report = fixture_report();
+    report.findings.push(dependency_row("RUSTSEC-A"));
+    report.findings.push(dependency_row("RUSTSEC-B"));
+    let first = held_folder(&held_record_json(RUN), report);
+    let app = app();
+    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let keys = stored_keys_at(&app, "Cargo.lock");
+    assert_eq!(keys.len(), 2);
+    decide(&app, &keys[0].1, crate::decisions::DecisionState::Ignored);
+    let before = store_bytes(&app);
+    // Advisory A is withdrawn and C appears: the rows are still two, on the same line.
+    let mut again = fixture_report();
+    again.findings.push(dependency_row("RUSTSEC-B"));
+    again.findings.push(dependency_row("RUSTSEC-C"));
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
+    assert_eq!(r.code(), "decisions_would_be_lost");
+    assert!(r.to_string().contains("1 ignored"), "{r}");
+    assert_eq!(store_bytes(&app), before);
+}
+
+#[test]
+fn the_probe_for_a_working_process_runs_before_the_record_is_read() {
+    // A busy run whose record cannot be read is reported busy, not unreadable: the probe is first.
+    let folder = run_folder_with(&held_record_json(RUN), None);
+    std::fs::write(folder.dir.join("run.json"), b"{ not json").unwrap();
+    let lock = std::fs::File::create(folder.dir.join("lock.json")).unwrap();
+    lock.lock().unwrap();
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "run_busy");
+    drop(lock);
 }

@@ -104,6 +104,9 @@ pub enum ImportRefusal {
         run_id: String,
         status: String,
         reasons: Vec<String>,
+        /// Only the export part failed and the record does not say why (saved before the record
+        /// carried it): the way on is a recheck, not a resume.
+        export_only: bool,
     },
     /// The run recorded no engine pin, or one that does not name its build.
     PinMissing { run_id: String, why: String },
@@ -245,12 +248,25 @@ impl std::fmt::Display for ImportRefusal {
                 run_id,
                 status,
                 reasons,
+                export_only,
             } => {
-                write!(
-                    f,
-                    "Run {run_id} is not complete ({status}), so it cannot be imported. Finish it \
-                     with `camerata inspect --resume {run_id}` and import it again."
-                )?;
+                if *export_only {
+                    write!(
+                        f,
+                        "Run {run_id} is not complete: every part is done but the export was not \
+                         written, and this run's record does not say why (it was saved before \
+                         the record kept the reason), so it cannot be told from a secret in the \
+                         package. Run `camerata inspect --recheck-saved {run_id}` on this build, \
+                         which runs the release gate again and records the answer, and import it \
+                         again."
+                    )?;
+                } else {
+                    write!(
+                        f,
+                        "Run {run_id} is not complete ({status}), so it cannot be imported. \
+                         Finish it with `camerata inspect --resume {run_id}` and import it again."
+                    )?;
+                }
                 if !reasons.is_empty() {
                     write!(f, " Why it is not complete: {}.", reasons.join("; "))?;
                 }
@@ -444,11 +460,20 @@ pub fn import_cli_run(
     state: &AppState,
     request: &ImportRequest<'_>,
 ) -> Result<Imported, ImportRefusal> {
-    let record = read_record_at(request.run_dir)?;
-    let run_id = record.run_id.clone();
-    if crate::run_store::liveness_of(request.run_dir) == crate::run_store::Liveness::Live {
+    // Is anything working on the run? Asked BEFORE the record is read and again after the report
+    // is, so a recheck that finishes in between cannot pair an old record with a new report.
+    let busy =
+        || crate::run_store::liveness_of(request.run_dir) == crate::run_store::Liveness::Live;
+    if busy() {
+        let run_id = request
+            .run_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         return Err(ImportRefusal::RunBusy { run_id });
     }
+    let record = read_record_at(request.run_dir)?;
+    let run_id = record.run_id.clone();
     // A held run (every part done, only the client release gate refused) is the one incomplete
     // run the app takes: the owner decides the held rows here and exports from the app.
     if record.status != RunStatus::Complete && !record.export_held() {
@@ -459,11 +484,15 @@ pub fn import_cli_run(
                 RunStatus::Complete => unreachable!("checked above"),
             },
             reasons: record.incomplete_reasons.clone(),
+            export_only: record.export_part_failed_alone(),
             run_id,
         });
     }
     let pin = check_pin(&record, request.rule_digest)?;
     let report = read_report(&run_id, request.run_dir)?;
+    if busy() {
+        return Err(ImportRefusal::RunBusy { run_id });
+    }
     check_report_is_the_runs(&record, pin, &report)?;
     if record.status != RunStatus::Complete && !report.incomplete_reasons().is_empty() {
         return Err(ImportRefusal::HeldReportUnfinished {
@@ -563,22 +592,24 @@ fn kind_label(state: &crate::decisions::DecisionState) -> &'static str {
 /// Reviewer work counted per kind, for a refusal: the kind of work and how many.
 type KindCounts = Vec<(String, usize)>;
 
-/// One row of a report as the loss check sees it: its site key and its line.
-type KeyedRow = (String, usize);
+/// One row of a report as the loss check sees it: its site key, its line and its advisory id (the
+/// ordering the key's ordinal follows).
+type KeyedRow = (String, usize, String);
 
 /// The key without its ordinal: the (repo, path, fingerprint) group the ordinal numbers within.
 fn group_of(key: &str) -> &str {
     key.rsplit_once('\u{0}').map_or(key, |(group, _)| group)
 }
 
-/// The sorted lines of the rows of one (repo, path, fingerprint) group.
-fn group_lines(rows: &[KeyedRow], group: &str) -> Vec<usize> {
-    let mut lines: Vec<usize> = rows
+/// The rows of one (repo, path, fingerprint) group in the order the ordinal numbers them (line,
+/// then advisory id), as (line, advisory).
+fn group_lines(rows: &[KeyedRow], group: &str) -> Vec<(usize, String)> {
+    let mut lines: Vec<(usize, String)> = rows
         .iter()
-        .filter(|(k, _)| group_of(k) == group)
-        .map(|(_, line)| *line)
+        .filter(|(k, _, _)| group_of(k) == group)
+        .map(|(_, line, advisory)| (*line, advisory.clone()))
         .collect();
-    lines.sort_unstable();
+    lines.sort();
     lines
 }
 
@@ -597,7 +628,7 @@ enum Fate {
 
 /// What became of the site `key` of the stored report `old` in the new report `new`.
 fn fate(key: &str, old: &[KeyedRow], new: &[KeyedRow]) -> Fate {
-    if !new.iter().any(|(k, _)| k == key) {
+    if !new.iter().any(|(k, _, _)| k == key) {
         return Fate::Gone;
     }
     let group = group_of(key);
@@ -644,7 +675,7 @@ impl Losses {
 /// import is refused.
 ///
 /// Decisions and edits are keyed by site key; a merge decision's target must carry over too; a
-/// move to a sub-group needs that sub-group in the new tree; a ruling on a standard needs its
+/// text edit of a tree node needs that node in the new tree; a ruling on a standard needs its
 /// rule and its option in the new report.
 fn reviewer_losses(
     state: &AppState,
@@ -654,10 +685,15 @@ fn reviewer_losses(
     let keyed = |report: &ScanReport| -> Vec<KeyedRow> {
         let mut rows = report.findings.clone();
         crate::inspections::backfill_site_keys(&mut rows);
-        rows.into_iter().map(|f| (f.site_key, f.line)).collect()
+        rows.into_iter()
+            .map(|f| {
+                let advisory = crate::inspections::advisory_of(&f).to_string();
+                (f.site_key, f.line, advisory)
+            })
+            .collect()
     };
     let (old_rows, new_rows) = (keyed(&found.report), keyed(new));
-    let in_old = |key: &str| old_rows.iter().any(|(k, _)| k == key);
+    let in_old = |key: &str| old_rows.iter().any(|(k, _, _)| k == key);
     let mut losses = Losses::default();
     for d in state
         .decisions
@@ -674,30 +710,38 @@ fn reviewer_losses(
             }
         }
     }
-    let subgroup_exists = |id: &str| {
-        new.tree
+    let node_in = |report: &ScanReport, id: &str| {
+        report
+            .tree
             .as_ref()
             .is_some_and(|t| t.nodes.iter().any(|n| n.id == id))
     };
     for e in state.edits.active(&found.project_id) {
-        if !in_old(&e.key) {
-            continue;
-        }
         let label = serde_json::to_value(e.field)
             .ok()
             .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_else(|| "field".to_string());
-        if e.field == crate::edits::EditField::Subgroup {
-            losses.note("move to a sub-group", fate(&e.key, &old_rows, &new_rows));
-            if !subgroup_exists(&e.new) {
-                losses.note("move to a sub-group", Fate::Gone);
+            .unwrap_or_else(|| "field".to_string())
+            .replace('_', " ");
+        if e.field.is_node_scope() {
+            // A text edit of a tree node (a summary or a Fix's why text): keyed by the node id. It
+            // is gone when the node was in the stored tree and the rechecked tree dropped it.
+            if node_in(&found.report, &e.key) && !node_in(new, &e.key) {
+                losses.note(&format!("edit of {label}"), Fate::Gone);
             }
-        } else {
-            losses.note(
-                &format!("edit of {}", label.replace('_', " ")),
-                fate(&e.key, &old_rows, &new_rows),
-            );
+            continue;
         }
+        if !in_old(&e.key) {
+            continue;
+        }
+        // A move to a sub-group is one edit per moved site, keyed by the site: the sub-group the
+        // overlay builds from its label exists as long as those sites are still there, so the
+        // site check is the destination check.
+        let what = if e.field == crate::edits::EditField::Subgroup {
+            "move to a sub-group".to_string()
+        } else {
+            format!("edit of {label}")
+        };
+        losses.note(&what, fate(&e.key, &old_rows, &new_rows));
     }
     let conventions = |report: &ScanReport| {
         let mut r = report.clone();

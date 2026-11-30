@@ -201,7 +201,7 @@ pub(crate) fn site_keys_of(findings: &[Finding]) -> Vec<String> {
 }
 
 /// The advisory id of a dependency row; empty for every other row.
-fn advisory_of(f: &Finding) -> &str {
+pub(crate) fn advisory_of(f: &Finding) -> &str {
     if f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
         f.captures
             .get(crate::dep_audit::ADVISORY_CAPTURE)
@@ -330,7 +330,13 @@ impl InspectionStore {
             entry.rules_fingerprint = p.rules_fingerprint.clone();
             entry.camerata_version = p.camerata_version.clone();
             // The sessions the app recorded since (a rescan) stay: the union with the report's.
-            for session in &p.model_sessions {
+            // Unless the sessions were forgotten with a deleted checkout: those must not come back.
+            let sessions: &[ModelSession] = if entry.model_sessions_cleared {
+                &[]
+            } else {
+                &p.model_sessions
+            };
+            for session in sessions {
                 if !entry
                     .model_sessions
                     .iter()
