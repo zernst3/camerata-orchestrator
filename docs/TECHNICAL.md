@@ -4006,7 +4006,7 @@ this script is deliberate duplication. The point is that the signal is NAMED and
 FIRST rather than buried among thousands of other tests: these are the checks whose
 failures are the expensive kind, and a developer who has just changed the merge or
 an exporter should be able to ask the one question that matters in two seconds. It
-runs in CI as its own named step, ahead of the full test gate
+runs in CI as its own named job, in parallel with the test gate
 (`.github/workflows/ci.yml`).
 
 `--include-known-red` exists for the next deliberately-`#[ignore]`d measurement.
@@ -8484,7 +8484,7 @@ in full in section 6b and are only summarised here so this section is not mislea
   harness, the integrity gate's own suites, and the eslint regression suite. Roughly 52 tests, about
   two seconds, no network and no model calls. Its contents also run under plain
   `cargo test --workspace`; the script exists so the signal is NAMED and FIRST rather than buried,
-  and it runs in CI as its own step ahead of the full test gate.
+  and it runs in CI as its own job, in parallel with the test gate.
 - **The requirement-traceability gate** (`crates/server/tests/requirement_traceability.rs`): fails
   the build when a product requirement has zero tests referencing it, with four auditable coverage
   categories (`Required` / `InFlight` / `Exempt` / `Collision`).

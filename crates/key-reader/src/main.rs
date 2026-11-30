@@ -34,8 +34,10 @@ enum Miss {
 }
 
 /// `errSecItemNotFound`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn classify_error(code: i32) -> Miss {
     if code == ERR_SEC_ITEM_NOT_FOUND {
         Miss::NoEntry
