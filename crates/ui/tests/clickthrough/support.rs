@@ -401,11 +401,27 @@ impl Stack {
 
         prepare(&data_dir);
 
-        // The server: no model credentials, no keychain, the seeded folder, a free port.
+        // The server: no model credentials, no keychain, the seeded folder, a free port. Offline
+        // over a tooling folder seeded with the pinned tools (#587): its PDF export runs the
+        // pinned Typst there, never one on PATH, and nothing is downloaded.
+        let tooling = data.path().join("tooling");
+        {
+            let tooling = tooling.clone();
+            std::thread::spawn(move || {
+                tokio::runtime::Runtime::new().expect("a runtime").block_on(
+                    camerata_server::pinned_tools::fixtures::seed_fakes_under_the_real_pins(
+                        &tooling,
+                    ),
+                );
+            })
+            .join()
+            .expect("the tooling folder is seeded");
+        }
         let server_port = free_port();
         let server_log = File::create(logs.path().join("server.log")).expect("a log file");
         let server_child = Command::new(server_bin)
             .env("CAMERATA_OFFLINE", "1")
+            .env("CAMERATA_TOOLING_DIR", &tooling)
             .env("CAMERATA_NO_KEYCHAIN", "1")
             .env("CAMERATA_DATA_DIR", &data_dir)
             .env("CAMERATA_SERVER_ADDR", format!("127.0.0.1:{server_port}"))

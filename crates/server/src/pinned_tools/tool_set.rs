@@ -15,11 +15,14 @@ use crate::scan_tools::ScanTool;
 use crate::tool_provisioning::{self, ProvisionError};
 
 /// What an inspection runs: the preview scan tools its selected rules route to on the stacks it
-/// detected, and whether the dependency audit runs.
+/// detected, whether the dependency audit runs, and whether it writes the PDF report (every
+/// inspection of at least one repository does).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RequiredTools {
     pub scan_tools: BTreeSet<ScanTool>,
     pub dep_audit: bool,
+    /// The PDF report: Typst renders it.
+    pub report_pdf: bool,
 }
 
 impl RequiredTools {
@@ -49,9 +52,14 @@ pub enum Component {
     Python,
     SemgrepPackages,
     OsvScanner,
+    /// Typst, which renders the PDF report.
+    Typst,
     /// `cargo clippy`: built with the repository's own Rust toolchain from this machine.
     /// Camerata does not provision a Rust toolchain (an open question on #587).
     RustToolchain,
+    /// The `claude` command an AI review through Claude Code starts: the machine's own install
+    /// and sign-in. Camerata does not provision it; a run with an API key does not start it.
+    ClaudeCli,
 }
 
 impl Component {
@@ -63,7 +71,9 @@ impl Component {
             Component::Python => "python",
             Component::SemgrepPackages => "semgrep",
             Component::OsvScanner => "osv-scanner",
+            Component::Typst => "typst",
             Component::RustToolchain => "cargo clippy",
+            Component::ClaudeCli => "claude",
         }
     }
 
@@ -75,7 +85,9 @@ impl Component {
             Component::Python => pins::PYTHON_VERSION,
             Component::SemgrepPackages => SEMGREP_VERSION,
             Component::OsvScanner => pins::OSV_SCANNER_VERSION,
+            Component::Typst => pins::TYPST_VERSION,
             Component::RustToolchain => "the machine's toolchain",
+            Component::ClaudeCli => "the machine's install",
         }
     }
 }
@@ -200,6 +212,7 @@ pub fn required_tool_set(
     let mut required = RequiredTools {
         scan_tools: BTreeSet::new(),
         dep_audit: dep_audit && !sources.is_empty(),
+        report_pdf: !sources.is_empty(),
     };
     let Some(set) = corpus else {
         return required.without_disabled();
@@ -241,6 +254,16 @@ fn components(required: &RequiredTools) -> BTreeMap<Component, Vec<&'static str>
             .or_default()
             .push("osv-scanner");
     }
+    if required.report_pdf {
+        out.entry(Component::Typst)
+            .or_default()
+            .push("the PDF report");
+        // Listed with every inspection so the list names every program a run may start; whether
+        // this run starts it depends on the model backend, decided after the list.
+        out.entry(Component::ClaudeCli)
+            .or_default()
+            .push("an AI review through Claude Code");
+    }
     out
 }
 
@@ -270,6 +293,7 @@ fn component_state(env: &ToolEnv, c: Component) -> ComponentState {
         Component::Node => artifact_state(env, Artifact::Node),
         Component::Python => artifact_state(env, Artifact::Python),
         Component::OsvScanner => artifact_state(env, Artifact::OsvScanner),
+        Component::Typst => artifact_state(env, Artifact::Typst),
         Component::EslintPackages => match artifact_state(env, Artifact::Node) {
             ComponentState::CannotProvision(why) => {
                 ComponentState::CannotProvision(format!("it runs on Node.js, and {why}"))
@@ -290,6 +314,11 @@ fn component_state(env: &ToolEnv, c: Component) -> ComponentState {
         },
         Component::RustToolchain => ComponentState::NotProvisioned(
             "cargo clippy builds the repository with this machine's own Rust toolchain".to_string(),
+        ),
+        Component::ClaudeCli => ComponentState::NotProvisioned(
+            "an AI review through Claude Code runs this machine's own claude command and sign-in; \
+             a run with an API key does not start it"
+                .to_string(),
         ),
     }
 }
@@ -316,6 +345,7 @@ async fn provision_component(env: &ToolEnv, c: Component) -> Result<(), Provisio
         Component::Node => env.ensure(Artifact::Node).await.map(drop),
         Component::Python => env.ensure(Artifact::Python).await.map(drop),
         Component::OsvScanner => env.ensure(Artifact::OsvScanner).await.map(drop),
+        Component::Typst => env.ensure(Artifact::Typst).await.map(drop),
         Component::EslintPackages => {
             let node = env.ensure_node().await?;
             tool_provisioning::ensure_eslint_with(&env.tooling, &env.npm_command(&node))
@@ -323,7 +353,7 @@ async fn provision_component(env: &ToolEnv, c: Component) -> Result<(), Provisio
                 .map(drop)
         }
         Component::SemgrepPackages => semgrep::ensure_semgrep(env).await.map(drop),
-        Component::RustToolchain => Ok(()),
+        Component::RustToolchain | Component::ClaudeCli => Ok(()),
     }
 }
 

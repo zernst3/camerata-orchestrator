@@ -6,8 +6,9 @@
 //! The model is a fake `claude` on PATH (the CLI backend, `--internal`), so the real binary, its
 //! real transport and the real run store are all exercised with no network and no spend. The fake
 //! answers each request as a pure function of the request, logs every call, and can be slowed so a
-//! kill lands part way. A fake `typst` in front of the real one lets the second test kill the
-//! process during the export.
+//! kill lands part way. A fake `typst` in place of the pinned one in the tooling folder (the binary
+//! runs only that one, #587), which then runs the real one, lets the second test kill the process
+//! during the export.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -88,7 +89,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": json.dumps(out)
                   "usage": {"input_tokens": 1000, "output_tokens": 100}}))
 "#;
 
-/// In front of the real `typst`: announces that the export began, then waits a while (so a kill
+/// In place of the pinned `typst`: announces that the export began, then waits a while (so a kill
 /// lands during the export), then runs the real one.
 const FAKE_TYPST: &str = r#"#!/bin/sh
 if [ -n "$TYPST_MARK" ]; then
@@ -520,7 +521,20 @@ fn a_run_killed_during_the_export_resumes_without_a_single_model_call() {
     let baseline = baseline_export(&root);
 
     let w = world(&root, "killed-in-export");
-    write_script(&w.bin_dir, "typst", FAKE_TYPST);
+    // The binary runs the pinned Typst in its tooling folder, never one on PATH (#587): the fake
+    // takes the seeded pinned Typst's place.
+    let pinned_typst = camerata_server::pinned_tools::fetch::entry_point(
+        &w.tooling,
+        camerata_server::pinned_tools::pins::pins(camerata_server::pinned_tools::Artifact::Typst),
+        camerata_server::pinned_tools::Platform::current().unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_file(&pinned_typst).unwrap();
+    write_script(
+        pinned_typst.parent().unwrap(),
+        pinned_typst.file_name().unwrap().to_str().unwrap(),
+        FAKE_TYPST,
+    );
     let mark = root.path().join("export-began");
     let export = root.path().join("resumed.zip");
     let mut child = inspect(

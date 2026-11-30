@@ -12,6 +12,7 @@ fn needs(tools: &[ScanTool], dep_audit: bool) -> RequiredTools {
     RequiredTools {
         scan_tools: tools.iter().copied().collect::<BTreeSet<_>>(),
         dep_audit,
+        report_pdf: false,
     }
 }
 
@@ -85,6 +86,10 @@ fn every_pin_downloads_from_its_projects_official_release_location() {
         (
             Artifact::OsvScanner,
             "https://github.com/google/osv-scanner/releases/download/",
+        ),
+        (
+            Artifact::Typst,
+            "https://github.com/typst/typst/releases/download/",
         ),
     ];
     for (artifact, official) in expected {
@@ -460,7 +465,10 @@ async fn real_first_run_provision() {
         .platform
         .unwrap_or_else(|| panic!("{}", platform::unsupported_platform_reason()));
     eprintln!("platform: {}", platform.label());
-    let required = needs(&[ScanTool::Ruff, ScanTool::Eslint, ScanTool::Semgrep], true);
+    let required = RequiredTools {
+        report_pdf: true,
+        ..needs(&[ScanTool::Ruff, ScanTool::Eslint, ScanTool::Semgrep], true)
+    };
     eprint!("before:\n{}", tool_set_report(&env, &required).render());
     let report = provision_tool_set(&env, &required, false)
         .await
@@ -469,6 +477,9 @@ async fn real_first_run_provision() {
     for entry in &report.entries {
         match &entry.state {
             ComponentState::Ready => {}
+            ComponentState::NotProvisioned(why) => {
+                eprintln!("{}: not provisioned: {why}", entry.component.name())
+            }
             ComponentState::CannotProvision(why) => {
                 eprintln!(
                     "{}: cannot be provisioned here: {why}",
@@ -499,6 +510,7 @@ async fn real_first_run_provision() {
     let version = std::ffi::OsStr::new("--version");
     assert!(run(&env.ensure_ruff().await.unwrap(), &[version]).contains(pins::RUFF_VERSION));
     assert!(run(&env.ensure_osv_scanner().await.unwrap(), &[version]).contains("1.9.2"));
+    assert!(run(&ensure_typst(&env).await.unwrap(), &[version]).contains(pins::TYPST_VERSION));
     let node = env.ensure_node().await.unwrap();
     assert_eq!(run(&node.node, &[version]), pins::NODE_VERSION);
     let eslint = crate::tool_provisioning::eslint_run_paths(&env.tooling)

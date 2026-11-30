@@ -115,6 +115,10 @@ camerata-test-env = { path = "../test-env" }
 headless_chrome = { version = "1.0", default-features = false, features = ["offline"] }
 # Fresh data folders for each seeded server, and the unzip that reads the export back.
 tempfile = "3"
+# The click-through's server runs offline over a tooling folder seeded with the pinned tools
+# (`pinned_tools::fixtures::seed_fakes_under_the_real_pins`), so its PDF export finds the pinned
+# Typst and nothing is downloaded (#587).
+camerata-server = { path = "../server", features = ["test-support"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # The ledger block (the escalation sentence) is printed in the export's PDF only; the same extractor
 # the server's own export tests use reads it back.
