@@ -248,8 +248,8 @@ pub fn restored_without_decision(
         .collect()
 }
 
-mod ruling_scope;
 #[cfg(test)]
 mod fixes_tests;
+mod ruling_scope;
 #[cfg(test)]
 mod ruling_scope_tests;

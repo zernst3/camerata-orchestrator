@@ -30,7 +30,10 @@ fn the_gate_view_names_the_fix_of_each_held_rows_rule_group() {
     let sealed = report.seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
     let view = holds::gate_holds(&reviewed);
-    assert!(!view.held.is_empty(), "critical rows with no decision are held");
+    assert!(
+        !view.held.is_empty(),
+        "critical rows with no decision are held"
+    );
     let tree = sealed.tree.as_ref().expect("a sealed tree");
     let mut named = 0;
     for row in &view.held {
@@ -38,5 +41,8 @@ fn the_gate_view_names_the_fix_of_each_held_rows_rule_group() {
         assert_eq!(view.fixes.get(&row.node_id).cloned(), want, "{row:?}");
         named += usize::from(want.is_some());
     }
-    assert!(named > 0, "the sealed tree has Fixes, and the view names them: {view:?}");
+    assert!(
+        named > 0,
+        "the sealed tree has Fixes, and the view names them: {view:?}"
+    );
 }
