@@ -11,6 +11,7 @@ use camerata_server::run_store as rs;
 use camerata_server::run_store::recheck::{
     recheck_saved_run, ReaskFlag, RecheckError, RecheckInputs, Rechecked,
 };
+use camerata_server::run_store::ExportRefusal;
 
 use super::{
     api_key_present, finish_run, release_product_export, render_ledger_summary, save_ledger,
@@ -26,15 +27,32 @@ pub async fn run_recheck_saved(
     max_cost_usd: Option<f64>,
     reask: Option<usize>,
 ) -> Result<InspectOutcome, InspectError> {
-    let store = &camerata_server::credentials::KeyringCredentialStore;
-    let has_api_key = api_key_present(store);
+    run_recheck_saved_with_store(
+        &camerata_server::credentials::KeyringCredentialStore,
+        run,
+        repos,
+        export,
+        max_cost_usd,
+        reask,
+    )
+    .await
+}
+
+/// [`run_recheck_saved`] with the credential store handed in.
+pub async fn run_recheck_saved_with_store(
+    store: &dyn camerata_server::credentials::CredentialStore,
+    run: &str,
+    repos: &[PathBuf],
+    export: Option<PathBuf>,
+    max_cost_usd: Option<f64>,
+    reask: Option<usize>,
+) -> Result<InspectOutcome, InspectError> {
     recheck_saved_inspect(
         run,
         repos,
         export,
         max_cost_usd,
         reask,
-        has_api_key,
         store,
         Seams {
             resume: None,
@@ -45,6 +63,66 @@ pub async fn run_recheck_saved(
     .await
 }
 
+/// The model of a recheck run with `--reask-failed-judge`, built on its first call. Until then the
+/// credential store is never asked: a recheck that settles everything from the run's stored
+/// replies makes no call and needs no key (#604). The first call prints one line saying a key is
+/// needed and why, reads the key, applies the client-engagement key rule and builds the real model.
+struct LazyLlm<'a> {
+    creds: &'a dyn camerata_server::credentials::CredentialStore,
+    backend: camerata_server::llm::ProjectBackend,
+    client_engagement: bool,
+    usage: Arc<camerata_server::usage_ledger::UsageLedger>,
+    notice: &'a (dyn Fn(&str) + Sync),
+    built: std::sync::OnceLock<Result<camerata_server::llm::Llm, String>>,
+}
+
+impl LazyLlm<'_> {
+    fn model(&self) -> anyhow::Result<&camerata_server::llm::Llm> {
+        let built = self.built.get_or_init(|| {
+            (self.notice)(
+                "A clone check part needs a new model call (its stored reply cannot be read), so \
+                 the API key is read from the credential store now.\n",
+            );
+            let has_api_key = api_key_present(self.creds);
+            if self.client_engagement {
+                super::require_api_key_for_client_inspection(self.backend, has_api_key)
+                    .map_err(|e| e.to_string())?;
+            }
+            let backend = match camerata_server::llm::resolve_backend(self.backend, has_api_key) {
+                camerata_server::llm::BackendResolution::Api => camerata_server::llm::Backend::Api,
+                _ => camerata_server::llm::Backend::Cli,
+            };
+            Ok(camerata_server::onboard::build_llm(
+                self.creds,
+                backend,
+                Some(self.usage.clone()),
+            ))
+        });
+        built.as_ref().map_err(|e| anyhow::anyhow!("{e}"))
+    }
+}
+
+#[async_trait::async_trait]
+impl camerata_server::llm::LlmPort for LazyLlm<'_> {
+    async fn complete(
+        &self,
+        req: camerata_server::llm::LlmRequest,
+    ) -> anyhow::Result<camerata_server::llm::LlmResponse> {
+        camerata_server::llm::LlmPort::complete(self.model()?, req).await
+    }
+    async fn complete_streaming(
+        &self,
+        req: camerata_server::llm::LlmRequest,
+        on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    ) -> anyhow::Result<camerata_server::llm::LlmResponse> {
+        camerata_server::llm::LlmPort::complete_streaming(self.model()?, req, on_delta).await
+    }
+    /// The recheck never batches, so nothing downcasts this to the concrete model.
+    fn as_any(&self) -> &dyn std::any::Any {
+        &()
+    }
+}
+
 fn failed(e: RecheckError) -> InspectError {
     match e {
         RecheckError::AlreadyComplete(m) => InspectError::AlreadyComplete(m),
@@ -52,20 +130,25 @@ fn failed(e: RecheckError) -> InspectError {
     }
 }
 
-/// [`run_recheck_saved`] with its credential store and seams explicit. A model handed in through
-/// `seams.llm` is the only model the recheck may ask, and only for a clone check part the flag
-/// allows.
-#[allow(clippy::too_many_arguments)]
-pub async fn recheck_saved_inspect(
+/// What a recheck derives from the saved run and the checkout, the way the inspection did.
+struct Derived {
+    run_id: String,
+    args: InspectArgs,
+    controls: camerata_server::cost_cap::RunControls,
+    sources: Vec<(String, PathBuf)>,
+    selected: Vec<camerata_server::onboard::SelectedRule>,
+    corpus: Option<camerata_rules::RuleSet>,
+    pin: camerata_server::run_store::engine_pin::EnginePin,
+    ledger_file: PathBuf,
+}
+
+/// Read the saved run and derive its inputs. Reads only: no model, no credential.
+async fn derive(
     run: &str,
     repos: &[PathBuf],
     export: Option<PathBuf>,
     max_cost_usd: Option<f64>,
-    reask: Option<usize>,
-    has_api_key: bool,
-    creds: &dyn camerata_server::credentials::CredentialStore,
-    seams: Seams<'_>,
-) -> Result<InspectOutcome, InspectError> {
+) -> Result<Derived, InspectError> {
     let project_key = match repos {
         [] => None,
         [one] => Some(camerata_server::scan_cache::state_dir::repo_state_key(one)),
@@ -94,20 +177,6 @@ pub async fn recheck_saved_inspect(
     if max_cost_usd.is_some() {
         args.max_cost_usd = max_cost_usd;
     }
-    // The export is written last, to a folder that must be there: refused before anything is read
-    // or changed.
-    let export_dir = args
-        .export
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    if !export_dir.is_dir() {
-        return Err(InspectError::Failed(format!(
-            "the folder for the export ({}) does not exist; make it first. Nothing was read or \
-             changed.",
-            export_dir.display()
-        )));
-    }
     let mut controls = args.run_controls()?;
     let sources = args.resolve_sources()?;
     let names: Vec<String> = sources.iter().map(|(n, _)| n.clone()).collect();
@@ -125,36 +194,104 @@ pub async fn recheck_saved_inspect(
         camerata_server::split_scannable_rules(selected.clone()).await;
     let pin = rs::engine_pin::EnginePin::for_run(corpus.as_ref(), &controls);
     let (_manifest, ledger_file) = args.state_paths();
+    Ok(Derived {
+        run_id,
+        args,
+        controls,
+        sources,
+        selected,
+        corpus,
+        pin,
+        ledger_file,
+    })
+}
 
-    // A model is built only when the flag could use one; a client run needs a key for it.
+/// `--recheck-saved <RUN> --dry-run`: what the recheck would do. Makes no call, reads no
+/// credential and writes nothing; prints counts only.
+pub async fn plan_saved_inspect(
+    run: &str,
+    repos: &[PathBuf],
+    reask: Option<usize>,
+) -> Result<String, InspectError> {
+    let d = derive(run, repos, None, None).await?;
+    let inputs = RecheckInputs {
+        run_id: d.run_id.clone(),
+        sources: &d.sources,
+        selected: &d.selected,
+        corpus: d.corpus.as_ref(),
+        controls: &d.controls,
+        pin: d.pin,
+        client_engagement: d.args.client_engagement,
+        ledger_file: &d.ledger_file,
+        reask: match reask {
+            Some(max_parts) => ReaskFlag::Allow { max_parts },
+            None => ReaskFlag::Off,
+        },
+    };
+    camerata_server::run_store::recheck::plan_saved_run(&inputs)
+        .await
+        .map_err(failed)
+}
+
+/// [`run_recheck_saved`] with its credential store and seams explicit. A model handed in through
+/// `seams.llm` is the only model the recheck may ask, and only for a clone check part the flag
+/// allows.
+#[allow(clippy::too_many_arguments)]
+pub async fn recheck_saved_inspect(
+    run: &str,
+    repos: &[PathBuf],
+    export: Option<PathBuf>,
+    max_cost_usd: Option<f64>,
+    reask: Option<usize>,
+    creds: &dyn camerata_server::credentials::CredentialStore,
+    seams: Seams<'_>,
+) -> Result<InspectOutcome, InspectError> {
+    let d = derive(run, repos, export, max_cost_usd).await?;
+    // The export is written last, to a folder that must be there: refused before anything is read
+    // or changed.
+    let export_dir = d
+        .args
+        .export
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    if !export_dir.is_dir() {
+        return Err(InspectError::Failed(format!(
+            "the folder for the export ({}) does not exist; make it first. Nothing was read or \
+             changed.",
+            export_dir.display()
+        )));
+    }
+    let Derived {
+        run_id,
+        args,
+        controls,
+        sources,
+        selected,
+        corpus,
+        pin,
+        ledger_file,
+    } = d;
+
+    // A model is handed to the recheck only when the flag could use one, and even then it is built
+    // (and the credential read) by its first call, which the recheck makes only once a failed
+    // clone check part is confirmed to need one (#604).
     let usage = Arc::new(camerata_server::usage_ledger::UsageLedger::new());
-    let real = match (reask, seams.llm) {
-        (Some(_), None) => {
-            super::require_api_key_for_client_inspection(args.backend, has_api_key).or_else(
-                |e| {
-                    if args.client_engagement {
-                        Err(e)
-                    } else {
-                        Ok(())
-                    }
-                },
-            )?;
-            let backend = match camerata_server::llm::resolve_backend(args.backend, has_api_key) {
-                camerata_server::llm::BackendResolution::Api => camerata_server::llm::Backend::Api,
-                _ => camerata_server::llm::Backend::Cli,
-            };
-            Some(camerata_server::onboard::build_llm(
-                creds,
-                backend,
-                Some(usage),
-            ))
-        }
+    let lazy = match (reask, seams.llm) {
+        (Some(_), None) => Some(LazyLlm {
+            creds,
+            backend: args.backend,
+            client_engagement: args.client_engagement,
+            usage,
+            notice: seams.preflight_sink,
+            built: std::sync::OnceLock::new(),
+        }),
         _ => None,
     };
-    let llm: Option<&dyn camerata_server::llm::LlmPort> = match (reask, seams.llm, real.as_ref()) {
+    let llm: Option<&dyn camerata_server::llm::LlmPort> = match (reask, seams.llm, lazy.as_ref()) {
         (None, _, _) => None,
         (Some(_), Some(scripted), _) => Some(scripted),
-        (Some(_), None, Some(real)) => Some(real),
+        (Some(_), None, Some(lazy)) => Some(lazy),
         (Some(_), None, None) => None,
     };
     let inputs = RecheckInputs {
@@ -205,7 +342,45 @@ pub async fn recheck_saved_inspect(
     {
         Ok(released) => released,
         Err(e) => {
-            // Nothing is changed: the store puts the run's record back when it is dropped.
+            // The release gate alone refused (the engine's own checks all passed, or the recheck
+            // would have ended before here): the finished work is saved and the run ends as a
+            // normal inspection ends when its gate blocks, with the client export held. The
+            // owner's review of what the gate names happens on the saved run.
+            if matches!(e, InspectError::ReleaseBlocked(_)) {
+                // A held run whose gate now refuses for another reason stops reading as held
+                // BEFORE its report is replaced (fail closed against a kill or a failed final
+                // write after the replacement).
+                if super::export_refusal_of(&e) != ExportRefusal::HeldForDecisions {
+                    if let Err(werr) = store.demote_held_to_export_refused() {
+                        return Err(InspectError::Failed(format!(
+                            "the release gate refused and the run's record could not be updated \
+                             ({werr}); nothing was saved and the run is left as it was found"
+                        )));
+                    }
+                }
+                let report_path = store.dir().join(rs::REPORT_FILE);
+                if let Err(werr) = rs::write_report(&report_path, &report) {
+                    return Err(InspectError::Failed(format!(
+                        "the release gate refused and the rechecked report could not be saved \
+                         ({}: {werr}); the run is left as it was found",
+                        report_path.display()
+                    )));
+                }
+                save_ledger(&ledger_file, &report.ledger);
+                if let Err(werr) =
+                    camerata_server::failure_report::write(&ledger_file, &failure_report)
+                {
+                    eprintln!("camerata inspect: could not write the failure report: {werr}");
+                }
+                store.keep_changes();
+                // The finish below writes the whole record, the rerun and its note included, so
+                // it is the one write whose failure is said (once, by `finish_run`).
+                let _committed = store.commit_recheck(rerun);
+                finish_run(Some(&store), &report, false, super::export_refusal_of(&e));
+                return Err(e);
+            }
+            // Any other refusal changes nothing: the store puts the run's record back when it
+            // is dropped.
             let run_notes = store.record().notes;
             return Err(match e {
                 InspectError::Incomplete(refusal) => {
@@ -260,8 +435,10 @@ pub async fn recheck_saved_inspect(
         eprintln!("camerata inspect: could not write the failure report: {e}");
     }
     store.keep_changes();
-    store.commit_recheck(rerun);
-    finish_run(Some(&store), &report, true);
+    // The finish writes the whole record, the rerun and its note included: its failure is the one
+    // that is said (once, by `finish_run`).
+    let _committed = store.commit_recheck(rerun);
+    finish_run(Some(&store), &report, true, ExportRefusal::None);
     let run_notes = store.record().notes;
     let release_gate = format!(
         "release gate: passed ({} checks)",
@@ -291,4 +468,60 @@ pub async fn recheck_saved_inspect(
         run_id: Some(run_id),
         run_notes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use camerata_server::credentials::{CredentialError, CredentialStore};
+    use camerata_server::llm::{LlmPort, LlmRequest, ProjectBackend};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    struct Counting(AtomicUsize);
+
+    impl CredentialStore for Counting {
+        fn set(&self, _: &str, _: &str) -> Result<(), CredentialError> {
+            Ok(())
+        }
+        fn get(&self, _: &str) -> Result<Option<String>, CredentialError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }
+        fn delete(&self, _: &str) -> Result<(), CredentialError> {
+            Ok(())
+        }
+    }
+
+    /// The key is read by the first call and not before: building the model asks nothing, the
+    /// first call prints one line saying why a key is needed and then reads it, and a later call
+    /// neither prints again nor fails differently.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn the_key_is_read_only_by_the_first_call_after_one_printed_line() {
+        let _no_keychain = camerata_test_env::EnvGuard::set("CAMERATA_NO_KEYCHAIN", "1");
+        let _no_key = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+        let store = Counting(AtomicUsize::new(0));
+        let said: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let sink = |text: &str| said.lock().unwrap().push(text.to_string());
+        let lazy = LazyLlm {
+            creds: &store,
+            backend: ProjectBackend::Api,
+            client_engagement: true,
+            usage: Arc::new(camerata_server::usage_ledger::UsageLedger::new()),
+            notice: &sink,
+            built: std::sync::OnceLock::new(),
+        };
+        assert_eq!(store.0.load(Ordering::SeqCst), 0, "built, nothing asked");
+        assert!(said.lock().unwrap().is_empty());
+        let first = lazy.complete(LlmRequest::new("x".to_string())).await;
+        assert!(first.is_err(), "a client run with no key refuses the call");
+        assert!(store.0.load(Ordering::SeqCst) >= 1, "the key was read");
+        assert_eq!(said.lock().unwrap().len(), 1, "one line, once");
+        assert!(said.lock().unwrap()[0].contains("API key"));
+        let asked = store.0.load(Ordering::SeqCst);
+        let _ = lazy.complete(LlmRequest::new("y".to_string())).await;
+        assert_eq!(store.0.load(Ordering::SeqCst), asked, "not read again");
+        assert_eq!(said.lock().unwrap().len(), 1, "not said again");
+    }
 }

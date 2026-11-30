@@ -306,8 +306,13 @@ pub(crate) fn sanitize_finding_text(finding: &Finding) -> Finding {
     // Zero-width characters are stripped and secrets redacted below; nothing is rewritten.
     f.snippet = strip_zero_width(&f.snippet).into_owned();
     f.detail = client_detail(&strip_zero_width(&f.detail));
-    for v in f.captures.values_mut() {
+    for (name, v) in f.captures.iter_mut() {
         *v = strip_zero_width(v).into_owned();
+        // The severity notes are model-written prose the exporters print: the same house
+        // punctuation as every other model-written field, at this one ingestion point.
+        if name == crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE {
+            *v = client_prose(v);
+        }
     }
     // The three free-text fields this sanitizer used to miss, all of which reach the client:
     // the model-written fix (`fix_specific`), every absorbed evidence site's snippet, and the
@@ -1760,8 +1765,7 @@ pub fn build_report_json_with_counts(
     // The box lists only places that are First by the one place rule: a do-now row at a place
     // another row holds for a decision is not First, so the box is empty exactly when no problem
     // is First.
-    let mut buckets_at: std::collections::HashMap<(&str, &str, usize, &str), Vec<&str>> =
-        std::collections::HashMap::new();
+    let mut buckets_at: std::collections::HashMap<_, Vec<&str>> = std::collections::HashMap::new();
     for f in matrix
         .do_now
         .iter()
@@ -1773,7 +1777,11 @@ pub fn build_report_json_with_counts(
     {
         buckets_at
             .entry(crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .or_default()
             .push(f.bucket.as_str());
@@ -1784,7 +1792,11 @@ pub fn build_report_json_with_counts(
         }
         let first_place = buckets_at
             .get(&crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .is_some_and(|b| {
                 crate::review_tree::class_of_place(b.iter().copied())

@@ -51,6 +51,9 @@ async fn rebuilt_requests_have_the_digests_the_scan_sent_for_many_candidates_bat
                 judge_model: JUDGE,
                 corpus: Some(&corpus),
                 run_dir: dir.path(),
+                original: crate::onboard::clone_advisory::redo::OriginalReader::Current,
+                final_attempt: None,
+                sealed_at: None,
             },
             set,
         )

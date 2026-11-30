@@ -306,6 +306,13 @@ pub struct RedonePart {
     pub batches: usize,
     /// How many of them were asked again (the rest were read from their stored replies).
     pub asked_again: usize,
+    /// When this recheck made its first re-ask, and the run's attempt number then. Every stored
+    /// call of the part's batches recorded at or after that time is this recheck's own, never
+    /// what the first build applied. Absent when nothing was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasked_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasked_attempt: Option<u32>,
     pub how: RedoHow,
 }
 

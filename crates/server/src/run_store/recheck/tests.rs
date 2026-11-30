@@ -17,12 +17,14 @@ use crate::onboard::clone_advisory::{judge_clone_candidates, JudgeRequest, Verdi
 use crate::onboard::Finding;
 use crate::review_tree::FlaggedBy;
 use crate::run_store::engine_pin::BuildId;
-use crate::run_store::finish_run;
 use crate::run_store::journal::JournalLlm;
+use crate::run_store::{finish_run, ExportRefusal};
 use crate::scan_ledger::{ScanLedger, INTEGRITY_PASS_PREFIX};
 
 const RULE: CloneRule = CloneRule::SingleSourceLogic;
 const REPO: &str = "o/r";
+/// The build that made the real saved run: its clone judge parse is the original one.
+const LEGACY_BUILD: &str = "a7e1e1d55864e003f5f20ace0ff6e0577b2cb96f";
 const BUILD_A: &str = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
 
 fn discount(func: &str, rate: &str) -> String {
@@ -123,9 +125,13 @@ fn asked(req: &LlmRequest) -> Vec<String> {
 /// One verdict object per candidate: what the first build's reader turned down and the current
 /// one merges.
 fn disjoint_objects(ids: &[String]) -> String {
+    disjoint_objects_with(ids, "same_decision")
+}
+
+fn disjoint_objects_with(ids: &[String], word: &str) -> String {
     ids.iter()
         .map(|id| {
-            serde_json::json!({"verdicts": [{"id": id, "verdict": "same_decision",
+            serde_json::json!({"verdicts": [{"id": id, "verdict": word,
                 "concept": "the discount"}]})
             .to_string()
         })
@@ -339,7 +345,14 @@ async fn saved_run(spec: Spec) -> Saved {
     }
     if spec.partly_judged {
         // A confirmed row of the rule: the first build judged part of it.
-        rows.push(finding(RULE.id(), "src/cart/total.ts", 1));
+        // A clone-tool row that names no candidate: it cannot be tied to a batch. (A row of the
+        // rule's id with no clone tool is a finder row and is never read.)
+        let mut row = finding(RULE.id(), "src/cart/total.ts", 1);
+        row.preview_tool = Some(crate::onboard::architectural::ARCH_PREVIEW_TOOL.to_string());
+        row.captures.insert("concept".to_string(), "x".to_string());
+        row.captures
+            .insert("family".to_string(), "no-such-family".to_string());
+        rows.push(row);
     }
     let mut report = report_of(&rows);
     report.conventions = records;
@@ -349,7 +362,7 @@ async fn saved_run(spec: Spec) -> Saved {
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
     let ledger_file = state.0.path().join("o-r.ledger.json");
     std::fs::write(&ledger_file, serde_json::to_vec(&sealed.ledger).unwrap()).unwrap();
-    finish_run(&store, &sealed, false);
+    finish_run(&store, &sealed, false, ExportRefusal::None).unwrap();
     let run_id = store.run_id();
     drop(store);
     // The run was made by an older build.
@@ -806,7 +819,7 @@ async fn the_run_the_ledger_and_the_report_state_both_builds_and_what_reran() {
         .expect("Start here has a How this was done row");
     assert!(cell.contains(a) && cell.contains(b.as_str()), "{cell}");
     // The run's own record keeps it once the export is written.
-    done.store.commit_recheck(done.record.clone());
+    done.store.commit_recheck(done.record.clone()).unwrap();
     let record = read_record(&saved.run_id).unwrap();
     assert_eq!(record.reruns.len(), 1);
     assert_eq!(
@@ -1002,6 +1015,31 @@ fn a_ledger_file_that_is_not_the_reports_ledger_is_refused() {
     assert!(why.contains("does not match"), "{why}");
 }
 
+/// The first build saves its ledger file BEFORE it seals, and the seal rebuilds the review tree
+/// (which records the fix merge and the place merge in the report's ledger). A run written in
+/// that order has a ledger file without those two blocks as the seal left them, and it must load.
+#[test]
+fn a_ledger_file_written_before_the_seal_rebuilt_the_tree_still_loads() {
+    let sealed = report_of(&[finding("SEC-X-1", "a.ts", 1)]).seal();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(REPORT_FILE),
+        serde_json::to_vec(&sealed).unwrap(),
+    )
+    .unwrap();
+    let mut file: serde_json::Value = serde_json::to_value(&sealed.ledger).unwrap();
+    let o = file.as_object_mut().unwrap();
+    assert!(
+        o.contains_key("fix_merge") && o.contains_key("place_merge"),
+        "the seal recorded both blocks"
+    );
+    o.remove("fix_merge");
+    o.remove("place_merge");
+    let ledger = dir.path().join("l.json");
+    std::fs::write(&ledger, serde_json::to_vec(&file).unwrap()).unwrap();
+    load_saved_report(dir.path(), &ledger).expect("loads");
+}
+
 /// The ledger stage checks are the first build's: a stage failure it stored stays as saved, and a
 /// stage it never checked (one added after the convention check) is not checked by the recheck.
 #[test]
@@ -1038,6 +1076,8 @@ fn the_how_this_was_done_sentence_is_exactly_the_owners_text_for_each_variant() 
         candidates: 16,
         batches: 1,
         asked_again: 0,
+        reasked_from: None,
+        reasked_attempt: None,
         how,
     };
     assert_eq!(RecheckDetail::default().sentence(a, b), base);
@@ -1318,4 +1358,1529 @@ async fn a_re_asked_clone_check_part_on_an_older_run_is_listed_with_its_model() 
         "{:?}",
         judge.usage.models
     );
+}
+
+// ── A clone check part judged in part, batch by batch (#594) ─────────────────────────────────
+
+/// The family id a candidate's rows carry (`captures["family"]`).
+fn family_of(id: &str) -> String {
+    id.strip_prefix(&format!("{}:", RULE.id()))
+        .unwrap_or(id)
+        .to_string()
+}
+
+/// One function whose statements follow a sequence unique to family `i`, so no two families share
+/// a run of tokens long enough to be one clone candidate.
+fn shaped_body(i: usize, name: &str, rate: &str) -> String {
+    let shapes = [
+        "  const v = order.a * user.b;\n",
+        "  if (order.a > user.b) {\n    return order.c;\n  }\n",
+        "  total = total + order.a - user.b;\n",
+        "  for (const x of order.items) {\n    total += x.p;\n  }\n",
+        "  if (user.a && !order.b) {\n    total = 0;\n  }\n",
+        "  total = order.a ? user.b : order.c;\n",
+    ];
+    let mut s = (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut out = format!("export function {name}(order, user) {{\n  let total = {rate};\n");
+    for _ in 0..14 {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.push_str(shapes[(s % 6) as usize]);
+    }
+    out.push_str("  return total;\n}\n");
+    out
+}
+
+/// A decision written twice in each of `n` structurally different shapes, so the clone search finds
+/// `n` candidates for the rule.
+fn many_family_repo(n: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let g = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    g(&["init", "-q", "-b", "main"]);
+    g(&["config", "user.email", "t@example.com"]);
+    g(&["config", "user.name", "T"]);
+    for i in 0..n {
+        std::fs::create_dir_all(dir.path().join(format!("src/a{i}"))).unwrap();
+        std::fs::create_dir_all(dir.path().join(format!("src/b{i}"))).unwrap();
+        std::fs::write(
+            dir.path().join(format!("src/a{i}/total.ts")),
+            shaped_body(i, &format!("applyA{i}"), "0.2"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join(format!("src/b{i}/summary.ts")),
+            shaped_body(i, &format!("quoteB{i}"), "0.15"),
+        )
+        .unwrap();
+    }
+    g(&["add", "."]);
+    g(&["commit", "-q", "-m", "decisions, written twice"]);
+    dir
+}
+
+/// Give the stored calls of a quarantined run the several attempts a resumed run holds: every
+/// stored call is from attempt 5 (the final one, which sealed the saved report); batches 1 and 3
+/// also hold an earlier answer from attempt 3 that the final attempt superseded (stored in an
+/// slot after the final one but with an earlier time, so only the time orders them); the
+/// delta batch gets its own attempts by `third`.
+fn shape_attempts(store: &RunStore, log: &AskLog, batches: &[Vec<String>], third: Third) {
+    use crate::run_store::journal::EntryStatus;
+    let at = |day: u32| format!("2026-11-{day:02}T10:00:00Z");
+    for mut file in call_files(store) {
+        let Some((_, want)) = log.iter().find(|(k, _)| *k == file.key) else {
+            continue;
+        };
+        let first_ask = log.iter().find(|(_, w)| w == want).map(|(k, _)| k.clone());
+        for entry in file.entries.values_mut() {
+            entry.attempt = 5;
+            entry.at = at(26);
+        }
+        let save = |file: &crate::run_store::journal::CallFile| {
+            std::fs::write(
+                store.dir().join("calls").join(format!("{}.json", file.key)),
+                serde_json::to_vec(file).unwrap(),
+            )
+            .unwrap();
+        };
+        let template = file.entries.values().next().cloned();
+        let (Some(template), true) = (template, first_ask.as_deref() == Some(file.key.as_str()))
+        else {
+            save(&file);
+            continue;
+        };
+        let mut extra: Vec<(u32, u32, String)> = Vec::new();
+        if *want == batches[0] {
+            let one = serde_json::json!({"verdicts": [{"id": want[0], "verdict": "same_decision",
+                "concept": "the discount"}]});
+            extra.push((3, 24, one.to_string()));
+        } else if *want == batches[2] {
+            extra.push((3, 24, disjoint_objects_with(want, "different")));
+        } else if *want == batches[1] {
+            match third {
+                Third::QuarantinedUnreadableDelta => {
+                    extra.push((3, 24, "no verdicts".to_string()));
+                    extra.push((4, 25, "still none".to_string()));
+                }
+                Third::QuarantinedAnsweredAfterSeal => {
+                    extra.push((3, 24, "no verdicts".to_string()));
+                    extra.push((4, 25, "still none".to_string()));
+                    // After the seal (day 27) and made by a later attempt: Done, and readable.
+                    extra.push((7, 28, disjoint_objects_with(want, "same_decision")));
+                }
+                Third::QuarantinedEarliestReads => {
+                    extra.push((3, 24, disjoint_objects_with(want, "same_decision")));
+                    extra.push((4, 25, "no verdicts".to_string()));
+                }
+                _ => {}
+            }
+        }
+        let first_free = file.entries.keys().max().map_or(0, |m| m + 1);
+        for (next, (attempt, day, text)) in (first_free..).zip(extra) {
+            let mut entry = template.clone();
+            entry.attempt = attempt;
+            entry.at = at(day);
+            entry.status = if attempt == 7 {
+                EntryStatus::Done
+            } else {
+                EntryStatus::Rejected
+            };
+            if let Some(r) = entry.response.as_mut() {
+                r.text = text;
+            }
+            file.entries.insert(next, entry);
+        }
+        save(&file);
+    }
+}
+
+/// What the first build left of the third batch of [`three_batch_run`].
+#[derive(Clone, Copy, PartialEq)]
+enum Third {
+    /// The a7e1e1d5 shape: batch 1 answered `different` for all (no rows), batch 2 answered with
+    /// prose the old reader turned down (now read as `different`), batch 3 answered `unsure` for
+    /// its first candidate and `different` for the rest (held rows), and the finish of that build
+    /// set EVERY stored reply to Rejected.
+    QuarantinedDifferent,
+    /// As above, but the delta batch now reads as confirmed.
+    QuarantinedConfirmed,
+    /// As above, but no stored entry of the delta batch reads (three attempts of prose).
+    QuarantinedUnreadableDelta,
+    /// As above, but only the delta batch's EARLIEST entry (attempt 3) reads now.
+    QuarantinedEarliestReads,
+    /// The delta batch holds [unusable a3, unusable a4, unusable a5, done a7]: a7 is a recheck's
+    /// own re-ask, made after the saved report was sealed (at the end of attempt 5), and the
+    /// run's record names attempt 7 as its latest.
+    QuarantinedAnsweredAfterSeal,
+    /// Prose nothing reads.
+    Unreadable,
+    /// A reply the current reader reads, for every candidate.
+    Readable,
+    /// A reply the current reader reads for all but one of its candidates.
+    Partial,
+    /// The scan never batched the candidates this way: its verdict cache held the first candidate,
+    /// so its batches are shifted by one and none of the rebuilt keys 1 to 3 has a stored call.
+    Shifted,
+}
+
+/// Each request a scripted model saw: its digest and the candidate ids it asked about.
+type AskLog = Vec<(String, Vec<String>)>;
+
+struct ThreeBatches {
+    saved: Saved,
+    /// The candidate ids of each batch, in the order asked.
+    batches: Vec<Vec<String>>,
+    /// The rows the first build saved for the rule (the good batch's), as saved.
+    saved_rows: Vec<Finding>,
+}
+
+/// A saved run with three judge batches for one rule, the way the scan leaves it: batch 1 was
+/// answered with good verdicts and merged (one candidate judged `different`, one `unsure`, the
+/// rest `same_decision`); batch 2 was answered with prose the first build's reader turned down
+/// and the current one reads; batch 3 was answered with prose nothing reads, unless
+/// `Third::Readable`.
+async fn three_batch_run(third: Third) -> ThreeBatches {
+    three_batch_run_with(third, 0, false).await
+}
+
+/// [`three_batch_run`] with `finder` finder rows of the rule's id in the saved report, sealed with
+/// the rest (no clone tool, finder captures, no family). With `borrow_family` the first carries
+/// the family of a candidate of the second batch anyway, which a finder row must never be read as.
+async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) -> ThreeBatches {
+    let state = state_dir();
+    let repo = many_family_repo(22);
+    let store = new_run(repo.path());
+    let files = rule_files(repo.path());
+    let armed: std::collections::HashSet<&str> = [RULE.id()].into_iter().collect();
+    let mut set = camerata_checks::clone_rules::candidates(&files, &armed);
+    let ids: Vec<String> = set.by_rule[&RULE].iter().map(|c| c.id.clone()).collect();
+    if third == Third::Shifted {
+        // The verdict cache served the first candidate: the scan batched the rest.
+        set.by_rule.get_mut(&RULE).unwrap().remove(0);
+    }
+    let size = crate::onboard::clone_advisory::BATCH_SIZE;
+    assert!(
+        ids.len() > 2 * size + 1 && ids.len() <= 3 * size,
+        "the fixture holds three batches of candidates: {}",
+        ids.len()
+    );
+    let batches: Vec<Vec<String>> = ids.chunks(size).map(<[String]>::to_vec).collect();
+    let judge_model = store.record().pin.unwrap().clone_judge_model;
+    let first = if third == Third::Shifted {
+        ids[1..=size].to_vec()
+    } else {
+        batches[0].clone()
+    };
+    let quarantined = matches!(
+        third,
+        Third::QuarantinedDifferent
+            | Third::QuarantinedConfirmed
+            | Third::QuarantinedUnreadableDelta
+            | Third::QuarantinedEarliestReads
+            | Third::QuarantinedAnsweredAfterSeal
+    );
+    let last = batches[2].clone();
+    let log: Arc<std::sync::Mutex<AskLog>> = Arc::default();
+    let seen = log.clone();
+    let stub = Counting::with(move |req| {
+        let want = asked(req);
+        seen.lock()
+            .unwrap()
+            .push((crate::run_store::journal::request_key(req), want.clone()));
+        if quarantined && (want == first || want == last) {
+            let verdicts: Vec<serde_json::Value> = want
+                .iter()
+                .enumerate()
+                .map(|(i, id)| {
+                    let word = if want == last && i == 0 {
+                        "unsure"
+                    } else {
+                        "different"
+                    };
+                    serde_json::json!({"id": id, "verdict": word, "concept": "the discount"})
+                })
+                .collect();
+            serde_json::json!({ "verdicts": verdicts }).to_string()
+        } else if !quarantined && want == first {
+            let verdicts: Vec<serde_json::Value> = want
+                .iter()
+                .enumerate()
+                .map(|(i, id)| {
+                    // One held candidate: the rest judged different, so no saved row sits at
+                    // a place a fresh row of another candidate would land on.
+                    let word = if i == 1 { "unsure" } else { "different" };
+                    serde_json::json!({"id": id, "verdict": word, "concept": "the discount"})
+                })
+                .collect();
+            serde_json::json!({ "verdicts": verdicts }).to_string()
+        } else {
+            "I cannot give verdicts for these.".to_string()
+        }
+    });
+    let journal = JournalLlm::new(&stub, store.clone());
+    let mut cache = VerdictCache::default();
+    let outcome = crate::prompt_frame::with_seed(
+        Some(store.nonce_seed()),
+        judge_clone_candidates(
+            Some(&journal),
+            JudgeRequest {
+                repo: REPO,
+                files: &files,
+                set,
+                judge_model: &judge_model,
+                corpus: None,
+                unavailable_reason: "",
+            },
+            &mut cache,
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(outcome.failed.len(), 1, "the judge failed in part");
+    assert!(
+        outcome.not_assessed.is_empty(),
+        "a part judged in part saves confirmed rows"
+    );
+    // The first build turned the replies of batches 2 and 3 down; the current reader may read
+    // them. Each stored call is matched to its batch by the ids it asked about.
+    let log = log.lock().unwrap().clone();
+    for mut file in call_files(&store) {
+        let Some((_, want)) = log.iter().find(|(k, _)| *k == file.key) else {
+            continue;
+        };
+        if quarantined && *want != batches[1] {
+            for entry in file.entries.values_mut() {
+                entry.status = crate::run_store::journal::EntryStatus::Rejected;
+                if *want == batches[0] {
+                    // The original parse read it through a markdown fence.
+                    if let Some(r) = entry.response.as_mut() {
+                        r.text = format!("```json\n{}\n```", r.text);
+                    }
+                }
+            }
+            std::fs::write(
+                store.dir().join("calls").join(format!("{}.json", file.key)),
+                serde_json::to_vec(&file).unwrap(),
+            )
+            .unwrap();
+            continue;
+        }
+        let text = if *want == batches[1]
+            && matches!(
+                third,
+                Third::QuarantinedUnreadableDelta
+                    | Third::QuarantinedEarliestReads
+                    | Third::QuarantinedAnsweredAfterSeal
+            ) {
+            None
+        } else if *want == batches[1] {
+            let word = if third == Third::QuarantinedDifferent {
+                "different"
+            } else {
+                "same_decision"
+            };
+            Some(disjoint_objects_with(&batches[1], word))
+        } else if *want == batches[2] && third == Third::Readable {
+            Some(disjoint_objects(&batches[2]))
+        } else if *want == batches[2] && third == Third::Partial {
+            Some(disjoint_objects(&batches[2][..batches[2].len() - 1]))
+        } else {
+            None
+        };
+        if let Some(text) = text {
+            for entry in file.entries.values_mut() {
+                if let Some(r) = entry.response.as_mut() {
+                    r.text = text.clone();
+                }
+                if quarantined {
+                    entry.status = crate::run_store::journal::EntryStatus::Rejected;
+                }
+                if third == Third::Partial && *want == batches[2] {
+                    // Turned down whole, so the journal asks again rather than replays it.
+                    entry.status = crate::run_store::journal::EntryStatus::Rejected;
+                }
+            }
+            std::fs::write(
+                store.dir().join("calls").join(format!("{}.json", file.key)),
+                serde_json::to_vec(&file).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    if quarantined {
+        shape_attempts(&store, &log, &batches, third);
+    }
+    let mut rows = vec![finding("SEC-NO-RAW-SQL-1", "src/db.ts", 20)];
+    rows.extend(outcome.findings.clone());
+    for i in 0..finder {
+        let mut row = finding(RULE.id(), &format!("src/finder{i}.ts"), i + 1);
+        row.captures
+            .insert("finder-piece".to_string(), format!("piece-{i}"));
+        row.captures
+            .insert("stage1_verdict".to_string(), "confirmed".to_string());
+        if borrow_family && i == 0 {
+            row.captures
+                .insert("family".to_string(), family_of(&batches[1][0]));
+        }
+        rows.push(row);
+    }
+    let mut ledger = ScanLedger::new();
+    crate::onboard::clone_advisory::record_in_ledger(&mut ledger, REPO, &outcome);
+    let mut report = report_of(&rows);
+    report.failed_passes = outcome.failed.clone();
+    report.ledger = ledger;
+    if quarantined {
+        // The first build's last attempt (day 26) sealed the report on day 27.
+        report.provenance.finished_at = "2026-11-27T10:00:00Z".to_string();
+    }
+    // Sealed twice: a saved report's rows already carry the roles the seal's grouping gave them,
+    // so the recheck's own seal leaves them as they are.
+    let sealed = report.seal().into_inner().seal();
+    // The rows as the first build saved them: sealed, with their keys.
+    let saved_rows: Vec<Finding> = sealed
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == RULE.id())
+        .cloned()
+        .collect();
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
+    let ledger_file = state.0.path().join("o-r.ledger.json");
+    std::fs::write(&ledger_file, serde_json::to_vec(&sealed.ledger).unwrap()).unwrap();
+    finish_run(&store, &sealed, false, ExportRefusal::None).unwrap();
+    let run_id = store.run_id();
+    drop(store);
+    let path = crate::run_store::runs_dir().join(&run_id).join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let build = if quarantined { LEGACY_BUILD } else { BUILD_A };
+    if quarantined {
+        // The run was resumed up to its fifth attempt, which sealed the saved report.
+        v["attempt"] = serde_json::json!(if third == Third::QuarantinedAnsweredAfterSeal {
+            7
+        } else {
+            5
+        });
+    }
+    v["pin"]["build"]["commit"] = serde_json::json!(build);
+    v["pin"]["build"]["dirty"] = serde_json::json!(false);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    ThreeBatches {
+        saved: Saved {
+            run_id,
+            repo,
+            ledger_file,
+            _state: state,
+        },
+        batches,
+        saved_rows,
+    }
+}
+
+/// The saved files a refused recheck must leave as they were.
+fn saved_bytes(saved: &Saved) -> Vec<Vec<u8>> {
+    let dir = crate::run_store::runs_dir().join(&saved.run_id);
+    [
+        dir.join(REPORT_FILE),
+        dir.join("run.json"),
+        saved.ledger_file.clone(),
+    ]
+    .iter()
+    .map(|p| std::fs::read(p).unwrap())
+    .collect()
+}
+
+/// Change the saved report's rows in place, leaving everything else (the seal's inputs, the
+/// ledger) as saved.
+fn edit_saved_findings(dir: &std::path::Path, edit: impl FnOnce(&mut Vec<serde_json::Value>)) {
+    let path = dir.join(REPORT_FILE);
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let rows = v["findings"].as_array_mut().unwrap();
+    edit(rows);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+/// The good batch's rows after the recheck are the saved rows, field for field (matched by place,
+/// since the re-seal may order the rows differently).
+fn assert_rows_as_saved(kept: &[&Finding], saved: &[Finding]) {
+    assert_eq!(kept.len(), saved.len(), "the same number of rows");
+    for was in saved {
+        let was = serde_json::to_value(was).unwrap();
+        let now = kept
+            .iter()
+            .map(|f| serde_json::to_value(f).unwrap())
+            .find(|n| n["path"] == was["path"] && n["line"] == was["line"])
+            .expect("a saved row is still there");
+        let differing: Vec<String> = was
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, v)| now.get(k.as_str()) != Some(*v))
+            .map(|(k, v)| format!("{k}: {v} -> {:?}", now.get(k.as_str())))
+            .collect();
+        assert!(
+            differing.is_empty() && now == was,
+            "a saved row changed: {differing:?}; was role {:?} now role {:?} at {} {}; saved count {}",
+            was.get("group_role"),
+            now.get("group_role"),
+            was["path"],
+            was["line"],
+            saved.len()
+        );
+    }
+}
+
+fn rows_of_families<'a>(report: &'a ScanReport, ids: &[String]) -> Vec<&'a Finding> {
+    let fams: std::collections::HashSet<String> = ids.iter().map(|i| family_of(i)).collect();
+    clone_rows(report)
+        .into_iter()
+        .filter(|f| {
+            f.captures
+                .get("family")
+                .is_some_and(|fam| fams.contains(fam))
+        })
+        .collect()
+}
+
+/// Without the flag the unreadable batch refuses the recheck, naming it; nothing is asked and no
+/// saved file changes.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_part_with_an_unreadable_batch_refuses_naming_it_and_changes_nothing() {
+    let run = three_batch_run(Third::Unreadable).await;
+    let before = saved_bytes(&run.saved);
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        why.contains("batch 3 of 3"),
+        "names the unreadable batch: {why}"
+    );
+    assert!(
+        !why.contains("batch 1 of 3") && !why.contains("batch 2 of 3"),
+        "names only the batch left: {why}"
+    );
+    assert!(!why.contains("Resume the run"), "{why}");
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(saved_bytes(&run.saved), before, "saved files untouched");
+}
+
+/// With the flag: exactly one call (the unreadable batch), the good batch's saved rows are
+/// byte-identical, the rejected-but-readable batch's verdicts are added with no call, and no
+/// candidate has a second row.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn with_the_flag_one_call_is_made_good_rows_stay_and_the_readable_batch_is_added() {
+    let run = three_batch_run(Third::Unreadable).await;
+    let log: Arc<std::sync::Mutex<Vec<Vec<String>>>> = Arc::default();
+    let seen = log.clone();
+    let llm = Counting::with(move |req| {
+        seen.lock().unwrap().push(asked(req));
+        disjoint_objects(&asked(req))
+    });
+    let done = recheck(&run.saved, ReaskFlag::Allow { max_parts: 5 }, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 1, "only the unreadable batch is asked");
+    assert_eq!(
+        log.lock().unwrap().as_slice(),
+        &[run.batches[2].clone()],
+        "and it asks only about its own candidates"
+    );
+    let report = &done.report;
+    assert!(
+        report.failed_passes.is_empty(),
+        "{:?}",
+        report.failed_passes
+    );
+    // The good batch's saved rows, byte for byte.
+    let kept = rows_of_families(report, &run.batches[0]);
+    assert_rows_as_saved(&kept, &run.saved_rows);
+    // The rejected-but-readable batch and the asked batch got their rows, once each.
+    for batch in [&run.batches[1], &run.batches[2]] {
+        // (The collapse may fold rows of different candidates into one survivor.)
+        assert!(
+            !rows_of_families(report, batch).is_empty(),
+            "the batch's candidates are judged"
+        );
+    }
+    // No candidate is merged twice: a (family, path, line) row occurs once.
+    let mut seen_rows = std::collections::HashSet::new();
+    for f in clone_rows(report) {
+        let key = (
+            f.captures.get("family").cloned(),
+            f.path.clone(),
+            f.line,
+            f.needs_review,
+        );
+        assert!(seen_rows.insert(key.clone()), "a second row for {key:?}");
+    }
+    assert!(
+        clone_rows(report)
+            .iter()
+            .all(|f| !matches!(f.kind, Some(FindingKind::NotAssessed(_)))),
+        "the part is settled: no not-assessed row"
+    );
+}
+
+/// With only a good batch and a rejected-but-readable one, the part is settled from the run's own
+/// stored replies: zero calls, nothing left unfinished.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_good_batch_and_readable_ones_finish_with_zero_calls() {
+    let run = three_batch_run(Third::Readable).await;
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    let kept = rows_of_families(&done.report, &run.batches[0]);
+    assert_rows_as_saved(&kept, &run.saved_rows);
+}
+
+/// A saved row of a candidate whose batch was never merged cannot be tied to the batches: a second
+/// row would follow, so the recheck refuses rather than guess.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_saved_row_for_a_candidate_of_an_unmerged_batch_refuses_naming_the_part() {
+    let run = three_batch_run(Third::Readable).await;
+    let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
+    edit_saved_findings(&dir, |rows| {
+        let mut stray = rows[1].clone();
+        stray["captures"]["family"] = serde_json::json!(family_of(&run.batches[1][0]));
+        rows.push(stray);
+    });
+    let before = saved_bytes(&run.saved);
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(why.contains(RULE.id()) && why.contains("judged"), "{why}");
+    assert!(!why.contains("Resume the run"), "{why}");
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(saved_bytes(&run.saved), before);
+}
+
+/// A good batch whose confirmed candidate has no saved row cannot be tied either: refused.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_good_batch_whose_confirmed_candidate_has_no_saved_row_refuses() {
+    let run = three_batch_run(Third::Readable).await;
+    let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
+    let gone = family_of(&run.batches[0][1]);
+    edit_saved_findings(&dir, |rows| {
+        rows.retain(|r| r["captures"]["family"] != serde_json::json!(gone));
+    });
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(why.contains(RULE.id()), "{why}");
+    assert_eq!(llm.calls(), 0);
+}
+
+/// A stored reply that covers all but one of a batch's candidates does not settle it: without
+/// the flag the recheck refuses, naming the batch and what is left, and changes nothing.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_stored_reply_that_misses_a_candidate_does_not_settle_its_batch() {
+    let run = three_batch_run(Third::Partial).await;
+    let before = saved_bytes(&run.saved);
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(why.contains("batch 3 of 3"), "{why}");
+    let n = run.batches[2].len();
+    assert!(
+        why.contains(&format!("{} of {n}", n - 1)),
+        "names what the stored reply covers: {why}"
+    );
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(saved_bytes(&run.saved), before);
+}
+
+/// With the flag the partly read batch is asked once; a reply that is still partial refuses,
+/// naming the batch and the count left, and the saved files stay as they were.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_re_asked_reply_that_is_still_partial_refuses_naming_the_count_left() {
+    let run = three_batch_run(Third::Partial).await;
+    let before = saved_bytes(&run.saved);
+    let llm = Counting::with(|req| {
+        let ids = asked(req);
+        disjoint_objects(&ids[..ids.len() - 1])
+    });
+    let Err(RecheckError::Refused(why)) =
+        recheck(&run.saved, ReaskFlag::Allow { max_parts: 5 }, &llm).await
+    else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(llm.calls(), 1);
+    let n = run.batches[2].len();
+    assert!(
+        why.contains("batch 3 of 3") && why.contains(&format!("1 of {n} candidates left")),
+        "{why}"
+    );
+    assert_eq!(saved_bytes(&run.saved), before);
+}
+
+/// The scan batched only the candidates its verdict cache did not hold; the run does not record
+/// which those were, so a batch whose rebuilt request has no stored call cannot be shown to be
+/// one the scan sent. It is never asked, flag or not.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_batch_with_no_stored_call_is_never_asked() {
+    let run = three_batch_run(Third::Shifted).await;
+    let before = saved_bytes(&run.saved);
+    let llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    let Err(RecheckError::Refused(why)) =
+        recheck(&run.saved, ReaskFlag::Allow { max_parts: 9 }, &llm).await
+    else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(llm.calls(), 0, "nothing the scan never sent is asked");
+    assert!(why.contains("cannot be reproduced"), "{why}");
+    assert_eq!(saved_bytes(&run.saved), before);
+}
+
+// ── Finder rows that share the clone rule's id are never clone rows ─────────────────────────────
+
+/// The finder rows of the saved report, as saved.
+fn saved_finder_rows(run: &ThreeBatches) -> Vec<serde_json::Value> {
+    let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
+    let v: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join(REPORT_FILE)).unwrap()).unwrap();
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["captures"]["finder-piece"] != serde_json::Value::Null)
+        .cloned()
+        .collect()
+}
+
+/// The saved report with 17 finder rows of the rule's id: the failed batch is asked once, the part
+/// resolves, the finder rows pass through byte for byte, and no candidate is merged twice.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn finder_rows_sharing_the_rule_id_pass_through_and_the_part_resolves() {
+    let run = three_batch_run_with(Third::Unreadable, 17, false).await;
+    let finder = saved_finder_rows(&run);
+    let llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    let done = recheck(&run.saved, ReaskFlag::Allow { max_parts: 5 }, &llm)
+        .await
+        .expect("the part resolves");
+    assert_eq!(llm.calls(), 1);
+    // Every saved row that is not a clone row, the 17 finder rows and the others, is in the
+    // rechecked report whole: every field, serialized, after the settle and the re-seal.
+    let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
+    let before_report = load_saved_report(&dir, &run.saved.ledger_file).unwrap();
+    let after_rows: Vec<serde_json::Value> = done
+        .report
+        .findings
+        .iter()
+        .map(|f| serde_json::to_value(f).unwrap())
+        .collect();
+    let mut kept = 0;
+    for row in before_report
+        .findings
+        .iter()
+        .filter(|f| !crate::onboard::clone_advisory::redo::is_clone_row(f))
+    {
+        kept += 1;
+        let was = serde_json::to_value(row).unwrap();
+        let same_place = after_rows.iter().find(|r| {
+            r["path"] == was["path"] && r["line"] == was["line"] && r["rule_id"] == was["rule_id"]
+        });
+        let differing: Vec<String> = same_place
+            .map(|now| {
+                was.as_object()
+                    .unwrap()
+                    .iter()
+                    .filter(|(k, v)| now.get(k.as_str()) != Some(*v))
+                    .map(|(k, v)| format!("{k}: {v} -> {:?}", now.get(k.as_str())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            after_rows.contains(&was),
+            "a saved non-clone row changed or is gone: {} {}:{} {differing:?}",
+            row.rule_id,
+            row.path,
+            row.line
+        );
+    }
+    assert!(
+        kept >= 18,
+        "the finder rows and the other row were compared: {kept}"
+    );
+    let after: Vec<serde_json::Value> = done
+        .report
+        .findings
+        .iter()
+        .filter(|f| f.preview_tool.is_none() && f.captures.contains_key("finder-piece"))
+        .map(|f| serde_json::to_value(f).unwrap())
+        .collect();
+    assert_eq!(after.len(), 17, "every finder row is still there");
+    for (was, now) in finder.iter().zip(&after) {
+        assert_eq!(was["captures"], now["captures"]);
+        assert_eq!((&was["path"], &was["line"]), (&now["path"], &now["line"]));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for f in clone_rows(&done.report)
+        .into_iter()
+        .filter(|f| f.preview_tool.is_some())
+    {
+        let key = (f.captures.get("family").cloned(), f.path.clone(), f.line);
+        assert!(seen.insert(key.clone()), "a second row for {key:?}");
+    }
+}
+
+/// A finder row is never counted as a judged candidate and never blocks the tie, even one that
+/// carries a family capture of an unmerged batch's candidate.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_finder_row_never_blocks_the_tie_even_with_a_borrowed_family() {
+    let run = three_batch_run_with(Third::Readable, 3, true).await;
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("finder rows do not block the tie");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+/// With finder rows present and an unreadable batch, no flag: the refusal names the batch, not a
+/// row that "names no candidate".
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn with_finder_rows_an_unreadable_batch_is_named_not_the_finder_rows() {
+    let run = three_batch_run_with(Third::Unreadable, 17, false).await;
+    let before = saved_bytes(&run.saved);
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(why.contains("batch 3 of 3"), "{why}");
+    assert!(!why.contains("names no candidate"), "{why}");
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(saved_bytes(&run.saved), before);
+}
+
+// ── The dry-run is the real recheck's own checks, stopped before any call or write ──────────────
+
+async fn plan_text(saved: &Saved, reask: ReaskFlag) -> String {
+    let c = ctx(saved);
+    plan_saved_run(&inputs(saved, &c, reask, false))
+        .await
+        .expect("a plan is always printed")
+}
+
+/// The refusal the real recheck makes, and the plan that must say the same.
+async fn assert_plan_says_what_the_real_run_refuses(saved: &Saved, reask: ReaskFlag) {
+    let llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    let why = match recheck(saved, reask, &llm).await {
+        Err(RecheckError::Refused(why)) | Err(RecheckError::AlreadyComplete(why)) => why,
+        Ok(_) => panic!("the real recheck was expected to refuse"),
+    };
+    assert_eq!(llm.calls(), 0, "the real run refused before any call");
+    let before = saved_bytes(saved);
+    let plan = plan_text(saved, reask).await;
+    assert!(
+        plan.contains(&format!("the recheck would refuse: {why}")),
+        "plan: {plan}\nreal: {why}"
+    );
+    assert_eq!(saved_bytes(saved), before, "the plan wrote nothing");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_reports_a_changed_tree_as_the_real_run_refuses_it() {
+    let saved = saved_run(NORMAL).await;
+    std::fs::write(
+        saved.repo.path().join("src/new.ts"),
+        "export const x = 1;\n",
+    )
+    .unwrap();
+    assert_plan_says_what_the_real_run_refuses(&saved, ReaskFlag::Off).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_reports_a_complete_run_as_the_real_run_refuses_it() {
+    let saved = saved_run(NORMAL).await;
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["status"] = serde_json::json!("complete");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert_plan_says_what_the_real_run_refuses(&saved, ReaskFlag::Off).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_reports_an_unreproducible_layout_as_the_real_run_refuses_it() {
+    let run = three_batch_run(Third::Shifted).await;
+    assert_plan_says_what_the_real_run_refuses(&run.saved, ReaskFlag::Allow { max_parts: 9 }).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_reports_an_exceeded_cap_as_the_real_run_refuses_it() {
+    let saved = saved_run(UNREADABLE).await;
+    assert_plan_says_what_the_real_run_refuses(&saved, ReaskFlag::Allow { max_parts: 0 }).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_reports_a_missing_judge_model_as_the_real_run_refuses_it() {
+    let saved = saved_run(NORMAL).await;
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["pin"]["clone_judge_model"] = serde_json::json!("");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert_plan_says_what_the_real_run_refuses(&saved, ReaskFlag::Off).await;
+}
+
+/// The plan's counts are what the real run then does on the same fixture: one batch asked, two
+/// failed of three, one with saved verdicts; and a place where a fresh clone row would land on a
+/// saved row is counted.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plans_counts_equal_what_the_real_run_then_does() {
+    let run = three_batch_run_with(Third::Unreadable, 2, false).await;
+    let before = saved_bytes(&run.saved);
+    let plan = plan_text(&run.saved, ReaskFlag::Allow { max_parts: 5 }).await;
+    assert_eq!(saved_bytes(&run.saved), before, "the plan wrote nothing");
+    assert!(
+        plan.contains("batches rebuilt: 3; with saved verdicts: 1; failed: 2"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("2 finder or other row(s) of the same rule ignored"),
+        "{plan}"
+    );
+    assert!(plan.contains("ask 1 batch(es) once each"), "{plan}");
+    assert!(plan.contains("saved rows stay as they are"), "{plan}");
+    let llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    recheck(&run.saved, ReaskFlag::Allow { max_parts: 5 }, &llm)
+        .await
+        .expect("the real run does what the plan said");
+    assert_eq!(llm.calls(), 1, "exactly the one batch the plan said");
+}
+
+// ── The a7e1e1d5 shape: no stored status tells which batch failed ────────────────────────────────
+
+/// What the unsure candidate's saved rows are, for the byte-identical check.
+fn held_rows(run: &ThreeBatches) -> Vec<Finding> {
+    let fam = family_of(&run.batches[2][0]);
+    run.saved_rows
+        .iter()
+        .filter(|f| f.captures.get("family") == Some(&fam))
+        .cloned()
+        .collect()
+}
+
+/// Every stored reply is Rejected (the quarantine of that build), batch 3 was answered `unsure`
+/// with its held rows saved, batch 1 answered `different`, and the delta batch reads now as
+/// `different`: zero calls, the settled batches' rows byte-identical, nothing left unfinished.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_quarantined_run_settles_by_its_replies_and_the_delta_reads_with_zero_calls() {
+    let run = three_batch_run_with(Third::QuarantinedDifferent, 17, false).await;
+    let held = held_rows(&run);
+    assert!(
+        held.len() >= 2,
+        "the unsure candidate has its rows: {}",
+        held.len()
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the delta reads from its stored reply");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    let kept = rows_of_families(&done.report, &run.batches[2][..1]);
+    assert_rows_as_saved(&kept, &held);
+}
+
+/// The same, with the delta batch reading as confirmed: its rows are added once, from the stored
+/// reply, with zero calls; the settled batch's held rows stay byte for byte.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_quarantined_delta_that_reads_confirmed_adds_its_rows_once() {
+    let run = three_batch_run_with(Third::QuarantinedConfirmed, 17, false).await;
+    let held = held_rows(&run);
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the delta reads from its stored reply");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(!rows_of_families(&done.report, &run.batches[1]).is_empty());
+    assert_rows_as_saved(&rows_of_families(&done.report, &run.batches[2][..1]), &held);
+    let mut seen = std::collections::HashSet::new();
+    for f in clone_rows(&done.report)
+        .into_iter()
+        .filter(|f| f.preview_tool.is_some())
+    {
+        let key = (f.captures.get("family").cloned(), f.path.clone(), f.line);
+        assert!(seen.insert(key.clone()), "a second row for {key:?}");
+    }
+}
+
+/// The dry-run prints each batch's index, candidate count and state.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_prints_each_batchs_state() {
+    let run = three_batch_run(Third::QuarantinedConfirmed).await;
+    let before = saved_bytes(&run.saved);
+    let plan = plan_text(&run.saved, ReaskFlag::Off).await;
+    assert_eq!(saved_bytes(&run.saved), before);
+    let n2 = run.batches[2].len();
+    assert!(
+        plan.contains("batch 1 of 3 (16 candidates, 2 stored entries): settled, read by the original build, entry from attempt 5 of the run (2 of 2)"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("batch 2 of 3 (16 candidates, 2 stored entries): delta, not read by the original build, read again at zero calls from the entry from attempt 5 of the run"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains(&format!(
+            "batch 3 of 3 ({n2} candidates, 2 stored entries): settled, read by the original build, entry from attempt 5 of the run (2 of 2)"
+        )),
+        "{plan}"
+    );
+    assert!(plan.contains("the recheck would: read again"), "{plan}");
+}
+
+/// Every batch of the run was asked again by each resume: the saved report holds the FINAL
+/// attempt's answers, so an earlier attempt's contradicting answer settles nothing, and the run
+/// finishes at zero calls.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_final_attempts_entry_settles_a_batch_not_an_earlier_one() {
+    let run = three_batch_run(Third::QuarantinedConfirmed).await;
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the final attempt's entries agree with the saved rows");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+/// A recheck's own earlier re-ask (attempt 7, recorded after the saved report was sealed) is never
+/// what the original build applied: batches 1 and 3 settle from attempt 5, and batch 2 reads its
+/// post-seal answer as the delta, at zero calls, adding its rows once.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_answer_recorded_after_the_seal_is_applied_as_the_delta_not_the_original() {
+    let run = three_batch_run(Third::QuarantinedAnsweredAfterSeal).await;
+    let held = held_rows(&run);
+    let before = saved_bytes(&run.saved);
+    let plan = plan_text(&run.saved, ReaskFlag::Off).await;
+    assert_eq!(saved_bytes(&run.saved), before);
+    assert!(
+        plan.contains("batch 2 of 3")
+            && plan.contains("answered after the seal, applied as the delta"),
+        "{plan}"
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the post-seal answer is the delta");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(!rows_of_families(&done.report, &run.batches[1]).is_empty());
+    assert_rows_as_saved(&rows_of_families(&done.report, &run.batches[2][..1]), &held);
+}
+
+/// No entry of the delta batch reads: refused without the flag, naming it; one re-ask with it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_delta_with_no_readable_entry_is_refused_then_asked_once_with_the_flag() {
+    let run = three_batch_run(Third::QuarantinedUnreadableDelta).await;
+    let before = saved_bytes(&run.saved);
+    let llm = Counting::with(|req| disjoint_objects_with(&asked(req), "different"));
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(why.contains("batch 2 of 3"), "{why}");
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(saved_bytes(&run.saved), before);
+    recheck(&run.saved, ReaskFlag::Allow { max_parts: 5 }, &llm)
+        .await
+        .expect("one re-ask settles it");
+    assert_eq!(llm.calls(), 1);
+}
+
+/// The delta's earliest entry (attempt 3) is the one that reads now: taken at zero calls, and the
+/// plan says which entry it was.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_delta_reads_from_the_latest_entry_that_reads_even_the_earliest() {
+    let run = three_batch_run(Third::QuarantinedEarliestReads).await;
+    let plan = plan_text(&run.saved, ReaskFlag::Off).await;
+    assert!(
+        plan.contains("read again at zero calls from the entry from attempt 3 of the run (1 of "),
+        "{plan}"
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&run.saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("read from entry 1");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(!rows_of_families(&done.report, &run.batches[1]).is_empty());
+}
+
+/// A candidate judged `different` that has saved rows disagrees with its reply: refused, with
+/// counts only.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_for_a_candidate_judged_different_refuses_with_counts() {
+    let run = three_batch_run(Third::QuarantinedDifferent).await;
+    let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
+    let fam = family_of(&run.batches[2][1]);
+    edit_saved_findings(&dir, |rows| {
+        let mut extra = rows
+            .iter()
+            .find(|r| r["captures"]["family"] != serde_json::Value::Null)
+            .unwrap()
+            .clone();
+        extra["captures"]["family"] = serde_json::json!(fam);
+        rows.push(extra);
+    });
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        why.contains("disagree") && why.contains("batch 3 of 3"),
+        "{why}"
+    );
+    assert_eq!(llm.calls(), 0);
+}
+
+/// A fresh clone row that would land on the rule, path and line of a saved row is refused before
+/// anything is written, with the count; the plan shows the upper bound and says the real run
+/// refuses.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_fresh_row_at_a_saved_rows_place_refuses_before_writing() {
+    let run = three_batch_run(Third::QuarantinedConfirmed).await;
+    let files = rule_files(run.saved.repo.path());
+    let armed: std::collections::HashSet<&str> = [RULE.id()].into_iter().collect();
+    let set = camerata_checks::clone_rules::candidates(&files, &armed);
+    let target = set.by_rule[&RULE]
+        .iter()
+        .find(|c| c.id == run.batches[1][0])
+        .unwrap();
+    let (path, line) = (
+        target.facts.sites[0].path.clone(),
+        target.facts.sites[0].start_line,
+    );
+    let dir = crate::run_store::runs_dir().join(&run.saved.run_id);
+    edit_saved_findings(&dir, |rows| {
+        let mut row = rows
+            .iter()
+            .find(|r| r["rule_id"] == RULE.id())
+            .unwrap()
+            .clone();
+        row["preview_tool"] = serde_json::Value::Null;
+        row["captures"] = serde_json::json!({"finder-piece": "p"});
+        row["path"] = serde_json::json!(path);
+        row["line"] = serde_json::json!(line);
+        rows.push(row);
+    });
+    let before = saved_bytes(&run.saved);
+    let plan = plan_text(&run.saved, ReaskFlag::Off).await;
+    assert!(
+        plan.contains("the real recheck refuses if any of these become rows"),
+        "{plan}"
+    );
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&run.saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        why.contains("same rule, path and line as a saved row"),
+        "{why}"
+    );
+    assert!(!why.contains(&path), "no paths: {why}");
+    assert_eq!(saved_bytes(&run.saved), before, "nothing was written");
+}
+
+// ── A held run: every part done, only the client release gate refused ────────────────────────
+
+/// A run the way `--recheck-saved` leaves it when the gate alone refuses: rechecked once, its
+/// report sealed and saved, finished held.
+async fn held_run() -> Saved {
+    let saved = saved_run(NORMAL).await;
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm).await.unwrap();
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
+    store.keep_changes();
+    store.commit_recheck(record).unwrap();
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    saved
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_gate_block_over_a_clean_report_holds_the_run_and_a_failed_part_does_not() {
+    let saved = held_run().await;
+    let held = read_record(&saved.run_id).unwrap();
+    assert!(held.export_held, "the flag is set");
+    assert!(held.export_held());
+    assert_eq!(held.status, RunStatus::Incomplete);
+    // The same block over a report that still has a failed pass is not a held export.
+    let other = saved_run(NORMAL).await;
+    let record = read_record(&other.run_id).unwrap();
+    assert!(!record.export_held(), "a failed part is never held");
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&other.run_id),
+        &other.ledger_file,
+    )
+    .unwrap();
+    assert!(!report.incomplete_reasons().is_empty());
+    let store = RunStore::open(&other.run_id).unwrap();
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    assert!(!read_record(&other.run_id).unwrap().export_held());
+}
+
+/// A held run rechecked on a newer build reruns the final checks with zero calls, even with no
+/// clone delta left, and saves held again when the gate still blocks.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_rechecked_on_a_newer_build_is_regrouped_with_zero_calls_and_held_again() {
+    let saved = held_run().await;
+    assert_eq!(read_record(&saved.run_id).unwrap().reruns.len(), 1);
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("a held run is accepted by the recheck");
+    assert_eq!(llm.calls(), 0, "no model call");
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert!(
+        done.report.ledger.rerun().is_some(),
+        "the final checks ran again"
+    );
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    store.keep_changes();
+    store.commit_recheck(record).unwrap();
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    let again = read_record(&saved.run_id).unwrap();
+    assert!(again.export_held(), "held again");
+    assert_eq!(again.reruns.len(), 2, "both rechecks are recorded");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_dry_run_plan_of_a_held_run_names_the_final_checks_only() {
+    let saved = held_run().await;
+    let c = ctx(&saved);
+    let plan = plan_saved_run(&inputs(&saved, &c, ReaskFlag::Off, false))
+        .await
+        .unwrap();
+    assert!(
+        plan.contains("only the final checks would run again"),
+        "{plan}"
+    );
+}
+
+/// A run a pre-flag build left with the export part failed and nothing else (the shape a gate
+/// refusal left, whatever the refusal was) is NOT held: the record cannot say a secret from a
+/// missing decision, so it is incomplete, fail closed. A recheck accepts it (and runs the gate
+/// again, which records the answer), though its report has nothing unfinished.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_saved_before_the_flag_with_a_failed_export_part_is_not_held_but_is_rechecked() {
+    let saved = held_run().await;
+    // The file as an older build wrote it: no flag.
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    assert!(
+        !record.export_held(),
+        "no flag, no proof it was only decisions"
+    );
+    assert!(record.export_part_failed_alone());
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Incomplete
+    );
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the legacy shape is rechecked, so the gate answer can be recorded");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+/// The reason, the status and the held flag are one write: after a finish that records a reason
+/// no read can see the run held, and a finish whose write fails says so.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_export_refusal_is_written_with_the_run_record_in_one_write_and_a_failed_write_is_reported(
+) {
+    let saved = held_run().await;
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    assert!(report.incomplete_reasons().is_empty());
+    let store = RunStore::open(&saved.run_id).unwrap();
+    finish_run(
+        &store,
+        &report,
+        false,
+        ExportRefusal::Other("the release gate refused the export (secrets)".to_string()),
+    )
+    .unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    assert!(!record.export_held && !record.export_held());
+    assert_eq!(
+        record.incomplete_reasons,
+        vec!["the release gate refused the export (secrets)".to_string()]
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::run_store::runs_dir().join(&saved.run_id);
+        let before = std::fs::read(dir.join("run.json")).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let wrote = finish_run(&store, &report, false, ExportRefusal::HeldForDecisions);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(wrote.is_err(), "a write that cannot be made is reported");
+        assert_eq!(
+            std::fs::read(dir.join("run.json")).unwrap(),
+            before,
+            "nothing half written"
+        );
+    }
+}
+
+// ── A held run stays held when a recheck is killed or cannot write its end ───────────────────
+
+/// What a killed recheck leaves: the run opened (written running, the reasons cleared, the attempt
+/// bumped) and never finished.
+fn kill_after_open(run_id: &str) {
+    let store = RunStore::open(run_id).unwrap();
+    store.keep_changes();
+    drop(store);
+}
+
+/// The invariant: after an interrupted recheck a held run is read as held (so a resume is refused),
+/// a recheck is accepted, and the listing says held, not interrupted.
+async fn assert_still_held_and_recheckable(saved: &Saved) {
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(
+        record.status,
+        RunStatus::Running,
+        "the record was left running"
+    );
+    assert!(record.export_held(), "read by its last settled state");
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::ExportHeld
+    );
+    let preview = crate::run_store::preview_resume(&saved.run_id).unwrap();
+    assert!(
+        preview
+            .refusal
+            .as_deref()
+            .is_some_and(|r| r.contains("decide the held rows in the app, then export there")),
+        "a resume is refused with the held message: {:?}",
+        preview.refusal
+    );
+    let llm = Counting::garbage();
+    let done = recheck(saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("a recheck of the interrupted held run is accepted");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_whose_recheck_was_killed_after_it_opened_the_run_stays_held() {
+    let saved = held_run().await;
+    kill_after_open(&saved.run_id);
+    assert_still_held_and_recheckable(&saved).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_whose_final_write_failed_stays_held() {
+    let saved = held_run().await;
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    let store = RunStore::open(&saved.run_id).unwrap();
+    store.keep_changes();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::run_store::runs_dir().join(&saved.run_id);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let committed = store.commit_recheck(RerunRecord::new(
+            &EnginePin::for_run(None, &controls()).build,
+            &EnginePin::for_run(None, &controls()).build,
+        ));
+        let finished = finish_run(&store, &report, false, ExportRefusal::HeldForDecisions);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            committed.is_err(),
+            "the note and the rerun could not be written"
+        );
+        assert!(finished.is_err(), "the end could not be written");
+    }
+    drop(store);
+    assert_still_held_and_recheckable(&saved).await;
+}
+
+/// A pre-flag run with only its export part failed stays a run to recheck, and is still never
+/// held, whatever was interrupted.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_pre_flag_run_whose_recheck_was_killed_stays_recheckable_and_never_held() {
+    let saved = held_run().await;
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    kill_after_open(&saved.run_id);
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.status, RunStatus::Running);
+    assert!(!record.export_held(), "no proof it was only decisions");
+    assert!(record.export_part_failed_alone());
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Incomplete
+    );
+    let llm = Counting::garbage();
+    assert!(recheck(&saved, ReaskFlag::Off, &llm).await.is_ok());
+}
+
+/// A run killed mid-work that was not held stays what it was: interrupted.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_that_was_not_held_is_still_interrupted_when_left_running() {
+    let saved = saved_run(NORMAL).await;
+    kill_after_open(&saved.run_id);
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.reopened_from, None);
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Interrupted
+    );
+}
+
+/// When the pre-flag run's recheck is refused (the prompts changed since its build), the message
+/// says what the way on is, and that it may mean a new inspection.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_refused_recheck_of_a_pre_flag_run_names_the_real_next_step() {
+    let saved = held_run().await;
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    v["pin"]["build"]["prompt_schema"] = serde_json::json!(9999);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        why.contains("questions Camerata asks the model changed"),
+        "{why}"
+    );
+    assert!(
+        why.contains("cannot be imported until a recheck records it"),
+        "{why}"
+    );
+    assert!(why.contains("run a new inspection"), "{why}");
+    assert!(
+        !why.contains('\u{2014}') && !why.contains('\u{2013}'),
+        "{why}"
+    );
+    // A held run (with the flag) gets the engine's own message, with no pre-flag text.
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["export_held"] = serde_json::json!(true);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let Err(RecheckError::Refused(why)) = recheck(&saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        !why.contains("cannot be imported until a recheck records it"),
+        "{why}"
+    );
+}
+
+/// A held run whose recheck's gate now refuses for another reason stops reading as held before the
+/// report is replaced: killed after that, it is a run to recheck, never held with a newer report.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_demoted_before_its_report_is_replaced_reads_as_export_refused_when_killed() {
+    let saved = held_run().await;
+    let store = RunStore::open(&saved.run_id).unwrap();
+    store.demote_held_to_export_refused().unwrap();
+    store.keep_changes();
+    drop(store); // killed here
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.status, RunStatus::Running);
+    assert!(!record.export_held(), "no longer held");
+    assert!(record.export_part_failed_alone());
+    let llm = Counting::garbage();
+    assert!(recheck(&saved, ReaskFlag::Off, &llm).await.is_ok());
+    // A run that was not held is left alone.
+    let other = saved_run(NORMAL).await;
+    let store = RunStore::open(&other.run_id).unwrap();
+    store.demote_held_to_export_refused().unwrap();
+    assert_eq!(store.record().reopened_from, None);
 }

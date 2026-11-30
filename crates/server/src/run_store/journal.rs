@@ -573,6 +573,69 @@ pub fn stored_reply_texts(dir: &Path, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether the run stored any call at all (answered, failed or turned down) under `key`.
+pub fn has_stored_call(dir: &Path, key: &str) -> bool {
+    load_call_file(dir, key).is_some_and(|f| !f.entries.is_empty())
+}
+
+/// Every stored reply under `key` with what became of it, oldest first (a reply cut off at the
+/// output limit is left out). A reply stored as [`EntryStatus::Done`] was accepted and used by the
+/// stage that asked; any other status was turned down or unusable. Nothing is changed.
+pub fn stored_replies(dir: &Path, key: &str) -> Vec<(EntryStatus, String)> {
+    let Some(file) = load_call_file(dir, key) else {
+        return Vec::new();
+    };
+    file.entries
+        .values()
+        .filter_map(|e| e.response.as_ref().map(|r| (e.status, r)))
+        .filter(|(_, r)| !r.truncated)
+        .map(|(status, r)| (status, r.text.clone()))
+        .collect()
+}
+
+/// One stored call of a request, with the run attempt that made it.
+#[derive(Debug, Clone)]
+pub struct StoredAttempt {
+    /// The run's attempt number when the call was made.
+    pub attempt: u32,
+    pub status: EntryStatus,
+    /// The reply, `None` for a call that failed with no reply.
+    pub text: Option<String>,
+    /// Which of the given keys, and which slot in its file: the order within one attempt.
+    pub key_index: usize,
+    pub slot: usize,
+    /// When the call was recorded (RFC 3339).
+    pub at: String,
+}
+
+/// Every stored call under any of `keys` (the first ask and its repair, say), in the order they
+/// were made: by the time each was recorded (`at`, RFC 3339 so the text sorts), then by key, then
+/// by slot. Entries append in call order within a key (`record_entry` inserts at the request's
+/// next occurrence index). Nothing is changed.
+pub fn stored_attempts(dir: &Path, keys: &[&str]) -> Vec<StoredAttempt> {
+    let mut all: Vec<(String, StoredAttempt)> = Vec::new();
+    for (key_index, key) in keys.iter().enumerate() {
+        let Some(file) = load_call_file(dir, key) else {
+            continue;
+        };
+        for (slot, e) in &file.entries {
+            all.push((
+                e.at.clone(),
+                StoredAttempt {
+                    attempt: e.attempt,
+                    status: e.status,
+                    text: e.response.as_ref().map(|r| r.text.clone()),
+                    key_index,
+                    slot: *slot,
+                    at: e.at.clone(),
+                },
+            ));
+        }
+    }
+    all.sort_by(|(a, x), (b, y)| (a, x.key_index, x.slot).cmp(&(b, y.key_index, y.slot)));
+    all.into_iter().map(|(_, a)| a).collect()
+}
+
 fn load_call_file(dir: &Path, key: &str) -> Option<CallFile> {
     read_json(&call_path(dir, key))
 }
@@ -673,6 +736,15 @@ fn plan_call(store: &RunStore, req: &LlmRequest) -> Planned {
 /// position among this attempt's asks, the same test of a stored reply, with nothing recorded.
 /// A spend limit asks this before admitting a call, because a replay costs nothing and refusing
 /// it would drop a reply the run already paid for.
+/// Whether a fresh journal over the run folder `dir` would answer `req` from a stored reply, so
+/// sending it would be no call: what [`JournalLlm::replays`] says for the first occurrence of the
+/// request, read from the folder alone.
+pub(crate) fn stored_would_replay(dir: &Path, req: &LlmRequest) -> bool {
+    let req = camerata_llm::model_input::guarded(req);
+    load_call_file(dir, &request_key(&req))
+        .is_some_and(|file| !replayable_slots(&file, false).is_empty())
+}
+
 fn would_replay(store: &RunStore, req: &LlmRequest) -> bool {
     let req = camerata_llm::model_input::guarded(req);
     let key = request_key(&req);
