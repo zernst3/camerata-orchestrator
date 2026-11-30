@@ -1,5 +1,6 @@
 //! The `export/*` gallery states (review UI spec section 12): the export panel with the gate
-//! clear (the button is there) and blocked (one line per refused row, each with a door).
+//! clear (the button is there) and blocked (one line, and the held work under it as one tree by
+//! Fix, each row and Fix with a door).
 
 use camerata_ui_core::test_support::review_fixtures::{fixture, Body};
 use camerata_ui_core::tree::export::held_keys;
@@ -40,7 +41,13 @@ pub(super) fn ExportPage(props: PageProps) -> Element {
                         topic: camerata_ui_core::help::export::export_topic(),
                     }
                 }
-                ExportGate { gate: body.gate.clone(), table_keys: Some(table_keys),
+                // The held work is listed under the line by Fix, from the dataset's tree (#613).
+                ExportGate {
+                    gate: body.gate.clone(),
+                    tree: Some(camerata_ui_core::test_support::review_fixtures::dataset_base().tree.clone()),
+                    // Drawn open, so the gallery shows every level.
+                    tree_open: true,
+                    table_keys: Some(table_keys),
                     // The panel's own button, as it stands when the gate lets the package out.
                     button { class: "btn-run", "Export product" }
                 }

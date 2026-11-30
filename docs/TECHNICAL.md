@@ -5363,6 +5363,20 @@ the gate checks them, with the words the export-blocked panel prints:
 | `merged_without_decision` | merged with no decision record | the row exports as merged and no merge decision with a reason stands behind it |
 | `engine_check_no_without_correction` | Engine Check said No, no correction yet | an Engine Check No stands with no correction (below) |
 
+### The export-blocked panel's held work tree (#613)
+
+Under its one line, the export-blocked panel lists the rows the gate holds as ONE tree: Area, Rule,
+Rule group, Fix, place, row, with the count of held rows at each level (`ui-core/src/held_tree.rs`,
+drawn by `cockpit/export_gate.rs::HeldWorkTree`). The rows are exactly the gate's (`held` and
+`merged_without_decision`, one per site key, a row two checks refuse naming both reasons). Area, Rule
+and Rule group come from the review tree (`GET .../review/tree`, read by the panel only while the gate
+refuses); the Fix comes from `ExportGateView.fixes`, the Fix (`fix:<id>`) of each held row's rule group,
+filled by `release_gate::holds::gate_holds_with_shown` from the sealed tree. Areas, rules and rule groups
+keep the tree's order; the Fixes of a rule group come most held first. A Fix's **Open Fix** door is
+`Door::Node { id: fix:<id> }`; a row's **Go to row** is the row (`Door::Site`), or its Engine Check card
+when an uncorrected Engine Check No is its only hold. The tree is folded under "Held work by Fix (N)",
+so the panel stays one line until the reviewer opens it.
+
 ### The Engine Check sample
 
 `crates/server/src/engine_check.rs`, lane in `crates/server/src/review_view/lane.rs`, words in

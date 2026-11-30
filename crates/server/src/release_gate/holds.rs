@@ -318,7 +318,23 @@ pub fn gate_holds_with_shown(
         }
     }
 
+    // The Fix of each held row's rule group, so the panel lists held work Fix by Fix (#613).
+    let fixes: std::collections::BTreeMap<String, String> = reviewed
+        .report()
+        .tree
+        .as_ref()
+        .map(|tree| {
+            rows.iter()
+                .chain(&merged_without_decision)
+                .filter_map(|r| {
+                    let fix = tree.fix_of(&r.node_id)?;
+                    Some((r.node_id.clone(), fix.node_id()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     ExportGateView {
+        fixes,
         held: rows,
         merged_without_decision,
         node_decisions_missing_members: gaps,

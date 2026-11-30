@@ -224,3 +224,24 @@ fn every_export_state_shows_the_help_button() {
         assert!(html.contains("class=\"help-button\""), "{id}");
     }
 }
+
+/// #613: the blocked states list the held work under the line as one tree, Fix by Fix, with the
+/// count of held rows at every level.
+#[test]
+fn export_blocked_lists_the_held_work_as_one_tree_by_fix() {
+    let ds = dataset_base();
+    let html = page("export/blocked");
+    assert!(html.contains("data-test=\"held-work-tree\""), "{html}");
+    let rows = camerata_ui_core::tree::export::held_keys(&ds.gate).len();
+    assert!(
+        html.contains(&format!("Held work by Fix ({rows})")),
+        "the tree counts every held row once: {html}"
+    );
+    for level in ["Area: ", "Rule: ", "Rule group: ", "Fix: ", "Place: "] {
+        assert!(html.contains(level), "{level}: {html}");
+    }
+    assert_eq!(
+        html.matches("class=\"btn-edit-sm held-tree-go\"").count(),
+        rows
+    );
+}

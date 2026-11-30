@@ -8,7 +8,8 @@
 
 use std::collections::HashSet;
 
-use camerata_api_types::review_view::ExportGateView;
+use camerata_api_types::review_view::{ExportGateView, TreeView};
+use camerata_ui_core::held_tree::{held_tree, HeldLevel, HeldNode};
 use camerata_ui_core::tree::export::{blocked_line, Door};
 use dioxus::prelude::*;
 
@@ -69,6 +70,12 @@ pub(crate) fn scroll_table_into_view() {
 #[component]
 pub(crate) fn ExportGate(
     gate: ExportGateView,
+    /// The review tree, for the held work listed by Fix (#613). `None` draws the line alone.
+    #[props(default)]
+    tree: Option<TreeView>,
+    /// Draw the held work tree open (the gallery); the panel draws it folded.
+    #[props(default)]
+    tree_open: bool,
     #[props(default)] table_keys: Option<HashSet<String>>,
     #[props(default)] on_show: Callback<()>,
     #[props(default)] on_open: Callback<Door>,
@@ -78,6 +85,10 @@ pub(crate) fn ExportGate(
         return rsx! { div { class: "export-clear", {children} } };
     };
     let door = line.review_door.clone();
+    let held = tree
+        .as_ref()
+        .map(|t| held_tree(&gate, t))
+        .unwrap_or_default();
     rsx! {
         div { class: "export-blocked", role: "alert",
             p { class: "export-blocked-head", "{line.text}" }
@@ -93,6 +104,88 @@ pub(crate) fn ExportGate(
                     class: "btn-edit-sm export-open-review",
                     onclick: move |_| on_open.call(door.clone()),
                     "Open Review"
+                }
+            }
+        }
+        if !held.is_empty() {
+            HeldWorkTree { nodes: held, open: tree_open, on_open }
+        }
+    }
+}
+
+/// The held work as ONE tree (#613): Area, Rule, Rule group, Fix, place, row, each with the count
+/// of held rows under it, so the reviewer works Fix by Fix. Folded under one summary line, so the
+/// panel stays one line until the reviewer opens it: the levels are drawn only once it is open.
+/// A Fix opens in Review; so does each row.
+#[component]
+fn HeldWorkTree(nodes: Vec<HeldNode>, open: bool, on_open: Callback<Door>) -> Element {
+    let total: usize = nodes.iter().map(|n| n.count).sum();
+    let mut shown = use_signal(|| open);
+    rsx! {
+        details {
+            class: "held-work-tree",
+            "data-test": "held-work-tree",
+            open: shown(),
+            ontoggle: move |_| {
+                let now = !*shown.peek();
+                shown.set(now);
+            },
+            summary { class: "held-work-summary",
+                "Held work by Fix ({camerata_ui_core::tree::thousands(total)})"
+            }
+            if shown() {
+                ul { class: "held-tree-level",
+                    for n in nodes {
+                        HeldTreeNode { node: n, on_open }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn HeldTreeNode(node: HeldNode, on_open: Callback<Door>) -> Element {
+    let level = node.level.name();
+    let class = format!(
+        "held-tree-node held-tree-{}",
+        level.to_ascii_lowercase().replace(' ', "-")
+    );
+    if node.level == HeldLevel::Row {
+        let door = node.door.clone();
+        return rsx! {
+            li { class: "{class}", "data-site": "{camerata_ui_core::tree::dom_token(&node.id)}",
+                span { class: "held-tree-label", "{node.label}" }
+                span { class: "held-tree-reason", " {node.reason} " }
+                if let Some(door) = door {
+                    button {
+                        class: "btn-edit-sm held-tree-go",
+                        onclick: move |_| on_open.call(door.clone()),
+                        "Go to row"
+                    }
+                }
+            }
+        };
+    }
+    let fix_door = (node.level == HeldLevel::Fix && !node.id.is_empty()).then(|| Door::Node {
+        id: node.id.clone(),
+    });
+    rsx! {
+        li { class: "{class}",
+            span { class: "held-tree-level-name", "{level}: " }
+            span { class: "held-tree-label", "{node.label}" }
+            span { class: "held-tree-count", " ({node.count_text()})" }
+            if let Some(door) = fix_door {
+                " "
+                button {
+                    class: "btn-edit-sm held-tree-open-fix",
+                    onclick: move |_| on_open.call(door.clone()),
+                    "Open Fix"
+                }
+            }
+            ul { class: "held-tree-level",
+                for c in node.children {
+                    HeldTreeNode { node: c, on_open }
                 }
             }
         }
@@ -122,6 +215,9 @@ pub(crate) fn ExportGateHost(
     let mut gate = held.map_or(own, |h| h.gate);
     let own_loaded = use_signal(|| false);
     let mut loaded = held.map_or(own_loaded, |h| h.loaded);
+    // The review tree the held work is listed under (#613). Read with the gate; a failed read
+    // leaves the line alone.
+    let mut tree = use_signal(|| Option::<TreeView>::None);
     // Read the gate now and again whenever a decision is written (the tree bumps the counter).
     use_effect(move || {
         if let Some(r) = refresh {
@@ -131,8 +227,14 @@ pub(crate) fn ExportGateHost(
         spawn(async move {
             match api.reads.export_gate().await {
                 Ok(g) => {
+                    let blocked = g.is_blocked();
                     gate.set(g);
                     loaded.set(true);
+                    if blocked {
+                        if let Ok(t) = api.reads.tree().await {
+                            tree.set(Some(t));
+                        }
+                    }
                 }
                 // A failed read leaves the last answer in place but no longer trusted.
                 Err(_) => loaded.set(false),
@@ -143,6 +245,7 @@ pub(crate) fn ExportGateHost(
     rsx! {
         ExportGate {
             gate: gate.read().clone(),
+            tree: tree.read().clone(),
             table_keys,
             on_show: move |()| {
                 if let Some(mut h) = held {

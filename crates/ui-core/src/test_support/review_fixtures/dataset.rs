@@ -1783,6 +1783,12 @@ fn assemble(
         split_rules: Vec::new(),
         needs_own_decision: Vec::new(),
         corpus_problem: None,
+        // The Fix of each held row's rule group, as the server sends it (#613).
+        fixes: held_rows
+            .iter()
+            .filter(|r| !r.fix_id.is_empty())
+            .filter_map(|r| Some((r.group_path.get(2)?.clone(), r.fix_id.clone())))
+            .collect(),
     };
 
     // The Engine Check lane.

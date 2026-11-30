@@ -1261,3 +1261,168 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
         "the banner is still there after the decision"
     );
 }
+
+// ── #613: the held work as one tree, Fix by Fix ────────────────────────────────────────────
+
+/// A gate holding rows in two rule groups of one rule of the fixture's tree, the first group in a
+/// Fix, and the rule group and Fix ids it names.
+async fn gate_in_the_tree() -> (ExportGateView, String, String, String, String) {
+    use camerata_api_types::review_view::TreeLevel;
+    let tree = FixtureReviewSource::base()
+        .tree()
+        .await
+        .expect("the fixture's tree");
+    let rule = tree
+        .nodes
+        .iter()
+        .find(|r| {
+            r.level == TreeLevel::Rule
+                && tree
+                    .nodes
+                    .iter()
+                    .filter(|s| s.parent.as_deref() == Some(r.id.as_str()))
+                    .count()
+                    >= 2
+        })
+        .expect("a rule with two rule groups");
+    let subs: Vec<String> = tree
+        .nodes
+        .iter()
+        .filter(|s| s.parent.as_deref() == Some(rule.id.as_str()))
+        .map(|s| s.id.clone())
+        .take(2)
+        .collect();
+    let mut gate = ExportGateView::default();
+    for (i, sub) in [&subs[0], &subs[0], &subs[1]].into_iter().enumerate() {
+        let mut row = held_row(format!("acme-held-{i}"), i);
+        row.node_id = sub.clone();
+        gate.held.push(row);
+    }
+    let fix = "fix:0123456789ab".to_string();
+    gate.fixes.insert(subs[0].clone(), fix.clone());
+    (
+        gate,
+        rule.label.clone(),
+        subs[0].clone(),
+        subs[1].clone(),
+        fix,
+    )
+}
+
+/// The tree's buttons in document order, each with its click listener: the listeners of the
+/// render batch that drew the open tree, paired with the tree's buttons in the page.
+fn tree_buttons(html: &str, batch: &[(String, ElementId)]) -> Vec<(String, ElementId)> {
+    let classes: Vec<String> = html
+        .match_indices("<button class=\"btn-edit-sm held-tree-")
+        .map(|(i, _)| {
+            let rest = &html[i + "<button class=\"".len()..];
+            rest[..rest.find('"').unwrap_or(0)].to_string()
+        })
+        .collect();
+    let ids: Vec<ElementId> = batch
+        .iter()
+        .filter(|(n, _)| n == "click")
+        .map(|(_, id)| *id)
+        .collect();
+    assert_eq!(
+        classes.len(),
+        ids.len(),
+        "one listener per tree button: {classes:?}"
+    );
+    classes.into_iter().zip(ids).collect()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_panel_lists_held_work_as_one_tree_and_each_fix_and_row_opens_in_review() {
+    let (gate, rule_label, group, other_group, fix) = gate_in_the_tree().await;
+    let (mut vdom, _) = mount(gate, false);
+    pump(&mut vdom, 150).await;
+    let html = rendered(&vdom);
+    // Still one line, and the tree folded under it: no level is drawn until it is opened.
+    assert_eq!(count(&html, "role=\"alert\""), 1, "{html}");
+    assert!(
+        html.contains("data-test=\"held-work-tree\""),
+        "the held work tree: {html}"
+    );
+    assert!(html.contains("Held work by Fix (3)"), "{html}");
+    assert!(!html.contains("held-tree-go"), "folded: {html}");
+
+    // The reviewer opens it (the real toggle of the disclosure).
+    let toggle = LISTENERS
+        .with(|l| {
+            l.borrow()
+                .iter()
+                .flatten()
+                .find(|(n, _)| n == "toggle")
+                .map(|(_, id)| *id)
+        })
+        .expect("the tree's disclosure");
+    let before = LISTENERS.with(|l| l.borrow().len());
+    send(
+        &vdom,
+        "toggle",
+        toggle,
+        Box::new(dioxus::html::SerializedToggleData {}),
+    );
+    pump(&mut vdom, 50).await;
+    let html = rendered(&vdom);
+    let drawn: Vec<(String, ElementId)> =
+        LISTENERS.with(|l| l.borrow()[before..].iter().flatten().cloned().collect());
+    for level in ["Area: ", "Rule: ", "Rule group: ", "Fix: ", "Place: "] {
+        assert!(html.contains(level), "the {level} level: {html}");
+    }
+    assert!(
+        html.contains(&format!(
+            "{rule_label}</span><span class=\"held-tree-count\"> (3 held)"
+        )),
+        "the rule counts its three held rows: {html}"
+    );
+    assert!(
+        html.contains("Fix 0123456789ab</span><span class=\"held-tree-count\"> (2 held)"),
+        "{html}"
+    );
+    assert!(
+        html.contains("No Fix</span><span class=\"held-tree-count\"> (1 held)"),
+        "{html}"
+    );
+    assert!(
+        !html.contains("sub-group"),
+        "the level is a Rule group: {html}"
+    );
+
+    // The real buttons: every one the open tree drew is pressed, and each opens its place in
+    // Review: Open Fix the Fix, each Go to row its row.
+    let buttons = tree_buttons(&html, &drawn);
+    assert_eq!(
+        buttons.len(),
+        4,
+        "one Open Fix and three Go to row: {buttons:?}"
+    );
+    let mut opened: Vec<Door> = Vec::new();
+    for (_, id) in &buttons {
+        poke(&vdom, || probe().door.set(None));
+        send(
+            &vdom,
+            "click",
+            *id,
+            Box::new(dioxus::html::SerializedMouseData::default()),
+        );
+        pump(&mut vdom, 30).await;
+        opened.extend(probe().door.peek().clone());
+    }
+    assert!(
+        opened.contains(&Door::Node { id: fix.clone() }),
+        "{opened:?}"
+    );
+    for (i, node) in [&group, &group, &other_group].into_iter().enumerate() {
+        assert!(
+            opened.contains(&Door::Site {
+                key: format!("acme-held-{i}"),
+                rule_id: "AI-RULE-1".to_string(),
+                node_id: node.clone(),
+            }),
+            "row {i}: {opened:?}"
+        );
+    }
+    assert_eq!(opened.len(), 4, "every button opened one place: {opened:?}");
+}

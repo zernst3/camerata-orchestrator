@@ -250,4 +250,6 @@ pub fn restored_without_decision(
 
 mod ruling_scope;
 #[cfg(test)]
+mod fixes_tests;
+#[cfg(test)]
 mod ruling_scope_tests;

@@ -999,6 +999,10 @@ pub struct ExportGateView {
     /// export. A screen's group action waits instead of writing.
     #[serde(default)]
     pub corpus_problem: Option<String>,
+    /// The Fix (`fix:<id>`) of each rule group a held row sits in, by the rule group's node id, so
+    /// the panel lists held work Fix by Fix (#613). A rule group in no Fix is absent.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fixes: std::collections::BTreeMap<String, String>,
 }
 
 /// A rule the release gate holds because it is split with no decision.
@@ -1202,6 +1206,7 @@ mod tests {
             split_rules: Vec::new(),
             needs_own_decision: Vec::new(),
             corpus_problem: None,
+            fixes: Default::default(),
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
     }
