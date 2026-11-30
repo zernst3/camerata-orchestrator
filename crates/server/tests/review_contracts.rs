@@ -77,7 +77,8 @@ fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> Valu
 
 /// A decision the reviewer made at `at` (RFC3339; blank means now).
 fn decision_at(scope: Scope, key: &str, state: DecisionState, reason: &str, at: &str) -> Value {
-    serde_json::to_value(NewDecisionReq { ruling_scope: None,
+    serde_json::to_value(NewDecisionReq {
+        ruling_scope: None,
         scope,
         key: key.to_string(),
         state,
@@ -174,18 +175,16 @@ async fn decorate_decisions(f: &ReviewFixture) {
     )
     .await;
     ok("restore a row", s, t);
-    let (s, t) = call(
-        &f.app,
-        "POST",
-        &format!("{b}/decisions"),
-        Some(decision(
-            Scope::Node("sub:SEC-AUTHZ-4/0".to_string()),
-            "",
-            DecisionState::Confirmed,
-            "the pattern is real",
-        )),
-    )
-    .await;
+    // A rule group decision covers its critical rows (#611); the reviewer takes one critical row
+    // out as an outlier, so it stays undecided and the gate still holds it.
+    let mut group = decision(
+        Scope::Node("sub:SEC-AUTHZ-4/0".to_string()),
+        "",
+        DecisionState::Confirmed,
+        "the pattern is real",
+    );
+    group["except"] = json!([key_at(f, "src/auth0.rs")]);
+    let (s, t) = call(&f.app, "POST", &format!("{b}/decisions"), Some(group)).await;
     ok("decide the auth sub-group", s, t);
     let edit = NewEditReq {
         key: f.keys.below_line.clone(),

@@ -87,7 +87,8 @@ fn confirm_node() -> (String, NewDecisionReq) {
     let node = "rule:SEC-NO-RAW-SQL-CONCAT-1".to_string();
     (
         node.clone(),
-        NewDecisionReq { ruling_scope: None,
+        NewDecisionReq {
+            ruling_scope: None,
             scope: Scope::Node(node),
             key: String::new(),
             state: DecisionState::Confirmed,

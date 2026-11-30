@@ -26,6 +26,7 @@ mkbranch() { # name dir
 for n in mc md mu run ra tb gf wl; do mkbranch "$n" "$WT/$n"; done
 mkbranch "sp" "$WT/sp ace"
 mkbranch "backup/x" "$WT/bk"
+mkbranch "scan-build/y" "$WT/sb"
 mkbranch "ext" "$T/ext"; ln -s "$T/ext" "$WT/link"
 g worktree add -q -b um "$WT/um" main
 gw "$WT/um" commit -q --allow-empty -m "unmerged work"
@@ -41,6 +42,21 @@ GD="$(git -C "$WT/gf" rev-parse --absolute-git-dir)"; echo garbage > "$GD/index"
 git init -q -b main "$T/other" && echo s > "$T/other/src.txt" && git -C "$T/other" add src.txt && git -C "$T/other" -c user.email=t@t -c user.name=t commit -q -m init
 mkdir -p "$WT/mc/target" "$WT/um/target" "$WT/run/target" "$T/other/target" "$WT/mc/target/x"
 for d in "$WT/mc/target" "$WT/um/target" "$WT/run/target" "$WT/uo/target" "$T/other/target"; do echo "Signature: 8a477f597d28d172789f06886806bc55" > "$d/CACHEDIR.TAG"; done
+# a kept scan build: idle, release build plus incremental cache, never swept at any tier
+SC="$T/camerata-scan-t1"
+mkdir -p "$SC/target/release" "$SC/target/debug/incremental"
+echo bin > "$SC/target/release/camerata-server"; echo inc > "$SC/target/debug/incremental/x"
+echo "Signature: 8a477f597d28d172789f06886806bc55" > "$SC/target/CACHEDIR.TAG"
+# a merged, clean worktree whose folder is named camerata-scan-*: must be skipped by the worktree loop
+mkbranch "scw" "$WT/camerata-scan-w"
+# a folder that only CONTAINS the name is not a kept build: matching is on a path component
+mkdir -p "$T/my-camerata-scan-x/target"; echo "Signature: 8a477f597d28d172789f06886806bc55" > "$T/my-camerata-scan-x/target/CACHEDIR.TAG"
+# kept builds reached through a relative root and through a symlink with a trailing slash
+for n in t2 t3; do
+    mkdir -p "$T/camerata-scan-$n/target/release"; echo bin > "$T/camerata-scan-$n/target/release/camerata-server"
+    echo "Signature: 8a477f597d28d172789f06886806bc55" > "$T/camerata-scan-$n/target/CACHEDIR.TAG"
+done
+ln -s "$T/camerata-scan-t3" "$T/lnk"
 # stand-ins for running builds. A symlink named cargo gives sleep that process name.
 ln -s /bin/sleep "$T/bin/cargo"
 printf '#!/bin/bash\nsleep 120\n' > "$T/bin/rustc"; chmod +x "$T/bin/rustc"
@@ -68,6 +84,12 @@ listed() { echo "$out" | grep -qF "would remove merged worktree $WT/$1 " && echo
 ok "dry mc merged clean idle" remove "$(listed mc)"
 ok "dry sp path with spaces" remove "$(listed 'sp ace')"
 ok "dry bk backup/x merged (worktree only)" remove "$(listed bk)"
+for b in mc sp backup/x scan-build/y um; do
+    git -C "$ORCH" rev-parse --verify -q "refs/heads/$b" >/dev/null && r=exists || r=deleted
+    ok "dry run deletes no branch ($b)" exists "$r"
+done
+echo "$out" | grep -qF "[dry-run] would delete merged branch mc" && r=logged || r=silent; ok "dry run logs would-delete for mc" logged "$r"
+echo "$out" | grep -qF "would delete merged branch backup/x" && r=logged || r=silent; ok "dry run does not offer backup/x" silent "$r"
 ok "dry fr fresh no commits" keep "$(listed fr)"
 ok "dry fo fresh at old base" keep "$(listed fo)"
 ok "dry wm worktree on main" keep "$(listed wm)"
@@ -104,10 +126,15 @@ ok "below tier2: fresh um/target dropped" drop "$(T1=100000 T2=100000 T3=0 tgt u
 
 # REAL pass inside the temp repo only, with real (huge) thresholds so every tier fires
 TIER=100000 runguard | sed 's/^/  real: /'
-for b in main backup/x uo fr fo mc md mu run ra tb gf wl sp um ext; do
+for b in main backup/x scan-build/y uo fr fo md mu run ra tb gf wl um ext; do
     git -C "$ORCH" rev-parse --verify -q "refs/heads/$b" >/dev/null && r=exists || r=deleted
     ok "branch $b survives" exists "$r"
 done
+for b in mc sp; do
+    git -C "$ORCH" rev-parse --verify -q "refs/heads/$b" >/dev/null && r=exists || r=deleted
+    ok "real merged branch $b deleted with its worktree" deleted "$r"
+done
+[ -d "$WT/sb" ] && r=present || r=gone; ok "real scan-build/y worktree removed" gone "$r"
 [ -d "$WT/mc" ] && r=present || r=gone;      ok "real mc worktree removed" gone "$r"
 [ -d "$WT/sp ace" ] && r=present || r=gone;  ok "real 'sp ace' worktree removed" gone "$r"
 [ -d "$WT/bk" ] && r=present || r=gone;      ok "real bk worktree removed" gone "$r"
@@ -123,5 +150,29 @@ done
 [ -d "$WT/run/target" ] && r=present || r=gone;  ok "real running worktree target kept" present "$r"
 [ -d "$T/other/target" ] && r=present || r=gone;    ok "real idle repo target dropped (tier 3)" gone "$r"
 [ -f "$T/other/src.txt" ] && r=present || r=gone;     ok "real repo source survives" present "$r"
+[ -f "$SC/target/CACHEDIR.TAG" ] && r=present || r=gone;                 ok "real kept scan build target survives (all tiers)" present "$r"
+[ -f "$SC/target/release/camerata-server" ] && r=present || r=gone;      ok "real kept scan build release survives" present "$r"
+[ -f "$SC/target/debug/incremental/x" ] && r=present || r=gone;          ok "real kept scan build incremental survives" present "$r"
+runguard --dry-run | grep -qF "keep camerata-scan-" && r=logged || r=silent; ok "kept scan build is logged" logged "$r"
+ok "worktree loop skips a camerata-scan-* worktree" present "$([ -d "$WT/camerata-scan-w" ] && echo present || echo gone)"
+runguard --dry-run | grep -qF "would remove merged worktree $WT/camerata-scan-w" && r=listed || r=skipped; ok "dry run never lists a scan worktree" skipped "$r"
+[ -d "$T/my-camerata-scan-x/target" ] && r=present || r=gone; ok "my-camerata-scan-x is NOT protected (component match only)" gone "$r"
+# resolved roots: relative '.' from inside the kept folder, and a symlink with a trailing slash
+(cd "$T/camerata-scan-t2" && CARGO_GUARD_REPOS_ROOT=. CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=100000 CARGO_GUARD_TIER2_GIB=100000 CARGO_GUARD_TIER3_GIB=100000 exec bash "$GUARD" 2>&1) | sed 's/^/  rel: /'
+[ -f "$T/camerata-scan-t2/target/release/camerata-server" ] && r=present || r=gone; ok "REPOS_ROOT=. inside the kept folder survives" present "$r"
+CARGO_GUARD_REPOS_ROOT="$T/lnk/" CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=100000 CARGO_GUARD_TIER2_GIB=100000 CARGO_GUARD_TIER3_GIB=100000 bash "$GUARD" 2>&1 | sed 's/^/  lnk: /'
+[ -f "$T/camerata-scan-t3/target/release/camerata-server" ] && r=present || r=gone; ok "REPOS_ROOT=symlink/ to the kept folder survives" present "$r"
+# remove_path backstop: pull the two functions out of the guard and call remove_path directly
+mkdir -p "$T/camerata-scan-t4/target/release"; echo bin > "$T/camerata-scan-t4/target/release/b"
+mkdir -p "$T/plain/target/release"; echo bin > "$T/plain/target/release/b"
+bo="$(DRY_RUN=0; log() { echo "$*"; }; eval "$(awk '/^is_scan_path\(\)/,/^}/; /^remove_path\(\)/,/^}/' "$GUARD")"; remove_path "$T/camerata-scan-t4/target/release"; remove_path "$T/plain/target/release")"
+[ -f "$T/camerata-scan-t4/target/release/b" ] && r=present || r=gone; ok "remove_path refuses a scan path" present "$r"
+[ -f "$T/plain/target/release/b" ] && r=present || r=gone; ok "remove_path still removes an ordinary target path" gone "$r"
+echo "$bo" | grep -q "REFUSED.*kept scan build" && r=logged || r=silent; ok "remove_path logs the refusal" logged "$r"
+# branch deletion backstop: plain -d refuses an unmerged branch; protected names are never tried
+bd="$(DRY_RUN=0; ORCH_REPO="$ORCH"; log() { echo "$*"; }; eval "$(awk '/^protected_branch\(\)/,/^}/; /^delete_merged_branch\(\)/,/^}/' "$GUARD")"; delete_merged_branch um; delete_merged_branch main)"
+git -C "$ORCH" rev-parse --verify -q refs/heads/um >/dev/null && r=exists || r=deleted; ok "branch -d refuses unmerged um" exists "$r"
+echo "$bd" | grep -q "branch kept: um (git refused:" && r=logged || r=silent; ok "refusal is logged with git's reason" logged "$r"
+echo "$bd" | grep -q "branch kept: main (protected)" && r=logged || r=silent; ok "main is protected" logged "$r"
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit "$fail"

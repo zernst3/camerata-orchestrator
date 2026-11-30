@@ -93,7 +93,7 @@ pub(crate) struct QueuePrompt {
 
 /// The question a closing ruling at a place asks, and the plan the other answer would make. The
 /// prompt's `plan` is always the plan of the answer picked now.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct RulingChoice {
     pub question: camerata_ui_core::tree::place::RulingQuestion,
     /// The plan of the answer that is not picked.
@@ -1084,15 +1084,16 @@ pub(crate) fn QueueHost(
             let ticks = place_unticked.peek().clone();
             let plan =
                 camerata_ui_core::tree::place::place_plan_ruling(&site, &decision, &ticks, false);
-            let ruling = camerata_ui_core::tree::place::ruling_question(&site, &decision).map(
-                |question| RulingChoice {
-                    question,
-                    other_plan: camerata_ui_core::tree::place::place_plan_ruling(
-                        &site, &decision, &ticks, true,
-                    ),
-                    whole_place: false,
-                },
-            );
+            let ruling =
+                camerata_ui_core::tree::place::ruling_question(&site, &decision).map(|question| {
+                    RulingChoice {
+                        question,
+                        other_plan: camerata_ui_core::tree::place::place_plan_ruling(
+                            &site, &decision, &ticks, true,
+                        ),
+                        whole_place: false,
+                    }
+                });
             prompt.set(Some(QueuePrompt {
                 key,
                 state: st,
@@ -1110,6 +1111,7 @@ pub(crate) fn QueueHost(
                 reason: String::new(),
                 error: None,
                 plan: None,
+                ruling: None,
             })),
             _ => decide.call((key, st, String::new())),
         }

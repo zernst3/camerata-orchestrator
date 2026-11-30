@@ -253,6 +253,8 @@ pub(super) fn skipped_summary_sentence(
         SkipReason::GeneratedUnsearched,
         SkipReason::NotInspectedType,
         SkipReason::NotInspectedVersionsOnly,
+        SkipReason::Symlink,
+        SkipReason::NameNotText,
     ]
     .into_iter()
     .filter(|r| totals.of(*r) > 0)
@@ -270,6 +272,14 @@ pub(super) fn skipped_summary_sentence(
                 "{} (not billed)",
                 crate::onboard::files::not_inspected_versions_in_a_list()
             ),
+            // Said as the other reasons are, in the middle of a list: "29 symbolic links (not read
+            // through)".
+            SkipReason::Symlink if totals.of(r) == 1 => {
+                "symbolic link (not read through)".to_string()
+            }
+            SkipReason::Symlink => "symbolic links (not read through)".to_string(),
+            // The sentence part says the cause; the label gives the full reason in the table.
+            SkipReason::NameNotText => "with a file name that is not UTF-8 text".to_string(),
             _ => in_a_list(&r.label()),
         };
         format!("{} {label}", totals.of(r))
@@ -530,7 +540,8 @@ pub fn dependency_gaps(report: &crate::onboard::ScanReport) -> Vec<String> {
             .filter(|n| n.tool == "osv-scanner")
             .filter(|n| !crate::dep_audit::note_proves_clean(n))
             .map(|n| {
-                let message = n.message.trim();
+                let rendered = crate::dep_audit::client_note_message(&n.message);
+                let message = rendered.trim();
                 let mut chars = message.chars();
                 match chars.next() {
                     Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),

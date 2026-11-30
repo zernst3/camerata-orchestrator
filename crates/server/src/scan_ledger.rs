@@ -485,6 +485,16 @@ impl StageLedgerEntry {
     }
 }
 
+/// One dependency file (a manifest or a lockfile) the dependency audit was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditedDependencyFile {
+    pub repo: String,
+    /// Repo-relative, `/`-separated.
+    pub path: String,
+    /// The file sits inside a folder of bundled outside code such as `vendor/`.
+    pub vendored: bool,
+}
+
 /// The scan-wide evaluation ledger: per-rule execution facts + per-stage row accounting,
 /// accumulated during a scan (see `onboard::audit_repos`, `ai_audit::audit_repo`) and carried
 /// into the report build (`report_export::build_report_json`). See the module doc comment.
@@ -615,6 +625,16 @@ pub struct ScanLedger {
     /// existed, or by a caller that does not record one.
     #[serde(default)]
     engagement: Option<crate::client_lock::EngagementRecord>,
+    /// Set when this ledger came from a rerun of a saved run's deterministic stages on another
+    /// build (#588): the build that made the model work and the build that ran the checks. The
+    /// report's "How this was done" names both. `None` for every other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rerun: Option<crate::run_store::engine_pin::RerunRecord>,
+    /// The dependency files (manifests and lockfiles) the dependency audit was given, per repo,
+    /// with those inside a bundled-code folder marked vendored. Disclosed in the dependency
+    /// section of every export. `serde(default)` so an older ledger still loads.
+    #[serde(default)]
+    audited_dependency_files: Vec<AuditedDependencyFile>,
     /// H11: set when this run re-audited only the files that changed since an earlier
     /// inspection and carried the rest of that inspection's findings forward. The exporters
     /// state it on the cover, so a reader never takes a partial re-audit for a full one.
@@ -974,9 +994,15 @@ impl ConventionsBlock {
             .iter()
             .chain(discarded)
             .map(|f| f.site_key.as_str())
+            .chain(
+                rows.iter()
+                    .flat_map(|f| f.flagged_by.iter().map(|s| s.site_key.as_str())),
+            )
             .filter(|k| !k.is_empty())
             .collect();
         let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        // Only a FINAL row's `flagged_by` accounts for a folded row (the owner's ruling).
+        let is_final = |f: &crate::onboard::Finding| rows.iter().any(|r| std::ptr::eq(r, f));
         let place = |repo: &str, path: &str, line: usize, rule: &str| {
             let path = path.trim_start_matches("./");
             rows.iter().chain(discarded).any(|f| {
@@ -990,6 +1016,15 @@ impl ConventionsBlock {
                             && l.line == line
                             && same(&l.rule_id, rule)
                     })
+                    // A row the collapse folded into another stays on the survivor's
+                    // `flagged_by` at its own place, under its own rule id: merged, not lost.
+                    || (f.repo == repo
+                        && is_final(f)
+                        && f.flagged_by.iter().any(|s| {
+                            s.path.trim_start_matches("./") == path
+                                && s.line == line
+                                && same(&s.rule_id, rule)
+                        }))
             })
         };
         let mut lost = Vec::new();
@@ -1117,6 +1152,13 @@ pub struct SkippedTotals {
     /// versions ([`SkipReason::NotInspectedVersionsOnly`]): not billed or searched for secrets.
     #[serde(default)]
     pub not_inspected_versions_only: usize,
+    /// Symbolic links: never followed, so what one points to is not read through it.
+    #[serde(default)]
+    pub symlink: usize,
+    /// Tracked files whose NAME is not UTF-8 text: the file is not read, and its contents were
+    /// never looked at.
+    #[serde(default)]
+    pub name_not_text: usize,
     /// Patterns in Excluded by agreement that match only files never read anyway. Patterns, not
     /// files: each is counted once per run, however many repos it was recorded for.
     #[serde(default)]
@@ -1158,6 +1200,8 @@ impl SkippedTotals {
             SkipReason::NotInspectedType => self.not_inspected_type,
             SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only,
             SkipReason::ExcludedNeverRead => self.excluded_never_read,
+            SkipReason::Symlink => self.symlink,
+            SkipReason::NameNotText => self.name_not_text,
         }
     }
 
@@ -1173,6 +1217,8 @@ impl SkippedTotals {
             + self.generated_unsearched
             + self.not_inspected_type
             + self.not_inspected_versions_only
+            + self.symlink
+            + self.name_not_text
     }
 
     fn add(&mut self, reason: SkipReason) {
@@ -1187,6 +1233,8 @@ impl SkippedTotals {
             SkipReason::NotInspectedType => self.not_inspected_type += 1,
             SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only += 1,
             SkipReason::ExcludedNeverRead => self.excluded_never_read += 1,
+            SkipReason::Symlink => self.symlink += 1,
+            SkipReason::NameNotText => self.name_not_text += 1,
         }
     }
 }
@@ -1355,6 +1403,11 @@ pub struct RepoSkips<'a> {
     /// Excluded by agreement patterns that match only files never read anyway: listed by the
     /// pattern, so the client sees the exclusion removed nothing that would have been read.
     pub excluded_never_read: Vec<String>,
+    /// Symbolic links (`onboard::files::symlink_label`): never followed, so never read through.
+    pub symlink: Vec<String>,
+    /// Tracked paths whose name is not UTF-8 text (`onboard::files::name_not_text_label`), shown
+    /// with each invalid byte as a hex escape: the file is not read.
+    pub name_not_text: Vec<String>,
     /// The size in bytes of each skipped file the walk could measure, by path.
     pub sizes: &'a std::collections::HashMap<String, u64>,
     /// The file limit the walk applied.
@@ -1405,6 +1458,8 @@ impl SkippedFileList {
             (not_inspected_plain, SkipReason::NotInspectedType),
             (not_inspected_versions, SkipReason::NotInspectedVersionsOnly),
             (skips.excluded_never_read, SkipReason::ExcludedNeverRead),
+            (skips.symlink, SkipReason::Symlink),
+            (skips.name_not_text, SkipReason::NameNotText),
         ] {
             for path in paths {
                 if reason == SkipReason::ExcludedNeverRead
@@ -1505,6 +1560,12 @@ pub enum SkipReason {
     /// An Excluded by agreement pattern that matches only files Camerata never reads anyway: the
     /// exclusion removed nothing that would have been read or billed.
     ExcludedNeverRead,
+    /// A symbolic link: never followed, so the file or folder it points to (inside the repository,
+    /// outside it, or nothing) is not read, billed or counted through it.
+    Symlink,
+    /// A tracked file whose NAME is not UTF-8 text: the file is not read (its contents were
+    /// never looked at), and the name is shown with each invalid byte as a hex escape.
+    NameNotText,
 }
 
 impl SkipReason {
@@ -1528,6 +1589,8 @@ impl SkipReason {
             SkipReason::ExcludedNeverRead => {
                 "excluded by agreement; nothing here is read by default".to_string()
             }
+            SkipReason::Symlink => crate::onboard::files::symlink_label(),
+            SkipReason::NameNotText => crate::onboard::files::name_not_text_label(),
         }
     }
 }
@@ -1782,9 +1845,29 @@ impl ScanLedger {
         self.outage.is_some()
     }
 
+    /// Add the dependency files one repo's audit was given.
+    pub fn record_audited_dependency_files(&mut self, files: Vec<AuditedDependencyFile>) {
+        self.audited_dependency_files.extend(files);
+    }
+
+    /// The dependency files the audit was given, across repos, in the order recorded.
+    pub fn audited_dependency_files(&self) -> &[AuditedDependencyFile] {
+        &self.audited_dependency_files
+    }
+
     /// Record the engagement this scan ran under. Overwrites: one scan, one record.
     pub fn record_engagement(&mut self, record: crate::client_lock::EngagementRecord) {
         self.engagement = Some(record);
+    }
+
+    /// Record that this ledger came from a rerun of the deterministic stages (#588). Overwrites.
+    pub fn record_rerun(&mut self, rerun: crate::run_store::engine_pin::RerunRecord) {
+        self.rerun = Some(rerun);
+    }
+
+    /// The rerun this ledger came from, when it did.
+    pub fn rerun(&self) -> Option<&crate::run_store::engine_pin::RerunRecord> {
+        self.rerun.as_ref()
     }
 
     /// Add what one repository held: waiver comments and baseline entries that were not honoured.
@@ -1916,6 +1999,46 @@ impl ScanLedger {
     /// Record the convention accounting, replacing an earlier one.
     pub fn record_conventions(&mut self, block: ConventionsBlock) {
         self.conventions = Some(block);
+    }
+
+    /// Settle a clone-based rule's entry for `repo` after its clone check was redone on a saved
+    /// run (the recheck of an incomplete inspection): the rows the check emitted are added to the
+    /// entry's count, and when every candidate now has a verdict (`fully`) the rule is recorded
+    /// as having run, with the not-assessed disclosure taken off. Otherwise the entry keeps the
+    /// partial disclosure and `skip_reason` says what is left. Returns false when the ledger holds
+    /// no entry for the rule on that repo (nothing is changed then).
+    pub fn settle_clone_rule(
+        &mut self,
+        repo: &str,
+        rule_id: &str,
+        fully: bool,
+        skip_reason: Option<String>,
+        new_rows: usize,
+    ) -> bool {
+        let Some(entry) = self.rules.get_mut(&(rule_id.to_string(), repo.to_string())) else {
+            return false;
+        };
+        entry.findings_emitted += new_rows;
+        if fully {
+            entry.ran = true;
+            entry.skip_reason = None;
+            if entry
+                .coverage_note
+                .as_deref()
+                .is_some_and(|n| n == ADVISORY_PARTIAL_NOTE || n == ADVISORY_UNAVAILABLE_NOTE)
+            {
+                entry.coverage_note = None;
+            }
+        } else {
+            if !entry.ran {
+                entry.skip_reason = skip_reason;
+            }
+            entry.coverage_note = Some(ADVISORY_PARTIAL_NOTE.to_string());
+        }
+        self.advisory_partial_pending
+            .remove(&(repo.to_string(), rule_id.to_string()));
+        self.invalidate_merged();
+        true
     }
 
     /// The convention accounting of the run.
@@ -2615,6 +2738,44 @@ pub fn record_addition_stage(
     ledger.record_stage(stage, rows_in, rows_out, acc);
 }
 
+/// The start of every pipeline integrity disclosure's pass name: the failed passes the final
+/// checks make, which a recheck of a saved run replaces with the current build's result of the
+/// same checks.
+pub const INTEGRITY_PASS_PREFIX: &str = "pipeline integrity (";
+
+/// The pass name of a pipeline integrity disclosure about `what` (a stage name, or `convention
+/// accounting`).
+pub fn integrity_pass_name(what: &str) -> String {
+    format!("{INTEGRITY_PASS_PREFIX}{what})")
+}
+
+/// The disclosure for finder rows the convention accounting lost (`lost`: rule id, path, line of
+/// each), or `None` when none was. One producer for the scan and for the recheck of a saved run, so
+/// the two can never word the same failure differently.
+pub fn convention_accounting_failure(
+    repo_label: &str,
+    lost: &[(String, String, usize)],
+) -> Option<crate::ai_audit::FailedPass> {
+    let first = lost.first()?;
+    Some(crate::ai_audit::FailedPass {
+        repo: repo_label.to_string(),
+        pass: integrity_pass_name("convention accounting"),
+        reason: format!(
+            "{} finder row(s) counted for rules with options are in neither the final rows nor \
+             the rows set aside (first: {} at {}:{})",
+            lost.len(),
+            first.0,
+            first.1,
+            first.2,
+        ),
+        files_not_reviewed: 0,
+        class: crate::ai_audit::FailureClass::Content,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    })
+}
+
 /// A runtime disclosure for one stage's integrity gap, or `None` when the stage reconciled
 /// cleanly. Rides the EXISTING `FailedPass` mechanism (`crate::ai_audit::FailedPass`) into
 /// the report's methodology/executive-summary disclosure list — never a refused export, never
@@ -2628,7 +2789,7 @@ pub fn stage_disclosure(
     }
     Some(crate::ai_audit::FailedPass {
         repo: repo_label.to_string(),
-        pass: format!("pipeline integrity ({})", stage.stage),
+        pass: integrity_pass_name(&stage.stage),
         reason: format!(
             "{} of {} row(s) entering this stage have no recorded disposition (rows_out={}, \
              merged={}, held={}, informational={}, deduped={})",
@@ -4593,6 +4754,8 @@ mod tests {
                 generated_unsearched: Vec::new(),
                 not_inspected_type: Vec::new(),
                 excluded_never_read: Vec::new(),
+                symlink: Vec::new(),
+                name_not_text: Vec::new(),
                 sizes: &sizes,
                 file_cap: 20_000,
             },

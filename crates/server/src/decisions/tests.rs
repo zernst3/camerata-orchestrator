@@ -78,7 +78,8 @@ fn ctx(run_id: &str) -> DecisionCtx<'_> {
 }
 
 fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
-    NewDecisionReq { ruling_scope: None,
+    NewDecisionReq {
+        ruling_scope: None,
         scope: Scope::Node(node_id.to_string()),
         key: String::new(),
         state,
@@ -93,7 +94,8 @@ fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq
 }
 
 fn site_req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
-    NewDecisionReq { ruling_scope: None,
+    NewDecisionReq {
+        ruling_scope: None,
         scope: Scope::Site,
         key: key.to_string(),
         state,
@@ -351,7 +353,8 @@ fn decision_applies_only_to_an_exact_key_match() {
 
     // An inherited record whose key is not in its node decision's applies_to is not applied.
     let node = rule_node(&tree, "SEC-1");
-    let blank = |id: &str, key: &str| Decision { ruling_scope: None,
+    let blank = |id: &str, key: &str| Decision {
+        ruling_scope: None,
         id: id.into(),
         key: key.into(),
         state: DecisionState::Confirmed,
@@ -367,6 +370,8 @@ fn decision_applies_only_to_an_exact_key_match() {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     };
     let forged = vec![
@@ -966,20 +971,24 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let node_done: DecisionRecorded = serde_json::from_value(body).expect("DecisionRecorded");
-    assert_eq!(node_done.inherited_count, 3);
+    // The reviewer decided `a` on the row itself, so the node decision leaves it with its own
+    // decision (PO ruling on #611) and names it.
+    assert_eq!(node_done.inherited_count, 2);
+    assert_eq!(node_done.decision.kept_own, vec![a.clone()]);
 
     // GET: records and standings.
     let (status, body) = call(&app, "GET", &uri, None).await;
     assert_eq!(status, StatusCode::OK);
     let got: DecisionsResp = serde_json::from_value(body).expect("DecisionsResp");
-    assert_eq!(got.decisions.len(), 1 + 1 + 3);
+    assert_eq!(got.decisions.len(), 1 + 1 + 2);
     assert!(!got.migrated_from_draft);
     assert_eq!(got.standings.len(), 3);
-    // The node decision is the newer record for `a`, so it is the one that applies.
+    // `a` keeps the reviewer's own decision: the node decision did not change it.
     let on_a = got.standings.iter().find(|s| s.key == a).unwrap();
+    assert_eq!(on_a.decision.as_ref().unwrap().inherited_from, None);
     assert_eq!(
-        on_a.decision.as_ref().unwrap().inherited_from.as_deref(),
-        Some(node_done.decision.id.as_str())
+        on_a.decision.as_ref().unwrap().state,
+        DecisionState::Ignored
     );
 
     // Revoke the node decision.
@@ -992,7 +1001,7 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let revoked: RevokeResp = serde_json::from_value(body).expect("RevokeResp");
-    assert_eq!(revoked.revoked.len(), 4);
+    assert_eq!(revoked.revoked.len(), 3);
     assert!(!revoked.revoked_at.is_empty());
 
     // Refusals share one body shape.

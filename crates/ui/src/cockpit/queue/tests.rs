@@ -264,6 +264,8 @@ fn a_place_prompt_in_the_queue_names_every_rule_and_asks_for_a_reason_on_this_pl
             escalation_reason: None,
             escalation_rank: None,
             decision: None,
+            needs_own_decision: false,
+            decided_alone: false,
         }];
     }
     let row = &view.escalated[0];
@@ -282,6 +284,7 @@ fn a_place_prompt_in_the_queue_names_every_rule_and_asks_for_a_reason_on_this_pl
                 reason: String::new(),
                 error: None,
                 plan: Some(plan),
+                ruling: None,
             },
             view: view.clone(),
         },

@@ -780,7 +780,8 @@ impl wiremock::Respond for DecisionPost {
             decided.insert(key.clone());
         }
         wiremock::ResponseTemplate::new(200).set_body_json(DecisionRecorded {
-            decision: Decision { ruling_scope: None,
+            decision: Decision {
+                ruling_scope: None,
                 id: "d1".to_string(),
                 key,
                 state: DecisionState::Confirmed,
@@ -796,6 +797,8 @@ impl wiremock::Respond for DecisionPost {
                 needed_me: None,
                 sample_verdict: None,
                 confirmed_by_client: None,
+                kept_own: Vec::new(),
+                replaces: None,
                 revoked_at: None,
             },
             inherited_count: 0,

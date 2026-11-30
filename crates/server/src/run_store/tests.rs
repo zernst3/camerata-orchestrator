@@ -347,6 +347,7 @@ async fn a_content_failure_sets_aside_the_replies_of_its_stage_and_nothing_else(
                 class: "content".to_string(),
                 files: Vec::new(),
                 scope_note: false,
+                per_reply_rejections: false,
             }],
             ..FinishOutcome::default()
         });
@@ -391,6 +392,7 @@ async fn a_rejected_reply_of_a_failed_stage_is_asked_again_on_the_resume() {
                 class: "content".to_string(),
                 files: Vec::new(),
                 scope_note: false,
+                per_reply_rejections: false,
             }],
             ..FinishOutcome::default()
         });
@@ -599,6 +601,50 @@ fn a_resume_is_refused_in_plain_words_when_anything_it_depends_on_differs() {
     ));
 }
 
+/// The tree-changed refusal names the changed paths of that repo, at most twenty, then how many
+/// more. An operator-only message.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_tree_changed_refusal_names_the_changed_paths_up_to_twenty() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    drop(store);
+    let record = read_record(&id).unwrap();
+    let refuse_now = || {
+        check_resume(&ResumeCheck {
+            record: &record,
+            ai_scan_key: &key(),
+            models: &models(),
+            trees: vec![("acme/api".to_string(), tree_state(repo.path()))],
+            build: &engine_pin::BuildId::current(),
+            corpus_version: None,
+        })
+    };
+    // One stray file: named.
+    std::fs::write(repo.path().join("acme-stray.txt"), "x\n").unwrap();
+    let one = refuse_now();
+    assert!(
+        matches!(&one, Err(RunStoreError::Refused(m))
+            if m.contains("changed paths now") && m.contains("acme-stray.txt")
+                && !m.contains("more")),
+        "{one:?}"
+    );
+    // An edit and twenty-five strays: twenty named, then "and 6 more".
+    std::fs::write(repo.path().join("a.txt"), "two\n").unwrap();
+    for n in 1..=25 {
+        std::fs::write(repo.path().join(format!("acme-stray-{n:02}.txt")), "x\n").unwrap();
+    }
+    let many = refuse_now();
+    let Err(RunStoreError::Refused(message)) = &many else {
+        panic!("{many:?}")
+    };
+    // 27 changed paths in all: the edit, 26 strays (the first one too).
+    assert!(message.contains("and 7 more"), "{message}");
+    assert_eq!(message.matches(".txt").count(), 20, "{message}");
+}
+
 #[test]
 #[serial_test::serial(process_env)]
 fn the_tree_a_run_left_behind_is_accepted_and_a_complete_run_is_a_no_op() {
@@ -615,6 +661,7 @@ fn the_tree_a_run_left_behind_is_accepted_and_a_complete_run_is_a_no_op() {
         incomplete_reasons: vec!["one part failed".to_string()],
         failures: Vec::new(),
         not_run: Vec::new(),
+        export_held: false,
     });
     drop(store);
     let record = read_record(&id).unwrap();
@@ -668,12 +715,14 @@ fn finish_marks_failed_parts_failed_and_not_run_parts_pending() {
             class: "transport".to_string(),
             files: Vec::new(),
             scope_note: false,
+            per_reply_rejections: false,
         }],
         not_run: vec![FinishNotRun {
             repo: "acme/api".to_string(),
             pass: "rule-alternative recommendations".to_string(),
         }],
         incomplete_reasons: vec!["x".to_string()],
+        export_held: false,
     });
     let record = store.record();
     let status = |kind| record.plan.iter().find(|p| p.kind == kind).unwrap().status;
@@ -768,6 +817,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         attempt: 1,
         engine_version: engine_version(),
         pin: None,
+        reruns: Vec::new(),
         project_key: project.to_string(),
         repos: vec![RepoRecord {
             name: "a/b".to_string(),
@@ -787,6 +837,8 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         incomplete_reasons: Vec::new(),
         notes: Vec::new(),
         segments: Vec::new(),
+        export_held: false,
+        reopened_from: None,
     };
     std::fs::write(dir.join("run.json"), serde_json::to_vec(&record).unwrap()).unwrap();
 }
@@ -827,6 +879,51 @@ fn cleanup_keeps_the_newest_and_never_drops_an_incomplete_run_without_a_newer_co
     let deleted = prune_runs_in(r, "p", 3);
     assert!(deleted.contains(&"20261004".to_string()), "{deleted:?}");
     assert!(!deleted.contains(&"20261002".to_string()), "{deleted:?}");
+}
+
+/// A client engagement's run holds the only copy of its sealed report until the app imports it:
+/// the cleanup never deletes it, however many newer runs there are. An internal run beside it
+/// still goes.
+#[test]
+fn cleanup_never_deletes_a_client_engagement_run() {
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    for id in [
+        "20261006", "20261005", "20261004", "20261003", "20261002", "20261001",
+    ] {
+        make_run(r, id, "p", "c0", RunStatus::Complete);
+    }
+    let record = r.join("20261001").join("run.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    value["args"] = serde_json::json!({ "client_engagement": true });
+    std::fs::write(&record, serde_json::to_vec(&value).unwrap()).unwrap();
+    let deleted = prune_runs_in(r, "p", 3);
+    assert!(
+        r.join("20261001").exists(),
+        "the client engagement's run is kept: {deleted:?}"
+    );
+    assert!(deleted.contains(&"20261002".to_string()), "{deleted:?}");
+}
+
+/// A write that fails at the rename leaves no temporary file behind: it holds the content.
+#[test]
+fn a_failed_atomic_write_removes_its_temporary_file() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join(REPORT_FILE);
+    // A folder that is not empty squats on the name, so the rename fails.
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("occupied"), b"x").unwrap();
+    assert!(write_atomic(&target, b"excerpt of client code").is_err());
+    let names: Vec<String> = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        vec![REPORT_FILE.to_string()],
+        "no temporary file is left"
+    );
 }
 
 #[tokio::test]
@@ -1075,6 +1172,495 @@ mod batches {
         })
         .await;
     }
+
+    const CREDIT: &str = "Your credit balance is too low to access the Anthropic API.";
+
+    /// A batch API that answers every item with a reply costing $0.50, except the items named in
+    /// `credit_fail`, which come back as a credit error. Each submit gets its own id and the fake
+    /// keeps what each one was sent.
+    #[derive(Default)]
+    struct Ledger {
+        sent: std::sync::Mutex<Vec<Vec<String>>>,
+        credit_fail: std::sync::Mutex<Vec<String>>,
+        /// Items whose next fetched row is a transient error (taken off the list as it is used).
+        transient_fail: std::sync::Mutex<Vec<String>>,
+        /// Items whose row is a refusal: an error with what the call was billed.
+        refused: std::sync::Mutex<Vec<String>>,
+        /// Items the next fetched batch leaves out (taken off the list as it is used).
+        omitted: std::sync::Mutex<Vec<String>>,
+        fetches: AtomicUsize,
+        realtime: Option<Scripted>,
+    }
+
+    impl Ledger {
+        fn failing(ids: &[&str]) -> Self {
+            Self {
+                credit_fail: std::sync::Mutex::new(ids.iter().map(|s| s.to_string()).collect()),
+                realtime: Some(Scripted::new()),
+                ..Self::default()
+            }
+        }
+        fn restore_credit(&self) {
+            self.credit_fail.lock().unwrap().clear();
+        }
+        fn fail_credit(&self, ids: &[&str]) {
+            *self.credit_fail.lock().unwrap() = ids.iter().map(|s| s.to_string()).collect();
+        }
+        fn fail_once(&self, ids: &[&str]) {
+            *self.transient_fail.lock().unwrap() = ids.iter().map(|s| s.to_string()).collect();
+        }
+        fn omit_once(&self, ids: &[&str]) {
+            *self.omitted.lock().unwrap() = ids.iter().map(|s| s.to_string()).collect();
+        }
+        fn refuse(&self, ids: &[&str]) {
+            *self.refused.lock().unwrap() = ids.iter().map(|s| s.to_string()).collect();
+        }
+        fn sent(&self) -> Vec<Vec<String>> {
+            self.sent.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl BatchApi for Ledger {
+        fn has_api_key(&self) -> bool {
+            true
+        }
+        fn realtime(&self) -> &dyn LlmPort {
+            self.realtime.as_ref().unwrap()
+        }
+        async fn count_input_tokens(&self, _req: &LlmRequest, _model: &str) -> Option<u64> {
+            None
+        }
+        async fn submit(&self, items: Vec<BatchItem>) -> anyhow::Result<String> {
+            let mut sent = self.sent.lock().unwrap();
+            sent.push(items.into_iter().map(|i| i.custom_id).collect());
+            Ok(format!("msgbatch_{}", sent.len()))
+        }
+        async fn poll(&self, _id: &str) -> anyhow::Result<BatchStatus> {
+            Ok(BatchStatus {
+                processing_status: "ended".to_string(),
+                request_counts: BatchRequestCounts::default(),
+            })
+        }
+        async fn fetch(&self, id: &str, _ttl: CacheTtl) -> anyhow::Result<Vec<BatchResultRow>> {
+            self.fetches.fetch_add(1, Ordering::SeqCst);
+            let which: usize = id.trim_start_matches("msgbatch_").parse().unwrap();
+            let ids = self.sent.lock().unwrap()[which - 1].clone();
+            let failing = self.credit_fail.lock().unwrap().clone();
+            let refused = self.refused.lock().unwrap().clone();
+            let left_out: Vec<String> = std::mem::take(&mut *self.omitted.lock().unwrap());
+            Ok(ids
+                .into_iter()
+                .filter(|c| !left_out.contains(c))
+                .map(|custom_id| {
+                    if refused.contains(&custom_id) {
+                        return BatchResultRow {
+                            response: None,
+                            error: Some("the model declined to answer".to_string()),
+                            billed: Some(response("", 0.5)),
+                            custom_id,
+                        };
+                    }
+                    {
+                        let mut once = self.transient_fail.lock().unwrap();
+                        if let Some(at) = once.iter().position(|c| *c == custom_id) {
+                            once.remove(at);
+                            return BatchResultRow {
+                                response: None,
+                                error: Some("internal server error, please retry".to_string()),
+                                billed: None,
+                                custom_id,
+                            };
+                        }
+                    }
+                    let failed = failing.contains(&custom_id);
+                    BatchResultRow {
+                        response: (!failed).then(|| response(r#"{"findings":[]}"#, 0.5)),
+                        error: failed.then(|| CREDIT.to_string()),
+                        billed: None,
+                        custom_id,
+                    }
+                })
+                .collect())
+        }
+    }
+
+    fn named(cid: &str) -> BatchItem {
+        let mut i = item();
+        i.custom_id = cid.to_string();
+        i.params.messages[0].content = serde_json::json!(format!("ask {cid}"));
+        i
+    }
+
+    fn three() -> Vec<BatchItem> {
+        vec![named("i1"), named("i2"), named("i3")]
+    }
+
+    fn ids_of(rows: &[BatchResultRow]) -> Vec<String> {
+        rows.iter().map(|r| r.custom_id.clone()).collect()
+    }
+
+    /// Attempt one: the three items go out and the second comes back as a credit error. The
+    /// store is reopened (a new attempt) and returned with the fake.
+    async fn after_a_credit_stop() -> (Arc<RunStore>, Arc<Ledger>, tempfile::TempDir) {
+        let repo = git_repo();
+        let store = new_run(&repo);
+        let fake = Arc::new(Ledger::failing(&["i2"]));
+        let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+        let id = api.submit(three()).await.unwrap();
+        let rows = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+        assert_eq!(rows.iter().filter(|r| r.response.is_some()).count(), 2);
+        drop(api);
+        (reopen(store), fake, repo)
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_resume_sends_only_the_rows_without_a_good_reply_and_pays_for_the_rest_once() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let (store, fake, _repo) = after_a_credit_stop().await;
+            let spent_before = journal::stored_spend(store.dir());
+            fake.restore_credit();
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            assert_eq!(
+                fake.sent(),
+                vec![
+                    vec!["i1".to_string(), "i2".to_string(), "i3".to_string()],
+                    vec!["i2".to_string()]
+                ],
+                "exactly one new batch, with only the item that had no good reply"
+            );
+            assert_eq!(api.poll(&id).await.unwrap().processing_status, "ended");
+            let rows = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(ids_of(&rows), ["i1", "i2", "i3"]);
+            assert!(rows
+                .iter()
+                .all(|r| r.response.is_some() && r.error.is_none()));
+            assert_eq!(
+                fake.fetches.load(Ordering::SeqCst),
+                2,
+                "the stored rows were not fetched again"
+            );
+            // The stored spend is the two good rows of the first batch plus the one new row.
+            let spent = journal::stored_spend(store.dir());
+            assert!((spent_before - 1.0).abs() < 1e-9, "{spent_before}");
+            assert!((spent - 1.5).abs() < 1e-9, "{spent}");
+            // Fetched again, it is answered from the store, and a stage's next resume sends nothing.
+            let again = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(ids_of(&again), ["i1", "i2", "i3"]);
+            drop(api);
+            let store = reopen(store);
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            let rows = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(fake.sent().len(), 2, "all rows are good: no inner submit");
+            assert_eq!(ids_of(&rows), ["i1", "i2", "i3"]);
+            assert!(rows.iter().all(|r| r.response.is_some()));
+            assert!((journal::stored_spend(store.dir()) - 1.5).abs() < 1e-9);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_resent_row_that_fails_again_stops_cleanly_and_a_third_attempt_sends_it_again() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let (store, fake, _repo) = after_a_credit_stop().await;
+            // The credit is still out on the second attempt.
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            let rows = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(ids_of(&rows), ["i1", "i2", "i3"]);
+            assert!(rows[0].response.is_some() && rows[2].response.is_some());
+            assert!(
+                rows[1].response.is_none(),
+                "the failed row is still a failure"
+            );
+            assert_eq!(rows[1].error.as_deref(), Some(CREDIT));
+            drop(api);
+
+            let store = reopen(store);
+            fake.restore_credit();
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            assert_eq!(
+                fake.sent().into_iter().skip(1).collect::<Vec<_>>(),
+                vec![vec!["i2".to_string()], vec!["i2".to_string()]],
+                "the third attempt sends the row again, alone"
+            );
+            let rows = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(ids_of(&rows), ["i1", "i2", "i3"]);
+            assert!(rows.iter().all(|r| r.response.is_some()));
+            assert!(
+                (journal::stored_spend(store.dir()) - 1.5).abs() < 1e-9,
+                "the rows with a good reply are paid once"
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_batch_sent_for_failed_rows_and_not_fetched_is_not_sent_again() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let (store, fake, _repo) = after_a_credit_stop().await;
+            fake.restore_credit();
+            let first = {
+                let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+                api.submit(three()).await.unwrap()
+                // The process dies here: the new batch was submitted, not fetched.
+            };
+            let store = reopen(store);
+            let api = journal::JournalBatchApi::new(fake.clone(), store);
+            let second = api.submit(three()).await.unwrap();
+            assert_eq!(
+                second, first,
+                "the batch that may be running is the one returned"
+            );
+            assert_eq!(fake.sent().len(), 2, "nothing was submitted a third time");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn after_a_restart_the_resent_batch_fetched_by_id_still_returns_the_stored_good_rows() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let (store, fake, _repo) = after_a_credit_stop().await;
+            fake.restore_credit();
+            let resend = {
+                let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+                api.submit(three()).await.unwrap()
+            };
+            // A new process: the stage polls and fetches by id and never calls submit.
+            let store = reopen(store);
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            assert_eq!(api.poll(&resend).await.unwrap().processing_status, "ended");
+            let rows = api.fetch(&resend, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(ids_of(&rows), ["i1", "i2", "i3"]);
+            assert!(rows.iter().all(|r| r.response.is_some()));
+            assert_eq!(fake.sent().len(), 2, "nothing was submitted again");
+            assert!((journal::stored_spend(store.dir()) - 1.5).abs() < 1e-9);
+        })
+        .await;
+    }
+
+    fn one(cid: &str) -> Vec<BatchItem> {
+        vec![named(cid)]
+    }
+
+    /// A batch of three in which `i2` had a transient error and `i3` was refused for credit; the
+    /// stage then sent `i2` again as a batch of its own. Returns the id of that retry batch.
+    async fn stage_retry_then_credit_stop(
+        fetch_retry: bool,
+    ) -> (Arc<RunStore>, Arc<Ledger>, String, tempfile::TempDir) {
+        let repo = git_repo();
+        let store = new_run(&repo);
+        let fake = Arc::new(Ledger::failing(&["i3"]));
+        fake.fail_once(&["i2"]);
+        let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+        let id = api.submit(three()).await.unwrap();
+        api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+        let retry = api.submit(one("i2")).await.unwrap();
+        if fetch_retry {
+            let rows = api.fetch(&retry, CacheTtl::FiveMinutes).await.unwrap();
+            assert!(rows[0].response.is_some(), "the stage's retry answered");
+        }
+        drop(api);
+        (reopen(store), fake, retry, repo)
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_row_the_stage_retried_itself_is_not_sent_again_by_the_resume() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let (store, fake, _retry, _repo) = stage_retry_then_credit_stop(true).await;
+            fake.restore_credit();
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            assert_eq!(
+                fake.sent(),
+                vec![
+                    vec!["i1".to_string(), "i2".to_string(), "i3".to_string()],
+                    vec!["i2".to_string()],
+                    vec!["i3".to_string()],
+                ],
+                "only the credit row goes out again; the transient row is the stage's"
+            );
+            let rows = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(ids_of(&rows), ["i1", "i2", "i3"]);
+            assert!(
+                rows[1].response.is_none(),
+                "the stored transient row is replayed"
+            );
+            // The stage sends i2 again, as it did before: its own stored batch answers it.
+            let again = api.submit(one("i2")).await.unwrap();
+            let rows = api.fetch(&again, CacheTtl::FiveMinutes).await.unwrap();
+            assert!(rows[0].response.is_some());
+            assert_eq!(fake.sent().len(), 3, "nothing was paid for twice");
+            // i1 + i2 (retry) + i3 (resent) once each.
+            assert!((journal::stored_spend(store.dir()) - 1.5).abs() < 1e-9);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn an_item_missing_from_the_head_and_retried_by_the_stage_is_not_sent_again() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let repo = git_repo();
+            let store = new_run(&repo);
+            let fake = Arc::new(Ledger::failing(&["i3"]));
+            fake.omit_once(&["i2"]);
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            let rows = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(ids_of(&rows), ["i1", "i3"], "the batch left i2 out");
+            // The stage sends the missing item again as a batch of its own, and it answers.
+            let retry = api.submit(one("i2")).await.unwrap();
+            api.fetch(&retry, CacheTtl::FiveMinutes).await.unwrap();
+            drop(api);
+            let store = reopen(store);
+            fake.restore_credit();
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(
+                fake.sent(),
+                vec![
+                    vec!["i1".to_string(), "i2".to_string(), "i3".to_string()],
+                    vec!["i2".to_string()],
+                    vec!["i3".to_string()],
+                ],
+                "only the credit row goes out again; the missing item is the stage's to retry"
+            );
+            let again = api.submit(one("i2")).await.unwrap();
+            api.fetch(&again, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(fake.sent().len(), 3, "the stored retry answers it");
+            // i1 + i2 (retry) + i3 (resent) once each.
+            assert!((journal::stored_spend(store.dir()) - 1.5).abs() < 1e-9);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_stage_retry_that_was_not_fetched_at_the_stop_returns_the_same_id() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let (store, fake, retry, _repo) = stage_retry_then_credit_stop(false).await;
+            fake.restore_credit();
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            api.submit(three()).await.unwrap();
+            let again = api.submit(one("i2")).await.unwrap();
+            assert_eq!(
+                again, retry,
+                "the batch that may be running is the one returned"
+            );
+            assert_eq!(fake.sent().len(), 3, "the retry was not submitted again");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_stage_retry_that_failed_for_credit_is_sent_again_once_through_its_own_chain() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let repo = git_repo();
+            let store = new_run(&repo);
+            let fake = Arc::new(Ledger::failing(&[]));
+            fake.fail_once(&["i2"]);
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            fake.fail_credit(&["i2"]);
+            let retry = api.submit(one("i2")).await.unwrap();
+            let rows = api.fetch(&retry, CacheTtl::FiveMinutes).await.unwrap();
+            assert!(rows[0].error.is_some());
+            drop(api);
+            let store = reopen(store);
+            fake.restore_credit();
+            let api = journal::JournalBatchApi::new(fake.clone(), store);
+            let id = api.submit(three()).await.unwrap();
+            api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            let again = api.submit(one("i2")).await.unwrap();
+            let rows = api.fetch(&again, CacheTtl::FiveMinutes).await.unwrap();
+            assert!(rows[0].response.is_some());
+            assert_eq!(
+                fake.sent().iter().filter(|b| **b == ["i2"]).count(),
+                2,
+                "the retry batch and exactly one resend of it"
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_refusal_row_is_replayed_and_never_sent_again() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let repo = git_repo();
+            let store = new_run(&repo);
+            let fake = Arc::new(Ledger::failing(&[]));
+            fake.refuse(&["i2"]);
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            drop(api);
+            let store = reopen(store);
+            let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+            let id = api.submit(three()).await.unwrap();
+            let rows = api.fetch(&id, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(fake.sent().len(), 1, "no inner submit for a refusal");
+            assert_eq!(ids_of(&rows), ["i1", "i2", "i3"]);
+            assert!(rows[1].response.is_none() && rows[1].billed.is_some());
+            assert!((journal::stored_spend(store.dir()) - 1.5).abs() < 1e-9);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_resend_whose_link_was_never_written_is_adopted_not_submitted_again() {
+        seeded(async {
+            let (_s, _g) = state_dir();
+            let (store, fake, _repo) = after_a_credit_stop().await;
+            fake.restore_credit();
+            let resend = {
+                let api = journal::JournalBatchApi::new(fake.clone(), store.clone());
+                api.submit(three()).await.unwrap()
+            };
+            // The process was killed after the new batch's record and before the link: take the
+            // link off the chain's first file.
+            for entry in std::fs::read_dir(store.dir().join("batches")).unwrap() {
+                let path = entry.unwrap().path();
+                let mut v: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                if !v["follow"].is_null() {
+                    v["follow"] = serde_json::Value::Null;
+                    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+                }
+            }
+            let store = reopen(store);
+            let api = journal::JournalBatchApi::new(fake.clone(), store);
+            let adopted = api.submit(three()).await.unwrap();
+            assert_eq!(adopted, resend, "the batch already submitted is adopted");
+            assert_eq!(fake.sent().len(), 2, "nothing was submitted a third time");
+            let rows = api.fetch(&adopted, CacheTtl::FiveMinutes).await.unwrap();
+            assert_eq!(ids_of(&rows), ["i1", "i2", "i3"]);
+            assert!(rows.iter().all(|r| r.response.is_some()));
+        })
+        .await;
+    }
 }
 
 #[test]
@@ -1092,6 +1678,7 @@ fn the_preview_says_what_remains_and_why_a_resume_cannot_start() {
             class: "transport".to_string(),
             files: Vec::new(),
             scope_note: false,
+            per_reply_rejections: false,
         }],
         incomplete_reasons: vec!["a part failed".to_string()],
         ..FinishOutcome::default()
@@ -1177,6 +1764,7 @@ fn the_listing_tells_live_interrupted_incomplete_and_complete_apart() {
             class: "transport".to_string(),
             files: Vec::new(),
             scope_note: false,
+            per_reply_rejections: false,
         }],
         ..FinishOutcome::default()
     });
@@ -1423,6 +2011,7 @@ fn a_group_review_pass_name_maps_to_the_group_review_part() {
             class: "content".to_string(),
             files: Vec::new(),
             scope_note: false,
+            per_reply_rejections: false,
         }],
         incomplete_reasons: vec!["x".to_string()],
         ..FinishOutcome::default()
@@ -1498,6 +2087,7 @@ async fn one_failed_rule_group_does_not_set_aside_every_stage2_reply_of_the_repo
                 class: "content".to_string(),
                 files: Vec::new(),
                 scope_note: false,
+                per_reply_rejections: false,
             }],
             ..FinishOutcome::default()
         });
@@ -1697,6 +2287,7 @@ fn store_unusable(store: &RunStore, req: &LlmRequest, text: &str, truncated: boo
         kind,
         repo,
         files,
+        owner: None,
         entries,
     };
     let dir = store.dir().join("calls");
@@ -1945,6 +2536,7 @@ fn a_cut_temporary_file_is_never_read_as_a_record() {
         kind: PartKind::Other,
         repo: String::new(),
         files: Vec::new(),
+        owner: None,
         entries: Default::default(),
     };
     write_atomic(
@@ -3064,4 +3656,402 @@ fn a_client_inspection_does_not_start_on_a_dirty_or_commitless_build() {
         engine_pin::client_start_refusal(false, &build_with(None, false)),
         None
     );
+}
+
+// ---- a rerun of the deterministic stages on another build (#588) ----------------------------
+
+/// A saved run on the test build, and the pin of a "newer build" `c...` with the same rules.
+fn rerun_fixture() -> (
+    tempfile::TempDir,
+    camerata_test_env::EnvGuard,
+    tempfile::TempDir,
+    RunRecord,
+    engine_pin::EnginePin,
+    Vec<(String, std::path::PathBuf)>,
+) {
+    let (s, g, repo, record) = pinned_record();
+    let newer = engine_pin::EnginePin {
+        build: build_with(Some(&"c".repeat(40)), false),
+        ..record.pin.clone().unwrap()
+    };
+    let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
+    (s, g, repo, record, newer, sources)
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_rerun_on_a_newer_build_opens_the_run_and_records_both_builds_while_a_resume_stays_refused() {
+    let (_s, _g, _repo, record, newer, sources) = rerun_fixture();
+    let (store, text) =
+        open_for_rerun(&record.run_id, &sources, &key(), &models(), &newer, true).unwrap();
+    assert!(text.contains("No model is asked"), "{text}");
+    assert!(store.rerun_misses().is_some(), "the store is a rerun's");
+    assert!(
+        store.record().reruns.is_empty(),
+        "not recorded until the rerun ends"
+    );
+    assert!(store.commit_rerun().is_some());
+    let saved = store.record();
+    assert_eq!(saved.reruns.len(), 1);
+    assert_eq!(saved.reruns[0].model_build.commit, Some("a".repeat(40)));
+    assert_eq!(
+        saved.reruns[0].deterministic_build.commit,
+        Some("c".repeat(40))
+    );
+    assert_eq!(
+        saved.pin.as_ref().unwrap().build.commit,
+        Some("a".repeat(40)),
+        "the model work stays pinned to the build that made it"
+    );
+    drop(store);
+    let on_disk = read_record(&record.run_id).unwrap();
+    assert_eq!(on_disk.reruns.len(), 1, "the rerun is saved with the run");
+    // A normal resume on that newer build is refused, unchanged.
+    let result = open_for_resume(&record.run_id, &sources, &key(), &models(), &newer);
+    assert!(
+        matches!(&result, Err(RunStoreError::Refused(m)) if m.contains("must finish it")),
+        "{:?}",
+        result.err()
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_rerun_is_refused_when_the_rule_library_changed_and_the_cause_is_named() {
+    let (_s, _g, _repo, record, newer, sources) = rerun_fixture();
+    let changed = engine_pin::EnginePin {
+        corpus_version: "a-different-rule-library-digest".to_string(),
+        ..newer
+    };
+    let result = open_for_rerun(&record.run_id, &sources, &key(), &models(), &changed, false);
+    let Err(RunStoreError::Refused(m)) = result else {
+        panic!("a changed rule library must refuse the rerun");
+    };
+    assert!(m.contains("rule library changed"), "{m}");
+    assert!(
+        m.contains("finder"),
+        "names the prompt it would change: {m}"
+    );
+    assert!(read_record(&record.run_id).unwrap().reruns.is_empty());
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_rerun_is_refused_when_the_questions_asked_of_the_model_changed() {
+    let (_s, _g, _repo, record, newer, sources) = rerun_fixture();
+    let mut changed = newer;
+    changed.build.prompt_schema += 1;
+    let result = open_for_rerun(&record.run_id, &sources, &key(), &models(), &changed, false);
+    let Err(RunStoreError::Refused(m)) = result else {
+        panic!("a changed prompt schema must refuse the rerun");
+    };
+    assert!(
+        m.contains("questions Camerata asks the model changed"),
+        "{m}"
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_client_rerun_is_refused_on_a_build_that_cannot_be_named_exactly() {
+    let (_s, _g, _repo, record, newer, sources) = rerun_fixture();
+    let dirty = engine_pin::EnginePin {
+        build: build_with(Some(&"c".repeat(40)), true),
+        ..newer
+    };
+    let result = open_for_rerun(&record.run_id, &sources, &key(), &models(), &dirty, true);
+    assert!(
+        matches!(&result, Err(RunStoreError::Refused(m)) if m.contains("not committed")),
+        "{:?}",
+        result.err()
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_rerun_answers_from_the_store_and_a_missing_reply_is_a_named_miss_with_no_call() {
+    seeded(async {
+        let (_s, _g) = state_dir();
+        let repo = git_repo();
+        let first = new_run(&repo);
+        let model = Scripted::new();
+        {
+            let j = JournalLlm::new(&model, first.clone());
+            j.complete(ask("stored one")).await.unwrap();
+        }
+        assert_eq!(model.calls(), 1);
+        let id = first.run_id();
+        drop(first);
+        let newer = engine_pin::EnginePin {
+            build: build_with(Some(&"c".repeat(40)), false),
+            ..read_record(&id).unwrap().pin.unwrap()
+        };
+        let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
+        let (store, _) = open_for_rerun(&id, &sources, &key(), &models(), &newer, false).unwrap();
+        let j = JournalLlm::new(&model, store.clone());
+        let replayed = j.complete(ask("stored one")).await.unwrap();
+        assert!(replayed.text.contains("stored one"));
+        let missing = j.complete(ask("never stored")).await;
+        assert!(missing.is_err(), "a reply the store lacks fails the call");
+        assert_eq!(
+            model.calls(),
+            1,
+            "the model behind the journal was never reached by the rerun"
+        );
+        let misses = store.rerun_misses().unwrap();
+        assert_eq!(misses.list().len(), 1, "{:?}", misses.list());
+        let refusal = misses.refusal().expect("a refusal naming the miss");
+        assert!(refusal.contains("other model calls reply"), "{refusal}");
+        assert!(refusal.contains("Nothing was sent"), "{refusal}");
+        assert!(
+            !runs_dir()
+                .join(&id)
+                .join("calls")
+                .read_dir()
+                .unwrap()
+                .any(|e| {
+                    let text = std::fs::read_to_string(e.unwrap().path()).unwrap();
+                    text.contains("never stored")
+                }),
+            "a miss stores nothing"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_store_only_provider_never_sends_a_completion_or_a_batch_and_names_each_miss() {
+    use crate::ai_audit::BatchApi;
+    let misses = store_only::StoreOnlyMisses::new();
+    assert_eq!(misses.refusal(), None, "no miss, no refusal");
+    let provider = store_only::StoreOnlyLlm::new(misses.clone(), true);
+    assert!(provider.has_api_key(), "keeps the batch path the run took");
+    assert!(provider.complete(ask("one")).await.is_err());
+    assert!(provider.submit(Vec::new()).await.is_err());
+    assert!(provider.poll("msgbatch_1").await.is_err());
+    assert!(provider
+        .fetch("msgbatch_1", crate::llm::CacheTtl::OneHour)
+        .await
+        .is_err());
+    assert!(provider.cancel_batch("msgbatch_1").await.is_ok());
+    let list = misses.list();
+    assert_eq!(list.len(), 4, "{list:?}");
+    let refusal = misses.refusal().unwrap();
+    assert!(refusal.contains("4 model reply(ies)"), "{refusal}");
+    assert!(refusal.contains("msgbatch_1"), "{refusal}");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_rerun_serves_the_good_reply_before_a_bad_one_stored_under_the_same_key() {
+    seeded(async {
+        struct BadThenGood(AtomicUsize);
+        #[async_trait::async_trait]
+        impl LlmPort for BadThenGood {
+            async fn complete(&self, _req: LlmRequest) -> anyhow::Result<LlmResponse> {
+                let n = self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(response(
+                    if n == 0 {
+                        "no json at all"
+                    } else {
+                        r#"{"ok":1}"#
+                    },
+                    0.01,
+                ))
+            }
+            async fn complete_streaming(
+                &self,
+                req: LlmRequest,
+                _d: &mut (dyn for<'a> FnMut(&'a str) + Send),
+            ) -> anyhow::Result<LlmResponse> {
+                self.complete(req).await
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+        let (_s, _g) = state_dir();
+        let repo = git_repo();
+        let first = new_run(&repo);
+        let model = BadThenGood(AtomicUsize::new(0));
+        {
+            let j = JournalLlm::new(&model, first.clone());
+            assert_eq!(j.complete(ask("k")).await.unwrap().text, "no json at all");
+            assert_eq!(j.complete(ask("k")).await.unwrap().text, r#"{"ok":1}"#);
+        }
+        let id = first.run_id();
+        drop(first);
+        let newer = engine_pin::EnginePin {
+            build: build_with(Some(&"c".repeat(40)), false),
+            ..read_record(&id).unwrap().pin.unwrap()
+        };
+        let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
+        let (store, _) = open_for_rerun(&id, &sources, &key(), &models(), &newer, false).unwrap();
+        let j = JournalLlm::new(&model, store);
+        assert_eq!(
+            j.complete(ask("k")).await.unwrap().text,
+            r#"{"ok":1}"#,
+            "the resume's order: the good reply first"
+        );
+        assert_eq!(model.0.load(Ordering::SeqCst), 2, "no call");
+    })
+    .await;
+}
+
+// ── The held export (every part done, only the client release gate refused) ──────────────────
+
+fn finished_outcome(held: bool) -> FinishOutcome {
+    FinishOutcome {
+        scan_reached_end: true,
+        export_held: held,
+        ..FinishOutcome::default()
+    }
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_finished_with_the_gate_block_is_held_and_stays_incomplete_on_disk() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    store.finish(&finished_outcome(true));
+    drop(store);
+    let record = read_record(&id).unwrap();
+    assert!(record.export_held, "the flag is set");
+    assert!(record.export_held());
+    assert_eq!(record.status, RunStatus::Incomplete);
+    assert_eq!(record.state(Liveness::None), RunState::ExportHeld);
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(runs_dir().join(&id).join("run.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        json["status"], "incomplete",
+        "older builds read it as before"
+    );
+    assert_eq!(json["export_held"], true);
+    // The listing the app shows reads it as an incomplete inspection.
+    assert_eq!(
+        InspectionStatus::from(RunState::ExportHeld),
+        InspectionStatus::Incomplete
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_with_a_failed_part_is_never_held_even_when_the_gate_blocked() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    let mut outcome = finished_outcome(true);
+    outcome.failures = vec![FinishFailure {
+        repo: "acme/api".to_string(),
+        pass: "fix-specific generation".to_string(),
+        class: "transport".to_string(),
+        files: Vec::new(),
+        scope_note: false,
+        per_reply_rejections: false,
+    }];
+    outcome.incomplete_reasons = vec!["a part failed".to_string()];
+    store.finish(&outcome);
+    drop(store);
+    let record = read_record(&id).unwrap();
+    assert!(!record.export_held(), "a failed part is not a held export");
+    assert_eq!(record.state(Liveness::None), RunState::Incomplete);
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_later_finish_that_is_not_blocked_clears_the_hold() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    store.finish(&finished_outcome(true));
+    store.finish(&FinishOutcome {
+        scan_reached_end: true,
+        export_written: true,
+        complete: true,
+        ..FinishOutcome::default()
+    });
+    drop(store);
+    let record = read_record(&id).unwrap();
+    assert!(!record.export_held());
+    assert_eq!(record.state(Liveness::None), RunState::Complete);
+}
+
+/// A run saved before the flag existed is never held, whatever shape it has: its gate refusal was
+/// not stored, so a secret in a path looks exactly like a missing decision. Its shape (nothing
+/// failed but the export part) is only the cue a recheck accepts.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_old_run_json_without_the_field_is_never_held_but_a_failed_export_part_alone_is_noted() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    // Every non-export part done, the export part failed: what a gate refusal left in old builds.
+    store.finish(&finished_outcome(false));
+    drop(store);
+    let mut base = read_record(&id).unwrap();
+    base.export_held = false;
+    assert!(base.plan.iter().any(|p| p.kind == PartKind::Export));
+    let mut json = serde_json::to_value(&base).unwrap();
+    json.as_object_mut().unwrap().remove("export_held");
+    let old: RunRecord = serde_json::from_value(json).unwrap();
+    assert!(!old.export_held(), "fail closed: no flag, not held");
+    assert!(old.export_part_failed_alone());
+    assert_eq!(old.state(Liveness::None), RunState::Incomplete);
+
+    let alone = |edit: &dyn Fn(&mut RunRecord)| {
+        let mut r = old.clone();
+        edit(&mut r);
+        r.export_part_failed_alone()
+    };
+    assert!(!alone(
+        &|r| r.incomplete_reasons = vec!["a part failed".to_string()]
+    ));
+    assert!(!alone(&|r| {
+        let part = r
+            .plan
+            .iter_mut()
+            .find(|p| p.kind != PartKind::Export)
+            .unwrap();
+        part.status = PartStatus::Failed;
+    }));
+    assert!(!alone(&|r| {
+        let export = r
+            .plan
+            .iter_mut()
+            .find(|p| p.kind == PartKind::Export)
+            .unwrap();
+        export.status = PartStatus::Pending;
+    }));
+    assert!(!alone(&|r| r.plan.retain(|p| p.kind != PartKind::Export)));
+    assert!(!alone(&|r| r.status = RunStatus::Complete));
+    assert!(!alone(&|r| r.status = RunStatus::Running));
+    assert!(!alone(&|r| r.plan.clear()));
+    // The flag is the only way to be held, and only while incomplete.
+    let mut flagged = old.clone();
+    flagged.export_held = true;
+    assert!(flagged.export_held());
+    flagged.status = RunStatus::Complete;
+    assert!(!flagged.export_held());
+}
+
+#[test]
+fn cleanup_never_treats_a_held_run_as_complete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // The older run is incomplete; the only newer run on the same commit is held, not complete.
+    make_run(root, "20261001", "p", "c1", RunStatus::Incomplete);
+    make_run(root, "20261002", "p", "c1", RunStatus::Incomplete);
+    let path = root.join("20261002").join("run.json");
+    let mut record: RunRecord = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record.export_held = true;
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let deleted = prune_runs_in(root, "p", 1);
+    assert!(deleted.is_empty(), "held is not complete: {deleted:?}");
+    assert!(root.join("20261001").exists());
 }

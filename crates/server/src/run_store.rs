@@ -38,6 +38,8 @@
 
 pub mod engine_pin;
 pub mod journal;
+pub mod recheck;
+pub mod store_only;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -479,6 +481,11 @@ pub struct RunRecord {
     /// for a run saved before it was recorded, which cannot be resumed.
     #[serde(default)]
     pub pin: Option<engine_pin::EnginePin>,
+    /// Each time the run's deterministic stages were rerun on another build with no model calls
+    /// (#588), oldest first: the build that made the model work and the build that ran the
+    /// checks. The pin above never changes, so a normal resume on another build stays refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reruns: Vec<engine_pin::RerunRecord>,
     /// Names the project (the repos together) so the cleanup and `latest` can find its runs.
     pub project_key: String,
     pub repos: Vec<RepoRecord>,
@@ -507,6 +514,29 @@ pub struct RunRecord {
     /// figures, never exported. Empty for a run saved before this existed.
     #[serde(default)]
     pub segments: Vec<RunSegment>,
+    /// The run finished every part and only the client release gate refused the export, pending
+    /// the reviewer's decisions in the app (see [`RunRecord::export_held`]). On disk the status
+    /// stays `incomplete`, so a build that does not know this field reads the run as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub export_held: bool,
+    /// What the run was before a process opened it and marked it running, kept only for a run
+    /// that was held or whose export alone was refused. The run is written `running` the moment a
+    /// recheck opens it, so a kill or a failed final write would otherwise strand it as running:
+    /// no longer held, not rechecked, resumable. While the run is running with no live process it
+    /// is read by this settled state instead (fail closed). Every finish clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopened_from: Option<ReopenedFrom>,
+}
+
+/// What a run that is marked running was before it was opened (see [`RunRecord::reopened_from`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReopenedFrom {
+    /// Held for the owner's decisions: [`RunRecord::export_held`].
+    Held,
+    /// Only the export part failed and the record does not say why:
+    /// [`RunRecord::export_part_failed_alone`].
+    ExportRefused,
 }
 
 /// One session's wall-clock time on a run: from the moment the process opened the run to the
@@ -570,6 +600,9 @@ pub enum RunState {
     Interrupted,
     Complete,
     Incomplete,
+    /// Every part is done and only the client release gate refused the export: the owner decides
+    /// the held rows in the app and exports there. Never written to disk as a status.
+    ExportHeld,
 }
 
 impl RunRecord {
@@ -577,15 +610,64 @@ impl RunRecord {
     pub fn state(&self, liveness: Liveness) -> RunState {
         match self.status {
             RunStatus::Complete => RunState::Complete,
+            RunStatus::Incomplete if self.export_held() => RunState::ExportHeld,
             RunStatus::Incomplete => RunState::Incomplete,
             RunStatus::Running => {
                 if liveness == Liveness::Live {
                     RunState::Running
                 } else {
-                    RunState::Interrupted
+                    // Left running with no process: a run that was held (or whose export alone
+                    // was refused) reads as that, not as interrupted work.
+                    match self.reopened_from {
+                        Some(ReopenedFrom::Held) => RunState::ExportHeld,
+                        Some(ReopenedFrom::ExportRefused) => RunState::Incomplete,
+                        None => RunState::Interrupted,
+                    }
                 }
             }
         }
+    }
+
+    /// True when every part is done and the client release gate refused the export for missing
+    /// reviewer decisions alone, so the owner decides the held rows in the app and exports there.
+    /// It is the flag a finish set, in the same write as the rest of the record, and nothing else.
+    /// A run saved before the flag existed is NOT held, whatever shape it has: its gate refusal
+    /// was never stored, so a secret in a path looks exactly like a missing decision. It reads as
+    /// incomplete ([`Self::export_part_failed_alone`]) until `camerata inspect --recheck-saved`
+    /// runs the gate again on a build that records why. Fail closed.
+    pub fn export_held(&self) -> bool {
+        match self.status {
+            RunStatus::Incomplete => self.export_held,
+            // Left running by a recheck that was killed or could not write its end: the state
+            // it was opened from stands.
+            RunStatus::Running => self.reopened_from == Some(ReopenedFrom::Held),
+            RunStatus::Complete => false,
+        }
+    }
+
+    /// The shape a gate refusal left in a build that did not record why: incomplete, no incomplete
+    /// reason, the export part failed and every other part done. The record cannot say whether
+    /// the refusal was for missing decisions, a secret or anything else, so the run is not held;
+    /// a recheck runs the gate again and records the answer.
+    pub fn export_part_failed_alone(&self) -> bool {
+        if self.status == RunStatus::Running {
+            return self.reopened_from == Some(ReopenedFrom::ExportRefused);
+        }
+        if self.status != RunStatus::Incomplete || !self.incomplete_reasons.is_empty() {
+            return false;
+        }
+        let export_failed = self
+            .plan
+            .iter()
+            .any(|p| p.kind == PartKind::Export && p.status == PartStatus::Failed);
+        let mut non_export = self
+            .plan
+            .iter()
+            .filter(|p| p.kind != PartKind::Export)
+            .peekable();
+        export_failed
+            && non_export.peek().is_some()
+            && non_export.all(|p| p.status == PartStatus::Done)
     }
 
     /// Parts a resume has to do: every part that is not done (pending, running, failed).
@@ -629,10 +711,12 @@ pub(crate) fn temp_path_for(path: &Path) -> PathBuf {
 }
 
 /// Write `bytes` to `path` so a reader (or a crash) sees the old file or the new one, whole.
+/// A write or rename that fails removes the temporary file: it holds the same content (model
+/// replies or a report derived from client code) and must not be left behind.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = temp_path_for(path);
-    {
+    let written = (|| {
         let mut file = std::fs::File::create(&tmp)?;
         #[cfg(unix)]
         {
@@ -641,8 +725,24 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         }
         file.write_all(bytes)?;
         file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, path)
+    written
+}
+
+/// The file in a run's folder that holds the run's sealed report: the whole report the app's
+/// review screens read, so a command line run can be reviewed. Never part of an export.
+pub const REPORT_FILE: &str = "report.json";
+
+/// Write the sealed `report` as JSON to `path` (a temporary file in the same folder, then a
+/// rename), readable by its owner only. It reads back as a [`crate::onboard::ScanReport`].
+pub fn write_report(path: &Path, report: &crate::onboard::SealedReport) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(report).map_err(std::io::Error::other)?;
+    write_atomic(path, &bytes)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -873,6 +973,9 @@ pub struct TreeState {
     pub clean: bool,
     /// A digest of the status and the diff against HEAD.
     pub digest: String,
+    /// The paths git reports as changed or new, in path order. Named in the refusal of a resume,
+    /// an operator-only message; never stored, never put in a package.
+    pub changed: Vec<String>,
 }
 
 /// Read the commit and the tree state of `dir` with git. A folder that is not a git checkout has
@@ -893,6 +996,7 @@ pub fn tree_state(dir: &Path) -> TreeState {
     let status = git(&["status", "--porcelain", "-z", "--untracked-files=all"]);
     let diff = git(&["diff", "HEAD", "--no-ext-diff"]);
     let clean = status.as_ref().is_some_and(Vec::is_empty);
+    let changed = status.as_deref().map(changed_paths).unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(status.unwrap_or_default());
     hasher.update([0u8]);
@@ -901,14 +1005,59 @@ pub fn tree_state(dir: &Path) -> TreeState {
         commit,
         clean,
         digest: hex(&hasher.finalize()),
+        changed,
     }
 }
+
+/// The paths in the output of `git status --porcelain -z`, in path order. A rename or copy entry
+/// is followed by its old path, which is not a changed file of its own.
+fn changed_paths(status: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(status);
+    let mut tokens = text.split('\0').filter(|t| !t.is_empty());
+    let mut paths = Vec::new();
+    while let Some(entry) = tokens.next() {
+        let Some(path) = entry.get(3..) else { continue };
+        paths.push(path.to_string());
+        if matches!(entry.as_bytes().first(), Some(b'R' | b'C')) {
+            tokens.next();
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// At most [`CHANGED_PATHS_NAMED`] of `paths`, then how many more.
+fn named_changes(paths: &[String]) -> String {
+    let shown = paths
+        .iter()
+        .take(CHANGED_PATHS_NAMED)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    match paths.len().saturating_sub(CHANGED_PATHS_NAMED) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+/// How many changed paths a resume refusal names.
+const CHANGED_PATHS_NAMED: usize = 20;
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // ── The store ────────────────────────────────────────────────────────────────────────────────
+
+/// The prompt seed a run record holds (hex), as bytes.
+pub(crate) fn decode_seed(hex: &str) -> [u8; crate::prompt_frame::NONCE_BYTES] {
+    let mut out = [0u8; crate::prompt_frame::NONCE_BYTES];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(hex.get(i * 2..i * 2 + 2).unwrap_or("00"), 16).unwrap_or(0);
+    }
+    out
+}
 
 /// A run opened for work by this process.
 pub struct RunStore {
@@ -918,6 +1067,17 @@ pub struct RunStore {
     _lock: RunLock,
     /// The open segment of this process's work on the run; taken when the segment is closed.
     session: Mutex<Option<Session>>,
+    /// Set when the run is opened for a rerun of its deterministic stages (#588): the list the
+    /// journal and the agent finder's twin record every reply the store did not hold in. `None`
+    /// for every other run.
+    rerun_misses: Option<store_only::StoreOnlyMisses>,
+    /// The rerun this process is making, kept off the run until it reaches its end
+    /// ([`RunStore::commit_rerun`]): a rerun that is refused is not one the run went through.
+    pending_rerun: Mutex<Option<engine_pin::RerunRecord>>,
+    /// The bytes of `run.json` as they were before this process opened the run, put back when the
+    /// store is dropped unless [`RunStore::keep_changes`] was called: a recheck that is refused
+    /// leaves the saved run as it found it.
+    restore_on_drop: Mutex<Option<Vec<u8>>>,
 }
 
 pub(crate) struct StoreState {
@@ -1038,6 +1198,7 @@ impl RunStore {
             attempt: 1,
             engine_version: engine_version(),
             pin: Some(new.pin),
+            reruns: Vec::new(),
             project_key: new.project_key,
             repos,
             rules_fingerprint: new.ai_scan_key.directives_fingerprint.clone(),
@@ -1050,6 +1211,8 @@ impl RunStore {
             incomplete_reasons: Vec::new(),
             notes: Vec::new(),
             segments: vec![session.segment_now()],
+            export_held: false,
+            reopened_from: None,
         };
         let lock = RunLock::acquire(&dir)?;
         let store = Arc::new(Self {
@@ -1064,6 +1227,9 @@ impl RunStore {
             }),
             _lock: lock,
             session: Mutex::new(Some(session)),
+            rerun_misses: None,
+            pending_rerun: Mutex::new(None),
+            restore_on_drop: Mutex::new(None),
         });
         store.persist()?;
         Ok(store)
@@ -1073,9 +1239,33 @@ impl RunStore {
     /// process holds it), starts the next attempt and marks the run running. The caller has
     /// already decided the resume is allowed ([`check_resume`]).
     pub fn open(run_id: &str) -> Result<Arc<Self>, RunStoreError> {
+        Self::open_with(run_id, None)
+    }
+
+    /// [`Self::open`] for a rerun of the run's deterministic stages (#588): the store answers
+    /// every model request from what it holds and records each one it cannot in `misses`.
+    fn open_for_rerun_with(
+        run_id: &str,
+        misses: store_only::StoreOnlyMisses,
+    ) -> Result<Arc<Self>, RunStoreError> {
+        Self::open_with(run_id, Some(misses))
+    }
+
+    fn open_with(
+        run_id: &str,
+        rerun_misses: Option<store_only::StoreOnlyMisses>,
+    ) -> Result<Arc<Self>, RunStoreError> {
         let dir = runs_dir().join(run_id);
         let mut record = load_record(&dir)?;
         let lock = RunLock::acquire(&dir)?;
+        // Remember what the run was, in the same write that marks it running.
+        record.reopened_from = if record.export_held() {
+            Some(ReopenedFrom::Held)
+        } else if record.export_part_failed_alone() {
+            Some(ReopenedFrom::ExportRefused)
+        } else {
+            None
+        };
         record.attempt += 1;
         record.status = RunStatus::Running;
         record.incomplete_reasons.clear();
@@ -1094,6 +1284,9 @@ impl RunStore {
             }),
             _lock: lock,
             session: Mutex::new(Some(session)),
+            rerun_misses,
+            pending_rerun: Mutex::new(None),
+            restore_on_drop: Mutex::new(None),
         });
         store.persist()?;
         Ok(store)
@@ -1101,6 +1294,89 @@ impl RunStore {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The list of replies a rerun needed and the store did not hold; `Some` only for a run
+    /// opened by [`open_for_rerun`].
+    pub fn rerun_misses(&self) -> Option<&store_only::StoreOnlyMisses> {
+        self.rerun_misses.as_ref()
+    }
+
+    /// The rerun this process is making has reached its end with every reply served from the
+    /// store: put it on the run (see [`RunRecord::reruns`]) and its note, and return it for the
+    /// ledger. `None` when this process is not making a rerun, or already committed it.
+    pub fn commit_rerun(&self) -> Option<engine_pin::RerunRecord> {
+        let rerun = self
+            .pending_rerun
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()?;
+        self.add_note(&format!(
+            "Rerun of the deterministic stages: the model work is build {} and the checks ran on \
+             build {}, with no model calls.",
+            rerun.model_build.short_commit().unwrap_or_default(),
+            rerun.deterministic_build.short_commit().unwrap_or_default()
+        ));
+        self.lock_state().record.reruns.push(rerun.clone());
+        let _ = self.persist();
+        Some(rerun)
+    }
+
+    /// Put `bytes` (the run's `run.json` as it was before this process opened it) back when the
+    /// store is dropped, unless [`Self::keep_changes`] is called first.
+    pub fn restore_run_json_on_drop(&self, bytes: Vec<u8>) {
+        *self
+            .restore_on_drop
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(bytes);
+    }
+
+    /// The work of this process on the run is to stay: nothing is put back when it is dropped.
+    pub fn keep_changes(&self) {
+        self.restore_on_drop
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
+
+    /// A recheck of a held run is about to replace the run's saved report with one the release gate
+    /// refuses for a reason that is not a missing decision. The run is written as one whose export
+    /// was refused, in its own write and BEFORE the report is replaced, so a kill or a failed
+    /// final write after the replacement cannot leave the newer report reading as held. Anything
+    /// that was not held is left as it is.
+    pub fn demote_held_to_export_refused(&self) -> Result<(), RunStoreError> {
+        {
+            let mut state = self.lock_state();
+            if state.record.reopened_from != Some(ReopenedFrom::Held) {
+                return Ok(());
+            }
+            state.record.reopened_from = Some(ReopenedFrom::ExportRefused);
+        }
+        self.persist()
+    }
+
+    /// The recheck of this saved run reached its end with the export written: put what ran again
+    /// on the run (see [`RunRecord::reruns`]) and its note. Called once, after the export.
+    pub fn commit_recheck(&self, rerun: engine_pin::RerunRecord) -> Result<(), RunStoreError> {
+        let redone = rerun.recheck.as_ref().map_or(0, |d| d.clone_parts.len());
+        let asked: usize = rerun
+            .recheck
+            .as_ref()
+            .map_or(0, |d| d.clone_parts.iter().map(|p| p.asked_again).sum());
+        let note = format!(
+            "Recheck of a saved run: the model work is build {}; the final checks and the export \
+             ran on build {}; {redone} clone check part(s) were redone, {asked} call(s) made.",
+            rerun.model_build.short_commit().unwrap_or_default(),
+            rerun.deterministic_build.short_commit().unwrap_or_default(),
+        );
+        {
+            let mut state = self.lock_state();
+            if !state.record.notes.contains(&note) {
+                state.record.notes.push(note);
+            }
+            state.record.reruns.push(rerun);
+        }
+        self.persist()
     }
 
     /// Where the run's stage checkpoints live: inside the run's own folder, so they go when the
@@ -1181,26 +1457,32 @@ impl RunStore {
 
     /// The secret the prompt tokens of this run are drawn from.
     pub fn nonce_seed(&self) -> [u8; crate::prompt_frame::NONCE_BYTES] {
-        let mut out = [0u8; crate::prompt_frame::NONCE_BYTES];
         let hex = self.lock_state().record.nonce_seed.clone();
-        for (i, slot) in out.iter_mut().enumerate() {
-            *slot = u8::from_str_radix(hex.get(i * 2..i * 2 + 2).unwrap_or("00"), 16).unwrap_or(0);
-        }
-        out
+        decode_seed(&hex)
     }
 
     /// Record a note on the run (once: the same text is not added twice) and write the record.
     /// Returns whether the note is new.
     pub fn add_note(&self, note: &str) -> bool {
+        match self.try_add_note(note) {
+            Ok(new) => new,
+            Err(e) => {
+                tracing::warn!(error = %e, "the run's record could not be saved with a note");
+                true
+            }
+        }
+    }
+
+    /// [`Self::add_note`] that says when the record could not be written.
+    pub fn try_add_note(&self, note: &str) -> Result<bool, RunStoreError> {
         {
             let mut state = self.lock_state();
             if state.record.notes.iter().any(|n| n == note) {
-                return false;
+                return Ok(false);
             }
             state.record.notes.push(note.to_string());
         }
-        let _ = self.persist();
-        true
+        self.persist().map(|()| true)
     }
 
     pub(crate) fn lock_state(&self) -> std::sync::MutexGuard<'_, StoreState> {
@@ -1304,18 +1586,30 @@ impl RunStore {
     /// Record the working-tree state at the end of an attempt, so a resume accepts the tree the
     /// run itself left behind.
     pub fn record_tree_end(&self) {
+        let _ = self.try_record_tree_end();
+    }
+
+    /// [`Self::record_tree_end`] that says when the record could not be written.
+    pub fn try_record_tree_end(&self) -> Result<(), RunStoreError> {
         {
             let mut state = self.lock_state();
             for repo in &mut state.record.repos {
                 repo.tree_at_end = Some(tree_state(Path::new(&repo.dir)).digest);
             }
         }
-        let _ = self.persist();
+        self.persist()
     }
 
     /// The end of an attempt: sets aside replies a later step rejected, decides which parts are
     /// done, and marks the run complete or incomplete.
     pub fn finish(&self, outcome: &FinishOutcome) {
+        let _ = self.finish_checked(outcome);
+    }
+
+    /// [`Self::finish`] that says when the run's record could not be written. The status, the
+    /// reasons and the held flag are one record and one write, so a run is never left half
+    /// described.
+    pub fn finish_checked(&self, outcome: &FinishOutcome) -> Result<(), RunStoreError> {
         self.end_segment();
         journal::quarantine_rejected(self, &outcome.failures);
         journal::count_calls(self);
@@ -1383,8 +1677,15 @@ impl RunStore {
                 .record
                 .incomplete_reasons
                 .clone_from(&outcome.incomplete_reasons);
+            // Held only when nothing failed, nothing was left unrun and no reason remains.
+            state.record.reopened_from = None;
+            state.record.export_held = outcome.export_held
+                && !outcome.complete
+                && outcome.incomplete_reasons.is_empty()
+                && outcome.failures.iter().all(|f| f.scope_note)
+                && outcome.not_run.is_empty();
         }
-        self.record_tree_end();
+        self.try_record_tree_end()
     }
 }
 
@@ -1393,6 +1694,14 @@ impl Drop for RunStore {
     /// return) still records the end of its segment.
     fn drop(&mut self) {
         self.end_segment();
+        let saved = self
+            .restore_on_drop
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(bytes) = saved {
+            let _ = write_atomic(&self.dir.join("run.json"), &bytes);
+        }
     }
 }
 
@@ -1409,6 +1718,8 @@ pub struct FinishOutcome {
     /// Whether the run is complete: no failed part, nothing not run, export written.
     pub complete: bool,
     pub incomplete_reasons: Vec<String>,
+    /// The release gate alone refused the export of a run whose every part is done.
+    pub export_held: bool,
 }
 
 /// One failed pass of the report, as the store needs it.
@@ -1420,6 +1731,10 @@ pub struct FinishFailure {
     pub class: String,
     pub files: Vec<String>,
     pub scope_note: bool,
+    /// The stage records each rejected reply itself, at the point of rejection
+    /// ([`journal::reject_reply`]), so the blanket set-aside of a failed part must not touch its
+    /// other replies: the ones that parsed stay good and replay on a resume.
+    pub per_reply_rejections: bool,
 }
 
 /// One pass that did not run.
@@ -1537,7 +1852,7 @@ impl From<RunState> for InspectionStatus {
             RunState::Running => Self::Live,
             RunState::Interrupted => Self::Interrupted,
             RunState::Complete => Self::Complete,
-            RunState::Incomplete => Self::Incomplete,
+            RunState::Incomplete | RunState::ExportHeld => Self::Incomplete,
         }
     }
 }
@@ -1671,6 +1986,17 @@ pub struct ResumeCheck<'a> {
 /// Decide whether `check.record` may be resumed. The refusal is a plain sentence naming what
 /// differs, never a code. A complete run says so ([`RunStoreError::AlreadyComplete`]).
 pub fn check_resume(check: &ResumeCheck<'_>) -> Result<(), RunStoreError> {
+    check_resume_as(check, false)
+}
+
+/// [`check_resume`] for a rerun of the deterministic stages on another build (#588): the build
+/// may differ, everything else a stored reply depends on may not (the repo folders, the models,
+/// the rules the scan asks about, the questions asked, the rule library).
+pub fn check_rerun(check: &ResumeCheck<'_>) -> Result<(), RunStoreError> {
+    check_resume_as(check, true)
+}
+
+fn check_resume_as(check: &ResumeCheck<'_>, rerun: bool) -> Result<(), RunStoreError> {
     let record = check.record;
     if record.status == RunStatus::Complete {
         return Err(RunStoreError::AlreadyComplete(format!(
@@ -1680,35 +2006,25 @@ pub fn check_resume(check: &ResumeCheck<'_>) -> Result<(), RunStoreError> {
         )));
     }
     let refuse = |why: String| Err(RunStoreError::Refused(why));
-    engine_pin::check_pin(record.pin.as_ref(), check.build, check.corpus_version)
-        .map_err(RunStoreError::Refused)?;
-    for saved in &record.repos {
-        let Some((_, now)) = check.trees.iter().find(|(name, _)| *name == saved.name) else {
-            return refuse(format!(
-                "repository {} was part of run {} but is not part of this one",
-                saved.name, record.run_id
-            ));
-        };
-        if now.commit != saved.commit {
-            return refuse(format!(
-                "repository {} is at commit {} now; run {} was made at commit {}. Check out \
-                 that commit to resume it, or start a new run",
-                saved.name,
-                now.commit.as_deref().map_or("(none)".to_string(), short),
-                record.run_id,
-                saved.commit.as_deref().map_or("(none)".to_string(), short),
-            ));
-        }
-        let unchanged = now.digest == saved.tree_at_start
-            || saved.tree_at_end.as_deref() == Some(now.digest.as_str());
-        if !unchanged {
-            return refuse(format!(
-                "repository {} has changes that were not there when run {} was made (an edited \
-                 or new file); put the tree back as it was, or start a new run",
-                saved.name, record.run_id
-            ));
-        }
+    if record.export_held() {
+        return refuse(format!(
+            "run {} cannot be resumed: every part is done; decide the held rows in the app, then \
+             export there",
+            record.run_id
+        ));
     }
+    if rerun {
+        engine_pin::check_pin_for_rerun(
+            record.pin.as_ref(),
+            check.build,
+            check.corpus_version.unwrap_or_default(),
+        )
+        .map_err(RunStoreError::Refused)?;
+    } else {
+        engine_pin::check_pin(record.pin.as_ref(), check.build, check.corpus_version)
+            .map_err(RunStoreError::Refused)?;
+    }
+    check_repo_trees(record, &check.trees)?;
     if record.models.scan_exclusions != check.models.scan_exclusions {
         return refuse(format!(
             "Excluded by agreement is not the list run {} was made with, and its stored replies \
@@ -1746,6 +2062,49 @@ pub fn check_resume(check: &ResumeCheck<'_>) -> Result<(), RunStoreError> {
             "run {} is being worked on right now; wait for it to finish",
             record.run_id
         )));
+    }
+    Ok(())
+}
+
+/// Refuse when a repo folder is not as run `record` left it: another commit, or changes since the
+/// tree the run ended on. The one test of "the tree is unchanged" a resume, a rerun and a recheck
+/// share.
+pub fn check_repo_trees(
+    record: &RunRecord,
+    trees: &[(String, TreeState)],
+) -> Result<(), RunStoreError> {
+    let refuse = |why: String| Err(RunStoreError::Refused(why));
+    for saved in &record.repos {
+        let Some((_, now)) = trees.iter().find(|(name, _)| *name == saved.name) else {
+            return refuse(format!(
+                "repository {} was part of run {} but is not part of this one",
+                saved.name, record.run_id
+            ));
+        };
+        if now.commit != saved.commit {
+            return refuse(format!(
+                "repository {} is at commit {} now; run {} was made at commit {}. Check out \
+                 that commit to resume it, or start a new run",
+                saved.name,
+                now.commit.as_deref().map_or("(none)".to_string(), short),
+                record.run_id,
+                saved.commit.as_deref().map_or("(none)".to_string(), short),
+            ));
+        }
+        let unchanged = now.digest == saved.tree_at_start
+            || saved.tree_at_end.as_deref() == Some(now.digest.as_str());
+        if !unchanged {
+            let which = if now.changed.is_empty() {
+                String::new()
+            } else {
+                format!(" (changed paths now: {})", named_changes(&now.changed))
+            };
+            return refuse(format!(
+                "repository {} has changes that were not there when run {} was made (an edited \
+                 or new file){which}; put the tree back as it was, or start a new run",
+                saved.name, record.run_id
+            ));
+        }
     }
     Ok(())
 }
@@ -1839,6 +2198,64 @@ pub fn open_for_resume(
     Ok((store, estimate.render()))
 }
 
+/// Open the saved run `run_id` to rerun its deterministic stages on this build with no model calls
+/// (#588): the tool previews and their merges, the convention accounting, the ledger and integrity
+/// checks, the collapse and the export run again from the run's saved inputs, and every model
+/// reply comes from the run's store. THE one implementation of the rerun's entry: the command
+/// line's `--rerun-deterministic` comes through it (an app route will too).
+///
+/// Refuses, in plain words, anything a stored reply depends on that differs now (see
+/// [`check_rerun`]) and a client inspection on a build that cannot be named exactly. A normal
+/// resume on another build stays refused ([`open_for_resume`]); the run's pin is not changed, only
+/// the rerun is added to its record. Returns the opened store (its [`RunStore::rerun_misses`] is
+/// set) and the text to show before any work starts.
+pub fn open_for_rerun(
+    run_id: &str,
+    sources: &[(String, PathBuf)],
+    ai_scan_key: &AiScanKey,
+    models: &ModelsRecord,
+    pin: &engine_pin::EnginePin,
+    client_engagement: bool,
+) -> Result<(Arc<RunStore>, String), RunStoreError> {
+    let record = read_record(run_id)?;
+    if let Some(why) = engine_pin::client_start_refusal(client_engagement, &pin.build) {
+        return Err(RunStoreError::Refused(why));
+    }
+    let trees = sources
+        .iter()
+        .map(|(name, dir)| (name.clone(), tree_state(dir)))
+        .collect();
+    check_rerun(&ResumeCheck {
+        record: &record,
+        ai_scan_key,
+        models,
+        trees,
+        build: &pin.build,
+        corpus_version: Some(&pin.corpus_version),
+    })?;
+    let Some(saved) = record.pin.as_ref() else {
+        return Err(RunStoreError::Refused(
+            "this run did not record the build it started on".to_string(),
+        ));
+    };
+    let model_build = saved.build.clone();
+    let store = RunStore::open_for_rerun_with(run_id, store_only::StoreOnlyMisses::new())?;
+    let rerun = engine_pin::RerunRecord::new(&model_build, &pin.build);
+    *store
+        .pending_rerun
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(rerun);
+    let text = format!(
+        "Rerun: the deterministic stages run again on build {} from the stored replies of \
+         build {}. No model is asked; a reply the run does not hold refuses the whole rerun.\n  \
+         {} model call(s) stored and not sent again\n",
+        pin.build.short_commit().unwrap_or_default(),
+        model_build.short_commit().unwrap_or_default(),
+        estimate_resume(run_id).map_or(0, |e| e.calls_stored),
+    );
+    Ok((store, text))
+}
+
 /// What the cockpit shows before a resume is confirmed: what remains, what it should cost, and
 /// the reason the resume is not possible when it is not.
 #[derive(Debug, Clone, Serialize)]
@@ -1905,28 +2322,60 @@ pub fn note_report(store: &RunStore, report: &mut crate::onboard::ScanReport) {
     report.message = Some(parts.join(" · "));
 }
 
+/// The store's view of a failed part. A stage whose replies are each recorded as rejected at the
+/// point of rejection (today the clone judge) says so here, so the set-aside of a failed part
+/// leaves its good replies alone.
+pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailure {
+    FinishFailure {
+        repo: f.repo.clone(),
+        pass: f.pass.clone(),
+        class: f.class.as_str().to_string(),
+        files: f.files.clone(),
+        scope_note: f.scope_note,
+        per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME,
+    }
+}
+
+/// Why the export of a finished attempt was not written, when it was not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportRefusal {
+    /// The export was written, or the run never reached the export.
+    None,
+    /// The client release gate refused for missing reviewer decisions alone: with every part done
+    /// the run is held for the owner's decisions in the app ([`RunRecord::export_held`]).
+    HeldForDecisions,
+    /// The export was refused or failed for any other reason: the run is incomplete and this
+    /// reason is recorded with it, in the same write, so it is never read as held.
+    Other(String),
+}
+
 /// The end of an attempt, from the finished report: tells the store which parts failed and
-/// whether the run is complete. Shared by the command line and the cockpit's scan job.
-pub fn finish_run(store: &RunStore, report: &crate::onboard::ScanReport, export_written: bool) {
-    let reasons = report.incomplete_reasons();
-    store.finish(&FinishOutcome {
-        failures: report
-            .failed_passes
-            .iter()
-            .map(|f| FinishFailure {
-                repo: f.repo.clone(),
-                pass: f.pass.clone(),
-                class: f.class.as_str().to_string(),
-                files: f.files.clone(),
-                scope_note: f.scope_note,
-            })
-            .collect(),
+/// whether the run is complete. Shared by the command line and the cockpit's scan job. The record
+/// is written once; a write that fails is returned, and the run then reads as it did before.
+pub fn finish_run(
+    store: &RunStore,
+    report: &crate::onboard::ScanReport,
+    export_written: bool,
+    refusal: ExportRefusal,
+) -> Result<(), RunStoreError> {
+    let mut reasons = report.incomplete_reasons();
+    let mut held = false;
+    if !export_written && reasons.is_empty() {
+        match refusal {
+            ExportRefusal::HeldForDecisions => held = true,
+            ExportRefusal::Other(reason) => reasons.push(reason),
+            ExportRefusal::None => {}
+        }
+    }
+    store.finish_checked(&FinishOutcome {
+        failures: report.failed_passes.iter().map(finish_failure_of).collect(),
         not_run: Vec::new(),
         scan_reached_end: true,
         export_written,
         complete: reasons.is_empty() && export_written,
         incomplete_reasons: reasons,
-    });
+        export_held: held,
+    })
 }
 
 /// The saved runs under `runs_root` that cover `checkout` (a run lists the folders it inspected).
@@ -2018,8 +2467,9 @@ pub fn runs_of_project(
 // ── Cleanup ──────────────────────────────────────────────────────────────────────────────────
 
 /// Delete the oldest runs of `project_key` beyond the newest `keep`. A run that is not complete
-/// is deleted only when a newer complete run exists for the same commits, and a run a live
-/// process works on is never deleted. Returns the ids deleted.
+/// is deleted only when a newer complete run exists for the same commits, and neither a run a
+/// live process works on nor a client engagement's run (it holds the sealed report the app
+/// imports) is ever deleted here. Returns the ids deleted.
 pub fn prune_runs(project_key: &str, keep: usize) -> Vec<String> {
     prune_runs_in(&runs_dir(), project_key, keep)
 }
@@ -2038,6 +2488,14 @@ pub fn prune_runs_in(root: &Path, project_key: &str, keep: usize) -> Vec<String>
     for (idx, run) in runs.iter().enumerate().skip(keep) {
         let dir = root.join(&run.run_id);
         if liveness_of(&dir) == Liveness::Live {
+            continue;
+        }
+        // A client engagement's run holds the only copy of its sealed report: never cleaned up.
+        let client_engagement = run
+            .args
+            .get("client_engagement")
+            .and_then(serde_json::Value::as_bool);
+        if client_engagement == Some(true) {
             continue;
         }
         let allowed = run.status == RunStatus::Complete

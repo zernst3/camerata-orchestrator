@@ -125,11 +125,13 @@ pub mod review_view;
 pub mod routine;
 pub mod run;
 pub mod run_health;
+pub mod run_import;
 pub mod run_store;
 mod run_target;
 pub mod runtime_audit;
 pub mod scan_cache;
 mod scan_cli_version;
+pub mod scan_mirror;
 pub mod scan_routing;
 pub mod scan_tools;
 pub mod scope_registration;
@@ -137,6 +139,8 @@ pub mod seed;
 pub mod severity_bounds;
 pub mod stage_telemetry;
 pub mod stall_sweep;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_defects;
 /// Excel workbook export (product-export, Pass C): `build_workbook`, the Excel sibling of
 /// `report_export::build_report_json`. See the module doc comment and
 /// `docs/design/2026-07-27_product-export.md`.
@@ -149,6 +153,7 @@ pub use camerata_app_core::schedule;
 /// from the built-in language gate commands + manifest checks. See
 /// `docs/decisions/2026-06-22_check_manifest_single_source_of_truth.md`.
 pub mod credentials;
+pub mod dep_upgrade_groups;
 /// A10: a finding the engine throws out is kept, marked and left out of the client export, never
 /// deleted. See the module doc comment.
 pub mod engine_discard;
@@ -915,6 +920,31 @@ impl AppState {
         self.active_repo_dirs().into_iter().next()
     }
 
+    /// The folders of this machine that hold the project's repos, for the release gate: the
+    /// workspace root, and each repo's resolved folder (its own path override or
+    /// `<workspace_root>/<owner>/<repo>`), whether or not the folder exists now. A client file
+    /// that names one is refused.
+    pub(crate) fn export_operator_roots(
+        &self,
+        project: &crate::project::Project,
+    ) -> Vec<std::path::PathBuf> {
+        let workspace_root = self.settings.workspace_root();
+        let mut roots: Vec<std::path::PathBuf> = workspace_root
+            .iter()
+            .filter(|r| !r.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .collect();
+        for repo in &project.repos {
+            let override_path = self.settings.repo_path(repo);
+            roots.extend(crate::workspace::resolve_repo_dir(
+                override_path.as_deref(),
+                workspace_root.as_deref(),
+                repo,
+            ));
+        }
+        roots
+    }
+
     /// Resolve the local clones of ALL of the active project's repos — the UNION read scope
     /// for in-project agents. A project contains MULTIPLE distinct repos (e.g. a frontend
     /// and a backend); every in-project agent should be able to READ across all of them
@@ -986,20 +1016,33 @@ impl AppState {
     pub(crate) fn set_last_scan(&self, project_id: String, report: crate::onboard::ScanReport) {
         // The patterns across services are derived from the ledger and the findings; rebuilt
         // here so the stored report (and the cockpit tab that reads it) never lags them.
-        let mut report = report;
-        // A finding the reviewer put back after the engine threw it out stays put when the scan
-        // runs again (A12 item 2): its restore is a decision in the store, and the new run's
-        // report gets the row back before it is recorded.
-        report.reinstate_restored(&crate::decisions::restored_keys_of(
-            &self.decisions.active(&project_id),
-        ));
-        report.refresh_patterns_across_services();
+        let report = self.prepare_full_inspection(&project_id, report);
         self.record_inspection(
             &project_id,
             &report,
             crate::inspections::InspectionKind::Full,
         );
         self.set_last_scan_in_memory(project_id, report);
+    }
+
+    /// What a full inspection's report goes through before it is recorded: the reviewer's
+    /// restores come back and the patterns across services are rebuilt. The one copy of that
+    /// step, shared by [`Self::set_last_scan`] (the app's own scans) and
+    /// [`crate::run_import`] (a command line run brought into the app).
+    pub(crate) fn prepare_full_inspection(
+        &self,
+        project_id: &str,
+        report: crate::onboard::ScanReport,
+    ) -> crate::onboard::ScanReport {
+        let mut report = report;
+        // A finding the reviewer put back after the engine threw it out stays put when the scan
+        // runs again (A12 item 2): its restore is a decision in the store, and the new run's
+        // report gets the row back before it is recorded.
+        report.reinstate_restored(&crate::decisions::restored_keys_of(
+            &self.decisions.active(project_id),
+        ));
+        report.refresh_patterns_across_services();
+        report
     }
 
     /// Replace a project's in-memory last scan and the project-agnostic recent scan WITHOUT
@@ -1034,17 +1077,8 @@ impl AppState {
         report: &crate::onboard::ScanReport,
         kind: crate::inspections::InspectionKind,
     ) -> Option<crate::inspections::InspectionEntry> {
-        if report.gated || report.blocked || report.provenance.audited_refs.is_empty() {
-            return None;
-        }
-        // The stored report is the sealed artifact every export is built from, so it carries
-        // only redacted text: sweep a CLONE (the caller's copy is left as handed in) before
-        // anything reaches the file.
-        let mut sealed = report.clone();
-        sealed.sweep_secrets_before_seal();
-        let entry = crate::inspections::InspectionEntry::from_report(project_id, sealed, kind);
-        match self.inspections.append(entry) {
-            Ok(stored) => Some(stored),
+        match self.try_record_inspection(project_id, report, kind) {
+            Ok(stored) => stored,
             Err(e) => {
                 tracing::warn!(
                     project = project_id,
@@ -1055,6 +1089,28 @@ impl AppState {
                 self.inspections.latest(project_id)
             }
         }
+    }
+
+    /// [`Self::record_inspection`] that hands back a failed write instead of logging it:
+    /// `Ok(None)` when `report` is not a real inspection (the connect-GitHub gate, a compliance
+    /// block, no audited repo), `Ok(Some(entry))` once the entry is stored. The one place an
+    /// entry is built and swept, shared by the app's scans and [`crate::run_import`].
+    pub(crate) fn try_record_inspection(
+        &self,
+        project_id: &str,
+        report: &crate::onboard::ScanReport,
+        kind: crate::inspections::InspectionKind,
+    ) -> Result<Option<crate::inspections::InspectionEntry>, std::io::Error> {
+        if report.gated || report.blocked || report.provenance.audited_refs.is_empty() {
+            return Ok(None);
+        }
+        // The stored report is the sealed artifact every export is built from, so it carries
+        // only redacted text: sweep a CLONE (the caller's copy is left as handed in) before
+        // anything reaches the file.
+        let mut sealed = report.clone();
+        sealed.sweep_secrets_before_seal();
+        let entry = crate::inspections::InspectionEntry::from_report(project_id, sealed, kind);
+        self.inspections.append(entry).map(Some)
     }
 
     /// Remember Claude Code sessions that model calls made AFTER the inspection finished (the
@@ -1600,6 +1656,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/projects/:id/decisions/:decision_id/revoke",
             post(crate::decisions::routes::revoke_decision),
+        )
+        .route(
+            "/api/projects/:id/decisions/:decision_id/apply-to-kept",
+            post(crate::decisions::routes::apply_to_kept),
         )
         .route(
             "/api/projects/:id/standards",
@@ -2681,21 +2741,23 @@ async fn onboard_audit(
             for (spec, dir) in &sources {
                 let spec = spec.as_str();
                 let repo_scope = scan_scope.for_repo(spec);
-                let run = crate::dep_audit::run_dep_audit(spec, dir, &repo_scope);
-                let (dep_findings, dep_note) = match timeout(dep_audit_timeout, run).await {
-                    Ok(result) => result,
-                    Err(_elapsed) => (
-                        Vec::new(),
-                        Some(crate::onboard::CoverageNote {
-                            tool_failed: false,
-                            repo: None,
-                            tool: "osv-scanner".to_string(),
-                            message: format!(
+                let run = crate::dep_audit::run_dep_audit_listed(spec, dir, &repo_scope);
+                let (dep_findings, dep_note, dep_files) =
+                    match timeout(dep_audit_timeout, run).await {
+                        Ok(result) => result,
+                        Err(_elapsed) => (
+                            Vec::new(),
+                            Some(crate::onboard::CoverageNote {
+                                tool_failed: false,
+                                repo: None,
+                                tool: "osv-scanner".to_string(),
+                                message: format!(
                                 "dependency audit (osv-scanner) timed out after 60 s for {spec}"
                             ),
-                        }),
-                    ),
-                };
+                            }),
+                            Vec::new(),
+                        ),
+                    };
                 let dep_note = dep_note.map(|mut note| {
                     note.repo.get_or_insert_with(|| spec.to_string());
                     note
@@ -2704,6 +2766,7 @@ async fn onboard_audit(
                     spec,
                     dep_note.as_ref(),
                 ));
+                crate::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
                 if !dep_findings.is_empty() {
                     report.findings.extend(dep_findings);
                 }
@@ -2777,6 +2840,7 @@ async fn onboard_audit(
         }
         // The tool causes are decided after the group reviewer, which re-sorts the rows of a rule.
         settle_tool_causes(&mut report, corpus.as_ref());
+        dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
         // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
         // After a scan completes, write one floor/catch record for each ACTIVE floor
@@ -3448,21 +3512,23 @@ pub(crate) async fn start_audit_job(
                 for (spec, dir) in &sources {
                     let spec = spec.as_str();
                     let repo_scope = scan_scope.for_repo(spec);
-                    let run = crate::dep_audit::run_dep_audit(spec, dir, &repo_scope);
-                    let (dep_findings, dep_note) = match timeout(dep_audit_timeout, run).await {
-                        Ok(result) => result,
-                        Err(_elapsed) => (
-                            Vec::new(),
-                            Some(crate::onboard::CoverageNote {
-                                tool_failed: false,
-                                repo: None,
-                                tool: "osv-scanner".to_string(),
-                                message: format!(
+                    let run = crate::dep_audit::run_dep_audit_listed(spec, dir, &repo_scope);
+                    let (dep_findings, dep_note, dep_files) =
+                        match timeout(dep_audit_timeout, run).await {
+                            Ok(result) => result,
+                            Err(_elapsed) => (
+                                Vec::new(),
+                                Some(crate::onboard::CoverageNote {
+                                    tool_failed: false,
+                                    repo: None,
+                                    tool: "osv-scanner".to_string(),
+                                    message: format!(
                                     "dependency audit (osv-scanner) timed out after 60 s for {spec}"
                                 ),
-                            }),
-                        ),
-                    };
+                                }),
+                                Vec::new(),
+                            ),
+                        };
                     let dep_note = dep_note.map(|mut note| {
                         note.repo.get_or_insert_with(|| spec.to_string());
                         note
@@ -3476,6 +3542,7 @@ pub(crate) async fn start_audit_job(
                         spec,
                         dep_note.as_ref(),
                     ));
+                    crate::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
                     if !dep_findings.is_empty() {
                         report.findings.extend(dep_findings);
                     }
@@ -3566,12 +3633,20 @@ pub(crate) async fn start_audit_job(
             // The tool causes are decided after the group reviewer, which re-sorts the rows of a
             // rule.
             settle_tool_causes(&mut report, corpus.as_ref());
+            dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
             // The run is complete when no part failed or was left out; a scan that is not can be
             // resumed with "Run what remains". The export is the operator's own later step.
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
-                crate::run_store::finish_run(store, &report, true);
+                if let Err(e) = crate::run_store::finish_run(
+                    store,
+                    &report,
+                    true,
+                    crate::run_store::ExportRefusal::None,
+                ) {
+                    tracing::warn!(error = %e, "could not record the end of the run");
+                }
                 // What the run wants the operator to know (a model call made with no prompt
                 // seed in scope, say) goes on the report the cockpit shows, not run.json alone.
                 crate::run_store::note_report(store, &mut report);
@@ -4016,6 +4091,7 @@ async fn export_audit_report(
     // The same options, set the same way, as the package route: the PDF is the one the package
     // carries, built by the same code (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
+    req.options.operator_roots = state.export_operator_roots(&project);
 
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
@@ -4348,6 +4424,7 @@ async fn export_product(
 
     // The same options, set the same way, as the PDF route (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
+    req.options.operator_roots = state.export_operator_roots(&project);
 
     // ONE assembly (`release_gate::build_product_package`) and ONE path to zip bytes
     // (`release_gate::release`), shared by this handler, the PDF route, `camerata inspect

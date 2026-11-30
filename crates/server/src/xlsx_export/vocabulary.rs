@@ -482,6 +482,8 @@ pub const P_FILE_TYPES: &str = "File types inspected";
 pub const P_CODE_VOLUME: &str = "Code volume";
 pub const P_GENERATED: &str = "Generated";
 pub const P_WHAT_WE_CHECKED: &str = "What we checked";
+/// Set only on an inspection finished by a recheck of its saved run: which build did what.
+pub const P_HOW_THIS_WAS_DONE: &str = "How this was done";
 /// The internal Start here line's label for the possible duplicate count.
 pub const P_POSSIBLE_DUPLICATES: &str = "Possible duplicates";
 /// The internal Start here line's label for the possible false positive count.
@@ -526,7 +528,8 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
     }
     if n > 0 && c.every_critical_and_unsure_decided {
         out.push_str(
-            " Every critical place and every place the review marked unsure is among them, \
+            " Every critical place and every place the review marked unsure was also shown to the \
+             reviewer and decided, on its own or together with the other places of its fix, \
              whatever the budget.",
         );
     }
@@ -805,7 +808,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Review budget",
-        "How many places a person reads in person in one inspection, set from the amount of code. Every critical place and every place the review marked unsure is read whatever the budget.",
+        "How many places a person reads in person in one inspection, set from the amount of code. Every critical place and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget.",
         "Start here; the PDF's most serious problems",
     ),
     e(
@@ -1784,6 +1787,8 @@ mod tests {
             crate::scan_ledger::SkipReason::NotInspectedType.label(),
             crate::onboard::files::not_inspected_in_a_list(),
             crate::scan_ledger::SkipReason::NotInspectedVersionsOnly.label(),
+            crate::scan_ledger::SkipReason::Symlink.label(),
+            crate::scan_ledger::SkipReason::NameNotText.label(),
             crate::onboard::files::not_inspected_versions_in_a_list(),
             closes_rules(&["A".to_string(), "B".to_string()]),
             places_count(3),

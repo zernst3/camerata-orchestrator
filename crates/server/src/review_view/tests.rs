@@ -13,7 +13,8 @@ use crate::report_export::apply_overlay;
 use crate::review_tree::{NodeLevel, Outlier, OutlierBy};
 
 fn decision(id: &str, key: &str, state: DecisionState, run: &str) -> Decision {
-    Decision { ruling_scope: None,
+    Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state,
@@ -29,6 +30,8 @@ fn decision(id: &str, key: &str, state: DecisionState, run: &str) -> Decision {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     }
 }

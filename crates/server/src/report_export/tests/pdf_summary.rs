@@ -710,7 +710,8 @@ fn the_most_serious_problems_say_for_review_until_they_are_reviewed() {
     assert!(!raw.escalations.intro.contains("Reviewed in person"));
 
     let key = report.findings[0].site_key.clone();
-    let decision = camerata_api_types::decisions::Decision { ruling_scope: None,
+    let decision = camerata_api_types::decisions::Decision {
+        ruling_scope: None,
         id: "dec-000001".to_string(),
         key,
         state: camerata_api_types::decisions::DecisionState::Confirmed,
@@ -726,6 +727,8 @@ fn the_most_serious_problems_say_for_review_until_they_are_reviewed() {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     };
     let reviewed = build_report_json(

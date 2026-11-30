@@ -1151,6 +1151,13 @@ pub struct LlmRequest {
     /// [`RoomOutput`] and [`LlmRequest::with_room_output`]). `None` = today's read-only grant,
     /// byte for byte. Ignored by the API backend and by a request with no repo-read folder.
     pub room_output: Option<RoomOutput>,
+    /// The prompt-cache time-to-live this request's cache marks ask for on the real-time API
+    /// path. `None` = the transport's own choice ([`CacheTtl::from_env`]), byte for byte what it
+    /// always was. A caller that must match the TTL of a Message Batch item (the batch runner's
+    /// warm call) sets it with [`LlmRequest::with_cache_ttl`]. Not part of the request's
+    /// identity: the run store's request key does not read it. Ignored by the CLI backend, by
+    /// non-Anthropic vendors and by a request with no cache mark.
+    pub cache_ttl: Option<CacheTtl>,
 }
 
 /// The one write a clean-room call may make: files under `<room_dir>/_camerata/out/`, nowhere
@@ -1181,7 +1188,15 @@ impl LlmRequest {
             temperature: None,
             response_schema: None,
             room_output: None,
+            cache_ttl: None,
         }
+    }
+
+    /// Ask for `ttl` on this request's cache marks instead of the transport's own choice.
+    #[must_use]
+    pub fn with_cache_ttl(mut self, ttl: CacheTtl) -> Self {
+        self.cache_ttl = Some(ttl);
+        self
     }
 
     /// Let the CLI-backend model write into `room_dir/_camerata/out/` and nowhere else, run
@@ -2546,8 +2561,9 @@ impl Llm {
             )
         })?;
 
-        let basis = PriceBasis::realtime();
-        let mut body = messages_request_body(req, model, basis.cache_ttl);
+        let (mut body, cache_ttl) = realtime_body(req, model);
+        let mut basis = PriceBasis::realtime();
+        basis.cache_ttl = cache_ttl;
         body["stream"] = serde_json::json!(true);
         let max_tokens = body["max_tokens"].as_u64().unwrap_or(0);
         let idle = env_secs("CAMERATA_LLM_IDLE_SECS", 120);
@@ -2911,6 +2927,32 @@ pub fn build_batch_item(
     }
 }
 
+/// The body a real-time call sends, and the cache TTL it asks for. A request with no
+/// [`LlmRequest::cache_ttl`] is the ordinary real-time body ([`messages_request_body`]). One that
+/// has it is a WARM call for a Message Batch item: its body is exactly that item's `params`
+/// ([`build_batch_item`]), so the provider, which keys the cache on the model, the system text,
+/// the messages, the cache marks and every other setting, writes the entry the batch items read.
+/// The real-time extras (`thinking` display) are left out for that reason: equality is the rule.
+fn realtime_body(req: &LlmRequest, model: &str) -> (serde_json::Value, CacheTtl) {
+    match req.cache_ttl {
+        None => {
+            let ttl = CacheTtl::from_env();
+            (messages_request_body(req, model, ttl), ttl)
+        }
+        Some(ttl) => (batch_params_body(req, model, ttl), ttl),
+    }
+}
+
+/// The `params` of the batch item `req` would be, as a `/v1/messages` body (absent fields left out).
+fn batch_params_body(req: &LlmRequest, model: &str, ttl: CacheTtl) -> serde_json::Value {
+    let item = build_batch_item("warm", req, model, ttl);
+    let mut body = serde_json::to_value(&item.params).unwrap_or_default();
+    if let Some(fields) = body.as_object_mut() {
+        fields.retain(|_, v| !v.is_null());
+    }
+    body
+}
+
 /// The body of a batch upload: the items, as the Batches API takes them.
 fn batch_submit_body(items: &[BatchItem]) -> serde_json::Value {
     let mut body = serde_json::json!({ "requests": items });
@@ -3266,10 +3308,7 @@ pub fn parse_batch_results_jsonl(
                 billed: None,
             });
         } else {
-            let error_msg = v["result"]["error"]["message"]
-                .as_str()
-                .unwrap_or(result_type)
-                .to_string();
+            let error_msg = batch_error_text(&v["result"]["error"], result_type);
             rows.push(BatchResultRow {
                 custom_id,
                 response: None,
@@ -3279,6 +3318,21 @@ pub fn parse_batch_results_jsonl(
         }
     }
     Ok(rows)
+}
+
+/// The text of an errored batch row. The Message Batches API nests it:
+/// `error: {type: "error", error: {type: "<kind>", message: "..."}}`. The inner kind is kept in
+/// the text (`<kind>: <message>`) so the failure classifier sees `billing_error` and the like. A
+/// flat `error.message` still reads; otherwise the result type stands in.
+fn batch_error_text(error: &serde_json::Value, result_type: &str) -> String {
+    let inner = &error["error"];
+    if let Some(msg) = inner["message"].as_str() {
+        return match inner["type"].as_str() {
+            Some(kind) => format!("{kind}: {msg}"),
+            None => msg.to_string(),
+        };
+    }
+    error["message"].as_str().unwrap_or(result_type).to_string()
 }
 
 /// The batch results keyed by `custom_id`: the answers, and the per-item reason for every
@@ -4092,6 +4146,50 @@ mod tests {
         assert_eq!(r.model, "claude-opus-5");
         assert_eq!(r.max_tokens, 100);
         assert!(r.cache_breakpoints.is_empty(), "caching off by default");
+    }
+
+    /// A warm call's body is the batch item's `params`, field for field.
+    #[test]
+    fn a_warm_calls_body_is_the_batch_items_params_field_for_field() {
+        for model in ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"] {
+            let req = LlmRequest::new("SHARED PREFIX. the tail")
+                .with_system("the system text")
+                .with_model(model)
+                .with_max_tokens(1024)
+                .with_effort("low")
+                .with_response_schema(two_field_schema())
+                .with_cache_prefix_len("SHARED PREFIX. ".len());
+            let ttl = CacheTtl::OneHour;
+            let item = build_batch_item("x", &req, model, ttl);
+            let want = serde_json::to_value(&item.params).unwrap();
+            let warm = req.clone().with_cache_ttl(ttl);
+            let (body, got_ttl) = realtime_body(&warm, model);
+            assert_eq!(got_ttl, ttl);
+            for field in ["model", "max_tokens", "system", "messages", "output_config"] {
+                assert_eq!(body[field], want[field], "{model}: field {field}");
+            }
+            assert_eq!(
+                body["messages"][0]["content"][0]["cache_control"]["ttl"],
+                "1h"
+            );
+            // Nothing else: no `thinking`, nothing the batch item does not carry.
+            let mut keys: Vec<_> = body.as_object().unwrap().keys().cloned().collect();
+            let mut want_keys: Vec<_> = want
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.sort();
+            want_keys.sort();
+            assert_eq!(keys, want_keys, "{model}");
+            // The ordinary real-time body is a different thing (it asks for thinking).
+            let (plain, _) = realtime_body(&req, model);
+            if crate::model_registry::accepts_effort(model) {
+                assert!(plain.get("thinking").is_some(), "{model}");
+            }
+        }
     }
 
     #[test]
@@ -5017,6 +5115,75 @@ mod tests {
         );
         let v = serde_json::to_value(&none).unwrap();
         assert_eq!(v["params"]["output_config"]["effort"], "high", "{v}");
+    }
+
+    /// The error text of the single errored row in `jsonl`.
+    fn errored_row_text(jsonl: &str) -> String {
+        let rows = parse_batch_results_jsonl(jsonl, BATCH_CACHE_TTL).expect("parse");
+        assert_eq!(rows.len(), 1, "one row");
+        rows[0].error.clone().expect("an errored row carries text")
+    }
+
+    /// The Message Batches API nests an errored row's text one level deeper than a flat error:
+    /// `result.error.error.message`. A credit row must classify as a billing stop.
+    #[test]
+    fn batch_errored_row_nested_credit_message_classes_auth_or_billing() {
+        let text = errored_row_text(
+            r#"{"custom_id":"x","result":{"type":"errored","error":{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}}}"#,
+        );
+        assert!(text.contains("credit balance is too low"), "{text}");
+        assert_eq!(
+            crate::failure::classify_text(&text).0,
+            crate::failure::FailureClass::AuthOrBilling,
+            "{text}"
+        );
+        let text = errored_row_text(
+            r#"{"custom_id":"x","result":{"type":"errored","error":{"type":"error","error":{"type":"billing_error","message":"Payment issue"}}}}"#,
+        );
+        assert_eq!(
+            crate::failure::classify_text(&text).0,
+            crate::failure::FailureClass::AuthOrBilling,
+            "{text}"
+        );
+        for etype in ["authentication_error", "permission_error"] {
+            let line = format!(
+                r#"{{"custom_id":"x","result":{{"type":"errored","error":{{"type":"error","error":{{"type":"{etype}","message":"nope"}}}}}}}}"#
+            );
+            let text = errored_row_text(&line);
+            assert_eq!(
+                crate::failure::classify_text(&text).0,
+                crate::failure::FailureClass::AuthOrBilling,
+                "{text}"
+            );
+        }
+    }
+
+    /// Transient nested rows are not billing stops and may be tried again.
+    #[test]
+    fn batch_errored_row_nested_transient_is_not_auth_or_billing() {
+        for (etype, msg) in [
+            ("overloaded_error", "Overloaded"),
+            ("rate_limit_error", "Number of requests exceeded"),
+            ("api_error", "Internal server error"),
+        ] {
+            let line = format!(
+                r#"{{"custom_id":"x","result":{{"type":"errored","error":{{"type":"error","error":{{"type":"{etype}","message":"{msg}"}}}}}}}}"#
+            );
+            let text = errored_row_text(&line);
+            let (class, retry) = crate::failure::classify_text(&text);
+            assert_ne!(class, crate::failure::FailureClass::AuthOrBilling, "{text}");
+            assert_ne!(class, crate::failure::FailureClass::Content, "{text}");
+            assert!(retry, "{text}");
+        }
+    }
+
+    /// The old flat fixture still parses to its message.
+    #[test]
+    fn batch_errored_row_flat_message_still_parses() {
+        let text = errored_row_text(
+            r#"{"custom_id":"c1-b0","result":{"type":"errored","error":{"message":"token limit exceeded"}}}"#,
+        );
+        assert_eq!(text, "token limit exceeded");
     }
 
     /// `parse_batch_results_jsonl` extracts succeeded rows, maps error rows, and skips

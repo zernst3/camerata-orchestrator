@@ -40,7 +40,8 @@ fn map(entries: &[(&str, Disposition)]) -> HashMap<String, Disposition> {
 }
 
 fn record(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
-    Decision { ruling_scope: None,
+    Decision {
+        ruling_scope: None,
         id: id.into(),
         key: key.into(),
         state,
@@ -56,6 +57,8 @@ fn record(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     }
 }

@@ -176,6 +176,16 @@ pub struct Decision {
     /// field (a legacy record) and on every state that does not close the problem.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ruling_scope: Option<RulingScope>,
+    /// Node record only: members the decision left alone because the reviewer had decided them on
+    /// the row itself (a group decision never changes such a row). The reviewer can apply the
+    /// group decision to them with an explicit action; until then each keeps its own decision.
+    /// Shrinks as the action is taken.
+    #[serde(default)]
+    pub kept_own: Vec<String>,
+    /// Per-site record written by that explicit action: the id of the reviewer's own record this
+    /// one replaced, so the audit trail shows per row what the group decision changed.
+    #[serde(default)]
+    pub replaces: Option<String>,
 }
 
 impl Decision {
@@ -220,6 +230,37 @@ pub fn live_by_key(decisions: &[Decision]) -> HashMap<&str, Vec<&Decision>> {
         by_key.entry(d.key.as_str()).or_default().push(d);
     }
     by_key
+}
+
+/// The members of the group decision `node` that an apply-to-kept would still change: each is in
+/// [`Decision::kept_own`], still carries the reviewer's own decision as its latest live record, that
+/// record is older than the group decision (the reviewer has not decided the row again since), and
+/// it is not a merge or a restore (those stand on their own). The tree counts these, the offer
+/// names them, and the server applies to no others, so the three always agree.
+pub fn kept_own_applicable(decisions: &[Decision], node: &Decision) -> Vec<String> {
+    let node_at = decisions.iter().position(|d| d.id == node.id);
+    let live = live_by_key(decisions);
+    node.kept_own
+        .iter()
+        .filter(|key| {
+            let Some(last) = live.get(key.as_str()).and_then(|v| v.last()) else {
+                return false;
+            };
+            if last.inherited_from.is_some()
+                || matches!(
+                    last.state,
+                    DecisionState::MergedInto(_) | DecisionState::EngineRestored
+                )
+            {
+                return false;
+            }
+            match (decisions.iter().position(|d| d.id == last.id), node_at) {
+                (Some(own_at), Some(node_at)) => own_at < node_at,
+                _ => false,
+            }
+        })
+        .cloned()
+        .collect()
 }
 
 /// The decision each site key currently has: the LATEST of its live records (see
@@ -482,7 +523,8 @@ mod tests {
     use super::*;
 
     fn sample() -> Decision {
-        Decision { ruling_scope: None,
+        Decision {
+            ruling_scope: None,
             id: "dec-000001".into(),
             key: "sub:SEC-1/0".into(),
             state: DecisionState::TechDebtLater,
@@ -498,6 +540,8 @@ mod tests {
             needed_me: None,
             sample_verdict: Some(SampleVerdict::Duplicate("k9".into())),
             confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
             revoked_at: None,
         }
     }
@@ -523,7 +567,9 @@ mod tests {
             "needed_me": null,
             "sample_verdict": { "duplicate": "k9" },
             "confirmed_by_client": null,
-            "revoked_at": null
+            "revoked_at": null,
+            "kept_own": [],
+            "replaces": null
         });
         assert_eq!(got, want);
         let back: Decision = serde_json::from_value(want).unwrap();
@@ -586,7 +632,8 @@ mod tests {
     /// is a change to what the UI sends and reads and must be made on purpose.
     #[test]
     fn the_route_bodies_wire_shapes_are_pinned() {
-        let new = NewDecisionReq { ruling_scope: None,
+        let new = NewDecisionReq {
+            ruling_scope: None,
             scope: Scope::Node("rule:SEC-1".into()),
             key: String::new(),
             state: DecisionState::Confirmed,

@@ -624,6 +624,29 @@ fn a_composer_framework_counts_only_when_it_is_in_require_not_require_dev() {
     );
 }
 
+/// A manifest beside the lockfile that is a symbolic link to a file outside the repository is not
+/// read: the framework is then not shown to be direct, exactly as if the manifest were absent.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_sibling_manifest_is_not_read() {
+    let lock = "{\n  \"packages\": [\n    {\n      \"name\": \"laravel/framework\",\n      \"version\": \"v10.38.0\"\n    }\n  ]\n}\n";
+    let outside = repo(&[(
+        "acme-composer.json",
+        "{\"require\": {\"laravel/framework\": \"^10.0\"}}",
+    )]);
+    let linked = repo(&[("composer.lock", lock)]);
+    std::os::unix::fs::symlink(
+        outside.path().join("acme-composer.json"),
+        linked.path().join("composer.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        frameworks(&linked),
+        vec![(Product::Laravel, "composer.lock".to_string(), true)],
+        "a linked manifest must not show the framework as direct"
+    );
+}
+
 #[test]
 fn a_rails_gem_in_a_dev_or_test_group_is_not_direct() {
     let lock = "GEM\n  specs:\n    rails (7.1.2)\n";
@@ -1082,11 +1105,10 @@ async fn a_vulnerable_exact_version_in_three_files_is_three_rows() {
 async fn every_runtime_row_passes_the_evidence_check() {
     let dir = repo(&THREE_FILES);
     let mut audit = run(&dir, &Fixture::online(), None).await;
-    let files: Vec<(String, String)> = THREE_FILES
-        .iter()
-        .map(|(p, c)| ((*p).to_string(), (*c).to_string()))
-        .collect();
-    let counts = crate::onboard::evidence_check::verify_evidence(&mut audit.findings, &files, None);
+    // As production folds the rows in (`fold_runtime_audit`): no scanned files in hand, the repo
+    // folder on disk.
+    let counts =
+        crate::onboard::evidence_check::verify_evidence(&mut audit.findings, &[], Some(dir.path()));
     assert_eq!(counts.unverified, 0, "{:?}", audit.findings);
     assert_eq!(counts.checked, audit.findings.len());
     assert_eq!(counts.sites_seen(), 0);

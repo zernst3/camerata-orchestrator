@@ -71,7 +71,8 @@ fn edit(n: usize, f: &Finding, field: EditField, old: &str, new: &str) -> Edit {
 }
 
 fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
-    Decision { ruling_scope: None,
+    Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state,
@@ -87,6 +88,8 @@ fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     }
 }
@@ -905,7 +908,8 @@ mod standards {
         let rulings = [accept("par")];
         let first = apply_overlay_with_standards(&sealed, &[], &[], &[], &rulings);
         let key = departures(&first)[0].site_key.clone();
-        let mut d = Decision { ruling_scope: None,
+        let mut d = Decision {
+            ruling_scope: None,
             id: "dec-000001".into(),
             key: key.clone(),
             state: DecisionState::Confirmed,
@@ -921,6 +925,8 @@ mod standards {
             needed_me: None,
             sample_verdict: None,
             confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
             revoked_at: None,
         };
         d.reason = "ok".into();

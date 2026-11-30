@@ -712,7 +712,8 @@ fn decision_request(
     reason: &str,
     run_id: &str,
 ) -> NewDecisionReq {
-    NewDecisionReq { ruling_scope: None,
+    NewDecisionReq {
+        ruling_scope: None,
         scope: Scope::Site,
         key: row.site_key.clone(),
         state,

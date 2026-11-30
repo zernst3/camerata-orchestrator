@@ -305,6 +305,7 @@ fn row(i: usize, bucket: &'static str, severity: &str, kind: CountKind) -> Count
         repo: "acme/portal".to_string(),
         path: format!("src/f{i}.rs"),
         line: i + 1,
+        place_subject: String::new(),
         severity: severity.to_string(),
         bucket,
         ruled_out: false,

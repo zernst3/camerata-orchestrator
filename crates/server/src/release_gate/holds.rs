@@ -64,7 +64,17 @@ pub struct HoldSet {
 /// The hold sets for `reviewed`. Nothing here is a rule of its own: the gate's rows come from
 /// [`gate_holds`] and the reasons a batch leaves a row alone from [`crate::decisions::held_keys`].
 pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
-    let gate = gate_holds(reviewed);
+    hold_set_with(reviewed, None)
+}
+
+/// [`hold_set`] read with the rule corpus, so the rows a rule raises to critical at export are
+/// among the rows awaiting a ruling, as the export panel lists them.
+pub fn hold_set_with(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> HoldSet {
+    let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
+    let gate = gate_holds_with_shown(reviewed, &shown.ids);
     let awaiting_a_ruling: std::collections::BTreeSet<String> = gate
         .held
         .iter()
@@ -108,9 +118,116 @@ pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
     }
 }
 
+/// The rows a decision on a node leaves alone: [`Self::all`], and of those the ones the reviewer
+/// had decided on the row itself ([`Self::kept_own`]), which the app offers to apply the decision
+/// to with an explicit action.
+#[derive(Debug, Default)]
+pub struct NodeKeepOut {
+    /// Every row the decision must not write: held rows, rows the reviewer decides by name, and
+    /// every row decided alone.
+    pub all: std::collections::HashSet<String>,
+    /// The rows left alone only because the reviewer decided them on the row itself, whatever
+    /// their severity (PO ruling on #611: a group decision never changes such a row). A subset of
+    /// [`Self::all`].
+    pub kept_own: std::collections::HashSet<String>,
+}
+
+/// The rows a decision on `node_id` must leave out. Every critical or unsure row, as the gate
+/// reads it (stored, or critical only at export under `corpus`), is one the reviewer decides by
+/// name; the gate's own functions say which ([`needs_decision::needs_own_decision_keys`]).
+///
+/// For a rule, an area or a place that is [`HoldSet::kept_out_of_a_batch`] plus the rows critical
+/// only at export. For a Fix or a rule group (#611) the critical and unsure rows are no longer
+/// left out: the reviewer is shown them with the node and the decision covers them, unless
+/// another check holds the row (unverified evidence, junk, split out, merged, restored, an Engine
+/// Check No) or it is an outlier of its group.
+///
+/// A row the reviewer decided on the row itself is never changed by a group decision, whatever
+/// its severity: it is left out too, and named in [`NodeKeepOut::kept_own`] unless another rule
+/// above already keeps it out for good.
+pub fn kept_out_for_node(
+    reviewed: &ReviewedReport,
+    node_id: &str,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> NodeKeepOut {
+    let set = hold_set(reviewed);
+    let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
+    let findings = &reviewed.report().findings;
+    let needs = needs_decision::needs_own_decision_keys(findings, &shown.keys);
+    let mut others = if !needs_decision::is_fix_scope(node_id) {
+        let mut kept = set.kept_out_of_a_batch;
+        kept.extend(needs.iter().cloned());
+        kept
+    } else {
+        let mut kept =
+            crate::decisions::held_keys(findings, reviewed.records(), reviewed.engine_check());
+        kept.extend(crate::decisions::held_keys(
+            &reviewed.report().discarded,
+            reviewed.records(),
+            reviewed.engine_check(),
+        ));
+        // A row held for any reason other than needing its own decision.
+        kept.extend(
+            set.reasons
+                .iter()
+                .filter(|(_, why)| {
+                    why.iter().any(|(r, _)| {
+                        !matches!(
+                            r,
+                            HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
+                        )
+                    })
+                })
+                .map(|(key, _)| key.clone()),
+        );
+        // A critical or unsure row the group reviewer or the engine marked an outlier of its
+        // group: the reviewer decides it by name. The server enforces it, whatever the request
+        // lists in `except`, so a request that names no exception never covers one.
+        if let Some(tree) = reviewed.report().tree.as_ref() {
+            kept.extend(
+                tree.nodes
+                    .iter()
+                    .flat_map(|n| n.outliers.iter())
+                    .filter(|o| needs.contains(o.key.as_str()))
+                    .map(|o| o.key.clone()),
+            );
+        }
+        kept
+    };
+    let own: std::collections::HashSet<String> = findings
+        .iter()
+        .filter(|f| needs_decision::decided_alone(f, reviewed))
+        .map(|f| f.site_key.clone())
+        .filter(|k| !others.contains(k))
+        .collect();
+    // Only a row with a decision record of its own can be applied to later; one decided alone by a
+    // severity edit alone is left out too, but there is no record for the action to replace.
+    let kept_own: std::collections::HashSet<String> = findings
+        .iter()
+        .filter(|f| own.contains(&f.site_key) && needs_decision::decided_by_own_record(f, reviewed))
+        .map(|f| f.site_key.clone())
+        .collect();
+    others.extend(own);
+    NodeKeepOut {
+        all: others,
+        kept_own,
+    }
+}
+
 /// Every row the release gate refuses for `reviewed`, by kind. Rows are in the order of the
 /// report's rows within each kind, kinds in the order the gate runs its checks.
 pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
+    gate_holds_with_shown(reviewed, &std::collections::HashSet::new())
+}
+
+/// [`gate_holds`], and also every row the exports SHOW at critical (`shown_critical`, the Place ids
+/// of [`crate::xlsx_export::shown_critical_site_ids_of`]) whatever its stored severity says: the
+/// release gate holds those rows to a decision, so the panel and the review screens list them
+/// too (#615).
+pub fn gate_holds_with_shown(
+    reviewed: &ReviewedReport,
+    shown_critical: &std::collections::HashSet<String>,
+) -> ExportGateView {
     let findings = &reviewed.report().findings;
     let discarded = &reviewed.report().discarded;
 
@@ -152,7 +269,9 @@ pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
     // both.
     let mut listed: std::collections::HashSet<String> =
         rows.iter().map(|r| r.key.clone()).collect();
-    for (f, why) in needs_decision::undecided(findings, reviewed) {
+    let shown_refs: std::collections::HashSet<&str> =
+        shown_critical.iter().map(String::as_str).collect();
+    for (f, why) in needs_decision::undecided_as_shown(findings, reviewed, &shown_refs) {
         if listed.insert(f.site_key.clone()) {
             let reason = match why {
                 needs_decision::Why::Critical => HoldReason::CriticalWithoutDecision,
@@ -203,6 +322,8 @@ pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
         held: rows,
         merged_without_decision,
         node_decisions_missing_members: gaps,
+        needs_own_decision: Vec::new(),
+        corpus_problem: None,
         split_rules: split_rules::split_rules(reviewed)
             .into_iter()
             .map(|(repo, rule_id)| camerata_api_types::review_view::SplitRuleHold { repo, rule_id })

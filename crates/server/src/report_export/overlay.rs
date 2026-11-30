@@ -380,16 +380,21 @@ pub fn apply_overlay_with_standards(
                 use camerata_api_types::decisions::RulingScope;
                 let mode = match (&d.state, d.ruling_scope) {
                     (DecisionState::FalsePositive, None) => RuledOut::Legacy,
-                    (DecisionState::FalsePositive | DecisionState::Ignored, Some(RulingScope::ThisRule)) => RuledOut::ThisRule,
-                    (DecisionState::FalsePositive | DecisionState::Ignored, Some(RulingScope::WholePlace)) => RuledOut::WholePlace,
+                    (
+                        DecisionState::FalsePositive | DecisionState::Ignored,
+                        Some(RulingScope::ThisRule),
+                    ) => RuledOut::ThisRule,
+                    (
+                        DecisionState::FalsePositive | DecisionState::Ignored,
+                        Some(RulingScope::WholePlace),
+                    ) => RuledOut::WholePlace,
                     _ => return None,
                 };
                 Some((key.to_string(), mode))
             })
             .collect();
-        let unfolded = super::unfold::unfold_ruled_out(r, &|f| {
-            ruled_out.get(&super::finding_key(f)).copied()
-        });
+        let unfolded =
+            super::unfold::unfold_ruled_out(r, &|f| ruled_out.get(&super::finding_key(f)).copied());
 
         let outcome = apply_edits(&mut r.findings, &edits);
         applied = outcome.applied;
