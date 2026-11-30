@@ -168,7 +168,7 @@ fn the_pdf_template_does_not_read_why_waiting() {
 /// writes for it, outside a sheet name the vocabulary owns ("Your conventions").
 #[test]
 fn authored_pdf_prose_has_no_second_person() {
-    let sources: [(&str, &str, bool); 12] = [
+    let sources: [(&str, &str, bool); 17] = [
         (
             "report_export.rs",
             include_str!("../../report_export.rs"),
@@ -250,7 +250,7 @@ fn authored_pdf_prose_has_no_second_person() {
 }
 
 /// Every source file whose string literals reach a client (the PDF, the workbook, the README).
-fn prose_sources() -> [(&'static str, &'static str, bool); 23] {
+fn prose_sources() -> [(&'static str, &'static str, bool); 28] {
     [
         ("scan.rs", include_str!("../../routes/scan.rs"), false),
         ("ownership.rs", include_str!("../../ownership.rs"), false),
