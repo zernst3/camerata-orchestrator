@@ -126,20 +126,17 @@ pub struct FixCounts {
     pub total: usize,
     /// Fixes with at least one place or advisory still to change: the Fix plan rows.
     pub to_do: usize,
-    /// The Fixes to do (the Fix plan rows, `to_do`) by the severity the plan prints for each:
-    /// the worst of its places still to fix (#626). This is what the cover, the narrative and the
+    /// The Fixes to do (the Fix plan rows, `to_do`, including those that wait for a decision) by
+    /// the severity the plan prints for each: the worst of its places still to fix (#626). This is what the cover, the narrative and the
     /// Start here sheet state as the headline: a package upgrade that covers 2,500 advisories is
     /// one Fix, so one critical, not 2,500. A row in no Fix (a report with no review tree) is in
     /// no Fix count, as it is on no plan row.
     #[serde(default)]
     pub by_severity: SeverityCounts,
-    /// Fixes with a problem and nothing to do because every problem is accepted as risk.
+    /// Fixes with a problem and nothing left to do: every problem is accepted as risk or covered
+    /// by a baseline record or a waiver. They are not plan rows, so they are stated apart.
     #[serde(default)]
     pub accepted: usize,
-    /// Fixes with a problem and nothing to do yet because the places still open wait for a
-    /// reviewer's decision.
-    #[serde(default)]
-    pub waiting: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,7 +373,6 @@ pub(crate) fn counts_of(
         fixes.by_severity.add_rank(*rank);
     }
     fixes.accepted = view.fixes_accepted;
-    fixes.waiting = view.fixes_waiting;
     let counts = ReportCounts {
         rows,
         problems: p,

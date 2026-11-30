@@ -527,7 +527,8 @@ pub struct ReviewCounts {
 }
 
 /// The Fixes of the run as the client report counts them (#626): the Fixes to do by the severity
-/// the Fix plan prints, and the Fixes not counted. A package upgrade that covers 2,500 advisories is
+/// the Fix plan prints (a Fix that waits for a decision is one of them), and the Fixes with nothing
+/// left to do. A package upgrade that covers 2,500 advisories is
 /// one Fix, so one critical. From the report's own counts object, so the app and the report agree.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -538,10 +539,9 @@ pub struct FixHeadline {
     pub high: usize,
     pub medium: usize,
     pub low: usize,
-    /// Fixes whose problems are all accepted as risk.
+    /// Fixes with nothing left to do: every problem accepted as risk or covered by a waiver or a
+    /// baseline record.
     pub accepted: usize,
-    /// Fixes whose open places wait for a reviewer's decision.
-    pub waiting: usize,
 }
 
 /// The numbers on the lane switcher (spec section 4).

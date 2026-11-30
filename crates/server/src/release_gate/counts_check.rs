@@ -195,8 +195,7 @@ pub(super) fn recount(
         at.entry(place_key_of(r)).or_default().push(r);
     }
     c.problems.total = at.len();
-    let mut waiting_places: BTreeSet<(String, String, String, String)> = BTreeSet::new();
-    for (place, members) in &at {
+    for members in at.values() {
         c.rows.folded += members.len() - 1;
         let worst = members
             .iter()
@@ -209,7 +208,6 @@ pub(super) fn recount(
         let known = ["do_now", "do_next", "plan", "informational", "accepted"];
         // Fail closed: a held row, or a bucket nobody knows, needs a decision.
         if buckets.iter().any(|b| !known.contains(&b.as_str())) {
-            waiting_places.insert(place.clone());
             c.problems.needs_decision += 1;
             c.problems.needs_decision_by_severity.add(sev);
         } else if buckets.iter().any(|b| b == "do_now") {
@@ -267,8 +265,8 @@ pub(super) fn recount(
 
     c.fixes.total = fixes.len();
     // A Fix is to do while a place of it is still to change: a problem row a reviewer, a baseline
-    // record or a waiver has not accepted, at a place that does not wait for a decision, or any
-    // dependency advisory. A Fix whose only places wait for a decision is not yet a change to make.
+    // record or a waiver has not accepted, or any advisory not suppressed. A place that waits for a
+    // decision is still to change: the plan lists it, marked as needing a decision (#626).
     let to_do: BTreeSet<String> = problem_rows
         .iter()
         .copied()
@@ -276,7 +274,7 @@ pub(super) fn recount(
             !matches!(
                 text(r, "disposition_kind").as_str(),
                 "Ignored" | "BaselineAccepted" | "WaivedInline"
-            ) && !waiting_places.contains(&place_key_of(r))
+            )
         })
         .chain(deps.iter().filter(|d| !is_suppressed_row(d)))
         .map(|r| text(r, "fix_id"))
@@ -289,8 +287,7 @@ pub(super) fn recount(
     // The Fixes by severity (#626): the Fixes to do, each at the severity the plan prints, which is
     // the worst of its places still to fix (a problem row not accepted, or an advisory not
     // suppressed), or, with none, the worst of every row it holds. The gate's own tally, from the
-    // rows' `fix_id` and `severity`. A Fix with a problem and nothing to do is accepted (nothing
-    // still to fix) or waiting (a place still open waits for a decision).
+    // rows' `fix_id` and `severity`. A Fix with a problem and nothing left to do is accepted.
     #[derive(Default)]
     struct Held {
         open: Option<usize>,
@@ -340,12 +337,8 @@ pub(super) fn recount(
             c.fixes
                 .by_severity
                 .add(["critical", "high", "medium", "low"][rank.min(3)]);
-        } else if held.has_problem {
-            if held.open.is_none() {
-                c.fixes.accepted += 1;
-            } else {
-                c.fixes.waiting += 1;
-            }
+        } else if held.has_problem && held.open.is_none() {
+            c.fixes.accepted += 1;
         }
     }
 

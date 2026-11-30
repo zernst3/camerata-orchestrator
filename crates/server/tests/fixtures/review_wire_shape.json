@@ -740,8 +740,7 @@
       "high": "number",
       "low": "number",
       "medium": "number",
-      "to_do": "number",
-      "waiting": "number"
+      "to_do": "number"
     },
     "group_reviewed": "bool",
     "lanes": {

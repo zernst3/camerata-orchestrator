@@ -1272,16 +1272,12 @@ async fn hedged_uncited_critical_in_held_bucket_is_counted_and_renders_in_held_f
         .expect("compile_pdf must succeed for the hedged-uncited-critical fixture");
     let text = pdf_extract::extract_text_from_mem(&pdf)
         .expect("must be able to extract text from the compiled PDF");
-    // The cover counts the Fixes on the plan (#626); the held critical is stated in words as a
-    // Fix that waits for a decision, so the PDF still says it is there.
+    // The cover counts the Fixes on the plan (#626), and the Fix plan lists a Fix that waits for a
+    // decision: the six critical rows are six Fixes, the held one included, as before.
+    assert_eq!(json.cover.stats.critical, 6, "{:?}", json.cover.stats);
     assert!(
-        text.contains(&format!("{} critical", json.cover.stats.critical)),
-        "the cover states the Fixes to do: {text:?}"
-    );
-    assert!(json.counts.fixes.waiting >= 1, "{:?}", json.counts.fixes);
-    assert!(
-        text.contains("wait for a decision") || text.contains("waits for a decision"),
-        "the held critical is stated as a Fix that waits for a decision: {text:?}"
+        text.contains("6 critical"),
+        "the cover must count all six criticals: {text:?}"
     );
 }
 
@@ -1345,6 +1341,7 @@ async fn cover_critical_count_equals_the_number_of_critical_blocks_actually_rend
 
     // The cover counts the Fixes on the plan (#626); the blocks and the problems still count
     // places, and the six critical rows are six places.
+    assert_eq!(json.cover.stats.critical, 5, "{:?}", json.cover.stats);
     assert_eq!(
         json.cover.stats.critical, json.counts.fixes.by_severity.critical,
         "{:?}",
@@ -1372,10 +1369,7 @@ async fn cover_critical_count_equals_the_number_of_critical_blocks_actually_rend
         .expect("compile_pdf must succeed for the six-critical fixture");
     let text = pdf_extract::extract_text_from_mem(&pdf)
         .expect("must be able to extract text from the compiled PDF");
-    assert!(
-        text.contains(&format!("{} critical", json.cover.stats.critical)),
-        "{text:?}"
-    );
+    assert!(text.contains("5 critical"), "{text:?}");
 }
 
 /// Every (bucket x severity) combination the report pipeline can actually produce must

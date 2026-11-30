@@ -50,7 +50,7 @@ The sheets are in reading order and in four colour groups. Every table has its h
 
 **Start (dark tabs)**
 
-1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the Fixes by severity (the headline, equal to the rows of the Fix plan, with a "Not counted above" line for the Fixes that are not to do now), the scorecard by area and the facts of the inspection.
+1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the Fixes by severity (the headline, equal to the rows of the Fix plan, with a "Not counted above" line for the Fixes with nothing left to do; a Fix that waits for a decision is a plan row and is counted), the scorecard by area and the facts of the inspection.
 2. **Glossary.** What every word and column in the workbook means.
 
 **What to fix (red tabs)**
@@ -81,9 +81,9 @@ Every other sheet shows a problem once.
 
 The PDF is a summary. Its outline has fifteen sections, in this order:
 
-1. **Cover.** Client, repos, commit, date and the Fixes on the Fix plan by severity, at the severity the plan prints for each: one package upgrade that covers 2,500 advisories is one critical Fix, not 2,500 criticals. A Fix whose problems are all accepted as risk is counted apart as accepted risk, and the dependency advisories are counted beside the Fixes.
+1. **Cover.** Client, repos, commit, date and the Fixes on the Fix plan by severity, at the severity the plan prints for each: one package upgrade that covers 2,500 advisories is one critical Fix, not 2,500 criticals. A Fix with nothing left to do (every problem accepted as risk or covered by a waiver or a baseline record) is stated apart, a Fix that waits for a decision is counted at its severity, and the dependency advisories are counted beside the Fixes.
 2. **Contents.** A clickable outline.
-3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only, and how many Fixes they make up by severity. A last sentence, "Not counted above", states in words the Fixes that are not to do now: those whose problems were all accepted as risk and those that wait for a decision.
+3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only, and how many Fixes they make up by severity. A last sentence states in words the Fixes with nothing left to do, those whose problems are all accepted as risk or covered by a waiver or a baseline record: "Not counted above: ..." or, when no Fix is left to do, "No Fix is left to do: ...". A Fix that waits for a decision is counted, at its severity, and the Fix plan marks it Needs a decision.
 4. **If you only do three things this week.** One entry for each of the first fixes.
 5. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean. These count problems (places); the cover counts Fixes.
 6. **Severity by effort matrix.** How many problems sit at each severity and effort.

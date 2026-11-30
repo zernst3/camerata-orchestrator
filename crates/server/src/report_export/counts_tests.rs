@@ -394,7 +394,6 @@ fn scale_view() -> CountingView {
         fix_ids_to_do: HashSet::new(),
         fix_severities_to_do: vec![2; 618],
         fixes_accepted: 0,
-        fixes_waiting: 0,
     }
 }
 
@@ -450,7 +449,6 @@ fn a_problem_row_in_no_fix_is_a_problem_and_in_no_fix_count() {
         fix_ids_to_do: HashSet::new(),
         fix_severities_to_do: Vec::new(),
         fixes_accepted: 0,
-        fixes_waiting: 0,
     };
     let c = counts_of(&view, FixCounts::default(), OtherCounts::default());
     assert_eq!(c.problems.total, 1);
@@ -469,7 +467,6 @@ fn the_fix_severities_to_do_are_the_fixes_by_severity() {
         fix_ids_to_do: HashSet::new(),
         fix_severities_to_do: vec![0, 1, 1, 3],
         fixes_accepted: 2,
-        fixes_waiting: 1,
     };
     let c = counts_of(
         &view,
@@ -482,6 +479,6 @@ fn the_fix_severities_to_do_are_the_fixes_by_severity() {
     );
     let by = &c.fixes.by_severity;
     assert_eq!((by.critical, by.high, by.medium, by.low), (1, 2, 0, 1));
-    assert_eq!((c.fixes.accepted, c.fixes.waiting), (2, 1));
+    assert_eq!(c.fixes.accepted, 2);
     assert_eq!(c.identity_failures(), Vec::<&str>::new());
 }

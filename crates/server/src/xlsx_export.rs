@@ -1388,10 +1388,9 @@ pub(crate) struct CountingView {
     /// The severity rank of each of those Fixes (0 critical to 3 low), by the one Fix severity
     /// rule ([`subgroups::fix_severity_rank`]) the plan prints (#626).
     pub fix_severities_to_do: Vec<usize>,
-    /// Fixes with problems and nothing to do: every problem accepted as risk (`fixes_accepted`),
-    /// or the places still open wait for a decision (`fixes_waiting`).
+    /// Fixes with problems and nothing left to do: every problem accepted as risk or covered by a
+    /// baseline record or a waiver.
     pub fixes_accepted: usize,
-    pub fixes_waiting: usize,
 }
 
 /// The counting view of `reviewed`: ONE partition pass, shared with every other consumer's
@@ -1403,31 +1402,29 @@ pub(crate) fn counting_view(
     internal: bool,
 ) -> CountingView {
     let (all_rows, dep_rows) = partition_rows_for(reviewed, corpus, chosen_options, internal);
-    // The Fixes of the plan: those with a place still to change (not ruled out, not accepted).
-    // The Fix plan sheet and the ticket file are this same list.
-    let plan = subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus);
-    let fix_severities_to_do: Vec<usize> = plan
-        .iter()
-        .map(|g| crate::report_export::counts::tier_rank(&g.severity.to_ascii_lowercase()))
-        .collect();
-    let fix_ids_to_do: std::collections::HashSet<String> = plan.into_iter().map(|g| g.id).collect();
-    // The Fixes with a problem that are not on the plan: wholly accepted, or waiting.
-    let with_problems: std::collections::HashSet<String> = all_rows
+    // The Fixes of the plan: those with a place still to change (not ruled out, not accepted),
+    // including those that wait for a decision. The Fix plan sheet and the ticket file are this
+    // same list. One fold of the Fixes serves the plan's set, its severities and the Fixes with
+    // nothing left to do.
+    let to_do = sheets::fixes_with_problems(&all_rows, &dep_rows);
+    let has_problem: std::collections::HashSet<String> = all_rows
         .iter()
         .filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings)
         .map(|r| r.facts.fix_id.clone())
         .chain(dep_rows.iter().map(|d| d.facts.fix_id.clone()))
         .filter(|id| !id.is_empty())
         .collect();
-    let (mut fixes_accepted, mut fixes_waiting) = (0, 0);
+    let mut fix_severities_to_do: Vec<usize> = Vec::new();
+    let mut fix_ids_to_do: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut fixes_accepted = 0;
     for g in subgroups::fix_facts(reviewed, &all_rows, &dep_rows, corpus, true) {
-        if !with_problems.contains(&g.id) || fix_ids_to_do.contains(&g.id) {
-            continue;
-        }
-        if g.open.is_empty() {
+        if to_do.contains(&g.id) {
+            fix_severities_to_do.push(crate::report_export::counts::tier_rank(
+                &g.severity.to_ascii_lowercase(),
+            ));
+            fix_ids_to_do.insert(g.id);
+        } else if has_problem.contains(&g.id) {
             fixes_accepted += 1;
-        } else {
-            fixes_waiting += 1;
         }
     }
     let rows = all_rows
@@ -1458,7 +1455,6 @@ pub(crate) fn counting_view(
         fix_ids_to_do,
         fix_severities_to_do,
         fixes_accepted,
-        fixes_waiting,
     }
 }
 

@@ -1812,7 +1812,6 @@ fn assemble(
             medium: 0,
             low: 0,
             accepted: 1,
-            waiting: 0,
         },
         budget,
         lanes: LaneCounts {

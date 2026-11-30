@@ -1257,6 +1257,10 @@ async fn c5_1_cover_critical_count_equals_rendered_critical_rows_after_merge() {
         json.cover.stats.critical, json.counts.fixes.by_severity.critical,
         "the cover states the Fixes"
     );
+    assert_eq!(
+        json.cover.stats.critical, 1,
+        "two places of one change are one Fix"
+    );
 }
 
 /// Invariant: a row the `is_informational` gate routes to the appendix (testing-style/

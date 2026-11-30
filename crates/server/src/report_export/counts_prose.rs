@@ -131,34 +131,22 @@ pub(crate) fn fix_severity_phrase(by: &super::counts::SeverityCounts) -> String 
     join_and(&items)
 }
 
-/// The Fixes the headline leaves out, in plain words: `1 Fix whose problems were all accepted as
-/// risk and 2 Fixes that wait for a decision`. Empty when there are none.
+/// The Fixes the headline leaves out, in plain words: `1 Fix whose problems are all accepted as
+/// risk or covered by a waiver or a baseline record`. Empty when there are none.
 pub(crate) fn fix_not_counted_phrase(c: &ReportCounts) -> String {
-    let f = &c.fixes;
-    let mut parts = Vec::new();
-    if f.accepted > 0 {
-        parts.push(format!(
-            "{} whose problems were all accepted as risk",
-            noun(f.accepted, "Fix", "Fixes")
-        ));
+    match c.fixes.accepted {
+        0 => String::new(),
+        n_fixes => format!(
+            "{} whose problems are all accepted as risk or covered by a waiver or a baseline record",
+            noun(n_fixes, "Fix", "Fixes")
+        ),
     }
-    if f.waiting > 0 {
-        parts.push(format!(
-            "{} {} for a decision",
-            noun(f.waiting, "Fix", "Fixes"),
-            if f.waiting == 1 {
-                "that waits"
-            } else {
-                "that wait"
-            },
-        ));
-    }
-    join_and(&parts)
 }
 
-/// The sentences that state the headline in Fixes (#626): the Fixes to do by severity, what a Fix
-/// is, and the Fixes that are not counted (accepted as risk, or waiting for a decision). Empty when
-/// there is no Fix.
+/// The sentences that state the headline in Fixes (#626): the Fixes to do by severity (those that
+/// wait for a decision included, as the Fix plan lists them), what a Fix is, and the Fixes that are
+/// not counted because nothing is left to do in them. With no Fix to do the last sentence says so
+/// on its own. Empty when there is no Fix.
 pub(crate) fn fix_headline_sentence(c: &ReportCounts) -> String {
     let by = &c.fixes.by_severity;
     let total = by.sum();
@@ -172,7 +160,11 @@ pub(crate) fn fix_headline_sentence(c: &ReportCounts) -> String {
     }
     let apart = fix_not_counted_phrase(c);
     if !apart.is_empty() {
-        s.push_str(&format!(" Not counted above: {apart}."));
+        if total > 0 {
+            s.push_str(&format!(" Not counted above: {apart}."));
+        } else {
+            s.push_str(&format!(" No Fix is left to do: {apart}."));
+        }
     }
     s
 }
@@ -302,7 +294,7 @@ pub(crate) fn cover_strip(c: &ReportCounts) -> String {
     let s = &c.fixes.by_severity;
     let accepted = if c.fixes.accepted > 0 {
         format!(
-            " · {} accepted as risk",
+            " · {} with nothing left to do",
             noun(c.fixes.accepted, "Fix", "Fixes")
         )
     } else {

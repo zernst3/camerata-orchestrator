@@ -109,20 +109,22 @@ pub(super) fn place_classes(
 }
 
 /// THE predicate for "this row is a change still to make": no reviewer, baseline record or waiver
-/// accepted it, and the place it is at does not wait for a decision. A Fix is to do when any of its
-/// rows is (or it has a dependency advisory). The release gate mirrors it once, from the rows.
-pub(super) fn row_is_to_do(row: &FindingRow, place: crate::review_tree::PlaceClass) -> bool {
+/// accepted it. A place that waits for a decision is still a change to make (it is marked as
+/// needing a decision on the plan), so a Fix is to do when any of its rows is (or it has a
+/// dependency advisory). The release gate mirrors it once, from the rows.
+pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
     !matches!(
         row.disposition_kind,
         Some(Disposition::Ignored | Disposition::BaselineAccepted | Disposition::WaivedInline)
-    ) && place != crate::review_tree::PlaceClass::NeedsDecision
+    )
 }
 
 /// The Fixes that are fixes to do: those with a row to do ([`row_is_to_do`]) on All problems or an
-/// advisory on Dependencies. A Fix that holds only conventions, or only rules that could not be
-/// completed, is no fix; nor is one whose places are all accepted or all waiting for a decision.
-/// The Fix plan, the tickets, the PDF's top three and the counts all keep the Fixes in this set and
-/// no others, so a ticket is a plan row.
+/// advisory on Dependencies, including a Fix whose places wait for a decision (#626: the plan lists
+/// it, marked as needing a decision, and the headline counts it). A Fix that holds only
+/// conventions, or only rules that could not be completed, is no fix; nor is one whose places are
+/// all accepted. The Fix plan, the tickets, the PDF's top three and the counts all keep the Fixes
+/// in this set and no others, so a ticket is a plan row.
 pub(super) fn fixes_with_problems(
     rows: &[FindingRow],
     sorted_deps: &[DepRow],
@@ -130,10 +132,9 @@ pub(super) fn fixes_with_problems(
     let mut ids: std::collections::HashSet<String> = place_rows(rows)
         .into_iter()
         .flat_map(|p| {
-            let place = crate::review_tree::class_of_place(p.members.iter().map(|m| m.bucket));
             p.members
                 .into_iter()
-                .filter(move |r| row_is_to_do(r, place))
+                .filter(|r| row_is_to_do(r))
                 .map(|r| r.facts.fix_id.clone())
         })
         .filter(|id| !id.is_empty())
