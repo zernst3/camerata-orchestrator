@@ -99,6 +99,15 @@ The PDF is a summary. Its outline has fifteen sections, in this order:
 
 A report that no human reviewer has signed off carries a draft banner on every page.
 
+### How code in a Fix prints
+
+The What to do text of a Fix can hold code. The PDF sets code in a fixed width font and keeps every character of it. The workbook, the CSV files and json/inspection.json print the same text with the code marks dropped, so the words and the code read the same on every surface.
+
+- A short name such as `NODE_ENV` prints as the name alone.
+- Code that holds its own backticks keeps them. A JavaScript tagged template such as sql`select id from posts limit 30` prints whole with both backticks. A shell command substitution such as echo `date` and a Markdown fence such as ```rust print with their backticks too.
+- When a text cannot be read one clear way, the whole text prints as written with every backtick in place. Nothing is dropped and the code can still be copied.
+- The PDF shortens a long What to do text but never cuts inside its code.
+
 ## How the escalation line works
 
 The inspection finds more problems than a person can read one by one. A group reviewer first reads each rule's problems together and sorts them into rule groups, one for each shared cause. Rule groups whose places are the same, or sit inside one another, are one fix. The reviewer then ranks the places that most need a person's eyes. A budget decides how many of those places the architect reads in person. By default it is one place for every 1,000 counted lines of code, with a minimum of 20. The places above that line are the escalated places. A critical place whose reason is one of the severe kinds (unauthenticated reach, a secret exposed, data loss, cross-tenant access, authorization bypass, injection, unverified evidence) is escalated even past the budget. A high place passes the budget too when its reason is a secret exposed, data loss, cross-tenant access, authorization bypass or injection. Each one is read in person, and the workbook marks it "Reviewed in person".
