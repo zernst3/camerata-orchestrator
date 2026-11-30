@@ -1417,23 +1417,21 @@ impl WalkSink {
 }
 
 /// The most files of the pruned classes one repository names for the secret search:
-/// [`super::secret_only::MAX_SECRET_ONLY_FILES`], or a small number a test sets
+/// [`super::secret_only::MAX_SECRET_ONLY_FILES`], or a smaller number a test sets
 /// ([`with_secret_only_limit`]) to prove what happens past it.
 fn secret_only_list_limit() -> usize {
-    #[cfg(test)]
-    if let Some(n) = TEST_SECRET_ONLY_LIMIT.with(std::cell::Cell::get) {
-        return n;
-    }
-    super::secret_only::MAX_SECRET_ONLY_FILES
+    TEST_SECRET_ONLY_LIMIT
+        .with(std::cell::Cell::get)
+        .unwrap_or(super::secret_only::MAX_SECRET_ONLY_FILES)
 }
 
-#[cfg(test)]
 thread_local! {
+    /// A per-thread override of the list limit; `None` in production.
     static TEST_SECRET_ONLY_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-/// Run `f` with the per-repository list limit set to `limit` on this thread (tests only).
-#[cfg(test)]
+/// Run `f` with the per-repository list limit set to `limit` on this thread (tests use it).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn with_secret_only_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
     TEST_SECRET_ONLY_LIMIT.with(|c| c.set(Some(limit)));
     let out = f();
