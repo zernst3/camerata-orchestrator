@@ -2128,7 +2128,7 @@ Each report is a preview finding at its line, kind Defect, capped at medium, who
 lint message (the fix, instantiated for that hook and variable). The eslint run reports ONLY the
 rules the project selected: the bundled config keeps a warn-level baseline (`no-console`,
 `eqeqeq`, ...) so eslint always has a coherent base, and the scan runs with `--quiet` and then
-`scan_tools::keep_selected_eslint_findings` drops any finding whose rule id is not in the runnable
+`scan_tools::keep_selected_eslint_findings` (`scan_tools/eslint.rs`) drops any finding whose rule id is not in the runnable
 selector set (before that, unselected baseline rows reached every client artifact and three of them
 grounded to corpus rules with citations). The new rule deliberately carries
 no `linter` source, so it is never routed to eslint a second time (a pinned test asserts exactly
@@ -2264,7 +2264,20 @@ statement a scan makes about a rule with no candidates is the ledger's credit th
 scripted model. The full design, every trap and the Wave C build notes are in
 `docs/design/2026-10-21_w29-detector-implementation.md`.
 
-### Scan-time deterministic preview (`crates/server/src/scan_tools.rs`)
+### Scan-time deterministic preview (`crates/server/src/scan_tools.rs` and `crates/server/src/scan_tools/`)
+
+The module is split by concern. `scan_tools.rs` holds `ScanTool` and `run_scan_tools`;
+`scan_tools/routing.rs` maps a rule to its tool (`tool_for_rule`, `tool_for_rule_id`,
+`tool_for_linter`, `selector_for_linter`, `group_by_tool`, `preview_tool_ids_for_rules`,
+`unrouted_note`, `note_finding`); `scan_tools/eslint.rs` holds the eslint selector, plugin and
+argument helpers (`partition_eslint_selectors`, `eslint_args`, `eslint_args_ignoring_links`,
+`symlinks_under`, `keep_selected_eslint_findings`); `scan_tools/languages.rs` holds the stack gate
+(`languages_from_files`, `tool_languages_present`); `scan_tools/parsers.rs` turns tool output into
+findings (`parse_sarif`, `parse_eslint_json`, `parse_ruff_json`, `parse_clippy_json`,
+`preview_finding`, `repo_relative_path`, `is_in_repo_scope`); and `scan_tools/invoke.rs` runs the
+tools (`run_one_tool`, `ruff_args`, `semgrep_args`, `clippy_args`, the client-tooling notes and
+`DISABLE_SEMGREP_ENV_VAR`). Every item is re-exported from `scan_tools`, so a
+`scan_tools::<item>` path names it wherever it lives.
 
 Mechanical rules stay out of the AI review (above), but Camerata still gives the
 architect a deterministic read on them at scan time: for EACH selected mechanical
@@ -2573,7 +2586,7 @@ not a `FindingKind` variant: no producer may ever emit it.
 Every pre-existing emission path was mapped onto a kind explicitly rather than
 being allowed to default - the content-rule floor and the reason-less-waiver row to
 `Defect`, the dependency audit to `Defect`, external-tool preview rows to `Defect`,
-`scan_tools::note_finding` ("the tool could not run") to
+`scan_tools::note_finding` (`scan_tools/routing.rs`, "the tool could not run") to
 `NotAssessed { reason: tool_failed }`, and the architectural checkers to `Defect`.
 
 ### Where the kinds are produced
