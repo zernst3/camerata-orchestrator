@@ -299,6 +299,7 @@ fn the_search_stops_at_the_byte_budget_in_path_order_and_counts_what_it_left() {
             SecretOnlyFile {
                 path,
                 class: SecretOnlyClass::Vendored,
+                reference: false,
                 bytes,
             }
         })
@@ -508,6 +509,7 @@ fn the_budget_is_shared_across_repos() {
         SecretOnlyFile {
             path: "node_modules/acme/index.js".to_string(),
             class: SecretOnlyClass::Vendored,
+            reference: false,
             bytes: std::fs::metadata(root.join("node_modules/acme/index.js"))
                 .unwrap()
                 .len(),
@@ -548,11 +550,13 @@ fn a_file_that_is_not_text_still_spends_the_budget() {
         SecretOnlyFile {
             path: "node_modules/a-binary/index.js".to_string(),
             class: SecretOnlyClass::Vendored,
+            reference: false,
             bytes: 100,
         },
         SecretOnlyFile {
             path: "node_modules/b-text/index.js".to_string(),
             class: SecretOnlyClass::Vendored,
+            reference: false,
             bytes: text_len,
         },
     ];
@@ -622,6 +626,7 @@ fn the_coverage_sentence_says_what_is_true_about_the_model_and_about_files_not_o
         },
         lockfile: ClassSearch::default(),
         ran: true,
+        reference_files: 1,
     };
     let text = coverage_sentence(&totals).unwrap();
     assert!(text.contains("with no model call"), "{text}");
@@ -634,6 +639,7 @@ fn the_coverage_sentence_says_what_is_true_about_the_model_and_about_files_not_o
     assert!(text.contains(REFERENCE_TEXT_SENTENCE), "{text}");
     let only_vendored = SecretOnlyTotals {
         generated: ClassSearch::default(),
+        reference_files: 0,
         ..totals
     };
     assert!(!coverage_sentence(&only_vendored)
@@ -691,4 +697,120 @@ async fn a_run_with_the_floor_off_claims_no_search_in_its_method_text() {
     assert!(!note(&off).contains("Coverage states how many of them"));
     assert!(note(&on)
         .contains("Coverage states how many of them the pattern checks for secrets searched"));
+}
+
+/// The reference-text sentence is stated only when a file the architectural check may be given
+/// was met: a `dist/` bundle alone does not get it, a `.gen.ts` file does.
+#[test]
+fn the_reference_text_sentence_needs_a_file_the_architectural_check_can_be_given() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+    write(
+        dir.path(),
+        "dist/app.min.js",
+        with_token_on_line(1, &token(50)),
+    );
+    let dist = files::read_local_repo_files(dir.path(), &RepoScope::none()).unwrap();
+    let mut used = 0;
+    let r = search(
+        dir.path(),
+        "me/api",
+        &dist.secret_only,
+        &dist.secret_only_unnamed,
+        &mut used,
+        MAX_SECRET_ONLY_TOTAL_BYTES,
+    );
+    assert_eq!(r.totals.generated.files, 1);
+    assert!(
+        !coverage_sentence(&r.totals)
+            .unwrap()
+            .contains(REFERENCE_TEXT_SENTENCE),
+        "a dist-only repo does not get the reference-text sentence"
+    );
+    write(
+        dir.path(),
+        "src/routeTree.gen.ts",
+        with_token_on_line(1, &token(51)),
+    );
+    let with_gen = files::read_local_repo_files(dir.path(), &RepoScope::none()).unwrap();
+    let mut used = 0;
+    let r = search(
+        dir.path(),
+        "me/api",
+        &with_gen.secret_only,
+        &with_gen.secret_only_unnamed,
+        &mut used,
+        MAX_SECRET_ONLY_TOTAL_BYTES,
+    );
+    assert_eq!(r.totals.reference_files, 1);
+    assert!(coverage_sentence(&r.totals)
+        .unwrap()
+        .contains(REFERENCE_TEXT_SENTENCE));
+}
+
+/// The method text has three states: ran and met some, ran and met none, did not run.
+#[test]
+fn the_method_text_says_met_none_when_the_search_ran_over_nothing() {
+    let none_met = files::inspected_types_sentence(Some(false));
+    assert!(
+        none_met.contains("the secret search met none of them in this run"),
+        "{none_met}"
+    );
+    assert!(!none_met.contains("Coverage states how many"), "{none_met}");
+}
+
+/// A search task that stopped is a failed pass Coverage lists, though it recorded no file count.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_failed_secret_search_is_listed_in_coverage() {
+    let dir = fixture(true);
+    let mut report = inspect(dir.path(), ScanScope::none()).await;
+    let joined =
+        tokio::task::spawn_blocking(|| -> (SecretOnlyResult, u64) { panic!("boom") }).await;
+    let (_, _, failure) = settle_join(joined, 0);
+    report
+        .failed_passes
+        .push(failed_pass("me/api", failure.unwrap()));
+    let gaps = crate::report_export::coverage_gaps::coverage_gaps(&report);
+    assert!(
+        gaps.failed_ai_passes
+            .iter()
+            .any(|l| l.contains(FAILED_PASS_NAME) && l.contains("pass failed")),
+        "{:?}",
+        gaps.failed_ai_passes
+    );
+}
+
+/// A named file that is now a link is never opened, so it is not charged to the budget.
+#[cfg(unix)]
+#[test]
+fn a_link_is_not_charged_to_the_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "real.js", "var a = 1;\n");
+    std::fs::create_dir_all(dir.path().join("node_modules/acme")).unwrap();
+    std::os::unix::fs::symlink(
+        dir.path().join("real.js"),
+        dir.path().join("node_modules/acme/index.js"),
+    )
+    .unwrap();
+    let named = vec![SecretOnlyFile {
+        path: "node_modules/acme/index.js".to_string(),
+        class: SecretOnlyClass::Vendored,
+        reference: false,
+        bytes: 500,
+    }];
+    let mut used = 0;
+    let r = search(
+        dir.path(),
+        "me/api",
+        &named,
+        &SecretOnlyTotals::default(),
+        &mut used,
+        10_000,
+    );
+    assert_eq!(used, 0, "never opened, so never charged");
+    assert_eq!(
+        (r.totals.vendored.files, r.totals.vendored.searched),
+        (1, 0)
+    );
 }

@@ -159,6 +159,13 @@ struct Spec {
     /// lockfile with a fake token each, and the run's ledger says its security floor ran: the
     /// run was made by a build that never searched them (#619).
     planted_secrets: bool,
+    /// With `planted_secrets`: the saved ledger says the three classes were already searched.
+    searched_before: bool,
+    /// With `planted_secrets`: the ledger records only the secret-shaped rules, as a build whose
+    /// floor ran a different set of other rules would.
+    only_secret_rules: bool,
+    /// The saved report's stack names Next.js, so a rule's stack exception can apply.
+    stack_exception: bool,
 }
 
 const NORMAL: Spec = Spec {
@@ -167,6 +174,9 @@ const NORMAL: Spec = Spec {
     partly_judged: false,
     other_failure: false,
     planted_secrets: false,
+    searched_before: false,
+    only_secret_rules: false,
+    stack_exception: false,
 };
 
 struct Saved {
@@ -335,16 +345,27 @@ async fn saved_run(spec: Spec) -> Saved {
     let mut rows = vec![finding("SEC-NO-RAW-SQL-1", "src/db.ts", 20)];
     let mut ledger = ScanLedger::new();
     if spec.planted_secrets {
-        for rid in crate::onboard::AUDIT_RULES {
+        let rules: Vec<&str> = if spec.only_secret_rules {
+            crate::onboard::audit::SECRET_SHAPED_RULES.to_vec()
+        } else {
+            crate::onboard::AUDIT_RULES.to_vec()
+        };
+        for rid in rules {
             ledger.record_rule(
                 REPO,
-                *rid,
+                rid,
                 crate::scan_ledger::RuleTier::Deterministic,
                 true,
                 None,
                 2,
                 0,
             );
+        }
+        if spec.searched_before {
+            ledger.record_secret_only_recheck(SecretOnlyTotals {
+                ran: true,
+                ..Default::default()
+            });
         }
     }
     crate::onboard::clone_advisory::record_in_ledger(&mut ledger, REPO, &outcome);
@@ -408,6 +429,13 @@ async fn saved_run(spec: Spec) -> Saved {
         rows.push(row);
     }
     let mut report = report_of(&rows);
+    if spec.stack_exception {
+        report.stacks.push(crate::onboard::RepoStack {
+            repo: REPO.to_string(),
+            languages: vec!["JavaScript".to_string()],
+            frameworks: vec!["Next.js".to_string()],
+        });
+    }
     report.conventions = records;
     report.failed_passes = failed;
     report.ledger = ledger;
@@ -632,6 +660,9 @@ const UNREADABLE: Spec = Spec {
     partly_judged: false,
     other_failure: false,
     planted_secrets: false,
+    searched_before: false,
+    only_secret_rules: false,
+    stack_exception: false,
 };
 
 /// A stored reply the current reader cannot read, and no flag: the recheck refuses naming the
@@ -2971,7 +3002,7 @@ async fn a_run_whose_floor_did_not_run_is_not_searched_and_claims_nothing() {
         .unwrap();
     // Not planted: the run's security floor never ran in this fixture, so nothing is added to it.
     assert!(
-        plan.contains("did not run the security floor on every repository"),
+        plan.contains("did not run its secret checks on every repository"),
         "{plan}"
     );
     let done = recheck(&saved, ReaskFlag::Off, &Counting::garbage())
@@ -3113,4 +3144,141 @@ async fn the_rows_the_recheck_says_it_added_are_the_rows_in_the_report() {
         "{:?}",
         done.lines
     );
+}
+
+/// A synthetic rule set whose vendor-token rule excepts `dist/` on a Next.js stack: the scan's own
+/// steps then set aside the rows at `dist/`, so fewer rows are added than were found.
+fn rules_excepting_dist() -> camerata_rules::RuleSet {
+    let mut rule = camerata_rules::bare_rule("SEC-NO-VENDOR-TOKEN-1", "javascript");
+    rule.stack_exceptions.push(camerata_rules::StackException {
+        framework: "Next.js".to_string(),
+        path_glob: "dist/**".to_string(),
+        note: "A built bundle is not source.".to_string(),
+    });
+    let mut set = camerata_rules::RuleSet::default();
+    set.push(rule);
+    set
+}
+
+/// The count the recheck reports as added is the rows in the report, not the rows found before
+/// the scan's own steps set some aside (#619 round 2, item 3).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_rows_added_are_counted_after_the_scans_own_steps_set_some_aside() {
+    let saved = saved_run(Spec {
+        planted_secrets: true,
+        stack_exception: true,
+        ..NORMAL
+    })
+    .await;
+    let corpus = rules_excepting_dist();
+    let c = ctx(&saved);
+    let mut inp = inputs(&saved, &c, ReaskFlag::Off, false);
+    inp.corpus = Some(&corpus);
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    let SecretStep::Planned(found) = plan_secret_search(&inp, &record, &report).await else {
+        panic!("planned")
+    };
+    assert_eq!(
+        found.new_rows.generated, 2,
+        "two rules fire at dist/ before the steps"
+    );
+    let done = recheck_saved_run(&inp, Some(&Counting::garbage()), &mut |_| {})
+        .await
+        .expect("the recheck passes");
+    let in_report = done
+        .report
+        .findings
+        .iter()
+        .filter(|f| f.path == "dist/app.bundle.js")
+        .count();
+    assert_eq!(in_report, 1, "the excepted vendor-token row is set aside");
+    let detail = done.record.recheck.as_ref().unwrap().secret_search.unwrap();
+    assert_eq!(
+        detail.new_rows.generated, in_report,
+        "counted after the steps"
+    );
+    assert_eq!(detail.new_rows.total(), found.new_rows.total() - 1);
+    let said = format!("added {} new row(s)", detail.new_rows.total());
+    assert!(
+        done.lines.iter().any(|l| l.contains(&said)),
+        "{:?}",
+        done.lines
+    );
+}
+
+/// A saved run whose ledger says the search ran with the current classes is rechecked with no
+/// second search: no new rows, no second pass recorded, nothing claimed again.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_whose_secret_search_already_ran_is_rechecked_without_a_second_search() {
+    let saved = saved_run(Spec {
+        planted_secrets: true,
+        searched_before: true,
+        ..NORMAL
+    })
+    .await;
+    let done = recheck(&saved, ReaskFlag::Off, &Counting::garbage())
+        .await
+        .expect("the recheck passes");
+    for (path, _, _) in PLANTED {
+        assert!(
+            secret_rows(&done.report, path).is_empty(),
+            "{path}: no new row"
+        );
+    }
+    assert!(
+        done.report
+            .ledger
+            .stages()
+            .iter()
+            .all(|s| s.stage != "secret-search-recheck"),
+        "no second pass is recorded"
+    );
+    assert!(done
+        .record
+        .recheck
+        .as_ref()
+        .unwrap()
+        .secret_search
+        .is_none());
+    assert!(
+        done.lines
+            .iter()
+            .any(|l| l.contains("the saved run already had it")),
+        "{:?}",
+        done.lines
+    );
+}
+
+/// Only the secret-shaped rules must have run for the recheck to add rows: a saved run that lacks
+/// another floor rule is still searched.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_saved_run_missing_a_non_secret_floor_rule_is_still_searched() {
+    let saved = saved_run(Spec {
+        planted_secrets: true,
+        only_secret_rules: true,
+        ..NORMAL
+    })
+    .await;
+    let c = ctx(&saved);
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    assert!(report
+        .ledger
+        .rule_for_repo("SEC-NO-RAW-SQL-CONCAT-1", REPO)
+        .is_none());
+    let record = read_record(&saved.run_id).unwrap();
+    let step =
+        plan_secret_search(&inputs(&saved, &c, ReaskFlag::Off, false), &record, &report).await;
+    assert!(matches!(step, SecretStep::Planned(_)));
 }

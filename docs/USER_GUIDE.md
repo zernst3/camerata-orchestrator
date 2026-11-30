@@ -307,7 +307,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    file and line, masked like any other. One exception to "nothing else": generated code in a
    `generated/` folder or with a `.gen` or `.generated` suffix may still be given to the
    architectural check as reference text (it is not billed or counted, and nothing in this
-   paragraph changes what that check reads).
+   paragraph changes what that check reads). Coverage states this only when the run met such a
+   file: a `dist/` bundle, a minified file or a source map is not given to that check.
 
    The search has limits, stated in Coverage. A file over 20 MB or that is not text (UTF-8, or
    UTF-16 with a byte order mark) is **not searched**: its contents are not looked at and its name
@@ -321,7 +322,14 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    `vendor/` or build folders, because the folder cannot say which of them are committed;
    inspections of clones are git checkouts. When the security floor is off ("AI review only"), or a
    recheck could not run the search, the method text says these files "were not searched for
-   secrets in this run" and Coverage claims nothing about them.
+   secrets in this run" and Coverage claims nothing about them; when the search ran and met none
+   of these files, the method text says so. If the search task itself stops before it finishes,
+   Coverage lists it as a failed pass ("secret search over build output, vendored code and
+   lockfiles") and the repository's files of these classes were not searched; `--recheck-saved`
+   cannot clear that pass (it is a failed part it does not redo), so run the inspection again in
+   full to clear it. A saved run that has no search record is searched by a recheck only when its
+   security floor ran the secret checks on every repository; a recheck of a run that spans more
+   than one repository whose search already ran adds nothing.
 3. **Pick rules**: each repo has its **own** recommended-rule table; a repo single-select switches
    which repo the operator is editing. Selection is **per repo**: a rule ticked for repo A is bound to A only.
    **Project-level rules** apply to every repo. Click any rule to read its decision question, the

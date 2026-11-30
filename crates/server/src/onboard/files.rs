@@ -66,17 +66,25 @@ pub(crate) fn join_with_and(items: &[String]) -> String {
 /// The method text's sentence on what the inspection reads and the one exception to "everything
 /// read is billed".
 ///
-/// `pruned_searched` is whether the secret checks ran over build output, vendored code and
-/// lockfiles in this run (`SkippedTotals::secret_only.ran`): the sentence claims the search only
-/// when it happened, and says it did not when it did not (the security floor was off, or a
-/// recheck could not run it).
-pub fn inspected_types_sentence(pruned_searched: bool) -> String {
-    let pruned = if pruned_searched {
-        "Build output, vendored code and lockfiles are not read or counted; Coverage states how \
-         many of them the pattern checks for secrets searched."
-    } else {
-        "Build output, vendored code and lockfiles are not read or counted, and were not \
-         searched for secrets in this run."
+/// `searched` is what the secret checks did over build output, vendored code and lockfiles in this
+/// run, from `SkippedTotals::secret_only`: `None` when they did not run (the security floor was
+/// off, or a recheck could not run them), `Some(met_any)` when they ran. The sentence claims a
+/// search only when one ran, points to Coverage only when the run met any such file, and says
+/// plainly otherwise.
+pub fn inspected_types_sentence(searched: Option<bool>) -> String {
+    let pruned = match searched {
+        Some(true) => {
+            "Build output, vendored code and lockfiles are not read or counted; Coverage states how \
+             many of them the pattern checks for secrets searched."
+        }
+        Some(false) => {
+            "Build output, vendored code and lockfiles are not read or counted; the secret search \
+             met none of them in this run."
+        }
+        None => {
+            "Build output, vendored code and lockfiles are not read or counted, and were not \
+             searched for secrets in this run."
+        }
     };
     format!(
         "The inspection reads {}. A file that declares itself generated in a \
@@ -1244,24 +1252,19 @@ impl WalkSink {
         let Some(bytes) = len() else {
             return;
         };
-        if bytes as usize > MAX_SECRET_SCAN_BYTES {
-            // Over the per-file ceiling: met, never opened.
+        // Generated code the architectural check may be given as reference text.
+        let reference = is_admissible_text(rel) && is_generated_only_noise(rel, &self.extra_dirs);
+        let unnamed = bytes as usize > MAX_SECRET_SCAN_BYTES
+            || self.secret_only.len() >= secret_only_list_limit();
+        if unnamed {
+            // Over the per-file ceiling or past the list limit: met, never opened, not named.
             let mut one = crate::scan_ledger::SecretOnlyTotals::default();
             match class {
                 super::secret_only::SecretOnlyClass::Generated => one.generated.files = 1,
                 super::secret_only::SecretOnlyClass::Vendored => one.vendored.files = 1,
                 super::secret_only::SecretOnlyClass::Lockfile => one.lockfile.files = 1,
             }
-            self.secret_only_unnamed.add(one);
-            return;
-        }
-        if self.secret_only.len() >= secret_only_list_limit() {
-            let mut one = crate::scan_ledger::SecretOnlyTotals::default();
-            match class {
-                super::secret_only::SecretOnlyClass::Generated => one.generated.files = 1,
-                super::secret_only::SecretOnlyClass::Vendored => one.vendored.files = 1,
-                super::secret_only::SecretOnlyClass::Lockfile => one.lockfile.files = 1,
-            }
+            one.reference_files = usize::from(reference);
             self.secret_only_unnamed.add(one);
             return;
         }
@@ -1269,6 +1272,7 @@ impl WalkSink {
             path: rel.to_string(),
             class,
             bytes,
+            reference,
         });
     }
 
@@ -1417,26 +1421,13 @@ impl WalkSink {
 }
 
 /// The most files of the pruned classes one repository names for the secret search:
-/// [`super::secret_only::MAX_SECRET_ONLY_FILES`], or a smaller number a test sets
-/// ([`with_secret_only_limit`]) to prove what happens past it.
+/// [`super::secret_only::MAX_SECRET_ONLY_FILES`] (tests set a smaller one on their thread).
 fn secret_only_list_limit() -> usize {
-    TEST_SECRET_ONLY_LIMIT
-        .with(std::cell::Cell::get)
-        .unwrap_or(super::secret_only::MAX_SECRET_ONLY_FILES)
-}
-
-thread_local! {
-    /// A per-thread override of the list limit; `None` in production.
-    static TEST_SECRET_ONLY_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// Run `f` with the per-repository list limit set to `limit` on this thread (tests use it).
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn with_secret_only_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
-    TEST_SECRET_ONLY_LIMIT.with(|c| c.set(Some(limit)));
-    let out = f();
-    TEST_SECRET_ONLY_LIMIT.with(|c| c.set(None));
-    out
+    #[cfg(test)]
+    if let Some(n) = TEST_SECRET_ONLY_LIMIT.with(std::cell::Cell::get) {
+        return n;
+    }
+    super::secret_only::MAX_SECRET_ONLY_FILES
 }
 
 /// How much of the start of a file is searched for a generated-file marker.
@@ -3272,7 +3263,7 @@ mod tests {
     #[test]
     fn the_three_walks_classify_through_one_function() {
         let source = include_str!("files.rs");
-        let production = source.split("#[cfg(test)]").next().unwrap();
+        let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
         assert_eq!(
             production.matches("is_admissible_text(&rel)").count(),
             1,
@@ -3422,11 +3413,11 @@ mod tests {
     #[test]
     fn the_method_sentence_states_the_not_read_listing() {
         assert!(
-            inspected_types_sentence(true).contains(
+            inspected_types_sentence(Some(true)).contains(
                 "A file of a type not inspected yet is listed under Coverage as not read."
             ),
             "{}",
-            inspected_types_sentence(true)
+            inspected_types_sentence(Some(true))
         );
     }
 
@@ -3434,11 +3425,11 @@ mod tests {
     /// lockfiles only when it ran, and says it did not when it did not.
     #[test]
     fn the_method_sentence_claims_the_search_over_pruned_files_only_when_it_ran() {
-        let ran = inspected_types_sentence(true);
+        let ran = inspected_types_sentence(Some(true));
         assert!(ran.contains(
             "Build output, vendored code and lockfiles are not read or counted; Coverage states how many of them the pattern checks for secrets searched."
         ), "{ran}");
-        let not_ran = inspected_types_sentence(false);
+        let not_ran = inspected_types_sentence(None);
         assert!(not_ran.contains(
             "Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run."
         ), "{not_ran}");
@@ -3643,4 +3634,25 @@ mod tests {
             "and the pattern is marked matched"
         );
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A per-thread override of the list limit (tests only).
+    static TEST_SECRET_ONLY_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with the per-repository list limit set to `limit` on this thread. The limit is put back
+/// when `f` returns or panics.
+#[cfg(test)]
+pub(crate) fn with_secret_only_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_SECRET_ONLY_LIMIT.with(|c| c.set(None));
+        }
+    }
+    TEST_SECRET_ONLY_LIMIT.with(|c| c.set(Some(limit)));
+    let _reset = Reset;
+    f()
 }

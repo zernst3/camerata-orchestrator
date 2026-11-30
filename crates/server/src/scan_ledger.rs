@@ -1234,6 +1234,11 @@ pub struct SecretOnlyTotals {
     /// is how `--recheck-saved` knows to run it.
     #[serde(default)]
     pub ran: bool,
+    /// Files met that are generated code the architectural check may be given as reference text
+    /// (not `dist/`, minified bundles or source maps). Coverage states the reference-text
+    /// exception only when this is above zero.
+    #[serde(default)]
+    pub reference_files: usize,
 }
 
 impl SecretOnlyTotals {
@@ -1246,6 +1251,7 @@ impl SecretOnlyTotals {
         self.vendored.add(other.vendored);
         self.lockfile.add(other.lockfile);
         self.ran |= other.ran;
+        self.reference_files += other.reference_files;
     }
 
     /// Files opened and searched, all three classes.

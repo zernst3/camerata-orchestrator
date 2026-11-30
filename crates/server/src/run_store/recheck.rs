@@ -658,16 +658,18 @@ async fn plan_secret_search(
     // A run that did not run the security floor did not search for secrets at all, so there is
     // nothing to extend: it is not made to.
     let floor_ran = |repo: &str| {
-        crate::onboard::AUDIT_RULES.iter().all(|rid| {
-            report
-                .ledger
-                .rule_for_repo(rid, repo)
-                .is_some_and(|r| r.ran)
-        })
+        crate::onboard::audit::SECRET_SHAPED_RULES
+            .iter()
+            .all(|rid| {
+                report
+                    .ledger
+                    .rule_for_repo(rid, repo)
+                    .is_some_and(|r| r.ran)
+            })
     };
     if !inputs.sources.iter().all(|(name, _)| floor_ran(name)) {
         return SecretStep::NotRun(
-            "the saved run did not run the security floor on every repository, so it did not              search for secrets and the search is not added to it"
+            "the saved run did not run its secret checks on every repository, so it did not search for secrets and the search is not added to it"
                 .to_string(),
         );
     }

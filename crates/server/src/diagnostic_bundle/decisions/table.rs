@@ -191,7 +191,10 @@ pub(super) fn build_standard() -> DecisionTable {
         ],
     );
     // Counts of build output, vendored code and lockfiles the secret search met and opened (#619).
-    t.leaves("ledger.input.skipped_totals.secret_only", &[("ran", Bool)]);
+    t.leaves(
+        "ledger.input.skipped_totals.secret_only",
+        &[("ran", Bool), ("reference_files", Number)],
+    );
     for class in ["generated", "vendored", "lockfile"] {
         t.leaves(
             &format!("ledger.input.skipped_totals.secret_only.{class}"),

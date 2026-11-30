@@ -464,7 +464,9 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
     let mut failed_ai_passes: Vec<String> = report
         .failed_passes
         .iter()
-        .filter(|f| f.files_not_reviewed > 0)
+        .filter(|f| {
+            f.files_not_reviewed > 0 || f.pass == crate::onboard::secret_only::FAILED_PASS_NAME
+        })
         .map(crate::ai_audit::FailedPass::coverage_line)
         .collect();
     // A repo the AI tier did not run for gets a line even when no file count was recorded.

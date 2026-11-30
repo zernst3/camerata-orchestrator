@@ -87,6 +87,7 @@
       "secret_over_budget": 1,
       "secret_only": {
         "ran": true,
+        "reference_files": 1,
         "generated": {"files": 3, "searched": 3},
         "vendored": {"files": 12, "searched": 10},
         "lockfile": {"files": 1, "searched": 1}

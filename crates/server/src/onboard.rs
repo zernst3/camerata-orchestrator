@@ -2703,16 +2703,7 @@ pub async fn audit_repos_with_llm_controlled(
                         secret_only::settle_join(joined, spent_before);
                     secret_only_bytes_used = used;
                     if let Some(reason) = failure {
-                        all_failed_passes.push(crate::ai_audit::FailedPass {
-                            repo: spec.to_string(),
-                            pass: secret_only::FAILED_PASS_NAME.to_string(),
-                            reason,
-                            files_not_reviewed: 0,
-                            class: crate::ai_audit::FailureClass::Io,
-                            files: Vec::new(),
-                            attempts: Vec::new(),
-                            scope_note: false,
-                        });
+                        all_failed_passes.push(secret_only::failed_pass(spec, reason));
                     } else {
                         audit::enrich_secret_context(&mut result.findings, &files);
                         oversize_secret_findings.extend(result.findings);
