@@ -24,8 +24,19 @@ on:
     # Feature and fix branches are gated on every push, not only once a PR is
     # opened: long-lived branches that were never gated drifted months out of
     # compliance before anyone saw a red build.
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main, "feat/**", "fix/**", "test/**", "chore/**", "docs/**", "integrate/**"]
+  # A pull request into feat/audit-report-export from one of the branches above already gets a
+  # run from its push on the same commit; a second pull_request run doubled the queue on this
+  # account's runner limit (2026-11-30). Pull requests into main keep their own run.
   pull_request:
+    branches: [main]
+
+# One run per branch: a new push cancels the branch's older run, which tested a commit nobody
+# will merge. Gate branches, the integration line and main keep every run, because the push gate
+# waits on that exact run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/feat/gate-') && github.ref != 'refs/heads/feat/audit-report-export' && github.ref != 'refs/heads/main' }}
 
 # Least privilege: nothing here writes to the repository, issues or packages. Uploading and
 # downloading this run's own artifacts needs no extra permission.
