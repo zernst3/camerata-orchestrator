@@ -1221,7 +1221,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 }
                 span { class: "scan-stat",
                     span { class: "scan-stat-n high", "{high}" }
-                    " high severity"
+                    " high severity findings"
                 }
                 span { class: "scan-stat",
                     span { class: "scan-stat-n high", "{enforced}" }
