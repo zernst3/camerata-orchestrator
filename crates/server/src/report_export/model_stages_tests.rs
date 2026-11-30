@@ -32,7 +32,7 @@ fn call(model: &str, backend: &str) -> LlmResponse {
 
 /// A run whose stages ran on different models, in batch and live mode, recorded the way the
 /// pipeline records it: through the stage meter, then copied onto the ledger.
-fn run_with_mixed_stages() -> ScanReport {
+pub(super) fn run_with_mixed_stages() -> ScanReport {
     let meter = StageMeter::default();
     meter.record(Stage::ScanPass, &call("acme-scan-model", "api/batch"));
     meter.record(Stage::ScanPass, &call("acme-scan-model", "api/batch"));
@@ -372,7 +372,7 @@ const OLDER_RUN_FIX: &str = "Use the shared query builder in src/db.rs.";
 
 /// A run saved before the stage list was recorded: its ledger has no `model_stages` and its
 /// telemetry no `modes`. Built as the stored `report.json` of such a run would read.
-fn older_run_json() -> serde_json::Value {
+pub(super) fn older_run_json() -> serde_json::Value {
     let meter = StageMeter::default();
     meter.record(Stage::Finder, &call("acme-old-scan-model", "api"));
     meter.record(Stage::Calibration, &call("acme-old-cal-model", "api"));

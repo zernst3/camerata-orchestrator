@@ -418,3 +418,11 @@ fn entry(
 #[cfg(test)]
 #[path = "model_stages_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "model_stages_export_surfaces.rs"]
+pub(crate) mod export_surfaces;
+
+#[cfg(test)]
+#[path = "model_stages_before_after_tests.rs"]
+mod before_after_tests;

@@ -2725,6 +2725,12 @@ current defaults.
 Tests: `report_export/model_stages_tests.rs` (the three surfaces agree, mixed and non-default
 models, older runs, carried notes, the client text rules, the mode and empty-model rules),
 `stage_models/tests.rs`, `run_store/recheck/tests.rs` and `tests/fix_stage_model_e2e.rs`.
+`report_export/model_stages_before_after_tests.rs` exports two synthetic saved runs
+(`tests/fixtures/model_stages_before_after/saved_runs.json`) and compares them with what the build
+before #584 exported (`before_export.json`, made by `model_stages_export_surfaces::export_surfaces`
+on that build): the PDF data, `json/inspection.json` and every workbook row are unchanged apart
+from the new section. To regenerate the fixture, run that function over the saved runs on the
+older build.
 
 ### The report seal
 
