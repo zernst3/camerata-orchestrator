@@ -166,3 +166,43 @@ fn the_site_key_of_a_finding_is_not_moved_by_the_normaliser() {
         camerata_api_types::site_key::site_key(&f.repo, &f.path, &f.rule_id, &f.snippet, 0)
     );
 }
+
+/// The severity notes the model wrote are kept in a capture and read by the CSV, the JSON, the
+/// workbook and the PDF through `severity_adjustment_lines`; the one ingestion point normalises
+/// them like every other model-written field, so no client file carries a dash from them.
+#[test]
+fn the_severity_notes_the_model_wrote_reach_the_client_without_a_dash() {
+    let mut f = row("AI-X", "Any user can read any invoice");
+    f.captures.insert(
+        crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE.to_string(),
+        format!("Held at high {EM} the owner check is missing\nRated 2\u{2013}3 by the reviewer"),
+    );
+    let clean = sanitize_finding_text(&f);
+    let lines = crate::severity_bounds::severity_adjustment_lines(&clean, None);
+    assert!(!lines.is_empty());
+    for line in lines {
+        assert!(banned_in(&line).is_empty(), "{line}");
+    }
+}
+
+/// A saved report's row never passed the sanitiser: the notes are normalised where every exporter
+/// reads them, and the saved row is left as it was.
+#[test]
+fn severity_notes_of_an_unsanitised_saved_row_are_dash_free_at_export() {
+    let mut f = row("AI-X", "Any user can read any invoice");
+    let saved = format!("Held at high {EM} the owner check is missing");
+    f.captures.insert(
+        crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE.to_string(),
+        saved.clone(),
+    );
+    let lines = crate::severity_bounds::severity_adjustment_lines(&f, None);
+    assert!(!lines.is_empty());
+    for line in lines {
+        assert!(banned_in(&line).is_empty(), "{line}");
+    }
+    assert_eq!(
+        f.captures[crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE],
+        saved,
+        "the saved row is untouched"
+    );
+}

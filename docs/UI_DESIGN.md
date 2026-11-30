@@ -1,6 +1,13 @@
 # Camerata Orchestrator: UI_DESIGN.md
 
-> _Historical planning record: predates the built Rust system (which is all Rust). Kept for context; where it describes a TypeScript stack or Phase-0 plan, that is point-in-time, since superseded._
+> **Status: obsolete, kept as a historical planning record. Recommended for archiving.** This is a Phase 0
+> design from before the app was built. It describes a TypeScript and Node orchestrator behind a thin
+> Rust server, a story spine on the left, a right-hand inspector and a status strip driven by a
+> feature status. None of that is how the app works now. The app is all Rust, and its cockpit is a row of
+> project tabs (Inspection, Governed Development, Rules, Routines, Repository Workspace, Design Canvas,
+> Docs and Settings). For what the screens do today, read the User Guide
+> ([`USER_GUIDE.md`](USER_GUIDE.md), section 2 onward). For how it is built, read
+> [`TECHNICAL.md`](TECHNICAL.md). Cost and billing figures from the original text have been removed.
 
 Status: Phase 0 design (P3 target). This document designs the single-user cockpit and the
 status dashboard for Camerata Orchestrator (working name; "Conductor" is the candidate).
@@ -142,7 +149,7 @@ Rust serde structs at the BFF boundary; generate the Rust types from a shared JS
 (or a TS type export via a typeshare-style step) so the canonical FeatureStatus enum
 (INTAKE..REJECTED) cannot drift between the two languages.
 
-**Supervisor failure contract (REQUIRED, architect 2026-06-13 — a silent stale-state hang
+**Supervisor failure contract (REQUIRED, architect 2026-06-13: a silent stale-state hang
 is the worst outcome for a tool whose entire value is trustworthy enforcement):**
 
 - **Health check.** The supervisor polls the TS core readiness endpoint on a fixed
@@ -157,7 +164,7 @@ is the worst outcome for a tool whose entire value is trustworthy enforcement):*
   action. Never a silent stall.
 - **Fail closed on the work.** If the core dies mid-execution or mid-gate, the in-flight
   Story is marked `BLOCKED` (not silently advanced), and its worktree is left **intact and
-  recoverable** — **never auto-merged or cleaned up** on a crash path. Merge/cleanup happen
+  recoverable**, **never auto-merged or cleaned up** on a crash path. Merge/cleanup happen
   ONLY on a clean gated completion. A crash must never be able to ship ungated code.
 
 ### A desktop-specific transport caveat (folded into the recommendation)
@@ -244,9 +251,9 @@ so the Rust client and TS server evolve independently:
 { "v": 1, "type": "provenance_appended",    "task_id": "...", "role": "Backend",
   "ruleset_hash": "...", "session_id": "...", "rules_passed": ["ARCH-STRICT-LAYERING-1", "..."] }
 { "v": 1, "type": "clarification_required", "story_id": "...", "count": 3 }   // -> "needs you" badge
-{ "v": 1, "type": "cost_tick",              "spent": 4.10, "credit_est": 100.0, "agents_live": 1 }
-// `spent` is authoritative (computed from token counts). `credit_est` is the $100 Max 5x
-// pool as an ESTIMATE only, until the June 15 2026 billing behavior is confirmed live (risk 16).
+{ "v": 1, "type": "cost_tick",              "spent": 0.0, "credit_est": 0.0, "agents_live": 1 }
+// `spent` is authoritative (computed from token counts). `credit_est` is the plan credit
+// pool as an ESTIMATE only, until the billing behavior is confirmed live (risk 16).
 { "v": 1, "type": "snapshot", "stories": [...], "tasks": [...], "feature_status": "EXECUTING" } // on (re)connect
 ```
 
@@ -293,7 +300,7 @@ engine owns state progression (you cannot QA before GATING completes).
 ```
 +===========================================================================================================+
 |  Camerata Orchestrator  ·  "Conductor"            [Story: Add CSV export to org members]   (o) EXECUTING  |
-|  spent: $4.10  (~$100 Max 5x est)   ·   agents: 1 live   ·   conn: (o) Connected   ·   (!) 1 gate bounce   |
+|  spent: (token-derived)  (credit est.)   ·   agents: 1 live   ·   conn: (o) Connected   ·   (!) 1 gate bounce   |
 +===============+===========================================================+===============================+
 | STORY SPINE   |  CENTER STAGE  (swaps by FeatureStatus)                   |  INSPECTOR / DETAIL PANE      |
 | (left rail)   |                                                           |  (binds to stage selection)   |
@@ -322,11 +329,10 @@ Top bar carries: Story title, live FeatureStatus, the cost meter, live
 agent count, the BFF connection state (Connected / Reconnecting / Offline, so a dropped
 live socket is visible), and the most urgent gate state.
 
-**Cost meter behavior (TECH_DESIGN Q1):** Opus 4.8 at $5/$25 per 1M against the
-operator's **$100 Max 5x** Agent SDK credit. The meter displays **`spent`** as the
-authoritative figure (computed from token counts, always exact) and shows the **$100
-credit as an estimate only** ("~$100 est") until the June 15 2026 billing behavior
-(rollover, fail-closed-on-exhaustion) is confirmed live (risk 16). Do not block the meter
+**Cost meter behavior (TECH_DESIGN Q1):** the meter displays **`spent`** as the
+authoritative figure (computed from token counts, always exact) and shows the plan
+credit as an estimate only until the billing behavior (rollover,
+fail-closed-on-exhaustion) is confirmed live (risk 16). Do not block the meter
 on that confirmation; ship `spent` now, label credit-remaining as an estimate.
 
 ### 2.1 Intake panel (FeatureStatus = INTAKE)
@@ -402,7 +408,7 @@ Engine-consistent specifics:
   human review, never auto-passed), `(o)review` = review-heuristic. The UI NEVER shows a
   `declared` rule as auto-enforced. `declared` and `review` are grouped on the
   human-surfaced side of the line, never with `active`.
-- **RuleSet version + drift detection (REQUIRED, architect 2026-06-13 — the honest-
+- **RuleSet version + drift detection (REQUIRED, architect 2026-06-13: the honest-
   enforcement promise is only as honest as the engine's `enforcement_kind` tagging).** The
   approved RuleSet carries a **version/hash** stamped at approval time. Every `gate_result`
   / `gate_deny` / `gate_bounce` / `provenance_appended` event carries that ruleset hash and
@@ -622,7 +628,7 @@ Shared:
 | Cockpit surface | VISION entity.field(s) | Direction | Notes |
 |---|---|---|---|
 | TopBar status badge | `FeatureStatus` (roll-up) | read (WS) | 11 canonical states |
-| TopBar cost meter | engine cost telemetry (`cost_tick`) | read (WS) | Opus 4.8 $5/$25, Max credit pool (Q1) |
+| TopBar cost meter | engine cost telemetry (`cost_tick`) | read (WS) | model prices, plan credit pool (Q1) |
 | TopBar connection pill | BFF socket state | local | Connected / Reconnecting / Offline |
 | StorySpineRail rows | `Story.{id,title,status}` | read (WS) | multi-feature roll-up; one in P0 |
 | StorySpineRail "NEEDS YOU" | derived: `status in {AWAITING_CLARIFICATION, AWAITING_QA, BLOCKED}` | read | pulls human in only at judgment |
@@ -1087,10 +1093,10 @@ could not be checked.
 
 ### D. Could not be checked (carried from TECH_DESIGN, relevant to the UI's cost meter)
 
-16. **The June 15 2026 billing change and the $100 Max 5x credit mechanism** (the
-    operator's plan; NOT $200 Max 20x) are near-primary-sourced (TECH_DESIGN risk 11). The
+16. **The June 2026 billing change and the plan credit mechanism** are
+    near-primary-sourced (TECH_DESIGN risk 11). The
     TopBar cost meter therefore shows authoritative **`spent`** (token-derived, always
-    exact) and renders the $100 credit pool as an **estimate only**; exact rollover /
+    exact) and renders the credit pool as an **estimate only**; exact rollover /
     fail-closed-on-exhaustion behavior should be confirmed live before any "credit
     remaining" figure is trusted as exact. The meter ships now on `spent`; it is NOT
     blocked on the billing confirmation.

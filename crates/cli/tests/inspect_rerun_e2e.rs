@@ -906,10 +906,17 @@ fn a_recheck_of_a_saved_run_passes_the_gate_with_zero_calls_and_names_both_build
     })
 }
 
-/// If the release gate refuses, the command stops with its refusal and writes no export.
+/// If the release gate refuses for a reason that is NOT a missing reviewer decision (here a key in
+/// a file name), the command exits with its refusal and writes no export, and the finished work is
+/// saved: the rechecked report and ledger replace the saved ones and the run ends incomplete with
+/// a reason that names the refusing check. It is never read as a held export, and a later recheck
+/// of it is accepted (the final checks run again).
+/// Changed on purpose (2026-11-28): a gate-only block used to leave every file byte-identical.
+/// Changed on purpose (2026-11-29): only a block that is nothing but missing decisions is held;
+/// any other block gives an incomplete run with a reason.
 #[test]
 #[serial_test::serial(process_env)]
-fn a_recheck_the_release_gate_refuses_writes_no_export() {
+fn a_recheck_the_release_gate_refuses_for_a_key_in_a_name_is_incomplete_with_a_reason_not_held() {
     on_a_big_stack(async {
         if !typst_available("a_recheck_the_release_gate_refuses") {
             return;
@@ -919,25 +926,204 @@ fn a_recheck_the_release_gate_refuses_writes_no_export() {
         let key =
             camerata_secrets::fixtures::planted(camerata_secrets::SecretShape::StripeLiveSecretKey)
                 .value;
-        let path = runs_dir()
-            .join(&saved.run_id)
-            .join(camerata_server::run_store::REPORT_FILE);
-        let text = std::fs::read_to_string(&path).unwrap();
-        let mut v: Value = serde_json::from_str(&text).unwrap();
-        v["findings"][0]["path"] = json!(format!("src/{key}.rs"));
-        std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        patch_report(&saved, |v| {
+            v["findings"][0]["path"] = json!(format!("src/{key}.rs"));
+        });
         let export = saved.out.path().join("blocked.zip");
         let before = saved_files(&saved);
         let (result, calls) = recheck(&saved, &export).await;
-        assert_eq!(
-            saved_files(&saved),
-            before,
-            "a refusal leaves the saved files byte-identical"
-        );
         let err = result.expect_err("the gate refuses");
         assert!(matches!(err, InspectError::ReleaseBlocked(_)), "{err}");
         assert_eq!(calls, 0);
         assert!(!export.exists(), "a blocked export leaves nothing on disk");
+        let after = saved_files(&saved);
+        assert_ne!(after[0], before[0], "the run record carries the recheck");
+        assert_ne!(after[2], before[2], "the ledger was saved");
+        let rec = run_json(&saved);
+        assert_eq!(rec["status"], "incomplete");
+        assert_ne!(
+            rec["export_held"], true,
+            "a key in a name is not a held decision"
+        );
+        assert!(
+            rec["incomplete_reasons"][0]
+                .as_str()
+                .is_some_and(|r| r.contains("release gate refused") && r.contains("secrets")),
+            "{:?}",
+            rec["incomplete_reasons"]
+        );
+        let record = camerata_server::run_store::read_record(&saved.run_id).unwrap();
+        assert!(!record.export_held());
+        assert!(
+            rec["reruns"].as_array().is_some_and(|r| !r.is_empty()),
+            "the recheck is recorded"
+        );
+        // A later recheck is accepted: the final checks run again, with no call.
+        let (again, calls) = recheck(&saved, &export).await;
+        let again = again.expect_err("the gate still blocks");
+        assert!(matches!(again, InspectError::ReleaseBlocked(_)), "{again}");
+        assert_eq!(calls, 0);
+        assert_eq!(run_json(&saved)["reruns"].as_array().map(Vec::len), Some(2));
+    })
+}
+
+/// A held run (every part done, only the client release gate refused: here made by marking a saved
+/// run held, as a build that recorded the flag leaves it) is refused by a resume with the held
+/// message, and a recheck of it is accepted: the final checks and the export run again with no
+/// call, and the run completes when the gate passes.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_held_run_refuses_a_resume_with_the_held_message_and_is_rechecked_to_completion() {
+    on_a_big_stack(async {
+        if !typst_available("a_held_run_refuses_a_resume") {
+            return;
+        }
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        patch_saved_run(&saved.run_id, |v| {
+            v["export_held"] = json!(true);
+            v["incomplete_reasons"] = json!([]);
+        });
+        assert!(read_record(&saved.run_id).unwrap().export_held());
+        let llm = Scripted {
+            calls: AtomicUsize::new(0),
+            fixes: false,
+        };
+        let refused = resume_inspect(
+            &saved.run_id,
+            &[saved.repo.path().to_path_buf()],
+            Some(saved.out.path().join("resumed.zip")),
+            None,
+            true,
+            &camerata_server::credentials::MemoryCredentialStore::new(),
+            Seams {
+                resume: None,
+                llm: Some(&llm),
+                preflight_sink: &|_| {},
+            },
+        )
+        .await
+        .expect_err("a resume of a held run is refused");
+        let text = refused.to_string();
+        assert!(
+            text.contains("every part is done; decide the held rows in the app, then export there"),
+            "{text}"
+        );
+        assert_eq!(llm.calls.load(Ordering::SeqCst), 0);
+        // A recheck is accepted and completes the run.
+        let export = saved.out.path().join("held.zip");
+        let (result, calls) = recheck(&saved, &export).await;
+        let outcome = result.expect("a held run is rechecked");
+        assert_eq!(calls, 0, "no model call");
+        assert!(outcome.release_gate.starts_with("release gate: passed"));
+        assert!(export.exists());
+        let record = read_record(&saved.run_id).unwrap();
+        assert!(!record.export_held(), "the run is complete now");
+        assert_eq!(
+            record.state(camerata_server::run_store::Liveness::None),
+            camerata_server::run_store::RunState::Complete
+        );
+        assert_eq!(record.reruns.len(), 1);
+    })
+}
+
+/// Patch the saved report of a run (it is read back whole by the recheck).
+fn patch_report(saved: &Saved, edit: impl FnOnce(&mut Value)) {
+    let path = runs_dir()
+        .join(&saved.run_id)
+        .join(camerata_server::run_store::REPORT_FILE);
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    edit(&mut v);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+fn run_json(saved: &Saved) -> Value {
+    serde_json::from_slice(&std::fs::read(runs_dir().join(&saved.run_id).join("run.json")).unwrap())
+        .unwrap()
+}
+
+/// A normal inspection whose every part is done but whose gate block is a key in a file name (not a
+/// missing reviewer decision), or whose zip cannot be written, is incomplete with a reason and never
+/// read as held. (A decisions-only block is held: covered by the `finish_run` and gate-check unit
+/// tests; an internal run needs no decisions, so no end-to-end run can make one here.)
+#[test]
+#[serial_test::serial(process_env)]
+fn a_normal_inspection_the_gate_blocks_for_a_key_or_whose_zip_is_not_written_is_incomplete_not_held(
+) {
+    on_a_big_stack(async {
+        if !typst_available("a_normal_inspection_the_gate_blocks_for_a_key") {
+            return;
+        }
+        for case in ["key in a name", "zip not written"] {
+            let state = tempfile::tempdir().unwrap();
+            let _guards = [
+                camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
+                camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
+            ];
+            let repo = tempfile::tempdir().unwrap();
+            stage_fixture_with(repo.path(), false);
+            if case == "key in a name" {
+                // A file named after a key reaches the package, which the gate must stop.
+                let key = camerata_secrets::fixtures::planted(
+                    camerata_secrets::SecretShape::StripeLiveSecretKey,
+                )
+                .value;
+                std::fs::write(repo.path().join(format!("src/{key}.rs")), "pub fn x() {}\n")
+                    .unwrap();
+                for args in [
+                    ["add", "."].as_slice(),
+                    ["commit", "-q", "-m", "a file named after a key"].as_slice(),
+                ] {
+                    let out = std::process::Command::new("git")
+                        .current_dir(repo.path())
+                        .args(args)
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success(), "git {args:?}");
+                }
+            }
+            let out = tempfile::tempdir().unwrap();
+            let export = out.path().join("first.zip");
+            if case == "zip not written" {
+                // A folder where the zip goes: the gate passes and the write fails.
+                std::fs::create_dir(&export).unwrap();
+            }
+            let agent = Arc::new(Reviewer::new(vec![real_problem()]));
+            let llm = Scripted {
+                calls: AtomicUsize::new(0),
+                fixes: false,
+            };
+            let result = Box::pin(with_agent_override(
+                agent,
+                run_inspect_pipeline_with(
+                    args(repo.path(), &export, false),
+                    true,
+                    &camerata_server::credentials::MemoryCredentialStore::new(),
+                    Seams {
+                        resume: None,
+                        llm: Some(&llm),
+                        preflight_sink: &|_| {},
+                    },
+                ),
+            ))
+            .await;
+            assert!(result.is_err(), "{case}: no export is produced");
+            let run_id = resolve_run("latest", None, RunOrigin::Cli).unwrap();
+            let record = read_record(&run_id).unwrap();
+            let json: Value = serde_json::from_slice(
+                &std::fs::read(runs_dir().join(&run_id).join("run.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(json["status"], "incomplete", "{case}");
+            assert!(
+                !record.incomplete_reasons.is_empty(),
+                "{case}: a reason is recorded"
+            );
+            assert!(!record.export_held(), "{case}: never read as held");
+            assert_eq!(
+                record.state(camerata_server::run_store::Liveness::None),
+                camerata_server::run_store::RunState::Incomplete
+            );
+        }
     })
 }
 
@@ -1229,11 +1415,9 @@ impl LlmPort for JudgeScript {
                 .iter()
                 .enumerate()
                 .map(|(i, id)| {
-                    let word = match i {
-                        0 => "different",
-                        1 => "unsure",
-                        _ => "same_decision",
-                    };
+                    // One held candidate and the rest different, so no saved row sits at a place
+                    // a fresh row of another candidate would land on.
+                    let word = if i == 1 { "unsure" } else { "different" };
                     json!({"id": id, "verdict": word, "concept": "the discount"})
                 })
                 .collect();
@@ -1571,5 +1755,44 @@ fn a_part_with_one_unreadable_batch_is_finished_with_one_call_and_passes_the_gat
             )) && sentence.contains("once more"),
             "the re-ask variant: {sentence}"
         );
+    })
+}
+
+// ── `--recheck-saved --dry-run`: the read-only plan ─────────────────────────────────────────────
+
+/// The plan prints counts, asks no model, reads no credential and writes nothing: the run record,
+/// the saved report and the ledger stay byte for byte as they were, and no export appears.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_recheck_plan_is_read_only_and_prints_counts_only() {
+    on_a_big_stack(async {
+        if !typst_available("the_recheck_plan_is_read_only") {
+            return;
+        }
+        let _no_key = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+        let run = saved_run_three_batches().await;
+        let before = saved_bytes(&run.saved);
+        camerata_server::credentials::forbid_reads_for_tests(true);
+        let text = Box::pin(camerata::inspect_cmd::plan_saved_inspect(
+            &run.saved.run_id,
+            &[run.saved.repo.path().to_path_buf()],
+            Some(5),
+        ))
+        .await;
+        camerata_server::credentials::forbid_reads_for_tests(false);
+        let text = text.expect("the plan prints");
+        assert_eq!(saved_bytes(&run.saved), before, "nothing was written");
+        assert!(
+            text.contains("batches rebuilt: 3; with saved verdicts: 1; failed: 2"),
+            "{text}"
+        );
+        assert!(text.contains("ask 1 batch(es) once each"), "{text}");
+        assert!(
+            text.contains("finder or other row(s) of the same rule ignored"),
+            "{text}"
+        );
+        let repo = run.saved.repo.path().to_string_lossy().to_string();
+        assert!(!text.contains(&repo), "no paths: {text}");
+        assert!(!run.saved.out.path().join("plan.zip").exists());
     })
 }

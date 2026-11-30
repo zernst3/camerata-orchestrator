@@ -53,6 +53,8 @@ pub(crate) struct SiteFact {
     pub repo: String,
     pub path: String,
     pub line: usize,
+    /// The package of an advisory site: part of the place key.
+    pub place_subject: String,
     pub severity: String,
     pub headline: String,
     /// The places the row stands for (an older report's merge counts each).
@@ -85,8 +87,13 @@ impl SiteFact {
     /// THE place key ([`crate::review_tree::place_key`]): a whole-file place is a place of its own
     /// rule, so the whole-file problems of two rules in one file are two places.
     pub fn place(&self) -> (String, String, usize, String) {
-        let (repo, path, line, rule) =
-            crate::review_tree::place_key(&self.repo, &self.path, self.line, &self.rule_id);
+        let (repo, path, line, rule) = crate::review_tree::place_key(
+            &self.repo,
+            &self.path,
+            self.line,
+            &self.rule_id,
+            &self.place_subject,
+        );
         (repo.to_string(), path.to_string(), line, rule.to_string())
     }
 
@@ -279,37 +286,60 @@ fn subgroup_facts_with(
             .unwrap_or_default();
 
         if !dep_in_group.is_empty() {
-            let rank = dep_in_group
+            // An advisory the baseline or a waiver carries is shown in the Fix (it is still a row
+            // of the group) and is never a change to make: it drives no severity, no order and
+            // no place count, as a suppressed problem row drives none. A Fix of only such advisories
+            // has nothing still to fix: `open` is empty, and its severity and order are read from
+            // all of its advisories (the Fix plan leaves it out, so only the sheets that list
+            // every Fix show them).
+            let is_open = |d: &&DepRow| !crate::finding_status::is_suppressed(&d.status);
+            let driving: Vec<&DepRow> = dep_in_group
                 .iter()
-                .map(|d| severity_rank(&d.severity))
-                .min()
-                .unwrap_or(3);
-            let severity = severity_title(rank).to_string();
-            let mut sites: Vec<SiteFact> = dep_in_group
-                .iter()
-                .map(|d| SiteFact {
-                    site_id: d.facts.site_id.clone(),
-                    repo: d.repo.clone(),
-                    path: d.path.clone(),
-                    line: 0,
-                    severity: title_case(&d.severity),
-                    headline: format!("{}: {}", d.package, d.advisory),
-                    count: 1,
-                    review_level: d.facts.review_level.clone(),
-                    escalated: d.facts.escalated,
-                    decided: String::new(),
-                    waiting: String::new(),
-                    rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
-                    rule_title: "Known vulnerable dependency".to_string(),
-                    rule_known: true,
-                    citation: String::new(),
-                    also_rules: Vec::new(),
-                    class: dependency_class(&d.severity),
-                })
+                .copied()
+                .filter(|d| is_open(d))
                 .collect();
-            sites.sort_by(|a, b| {
+            let rank = (if driving.is_empty() {
+                &dep_in_group
+            } else {
+                &driving
+            })
+            .iter()
+            .map(|d| severity_rank(&d.severity))
+            .min()
+            .unwrap_or(3);
+            let severity = severity_title(rank).to_string();
+            let site_of_dep = |d: &&DepRow| SiteFact {
+                site_id: d.facts.site_id.clone(),
+                repo: d.repo.clone(),
+                path: d.path.clone(),
+                line: 0,
+                place_subject: crate::review_tree::place_subject_of(
+                    crate::dep_audit::DEP_AUDIT_RULE_ID,
+                    0,
+                    &d.package,
+                )
+                .to_string(),
+                severity: title_case(&d.severity),
+                headline: format!("{}: {}", d.package, d.advisory),
+                count: 1,
+                review_level: d.facts.review_level.clone(),
+                escalated: d.facts.escalated,
+                decided: String::new(),
+                waiting: String::new(),
+                rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                rule_title: "Known vulnerable dependency".to_string(),
+                rule_known: true,
+                citation: String::new(),
+                also_rules: Vec::new(),
+                class: dependency_class(&d.severity),
+            };
+            let by_place_and_headline = |a: &SiteFact, b: &SiteFact| {
                 (&a.repo, &a.path, &a.headline).cmp(&(&b.repo, &b.path, &b.headline))
-            });
+            };
+            let mut sites: Vec<SiteFact> = dep_in_group.iter().map(site_of_dep).collect();
+            sites.sort_by(by_place_and_headline);
+            let mut open_sites: Vec<SiteFact> = driving.iter().map(site_of_dep).collect();
+            open_sites.sort_by(by_place_and_headline);
             let example = dep_in_group
                 .iter()
                 .find_map(|d| {
@@ -330,10 +360,18 @@ fn subgroup_facts_with(
                 rule_title: "Known vulnerable dependency".to_string(),
                 citation: String::new(),
                 category: "Dependencies".to_string(),
-                class: class_of_fix(sites.iter().map(|s| s.class)),
+                class: class_of_fix(
+                    (if open_sites.is_empty() {
+                        &sites
+                    } else {
+                        &open_sites
+                    })
+                    .iter()
+                    .map(|s| s.class),
+                ),
                 severity,
-                live: sites.clone(),
-                open: sites,
+                live: sites,
+                open: open_sites,
                 effort: String::new(),
                 fix: DEPENDENCY_FIX.to_string(),
                 fix_raw: DEPENDENCY_FIX.to_string(),
@@ -385,6 +423,7 @@ fn subgroup_facts_with(
             repo: r.repo.clone(),
             path: r.path.clone(),
             line: r.line,
+            place_subject: r.place_subject.clone(),
             severity: title_case(&r.severity),
             headline: r.headline.clone(),
             count: r.site_count.max(1),
@@ -402,8 +441,13 @@ fn subgroup_facts_with(
             citation: r.citation_label.clone(),
             also_rules: also_rules_of(r, corpus),
             class: {
-                let (repo, path, line, rule) =
-                    crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id);
+                let (repo, path, line, rule) = crate::review_tree::place_key(
+                    &r.repo,
+                    &r.path,
+                    r.line,
+                    &r.rule_id,
+                    &r.place_subject,
+                );
                 place_classes
                     .get(&(repo.to_string(), path.to_string(), line, rule.to_string()))
                     .copied()
@@ -794,10 +838,19 @@ fn fold_fix(
     for (rule_id, acc) in extra {
         accs.entry(rule_id).or_insert(acc);
     }
+    // The places of the Fix, each once. A dependency Fix lists each advisory, so its sites are
+    // counted by place (a package in a lockfile), not by advisory.
+    let distinct_places = |sites: &[SiteFact]| -> usize {
+        sites
+            .iter()
+            .map(SiteFact::place)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    };
     let fix_places = if open_all.is_empty() {
-        live_all.len()
+        distinct_places(&live_all)
     } else {
-        open_all.len()
+        distinct_places(&open_all)
     };
     let mut rules: Vec<(u8, usize, String, FixRule)> = accs
         .into_iter()
@@ -893,8 +946,16 @@ fn fold_fix(
             .iter()
             .filter(|s| !open_keys.contains(&s.place()))
             .count(),
-        live_sites: live_all.iter().map(|s| s.count).sum(),
-        open_site_total: open_all.iter().map(|s| s.count).sum(),
+        live_sites: if is_dependency {
+            distinct_places(&live_all)
+        } else {
+            live_all.iter().map(|s| s.count).sum()
+        },
+        open_site_total: if is_dependency {
+            distinct_places(&open_all)
+        } else {
+            open_all.iter().map(|s| s.count).sum()
+        },
         review_levels,
         escalated: live_all.iter().filter(|s| s.escalated).count(),
         effort,

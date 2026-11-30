@@ -113,6 +113,9 @@ pub struct FindingRow {
     path: String,
     line: usize,
     rule_id: String,
+    /// The package of a dependency advisory row (empty for any other row): part of the place key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    place_subject: String,
     category: String,
     /// `"do_now"` | `"do_next"` | `"plan"` | `"accepted"` | `"informational"` | `"held"` (C5-4;
     /// matches [`effective_bucket`] — C3-6), or empty for a false-positive row (a FP has no
@@ -338,6 +341,19 @@ struct DepRow {
     ownership: String,
     /// W33: the realistic action when the CVE is not yet fixable; empty when it is (upgrade).
     action: String,
+    /// The engine's status word for the row, the one the All problems rows carry as `status`
+    /// (`carried-baseline` or `waived-inline` for a suppressed row). Left out while the row is
+    /// active, so an export written before the field has the same shape.
+    #[serde(default, skip_serializing_if = "status_is_active")]
+    status: String,
+    /// The advisory's id (`GHSA-...`), to count an advisory found in two lockfiles once. Not
+    /// exported: the Dependencies sheet has one row for each advisory in each lockfile.
+    #[serde(skip)]
+    advisory_id: String,
+}
+
+fn status_is_active(status: &String) -> bool {
+    status.is_empty() || status == crate::finding_status::ACTIVE
 }
 
 /// One row of the `Coverage` sheet: an audited rule id, uncapped (the PDF's what's-healthy
@@ -509,6 +525,12 @@ fn partition_rows_for(
                 action: crate::ownership::ownership_action(ownership)
                     .unwrap_or("")
                     .to_string(),
+                status: f.status.clone(),
+                advisory_id: f
+                    .captures
+                    .get(crate::dep_audit::ADVISORY_CAPTURE)
+                    .cloned()
+                    .unwrap_or_else(|| f.detail.clone()),
             });
             continue;
         }
@@ -656,6 +678,7 @@ fn partition_rows_for(
             path: f.path.clone(),
             line: f.line,
             rule_id: f.rule_id.clone(),
+            place_subject: crate::review_tree::place_subject(f).to_string(),
             category,
             bucket,
             disposition_kind,
@@ -1277,6 +1300,9 @@ enum KindSheet {
 }
 
 impl crate::review_tree::PlaceRow for FindingRow {
+    fn place_subject(&self) -> &str {
+        &self.place_subject
+    }
     fn place_repo(&self) -> &str {
         &self.repo
     }
@@ -1321,9 +1347,13 @@ pub(crate) struct CountRow {
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
     pub rule_id: String,
+    pub place_subject: String,
 }
 
 impl crate::review_tree::PlaceRow for CountRow {
+    fn place_subject(&self) -> &str {
+        &self.place_subject
+    }
     fn place_repo(&self) -> &str {
         &self.repo
     }
@@ -1391,6 +1421,7 @@ pub(crate) fn counting_view(
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             rule_id: r.rule_id.clone(),
+            place_subject: r.place_subject.clone(),
         })
         .collect();
     CountingView {
@@ -2664,6 +2695,34 @@ pub struct FindingsExport {
     pub fixes: Vec<crate::review_tree::FixNode>,
 }
 
+/// The Place ids of the rows shown at critical severity once the rule corpus's own bounds are
+/// applied to each row (`corpus`; none loaded applies the bounds that need no rule). The release
+/// gate holds each of these to a decision ([`crate::release_gate::needs_decision`]); a review
+/// screen lists them too. The same bound function the exporters partition with
+/// ([`crate::severity_bounds::bounded_severity`]), applied row by row, so the screen does not
+/// build the whole findings export.
+pub(crate) fn shown_critical_site_ids_of(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> ShownCritical {
+    let mut shown = ShownCritical::default();
+    for f in &reviewed.report().findings {
+        if crate::severity_bounds::bounded_severity(f, corpus) == "critical" {
+            shown.ids.insert(crate::report_export::site_id(&f.site_key));
+            shown.keys.insert(f.site_key.clone());
+        }
+    }
+    shown
+}
+
+/// The rows shown at critical severity, by Place id (what the gate reads) and by site key (what a
+/// review screen reads).
+#[derive(Debug, Default)]
+pub(crate) struct ShownCritical {
+    pub ids: std::collections::HashSet<String>,
+    pub keys: std::collections::HashSet<String>,
+}
+
 impl FindingsExport {
     /// The Place ids ([`crate::report_export::RowFacts::site_id`]) of the rows shown at critical
     /// severity: the severity the PDF and the workbook print, with every bound applied. The release
@@ -2729,6 +2788,9 @@ pub struct OpenSiteJson {
     pub rule_id: String,
     pub path: String,
     pub line: usize,
+    /// The package, when the place is an advisory's ([`crate::review_tree::place_subject`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub place_subject: String,
     /// The severity of the ruled-out row that carries the place (its host's), never lower: the
     /// counts file the place under it (fail closed).
     pub severity: String,
@@ -2760,6 +2822,7 @@ fn open_beside_ruled_out(reviewed: &ReviewedReport) -> Vec<OpenSiteJson> {
                     rule_id: site.rule_id.clone(),
                     path: site.path.clone(),
                     line: site.line,
+                    place_subject: String::new(),
                     severity: row.severity.clone(),
                 });
             }
@@ -2771,6 +2834,12 @@ fn open_beside_ruled_out(reviewed: &ReviewedReport) -> Vec<OpenSiteJson> {
                     rule_id: rule.clone(),
                     path: row.path.clone(),
                     line: row.line,
+                    place_subject: crate::review_tree::place_subject_of(
+                        if row.rule_id == *rule { rule } else { "" },
+                        row.line,
+                        &row.snippet,
+                    )
+                    .to_string(),
                     severity: row.severity.clone(),
                 });
             }
@@ -3003,6 +3072,7 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod dependency_place;
     mod export_scale;
     mod related_citation;
 

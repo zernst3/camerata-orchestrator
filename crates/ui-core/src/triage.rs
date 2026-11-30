@@ -13,7 +13,7 @@
 //! Confirmed are the odd ones out: neither is committed anywhere — see
 //! `TriageState::FalsePositive`'s and `TriageState::Confirmed`'s doc comments.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Where a finding sits in onboarding triage. The architect moves each finding between these
 /// FIVE tables (a single-select switches the view) until nothing is Unresolved; then the
@@ -1837,7 +1837,28 @@ pub struct UndoEntry {
     spent: bool,
 }
 
+/// Whether a group action leaves `f` alone: the gate lists it as needing a decision of its own
+/// (`needs_decision`, the server's set), or `f` itself shows it is critical or unsure.
+pub fn group_keeps_out(f: &FindingView, needs_decision: &HashSet<String>) -> bool {
+    needs_decision_of_its_own(f) || needs_decision.contains(&finding_key(f))
+}
+
+/// Whether the release gate needs a decision on `f` made on the row itself or with its Fix: it
+/// is critical, or the finder or the group review marked it unsure. A bulk action never decides
+/// one (#615), because the gate reads a bare site record as decided in person and the reviewer
+/// has not opened the row.
+pub fn needs_decision_of_its_own(f: &FindingView) -> bool {
+    f.severity.eq_ignore_ascii_case("critical")
+        || f.needs_review
+        || f.confidence.as_deref() == Some("needs-review")
+}
+
 impl UndoEntry {
+    /// The keys of the rows the action wrote, so a screen drops and logs exactly those.
+    pub fn decided_keys(&self) -> impl Iterator<Item = &str> {
+        self.prior.iter().map(|(k, _)| k.as_str())
+    }
+
     /// What the toast says it will reverse — the disposition and the count, never an unnamed
     /// "Undo".
     pub fn message(&self) -> &str {
@@ -1921,12 +1942,74 @@ impl TriageModel {
         reason: &str,
         now_ms: u64,
     ) -> Option<UndoEntry> {
+        // Several rows at once is a group action, whatever door it came through.
+        self.dispose_with_undo_excluding(
+            rows,
+            state,
+            reason,
+            now_ms,
+            &HashSet::new(),
+            rows.len() > 1,
+        )
+    }
+
+    /// [`Self::dispose_with_undo`] for a group action over any number of rows, one included: a
+    /// toolbar button, "Confirm all N" on a group, the stacked view's checked cards. The reviewer
+    /// has not opened each row, so it leaves the rows that need a decision of their own.
+    pub fn dispose_group_with_undo(
+        &mut self,
+        rows: &[FindingView],
+        state: TriageState,
+        reason: &str,
+        now_ms: u64,
+        needs_decision: &HashSet<String>,
+    ) -> Option<UndoEntry> {
+        self.dispose_with_undo_excluding(rows, state, reason, now_ms, needs_decision, true)
+    }
+
+    /// The write behind [`Self::dispose_with_undo`] and [`Self::dispose_group_with_undo`]. A
+    /// `group` action leaves every row the release gate holds for a decision of their own
+    /// (#615): the keys in `needs_decision`, which the server lists with export-time severity
+    /// bounds this crate cannot work out, and the rows this crate can see are critical or unsure
+    /// (see [`group_keeps_out`]). A single focused row (`group` false) is the reviewer looking at
+    /// the row, and is decided as asked. Returns `None`, having written nothing, for a blank
+    /// reason where one is needed, no rows, or a group of rows that all need their own decision.
+    pub fn dispose_with_undo_excluding(
+        &mut self,
+        rows: &[FindingView],
+        state: TriageState,
+        reason: &str,
+        now_ms: u64,
+        needs_decision: &HashSet<String>,
+        group: bool,
+    ) -> Option<UndoEntry> {
         if rows.is_empty() {
             return None;
         }
         if state.requires_reason() && reason.trim().is_empty() {
             return None;
         }
+        let left_out = if group {
+            rows.iter()
+                .filter(|f| group_keeps_out(f, needs_decision))
+                .count()
+        } else {
+            0
+        };
+        let kept: Vec<FindingView>;
+        let rows: &[FindingView] = if left_out > 0 {
+            kept = rows
+                .iter()
+                .filter(|f| !group_keeps_out(f, needs_decision))
+                .cloned()
+                .collect();
+            if kept.is_empty() {
+                return None;
+            }
+            &kept
+        } else {
+            rows
+        };
         // Snapshot BEFORE the write, deduplicated by key so the same row listed twice does
         // not record its own post-write value as its "prior".
         let mut prior: Vec<(String, Option<Disposition>)> = Vec::with_capacity(rows.len());
@@ -1946,7 +2029,20 @@ impl TriageModel {
             other => self.move_to(rows, other),
         }
         Some(UndoEntry {
-            message: undo_message(state, prior.len()),
+            message: {
+                let mut message = undo_message(state, prior.len());
+                if left_out > 0 {
+                    message.push_str(&format!(
+                        " {left_out} critical or unsure {} left for a decision of their own.",
+                        if left_out == 1 {
+                            "finding was"
+                        } else {
+                            "findings were"
+                        }
+                    ));
+                }
+                message
+            },
             prior,
             armed_at_ms: now_ms,
             spent: false,
@@ -2259,6 +2355,122 @@ mod tests {
         // TechDebtBucket derives no Debug (kept identical to the pre-extraction type), so compare
         // via PartialEq rather than assert_eq!'s Debug formatting.
         assert!(d.bucket == TechDebtBucket::Later);
+    }
+
+    // ── a bulk action must not decide rows the reviewer never saw (#615) ──────────────────────
+    //
+    // The release gate reads a site record with no group behind it as decided in person. A bulk
+    // action that writes one for a critical or an unsure row would satisfy the gate for a row
+    // that was never opened, so the bulk path leaves those rows out, as the server leaves them
+    // out of a group decision, and the reviewer decides each on its own or with its Fix.
+
+    fn unsure(line: usize) -> FindingView {
+        finding(serde_json::json!({
+            "repo": "r", "path": "p", "line": line, "rule_id": "R", "severity": "medium",
+            "snippet": "s", "detail": "", "needs_review": true
+        }))
+    }
+
+    #[test]
+    fn a_bulk_action_leaves_critical_and_unsure_rows_for_a_decision_of_their_own() {
+        let mut m = TriageModel::new();
+        let plain = f("r", 1, "high", "active");
+        let critical = f("r", 2, "critical", "active");
+        let unsure = unsure(3);
+        let rows = [plain.clone(), critical.clone(), unsure.clone()];
+        let undo = m
+            .dispose_with_undo(&rows, TriageState::Confirmed, "", 0)
+            .expect("the plain row is decided");
+        assert_eq!(m.state_of(&plain), TriageState::Confirmed);
+        assert_eq!(m.state_of(&critical), TriageState::Unresolved);
+        assert_eq!(m.state_of(&unsure), TriageState::Unresolved);
+        assert_eq!(
+            undo.message(),
+            "Confirmed 1 finding. 2 critical or unsure findings were left for a decision of their own."
+        );
+    }
+
+    #[test]
+    fn a_bulk_action_on_only_critical_and_unsure_rows_writes_nothing() {
+        let mut m = TriageModel::new();
+        let rows = [f("r", 2, "critical", "active"), unsure(3)];
+        assert!(m
+            .dispose_with_undo(&rows, TriageState::Confirmed, "", 0)
+            .is_none());
+        assert!(m.dispositions.is_empty());
+    }
+
+    /// A group action over one critical row writes nothing, and a group of rows that all need their
+    /// own decision answers `None`; the single focused row is still decided as asked.
+    #[test]
+    fn a_group_action_keeps_the_same_rows_out_whatever_the_count() {
+        let mut m = TriageModel::new();
+        let critical = f("r", 2, "critical", "active");
+        assert!(m
+            .dispose_group_with_undo(
+                std::slice::from_ref(&critical),
+                TriageState::Confirmed,
+                "",
+                0,
+                &HashSet::new()
+            )
+            .is_none());
+        assert!(m.dispositions.is_empty());
+        let plain = f("r", 1, "high", "active");
+        let undo = m
+            .dispose_group_with_undo(
+                std::slice::from_ref(&plain),
+                TriageState::Confirmed,
+                "",
+                0,
+                &HashSet::new(),
+            )
+            .expect("a plain row is decided");
+        assert_eq!(
+            undo.decided_keys().collect::<Vec<_>>(),
+            vec![finding_key(&plain)]
+        );
+    }
+
+    /// One row at a time is the reviewer looking at the row: it is decided as asked.
+    #[test]
+    fn a_single_critical_row_is_still_decided_as_asked() {
+        let mut m = TriageModel::new();
+        let critical = f("r", 2, "critical", "active");
+        assert!(m
+            .dispose_with_undo(
+                std::slice::from_ref(&critical),
+                TriageState::Confirmed,
+                "",
+                0
+            )
+            .is_some());
+        assert_eq!(m.state_of(&critical), TriageState::Confirmed);
+    }
+
+    /// A row the gate holds as critical only at export carries a stored medium: the screen learns
+    /// it from the gate's own list, and a bulk action leaves it (#615).
+    #[test]
+    fn a_bulk_action_leaves_a_row_the_gate_holds_for_its_own_decision() {
+        let mut m = TriageModel::new();
+        let plain = f("r", 1, "high", "active");
+        let raised_at_export = f("r", 2, "medium", "active");
+        let held = HashSet::from([finding_key(&raised_at_export)]);
+        let undo = m
+            .dispose_with_undo_excluding(
+                &[plain.clone(), raised_at_export.clone()],
+                TriageState::Confirmed,
+                "",
+                0,
+                &held,
+                true,
+            )
+            .expect("the plain row is decided");
+        assert_eq!(m.state_of(&plain), TriageState::Confirmed);
+        assert_eq!(m.state_of(&raised_at_export), TriageState::Unresolved);
+        assert!(undo
+            .message()
+            .contains("1 critical or unsure finding was left"));
     }
 
     #[test]
@@ -4224,6 +4436,12 @@ mod tests {
         }))
     }
 
+    fn high_row(path: &str) -> FindingView {
+        let mut r = row(path);
+        r.severity = "high".to_string();
+        r
+    }
+
     /// req_pass2_11: the window is five seconds, because the ruling says five seconds.
     #[test]
     fn req_pass2_11_the_undo_window_is_five_seconds() {
@@ -4422,7 +4640,12 @@ mod tests {
         let mut m = TriageModel::new();
         let many = m
             .dispose_with_undo(
-                &[row("src/a.rs"), row("src/b.rs"), row("src/c.rs")],
+                // High rows: a bulk action leaves critical rows for a decision of their own (#615).
+                &[
+                    high_row("src/a.rs"),
+                    high_row("src/b.rs"),
+                    high_row("src/c.rs"),
+                ],
                 TriageState::FalsePositive,
                 "mis-parsed",
                 0,

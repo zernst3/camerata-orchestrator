@@ -19,6 +19,16 @@ RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --locked -- -D wa
 RUSTFLAGS="-D warnings" cargo test --workspace --locked
 ```
 
+CI runs the tests under cargo-nextest, split across parallel jobs, plus `cargo test --doc` for
+the doctests; green CI is the full test gate (see
+[`docs/NEXTEST_GATE.md`](docs/NEXTEST_GATE.md)). Locally, run only the tests of the crates you
+touched.
+
+Push clippy-clean commits. Clippy is its own CI job and does not hold up the test jobs, so a
+branch push reaches the tests even when clippy is red, but a red clippy still fails the
+`Camerata governs its own code` check. Run clippy on the crates you touched before you push
+(`RUSTFLAGS="-D warnings" cargo clippy -p <crate> --all-targets --locked -- -D warnings`).
+
 CI also runs `scripts/check-personal-paths.sh`, which fails when a tracked file names a personal
 home directory or the private fixture folder. Write example paths as `/Users/auditor/...`. Run
 the script before you push.

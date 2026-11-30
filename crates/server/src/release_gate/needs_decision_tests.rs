@@ -108,6 +108,13 @@ fn a_critical_below_the_line_with_no_decision_is_refused_and_named() {
                 "{}",
                 problems[0].message
             );
+            assert!(
+                problems[0]
+                    .message
+                    .contains("together with the other rows of its Fix"),
+                "{}",
+                problems[0].message
+            );
         }
         other => panic!("an undecided critical must block the release: {other:?}"),
     }
@@ -380,6 +387,8 @@ fn node_record(
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     }
 }
@@ -989,4 +998,276 @@ fn the_strings_the_exports_print_for_a_severity_edit_follow_the_text_rules() {
     );
     assert!(!problem.contains("positive, or"), "{problem}");
     assert!(!crate::xlsx_export::vocabulary::SEVERITY_SET_BY_REVIEWER.contains(','));
+}
+
+/// Held through a REAL gate block: the release gate run on a real package whose critical row has no
+/// decision refuses for that alone, and a run finished with that refusal is saved held (incomplete
+/// on disk, no reason, the flag set, read as held), while any other refusal is incomplete with its
+/// reason.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_real_gate_block_over_an_undecided_critical_holds_the_run() {
+    use crate::run_store::{finish_run, read_record, ExportRefusal, RunState, RunStatus};
+    let (_state, _guard) = crate::ai_audit::rejection_reason_tests::state_dir();
+    let report = report_with(critical_below_the_line());
+    let failure = match release(package_with(report.clone(), &HashMap::new())) {
+        Err(ReleaseError::Blocked(failure)) => failure,
+        other => panic!("an undecided critical must block the release: {other:?}"),
+    };
+    assert!(
+        failure.report.only_missing_decisions(),
+        "{:?}",
+        failure.report
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::ai_audit::rejection_reason_tests::new_run(dir.path());
+    let id = store.run_id();
+    let sealed = report.seal();
+    assert!(sealed.incomplete_reasons().is_empty());
+    finish_run(&store, &sealed, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    let record = read_record(&id).unwrap();
+    assert_eq!(record.status, RunStatus::Incomplete);
+    assert!(record.incomplete_reasons.is_empty());
+    assert!(record.export_held());
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        RunState::ExportHeld
+    );
+}
+
+// ── a decision on a Fix covers its critical and unsure rows (#611) ──────────────────────────────
+
+/// A second critical row, in another file, so a Fix can hold an outlier.
+fn second_critical() -> Finding {
+    let mut f = critical_below_the_line();
+    f.path = "src/billing.rs".to_string();
+    f.line = 12;
+    f.snippet = "run(format!(\"drop {}\", table))".to_string();
+    f
+}
+
+/// The undecided rows of `reviewed`, as their paths.
+fn undecided_paths(reviewed: &crate::report_export::ReviewedReport) -> Vec<String> {
+    let mut paths: Vec<String> = needs_decision::undecided(&reviewed.report().findings, reviewed)
+        .map(|(f, _)| f.path.clone())
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// The two critical rows of a sealed report, by key: (admin, billing).
+fn two_critical_keys(sealed: &ScanReport) -> (String, String) {
+    let key = |path: &str| {
+        sealed
+            .findings
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap()
+            .site_key
+            .clone()
+    };
+    (key("src/admin.rs"), key("src/billing.rs"))
+}
+
+/// A node decision on `node_id` that covers `covered` and leaves `left_out` out, with the
+/// per-site record it writes for each covered row.
+fn group_decision(
+    node_id: &str,
+    covered: &[&str],
+    left_out: &[&str],
+) -> Vec<camerata_api_types::decisions::Decision> {
+    use camerata_api_types::decisions::{DecisionState, Scope};
+    let mut node = node_record(node_id, DecisionState::Confirmed, "dec-0", None);
+    node.scope = Scope::Node(node_id.to_string());
+    node.applies_to = covered.iter().map(|k| k.to_string()).collect();
+    node.except = left_out.iter().map(|k| k.to_string()).collect();
+    let mut records = vec![node];
+    for (i, key) in covered.iter().enumerate() {
+        records.push(node_record(
+            key,
+            DecisionState::Confirmed,
+            &format!("dec-0.{i:05}"),
+            Some("dec-0"),
+        ));
+    }
+    records
+}
+
+#[test]
+fn a_fix_decision_covers_its_critical_rows() {
+    let mut report = report_with(critical_below_the_line());
+    report.findings.push(second_critical());
+    let sealed = report.seal();
+    let (admin, billing) = two_critical_keys(&sealed);
+    let records = group_decision("fix:0123456789ab", &[&admin, &billing], &[]);
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), Vec::<String>::new());
+}
+
+#[test]
+fn a_sub_group_decision_covers_its_critical_rows_too() {
+    let sealed = report_with(critical_below_the_line()).seal();
+    let (admin, _) = two_critical_keys_one(&sealed);
+    let records = group_decision("sub:SEC-NO-RAW-SQL-CONCAT-1/3", &[&admin], &[]);
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), Vec::<String>::new());
+}
+
+fn two_critical_keys_one(sealed: &ScanReport) -> (String, ()) {
+    let key = sealed
+        .findings
+        .iter()
+        .find(|f| f.path == "src/admin.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    (key, ())
+}
+
+/// The outlier the reviewer left out of the Fix decision stays undecided: the gate refuses it.
+#[test]
+fn a_fix_decision_leaves_an_outlier_undecided() {
+    let mut report = report_with(critical_below_the_line());
+    report.findings.push(second_critical());
+    let sealed = report.seal();
+    let (admin, billing) = two_critical_keys(&sealed);
+    let records = group_decision("fix:0123456789ab", &[&admin], &[&billing]);
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    assert_eq!(
+        undecided_paths(&reviewed),
+        vec!["src/billing.rs".to_string()]
+    );
+}
+
+/// Only a Fix or a rule group is read as the reviewer looking at the rows: a rule, an area and a
+/// place are not.
+#[test]
+fn a_rule_area_or_place_decision_still_does_not_decide_a_critical() {
+    let sealed = report_with(critical_below_the_line()).seal();
+    let (admin, _) = two_critical_keys_one(&sealed);
+    for node in [
+        "rule:SEC-NO-RAW-SQL-CONCAT-1",
+        "cat:security",
+        "place:0123456789ab",
+    ] {
+        let records = group_decision(node, &[&admin], &[]);
+        let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+        assert_eq!(
+            undecided_paths(&reviewed),
+            vec!["src/admin.rs".to_string()],
+            "{node}"
+        );
+    }
+}
+
+/// A revoked Fix decision decides nothing, and neither does an inherited record whose node
+/// record does not list the row.
+#[test]
+fn a_revoked_or_unlisted_fix_decision_does_not_decide_a_critical() {
+    let sealed = report_with(critical_below_the_line()).seal();
+    let (admin, _) = two_critical_keys_one(&sealed);
+    let mut revoked = group_decision("fix:0123456789ab", &[&admin], &[]);
+    for r in &mut revoked {
+        r.revoked_at = Some("2026-11-05T09:00:00Z".to_string());
+    }
+    let reviewed = crate::report_export::apply_overlay(&sealed, &revoked, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), vec!["src/admin.rs".to_string()]);
+    let mut unlisted = group_decision("fix:0123456789ab", &[&admin], &[]);
+    unlisted[0].applies_to.clear();
+    let reviewed = crate::report_export::apply_overlay(&sealed, &unlisted, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), vec!["src/admin.rs".to_string()]);
+}
+
+/// A Fix decision on one row does not decide a row that was only part of a rule decision: the
+/// gate follows the row's own record to the node it came from.
+#[test]
+fn a_fix_decision_elsewhere_does_not_decide_a_row_inherited_from_a_rule() {
+    use camerata_api_types::decisions::Scope;
+    let mut report = report_with(critical_below_the_line());
+    report.findings.push(second_critical());
+    let sealed = report.seal();
+    let (admin, billing) = two_critical_keys(&sealed);
+    // The rule decision covers admin; the Fix decision (a different node) covers billing.
+    let mut records = group_decision("rule:SEC-NO-RAW-SQL-CONCAT-1", &[&admin], &[]);
+    let mut fix = group_decision("fix:0123456789ab", &[&billing], &[]);
+    for r in &mut fix {
+        r.id = r.id.replace("dec-0", "dec-9");
+        if r.inherited_from.is_some() {
+            r.inherited_from = Some("dec-9".to_string());
+        }
+        if r.scope != Scope::Site {
+            r.scope = Scope::Node("fix:0123456789ab".to_string());
+        }
+    }
+    records.extend(fix);
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    assert_eq!(undecided_paths(&reviewed), vec!["src/admin.rs".to_string()]);
+}
+
+// ── a row shown at critical only at export is held and listed (#615) ────────────────────────────
+
+/// A stored-medium row the export raises to critical (its Place id is in the shown set) is listed
+/// by the panel's hold list, as the gate's own check refuses it, so a screen that skips held rows
+/// in a bulk action skips it too.
+#[test]
+fn a_row_shown_critical_only_at_export_is_listed_as_held() {
+    use camerata_api_types::review_view::HoldReason;
+    let mut row = unsure_medium();
+    row.needs_review = false;
+    row.confidence = None;
+    let sealed = report_with(row).seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let key = sealed
+        .findings
+        .iter()
+        .find(|f| f.path == "src/cache.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    let reasons = |view: &camerata_api_types::review_view::ExportGateView| -> Vec<HoldReason> {
+        view.held
+            .iter()
+            .filter(|h| h.key == key)
+            .map(|h| h.reason)
+            .collect()
+    };
+    assert!(reasons(&holds::gate_holds(&reviewed)).is_empty());
+    let shown = std::collections::HashSet::from([crate::report_export::site_id(&key)]);
+    assert_eq!(
+        reasons(&holds::gate_holds_with_shown(&reviewed, &shown)),
+        vec![HoldReason::CriticalWithoutDecision]
+    );
+    // The gate's own check agrees: it refuses the same row.
+    let shown_refs: std::collections::HashSet<&str> = shown.iter().map(String::as_str).collect();
+    let problems = needs_decision::critical_or_unsure_without_decision(
+        &reviewed.report().findings,
+        &reviewed,
+        &shown_refs,
+    );
+    assert_eq!(problems.len(), 1);
+}
+
+/// The shown-critical pass reads a rule's floor: a stored-medium defect of a rule whose floor is
+/// critical is shown critical, so the gate holds it.
+#[test]
+fn a_rule_floor_makes_a_stored_medium_defect_shown_critical() {
+    let mut rule = camerata_rules::bare_rule("FLOOR-1", "test-fixture");
+    rule.min_severity = Some("critical".to_string());
+    let mut set = camerata_rules::RuleSet::default();
+    set.push(rule);
+    let mut row = unsure_medium();
+    row.needs_review = false;
+    row.confidence = None;
+    row.rule_id = "FLOOR-1".to_string();
+    row.kind = Some(camerata_api_types::audit::FindingKind::Defect);
+    let sealed = report_with(row).seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let shown = crate::xlsx_export::shown_critical_site_ids_of(&reviewed, Some(&set));
+    assert_eq!(shown.keys.len(), 1, "{shown:?}");
+    assert!(
+        crate::xlsx_export::shown_critical_site_ids_of(&reviewed, None)
+            .keys
+            .is_empty()
+    );
 }

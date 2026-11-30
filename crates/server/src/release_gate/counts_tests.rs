@@ -1699,3 +1699,203 @@ fn the_gate_refuses_a_grid_whose_cells_do_not_add_up_to_the_problems_for_action(
         messages(&problems)
     );
 }
+
+// ── A lockfile is one place for each package (#610) ────────────────────────────────────────
+
+fn lockfile_report(packages: &[&str]) -> crate::onboard::ScanReport {
+    let mut report = scan_report();
+    report.findings = packages
+        .iter()
+        .flat_map(|p| {
+            (0..2).map(move |n| {
+                let mut f = Finding {
+                    repo: "acme/portal".to_string(),
+                    path: "package-lock.json".to_string(),
+                    line: 0,
+                    rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                    severity: "high".to_string(),
+                    snippet: format!("{p}@1.0.0"),
+                    detail: format!("{p} advisory {n}"),
+                    kind: Some(camerata_api_types::audit::FindingKind::Defect),
+                    status: "active".to_string(),
+                    ..Finding::default()
+                };
+                f.captures
+                    .insert("advisory".to_string(), format!("GHSA-{p}-{n}"));
+                f.captures
+                    .insert("osv_fixed_version".to_string(), "2.0.0".to_string());
+                f
+            })
+        })
+        .collect();
+    report.assign_site_keys();
+    report
+}
+
+fn export_of(report: crate::onboard::ScanReport) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+    let sealed = report.seal();
+    let options = client_options();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let json = build_report_json(&reviewed, None, &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let package = assemble_package(
+        &reviewed,
+        None,
+        &options,
+        STEM,
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    let report_json = package.report_json.clone();
+    let bytes = super::zip_package(&package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
+    (read_zip_entries(&bytes).unwrap(), report_json)
+}
+
+#[test]
+fn the_tree_the_export_and_the_gate_count_one_place_for_each_package_in_a_lockfile() {
+    // One ordinary problem beside the lockfile, so the gate has a place to recount.
+    let mut report = lockfile_report(&["qs", "lodash", "minimist"]);
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 5,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "let x = 1;".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
+    report.attach_tree();
+    let tree = report.tree.as_ref().unwrap();
+    let advisory_places = tree
+        .places
+        .iter()
+        .filter(|p| {
+            p.rules
+                .iter()
+                .any(|r| r == crate::dep_audit::DEP_AUDIT_RULE_ID)
+        })
+        .count();
+    assert_eq!(advisory_places, 3, "the tree: one place for each package");
+    let (entries, report_json) = export_of(report);
+    // The export counts advisories as dependency rows, never as problem places (the Dependencies
+    // sheet holds them). Its one problem place is the ordinary row, and the gate recounts the
+    // same one from the exported rows.
+    assert_eq!(report_json.counts.rows.dependency, 6, "the export");
+    assert_eq!(report_json.counts.problems.total, 1, "the export's places");
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+}
+
+/// The gate's own key for a whole-file row: the package is part of it when the row names one.
+#[test]
+fn the_gates_place_key_tells_two_packages_of_one_lockfile_apart() {
+    let row = |subject: Option<&str>| {
+        let mut r = json!({
+            "repo": "acme/portal", "path": "package-lock.json", "line": 0,
+            "rule_id": crate::dep_audit::DEP_AUDIT_RULE_ID,
+        });
+        if let Some(s) = subject {
+            r["place_subject"] = json!(s);
+        }
+        r
+    };
+    use super::counts_check::place_key_of;
+    assert_ne!(
+        place_key_of(&row(Some("qs"))),
+        place_key_of(&row(Some("lodash")))
+    );
+    assert_eq!(
+        place_key_of(&row(Some("qs"))),
+        place_key_of(&row(Some("qs")))
+    );
+    // An export that predates the field has no key to read and keeps the old key: one place for
+    // the whole lockfile and rule.
+    assert_eq!(place_key_of(&row(None)), place_key_of(&row(Some(""))));
+    assert_ne!(place_key_of(&row(None)), place_key_of(&row(Some("qs"))));
+    // A row on a line never takes the subject.
+    let mut on_line = row(Some("qs"));
+    on_line["line"] = json!(7);
+    let mut on_line_bare = row(None);
+    on_line_bare["line"] = json!(7);
+    assert_eq!(place_key_of(&on_line), place_key_of(&on_line_bare));
+}
+
+/// An export that predates the field has no `place_subject` key at all. Today's export leaves the
+/// key out of every row it is empty on, so it has exactly that shape: the test proves it, and that
+/// the gate counts it as it always did.
+#[test]
+fn an_export_that_predates_the_place_subject_field_still_gates() {
+    let mut report = lockfile_report(&["qs"]);
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 0,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "whole file".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
+    let (entries, report_json) = export_of(report);
+    for name in ["json/all-findings.json", "json/inspection.json"] {
+        let text = String::from_utf8_lossy(&entries[name]);
+        assert!(!text.contains("place_subject"), "{name} carries the field");
+    }
+    assert!(
+        report_json.counts.problems.total >= 1,
+        "the gate has a place to recount"
+    );
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn a_package_whose_only_advisories_are_suppressed_has_no_dependency_fix_to_do() {
+    // An old sealed report: both advisories of one upgrade carried by the baseline, beside one
+    // ordinary problem. The Fix to do is the ordinary one alone, and the gate agrees.
+    let mut report = lockfile_report(&["qs"]);
+    for f in &mut report.findings {
+        f.status = "suppressed-baseline".to_string();
+    }
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 5,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "let x = 1;".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
+    let (entries, report_json) = export_of(report);
+    assert_eq!(
+        report_json.counts.rows.dependency, 2,
+        "the advisories are still rows"
+    );
+    assert_eq!(
+        report_json.counts.fixes.to_do, 1,
+        "only the ordinary Fix is to do"
+    );
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+}
+
+#[test]
+fn a_fix_with_a_carried_high_and_an_active_medium_has_the_order_the_gate_expects() {
+    // One upgrade: the baseline carries the High, so the Fix is as urgent as the Medium. The plan
+    // and the gate's recount read the same rule, so the gate has nothing to refuse.
+    let mut report = lockfile_report(&["qs"]);
+    report.findings[0].severity = "high".to_string();
+    report.findings[0].status = "suppressed-baseline".to_string();
+    report.findings[1].severity = "medium".to_string();
+    report.assign_site_keys();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &[]);
+    let (entries, report_json) = export_of(report);
+    assert_eq!(report_json.counts.fixes.to_do, 1);
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+}
