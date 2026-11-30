@@ -209,7 +209,7 @@ async fn continue_on_a_draft_that_got_its_review_back_lands_on_the_restored_revi
     // The restored review's own summary line, in the words the screen uses.
     let text = visible_text(&html);
     assert!(
-        text.contains("1 repos 1 findings 1 high severity"),
+        text.contains("1 repos 1 findings 1 high severity findings"),
         "the review that came back is on screen: {text}"
     );
     assert!(

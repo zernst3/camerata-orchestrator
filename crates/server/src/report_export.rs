@@ -2024,11 +2024,13 @@ pub fn build_report_json_with_counts(
         })
         .collect();
     let stats = CoverStatsJson {
-        critical: counts.problems.by_severity.critical,
-        high: counts.problems.by_severity.high,
-        medium: counts.problems.by_severity.medium,
-        low: counts.problems.by_severity.low,
-        accepted: counts.problems.accepted,
+        // The Fixes by severity, not the rows (#626): one upgrade that clears 2,500 advisories is
+        // one critical.
+        critical: counts.fixes.by_severity.critical,
+        high: counts.fixes.by_severity.high,
+        medium: counts.fixes.by_severity.medium,
+        low: counts.fixes.by_severity.low,
+        accepted: counts.fixes.accepted,
         dependency_advisories: counts.rows.dependency,
     };
     // P6: hide the "Code volume" row entirely rather than ever render "0 characters"/"0
@@ -2225,7 +2227,7 @@ pub fn build_report_json_with_counts(
         three_things,
         scorecard: ScorecardJson {
             rows: scorecard_rows,
-            footnote: "A place with rules from several areas is counted in each; the cover counts each place once.".to_string(),
+            footnote: "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers.".to_string(),
         },
         matrix,
         priority_grid,
@@ -2605,6 +2607,7 @@ fn other_fixes_of(
             name: p.name.clone(),
             severity: p.severity.clone(),
             places: crate::xlsx_export::vocabulary::places_count(p.open_sites),
+            covers: p.covers.clone(),
             effort: p.effort.clone(),
             fix_order: p.sequence.clone(),
         };

@@ -662,6 +662,11 @@ pub(crate) struct FixFacts {
     pub repo: String,
     /// The other Fixes split from the same Fix: the same change in another repository.
     pub siblings: Vec<String>,
+    /// What the Fix covers in plain words ([`vocabulary::fix_covers`]): the places still to fix,
+    /// counted as the Places cell counts them, and, for an upgrade, the advisories still to fix.
+    pub covers: String,
+    /// The advisories of an upgrade still to fix (zero for any other Fix).
+    pub covers_advisories: usize,
 }
 
 fn effort_rank(effort: &str) -> u8 {
@@ -718,6 +723,21 @@ fn union_places<'a>(lists: impl Iterator<Item = &'a [SiteFact]>) -> Vec<SiteFact
     by_place.into_values().collect()
 }
 
+/// The severity rank of a Fix (0 critical to 3 low): the worst of the places still to fix, or,
+/// when none is, the worst of every place of the Fix. THE one rule: the Fix plan, the tickets, the
+/// PDF lines and the headline counts all read a Fix's severity through it, and the release gate
+/// restates it from the rows' files (#626).
+pub(crate) fn fix_severity_rank<'a>(
+    open: impl Iterator<Item = &'a str>,
+    live: impl Iterator<Item = &'a str>,
+) -> u8 {
+    let rank_of = |s: &str| severity_rank(&s.to_ascii_lowercase());
+    open.map(rank_of)
+        .min()
+        .or_else(|| live.map(rank_of).min())
+        .unwrap_or(3)
+}
+
 fn fold_fix(
     id: &str,
     mut members: Vec<SubgroupFacts>,
@@ -750,13 +770,10 @@ fn fold_fix(
     for s in &live_all {
         *review_levels.entry(s.review_level.clone()).or_default() += 1;
     }
-    let severity = severity_title(
-        members
-            .iter()
-            .map(|m| severity_rank(&m.severity.to_ascii_lowercase()))
-            .min()
-            .unwrap_or(3),
-    )
+    let severity = severity_title(fix_severity_rank(
+        open_all.iter().map(|s| s.severity.as_str()),
+        live_all.iter().map(|s| s.severity.as_str()),
+    ))
     .to_string();
     let effort = members
         .iter()
@@ -946,6 +963,12 @@ fn fold_fix(
     } else {
         &open_all
     };
+    let covers_advisories = if is_dependency { open_all.len() } else { 0 };
+    let covers_places = if is_dependency {
+        distinct_places(&open_all)
+    } else {
+        open_all.iter().map(|s| s.count).sum()
+    };
     FixFacts {
         id: id.to_string(),
         members: members.iter().map(|m| m.id.clone()).collect(),
@@ -992,6 +1015,8 @@ fn fold_fix(
         shares,
         repo: node.map(|n| n.repo.clone()).unwrap_or_default(),
         siblings: Vec::new(),
+        covers: vocabulary::fix_covers(is_dependency, covers_advisories, covers_places),
+        covers_advisories,
         open: open_all,
     }
 }
@@ -1345,6 +1370,7 @@ pub(crate) fn pdf_sections(
                 g.label.clone()
             },
             is_dependency: g.is_dependency,
+            covers: g.covers,
             group: g.id,
             rule_id: g.rule_id,
             rule_title: g.rule_title,

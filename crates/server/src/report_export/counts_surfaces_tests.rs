@@ -60,7 +60,7 @@ fn narrative_and_methodology_state_the_same_problem_total() {
 }
 
 #[test]
-fn cover_strip_severities_add_up_to_the_problem_total() {
+fn cover_strip_severities_add_up_to_the_fix_total() {
     let json = json_of(vec![
         finding("SYN-A-1", "src/a.rs", 5, "critical"),
         finding("SYN-A-1", "src/b.rs", 5, "high"),
@@ -88,7 +88,12 @@ fn cover_strip_severities_add_up_to_the_problem_total() {
         "the strip states all four severities, Low included: {strip:?}"
     );
     let sum: usize = parts.iter().flatten().sum();
-    assert_eq!(sum, json.counts.problems.total, "{strip:?}");
+    // The strip counts Fixes (#626): five problems of one rule are one Fix, at the worst severity.
+    assert_eq!(sum, json.counts.fixes.by_severity.sum(), "{strip:?}");
+    assert!(
+        sum < json.counts.problems.total,
+        "anti-vacuity: the Fixes are fewer than the problems they cover: {strip:?}"
+    );
 }
 
 /// Template and builders: no surface counts by itself.

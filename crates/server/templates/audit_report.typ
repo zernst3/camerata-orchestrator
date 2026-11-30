@@ -636,7 +636,7 @@
     ]
     #for line in group.lines [
       #block(above: 3pt, below: 3pt)[
-        #severity_chip(lower(line.severity)) #h(3pt) #line.name #text(size: 8.5pt, fill: ink_faint)[ · #line.places#if line.effort != "" [ · #line.effort effort] · #line.fix_order]
+        #severity_chip(lower(line.severity)) #h(3pt) #line.name #text(size: 8.5pt, fill: ink_faint)[ · #if line.covers != "" [#line.covers] else [#line.places]#if line.effort != "" [ · #line.effort effort] · #line.fix_order]
       ]
     ]
   ]
