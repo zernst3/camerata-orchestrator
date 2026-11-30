@@ -121,14 +121,26 @@ impl UsageMeter {
         if let Some(control) = crate::operator_stop::current_run_control() {
             // One source of truth for "the provider answered" (#582): the run's journal reports
             // the provider's own replies; a replay recorded on this meter is not one.
+            //
+            // Both links are weak: the run's folder holds the hook, the meter's health holds the
+            // trip, and the control holds the folder. A strong link either way is a loop that
+            // keeps the folder's lock after the run ended, and every resume then reads the run
+            // as being worked on (review round 3).
             if let Some(store) = control.store() {
                 meter.health.link_provider_answers();
-                let health = meter.health.clone();
-                store.on_provider_answer(Box::new(move || health.note_provider_answer()));
+                let health = std::sync::Arc::downgrade(&meter.health);
+                store.on_provider_answer(Box::new(move || {
+                    if let Some(health) = health.upgrade() {
+                        health.note_provider_answer();
+                    }
+                }));
             }
-            meter
-                .health
-                .on_trip(Box::new(move || control.note_outage_stop()));
+            let control = std::sync::Arc::downgrade(&control);
+            meter.health.on_trip(Box::new(move || {
+                if let Some(control) = control.upgrade() {
+                    control.note_outage_stop();
+                }
+            }));
         }
         meter
     }

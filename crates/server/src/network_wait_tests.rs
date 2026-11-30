@@ -484,3 +484,38 @@ async fn an_exhausted_wait_does_not_stop_a_run_whose_other_calls_succeeded_meanw
         "a real call succeeded during the wait: the run goes on"
     );
 }
+
+/// A run's folder, and the lock on it, goes with the run's last handle (#582, review round 3). A
+/// meter made inside the run links the run's journal to its health (provider answers) and its
+/// health to the run's control (the outage stop), and the control holds the run's folder. None of
+/// those links may own the thing it points back to: a loop keeps the folder's lock after the run
+/// ended, and every resume of the run then reads it as "being worked on right now".
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_meter_linked_to_the_run_never_keeps_the_run_folder_alive() {
+    let state = tempfile::tempdir().unwrap();
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let store = new_store();
+    let dir = store.dir().to_path_buf();
+    let control = Arc::new(RunControl::new());
+    let flaky = Flaky::default();
+    let seam = run_model_seam(&flaky, Some(store.clone()), control.clone());
+    let meter = crate::operator_stop::with_run_control(control.clone(), async {
+        UsageMeter::with_controls(crate::cost_cap::RunControls::default())
+    })
+    .await;
+    assert_eq!(
+        crate::run_store::liveness_of(&dir),
+        crate::run_store::Liveness::Live,
+        "the run holds its lock while it runs"
+    );
+    drop(meter);
+    drop(seam);
+    drop(control);
+    drop(store);
+    assert_ne!(
+        crate::run_store::liveness_of(&dir),
+        crate::run_store::Liveness::Live,
+        "the run's lock outlived every handle on the run"
+    );
+}
