@@ -479,6 +479,11 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
     assert!(!estimate.contains("most likely"), "{estimate}");
     assert!(estimate.contains("3 pieces, 1 joints call"), "{estimate}");
     assert!(estimate.contains("Other stages are extra."), "{estimate}");
+    // GitHub #336: the label shows its basis.
+    assert!(
+        estimate.contains("At API prices. The finder stage is not batched"),
+        "{estimate}"
+    );
     for engine in ["pass(es)", "rule(s)", "tokens"] {
         assert!(!estimate.contains(engine), "{engine}: {estimate}");
     }
@@ -550,6 +555,12 @@ async fn an_engine_project_shows_run_mode_a_free_full_inspection_and_its_own_est
         "{estimate}"
     );
     assert!(!estimate.contains("finder stage"), "{estimate}");
+    // GitHub #336: the label shows its basis, API prices with the batch discount for the default
+    // mode on the API backend.
+    assert!(
+        estimate.contains("At API prices with prompt caching. The batch discount is applied"),
+        "{estimate}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -3,7 +3,8 @@
 //! This is the number a quote is priced on, so it must be the inspection's own number. It calls
 //! [`read_local_repo_files`] (gitignore + noise denylist + extension allowlist + the
 //! `git ls-files` union), the single function `audit_repos` reads a repo through, and counts
-//! lines with [`non_blank_lines`], the definition the inspection's volume figures use. Nothing
+//! lines with [`counted_lines`], the one definition of a counted line
+//! ([`COUNTED_LINE_DEFINITION`]) that the inspection's volume figures and the estimate use. Nothing
 //! here re-implements either; a client-side `cloc` differs because it counts generated and
 //! vendored files this filter drops.
 
@@ -15,6 +16,26 @@ use serde::Serialize;
 use super::files::read_local_repo_files;
 use super::propose::{count_source_lines, lang_for_ext, non_blank_lines};
 use super::scope::RepoScope;
+
+/// The one written definition of a counted line (GitHub #336), word for word as the docs state
+/// it. A test holds TECHNICAL, USER_GUIDE, CLIENT_PACKAGE and the README to it.
+pub const COUNTED_LINE_DEFINITION: &str = "A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the estimate, the quote, the report and the site use its number.";
+
+/// The counted lines in the text of one file the inspection reads: the one implementation of
+/// [`COUNTED_LINE_DEFINITION`].
+///
+/// A counted line is a non-blank line in a file the inspection reads. Files it does not read
+/// (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not
+/// counted, even where a deterministic search still covers them (secrets, lockfile advisories).
+/// Comments and test files count, because they are read. `camerata count` is the one
+/// implementation; the estimate, the quote, the report and the site use its number.
+///
+/// Which files are read is [`read_local_repo_files`]; why each other file is not is
+/// [`not_read_groups`]. Every surface that states lines (`propose::count_source_lines` for the
+/// report, `preflight::agent_finder_pieces` for the estimate) counts through this function.
+pub fn counted_lines(content: &str) -> usize {
+    content.lines().filter(|l| !l.trim().is_empty()).count()
+}
 
 /// Counted files and lines for one language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

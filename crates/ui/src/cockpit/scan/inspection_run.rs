@@ -192,6 +192,9 @@ pub(crate) enum EstimateBlock {
         meta: String,
         repo_lines: Vec<String>,
         scope_line: &'static str,
+        /// What the figure is priced on (GitHub #336): API prices, and the batch discount when
+        /// the run is priced as a batch.
+        basis_line: &'static str,
         deep_on: bool,
         finder_backend: (ProjectFinder, ProjectBackend),
     },
@@ -215,7 +218,7 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
     rsx! {
         div { id: ESTIMATE_ID, class: "audit-cost",
             match block {
-                EstimateBlock::Engine { dollars, meta, repo_lines, scope_line, deep_on, finder_backend } => rsx! {
+                EstimateBlock::Engine { dollars, meta, repo_lines, scope_line, basis_line, deep_on, finder_backend } => rsx! {
                     div { class: "audit-cost-main",
                         span { class: "audit-cost-label", "Estimated cost" }
                         span { class: "audit-cost-val", "{dollars}" }
@@ -235,6 +238,7 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
                             span { class: "audit-cost-deep-note", " The deep tier is on and included." }
                         }
                     }
+                    p { class: "audit-cost-basis", "{basis_line}" }
                 },
                 EstimateBlock::Agent { text, finder_backend } => rsx! {
                     div { class: "audit-cost-main",
@@ -252,6 +256,7 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
                         }
                     }
                     p { class: "audit-cost-note", "{text.extra}" }
+                    p { class: "audit-cost-basis", "{text.basis}" }
                 },
                 EstimateBlock::AgentUnavailable { sentence, finder_backend } => rsx! {
                     div { class: "audit-cost-main",
@@ -426,6 +431,11 @@ pub(in crate::cockpit) fn engine_estimate_block(
         .filter(|r| r.options.len() >= 2)
         .count();
     let est_mode = estimate_mode(run_mode, backend).to_string();
+    // The figure is at API prices in the mode the engine really runs (GitHub #336); the label
+    // says which, with the batch discount only when that mode is batch.
+    let basis_line = camerata_ui_core::scan::inspection_run::engine_basis_line(
+        camerata_ui_core::scan::priced_mode(&est_mode, backend),
+    );
     fn priced(id: &str, price_in: f64, price_out: f64) -> PricedModel<'_> {
         PricedModel {
             id,
@@ -517,6 +527,7 @@ pub(in crate::cockpit) fn engine_estimate_block(
             ),
             repo_lines,
             scope_line: camerata_ui_core::scan::inspection_run::engine_scope_line(incremental),
+            basis_line,
             deep_on,
             finder_backend: (ProjectFinder::Engine, backend),
         },

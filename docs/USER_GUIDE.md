@@ -1406,7 +1406,9 @@ as the engine finder does.
 
 With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
 `acme/api: finder stage about $4.20 (range $2.52 to $7.56), 3 piece(s)`. It is built from the number
-of pieces and the lines in them, and it is a **starting guess** with a range, not a quote. The dollar
+of pieces and the counted lines in them (the number `camerata count` states: blank lines are not
+counted), and it is a **starting guess** with a range, not a quote. The app shows its basis under the
+figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
 figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
 figures; the group review and the fix stage are extra. The estimate uses fixed per-line and per-piece
 figures, so it does not change with the Finder model picked. The finder stage is not
@@ -1560,11 +1562,15 @@ shows "Auditing..." while it runs). With no rule ticked a toast says "Select at 
 ("repo: 360000 characters in 41 file(s), ~$1.23 (4 model calls)"; a repo whose rule choice is not
 known yet says "rules chosen: unknown. Open this repo's rule list to include it in the estimate."
 and is left out rather than priced on a guess; a repo that could not be read says "could not be read
-(...). It is not in this estimate."). **It is an estimate, not a quote, and it can overestimate.** The
-note under it says why in the operator's own situation: output tokens (found issues) dominate; on the
-API backend prompt caching across batches keeps the input side down, so the real bill can land below
-the figure; on the CLI backend each call is a separate process with its own fresh cache, so no
-caching discount is to be expected; an **incremental** scan bills only changed files ("Scope:
+(...). It is not in this estimate."). **It is an estimate, not a quote, and it can overestimate.** It
+is **at API prices** whatever the project's backend, with the prompt caching and the batch discount the
+engine really applies, never at command line prices. A line under the figure says so: "At API prices
+with prompt caching. The batch discount is applied: the scan is half price." when the run is priced as
+a Message Batch (**Default** or **Batch** on the API backend), and "At API prices with prompt caching.
+The run is real time, so the scan is full price." otherwise (Parallel, Sequential, and every mode on
+the CLI backend, which cannot batch). The note under it says why in the operator's own situation:
+output tokens (found issues) dominate; prompt caching across batches keeps the input side down, so the
+real bill can land below the figure; an **incremental** scan bills only changed files ("Scope:
 INCREMENTAL"), a **full** scan bills everything ("Scope: FULL"); the deterministic floor is free; a
 repeat run on an unchanged tree reuses findings. With the **Deep** tier on, the note says it is
 included and is the most expensive option. With the agent finder, the figure is the finder stage per
@@ -1642,7 +1648,9 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
 asynchronously). The **CLI** backend drives the operator's own Claude Code subscription; it is for
 the operator's own development only (a client engagement refuses it), it has no batch discount, and
-each call is its own subprocess. The estimate is priced for the backend in use. On the command line
+each call is its own subprocess. The app's estimate is at API prices for either backend (on the CLI
+backend it is the real-time run's API price, since that backend cannot batch); the command line
+pre-flight still prices the backend in use. On the command line
 `--backend api` is the default and `--backend cli` is an explicit choice for internal runs.
 
 ---
@@ -2800,9 +2808,14 @@ one, and the report lists the step as incomplete.
 To size a repo before quoting it, run `cargo run -p camerata -- count <PATH>` (add `--json` for
 machine-readable output). It uses no model and no network, reads the repo through the inspection's
 own file filter (gitignore, noise denylist, extension allowlist, tracked files) and prints counted
-files and non-blank lines per language, the totals and how many files and lines were excluded as
+files and counted lines per language, the totals and how many files and lines were excluded as
 noise. That is the number the inspection is priced on; a plain `cloc` differs because it counts
 generated and vendored files.
+
+**What a counted line is.** The one definition, used the same way by the count, the estimate, the
+quote, the report and the site:
+
+> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the estimate, the quote, the report and the site use its number.
 
 ### The three artifacts have three different jobs
 

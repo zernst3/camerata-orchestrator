@@ -48,6 +48,7 @@ fn engine_figure() -> EstimateBlock {
         meta: "~120k tokens \u{b7} 4 pass(es) \u{b7} 12 rule(s)".to_string(),
         repo_lines: Vec::new(),
         scope_line: camerata_ui_core::scan::inspection_run::engine_scope_line(true),
+        basis_line: camerata_ui_core::scan::inspection_run::engine_basis_line("batch"),
         deep_on: false,
         finder_backend: (ProjectFinder::Engine, ProjectBackend::Api),
     }

@@ -322,8 +322,9 @@ pub fn repo_sizes(
         .collect()
 }
 
-/// The pieces the agent finder would cut a repo into, with each piece's line count: build 1's
-/// planner over the same model-facing (redacted) text the room is built from.
+/// The pieces the agent finder would cut a repo into, with each piece's counted lines
+/// (`onboard::count::counted_lines`, the number `camerata count` states): build 1's planner over
+/// the same model-facing (redacted) text the room is built from.
 pub fn agent_finder_pieces(
     facts: &RepoScanFacts,
     force_pieces: Option<usize>,
@@ -332,7 +333,8 @@ pub fn agent_finder_pieces(
     let units = crate::ai_audit::agent_finder::pieces::units_for(&facts.repo, &files);
     let lines: std::collections::HashMap<&str, usize> = files
         .iter()
-        .map(|(p, text)| (p.as_str(), text.lines().count()))
+        // Counted lines (GitHub #336): the estimate prices the count's number, never blank lines.
+        .map(|(p, text)| (p.as_str(), crate::onboard::count::counted_lines(text)))
         .collect();
     crate::ai_audit::agent_finder::pieces::plan_pieces(
         &units,

@@ -1987,6 +1987,7 @@ html, body {
 .audit-cost-val { font-size: 22px; font-weight: 800; color: var(--ink); }
 .audit-cost-meta { font-size: 12px; color: var(--ink-faint); }
 .audit-cost-note { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-faint); }
+.audit-cost-basis { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-faint); }
 /* Deep-tier callout inside the cost note: amber + bold so the priciest option reads as a
    deliberate, expensive choice that's already baked into the figure above it. */
 .audit-cost-deep-note { color: #854d0e; font-weight: 600; }

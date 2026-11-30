@@ -4813,8 +4813,8 @@ problems never reads as one cause. Then:
 
 ### Cost and the estimate
 
-The finder stage is priced by a formula of three terms: a figure for each 1,000 lines, a figure for
-each piece and a figure for each joints call, with a low and a high multiple for the range
+The finder stage is priced by a formula of three terms: a figure for each 1,000 counted lines
+(section 6j: the number `camerata count` states), a figure for each piece and a figure for each joints call, with a low and a high multiple for the range
 (`AGENT_FINDER_*` in `crates/ui-core/src/scan.rs`). The constants are starting guesses. The cockpit
 shows a line for each repo ("finder stage about ... (range ... to ...), N piece(s)"). The
 group review, the fix stage and the duplicate check are not in the figure. See section 6j for how
@@ -5552,7 +5552,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). Writes nothing. Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
-| `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and non blank lines per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
+| `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
 | `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean] [--force]` | Write a demo review project into a data directory through the server's own stores. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
@@ -5624,6 +5624,38 @@ decisions, edits and Engine Check verdicts are `decisions/<project>.json`, `edit
 
 > Added 2026-11-18.
 
+### The counted line and the cost basis (GitHub #336)
+
+The one written definition of a counted line, used the same way by the count, the estimate, the
+quote, the report and the site:
+
+> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the estimate, the quote, the report and the site use its number.
+
+The code home is `crates/server/src/onboard/count.rs`: `COUNTED_LINE_DEFINITION` (the sentence above,
+which `crates/server/tests/counted_line_agreement_e2e.rs` holds TECHNICAL, USER_GUIDE, CLIENT_PACKAGE
+and the README to) and `counted_lines`, the one function that counts. Which files are read is
+`files::read_local_repo_files` (`WalkSink::classify`, the one place a walked file is classified, with
+the project's exclusion list from `onboard/scope.rs`), and every reason a file is not read is listed by
+`count::not_read_groups`. The report's `ScanReport::code_lines` (`propose::count_source_lines`, whose
+`non_blank_lines` calls `counted_lines`), the escalation budget per 1,000 counted lines and the agent
+finder's estimate (`preflight::agent_finder_pieces`, which counted blank lines too before #336) all
+count through it. The same e2e test pins that `camerata count`, the estimate (the pieces, the rows,
+the dollars and the repository size the app prices) and the report of a run with no model calls state
+the same counted lines on one fixture.
+
+**The cost basis.** Every cost estimate the app shows is at API prices, with the batch discount and the
+prompt caching the engine really applies, never the CLI backend's own prices.
+`ui_core::scan::priced_mode` is the mode the engine really runs (`estimate_mode`, then batch on the CLI
+backend, which cannot use Message Batches, as parallel), and `cockpit_run_estimate` prices it with the
+API backend's arithmetic whatever the project's backend. The label says its basis
+(`scan::inspection_run::engine_basis_line`): "At API prices with prompt caching. The batch discount is
+applied: the scan is half price." when the priced mode is batch, else "At API prices with prompt
+caching. The run is real time, so the scan is full price."; the agent finder's figure carries
+`AGENT_ESTIMATE_BASIS` ("At API prices. The finder stage is not batched: each piece is a live
+conversation."). Not changed by #336: the spend limit's reserve (`usage_meter`) and the command line
+pre-flight (`crates/cli/src/inspect_cmd/preflight.rs`) still price a CLI backend run with the CLI's
+own arithmetic (its plan only output is already labelled "projected, API prices").
+
 ### The pre-flight estimate
 
 Printed before the first model call (the command line prints it, the cockpit shows it on the scan
@@ -5651,7 +5683,7 @@ calibration, group review, fix and (when a clone rule is selected) clone judge m
 price the duplicate check. A model with no list price leaves its stage out of the figure, and the
 figure says so (the group review model is named when that happens).
 
-**The agent finder's estimate** is the formula of section 6e (per 1,000 lines, per piece, per joints
+**The agent finder's estimate** is the formula of section 6e (per 1,000 counted lines, per piece, per joints
 call, with a low and a high multiple). It is the finder stage alone: the group review, the fix stage
 and the duplicate check are extra. The cockpit shows it as a line under the estimate for each repo.
 Help text differences (the code is stated throughout this file): the `--calibration-model` help says "project-less model floor" (`main.rs`) while the default is Opus 5.5; the `integrity-gate --ledger` help names the old repo path of the ledger (section 6i); the outage rule of three failures in a row that must span 120 seconds is in a code comment (`run_health.rs`), not in the CLI help.

@@ -113,3 +113,88 @@ fn the_repo_line_shows_the_estimate_figures_and_the_range() {
         "acme/api: finder stage about $13.10 (range $7.86 to $23.58), 2 piece(s)"
     );
 }
+
+// ── GitHub #336: every shown estimate is at API prices ──────────────────────────────────────
+
+const SONNET_AT_API: PricedModel<'static> = PricedModel {
+    id: "claude-sonnet-5-5",
+    price_in: 3.0,
+    price_out: 15.0,
+};
+
+fn acme_repo() -> RunRepoInput {
+    RunRepoInput {
+        repo: "acme/api".into(),
+        code_chars: 400_000,
+        files: 60,
+        selected: 40,
+        multi_option_selected: 4,
+        routing_groups: 1,
+    }
+}
+
+fn run_flags(backend: ProjectBackend) -> RunFlags {
+    RunFlags {
+        deep: false,
+        backend,
+        terse_output: true,
+    }
+}
+
+fn shown(mode: &str, backend: ProjectBackend) -> AuditEstimate {
+    cockpit_run_estimate(
+        &[acme_repo()],
+        mode,
+        SONNET_AT_API,
+        SONNET_AT_API,
+        None,
+        None,
+        run_flags(backend),
+    )
+}
+
+#[test]
+fn the_mode_priced_is_the_mode_the_engine_really_runs() {
+    assert_eq!(priced_mode("auto", ProjectBackend::Api), "batch");
+    assert_eq!(priced_mode("job", ProjectBackend::Api), "batch");
+    assert_eq!(priced_mode("batch", ProjectBackend::Api), "batch");
+    assert_eq!(priced_mode("auto", ProjectBackend::Cli), "parallel");
+    // The CLI backend cannot use Message Batches: the scan runs in real time, so no discount.
+    assert_eq!(priced_mode("batch", ProjectBackend::Cli), "parallel");
+    assert_eq!(priced_mode("sequential", ProjectBackend::Cli), "sequential");
+}
+
+#[test]
+fn a_cli_backend_project_is_shown_the_estimate_at_api_prices_never_command_line_prices() {
+    let at_api = shown("parallel", ProjectBackend::Api);
+    let on_cli = shown("parallel", ProjectBackend::Cli);
+    assert!(
+        (on_cli.dollars - at_api.dollars).abs() < 1e-9,
+        "the CLI backend's project is shown ${:.4}, API prices are ${:.4}",
+        on_cli.dollars,
+        at_api.dollars
+    );
+    // The command line arithmetic is a different figure, so the test can tell.
+    let command_line = estimate_run_cost_by_repo(
+        &[acme_repo()],
+        "parallel",
+        &RunModels {
+            scan: SONNET_AT_API,
+            calibration: SONNET_AT_API,
+            group_review: None,
+            fix: None,
+            clone_judge: None,
+        },
+        run_flags(ProjectBackend::Cli),
+    );
+    assert!(command_line.dollars > at_api.dollars + 1e-6);
+}
+
+#[test]
+fn batch_selected_on_the_cli_backend_is_priced_as_the_real_time_run_it_becomes() {
+    let on_cli = shown("batch", ProjectBackend::Cli);
+    let real_time = shown("parallel", ProjectBackend::Api);
+    assert!((on_cli.dollars - real_time.dollars).abs() < 1e-9);
+    // On the API backend batch is the half-price scan, so it is cheaper.
+    assert!(shown("batch", ProjectBackend::Api).dollars < real_time.dollars);
+}
