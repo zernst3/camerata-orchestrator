@@ -22,7 +22,7 @@ mod unfold;
 
 pub use build::{
     build_tree, engine_outlier_reasons, is_thrown_out_id, kind_of, resolve_rule_categories,
-    unplaced_summary, THROWN_OUT_SUFFIX,
+    unplaced_summary, THROWN_OUT_SUFFIX, UNPLACED_SEGMENT,
 };
 pub use collapse::{collapse_identical, mark_located, same_place, CollapseOutcome, CollapsedRow};
 pub use fixes::{
@@ -36,8 +36,8 @@ pub use mapping::{
 };
 pub use places::{
     class_of_fix, class_of_place, is_place_row, merge_places, merge_places_where, place_id_of,
-    place_key, places_for, places_of, FixClass, FixOrder, Place, PlaceClass, PlaceMergeBlock,
-    PlaceNode, PlaceRow, PLACE_MERGE_STAGE, PLACE_PREFIX,
+    place_key, place_subject, place_subject_of, places_for, places_of, FixClass, FixOrder, Place,
+    PlaceClass, PlaceMergeBlock, PlaceNode, PlaceRow, PLACE_MERGE_STAGE, PLACE_PREFIX,
 };
 pub use types::{
     DuplicateLink, FlaggedBy, GroupRole, NodeCounts, NodeEscalation, NodeKind, NodeLevel, Outlier,

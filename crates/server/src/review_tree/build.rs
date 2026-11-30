@@ -60,6 +60,22 @@ pub fn resolve_rule_categories(placements: &[RulePlacement]) -> HashMap<String, 
         .collect()
 }
 
+/// The label and cause of the dependency rule's `unplaced` sub-group: advisory rows that name no
+/// package, so no upgrade can be named for them. The group reviewer does not place them.
+const DEPENDENCY_UNPLACED_LABEL: &str = "Advisories with no package named";
+const DEPENDENCY_UNPLACED_CAUSE: &str = "These advisory rows name no package and version, so no \
+    upgrade can be named for them. Check the advisory source for each one.";
+
+/// The summary of the dependency rule's `unplaced` sub-group.
+fn dependency_unplaced_summary(count: usize) -> String {
+    if count == 1 {
+        "1 advisory row names no package and version, so no upgrade can be named for it."
+            .to_string()
+    } else {
+        format!("{count} advisory rows name no package and version, so no upgrade can be named for them.")
+    }
+}
+
 /// The last path segment of a rule's `unplaced` sub-group id (`sub:<rule>/unplaced`): the sites
 /// the group reviewer's sub-groups did not name.
 pub const UNPLACED_SEGMENT: &str = "unplaced";
@@ -267,7 +283,13 @@ pub fn build_tree(
         rule_ids.sort();
         rule_ids.dedup();
         let old = prev_nodes.get(id);
+        let dependency_unplaced =
+            *ordinal == u32::MAX && rule.as_str() == crate::dep_audit::DEP_AUDIT_RULE_NODE;
         let (label, cause) = match old {
+            _ if dependency_unplaced => (
+                DEPENDENCY_UNPLACED_LABEL.to_string(),
+                Some(DEPENDENCY_UNPLACED_CAUSE.to_string()),
+            ),
             Some(o) => (o.label.clone(), o.cause.clone()),
             None if *ordinal == 0 => (RESIDUAL_LABEL.to_string(), None),
             None if *ordinal == u32::MAX => (UNPLACED_LABEL.to_string(), None),
@@ -275,7 +297,12 @@ pub fn build_tree(
         };
         // The `unplaced` sub-group has no model summary: its summary is a fixed sentence naming
         // how many sites are in it, so it always agrees with the rows (A15).
-        let (summary, summary_source) = if *ordinal == u32::MAX {
+        let (summary, summary_source) = if dependency_unplaced {
+            (
+                Some(dependency_unplaced_summary(keys.len())),
+                TextSource::Model,
+            )
+        } else if *ordinal == u32::MAX {
             (Some(unplaced_summary(keys.len())), TextSource::Model)
         } else {
             (

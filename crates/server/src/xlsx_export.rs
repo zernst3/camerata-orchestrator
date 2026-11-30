@@ -83,9 +83,9 @@ use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::ScanReport;
 use crate::report_export::{
     category_for, category_for_finding, citation_for_finding, classify, client_headline_and_detail,
-    effective_bucket, effort_hours_bounds, finding_key, hedge_confidence, is_hedged,
-    normalize_severity, provenance_tier_rank, resolve_citation, resolve_effort,
-    sanitize_report_findings, title_for_finding, Disposition, ReportOptions, ReviewedReport,
+    effort_hours_bounds, finding_key, hedge_confidence, is_hedged, normalize_severity,
+    provenance_tier_rank, resolve_citation, resolve_effort, sanitize_report_findings,
+    title_for_finding, Disposition, ReportOptions, ReviewedReport,
 };
 
 // ── Row model (the intermediate shape shared by every findings-style sheet) ────────
@@ -113,6 +113,9 @@ pub struct FindingRow {
     path: String,
     line: usize,
     rule_id: String,
+    /// The package of a dependency advisory row (empty for any other row): part of the place key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    place_subject: String,
     category: String,
     /// `"do_now"` | `"do_next"` | `"plan"` | `"accepted"` | `"informational"` | `"held"` (C5-4;
     /// matches [`effective_bucket`] — C3-6), or empty for a false-positive row (a FP has no
@@ -176,6 +179,11 @@ pub struct FindingRow {
     /// kept as demotions of this row. A Fix lists them as rules of its own.
     #[serde(skip)]
     also_match_ids: Vec<String>,
+    /// The rule ids of the rules folded into this row under a rule of their own whose standard fix
+    /// text the row's `fix` carries (#586). The release check reads this, not the prose. Absent
+    /// when the row has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fix_merged_rules: Vec<String>,
     status: String,
     snippet: String,
     detail: String,
@@ -202,7 +210,7 @@ pub struct FindingRow {
     /// `fix` with its code-span backticks intact (not in the wire contract). Skipped.
     #[serde(skip)]
     fix_raw: Option<String>,
-    /// The rule's AUTHORED, client-facing remediation text (see [`crate::report_export::resolve_fix_for_row`]), with this
+    /// The rule's AUTHORED, client-facing remediation text (see [`crate::report_export::resolve_fix_for_row_chosen`]), with this
     /// finding's placeholder tokens already substituted — SECONDARY context now that
     /// `fix_specific` above is the primary fix. `None` — rendered as a blank cell / JSON
     /// `null`, never fabricated and never `directive` — when the rule's default option has no
@@ -333,6 +341,19 @@ struct DepRow {
     ownership: String,
     /// W33: the realistic action when the CVE is not yet fixable; empty when it is (upgrade).
     action: String,
+    /// The engine's status word for the row, the one the All problems rows carry as `status`
+    /// (`carried-baseline` or `waived-inline` for a suppressed row). Left out while the row is
+    /// active, so an export written before the field has the same shape.
+    #[serde(default, skip_serializing_if = "status_is_active")]
+    status: String,
+    /// The advisory's id (`GHSA-...`), to count an advisory found in two lockfiles once. Not
+    /// exported: the Dependencies sheet has one row for each advisory in each lockfile.
+    #[serde(skip)]
+    advisory_id: String,
+}
+
+fn status_is_active(status: &String) -> bool {
+    status.is_empty() || status == crate::finding_status::ACTIVE
 }
 
 /// One row of the `Coverage` sheet: an audited rule id, uncapped (the PDF's what's-healthy
@@ -504,6 +525,12 @@ fn partition_rows_for(
                 action: crate::ownership::ownership_action(ownership)
                     .unwrap_or("")
                     .to_string(),
+                status: f.status.clone(),
+                advisory_id: f
+                    .captures
+                    .get(crate::dep_audit::ADVISORY_CAPTURE)
+                    .cloned()
+                    .unwrap_or_else(|| f.detail.clone()),
             });
             continue;
         }
@@ -574,11 +601,12 @@ fn partition_rows_for(
         // markdown backticks dropped. The PDF keeps the backticks and sets them as mono.
         // R1-3: kind-aware, so a deviation row falls back to the rule's default option's
         // remediation here exactly as in the PDF data.
-        let fix_raw = crate::report_export::resolve_fix_for_row(
+        let fix_raw = crate::report_export::resolve_fix_for_row_chosen(
             &f.rule_id,
             corpus,
             f,
             chosen_option_for_rule,
+            chosen_options,
         )
         .map(|s| crate::report_export::fix_text::prepare(&s));
         let fix = fix_raw
@@ -610,13 +638,14 @@ fn partition_rows_for(
             // gate here to hold it out of an action tier). C5-8 extends this same shared call
             // with a "has a fix" check, so `chosen_option_for_rule` (already computed above for
             // `fix`/`headline`/`detail`) is threaded through here too.
-            let bucket = effective_bucket(
+            let bucket = crate::report_export::effective_bucket_with(
                 f,
                 disposition,
                 &severity,
                 corpus,
                 report.test_file_count,
                 chosen_option_for_rule,
+                chosen_options,
             );
             let confirmed = wire.map(|d| d.confirmed_by_client).unwrap_or(false);
             // A merged row exports with a pointer to the row it was merged into.
@@ -634,6 +663,7 @@ fn partition_rows_for(
                 corpus,
                 report.test_file_count,
                 chosen_option_for_rule,
+                chosen_options,
                 bucket,
             )
             .map(str::to_string);
@@ -648,6 +678,7 @@ fn partition_rows_for(
             path: f.path.clone(),
             line: f.line,
             rule_id: f.rule_id.clone(),
+            place_subject: crate::review_tree::place_subject(f).to_string(),
             category,
             bucket,
             disposition_kind,
@@ -677,6 +708,15 @@ fn partition_rows_for(
             also_legacy: crate::report_export::also_matches_titles(&f.also_matches, corpus)
                 .join(", "),
             also_match_ids: f.also_matches.clone(),
+            fix_merged_rules: crate::report_export::merged_rule_fix_parts(
+                &f.rule_id,
+                corpus,
+                f,
+                chosen_options,
+            )
+            .into_iter()
+            .map(|m| m.rule_id)
+            .collect(),
             status: f.status.clone(),
             snippet: cap_snippet_for_workbook(&f.snippet),
             detail,
@@ -1260,6 +1300,9 @@ enum KindSheet {
 }
 
 impl crate::review_tree::PlaceRow for FindingRow {
+    fn place_subject(&self) -> &str {
+        &self.place_subject
+    }
     fn place_repo(&self) -> &str {
         &self.repo
     }
@@ -1304,9 +1347,13 @@ pub(crate) struct CountRow {
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
     pub rule_id: String,
+    pub place_subject: String,
 }
 
 impl crate::review_tree::PlaceRow for CountRow {
+    fn place_subject(&self) -> &str {
+        &self.place_subject
+    }
     fn place_repo(&self) -> &str {
         &self.repo
     }
@@ -1374,6 +1421,7 @@ pub(crate) fn counting_view(
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             rule_id: r.rule_id.clone(),
+            place_subject: r.place_subject.clone(),
         })
         .collect();
     CountingView {
@@ -2374,7 +2422,7 @@ pub fn build_workbook_with_counts(
         .coverage_notes
         .iter()
         .filter(|n| n.tool == "osv-scanner")
-        .map(|n| n.message.clone())
+        .map(|n| crate::dep_audit::client_note_message(&n.message))
         .collect();
     let gaps = crate::report_export::coverage_gaps::coverage_gaps(report);
     let patterns_json = crate::report_export::patterns_across_services_json(
@@ -2419,7 +2467,13 @@ pub fn build_workbook_with_counts(
         sheets::needs_a_decision_table(&lay),
         sheets::conventions_table(&convention_rows, &lay),
         sheets::departures_table(&deviation_groups, &lay),
-        sheets::dependencies_table(&sorted_deps),
+        sheets::dependencies_table(
+            &sorted_deps,
+            crate::report_export::audited_dependencies_note(
+                report.ledger.audited_dependency_files(),
+                report.repos.len() > 1,
+            ),
+        ),
         sheets::rules_checked_table(&coverage_rows, &rules_applied_rows, &lay, corpus),
     ];
     if let Some(patterns) = &patterns_json {
@@ -2641,6 +2695,34 @@ pub struct FindingsExport {
     pub fixes: Vec<crate::review_tree::FixNode>,
 }
 
+/// The Place ids of the rows shown at critical severity once the rule corpus's own bounds are
+/// applied to each row (`corpus`; none loaded applies the bounds that need no rule). The release
+/// gate holds each of these to a decision ([`crate::release_gate::needs_decision`]); a review
+/// screen lists them too. The same bound function the exporters partition with
+/// ([`crate::severity_bounds::bounded_severity`]), applied row by row, so the screen does not
+/// build the whole findings export.
+pub(crate) fn shown_critical_site_ids_of(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> ShownCritical {
+    let mut shown = ShownCritical::default();
+    for f in &reviewed.report().findings {
+        if crate::severity_bounds::bounded_severity(f, corpus) == "critical" {
+            shown.ids.insert(crate::report_export::site_id(&f.site_key));
+            shown.keys.insert(f.site_key.clone());
+        }
+    }
+    shown
+}
+
+/// The rows shown at critical severity, by Place id (what the gate reads) and by site key (what a
+/// review screen reads).
+#[derive(Debug, Default)]
+pub(crate) struct ShownCritical {
+    pub ids: std::collections::HashSet<String>,
+    pub keys: std::collections::HashSet<String>,
+}
+
 impl FindingsExport {
     /// The Place ids ([`crate::report_export::RowFacts::site_id`]) of the rows shown at critical
     /// severity: the severity the PDF and the workbook print, with every bound applied. The release
@@ -2706,6 +2788,9 @@ pub struct OpenSiteJson {
     pub rule_id: String,
     pub path: String,
     pub line: usize,
+    /// The package, when the place is an advisory's ([`crate::review_tree::place_subject`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub place_subject: String,
     /// The severity of the ruled-out row that carries the place (its host's), never lower: the
     /// counts file the place under it (fail closed).
     pub severity: String,
@@ -2737,6 +2822,7 @@ fn open_beside_ruled_out(reviewed: &ReviewedReport) -> Vec<OpenSiteJson> {
                     rule_id: site.rule_id.clone(),
                     path: site.path.clone(),
                     line: site.line,
+                    place_subject: String::new(),
                     severity: row.severity.clone(),
                 });
             }
@@ -2748,6 +2834,12 @@ fn open_beside_ruled_out(reviewed: &ReviewedReport) -> Vec<OpenSiteJson> {
                     rule_id: rule.clone(),
                     path: row.path.clone(),
                     line: row.line,
+                    place_subject: crate::review_tree::place_subject_of(
+                        if row.rule_id == *rule { rule } else { "" },
+                        row.line,
+                        &row.snippet,
+                    )
+                    .to_string(),
                     severity: row.severity.clone(),
                 });
             }
@@ -2980,6 +3072,7 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod dependency_place;
     mod export_scale;
     mod related_citation;
 
@@ -6022,6 +6115,51 @@ mod tests {
             shared.contains("src/orders.rs:12"),
             "the workbook names the collapsed source's own line"
         );
+    }
+
+    /// #586 check 1: a finding the collapse folded into a row of another rule is still listed in
+    /// the workbook and in the data the PDF is drawn from, under its OWN rule id and location.
+    #[test]
+    fn a_row_merged_into_another_rule_is_listed_with_its_own_rule_and_location() {
+        let mut floor = finding("SEC-NO-RAW-SQL-CONCAT-1", "src/orders.rs", 10, "high");
+        floor.snippet = "let q = format!(\"SELECT {}\", id);".to_string();
+        let merged_rule = "camerata.security.sql-string-concat-python";
+        let mut tool = finding(merged_rule, "src/orders.rs", 12, "high");
+        tool.snippet = floor.snippet.clone();
+        tool.preview = true;
+        tool.preview_tool = Some("semgrep".to_string());
+        let collapsed = crate::review_tree::collapse_identical(
+            vec![floor, tool],
+            &crate::review_tree::ToolMap::builtin(),
+        );
+        assert_eq!(collapsed.rows.len(), 1);
+        assert_ne!(
+            collapsed.rows[0].rule_id, merged_rule,
+            "the survivor is the other rule"
+        );
+        let report = report_with(collapsed.rows, vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
+        let reviewed = crate::report_export::ReviewedReport::unreviewed(
+            &report.clone().seal(),
+            &HashMap::new(),
+        );
+        let json = crate::report_export::build_report_json(&reviewed, None, &empty_opts());
+        let wire = serde_json::to_string(&json).unwrap();
+        assert!(
+            wire.contains(merged_rule),
+            "the PDF data names the merged rule: {wire}"
+        );
+        assert!(wire.contains("src/orders.rs"), "and its location");
+        let export = build_findings_export(&reviewed, None, &json, &HashMap::new());
+        let row = serde_json::to_value(&export.findings[0]).unwrap();
+        assert_eq!(row["flagged_by"][0]["rule_id"], merged_rule);
+        assert_eq!(row["flagged_by"][0]["line"], 12);
+        let xlsx = build_workbook(&reviewed, None, &empty_opts()).unwrap();
+        let shared = read_zip_entry(&xlsx, "xl/sharedStrings.xml");
+        assert!(
+            shared.contains(merged_rule),
+            "the workbook names the merged rule"
+        );
+        assert!(shared.contains("src/orders.rs:12"), "and its own line");
     }
 
     /// req_c6: a rule that FIRED and was merged away as a group member must never render

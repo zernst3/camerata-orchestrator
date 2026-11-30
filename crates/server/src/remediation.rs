@@ -355,7 +355,20 @@ async fn compute(
     // (junk, unverified evidence, restored with no decision, merged with no decision). A row the
     // seal throws out is not a row; a row the reviewer put back is.
     let (_, reviewed) = crate::edits::routes::review_of(state, &project.id, &entry);
-    let awaiting = crate::release_gate::holds::hold_set(&reviewed).awaiting_a_ruling;
+    // The work set leaves out rows awaiting a ruling, rows a rule raises to critical at export
+    // included, so a corpus that did not read in full stops it rather than letting such a row in.
+    let corpus = match crate::routes::load_review_corpus_strict().await {
+        Ok(corpus) => corpus,
+        Err(message) => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({ "error": message })),
+            )
+                .into_response());
+        }
+    };
+    let awaiting =
+        crate::release_gate::holds::hold_set_with(&reviewed, Some(&corpus)).awaiting_a_ruling;
     let (held, sound): (Vec<Finding>, Vec<Finding>) = reviewed
         .report()
         .findings

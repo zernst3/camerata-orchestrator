@@ -93,8 +93,13 @@ pub(super) fn place_classes(
     place_rows(rows)
         .into_iter()
         .map(|p| {
-            let (repo, path, line, rule) =
-                crate::review_tree::place_key(&p.rep.repo, &p.rep.path, p.rep.line, &p.rep.rule_id);
+            let (repo, path, line, rule) = crate::review_tree::place_key(
+                &p.rep.repo,
+                &p.rep.path,
+                p.rep.line,
+                &p.rep.rule_id,
+                &p.rep.place_subject,
+            );
             (
                 (repo.to_string(), path.to_string(), line, rule.to_string()),
                 crate::review_tree::class_of_place(p.members.iter().map(|m| m.bucket)),
@@ -133,9 +138,12 @@ pub(super) fn fixes_with_problems(
         })
         .filter(|id| !id.is_empty())
         .collect();
+    // An advisory the baseline or an inline waiver carries is no change to make, like any other
+    // suppressed row; a Fix of only such advisories is not a Fix to do.
     ids.extend(
         sorted_deps
             .iter()
+            .filter(|d| !crate::finding_status::is_suppressed(&d.status))
             .map(|d| d.facts.fix_id.clone())
             .filter(|id| !id.is_empty()),
     );
@@ -166,8 +174,12 @@ pub(super) struct Layout<'a> {
     pub first_problem_of_fix: HashMap<String, u32>,
     /// Rule id to the first row of its problems on All problems.
     pub first_problem_of_rule: HashMap<String, u32>,
-    /// Fix id to the first row of its advisories on Dependencies.
+    /// Fix id to the first row on Dependencies of an advisory still to fix (never a carried or
+    /// waived one).
     pub first_dep_of_fix: HashMap<String, u32>,
+    /// Fix id to how many distinct advisories of it are still to fix: an advisory found in two
+    /// lockfiles counts once.
+    pub open_advisories_of_fix: HashMap<String, usize>,
     /// Rule id to the Place id of its first convention row, for rules that only hold conventions.
     pub convention_place_of_rule: HashMap<String, String>,
     /// Rules that hold rows which could not be completed.
@@ -186,13 +198,22 @@ impl<'a> Layout<'a> {
         // A fix is a fix only when something on All problems or Dependencies belongs to it.
         let with_problems = fixes_with_problems(rows, sorted_deps);
         let mut first_dep_of_fix = HashMap::new();
+        let mut open_advisories: HashMap<String, std::collections::HashSet<&str>> = HashMap::new();
         for (i, d) in sorted_deps.iter().enumerate() {
-            if !d.facts.fix_id.is_empty() {
+            if !d.facts.fix_id.is_empty() && !crate::finding_status::is_suppressed(&d.status) {
                 first_dep_of_fix
                     .entry(d.facts.fix_id.clone())
                     .or_insert(i as u32 + 1);
+                open_advisories
+                    .entry(d.facts.fix_id.clone())
+                    .or_default()
+                    .insert(d.advisory_id.as_str());
             }
         }
+        let open_advisories_of_fix: HashMap<String, usize> = open_advisories
+            .into_iter()
+            .map(|(fix, ids)| (fix, ids.len()))
+            .collect();
         let plan: Vec<&FixFacts> = all_groups
             .iter()
             .filter(|g| with_problems.contains(g.id.as_str()))
@@ -280,6 +301,7 @@ impl<'a> Layout<'a> {
             first_problem_of_fix,
             first_problem_of_rule,
             first_dep_of_fix,
+            open_advisories_of_fix,
             convention_place_of_rule,
             not_checked_rules,
         }
@@ -924,6 +946,16 @@ pub(super) fn needs_a_decision_table(lay: &Layout) -> Table {
 
 // ── The fix plan ────────────────────────────────────────────────────────────────────────
 
+/// The text of the Fix plan link to a dependency Fix: how many advisories are still to fix.
+pub(super) fn dependency_go_text(advisories: usize) -> String {
+    let word = if advisories == 1 {
+        "advisory"
+    } else {
+        "advisories"
+    };
+    format!("{advisories} {word}")
+}
+
 pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
     let mut table = Table::new(
         v::FIX_PLAN,
@@ -973,15 +1005,9 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                 Some(row) => Cell::link(
                     v::DEPENDENCIES,
                     *row,
-                    format!(
-                        "{} {}",
-                        g.open_site_total,
-                        if g.open_site_total == 1 {
-                            "advisory"
-                        } else {
-                            "advisories"
-                        }
-                    ),
+                    // The advisories still to fix, as listed on the Dependencies sheet: not the
+                    // places (`open_site_total`), which count one package in a lockfile once.
+                    dependency_go_text(lay.open_advisories_of_fix.get(&g.id).copied().unwrap_or(0)),
                 ),
                 None => Cell::Empty,
             },
@@ -1163,7 +1189,7 @@ fn dep_action(row: &DepRow) -> String {
     }
 }
 
-pub(super) fn dependencies_table(sorted: &[DepRow]) -> Table {
+pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>) -> Table {
     let mut table = Table::new(
         v::DEPENDENCIES,
         vec![
@@ -1206,6 +1232,7 @@ pub(super) fn dependencies_table(sorted: &[DepRow]) -> Table {
         table.rows.push(c.assemble(&table.cols));
     }
     table.empty_note = Some("No known vulnerable dependencies were found.".into());
+    table.header_note = audited_note;
     table
 }
 
@@ -1837,7 +1864,7 @@ pub(crate) fn problem_counts<'a>(
     let mut worst: BTreeMap<Key, usize> = BTreeMap::new();
     for r in rows.filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings) {
         let (repo, path, line, rule) =
-            crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id);
+            crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id, &r.place_subject);
         let key = (
             repo.to_string(),
             path.to_string(),
@@ -2018,6 +2045,14 @@ pub(super) fn write_start_here(
     ws.write_text(r, 0, v::P_WHAT_WE_CHECKED)?;
     ws.write_text(r, 1, &facts.coverage_summary)?;
     r += 1;
+    // An inspection finished by a rerun or recheck on another build names both builds and what
+    // ran again: the same sentence "How this was done" carries in the PDF.
+    if let Some(rerun) = report.ledger.rerun() {
+        ws.write_text(r, 0, v::P_HOW_THIS_WAS_DONE)?;
+        ws.write_text_with_format(r, 1, rerun.report_sentence(), &wrap)?;
+        ws.set_row_height(r, 80)?;
+        r += 1;
+    }
     // What a person read and the review budget: the PDF's words, so a blank Reviewed in person
     // cell is explained.
     ws.write_text(r, 0, v::H_REVIEWED_IN_PERSON)?;

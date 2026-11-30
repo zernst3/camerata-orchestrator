@@ -61,7 +61,7 @@ pub fn problems(
     if let Some(file) = reviewed.engine_check().unreadable_file() {
         problems.push(Problem::new(
             file,
-            "Engine Check file",
+            super::report::ENGINE_CHECK_FILE_LOCATION,
             format!(
                 "the Engine Check file {file} cannot be read or parsed, so the gate cannot tell \
                  which findings the Engine Check said No to. Restore the file (a damaged one is \

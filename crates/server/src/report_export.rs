@@ -116,6 +116,12 @@ pub struct ReportOptions {
     /// Server-populated, never client-supplied (`serde(skip)`).
     #[serde(skip)]
     pub internal: bool,
+    /// The folders on the operator's machine that hold a clone or a scan copy of the project's
+    /// repos. The release gate refuses a client package that names one of them, beside the home
+    /// directory, the state folders and the temp folder it works out for itself. Server-populated,
+    /// never client-supplied (`serde(skip)`); empty for a caller that knows none.
+    #[serde(skip)]
+    pub operator_roots: Vec<std::path::PathBuf>,
 }
 
 /// Env var that makes `camerata inspect` write the operator's triage log beside the export zip
@@ -300,8 +306,13 @@ pub(crate) fn sanitize_finding_text(finding: &Finding) -> Finding {
     // Zero-width characters are stripped and secrets redacted below; nothing is rewritten.
     f.snippet = strip_zero_width(&f.snippet).into_owned();
     f.detail = client_detail(&strip_zero_width(&f.detail));
-    for v in f.captures.values_mut() {
+    for (name, v) in f.captures.iter_mut() {
         *v = strip_zero_width(v).into_owned();
+        // The severity notes are model-written prose the exporters print: the same house
+        // punctuation as every other model-written field, at this one ingestion point.
+        if name == crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE {
+            *v = client_prose(v);
+        }
     }
     // The three free-text fields this sanitizer used to miss, all of which reach the client:
     // the model-written fix (`fix_specific`), every absorbed evidence site's snippet, and the
@@ -573,6 +584,10 @@ pub(crate) fn waiting_reason(
 
 /// [`waiting_reason`] for one finding: the three gates computed from the finding itself, so the
 /// workbook reads the same reason the PDF's held rows print.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the row, its gates' inputs and the project's chosen options"
+)]
 pub(crate) fn row_waiting_reason(
     finding: &Finding,
     disposition: Disposition,
@@ -580,17 +595,19 @@ pub(crate) fn row_waiting_reason(
     corpus: Option<&camerata_rules::RuleSet>,
     test_file_count: usize,
     chosen_option: Option<&str>,
+    chosen_options: &std::collections::HashMap<String, String>,
     bucket: &str,
 ) -> Option<&'static str> {
     waiting_reason(
         is_uncited_ai_finding(finding, corpus),
-        is_action_row_missing_a_fix(
+        is_action_row_missing_a_fix_with(
             finding,
             disposition,
             severity,
             corpus,
             test_file_count,
             chosen_option,
+            chosen_options,
         ),
         is_action_row_missing_an_estimate(
             finding,
@@ -913,13 +930,14 @@ pub fn build_report_json_with_counts(
             .get(&f.rule_id.to_ascii_uppercase())
             .map(String::as_str);
         let gate_uncited = is_uncited_ai_finding(f, corpus);
-        let gate_no_fix = is_action_row_missing_a_fix(
+        let gate_no_fix = is_action_row_missing_a_fix_with(
             f,
             *disposition,
             severity,
             corpus,
             report.test_file_count,
             chosen_option_for_rule,
+            &opts.chosen_options,
         );
         // C6-B4: computed independently (same pattern as `gate_no_fix` just above) purely so
         // the headline below can say WHICH held-for-review reason applied — `effective_bucket`
@@ -934,13 +952,14 @@ pub fn build_report_json_with_counts(
             report.test_file_count,
             chosen_option_for_rule,
         );
-        let bucket = effective_bucket(
+        let bucket = effective_bucket_with(
             f,
             *disposition,
             severity,
             corpus,
             report.test_file_count,
             chosen_option_for_rule,
+            &opts.chosen_options,
         );
         // C4-P2: `title_for_finding` (not a bare corpus-or-rule_id join) so an AI-tier finding
         // grounded via the P3 class fallback gets a human-readable title too, instead of a
@@ -1119,26 +1138,28 @@ pub fn build_report_json_with_counts(
                 // consider", never "Open (recommended: Later)". `effective_bucket` is the SAME
                 // call the matrix-building pass above makes for this finding, so the two can
                 // never compute a different answer for the same row.
-                let bucket = effective_bucket(
+                let bucket = effective_bucket_with(
                     f,
                     *disposition,
                     severity,
                     corpus,
                     report.test_file_count,
                     chosen_option_for_rule,
+                    &opts.chosen_options,
                 );
                 // C5-8: a no-fix-held row still appears here — same rule, same group, just this
                 // one site's `bucket` is `"held"` instead of an action tier. Disclose WHY in its
                 // own headline too, not only via `disposition_label`'s generic held-for-review
                 // wording, so a reader scanning this site within its rule's curated group sees
                 // the concrete reason right next to it.
-                let gate_no_fix = is_action_row_missing_a_fix(
+                let gate_no_fix = is_action_row_missing_a_fix_with(
                     f,
                     *disposition,
                     severity,
                     corpus,
                     report.test_file_count,
                     chosen_option_for_rule,
+                    &opts.chosen_options,
                 );
                 // C6-B4: same disclosure pattern as `gate_no_fix` just above — see that gate's
                 // sibling-ordering note in the matrix-bucketing loop for why `gate_no_fix` wins
@@ -1239,8 +1260,13 @@ pub fn build_report_json_with_counts(
                     // `fix_for_this_finding`, so the template's secondary line only ever adds
                     // information, never echoes the primary line back.
                     fix: {
-                        let generic =
-                            resolve_fix_for_row(&rule_id, corpus, f, chosen_option_for_rule);
+                        let generic = resolve_fix_for_row_chosen(
+                            &rule_id,
+                            corpus,
+                            f,
+                            chosen_option_for_rule,
+                            &opts.chosen_options,
+                        );
                         if generic == specific_fix {
                             None
                         } else {
@@ -1250,8 +1276,13 @@ pub fn build_report_json_with_counts(
                     // D8: the label beside the fix, from the same two facts the fields above
                     // were built from (the specific fix and the rule's own authored one).
                     fix_type: {
-                        let authored =
-                            resolve_fix_for_row(&rule_id, corpus, f, chosen_option_for_rule);
+                        let authored = resolve_fix_for_row_chosen(
+                            &rule_id,
+                            corpus,
+                            f,
+                            chosen_option_for_rule,
+                            &opts.chosen_options,
+                        );
                         fix_type_label(
                             f,
                             specific_fix.is_some(),
@@ -1617,7 +1648,7 @@ pub fn build_report_json_with_counts(
         .coverage_notes
         .iter()
         .filter(|n| n.tool == "osv-scanner")
-        .map(|n| n.message.clone())
+        .map(|n| crate::dep_audit::client_note_message(&n.message))
         .collect();
     // M11: "clean" means checked and nothing found. A dependency audit that did not run (no
     // network, a timeout, an unreadable result) or that left manifests unaudited used to leave
@@ -1633,6 +1664,9 @@ pub fn build_report_json_with_counts(
             .filter(|n| n.tool == "osv-scanner")
             .all(crate::dep_audit::note_proves_clean);
     let (dep_summary_line, dep_worst, dep_more_line) = dependency_summary(&dep_rows);
+    let audited_files = report.ledger.audited_dependency_files();
+    let (checked_line, checked_listed, checked_more_line) =
+        audited_dependency_summary(audited_files, report.repos.len() > 1);
     let dependency_snapshot = DependencySnapshotJson {
         rows: dep_rows,
         coverage_notes: dep_coverage_notes,
@@ -1640,6 +1674,17 @@ pub fn build_report_json_with_counts(
         summary_line: dep_summary_line,
         worst: dep_worst,
         more_line: dep_more_line,
+        audited_files: audited_files
+            .iter()
+            .map(|f| AuditedDependencyFileJson {
+                repo: f.repo.clone(),
+                path: f.path.clone(),
+                vendored: f.vendored,
+            })
+            .collect(),
+        checked_line,
+        checked_listed,
+        checked_more_line,
     };
 
     // ── Executive summary ──────────────────────────────────────────────────────
@@ -1720,8 +1765,7 @@ pub fn build_report_json_with_counts(
     // The box lists only places that are First by the one place rule: a do-now row at a place
     // another row holds for a decision is not First, so the box is empty exactly when no problem
     // is First.
-    let mut buckets_at: std::collections::HashMap<(&str, &str, usize, &str), Vec<&str>> =
-        std::collections::HashMap::new();
+    let mut buckets_at: std::collections::HashMap<_, Vec<&str>> = std::collections::HashMap::new();
     for f in matrix
         .do_now
         .iter()
@@ -1733,7 +1777,11 @@ pub fn build_report_json_with_counts(
     {
         buckets_at
             .entry(crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .or_default()
             .push(f.bucket.as_str());
@@ -1744,7 +1792,11 @@ pub fn build_report_json_with_counts(
         }
         let first_place = buckets_at
             .get(&crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .is_some_and(|b| {
                 crate::review_tree::class_of_place(b.iter().copied())
@@ -2051,7 +2103,19 @@ pub fn build_report_json_with_counts(
         excluded_false_positive: counts.rows.ruled_out,
         held_for_review: held_for_review_total,
         next_steps: counts_prose::next_steps(counts, multi_repo, review_state, opts.internal),
-        deterministic_note: deterministic_note_for(method_facts.finder),
+        deterministic_note: {
+            let base = deterministic_note_for(method_facts.finder);
+            let base = if pom_checked(report.ledger.audited_dependency_files()) {
+                format!("{base} {MAVEN_DECLARED_ONLY}")
+            } else {
+                base
+            };
+            // A rerun of the deterministic stages on another build (#588) names both builds.
+            match report.ledger.rerun() {
+                Some(rerun) => format!("{base} {}", rerun.report_sentence()),
+                None => base,
+            }
+        },
         ai_tier_note: ai_tier_note_for(
             review_state,
             coverage_gaps::repos_without_ai_review(report).len(),
@@ -2228,6 +2292,105 @@ fn dependency_summary(
         String::new()
     };
     (summary, worst, more)
+}
+
+/// The most audited dependency files the PDF lists; the workbook lists them all.
+pub(crate) const PDF_MAX_AUDITED_FILES: usize = 12;
+
+/// The Maven sentence, said once in the dependency section and once in the method text (and so in
+/// the workbook note), whenever a pom.xml was checked. osv-scanner, run without network
+/// resolution, reads the dependencies a pom.xml declares with an explicit version: a version that
+/// comes from a parent POM is not resolved, and neither are the dependencies pulled in.
+pub(crate) const MAVEN_DECLARED_ONLY: &str = "Dependencies declared with an explicit version in pom.xml files were checked. Dependencies whose version comes from a parent POM, and the dependencies they pull in, were not.";
+
+/// Whether any audited dependency file is a pom.xml.
+pub(crate) fn pom_checked(files: &[crate::scan_ledger::AuditedDependencyFile]) -> bool {
+    files
+        .iter()
+        .any(|f| f.path.rsplit('/').next() == Some("pom.xml"))
+}
+
+/// The audited dependency files in the one order the PDF and the workbook both list them:
+/// vendored files first (so the mark is visible even when the PDF lists only some), each group in
+/// the order recorded.
+pub(crate) fn audited_in_display_order(
+    files: &[crate::scan_ledger::AuditedDependencyFile],
+) -> Vec<&crate::scan_ledger::AuditedDependencyFile> {
+    let mut ordered: Vec<&crate::scan_ledger::AuditedDependencyFile> = files.iter().collect();
+    ordered.sort_by_key(|f| !f.vendored);
+    ordered
+}
+
+/// One audited dependency file as a line: its path, led by the repo when the scan has several,
+/// and ending "(vendored)" when it sits inside a folder of bundled outside code.
+pub(crate) fn audited_file_label(
+    f: &crate::scan_ledger::AuditedDependencyFile,
+    multi_repo: bool,
+) -> String {
+    let lead = if multi_repo {
+        format!("{}: ", f.repo)
+    } else {
+        String::new()
+    };
+    let mark = if f.vendored { " (vendored)" } else { "" };
+    format!("{lead}{}{mark}", f.path)
+}
+
+/// The client-visible disclosure of which dependency files the audit was given: one sentence
+/// (empty when none were), the first [`PDF_MAX_AUDITED_FILES`] as lines, and the "more in the
+/// Dependencies sheet" line when some are left out.
+pub(crate) fn audited_dependency_summary(
+    files: &[crate::scan_ledger::AuditedDependencyFile],
+    multi_repo: bool,
+) -> (String, Vec<String>, String) {
+    if files.is_empty() {
+        return (String::new(), Vec::new(), String::new());
+    }
+    let vendored = files.iter().filter(|f| f.vendored).count();
+    let mut line = format!("Dependency files checked: {}.", files.len());
+    if vendored > 0 {
+        line.push_str(&format!(
+            " {vendored} of them {} vendored, meaning inside a folder of bundled outside code \
+             such as a vendor folder.",
+            if vendored == 1 { "is" } else { "are" }
+        ));
+    }
+    if pom_checked(files) {
+        line.push(' ');
+        line.push_str(MAVEN_DECLARED_ONLY);
+    }
+    let listed: Vec<String> = audited_in_display_order(files)
+        .into_iter()
+        .take(PDF_MAX_AUDITED_FILES)
+        .map(|f| audited_file_label(f, multi_repo))
+        .collect();
+    let more = if files.len() > PDF_MAX_AUDITED_FILES {
+        crate::xlsx_export::vocabulary::more_in_sheet(
+            files.len() - PDF_MAX_AUDITED_FILES,
+            crate::xlsx_export::vocabulary::DEPENDENCIES,
+        )
+    } else {
+        String::new()
+    };
+    (line, listed, more)
+}
+
+/// The workbook's version of the disclosure: the sentence and EVERY audited file, one per line,
+/// or `None` when no dependency file was checked.
+pub(crate) fn audited_dependencies_note(
+    files: &[crate::scan_ledger::AuditedDependencyFile],
+    multi_repo: bool,
+) -> Option<String> {
+    let (line, _, _) = audited_dependency_summary(files, multi_repo);
+    if line.is_empty() {
+        return None;
+    }
+    let mut note = line;
+    for f in audited_in_display_order(files) {
+        note.push('\n');
+        note.push_str(&audited_file_label(f, multi_repo));
+    }
+    Some(note)
 }
 
 /// The first `sentences` sentences of `text` on one line, cut at a word at `max_chars`. `text` is

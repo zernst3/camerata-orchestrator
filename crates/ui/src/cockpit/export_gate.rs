@@ -35,6 +35,10 @@ pub(crate) struct HeldRows {
     pub show_requests: Signal<u32>,
     /// The site keys the table holds, or `None` while no table is on screen.
     pub table_keys: Signal<Option<HashSet<String>>>,
+    /// Whether the last read of the gate succeeded. A group action in the table waits for it: the
+    /// gate says which rows need a decision of their own, and with no answer the table cannot
+    /// tell, so it decides nothing (#615).
+    pub loaded: Signal<bool>,
 }
 
 impl HeldRows {
@@ -45,6 +49,7 @@ impl HeldRows {
             filter: Signal::new(false),
             show_requests: Signal::new(0),
             table_keys: Signal::new(None),
+            loaded: Signal::new(false),
         }
     }
 }
@@ -115,6 +120,8 @@ pub(crate) fn ExportGateHost(
     // same rows), else this host's own.
     let own = use_signal(ExportGateView::default);
     let mut gate = held.map_or(own, |h| h.gate);
+    let own_loaded = use_signal(|| false);
+    let mut loaded = held.map_or(own_loaded, |h| h.loaded);
     // Read the gate now and again whenever a decision is written (the tree bumps the counter).
     use_effect(move || {
         if let Some(r) = refresh {
@@ -122,8 +129,13 @@ pub(crate) fn ExportGateHost(
         }
         let api = api.clone();
         spawn(async move {
-            if let Ok(g) = api.reads.export_gate().await {
-                gate.set(g);
+            match api.reads.export_gate().await {
+                Ok(g) => {
+                    gate.set(g);
+                    loaded.set(true);
+                }
+                // A failed read leaves the last answer in place but no longer trusted.
+                Err(_) => loaded.set(false),
             }
         });
     });
