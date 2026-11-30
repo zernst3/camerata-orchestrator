@@ -227,8 +227,8 @@ async fn coverage_lists_both_files_as_not_read_and_the_billed_volume_is_unchange
              model call: 1 file of vendored code or installed dependencies. A file over 20 MB or not \
              text is not searched; the search opens at most 256 MB of these files in one \
              run and at most 100,000 files per repository, and what does not fit is not \
-             searched. Binary files and version control data are not opened and are not \
-             counted here."
+             searched. Binary files, version control data and folders excluded in the \
+             operator's configuration are not opened and are not counted here."
         )
     );
     // The noise schema is in no Coverage row.
