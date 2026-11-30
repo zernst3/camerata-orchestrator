@@ -105,6 +105,23 @@ impl CheckId {
     ];
 
     /// The name the operator reads (`[secrets]`, and the README's "Release checks" line).
+    /// Whether a problem of this check is a reviewer decision that has not been made yet, and
+    /// nothing else: it is cleared by deciding the rows in the app. Every other check (a secret
+    /// in a file name, a parity or counts mismatch, a text style problem) needs a change to the
+    /// package or the engine, not a decision.
+    pub fn is_missing_decision(self) -> bool {
+        matches!(
+            self,
+            CheckId::EvidenceUnverified
+                | CheckId::MergedWithoutDecision
+                | CheckId::RestoredWithoutDecision
+                | CheckId::SplitOutWithoutDecision
+                | CheckId::EngineCheckNoWithoutCorrection
+                | CheckId::CriticalOrUnsureWithoutDecision
+                | CheckId::SplitRuleWithoutDecision
+        )
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             CheckId::Secrets => "secrets",
@@ -201,6 +218,22 @@ impl GateReport {
         self.checks
             .iter()
             .flat_map(|o| o.problems.iter().map(move |p| (o.check, p)))
+    }
+
+    /// The checks that have at least one problem, in report order.
+    pub fn blocking_checks(&self) -> Vec<CheckId> {
+        self.checks
+            .iter()
+            .filter(|o| !o.problems.is_empty())
+            .map(|o| o.check)
+            .collect()
+    }
+
+    /// True when every blocking check is a missing reviewer decision (and there is one): the
+    /// block is cleared by deciding the named rows in the app.
+    pub fn only_missing_decisions(&self) -> bool {
+        let blocking = self.blocking_checks();
+        !blocking.is_empty() && blocking.iter().all(|c| c.is_missing_decision())
     }
 
     pub fn problem_count(&self) -> usize {

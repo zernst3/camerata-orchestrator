@@ -362,7 +362,9 @@ pub async fn recheck_saved_inspect(
                 }
                 store.keep_changes();
                 store.commit_recheck(rerun);
-                finish_run(Some(&store), &report, false, true);
+                let release_blocked = super::gate_block_is_only_decisions(&e);
+                finish_run(Some(&store), &report, false, release_blocked);
+                super::note_export_refusal(Some(&store), &report, &e, release_blocked);
                 return Err(e);
             }
             // Any other refusal changes nothing: the store puts the run's record back when it

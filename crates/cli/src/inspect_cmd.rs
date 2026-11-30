@@ -1890,12 +1890,11 @@ async fn run_inspect_pipeline_as(
     {
         Ok(released) => released,
         Err(e) => {
-            let run_notes = finish_run(
-                store.as_ref(),
-                &report,
-                false,
-                matches!(e, InspectError::ReleaseBlocked(_)),
-            );
+            // Held for the owner's decisions only when every block is a missing reviewer decision;
+            // any other refusal leaves an incomplete run whose reason names it.
+            let release_blocked = gate_block_is_only_decisions(&e);
+            let run_notes = finish_run(store.as_ref(), &report, false, release_blocked);
+            note_export_refusal(store.as_ref(), &report, &e, release_blocked);
             return Err(match e {
                 // The refusal still tells the operator what the run did and did not do.
                 InspectError::Incomplete(refusal) => {
@@ -1926,6 +1925,11 @@ async fn run_inspect_pipeline_as(
     );
     let written = std::fs::write(&args.export, &zip_bytes);
     let run_notes = finish_run(store.as_ref(), &report, written.is_ok(), false);
+    if written.is_err() {
+        if let Some(store) = &store {
+            store.add_incomplete_reason("the export file could not be written");
+        }
+    }
     written.map_err(|e| format!("could not write {}: {e}", args.export.display()))?;
     // `CAMERATA_EXPORT_TRIAGE_LOG` asks for the operator's triage log. It is written beside the
     // zip, never inside it: the client package carries no triage log, whatever is set.
@@ -2035,6 +2039,42 @@ fn report_not_saved(path: &Path, error: &std::io::Error, run_id: Option<&str>) -
         "the report was not saved: could not write {} ({error}). {next}",
         path.display()
     )
+}
+
+/// Whether `e` is the release gate refusing for missing reviewer decisions alone: the one refusal
+/// the owner clears by deciding the named rows in the app (the run is then held).
+pub(crate) fn gate_block_is_only_decisions(e: &InspectError) -> bool {
+    matches!(e, InspectError::ReleaseBlocked(f) if f.report.only_missing_decisions())
+}
+
+/// An export that was refused for any reason but missing reviewer decisions leaves the run
+/// incomplete with a reason, so it is never read as a held export. The reason names the refusing
+/// checks (never their text).
+pub(crate) fn note_export_refusal(
+    store: Option<&Arc<camerata_server::run_store::RunStore>>,
+    report: &camerata_server::onboard::ScanReport,
+    e: &InspectError,
+    release_blocked: bool,
+) {
+    let Some(store) = store else {
+        return;
+    };
+    if release_blocked || !report.incomplete_reasons().is_empty() {
+        return;
+    }
+    let reason = match e {
+        InspectError::ReleaseBlocked(f) => {
+            let names: Vec<&str> = f
+                .report
+                .blocking_checks()
+                .into_iter()
+                .map(|c| c.label())
+                .collect();
+            format!("the release gate refused the export ({})", names.join(", "))
+        }
+        _ => "the export could not be produced".to_string(),
+    };
+    store.add_incomplete_reason(&reason);
 }
 
 /// The end of an attempt: tell the store which parts failed and whether the run is complete.
@@ -2681,6 +2721,45 @@ mod finder_tests;
 mod tests {
     use super::*;
     use camerata_server::scan_ledger::StageAccounting;
+
+    fn gate_failure(checks: &[camerata_server::release_gate::CheckId]) -> InspectError {
+        use camerata_server::release_gate::{CheckOutcome, GateFailure, GateReport, Problem};
+        InspectError::ReleaseBlocked(GateFailure {
+            stem: "acme-app".to_string(),
+            report: GateReport {
+                checks: checks
+                    .iter()
+                    .map(|c| CheckOutcome {
+                        check: *c,
+                        problems: vec![Problem::new("f", "l", "m", None)],
+                    })
+                    .collect(),
+            },
+        })
+    }
+
+    /// A gate block holds the run for the owner's decisions only when every blocking check is a
+    /// missing reviewer decision; a secret, a parity mismatch or any other block does not, and a
+    /// block mixing the two does not either.
+    #[test]
+    fn only_a_block_that_is_nothing_but_missing_decisions_holds_the_run() {
+        use camerata_server::release_gate::CheckId;
+        assert!(gate_block_is_only_decisions(&gate_failure(&[
+            CheckId::CriticalOrUnsureWithoutDecision,
+            CheckId::EvidenceUnverified,
+        ])));
+        assert!(!gate_block_is_only_decisions(&gate_failure(&[
+            CheckId::Secrets
+        ])));
+        assert!(!gate_block_is_only_decisions(&gate_failure(&[
+            CheckId::CriticalOrUnsureWithoutDecision,
+            CheckId::OperatorPaths,
+        ])));
+        assert!(!gate_block_is_only_decisions(&gate_failure(&[])));
+        assert!(!gate_block_is_only_decisions(&InspectError::Failed(
+            "x".to_string()
+        )));
+    }
 
     /// A run with no run folder saves its report beside the ledger, under the ledger's stem.
     #[test]

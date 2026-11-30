@@ -607,7 +607,7 @@ impl RunRecord {
     /// True when every part is done and only the client release gate refused the export, so the
     /// owner decides the held rows in the app and exports there. It is the flag a finish set, or,
     /// for a run saved before the flag existed, the shape such a run was left in: incomplete, no
-    /// incomplete reasons and every part but the export done. A run with any failed, pending or
+    /// incomplete reasons, a failed (refused) export part and every other part done. A run with any failed, pending or
     /// running part is never held.
     pub fn export_held(&self) -> bool {
         if self.status != RunStatus::Incomplete {
@@ -621,7 +621,14 @@ impl RunRecord {
             .iter()
             .filter(|p| p.kind != PartKind::Export)
             .peekable();
-        self.incomplete_reasons.is_empty()
+        // The shape a gate block left in a build that did not record the flag: the export part
+        // failed (it was refused) and nothing else did.
+        let export_refused = self
+            .plan
+            .iter()
+            .any(|p| p.kind == PartKind::Export && p.status == PartStatus::Failed);
+        export_refused
+            && self.incomplete_reasons.is_empty()
             && non_export.peek().is_some()
             && non_export.all(|p| p.status == PartStatus::Done)
     }

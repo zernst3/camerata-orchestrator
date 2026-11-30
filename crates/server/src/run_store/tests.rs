@@ -4031,6 +4031,15 @@ fn an_old_run_json_without_the_field_is_held_exactly_when_the_legacy_rule_says()
             .unwrap();
         part.status = PartStatus::Pending;
     }));
+    assert!(!check(&|r| {
+        let export = r
+            .plan
+            .iter_mut()
+            .find(|p| p.kind == PartKind::Export)
+            .unwrap();
+        export.status = PartStatus::Pending;
+    }));
+    assert!(!check(&|r| r.plan.retain(|p| p.kind != PartKind::Export)));
     assert!(!check(&|r| r.status = RunStatus::Complete));
     assert!(!check(&|r| r.status = RunStatus::Running));
     assert!(!check(&|r| r.plan.clear()));
