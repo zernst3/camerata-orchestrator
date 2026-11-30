@@ -418,6 +418,17 @@ pub fn apply_overlay_with_standards(
                 r.ledger.record_place_merge(places);
             }
         }
+        // A tree stored before the split by repository (#612) holds a Fix over several repositories.
+        // The Fixes are worked out again here, so the app (which reads this overlay) and the export
+        // agree: one Fix for each repository.
+        if let Some(tree) = r.tree.as_mut() {
+            if tree.fixes_span_repos() {
+                let block = tree.refresh_fixes(&r.findings);
+                r.ledger.record_fix_merge(block);
+                let places = tree.refresh_places(&r.findings);
+                r.ledger.record_place_merge(places);
+            }
+        }
         // A tree sealed before the per-rule key of a whole-file place stores places the rows no
         // longer give. They are worked out again, so the cockpit (which reads the stored places)
         // and the export (which counts by the one place rule) agree.
@@ -507,7 +518,20 @@ fn compute_levels(
                 Some(ReviewLevel::PersonallyReviewed)
             } else {
                 match node_of.get(parent) {
-                    Some(node) => Some(ReviewLevel::ReviewedAsPattern((*node).to_string())),
+                    Some(node) => {
+                        // A decision made on a Fix before it was split by repository (#612) is
+                        // the pattern of the Fix the row is in now.
+                        let now = report
+                            .tree
+                            .as_ref()
+                            .filter(|t| t.is_split_origin(node))
+                            .zip(f.group_path.get(2))
+                            .and_then(|(t, sub)| t.fix_of_row(sub, &f.repo))
+                            .map(|fx| fx.node_id());
+                        Some(ReviewLevel::ReviewedAsPattern(
+                            now.unwrap_or_else(|| (*node).to_string()),
+                        ))
+                    }
                     // An inherited record whose node record is missing is not a pattern the
                     // reviewer decided: the release gate reports it. The site still has a ruling.
                     None => Some(ReviewLevel::PersonallyReviewed),

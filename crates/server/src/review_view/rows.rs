@@ -323,7 +323,7 @@ impl<'a> ReviewComposer<'a> {
         let fix = self
             .tree
             .zip(f.group_path.get(2))
-            .and_then(|(tree, sub)| tree.fix_of(sub));
+            .and_then(|(tree, sub)| tree.fix_of_row(sub, &f.repo));
 
         SiteRow {
             site_key: f.site_key.clone(),
@@ -344,6 +344,7 @@ impl<'a> ReviewComposer<'a> {
             group_primary: f.group_role.is_primary(),
             fix_id: fix.map(|x| x.id.clone()).unwrap_or_default(),
             fix_rules: fix.map(|x| x.rules.clone()).unwrap_or_default(),
+            fix_siblings: fix.map(|x| x.siblings.clone()).unwrap_or_default(),
             place_id: self
                 .place_of(key)
                 .map(PlaceNode::node_id)

@@ -505,7 +505,7 @@ async fn generated_files_are_counted_with_their_lines_before_the_start_and_start
     pump(&mut vdom, &mut seen, 1_200).await;
     let html = dioxus_ssr::render(&vdom);
     assert!(
-        html.contains("3 files (12,345 lines) will not be read for the inspection, generated: searched for secrets only, not billed."),
+        html.contains("3 files (12,345 lines) will not be read for the inspection, generated: searched for secrets and by the linters, not billed."),
         "{html}"
     );
     // Round 1: the pre-start check names the files, as the command line does.
