@@ -932,6 +932,16 @@ pub(super) fn needs_a_decision_table(lay: &Layout) -> Table {
 
 // ── The fix plan ────────────────────────────────────────────────────────────────────────
 
+/// The text of the Fix plan link to a dependency Fix: how many advisories are still to fix.
+pub(super) fn dependency_go_text(advisories: usize) -> String {
+    let word = if advisories == 1 {
+        "advisory"
+    } else {
+        "advisories"
+    };
+    format!("{advisories} {word}")
+}
+
 pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
     let mut table = Table::new(
         v::FIX_PLAN,
@@ -981,15 +991,9 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                 Some(row) => Cell::link(
                     v::DEPENDENCIES,
                     *row,
-                    format!(
-                        "{} {}",
-                        g.open_site_total,
-                        if g.open_site_total == 1 {
-                            "advisory"
-                        } else {
-                            "advisories"
-                        }
-                    ),
+                    // The advisories still to fix, as listed on the Dependencies sheet: not the
+                    // places (`open_site_total`), which count one package in a lockfile once.
+                    dependency_go_text(g.open.len()),
                 ),
                 None => Cell::Empty,
             },
