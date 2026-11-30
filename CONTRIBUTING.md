@@ -33,6 +33,16 @@ CI also runs `scripts/check-personal-paths.sh`, which fails when a tracked file 
 home directory or the private fixture folder. Write example paths as `/Users/auditor/...`. Run
 the script before you push.
 
+CI also runs `scripts/check-file-sizes.sh`, the file size ratchet (issue #278). A tracked `.rs`
+file over 2,000 lines must be listed in `scripts/file-size-exceptions.txt` and may never grow
+past its recorded size. Against the base branch the list may only shrink (no new entry, no
+raised number) and a `.rs` file added in the change, a moved one included, may have at most
+1,500 lines, so split a big file into pieces of that size. Run
+`scripts/check-file-sizes.sh origin/<base-branch>` before you push. When a listed file shrinks,
+run `scripts/check-file-sizes.sh --prune` and commit the list: it lowers the number to the new
+size, or drops the entry once the file is at or under 2,000 lines, and it never adds one.
+`--record` regenerates the whole list from the tree and is only for setting the gate up.
+
 ## Running the benchmark tests locally
 
 Some tests grade the scanner against private fixture repositories that are not part of this

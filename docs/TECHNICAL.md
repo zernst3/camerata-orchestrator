@@ -8483,8 +8483,8 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     the arm-file set matches the emit-partitioning contract and that a prose-only apply omits the
     CI-tier files.
 
-Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
-in full in section 6b and are only summarised here so this section is not misleading by omission:
+Three cross-cutting GATES sit alongside those three tiers rather than inside them. The first two are
+described in full in section 6b and are only summarised here so this section is not misleading by omission:
 
 - **The self-measurement gate** (`./scripts/self-measurement.sh`): the golden-fixture artifact-parity
   harness, the integrity gate's own suites, and the eslint regression suite. Roughly 52 tests, about
@@ -8494,9 +8494,10 @@ in full in section 6b and are only summarised here so this section is not mislea
 - **The requirement-traceability gate** (`crates/server/tests/requirement_traceability.rs`): fails
   the build when a product requirement has zero tests referencing it, with four auditable coverage
   categories (`Required` / `InFlight` / `Exempt` / `Collision`).
+- **The file size gate** (`./scripts/check-file-sizes.sh`, CI job `filesize`): a tracked `.rs` file over 2,000 lines must be on `scripts/file-size-exceptions.txt` and may not grow; the list may only shrink and a new `.rs` file is capped at 1,500 lines (issue #278; rules in `CONTRIBUTING.md`).
 
 **The discipline these gates do NOT replace, and cannot.** A test must fail BEFORE the fix and pass
-after. A test that passes against unfixed code proves nothing, and neither gate can detect that: a
+after. A test that passes against unfixed code proves nothing, and no gate can detect that: a
 requirement can be fully traced by tests that are all vacuous. The documented cautionary case is the
 severity ceiling in section 6a, where four green tests guarded a mechanism that was completely inert
 because no corpus rule authored a ceiling for them to clamp.
