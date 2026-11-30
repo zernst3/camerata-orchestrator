@@ -347,6 +347,17 @@ pub async fn recheck_saved_inspect(
             // normal inspection ends when its gate blocks, with the client export held. The
             // owner's review of what the gate names happens on the saved run.
             if matches!(e, InspectError::ReleaseBlocked(_)) {
+                // A held run whose gate now refuses for another reason stops reading as held
+                // BEFORE its report is replaced (fail closed against a kill or a failed final
+                // write after the replacement).
+                if super::export_refusal_of(&e) != ExportRefusal::HeldForDecisions {
+                    if let Err(werr) = store.demote_held_to_export_refused() {
+                        return Err(InspectError::Failed(format!(
+                            "the release gate refused and the run's record could not be updated \
+                             ({werr}); nothing was saved and the run is left as it was found"
+                        )));
+                    }
+                }
                 let report_path = store.dir().join(rs::REPORT_FILE);
                 if let Err(werr) = rs::write_report(&report_path, &report) {
                     return Err(InspectError::Failed(format!(
@@ -362,12 +373,9 @@ pub async fn recheck_saved_inspect(
                     eprintln!("camerata inspect: could not write the failure report: {werr}");
                 }
                 store.keep_changes();
-                if let Err(werr) = store.commit_recheck(rerun) {
-                    eprintln!(
-                        "camerata inspect: {}",
-                        super::record_not_saved_message(&run_id, &werr)
-                    );
-                }
+                // The finish below writes the whole record, the rerun and its note included, so
+                // it is the one write whose failure is said (once, by `finish_run`).
+                let _committed = store.commit_recheck(rerun);
                 finish_run(Some(&store), &report, false, super::export_refusal_of(&e));
                 return Err(e);
             }
@@ -427,12 +435,9 @@ pub async fn recheck_saved_inspect(
         eprintln!("camerata inspect: could not write the failure report: {e}");
     }
     store.keep_changes();
-    if let Err(werr) = store.commit_recheck(rerun) {
-        eprintln!(
-            "camerata inspect: {}",
-            super::record_not_saved_message(&run_id, &werr)
-        );
-    }
+    // The finish writes the whole record, the rerun and its note included: its failure is the one
+    // that is said (once, by `finish_run`).
+    let _committed = store.commit_recheck(rerun);
     finish_run(Some(&store), &report, true, ExportRefusal::None);
     let run_notes = store.record().notes;
     let release_gate = format!(

@@ -2072,19 +2072,59 @@ pub(crate) fn export_refusal_of(e: &InspectError) -> ExportRefusal {
     }
 }
 
+/// What the run was before the attempt whose record could not be written opened it, which is what
+/// its on-disk record still says it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunWas {
+    /// Held for the owner's decisions.
+    Held,
+    /// Only its export part failed and the record does not say why.
+    ExportRefused,
+    /// Anything else: a new run, or an ordinary resumed one.
+    Other,
+}
+
+impl RunWas {
+    fn of(record: &camerata_server::run_store::RunRecord) -> Self {
+        match record.reopened_from {
+            Some(camerata_server::run_store::ReopenedFrom::Held) => Self::Held,
+            Some(camerata_server::run_store::ReopenedFrom::ExportRefused) => Self::ExportRefused,
+            None => Self::Other,
+        }
+    }
+}
+
 /// What to tell the operator when the run's record could not be written at the end of an attempt.
-/// By then the sealed report in the run folder may already be the new one and the attempt number
-/// may have moved, so the run is NOT "left as it was": the record still reads as it did before
-/// the attempt (a held run stays held, a run whose export was refused stays a run to recheck),
-/// and the next step is named.
-pub(crate) fn record_not_saved_message(run_id: &str, error: &dyn std::fmt::Display) -> String {
+/// Every clause is true for the case it is printed in. The attempt had already opened the run: the
+/// record on disk was written then, marked running with the attempt number raised, and the sealed
+/// report in the run folder may be newer than it. What the run reads as now depends on what it was
+/// before ([`RunWas`]).
+pub(crate) fn record_not_saved_message(
+    run_id: &str,
+    error: &dyn std::fmt::Display,
+    was: RunWas,
+) -> String {
+    let now = match was {
+        RunWas::Held => format!(
+            "The run still reads as held for your decisions: a resume is refused and \
+             `camerata inspect --recheck-saved {run_id}` is accepted. Run it again once the run \
+             folder can be written to."
+        ),
+        RunWas::ExportRefused => format!(
+            "The run still reads as one whose export was refused: run \
+             `camerata inspect --recheck-saved {run_id}` again once the run folder can be \
+             written to."
+        ),
+        RunWas::Other => format!(
+            "The run is marked running and reads as interrupted, and any reasons it recorded \
+             before were cleared when this attempt opened it: run \
+             `camerata inspect --resume {run_id}` once the run folder can be written to."
+        ),
+    };
     format!(
-        "the run's record could not be saved ({error}). The report in the run folder may already \
-         be newer than the record, and the record's attempt number was not updated; the record \
-         still reads as it did before this attempt (a held run stays held and a run whose export \
-         was refused stays a run to recheck). Once the run folder can be written to, run \
-         `camerata inspect --recheck-saved {run_id}` again for a held run or a run whose export \
-         was refused, or `camerata inspect --resume {run_id}` for any other run."
+        "the run's record could not be saved ({error}). This attempt had already marked the run \
+         running and raised its attempt number, and the report in the run folder may already be \
+         newer than the record. {now}"
     )
 }
 
@@ -2102,7 +2142,7 @@ fn finish_run(
     if let Err(e) = camerata_server::run_store::finish_run(store, report, export_written, refusal) {
         eprintln!(
             "camerata inspect: {}",
-            record_not_saved_message(&store.run_id(), &e)
+            record_not_saved_message(&store.run_id(), &e, RunWas::of(&store.record()))
         );
     }
     store.record().notes
@@ -2784,20 +2824,44 @@ mod tests {
         }
     }
 
-    /// The message after a failed write of the run's record says what changed and what to run next,
-    /// and never claims the run is untouched.
+    /// The message after a failed write of the run's record says, for each kind of run, what changed
+    /// and what to run next, and never claims the run is untouched.
     #[test]
-    fn the_record_not_saved_message_says_what_changed_and_what_to_run_next() {
-        let m = record_not_saved_message("run-1", &"disk full");
-        assert!(m.contains("disk full"), "{m}");
-        assert!(m.contains("newer than the record"), "{m}");
-        assert!(m.contains("attempt number"), "{m}");
-        assert!(
-            m.contains("--recheck-saved run-1") && m.contains("--resume run-1"),
-            "{m}"
+    fn the_record_not_saved_message_is_true_for_each_kind_of_run() {
+        let common = "the run's record could not be saved (disk full). This attempt had already \
+                      marked the run running and raised its attempt number, and the report in \
+                      the run folder may already be newer than the record. ";
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::Held),
+            format!(
+                "{common}The run still reads as held for your decisions: a resume is refused \
+                 and `camerata inspect --recheck-saved run-1` is accepted. Run it again once \
+                 the run folder can be written to."
+            )
         );
-        assert!(!m.contains("left as it was"), "{m}");
-        assert!(!m.contains('\u{2014}') && !m.contains('\u{2013}'), "{m}");
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::ExportRefused),
+            format!(
+                "{common}The run still reads as one whose export was refused: run `camerata \
+                 inspect --recheck-saved run-1` again once the run folder can be written to."
+            )
+        );
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::Other),
+            format!(
+                "{common}The run is marked running and reads as interrupted, and any reasons it \
+                 recorded before were cleared when this attempt opened it: run `camerata \
+                 inspect --resume run-1` once the run folder can be written to."
+            )
+        );
+        for was in [RunWas::Held, RunWas::ExportRefused, RunWas::Other] {
+            let m = record_not_saved_message("run-1", &"x", was);
+            assert!(
+                !m.contains("not updated") && !m.contains("left as it was"),
+                "{m}"
+            );
+            assert!(!m.contains('\u{2014}') && !m.contains('\u{2013}'), "{m}");
+        }
     }
 
     /// A run with no run folder saves its report beside the ledger, under the ledger's stem.

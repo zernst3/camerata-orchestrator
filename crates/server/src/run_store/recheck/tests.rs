@@ -2723,3 +2723,26 @@ async fn a_refused_recheck_of_a_pre_flag_run_names_the_real_next_step() {
         "{why}"
     );
 }
+
+/// A held run whose recheck's gate now refuses for another reason stops reading as held before the
+/// report is replaced: killed after that, it is a run to recheck, never held with a newer report.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_demoted_before_its_report_is_replaced_reads_as_export_refused_when_killed() {
+    let saved = held_run().await;
+    let store = RunStore::open(&saved.run_id).unwrap();
+    store.demote_held_to_export_refused().unwrap();
+    store.keep_changes();
+    drop(store); // killed here
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.status, RunStatus::Running);
+    assert!(!record.export_held(), "no longer held");
+    assert!(record.export_part_failed_alone());
+    let llm = Counting::garbage();
+    assert!(recheck(&saved, ReaskFlag::Off, &llm).await.is_ok());
+    // A run that was not held is left alone.
+    let other = saved_run(NORMAL).await;
+    let store = RunStore::open(&other.run_id).unwrap();
+    store.demote_held_to_export_refused().unwrap();
+    assert_eq!(store.record().reopened_from, None);
+}

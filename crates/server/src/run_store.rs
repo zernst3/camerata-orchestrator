@@ -1339,6 +1339,22 @@ impl RunStore {
             .take();
     }
 
+    /// A recheck of a held run is about to replace the run's saved report with one the release gate
+    /// refuses for a reason that is not a missing decision. The run is written as one whose export
+    /// was refused, in its own write and BEFORE the report is replaced, so a kill or a failed
+    /// final write after the replacement cannot leave the newer report reading as held. Anything
+    /// that was not held is left as it is.
+    pub fn demote_held_to_export_refused(&self) -> Result<(), RunStoreError> {
+        {
+            let mut state = self.lock_state();
+            if state.record.reopened_from != Some(ReopenedFrom::Held) {
+                return Ok(());
+            }
+            state.record.reopened_from = Some(ReopenedFrom::ExportRefused);
+        }
+        self.persist()
+    }
+
     /// The recheck of this saved run reached its end with the export written: put what ran again
     /// on the run (see [`RunRecord::reruns`]) and its note. Called once, after the export.
     pub fn commit_recheck(&self, rerun: engine_pin::RerunRecord) -> Result<(), RunStoreError> {

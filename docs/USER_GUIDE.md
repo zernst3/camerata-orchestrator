@@ -1694,10 +1694,13 @@ then both the import and the recheck say so and name the way on: run the recheck
 rule library that match the run's, then import it again, or run a new inspection. An unreadable
 Engine Check file is a file to restore, not a decision, and is never a held run.
 
-A recheck that is killed, or whose last write fails, leaves the run as it was: a held run stays
-held (a resume is still refused, a recheck is still accepted, the import still takes it), and a run
-whose export was refused stays a run to recheck. If the run's record cannot be written at the end,
-the message says the report in the run folder may already be newer, and which command to run next.
+A recheck that is killed, or whose last write fails, changes the run's record as soon as it opens
+the run (it is marked running and its attempt number goes up), and the report in the run folder may
+already be the newer one. The run still reads by what it was: a held run stays held (a resume is
+still refused, a recheck is still accepted, the import still takes it), and a run whose export was
+refused stays a run to recheck. If the gate now refuses for another reason, the run stops reading
+as held before the report is replaced. If the record cannot be written at the end, the message says
+what the run reads as and which command to run next.
 
 1. Import it: `camerata run import --run <RUN-ID>`. A held run is accepted although it is not
    complete.
