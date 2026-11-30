@@ -1144,7 +1144,7 @@ Engine Check.
 others as places, and the review shows every place as its own row. The causes are the **Fix**
 entries of the client's Fix plan: one Fix is one cause and one change that clears a whole set of
 problems. A Fix is in one repository: a cause found in several repositories is one Fix for each, and
-each names the others (**Same change in** on the Fix plan, the Fix ids on the review rows). Patterns
+each names the others (**Same change in** on the Fix plan and in the tickets; the review screen does not show the link yet). Patterns
 across services still shows the cause across repositories. A decision made on a Fix before it was
 split reads on each of its parts. Rows of the same Fix sit in the same rule group. A row that does not share its group's
 cause is an outlier. Tool rows (a linter's findings) share one cause per tool rule and join the
@@ -3789,8 +3789,8 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Area** (also **category**): the part of the system a rule belongs to, such as security or testing.
   The top level of the tree.
 - **Cause**: why the places of one group belong together.
-- **Fix**: one cause and one change that clears a whole set of problems, wherever they appear. A Fix is
-  made of one or more rule groups.
+- **Fix**: one cause and one change that clears a whole set of problems in one repository. A Fix is
+  made of one or more rule groups; a cause found in several repositories is one Fix for each.
 - **Rule group** (also **sub-group**, **group**): the places of one rule that share one cause. The
   group reviewer creates them; the operator can move a place to another group (key `U`).
 - **Patterns across services**: a table with one line for each rule and one column for each repo, for a

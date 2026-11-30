@@ -1976,3 +1976,150 @@ fn a_cross_repo_change_is_one_fix_per_repo_in_the_plan_the_tickets_and_the_recou
     let problems = counts_problems(&entries, &report);
     assert!(problems.is_empty(), "{}", messages(&problems));
 }
+
+/// Two critical rows of one rule, one in each repository, with a Fix decision recorded on the
+/// Fix as it was before the split and a per-row record for each row.
+fn decided_before_the_split() -> (
+    crate::onboard::SealedReport,
+    Vec<camerata_api_types::decisions::Decision>,
+) {
+    use camerata_api_types::decisions::{Decision, DecisionState, Scope};
+    let mut report = cross_repo_report();
+    report.findings.truncate(3);
+    report.findings.remove(1);
+    for f in &mut report.findings {
+        f.severity = "critical".to_string();
+    }
+    let sealed = report.seal();
+    let tree = sealed.tree.clone().unwrap();
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    let former = format!("fix:{}", tree.fixes[0].split_from);
+    let keys: Vec<String> = sealed.findings.iter().map(|f| f.site_key.clone()).collect();
+    let record = |id: &str, key: &str, scope: Scope, parent: Option<&str>| Decision {
+        id: id.to_string(),
+        key: key.to_string(),
+        state: DecisionState::Confirmed,
+        reason: "reviewed as one change".to_string(),
+        scope,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: parent.map(str::to_string),
+        decided_by: "reviewer".to_string(),
+        decided_at: "2026-11-04T09:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: "0.0.0-test".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
+        revoked_at: None,
+    };
+    let mut node = record("dec-0", &former, Scope::Node(former.clone()), None);
+    node.applies_to = keys.clone();
+    let mut records = vec![node];
+    for (n, key) in keys.iter().enumerate() {
+        records.push(record(
+            &format!("dec-0.{n}"),
+            key,
+            Scope::Site,
+            Some("dec-0"),
+        ));
+    }
+    (sealed, records)
+}
+
+#[test]
+fn a_fix_decision_made_before_the_split_reads_the_same_in_the_export_and_the_gate() {
+    let (sealed, records) = decided_before_the_split();
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    // The gate: both critical rows are covered by the Fix decision made before the split.
+    assert!(
+        crate::release_gate::needs_decision::undecided(&reviewed.report().findings, &reviewed)
+            .next()
+            .is_none()
+    );
+    let options = client_options();
+    let json = build_report_json(&reviewed, None, &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let package = assemble_package(
+        &reviewed,
+        None,
+        &options,
+        STEM,
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    let (entries, report) = entries_of(package);
+    let name = xlsx_name();
+    let all = super::archive::xlsx_sheet_grid(&entries[&name], "All problems").unwrap();
+    let col = all[0].iter().position(|h| h == "Decision so far").unwrap();
+    assert!(
+        all.iter().skip(1).all(|r| !r[col].is_empty()),
+        "every row reads as decided: {:?}",
+        all.iter()
+            .skip(1)
+            .map(|r| r[col].clone())
+            .collect::<Vec<_>>()
+    );
+    let plan = super::archive::xlsx_sheet_grid(&entries[&name], "Fix plan").unwrap();
+    let col = plan[0].iter().position(|h| h == "Decision so far").unwrap();
+    assert_eq!(plan.len() - 1, 2, "one plan row for each repository's Fix");
+    assert!(
+        plan.iter().skip(1).all(|r| !r[col].starts_with("Open")),
+        "{:?}",
+        plan.iter()
+            .skip(1)
+            .map(|r| r[col].clone())
+            .collect::<Vec<_>>()
+    );
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn a_row_decided_with_the_former_fix_is_reviewed_as_a_pattern_of_its_own_repos_fix() {
+    let (sealed, records) = decided_before_the_split();
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    let tree = reviewed.report().tree.clone().unwrap();
+    for f in &reviewed.report().findings {
+        let fix = tree
+            .fix_of_row(f.group_path.get(2).unwrap(), &f.repo)
+            .unwrap();
+        let wire = reviewed
+            .review_level(f)
+            .map(camerata_api_types::review::ReviewLevel::as_wire)
+            .unwrap();
+        assert!(
+            wire.ends_with(&fix.node_id()),
+            "{wire} should name {}",
+            fix.node_id()
+        );
+    }
+}
+
+#[test]
+fn a_saved_tree_that_lists_a_fix_in_two_repos_is_split_when_the_review_loads_it() {
+    let (sealed, _) = decided_before_the_split();
+    let stale = sealed.overlaid(|r| {
+        let tree = r.tree.as_mut().unwrap();
+        let one = crate::review_tree::FixNode {
+            id: tree.fixes[0].split_from.clone(),
+            members: tree.fixes[0].members.clone(),
+            places: tree.fixes.iter().flat_map(|f| f.places.clone()).collect(),
+            ..crate::review_tree::FixNode::default()
+        };
+        tree.fixes = vec![one];
+    });
+    assert_eq!(stale.tree.as_ref().unwrap().fixes.len(), 1);
+    // What the app reads (the overlay) and what the export reads agree: one Fix per repository.
+    let reviewed = crate::report_export::apply_overlay(&stale, &[], &[], &[]);
+    let tree = reviewed.report().tree.as_ref().unwrap();
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    assert!(tree.fixes.iter().all(|f| f.is_split()));
+    assert!(reviewed
+        .report()
+        .ledger
+        .fix_merge()
+        .is_some_and(|b| b.is_integral()));
+}

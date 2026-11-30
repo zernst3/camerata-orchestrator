@@ -310,11 +310,13 @@ impl ReviewTree {
                 .flat_map(|fx| {
                     let own: std::collections::BTreeSet<&str> =
                         fx.site_keys.iter().map(String::as_str).collect();
+                    // A split Fix covers only the rows it holds: with no site keys it covers none.
+                    let split = fx.is_split();
                     fx.members
                         .iter()
                         .flat_map(|sub| self.batch_members(sub))
                         // A split Fix covers only its own repository's rows of a shared member.
-                        .filter(move |k| own.is_empty() || own.contains(k.as_str()))
+                        .filter(move |k| !split || own.contains(k.as_str()))
                 })
                 .collect();
             keys.sort();

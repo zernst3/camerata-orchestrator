@@ -241,6 +241,16 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             if !tree.is_decidable(node_id) {
                 return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
             }
+            // A Fix that was split by repository is decided one repository at a time: the former
+            // id is read for decisions made before the split, never written to.
+            if tree.is_split_origin(node_id) {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "fix_was_split",
+                    "This Fix was split into one Fix for each repository. Decide each repository's \
+                     Fix on its own.",
+                );
+            }
             let members = tree.batch_members(node_id);
             // Held rows are never covered by a batch: the gate needs a ruling on them by name,
             // and an inherited record would hide that nobody looked (spec U3). The one hold

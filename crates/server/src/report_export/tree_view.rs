@@ -25,6 +25,11 @@ pub struct TreeNodeView {
     pub parent: String,
     /// The Fix a rule group is in, or a Fix's own id. Empty above the rule groups.
     pub fix_id: String,
+    /// Every Fix of a rule group that is in more than one (a group with rows in several
+    /// repositories is in one Fix for each); empty when `fix_id` is its only Fix. `fix_id` is the
+    /// first of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fix_ids: Vec<String>,
     pub label: String,
     /// Why the sites of a sub-group belong together; empty above the sub-group.
     pub cause: String,
@@ -139,15 +144,20 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
                 level: level_name(n.level).to_string(),
                 parent: n.parent.clone().unwrap_or_default(),
                 fix_id: if n.level == NodeLevel::Subgroup {
-                    // A rule group with rows in several repositories is in one Fix for each.
+                    fixes.fix_of_subgroup(&n.id).unwrap_or_default().to_string()
+                } else {
+                    String::new()
+                },
+                fix_ids: if n.level == NodeLevel::Subgroup
+                    && fixes.fixes_of_subgroup(&n.id).len() > 1
+                {
                     fixes
                         .fixes_of_subgroup(&n.id)
                         .iter()
-                        .map(|(_, id)| id.as_str())
-                        .collect::<Vec<_>>()
-                        .join("; ")
+                        .map(|(_, id)| id.clone())
+                        .collect()
                 } else {
-                    String::new()
+                    Vec::new()
                 },
                 label,
                 cause,
@@ -196,6 +206,7 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
             level: "fix".to_string(),
             parent: String::new(),
             fix_id: fx.id.clone(),
+            fix_ids: Vec::new(),
             label: anchor.label.clone(),
             cause: anchor.cause.clone(),
             summary: anchor.summary.clone(),
