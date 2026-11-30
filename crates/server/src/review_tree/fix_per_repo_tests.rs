@@ -226,6 +226,10 @@ fn a_contained_group_split_keeps_the_merge_block_integral_and_lists_the_folded_g
     assert_eq!(block.split_extra, 1);
     assert_eq!(block.folded.len(), 1, "{block:?}");
     assert_eq!(block.folded[0].0, "sub:B/1");
+    // B went into the Fix that holds it (the web Fix), not into the api Fix, which does not.
+    let tree = tree_of(&rows);
+    let web = tree.fixes.iter().find(|f| f.repo == "acme/web").unwrap();
+    assert_eq!(block.folded[0].1, web.id, "{block:?}");
 }
 
 #[test]

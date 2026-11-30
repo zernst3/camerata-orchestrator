@@ -150,12 +150,14 @@ impl FixMergeBlock {
                     .filter(|o| o.split_from == fx.split_from)
                     .flat_map(|o| o.members.iter())
                     .collect();
-                folded.extend(
-                    union
-                        .into_iter()
-                        .skip(1)
-                        .map(|m| (m.clone(), fx.id.clone())),
-                );
+                // Each folded sub-group is recorded against the first part that holds it.
+                for m in union.into_iter().skip(1) {
+                    let holder = fixes
+                        .iter()
+                        .find(|o| o.split_from == fx.split_from && o.members.contains(m))
+                        .map_or(fx.id.as_str(), |o| o.id.as_str());
+                    folded.push((m.clone(), holder.to_string()));
+                }
             }
         }
         let split = fixes.iter().filter(|fx| fx.is_split());

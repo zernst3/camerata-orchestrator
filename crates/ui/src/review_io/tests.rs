@@ -362,6 +362,21 @@ fn a_refusal_is_read_whatever_route_wrote_it() {
     );
 }
 
+#[test]
+fn a_decision_refused_because_its_fix_was_split_says_so_in_plain_words() {
+    use camerata_api_types::decisions::DecisionError;
+    let body = serde_json::to_vec(&DecisionError {
+        ok: false,
+        code: "fix_was_split".to_string(),
+        message: "the server's own wording".to_string(),
+    })
+    .unwrap();
+    assert_eq!(
+        refusal_message(422, &body),
+        "This Fix was split per repository. Reload to decide each repository's Fix."
+    );
+}
+
 /// Counts the sites reads a host makes.
 struct Counting {
     inner: FixtureReviewSource,
