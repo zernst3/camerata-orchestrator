@@ -1037,6 +1037,22 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
 - **Held rows** are always left out ("N held rows are always excluded").
 - **Merged rows** are left out.
 - **Critical and unsure rows** are covered by a decision on a Fix or a rule group, because the screen shows each one before the decision. A critical or unsure outlier is always left out, and a rule, an area or a place decision leaves every such row for its own decision.
+- **A ruling closes only the rule it names.** A False positive or an Ignored on a row that carries
+  other rules at its place asks one question first, **What are you ruling out?**, with two answers:
+  **Only this rule here** (the default: the problem stays open under the other rules) and **Nothing is
+  wrong at this place, for any rule** (it closes every rule at the place and asks "Why is this code
+  not a problem at all?"). The plan line names the rules a ruling about one rule leaves "Still open,
+  each as a problem of its own". A ruling on the whole place never closes another rule rated High or
+  Critical: those are left open ("Left open: ...") and each needs a ruling by name. The server refuses
+  a closing place ruling over several rules that does not say it is about the whole place, and the
+  release gate refuses a package whose records say otherwise. Confirm and Tech debt are not closing
+  and still cover every ticked rule.
+- **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
+  there show as ONE row: the next rule in the place's own order heads the place, with "+N also
+  match" for the others, which now say "carried by" that row. Rule it out by name in turn and the
+  next one is promoted. In the exports a rule the ruled-out row only cited at its place becomes that
+  one promoted row too, with the problem's headline, held for a decision, instead of one empty row
+  per rule.
 - **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
@@ -3840,6 +3856,10 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
 - **Carried by** / **Also matches**: a rule that fires at a place where another row already stands;
   the other row carries it.
+- **Promoted row**: after the row heading a place is ruled out by name, the next open rule at the
+  place, which now heads it and carries the rest. **Ruling on the whole place**: a False positive or
+  Ignored that says nothing is wrong at the place for any rule; never for another rule rated High or
+  Critical.
 - **Possible false positive** and **Possible duplicate**: the two review-aid flags (§3a).
 - **Engine Check**: the internal quality control sample. **Second look**: its check on rows the
   operator ruled out while they were flagged. **Verdict**: one Yes or No.

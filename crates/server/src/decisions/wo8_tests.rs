@@ -1048,3 +1048,195 @@ async fn a_rule_decision_still_leaves_critical_and_unsure_rows_out() {
         done.decision
     );
 }
+
+// ── #333: a ruling closes only the rule it names ──────────────────────────────────────────────
+
+/// Two rules at one place (`src/place.rs:9`): the carrier `SEC-1` and the carried `SEC-2`, rated
+/// `carried_severity`.
+fn place_rows(carried_severity: &str) -> Vec<Finding> {
+    let carrier = row("SEC-1", "src/place.rs", 9, "db.query(input)");
+    let mut carried = row("SEC-2", "src/place.rs", 9, "db.query(input)");
+    carried.severity = carried_severity.to_string();
+    carried.detail = format!(
+        "Another title{}Another reading of the same line.",
+        crate::ai_audit::HEADLINE_SEP
+    );
+    vec![carrier, carried]
+}
+
+/// The app, the project and the entry of an inspection of `rows`, with its one place.
+fn place_project(rows: Vec<Finding>) -> (AppState, axum::Router, String, InspectionEntry, String) {
+    let (state, app, pid) = app_with_project();
+    let entry = state
+        .inspections
+        .append(InspectionEntry::from_report(
+            &pid,
+            report_of(rows),
+            InspectionKind::Full,
+        ))
+        .unwrap();
+    let place = entry
+        .report
+        .tree
+        .as_ref()
+        .unwrap()
+        .places
+        .first()
+        .expect("the two rows share a place")
+        .node_id();
+    (state, app, pid, entry, place)
+}
+
+fn key_of_rule(entry: &InspectionEntry, rule: &str) -> String {
+    entry
+        .report
+        .findings
+        .iter()
+        .find(|f| f.rule_id == rule)
+        .unwrap()
+        .site_key
+        .clone()
+}
+
+async fn post_decision(
+    app: &axum::Router,
+    pid: &str,
+    body: NewDecisionReq,
+) -> (StatusCode, serde_json::Value) {
+    call(
+        app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(body))),
+    )
+    .await
+}
+
+/// A false positive or an ignore on a place that would close more than one rule, without the
+/// explicit whole-place ruling, is refused: the old one-click ruling carried every rule away.
+#[tokio::test]
+async fn a_closing_place_ruling_over_several_rules_needs_the_whole_place_ruling() {
+    for state_ in [DecisionState::FalsePositive, DecisionState::Ignored] {
+        let (state, app, pid, _entry, place) = place_project(place_rows("medium"));
+        let (status, value) = post_decision(
+            &app,
+            &pid,
+            node_req(&place, state_.clone(), "not a problem"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{state_:?}: {value}");
+        assert_eq!(value["code"], "whole_place_required", "{value}");
+        assert!(
+            state.decisions.active(&pid).is_empty(),
+            "nothing is written: {:?}",
+            state.decisions.active(&pid)
+        );
+    }
+}
+
+/// A closing place ruling that leaves the other rules out writes the record of the rule it names
+/// and nothing else, and stores `this_rule`: the other rule stays open.
+#[tokio::test]
+async fn a_closing_ruling_that_names_one_rule_closes_only_that_rule() {
+    use camerata_api_types::decisions::RulingScope;
+    let (state, app, pid, entry, place) = place_project(place_rows("medium"));
+    let carrier = key_of_rule(&entry, "SEC-1");
+    let carried = key_of_rule(&entry, "SEC-2");
+    let mut body = node_req(
+        &place,
+        DecisionState::FalsePositive,
+        "the input is a constant",
+    );
+    body.except = vec![carried.clone()];
+    body.ruling_scope = Some(RulingScope::ThisRule);
+    let (status, value) = post_decision(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(done.decision.applies_to, vec![carrier.clone()]);
+    assert_eq!(done.decision.ruling_scope, Some(RulingScope::ThisRule));
+    let active = state.decisions.active(&pid);
+    assert!(
+        active.iter().all(|d| d.key != carried),
+        "the carried rule has no record: {active:?}"
+    );
+    let own = active
+        .iter()
+        .find(|d| d.key == carrier)
+        .expect("the carrier's record");
+    assert_eq!(own.ruling_scope, Some(RulingScope::ThisRule));
+
+    // A site ruling names one rule by itself and stores `this_rule` when the request said none.
+    let (state, _app, pid, entry, _place) = place_project(place_rows("medium"));
+    let key = key_of_rule(&entry, "SEC-2");
+    let site = state
+        .decisions
+        .record_site(
+            &pid,
+            &req(&key, DecisionState::Ignored, "accepted"),
+            ctx(&entry.id),
+        )
+        .unwrap();
+    assert_eq!(site.ruling_scope, Some(RulingScope::ThisRule));
+    // A state that closes nothing stores no scope.
+    let confirmed = state
+        .decisions
+        .record_site(
+            &pid,
+            &req(&key, DecisionState::Confirmed, "real"),
+            ctx(&entry.id),
+        )
+        .unwrap();
+    assert_eq!(confirmed.ruling_scope, None);
+}
+
+/// The whole-place ruling closes every rule at the place, but never a carried rule rated High or
+/// Critical: that needs a ruling by name.
+#[tokio::test]
+async fn a_whole_place_ruling_never_closes_a_carried_high_or_critical_rule() {
+    use camerata_api_types::decisions::RulingScope;
+    // A carried High rule: refused, nothing written.
+    let (state, app, pid, _entry, place) = place_project(place_rows("high"));
+    let mut body = node_req(
+        &place,
+        DecisionState::Ignored,
+        "test fixture code, never shipped",
+    );
+    body.ruling_scope = Some(RulingScope::WholePlace);
+    let (status, value) = post_decision(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(value["code"], "whole_place_high_severity", "{value}");
+    assert!(state.decisions.active(&pid).is_empty());
+
+    // A carried Medium rule: the whole place closes, and every record says so.
+    let (state, app, pid, entry, place) = place_project(place_rows("medium"));
+    let mut body = node_req(
+        &place,
+        DecisionState::FalsePositive,
+        "test fixture code, never shipped",
+    );
+    body.ruling_scope = Some(RulingScope::WholePlace);
+    let (status, value) = post_decision(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    let mut covered = done.decision.applies_to.clone();
+    covered.sort();
+    let mut want = vec![key_of_rule(&entry, "SEC-1"), key_of_rule(&entry, "SEC-2")];
+    want.sort();
+    assert_eq!(covered, want);
+    assert!(state
+        .decisions
+        .active(&pid)
+        .iter()
+        .all(|d| d.ruling_scope == Some(RulingScope::WholePlace)));
+    // The package says what the ruling was about and names the row that heads the place, so the
+    // gate can check what it closed.
+    let (_, reviewed) = crate::edits::routes::review_of(&state, &pid, &entry);
+    let rows = crate::report_export::decisions_file::decision_rows(&reviewed);
+    let node = rows
+        .iter()
+        .find(|r| r.scope == "node")
+        .expect("the place record");
+    assert_eq!(node.ruling_scope, "whole_place");
+    let carrier = &entry.report.tree.as_ref().unwrap().places[0].carrier;
+    assert_eq!(node.carrier, crate::report_export::site_id(carrier));
+}

@@ -6119,6 +6119,36 @@ one line is six rows under six rule nodes. `merge_places` makes the place the ke
   carried. No row is removed, hidden or re-rated, and no `merged_into` decision is written: the
   reviewer's place decision is `place:<id>`.
 
+### Rulings at a place (#333)
+
+A closing ruling (False positive or Ignored) closes only the rule it names. The record says what it is
+about in `Decision::ruling_scope` (`RulingScope::ThisRule` or `WholePlace`, `api-types/src/decisions.rs`).
+The store writes `this_rule` when a closing request names none and no scope for any other state
+(`decisions.rs::stored_scope`). A record with no scope is a legacy record and is read as before.
+
+- **Server** (`decisions/routes.rs::place_ruling_refusal`): a closing place decision that would write
+  records for more than one rule and is not `whole_place` is refused (`409 whole_place_required`); a
+  `whole_place` decision that would close a carried rule rated High or Critical is refused
+  (`409 whole_place_high_severity`). Held rows are left out before the check, as for any batch.
+- **Exports** (`report_export/unfold.rs`, read by the overlay): a `this_rule` host promotes ONE row for
+  the rules it cited at its own place: the next rule by `primary_rank`, with the host's headline,
+  detail, snippet and severity, the remaining rules as Also matches, held (`needs_review`). Ruling the
+  promoted row out by name promotes the next (the unfold loops over the rows it added). A
+  `whole_place` host promotes nothing at its place. Places at other lines (`also_locations`) and
+  folded sources at other lines unfold in every mode; in the two scoped modes they take the host's
+  headline when they recorded none. A legacy record unfolds one row per rule as before.
+- **Package** (`report_export/decisions_file.rs`): each closing record prints `ruling_scope`, and a
+  closing place record prints `carrier`, the site id of the row that heads the place.
+- **Gate** (`release_gate/held/ruling_scope.rs`, run with the merge check): a live `this_rule` place
+  record that covers more than one row, and a `whole_place` place record that covers a High or
+  Critical row other than its `carrier` (two or more such rows when it names no carrier), are
+  problems. Severities are read from `json/inspection.json` and `json/false-positives.json`.
+- **App** (`ui-core/src/tree/place.rs`): `place_plan_ruling` makes the plan of each answer to "What
+  are you ruling out?" (a ruling about one rule leaves every carried rule out; a whole-place ruling
+  leaves out the High and Critical ones whatever the ticks), and `promote_after_ruling` rewrites a
+  page of rows so the place of a ruled-out carrier is headed by its promoted row. The queue applies it
+  to every page it reads (`cockpit/queue.rs::read_queue`).
+
 ### Site key (`crates/api-types/src/site_key.rs`)
 
 A row's id is its site key, built by `site_key(repo, path, rule_id, snippet, ordinal)`:

@@ -837,7 +837,21 @@ pub(crate) async fn read_queue(
             camerata_api_types::review_view::QUEUE_BELOW_PAGE_SIZE,
         )
         .await
+        .map(promoted)
         .map_err(|e| e.message)
+}
+
+/// The view with each place whose carrier was ruled out by name headed by its promoted row
+/// (#333): the rules left open there show as one row, not as rows carried by a closed one.
+fn promoted(mut view: QueueView) -> QueueView {
+    let mut sites: Vec<&mut SiteRow> = view
+        .escalated
+        .iter_mut()
+        .chain(view.below.iter_mut())
+        .map(|r| &mut r.site)
+        .collect();
+    camerata_ui_core::tree::place::promote_after_ruling(&mut sites);
+    view
 }
 
 /// The next page of candidates below the line, appended to `view` (a read, never a write).
@@ -855,12 +869,12 @@ pub(crate) async fn read_more_below(
         .map_err(|e| e.message)?;
     if page.run_id != view.run_id {
         // The run changed under the reader: start from the new run's first page.
-        return Ok(page);
+        return Ok(promoted(page));
     }
     let mut merged = view.clone();
     merged.below.extend(page.below);
     merged.below_total = page.below_total;
-    Ok(merged)
+    Ok(promoted(merged))
 }
 
 /// The queue lane with its signals and its I/O.
@@ -1470,5 +1484,7 @@ pub(crate) fn QueueHost(
     }
 }
 
+#[cfg(test)]
+mod ruling_tests;
 #[cfg(test)]
 mod tests;

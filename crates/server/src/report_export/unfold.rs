@@ -428,3 +428,6 @@ fn higher_severity(own: &str, host: &str) -> String {
         host.to_string()
     }
 }
+
+#[cfg(test)]
+mod scope_tests;

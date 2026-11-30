@@ -227,6 +227,82 @@ pub fn place_plan(
     plan
 }
 
+/// Whether a decision takes its row off the client's action list (False positive, Ignored).
+fn closes(decision: Option<&camerata_api_types::review_view::DecisionView>) -> bool {
+    decision.is_some_and(|d| d.state.is_closing())
+}
+
+/// After a closing ruling on the row that heads a place (#333), the rules left open at the place
+/// show as ONE promoted row: the first carried rule (in the place's own order, best first) with no
+/// closing ruling of its own heads the place, carries the other open rules as "Also matches", and
+/// they point at it. The ruled-out row carries nothing any more. Rules a ruling closed (a whole
+/// place ruling writes a record on each) are not carried by anything. Pure: it rewrites the
+/// `carries` and `carried_by` of the rows given, so every lane that draws them agrees. A row of the
+/// place that is not among `rows` (another page) is simply not rewritten.
+pub fn promote_after_ruling(rows: &mut [&mut SiteRow]) {
+    // (carrier key, promoted rule, the rules it carries) for each ruled-out carrier.
+    let mut promotions: Vec<(String, Option<CarriedRuleView>, Vec<CarriedRuleView>)> = Vec::new();
+    for row in rows.iter() {
+        if row.carries.is_empty() || !closes(row.decision.as_ref()) {
+            continue;
+        }
+        let open: Vec<&CarriedRuleView> = row
+            .carries
+            .iter()
+            .filter(|c| !closes(c.decision.as_ref()))
+            .collect();
+        let Some((first, rest)) = open.split_first() else {
+            promotions.push((row.site_key.clone(), None, Vec::new()));
+            continue;
+        };
+        promotions.push((
+            row.site_key.clone(),
+            Some((*first).clone()),
+            rest.iter().map(|c| (*c).clone()).collect(),
+        ));
+    }
+    for (carrier, promoted, carried) in promotions {
+        let promoted_key = promoted
+            .as_ref()
+            .map(|p| p.site_key.clone())
+            .unwrap_or_default();
+        let pointer = promoted.as_ref().map(|p| {
+            let shown = rows.iter().find(|r| r.site_key == p.site_key);
+            camerata_api_types::review_view::CarriedByView {
+                site_key: p.site_key.clone(),
+                node_id: p.node_id.clone(),
+                rule_id: p.rule_id.clone(),
+                path: shown.map(|r| r.path.clone()).unwrap_or_default(),
+                line: shown.map_or(0, |r| r.line),
+                decided: p.decision.is_some(),
+            }
+        });
+        for row in rows.iter_mut() {
+            if row.site_key == carrier {
+                row.carries.clear();
+            } else if !promoted_key.is_empty() && row.site_key == promoted_key {
+                row.carried_by = None;
+                row.carries = carried.clone();
+            } else if carried.iter().any(|c| c.site_key == row.site_key) {
+                row.carried_by = pointer.clone().map(|mut by| {
+                    if by.path.is_empty() {
+                        by.path = row.path.clone();
+                        by.line = row.line;
+                    }
+                    by
+                });
+            } else if row
+                .carried_by
+                .as_ref()
+                .is_some_and(|by| by.site_key == carrier)
+            {
+                // A rule the ruling closed too: nothing carries it now.
+                row.carried_by = None;
+            }
+        }
+    }
+}
+
 /// Whether a carried rule is rated High or Critical: a ruling on the whole place may not close it.
 fn is_high_or_critical(rule: &CarriedRuleView) -> bool {
     matches!(
@@ -378,7 +454,19 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
                     " Held and left out, each needs a ruling by name: {detail}."
                 ));
             }
-            "unticked" => s.push_str(&format!(" You unticked: {}.", list(&rules))),
+            "unticked" => s.push_str(&match plan.ruling_scope {
+                // #333: the reviewer unticked nothing; the ruling is about one rule.
+                Some(camerata_api_types::decisions::RulingScope::ThisRule) => format!(
+                    " Still open, each as a problem of its own: {}.",
+                    list(&rules)
+                ),
+                Some(camerata_api_types::decisions::RulingScope::WholePlace) => format!(
+                    " Left open: {}. A ruling on the whole place never closes a High or \
+                     Critical rule.",
+                    list(&rules)
+                ),
+                None => format!(" You unticked: {}.", list(&rules)),
+            }),
             "merged" => s.push_str(&format!(
                 " Merged into another row and left as it is: {}.",
                 list(&rules)
@@ -672,6 +760,82 @@ mod tests {
         assert!(
             s.contains("Already holds this decision and is left as it is: SEC-1"),
             "{s}"
+        );
+    }
+
+    /// #333: a ruling about one rule names the others as still open, not as unticked: the
+    /// reviewer unticked nothing. A ruling on the whole place leaves a High or Critical rule open.
+    #[test]
+    fn a_ruling_plan_names_the_rules_it_leaves_open() {
+        let row = carrier();
+        let none = BTreeSet::new();
+        let one = place_plan_ruling(&row, &DecisionState::FalsePositive, &none, false);
+        assert_eq!(one.keys, ["key0"]);
+        let s = plan_sentence(&one);
+        assert!(!s.contains("You unticked"), "{s}");
+        assert!(
+            s.contains("Still open, each as a problem of its own: SEC-1 (high, defect)"),
+            "{s}"
+        );
+        let whole = place_plan_ruling(&row, &DecisionState::Ignored, &none, true);
+        assert_eq!(whole.keys, ["key0", "key2", "key3"]);
+        let s = plan_sentence(&whole);
+        assert!(
+            s.contains("Left open: SEC-1 (high, defect). A ruling on the whole place never closes a High or Critical rule."),
+            "{s}"
+        );
+    }
+
+    /// #333: once the carrier is ruled out by name, the next open rule heads the place and carries
+    /// the rest; a rule the ruling closed is carried by nothing.
+    #[test]
+    fn a_ruled_out_carrier_hands_the_place_to_one_promoted_row() {
+        let mut head = carrier();
+        head.decision = Some(decided(DecisionState::FalsePositive));
+        head.carries[2].decision = Some(decided(DecisionState::Ignored));
+        let by = camerata_api_types::review_view::CarriedByView {
+            site_key: "key0".to_string(),
+            node_id: "sub:SEC-0/0".to_string(),
+            rule_id: "SEC-0".to_string(),
+            path: head.path.clone(),
+            line: head.line,
+            decided: true,
+        };
+        let row_for = |i: usize, decision: Option<DecisionView>| {
+            let mut r = head.clone();
+            r.site_key = format!("key{i}");
+            r.rule_id = format!("SEC-{i}");
+            r.carries = Vec::new();
+            r.carried_by = Some(by.clone());
+            r.decision = decision;
+            r
+        };
+        let (mut one, mut two, mut three) = (
+            row_for(1, None),
+            row_for(2, None),
+            row_for(3, Some(decided(DecisionState::Ignored))),
+        );
+        let mut rows = vec![&mut head, &mut one, &mut two, &mut three];
+        promote_after_ruling(&mut rows);
+        assert!(head.carries.is_empty(), "the ruled-out row carries nothing");
+        assert!(one.carried_by.is_none(), "the promoted row heads the place");
+        let carried: Vec<&str> = one.carries.iter().map(|c| c.site_key.as_str()).collect();
+        assert_eq!(
+            carried,
+            ["key2"],
+            "it carries the open rule, not the closed one"
+        );
+        assert_eq!(
+            two.carried_by.as_ref().map(|b| b.site_key.as_str()),
+            Some("key1")
+        );
+        assert!(
+            three.carried_by.is_none(),
+            "a closed rule is carried by nothing"
+        );
+        assert_eq!(
+            also_match_chip(&one).map(|c| c.label).as_deref(),
+            Some("+1 also match")
         );
     }
 }

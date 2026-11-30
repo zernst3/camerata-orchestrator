@@ -224,3 +224,62 @@ fn decisions_json_carries_a_standard_ruling_and_not_a_withdrawn_one() {
     assert_eq!(rows[0]["option_label"], "Option A");
     assert!(!text.contains("SECRET-REVIEWER"), "{text}");
 }
+
+/// #333: a closing record says what it was about, in words a tool can read: `this_rule` (only
+/// the rule it names) or `whole_place` (nothing is wrong at the place, for any rule). A record
+/// that closes nothing, and one written before the field existed, print none.
+#[test]
+fn a_closing_record_says_what_it_was_about() {
+    use camerata_api_types::decisions::RulingScope;
+    let sealed = sealed_of(4);
+    let mut this_rule = decision(
+        "dec-000001",
+        &sealed.findings[0].site_key,
+        DecisionState::FalsePositive,
+        "the input is a constant",
+    );
+    this_rule.ruling_scope = Some(RulingScope::ThisRule);
+    let mut whole = decision(
+        "dec-000002",
+        &sealed.findings[1].site_key,
+        DecisionState::Ignored,
+        "test fixture code",
+    );
+    whole.ruling_scope = Some(RulingScope::WholePlace);
+    let legacy = decision(
+        "dec-000003",
+        &sealed.findings[2].site_key,
+        DecisionState::FalsePositive,
+        "an older record",
+    );
+    let confirmed = decision(
+        "dec-000004",
+        &sealed.findings[3].site_key,
+        DecisionState::Confirmed,
+        "real",
+    );
+    let reviewed = apply_overlay(&sealed, &[this_rule, whole, legacy, confirmed], &[], &[]);
+    let bytes = crate::report_export::decisions_file::decisions_json(&reviewed).unwrap();
+    let file: Value = serde_json::from_slice(&bytes).unwrap();
+    let scope_of = |id: &str| {
+        file["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .map(|r| r["ruling_scope"].clone())
+            .unwrap()
+    };
+    assert_eq!(scope_of("dec-000001"), "this_rule");
+    assert_eq!(scope_of("dec-000002"), "whole_place");
+    assert_eq!(
+        scope_of("dec-000003"),
+        Value::Null,
+        "a legacy record prints none"
+    );
+    assert_eq!(
+        scope_of("dec-000004"),
+        Value::Null,
+        "a confirm closes nothing"
+    );
+}
