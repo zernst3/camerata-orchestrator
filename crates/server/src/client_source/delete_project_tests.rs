@@ -260,6 +260,7 @@ fn seed(
         notes: Vec::new(),
         segments: Vec::new(),
         export_held: false,
+        reopened_from: None,
     };
     put(
         run_dir.join("run.json"),
@@ -1586,6 +1587,7 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         notes: Vec::new(),
         segments: Vec::new(),
         export_held: false,
+        reopened_from: None,
     };
     let run_json = run_dir.join("run.json");
     write(&run_json, &serde_json::to_string(&record).unwrap());

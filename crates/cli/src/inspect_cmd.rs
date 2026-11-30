@@ -2072,9 +2072,24 @@ pub(crate) fn export_refusal_of(e: &InspectError) -> ExportRefusal {
     }
 }
 
+/// What to tell the operator when the run's record could not be written at the end of an attempt.
+/// By then the sealed report in the run folder may already be the new one and the attempt number
+/// may have moved, so the run is NOT "left as it was": the record still reads as it did before
+/// the attempt (a held run stays held, a run whose export was refused stays a run to recheck),
+/// and the next step is named.
+pub(crate) fn record_not_saved_message(run_id: &str, error: &dyn std::fmt::Display) -> String {
+    format!(
+        "the run's record could not be saved ({error}). The report in the run folder may already \
+         be newer than the record, and the record's attempt number was not updated; the record \
+         still reads as it did before this attempt (a held run stays held and a run whose export \
+         was refused stays a run to recheck). Once the run folder can be written to, run \
+         `camerata inspect --recheck-saved {run_id}` again for a held run or a run whose export \
+         was refused, or `camerata inspect --resume {run_id}` for any other run."
+    )
+}
+
 /// The end of an attempt: tell the store which parts failed and whether the run is complete. The
-/// record is written once; a write that fails is said, and the run reads as it did before (never
-/// as held).
+/// record is written once; a write that fails is said (see [`record_not_saved_message`]).
 fn finish_run(
     store: Option<&Arc<camerata_server::run_store::RunStore>>,
     report: &camerata_server::onboard::ScanReport,
@@ -2085,7 +2100,10 @@ fn finish_run(
         return Vec::new();
     };
     if let Err(e) = camerata_server::run_store::finish_run(store, report, export_written, refusal) {
-        eprintln!("camerata inspect: the run's record could not be saved ({e}); the run is left as it was");
+        eprintln!(
+            "camerata inspect: {}",
+            record_not_saved_message(&store.run_id(), &e)
+        );
     }
     store.record().notes
 }
@@ -2764,6 +2782,22 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The message after a failed write of the run's record says what changed and what to run next,
+    /// and never claims the run is untouched.
+    #[test]
+    fn the_record_not_saved_message_says_what_changed_and_what_to_run_next() {
+        let m = record_not_saved_message("run-1", &"disk full");
+        assert!(m.contains("disk full"), "{m}");
+        assert!(m.contains("newer than the record"), "{m}");
+        assert!(m.contains("attempt number"), "{m}");
+        assert!(
+            m.contains("--recheck-saved run-1") && m.contains("--resume run-1"),
+            "{m}"
+        );
+        assert!(!m.contains("left as it was"), "{m}");
+        assert!(!m.contains('\u{2014}') && !m.contains('\u{2013}'), "{m}");
     }
 
     /// A run with no run folder saves its report beside the ledger, under the ledger's stem.

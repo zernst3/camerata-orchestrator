@@ -370,7 +370,20 @@ async fn prepare(
         &inputs.pin.build,
         &inputs.pin.corpus_version,
     )
-    .map_err(RecheckError::Refused)?;
+    .map_err(|why| {
+        if record.export_part_failed_alone() && !record.export_held() {
+            // The one way to import this run is a recheck that records why its export was
+            // refused; saying so keeps the refusal from being a dead end.
+            RecheckError::Refused(format!(
+                "{why} This run's export was refused and its record does not say why (it was \
+                 saved before the record kept the reason), so it cannot be imported until a \
+                 recheck records it. With this recheck refused, either use a build and rule \
+                 library that match the run's, or run a new inspection."
+            ))
+        } else {
+            RecheckError::Refused(why)
+        }
+    })?;
     let Some(saved_pin) = record.pin.clone() else {
         return refused("this run did not record the build it started on");
     };

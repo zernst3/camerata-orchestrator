@@ -816,7 +816,7 @@ async fn the_run_the_ledger_and_the_report_state_both_builds_and_what_reran() {
         .expect("Start here has a How this was done row");
     assert!(cell.contains(a) && cell.contains(b.as_str()), "{cell}");
     // The run's own record keeps it once the export is written.
-    done.store.commit_recheck(done.record.clone());
+    done.store.commit_recheck(done.record.clone()).unwrap();
     let record = read_record(&saved.run_id).unwrap();
     assert_eq!(record.reruns.len(), 1);
     assert_eq!(
@@ -2407,7 +2407,7 @@ async fn held_run() -> Saved {
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record);
+    store.commit_recheck(record).unwrap();
     finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     saved
@@ -2462,7 +2462,7 @@ async fn a_held_run_rechecked_on_a_newer_build_is_regrouped_with_zero_calls_and_
     } = done;
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
     store.keep_changes();
-    store.commit_recheck(record);
+    store.commit_recheck(record).unwrap();
     finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     let again = read_record(&saved.run_id).unwrap();
@@ -2559,4 +2559,167 @@ async fn an_export_refusal_is_written_with_the_run_record_in_one_write_and_a_fai
             "nothing half written"
         );
     }
+}
+
+// ── A held run stays held when a recheck is killed or cannot write its end ───────────────────
+
+/// What a killed recheck leaves: the run opened (written running, the reasons cleared, the attempt
+/// bumped) and never finished.
+fn kill_after_open(run_id: &str) {
+    let store = RunStore::open(run_id).unwrap();
+    store.keep_changes();
+    drop(store);
+}
+
+/// The invariant: after an interrupted recheck a held run is read as held (so a resume is refused),
+/// a recheck is accepted, and the listing says held, not interrupted.
+async fn assert_still_held_and_recheckable(saved: &Saved) {
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(
+        record.status,
+        RunStatus::Running,
+        "the record was left running"
+    );
+    assert!(record.export_held(), "read by its last settled state");
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::ExportHeld
+    );
+    let preview = crate::run_store::preview_resume(&saved.run_id).unwrap();
+    assert!(
+        preview
+            .refusal
+            .as_deref()
+            .is_some_and(|r| r.contains("decide the held rows in the app, then export there")),
+        "a resume is refused with the held message: {:?}",
+        preview.refusal
+    );
+    let llm = Counting::garbage();
+    let done = recheck(saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("a recheck of the interrupted held run is accepted");
+    assert_eq!(llm.calls(), 0);
+    assert!(done.report.incomplete_reasons().is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_whose_recheck_was_killed_after_it_opened_the_run_stays_held() {
+    let saved = held_run().await;
+    kill_after_open(&saved.run_id);
+    assert_still_held_and_recheckable(&saved).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_held_run_whose_final_write_failed_stays_held() {
+    let saved = held_run().await;
+    let report = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    let store = RunStore::open(&saved.run_id).unwrap();
+    store.keep_changes();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::run_store::runs_dir().join(&saved.run_id);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let committed = store.commit_recheck(RerunRecord::new(
+            &EnginePin::for_run(None, &controls()).build,
+            &EnginePin::for_run(None, &controls()).build,
+        ));
+        let finished = finish_run(&store, &report, false, ExportRefusal::HeldForDecisions);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            committed.is_err(),
+            "the note and the rerun could not be written"
+        );
+        assert!(finished.is_err(), "the end could not be written");
+    }
+    drop(store);
+    assert_still_held_and_recheckable(&saved).await;
+}
+
+/// A pre-flag run with only its export part failed stays a run to recheck, and is still never
+/// held, whatever was interrupted.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_pre_flag_run_whose_recheck_was_killed_stays_recheckable_and_never_held() {
+    let saved = held_run().await;
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    kill_after_open(&saved.run_id);
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.status, RunStatus::Running);
+    assert!(!record.export_held(), "no proof it was only decisions");
+    assert!(record.export_part_failed_alone());
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Incomplete
+    );
+    let llm = Counting::garbage();
+    assert!(recheck(&saved, ReaskFlag::Off, &llm).await.is_ok());
+}
+
+/// A run killed mid-work that was not held stays what it was: interrupted.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_that_was_not_held_is_still_interrupted_when_left_running() {
+    let saved = saved_run(NORMAL).await;
+    kill_after_open(&saved.run_id);
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.reopened_from, None);
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::Interrupted
+    );
+}
+
+/// When the pre-flag run's recheck is refused (the prompts changed since its build), the message
+/// says what the way on is, and that it may mean a new inspection.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_refused_recheck_of_a_pre_flag_run_names_the_real_next_step() {
+    let saved = held_run().await;
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("export_held");
+    v["pin"]["build"]["prompt_schema"] = serde_json::json!(9999);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let llm = Counting::garbage();
+    let Err(RecheckError::Refused(why)) = recheck(&saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        why.contains("questions Camerata asks the model changed"),
+        "{why}"
+    );
+    assert!(
+        why.contains("cannot be imported until a recheck records it"),
+        "{why}"
+    );
+    assert!(why.contains("run a new inspection"), "{why}");
+    assert!(
+        !why.contains('\u{2014}') && !why.contains('\u{2013}'),
+        "{why}"
+    );
+    // A held run (with the flag) gets the engine's own message, with no pre-flag text.
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["export_held"] = serde_json::json!(true);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let Err(RecheckError::Refused(why)) = recheck(&saved, ReaskFlag::Off, &llm).await else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        !why.contains("cannot be imported until a recheck records it"),
+        "{why}"
+    );
 }

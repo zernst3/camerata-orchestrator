@@ -102,7 +102,7 @@ pub(super) fn run_record_json(run_id: &str) -> serde_json::Value {
                 "commit": "b".repeat(40),
                 "dirty": false,
                 "prompt_schema": crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
-                "clone_prompt_schema": 1
+                "clone_prompt_schema": crate::onboard::clone_advisory::cache::PROMPT_SCHEMA_VERSION
             },
             "corpus_version": DIGEST,
             "clone_judge_model": "claude-haiku-5-5"
@@ -708,7 +708,7 @@ fn build_json(commit: &str) -> serde_json::Value {
         "commit": commit,
         "dirty": false,
         "prompt_schema": crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
-        "clone_prompt_schema": 1
+        "clone_prompt_schema": crate::onboard::clone_advisory::cache::PROMPT_SCHEMA_VERSION
     })
 }
 
@@ -1562,4 +1562,58 @@ fn the_probe_for_a_working_process_runs_before_the_record_is_read() {
     let r = refused(&app, &request(&folder.dir));
     assert_eq!(r.code(), "run_busy");
     drop(lock);
+}
+
+// ── Round 4: a run left running by an interrupted recheck, and a recheck that is a dead end ──
+
+#[test]
+fn a_held_run_left_running_by_a_killed_recheck_is_imported_as_the_held_run_it_was() {
+    let mut record = held_record_json(RUN);
+    record["status"] = "running".into();
+    record["export_held"] = serde_json::Value::Null;
+    record.as_object_mut().unwrap().remove("export_held");
+    record["reopened_from"] = "held".into();
+    let folder = held_folder(&record, fixture_report());
+    let app = app();
+    assert!(import_cli_run(&app.state, &request(&folder.dir)).is_ok());
+}
+
+#[test]
+fn a_run_left_running_whose_export_alone_was_refused_gets_the_recheck_hint() {
+    let mut record = legacy_held_shape_json(RUN);
+    record["status"] = "running".into();
+    record["reopened_from"] = "export_refused".into();
+    let folder = held_folder(&record, fixture_report());
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "incomplete");
+    assert!(r.to_string().contains("--recheck-saved"), "{r}");
+}
+
+/// A recheck of a pre-flag run is refused when the prompts or the rule library changed since its
+/// build: the import then does not send the owner to a dead end.
+#[test]
+fn the_import_hint_for_a_pre_flag_run_whose_recheck_is_refused_names_the_real_next_step() {
+    let mut record = legacy_held_shape_json(RUN);
+    record["pin"]["build"]["prompt_schema"] =
+        (crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION + 1).into();
+    let folder = held_folder(&record, fixture_report());
+    let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "incomplete");
+    let text = r.to_string();
+    assert!(text.contains("is refused on this build"), "{text}");
+    assert!(
+        text.contains("questions Camerata asks the model changed"),
+        "{text}"
+    );
+    assert!(text.contains("run a new inspection"), "{text}");
+    assert!(!text.contains("--resume"), "{text}");
+    // With the build matching, the hint is the plain recheck.
+    let folder = held_folder(&legacy_held_shape_json(RUN), fixture_report());
+    let text = refused(&app, &request(&folder.dir)).to_string();
+    assert!(
+        text.contains("--recheck-saved") && !text.contains("is refused on this build"),
+        "{text}"
+    );
 }

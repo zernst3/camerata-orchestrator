@@ -519,6 +519,24 @@ pub struct RunRecord {
     /// stays `incomplete`, so a build that does not know this field reads the run as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub export_held: bool,
+    /// What the run was before a process opened it and marked it running, kept only for a run
+    /// that was held or whose export alone was refused. The run is written `running` the moment a
+    /// recheck opens it, so a kill or a failed final write would otherwise strand it as running:
+    /// no longer held, not rechecked, resumable. While the run is running with no live process it
+    /// is read by this settled state instead (fail closed). Every finish clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopened_from: Option<ReopenedFrom>,
+}
+
+/// What a run that is marked running was before it was opened (see [`RunRecord::reopened_from`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReopenedFrom {
+    /// Held for the owner's decisions: [`RunRecord::export_held`].
+    Held,
+    /// Only the export part failed and the record does not say why:
+    /// [`RunRecord::export_part_failed_alone`].
+    ExportRefused,
 }
 
 /// One session's wall-clock time on a run: from the moment the process opened the run to the
@@ -598,7 +616,13 @@ impl RunRecord {
                 if liveness == Liveness::Live {
                     RunState::Running
                 } else {
-                    RunState::Interrupted
+                    // Left running with no process: a run that was held (or whose export alone
+                    // was refused) reads as that, not as interrupted work.
+                    match self.reopened_from {
+                        Some(ReopenedFrom::Held) => RunState::ExportHeld,
+                        Some(ReopenedFrom::ExportRefused) => RunState::Incomplete,
+                        None => RunState::Interrupted,
+                    }
                 }
             }
         }
@@ -612,7 +636,13 @@ impl RunRecord {
     /// incomplete ([`Self::export_part_failed_alone`]) until `camerata inspect --recheck-saved`
     /// runs the gate again on a build that records why. Fail closed.
     pub fn export_held(&self) -> bool {
-        self.status == RunStatus::Incomplete && self.export_held
+        match self.status {
+            RunStatus::Incomplete => self.export_held,
+            // Left running by a recheck that was killed or could not write its end: the state
+            // it was opened from stands.
+            RunStatus::Running => self.reopened_from == Some(ReopenedFrom::Held),
+            RunStatus::Complete => false,
+        }
     }
 
     /// The shape a gate refusal left in a build that did not record why: incomplete, no incomplete
@@ -620,6 +650,9 @@ impl RunRecord {
     /// the refusal was for missing decisions, a secret or anything else, so the run is not held;
     /// a recheck runs the gate again and records the answer.
     pub fn export_part_failed_alone(&self) -> bool {
+        if self.status == RunStatus::Running {
+            return self.reopened_from == Some(ReopenedFrom::ExportRefused);
+        }
         if self.status != RunStatus::Incomplete || !self.incomplete_reasons.is_empty() {
             return false;
         }
@@ -1179,6 +1212,7 @@ impl RunStore {
             notes: Vec::new(),
             segments: vec![session.segment_now()],
             export_held: false,
+            reopened_from: None,
         };
         let lock = RunLock::acquire(&dir)?;
         let store = Arc::new(Self {
@@ -1224,6 +1258,14 @@ impl RunStore {
         let dir = runs_dir().join(run_id);
         let mut record = load_record(&dir)?;
         let lock = RunLock::acquire(&dir)?;
+        // Remember what the run was, in the same write that marks it running.
+        record.reopened_from = if record.export_held() {
+            Some(ReopenedFrom::Held)
+        } else if record.export_part_failed_alone() {
+            Some(ReopenedFrom::ExportRefused)
+        } else {
+            None
+        };
         record.attempt += 1;
         record.status = RunStatus::Running;
         record.incomplete_reasons.clear();
@@ -1299,20 +1341,26 @@ impl RunStore {
 
     /// The recheck of this saved run reached its end with the export written: put what ran again
     /// on the run (see [`RunRecord::reruns`]) and its note. Called once, after the export.
-    pub fn commit_recheck(&self, rerun: engine_pin::RerunRecord) {
+    pub fn commit_recheck(&self, rerun: engine_pin::RerunRecord) -> Result<(), RunStoreError> {
         let redone = rerun.recheck.as_ref().map_or(0, |d| d.clone_parts.len());
         let asked: usize = rerun
             .recheck
             .as_ref()
             .map_or(0, |d| d.clone_parts.iter().map(|p| p.asked_again).sum());
-        self.add_note(&format!(
+        let note = format!(
             "Recheck of a saved run: the model work is build {}; the final checks and the export \
              ran on build {}; {redone} clone check part(s) were redone, {asked} call(s) made.",
             rerun.model_build.short_commit().unwrap_or_default(),
             rerun.deterministic_build.short_commit().unwrap_or_default(),
-        ));
-        self.lock_state().record.reruns.push(rerun);
-        let _ = self.persist();
+        );
+        {
+            let mut state = self.lock_state();
+            if !state.record.notes.iter().any(|n| *n == note) {
+                state.record.notes.push(note);
+            }
+            state.record.reruns.push(rerun);
+        }
+        self.persist()
     }
 
     /// Where the run's stage checkpoints live: inside the run's own folder, so they go when the
@@ -1400,15 +1448,25 @@ impl RunStore {
     /// Record a note on the run (once: the same text is not added twice) and write the record.
     /// Returns whether the note is new.
     pub fn add_note(&self, note: &str) -> bool {
+        match self.try_add_note(note) {
+            Ok(new) => new,
+            Err(e) => {
+                tracing::warn!(error = %e, "the run's record could not be saved with a note");
+                true
+            }
+        }
+    }
+
+    /// [`Self::add_note`] that says when the record could not be written.
+    pub fn try_add_note(&self, note: &str) -> Result<bool, RunStoreError> {
         {
             let mut state = self.lock_state();
             if state.record.notes.iter().any(|n| n == note) {
-                return false;
+                return Ok(false);
             }
             state.record.notes.push(note.to_string());
         }
-        let _ = self.persist();
-        true
+        self.persist().map(|()| true)
     }
 
     pub(crate) fn lock_state(&self) -> std::sync::MutexGuard<'_, StoreState> {
@@ -1604,6 +1662,7 @@ impl RunStore {
                 .incomplete_reasons
                 .clone_from(&outcome.incomplete_reasons);
             // Held only when nothing failed, nothing was left unrun and no reason remains.
+            state.record.reopened_from = None;
             state.record.export_held = outcome.export_held
                 && !outcome.complete
                 && outcome.incomplete_reasons.is_empty()

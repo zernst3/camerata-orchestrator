@@ -107,6 +107,10 @@ pub enum ImportRefusal {
         /// Only the export part failed and the record does not say why (saved before the record
         /// carried it): the way on is a recheck, not a resume.
         export_only: bool,
+        /// Why a recheck is refused on this build (its prompts or the rule library differ from
+        /// the run's), when `export_only` and it is: then a recheck is a dead end and the way on
+        /// is a build that matches the run, or a new inspection.
+        recheck_blocked: Option<String>,
     },
     /// The run recorded no engine pin, or one that does not name its build.
     PinMissing { run_id: String, why: String },
@@ -249,8 +253,20 @@ impl std::fmt::Display for ImportRefusal {
                 status,
                 reasons,
                 export_only,
+                recheck_blocked,
             } => {
-                if *export_only {
+                if let (true, Some(why)) = (*export_only, recheck_blocked) {
+                    write!(
+                        f,
+                        "Run {run_id} is not complete: every part is done but the export was not \
+                         written, and this run's record does not say why (it was saved before the \
+                         record kept the reason). A recheck, which would record why, is refused \
+                         on this build: {why} So the run cannot be offered for review from here. \
+                         Either run `camerata inspect --recheck-saved {run_id}` on a build and \
+                         rule library that match the run's, then import it again, or run a new \
+                         inspection."
+                    )?;
+                } else if *export_only {
                     write!(
                         f,
                         "Run {run_id} is not complete: every part is done but the export was not \
@@ -485,6 +501,17 @@ pub fn import_cli_run(
             },
             reasons: record.incomplete_reasons.clone(),
             export_only: record.export_part_failed_alone(),
+            recheck_blocked: record
+                .export_part_failed_alone()
+                .then(|| {
+                    crate::run_store::engine_pin::check_pin_for_rerun(
+                        record.pin.as_ref(),
+                        &crate::run_store::engine_pin::BuildId::current(),
+                        request.rule_digest,
+                    )
+                    .err()
+                })
+                .flatten(),
             run_id,
         });
     }

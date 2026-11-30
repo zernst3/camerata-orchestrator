@@ -1686,8 +1686,16 @@ review as if it only needed decisions. The reason is written in the same record 
 so an interrupted write cannot leave a run that looks held. A run saved by an older build, which did
 not record why its export was refused, is not offered either: `camerata run import` tells you to run
 `camerata inspect --recheck-saved <RUN-ID>` once on this build, which runs the gate again and
-records the answer. An unreadable Engine Check file is a file to restore, not a decision, and is
-never a held run.
+records the answer. That recheck is refused when the questions Camerata asks the model or the
+rule library changed since the build that made the run (a recheck never asks a model again), and
+then both the import and the recheck say so and name the way on: run the recheck on a build and
+rule library that match the run's, then import it again, or run a new inspection. An unreadable
+Engine Check file is a file to restore, not a decision, and is never a held run.
+
+A recheck that is killed, or whose last write fails, leaves the run as it was: a held run stays
+held (a resume is still refused, a recheck is still accepted, the import still takes it), and a run
+whose export was refused stays a run to recheck. If the run's record cannot be written at the end,
+the message says the report in the run folder may already be newer, and which command to run next.
 
 1. Import it: `camerata run import --run <RUN-ID>`. A held run is accepted although it is not
    complete.

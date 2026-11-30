@@ -362,7 +362,12 @@ pub async fn recheck_saved_inspect(
                     eprintln!("camerata inspect: could not write the failure report: {werr}");
                 }
                 store.keep_changes();
-                store.commit_recheck(rerun);
+                if let Err(werr) = store.commit_recheck(rerun) {
+                    eprintln!(
+                        "camerata inspect: {}",
+                        super::record_not_saved_message(&run_id, &werr)
+                    );
+                }
                 finish_run(Some(&store), &report, false, super::export_refusal_of(&e));
                 return Err(e);
             }
@@ -422,7 +427,12 @@ pub async fn recheck_saved_inspect(
         eprintln!("camerata inspect: could not write the failure report: {e}");
     }
     store.keep_changes();
-    store.commit_recheck(rerun);
+    if let Err(werr) = store.commit_recheck(rerun) {
+        eprintln!(
+            "camerata inspect: {}",
+            super::record_not_saved_message(&run_id, &werr)
+        );
+    }
     finish_run(Some(&store), &report, true, ExportRefusal::None);
     let run_notes = store.record().notes;
     let release_gate = format!(
