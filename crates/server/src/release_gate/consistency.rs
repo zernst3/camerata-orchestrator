@@ -1272,36 +1272,35 @@ pub fn pdf_count_reconciliation_problems(
         Some(Ok(tally)) => tally,
     };
     problems.extend(tally_differences("PDF data", "the PDF", &json, &pdf));
-    // The cover counts problems, one for each place, as the All problems sheet lists them.
+    // The cover counts Fixes by the severity of the highest row each covers (#626), recounted
+    // from the rows' Fix ids in the package's files.
     let problem_places = places_tally(entries, &crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS);
     let stats = &report.cover.stats;
-    for (severity, printed) in [
-        ("critical", stats.critical),
-        ("high", stats.high),
-        ("medium", stats.medium),
-        ("low", stats.low),
-    ] {
-        let w = by_severity_bucket(&problem_places)
-            .get(severity)
-            .copied()
-            .unwrap_or(0);
-        if w != printed {
-            problems.push(problem(
-                "PDF data",
-                &format!("cover.stats.{severity}"),
-                format!("the PDF summary counts {printed} and {ALL_FINDINGS_JSON} has {w}"),
-            ));
+    if let Ok(recount) = super::counts_check::recount(entries, report) {
+        let by = &recount.fixes.by_severity;
+        for (severity, printed, w) in [
+            ("critical", stats.critical, by.critical),
+            ("high", stats.high, by.high),
+            ("medium", stats.medium, by.medium),
+            ("low", stats.low, by.low),
+        ] {
+            if w != printed {
+                problems.push(problem(
+                    "PDF data",
+                    &format!("cover.stats.{severity}"),
+                    format!("the PDF summary counts {printed} Fixes and {ALL_FINDINGS_JSON} gives {w}"),
+                ));
+            }
         }
     }
-    // The grid counts the places the cover counts, minus those whose bucket the grid leaves out
-    // (accepted, informational, held): its total by severity equals the cover's less those.
+    let place_counts = by_severity_bucket(&problem_places);
+    let cover_places = |severity: &str| place_counts.get(severity).copied().unwrap_or(0);
+    // The grid counts the problems (places) of the All problems sheet, minus those whose bucket
+    // the grid leaves out (accepted, informational, held): its total by severity equals the
+    // problems', less those. The cover counts Fixes, so it is not the reference here.
     let heads = crate::report_export::problem_places(&report.matrix);
-    for (severity, printed) in [
-        ("critical", stats.critical),
-        ("high", stats.high),
-        ("medium", stats.medium),
-        ("low", stats.low),
-    ] {
+    for severity in ["critical", "high", "medium", "low"] {
+        let printed = cover_places(severity);
         let left_out = heads
             .iter()
             .filter(|p| severity_bucket(&p.head.severity) == severity)
@@ -1320,7 +1319,7 @@ pub fn pdf_count_reconciliation_problems(
                 "PDF data",
                 &format!("priority_grid.{severity}"),
                 format!(
-                    "the severity by effort matrix counts {grid} problems here ({left_out} more are left out of it) and the cover counts {printed}"
+                    "the severity by effort matrix counts {grid} problems here ({left_out} more are left out of it) and the problems count {printed}"
                 ),
             ));
         }
