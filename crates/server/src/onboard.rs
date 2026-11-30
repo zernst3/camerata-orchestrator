@@ -32,6 +32,7 @@ pub mod propose;
 pub(crate) mod redact;
 pub mod report;
 pub mod scope;
+pub mod secret_only;
 pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
@@ -2398,6 +2399,10 @@ pub async fn audit_repos_with_llm_controlled(
     let mut secret_search_totals: Vec<(usize, usize, usize, usize)> = Vec::new();
     // Bytes of over-limit files the secret search has opened so far in this run, all repos.
     let mut secret_search_bytes_used: u64 = 0;
+    // The same for the files the inspection prunes (build output, vendored code, lockfiles),
+    // which have their own budget and their own per-repo totals.
+    let mut secret_only_bytes_used: u64 = 0;
+    let mut secret_only_totals: Vec<crate::scan_ledger::SecretOnlyTotals> = Vec::new();
     let mut code_chars_total = 0usize;
     let mut code_lines_total = 0usize;
     let mut lang_lines_total: std::collections::BTreeMap<String, usize> =
@@ -2603,6 +2608,8 @@ pub async fn audit_repos_with_llm_controlled(
                     symlinks,
                     names_not_text,
                     unclassified_types: _,
+                    secret_only,
+                    secret_only_unnamed,
                 },
                 noise_lines,
             )) => {
@@ -2674,6 +2681,28 @@ pub async fn audit_repos_with_llm_controlled(
                         oversize_not_text,
                         oversize_over_budget,
                     ));
+                    // Build output, vendored code and lockfiles: never read, billed or counted,
+                    // searched for secrets by the same pattern checks, on their own byte budget.
+                    // No model call.
+                    let (root, repo_name) = (repo_root_for_history.clone(), spec.to_string());
+                    let mut used = secret_only_bytes_used;
+                    let (mut result, used) = tokio::task::spawn_blocking(move || {
+                        let r = secret_only::search(
+                            &root,
+                            &repo_name,
+                            &secret_only,
+                            &secret_only_unnamed,
+                            &mut used,
+                            secret_only::MAX_SECRET_ONLY_TOTAL_BYTES,
+                        );
+                        (r, used)
+                    })
+                    .await
+                    .unwrap_or_default();
+                    secret_only_bytes_used = used;
+                    audit::enrich_secret_context(&mut result.findings, &files);
+                    oversize_secret_findings.extend(result.findings);
+                    secret_only_totals.push(result.totals);
                 }
                 let unread_paths: Vec<String> = skipped_oversize
                     .iter()
@@ -4068,6 +4097,9 @@ pub async fn audit_repos_with_llm_controlled(
     for (searched, over_ceiling, not_text, over_budget) in &secret_search_totals {
         skipped_files_total.record_secret_search(*searched, *over_ceiling, *not_text, *over_budget);
     }
+    for totals in &secret_only_totals {
+        skipped_files_total.record_secret_only(*totals);
+    }
     let skipped_totals = skipped_files_total.totals();
     let file_cap_hits = skipped_files_total.file_cap_hits();
     let (skipped_files, skipped_beyond_cap_total) = skipped_files_total.finish();
@@ -4194,7 +4226,10 @@ fn fold_spend_records(
 /// `repo_root`, no `git` on PATH, or an unparseable result all just leave the finding's
 /// `history-status` capture unset rather than failing the scan. Purely additive — never
 /// removes or overwrites a capture a caller already set.
-async fn attach_secret_history_capture(findings: &mut [Finding], repo_root: &std::path::Path) {
+pub(crate) async fn attach_secret_history_capture(
+    findings: &mut [Finding],
+    repo_root: &std::path::Path,
+) {
     let secret_indices: Vec<usize> = findings
         .iter()
         .enumerate()

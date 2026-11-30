@@ -55,7 +55,7 @@ pub fn inspected_types() -> String {
 }
 
 /// "a", "a and b", "a, b and c".
-fn join_with_and(items: &[String]) -> String {
+pub(crate) fn join_with_and(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -68,8 +68,9 @@ fn join_with_and(items: &[String]) -> String {
 pub fn inspected_types_sentence() -> String {
     format!(
         "The inspection reads {}. A file that declares itself generated in a \
-         comment near its top is listed under Coverage as {}. A file of a type not inspected \
-         yet is listed under Coverage as not read.",
+         comment near its top is listed under Coverage as {}. Build output, vendored code and \
+         lockfiles are not read or counted; the pattern checks for secrets search them. A file of \
+         a type not inspected yet is listed under Coverage as not read.",
         inspected_types(),
         generated_label()
     )
@@ -393,6 +394,11 @@ const NOISE_FILES: &[&str] = &[
     "deno.lock",
     "flake.lock",
 ];
+
+/// Whether `basename` is a lockfile (one of [`NOISE_FILES`]).
+pub(crate) fn is_lockfile_name(basename: &str) -> bool {
+    NOISE_FILES.contains(&basename)
+}
 
 /// Generated-file suffixes: minified bundles, source maps, and codegen output. The codegen
 /// patterns (`.gen.ts`, `.pb.go`, protobuf/relay/graphql/openapi output, etc.) are machine-
@@ -955,6 +961,14 @@ pub struct ExtractedRepo {
     /// The indexes (into the project's list) of every pattern that matched at least one walked
     /// file, of any kind. A pattern in no repo's list of these matches nothing.
     pub matched_patterns: Vec<usize>,
+    /// Files the inspection prunes as build output, dependencies or lockfiles
+    /// ([`is_noise_path`]) that the secret checks still search ([`super::secret_only`]): generated
+    /// by name or folder, vendored, lockfiles. Never read, billed or counted, never sent to a
+    /// model, and never an agreed exclusion. Paths, classes and sizes only.
+    pub secret_only: Vec<super::secret_only::SecretOnlyFile>,
+    /// Files of those classes past [`super::secret_only::MAX_SECRET_ONLY_FILES`]: counted, not
+    /// named, checked by name only.
+    pub secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
 }
 
 /// A file the run cannot read because it is over [`MAX_FILE_BYTES`] and the project's exclusion
@@ -1011,6 +1025,7 @@ impl ExtractedRepo {
         self.not_inspected.sort();
         self.symlinks.sort();
         self.names_not_text.sort();
+        self.secret_only.sort_by(|a, b| a.path.cmp(&b.path));
         self
     }
 
@@ -1178,6 +1193,8 @@ struct WalkSink {
     symlinks: Vec<String>,
     names_not_text: Vec<String>,
     unclassified: std::collections::BTreeMap<String, usize>,
+    secret_only: Vec<super::secret_only::SecretOnlyFile>,
+    secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
 }
 
 impl WalkSink {
@@ -1195,7 +1212,53 @@ impl WalkSink {
             symlinks: Vec::new(),
             names_not_text: Vec::new(),
             unclassified: std::collections::BTreeMap::new(),
+            secret_only: Vec::new(),
+            secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals::default(),
         }
+    }
+
+    /// Name a noise file for the secret search ([`super::secret_only`]) when it is one the search
+    /// reaches. Past the per-repository list limit the file is only counted. `len` is its size.
+    fn secret_only(&mut self, rel: &str, len: impl FnOnce() -> Option<u64>) {
+        // A folder the operator named in `CAMERATA_SCAN_EXCLUDE_DIRS` is never opened.
+        if rel
+            .split('/')
+            .any(|seg| self.extra_dirs.iter().any(|d| d == seg))
+        {
+            return;
+        }
+        let Some(class) = super::secret_only::class_of(rel, true) else {
+            return;
+        };
+        let Some(bytes) = len() else {
+            return;
+        };
+        if bytes as usize > MAX_SECRET_SCAN_BYTES {
+            // Over the per-file ceiling: met, never opened.
+            let mut one = crate::scan_ledger::SecretOnlyTotals::default();
+            match class {
+                super::secret_only::SecretOnlyClass::Generated => one.generated.files = 1,
+                super::secret_only::SecretOnlyClass::Vendored => one.vendored.files = 1,
+                super::secret_only::SecretOnlyClass::Lockfile => one.lockfile.files = 1,
+            }
+            self.secret_only_unnamed.add(one);
+            return;
+        }
+        if self.secret_only.len() >= super::secret_only::MAX_SECRET_ONLY_FILES {
+            let mut one = crate::scan_ledger::SecretOnlyTotals::default();
+            match class {
+                super::secret_only::SecretOnlyClass::Generated => one.generated.files = 1,
+                super::secret_only::SecretOnlyClass::Vendored => one.vendored.files = 1,
+                super::secret_only::SecretOnlyClass::Lockfile => one.lockfile.files = 1,
+            }
+            self.secret_only_unnamed.add(one);
+            return;
+        }
+        self.secret_only.push(super::secret_only::SecretOnlyFile {
+            path: rel.to_string(),
+            class,
+            bytes,
+        });
     }
 
     /// Name a symbolic link as not read. It is never opened, sized or followed, so what it points
@@ -1264,6 +1327,8 @@ impl WalkSink {
             self.reference.accept(&rel, full);
         }
         if noise {
+            // Never read, billed or counted, but the secret checks still search it.
+            self.secret_only(&rel, len);
             return;
         }
         if !admissible {
@@ -1333,6 +1398,8 @@ impl WalkSink {
             excluded_noise_paths: self.excluded_noise_paths,
             excluded_by_agreement: self.excluded_by_agreement,
             matched_patterns: self.matched_patterns.into_iter().collect(),
+            secret_only: self.secret_only,
+            secret_only_unnamed: self.secret_only_unnamed,
         }
         .sorted()
     }
@@ -1640,7 +1707,11 @@ fn read_local_repo_files_noise_denylist(
             if ft.is_dir() {
                 // Prune noise dirs (don't descend) — is_noise_path matches any segment, so a
                 // noise dir name prunes the whole subtree before we read a single file in it.
-                // Generated folders are descended: their files are reference text.
+                // Generated folders are descended: their files are reference text. Build output
+                // and dependency folders are not: a folder that is not a git checkout cannot say
+                // which of them is committed and which is only installed, so the secret search
+                // over them ([`super::secret_only`]) is for git checkouts, where `git ls-files`
+                // names exactly what is committed.
                 if !is_noise_path(&rel, extra_dirs) || is_generated_only_noise(&rel, extra_dirs) {
                     stack.push(p);
                 }
@@ -3323,6 +3394,15 @@ mod tests {
             "{}",
             inspected_types_sentence()
         );
+    }
+
+    /// #619: the method text says what build output, vendored code and lockfiles get.
+    #[test]
+    fn the_method_sentence_says_build_output_vendored_code_and_lockfiles_are_searched_for_secrets()
+    {
+        assert!(inspected_types_sentence().contains(
+            "Build output, vendored code and lockfiles are not read or counted; the pattern checks for secrets search them."
+        ));
     }
 
     #[test]

@@ -229,6 +229,18 @@ pub(super) fn skipped_summary_sentence(
     totals: &SkippedTotals,
     hits: &[FileCapHit],
 ) -> Option<String> {
+    let core = skipped_core_sentence(totals, hits);
+    // Files the inspection prunes (build output, vendored code, lockfiles) are not in the count
+    // of files not read; what the secret search did over them is stated beside it, so Coverage
+    // says exactly what each class got.
+    let pruned = crate::onboard::secret_only::coverage_sentence(&totals.secret_only);
+    match (core, pruned) {
+        (Some(c), Some(p)) => Some(format!("{c} {p}")),
+        (c, p) => c.or(p),
+    }
+}
+
+fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<String> {
     let total = totals.total();
     let patterns = never_read_sentence(totals.excluded_never_read);
     if total == 0 {
@@ -301,9 +313,9 @@ pub(super) fn skipped_summary_sentence(
     Some(sentence)
 }
 
-/// A reason that carries its own colon ("generated: searched for secrets only, not billed"),
+/// A reason that carries its own colon ("generated: searched for secrets and by the linters, not billed"),
 /// worded for the middle of the summary line, where a second colon would read badly:
-/// "generated (searched for secrets only, not billed)".
+/// "generated (searched for secrets and by the linters, not billed)".
 fn in_a_list(label: &str) -> String {
     match label.split_once(": ") {
         Some((head, rest)) => format!("{head} ({rest})"),

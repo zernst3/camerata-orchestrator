@@ -84,7 +84,13 @@
       "not_inspected_versions_only": 2,
       "symlink": 1,
       "name_not_text": 0,
-      "secret_over_budget": 1
+      "secret_over_budget": 1,
+      "secret_only": {
+        "ran": true,
+        "generated": {"files": 3, "searched": 3},
+        "vendored": {"files": 12, "searched": 10},
+        "lockfile": {"files": 1, "searched": 1}
+      }
     },
     "file_cap_hits": [{"repo": "acme-web", "not_scanned": 0, "limit": 2000}]
   },

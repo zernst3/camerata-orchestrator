@@ -912,7 +912,7 @@ mod tests {
         assert_eq!(refusal, None);
         assert_eq!(
             warnings,
-            ["2 files (5 lines), generated: searched for secrets only, not billed: \
+            ["2 files (5 lines), generated: searched for secrets and by the linters, not billed: \
               app/Migrations/Init.Designer.cs; app/pb/api.go. A key in one of them is still a finding."]
         );
         // With the floor off nothing searches them, and the warning says so.

@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(c.not_read.len(), 1);
         assert_eq!(
             c.not_read[0].reason,
-            "generated: searched for secrets only, not billed"
+            "generated: searched for secrets and by the linters, not billed"
         );
         assert_eq!(c.not_read[0].files[0].path, "Migrations/Init.Designer.cs");
         assert!(c
