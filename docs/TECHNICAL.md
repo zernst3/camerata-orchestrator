@@ -4565,7 +4565,7 @@ never loaded. How that holds depends on the transport.
   engagement is refused here (`refuse_client`) before a room is written, because the session data
   would hold client code. The room is written to an engine-owned folder under the run's folder, with
   the repository's files under `code/` and the room's own files (`_camerata/`) beside it. The
-  command is built by `crates/llm/src/llm.rs` `harden_completion` and
+  command is built by `crates/llm/src/llm/cli_run.rs` `harden_completion` and
   `crates/api-types/src/claude_cli.rs` `isolate_room_call`:
   * the working directory is the room root, so a client's `.claude/` and `.mcp.json` (under
     `code/`) are never project settings;
@@ -5514,7 +5514,7 @@ stores are), `CAMERATA_EFFICIENCY` (the efficiency switches, a comma list of `na
 backend runs) and `CAMERATA_CLI_TIMEOUT_SECS` (the hard cap on one `claude` call, default 300). The list is longer:
 
 * `CAMERATA_LLM_VENDOR` (`anthropic` by default; `openai` or `google`/`gemini` pick another provider's transport), `crates/llm/src/llm.rs`;
-* `CAMERATA_LLM_IDLE_SECS` (how long a streaming reply may be silent before it fails, default 120), `llm.rs`;
+* `CAMERATA_LLM_IDLE_SECS` (how long a streaming reply may be silent before it fails, default 120), `llm/cli_run.rs` and `llm/http.rs`;
 * `CAMERATA_LLM_MAX_SECS` (a total time backstop for the deep tier's non streaming calls only, default 600), `ai_audit/scan_passes.rs`;
 * `CAMERATA_SCAN_EXCLUDE_DIRS` (a comma list of extra directory names the file walk skips), `onboard/files.rs`;
 
