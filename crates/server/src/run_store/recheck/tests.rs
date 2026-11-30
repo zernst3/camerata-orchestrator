@@ -155,6 +155,10 @@ struct Spec {
     partly_judged: bool,
     /// A failed part the recheck does not redo (the fix stage), which must stay as saved.
     other_failure: bool,
+    /// The repo holds committed build output, a vendored library, a `node_modules` file and a
+    /// lockfile with a fake token each, and the run's ledger says its security floor ran: the
+    /// run was made by a build that never searched them (#619).
+    planted_secrets: bool,
 }
 
 const NORMAL: Spec = Spec {
@@ -162,6 +166,7 @@ const NORMAL: Spec = Spec {
     merged_row_defect: true,
     partly_judged: false,
     other_failure: false,
+    planted_secrets: false,
 };
 
 struct Saved {
@@ -171,7 +176,30 @@ struct Saved {
     _state: (tempfile::TempDir, camerata_test_env::EnvGuard),
 }
 
-fn git_repo() -> tempfile::TempDir {
+/// An obviously fake vendor token, different for each `n` (the shape the scan's own tests use).
+fn fake_token(n: u32) -> String {
+    format!("ghp_{n:02}23456789012345678901234567890123456")
+}
+
+/// A file whose `line` (1-based) holds the token.
+fn with_token_on_line(line: usize, token: &str) -> String {
+    let mut out = String::new();
+    for i in 1..line {
+        out.push_str(&format!("var filler{i} = {i};\n"));
+    }
+    out.push_str(&format!("var secret = \"{token}\";\n"));
+    out
+}
+
+/// Where the planted fake tokens are: path, line and token number.
+const PLANTED: [(&str, usize, u32); 4] = [
+    ("dist/app.bundle.js", 3, 1),
+    ("vendor/acme-lib/index.js", 4, 2),
+    ("node_modules/acme-pkg/index.js", 2, 3),
+    ("package-lock.json", 5, 4),
+];
+
+fn git_repo(planted: bool) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -196,6 +224,21 @@ fn git_repo() -> tempfile::TempDir {
         discount("quoteTotal", "0.15"),
     )
     .unwrap();
+    if planted {
+        for (path, line, n) in PLANTED {
+            let full = dir.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            let text = if path.ends_with(".json") {
+                format!(
+                    "{{\n  \"name\": \"acme-app\",\n  \"packages\": {{}},\n  \"registry\": \"x\",\n  \"token\": \"{}\"\n}}\n",
+                    fake_token(n)
+                )
+            } else {
+                with_token_on_line(line, &fake_token(n))
+            };
+            std::fs::write(full, text).unwrap();
+        }
+    }
     g(&["add", "."]);
     g(&["commit", "-q", "-m", "one decision, written twice"]);
     dir
@@ -242,7 +285,7 @@ fn report_of(findings: &[Finding]) -> ScanReport {
 /// the run ends incomplete, and its pin names an older build.
 async fn saved_run(spec: Spec) -> Saved {
     let state = state_dir();
-    let repo = git_repo();
+    let repo = git_repo(spec.planted_secrets);
     let store = new_run(repo.path());
     let files = rule_files(repo.path());
     let armed: std::collections::HashSet<&str> = [RULE.id()].into_iter().collect();
@@ -291,6 +334,19 @@ async fn saved_run(spec: Spec) -> Saved {
     }
     let mut rows = vec![finding("SEC-NO-RAW-SQL-1", "src/db.ts", 20)];
     let mut ledger = ScanLedger::new();
+    if spec.planted_secrets {
+        for rid in crate::onboard::AUDIT_RULES {
+            ledger.record_rule(
+                REPO,
+                *rid,
+                crate::scan_ledger::RuleTier::Deterministic,
+                true,
+                None,
+                2,
+                0,
+            );
+        }
+    }
     crate::onboard::clone_advisory::record_in_ledger(&mut ledger, REPO, &outcome);
     let mut failed = outcome.failed.clone();
     let mut records: Vec<RuleConvention> = Vec::new();
@@ -575,6 +631,7 @@ const UNREADABLE: Spec = Spec {
     merged_row_defect: true,
     partly_judged: false,
     other_failure: false,
+    planted_secrets: false,
 };
 
 /// A stored reply the current reader cannot read, and no flag: the recheck refuses naming the
@@ -1080,6 +1137,7 @@ fn the_how_this_was_done_sentence_is_exactly_the_owners_text_for_each_variant() 
     assert_eq!(RecheckDetail::default().sentence(a, b), base);
     let read = RecheckDetail {
         clone_parts: vec![part(RedoHow::ReadStored)],
+        secret_search: None,
     };
     assert_eq!(
         read.sentence(a, b),
@@ -1089,6 +1147,7 @@ fn the_how_this_was_done_sentence_is_exactly_the_owners_text_for_each_variant() 
         clone_parts: vec![part(RedoHow::AskedAgain {
             model: "claude-haiku-4-5".to_string(),
         })],
+        secret_search: None,
     };
     assert_eq!(
         asked.sentence(a, b),
@@ -2384,4 +2443,182 @@ async fn a_fresh_row_at_a_saved_rows_place_refuses_before_writing() {
     );
     assert!(!why.contains(&path), "no paths: {why}");
     assert_eq!(saved_bytes(&run.saved), before, "nothing was written");
+}
+
+// ── The secret search over build output, vendored code and lockfiles (#619) ───────────────────
+
+const WITH_SECRETS: Spec = Spec {
+    planted_secrets: true,
+    ..NORMAL
+};
+
+fn secret_rows<'a>(report: &'a ScanReport, path: &str) -> Vec<&'a Finding> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.path == path && f.rule_id == "SEC-NO-VENDOR-TOKEN-1")
+        .collect()
+}
+
+/// A run saved by a build that never searched build output, vendored code or lockfiles: the
+/// recheck opens them at the recorded commit with zero model calls, adds one row per planted
+/// token (file and line), keeps the row accounting whole and says so in "How this was done".
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_recheck_adds_the_secret_rows_from_build_output_vendored_code_and_lockfiles_with_zero_calls(
+) {
+    let saved = saved_run(WITH_SECRETS).await;
+    let before = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    for (path, _, _) in PLANTED {
+        assert!(
+            secret_rows(&before, path).is_empty(),
+            "{path}: not in the saved run"
+        );
+    }
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 0, "no model call at all");
+    let report = &done.report;
+    for (path, line, _) in PLANTED {
+        let rows = secret_rows(report, path);
+        assert_eq!(rows.len(), 1, "{path}: one new row, got {rows:?}");
+        assert_eq!(rows[0].line, line, "{path}: the planted line");
+        assert!(
+            !rows[0].site_key.is_empty(),
+            "{path}: keyed by the scan's own steps"
+        );
+    }
+    assert!(
+        report.failed_passes.is_empty(),
+        "{:?}",
+        report.failed_passes
+    );
+    assert!(report.incomplete_reasons().is_empty());
+    // The row accounting adds up: the stage names what it added and nothing is unaccounted.
+    let stage = report
+        .ledger
+        .stages()
+        .iter()
+        .find(|s| s.stage == "secret-search-recheck")
+        .expect("the stage is on the ledger");
+    let added: usize = stage.added.iter().map(|(_, n)| n).sum();
+    assert_eq!(stage.rows_out - stage.rows_in, added, "{stage:?}");
+    assert_eq!(
+        added, 8,
+        "two rules (vendor token, hardcoded secret) fire on each planted token: {stage:?}"
+    );
+    assert_eq!(stage.unaccounted, 0, "{stage:?}");
+    assert!(report.ledger.stages().iter().all(|s| s.unaccounted == 0));
+    // The ledger counts the files by class and says the search ran.
+    let t = report.ledger.input().skipped_totals.secret_only;
+    assert!(t.ran);
+    assert_eq!(
+        (
+            t.generated.searched,
+            t.vendored.searched,
+            t.lockfile.searched
+        ),
+        (1, 2, 1)
+    );
+    // "How this was done" names the classes searched on the newer build.
+    let sentence = done.record.report_sentence();
+    assert!(
+        sentence.contains("generated files (by name or folder); vendored code and installed dependencies; lockfiles"),
+        "{sentence}"
+    );
+    assert!(sentence.contains("opened 4 of 4 such files"), "{sentence}");
+    assert!(
+        !sentence.contains('\u{2014}') && !sentence.contains('\u{2013}'),
+        "{sentence}"
+    );
+    // No raw token anywhere in the report.
+    let json = serde_json::to_string(report).unwrap();
+    for n in 1..=4 {
+        assert!(!json.contains(&fake_token(n)), "token {n} is masked");
+    }
+}
+
+/// The dry run prints how many rows the real run would add, per class, before it runs, and the
+/// real run adds exactly that many.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_dry_run_prints_the_new_rows_per_class_and_the_real_run_adds_exactly_those() {
+    let saved = saved_run(WITH_SECRETS).await;
+    let c = ctx(&saved);
+    let plan = plan_saved_run(&inputs(&saved, &c, ReaskFlag::Off, false))
+        .await
+        .unwrap();
+    assert!(
+        plan.contains(
+            "generated files (by name or folder): 1 file(s) met, 1 opened, would add 2 new row(s)"
+        ),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add 4 new row(s)"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("lockfiles: 1 file(s) met, 1 opened, would add 2 new row(s)"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("4 file(s) opened, would add 8 new row(s)"),
+        "{plan}"
+    );
+    let done = recheck(&saved, ReaskFlag::Off, &Counting::garbage())
+        .await
+        .unwrap();
+    let added = done
+        .report
+        .findings
+        .iter()
+        .filter(|f| {
+            PLANTED.iter().any(|(p, _, _)| *p == f.path) && f.rule_id == "SEC-NO-VENDOR-TOKEN-1"
+        })
+        .count();
+    assert_eq!(
+        added, 4,
+        "one vendor token row per planted token, plus one hardcoded-secret row each"
+    );
+    let all = done
+        .report
+        .findings
+        .iter()
+        .filter(|f| PLANTED.iter().any(|(p, _, _)| *p == f.path))
+        .count();
+    assert_eq!(all, 8, "the rows the dry run said it would add");
+}
+
+/// A run that already had the extended search (its ledger says so) is not searched again.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_that_already_had_the_search_adds_no_rows_and_says_so() {
+    let saved = saved_run(NORMAL).await;
+    let c = ctx(&saved);
+    let plan = plan_saved_run(&inputs(&saved, &c, ReaskFlag::Off, false))
+        .await
+        .unwrap();
+    // Not planted: the run's security floor never ran in this fixture, so nothing is added to it.
+    assert!(
+        plan.contains("did not run the security floor on every repository"),
+        "{plan}"
+    );
+    let done = recheck(&saved, ReaskFlag::Off, &Counting::garbage())
+        .await
+        .unwrap();
+    assert!(!done.report.ledger.input().skipped_totals.secret_only.ran);
+    assert!(done
+        .record
+        .recheck
+        .as_ref()
+        .unwrap()
+        .secret_search
+        .is_none());
 }
