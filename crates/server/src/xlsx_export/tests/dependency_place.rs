@@ -1,12 +1,13 @@
 //! A dependency advisory's place is its package in its lockfile, the same in the review tree and
-//! in the workbook's Fix (#610).
+//! in the workbook's Fix (#610). Every test runs the real path: the rows are regrouped by
+//! `settle_dependency_upgrades` before they are exported, as a scan and a recheck do.
 
 use super::*;
 
-fn advisory(coord: &str, severity: &str, id: &str) -> Finding {
+fn advisory_at(lock: &str, coord: &str, severity: &str, id: &str) -> Finding {
     let mut f = Finding {
         repo: "owner/repo".to_string(),
-        path: "package-lock.json".to_string(),
+        path: lock.to_string(),
         line: 0,
         rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
         severity: severity.to_string(),
@@ -23,19 +24,38 @@ fn advisory(coord: &str, severity: &str, id: &str) -> Finding {
     f
 }
 
-fn dependency_fix(report: ScanReport) -> (usize, subgroups::FixFacts) {
+fn advisory(coord: &str, severity: &str, id: &str) -> Finding {
+    advisory_at("package-lock.json", coord, severity, id)
+}
+
+fn carried(mut f: Finding) -> Finding {
+    f.status = "carried-baseline".to_string();
+    f
+}
+
+/// The regrouped, sealed report's dependency Fixes in plan order, with the tree's place count.
+fn dependency_fixes(
+    report: ScanReport,
+    sources: &[(String, std::path::PathBuf)],
+) -> (usize, Vec<subgroups::FixFacts>) {
     let mut report = report;
     report.assign_site_keys();
-    report.attach_tree();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, sources);
     let tree_places = report.tree.as_ref().unwrap().places.len();
     let sealed = report.seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
     let (rows, deps) = partition_rows_for(&reviewed, None, &HashMap::new(), false);
-    let fix = subgroups::plan_facts(&reviewed, &rows, &deps, None)
+    let fixes = subgroups::plan_facts(&reviewed, &rows, &deps, None)
         .into_iter()
-        .find(|f| f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID)
-        .expect("the dependency Fix is in the plan");
-    (tree_places, fix)
+        .filter(|f| f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID)
+        .collect();
+    (tree_places, fixes)
+}
+
+fn one_fix(report: ScanReport) -> (usize, subgroups::FixFacts) {
+    let (places, mut fixes) = dependency_fixes(report, &[]);
+    assert_eq!(fixes.len(), 1, "one upgrade, one Fix");
+    (places, fixes.remove(0))
 }
 
 #[test]
@@ -47,7 +67,7 @@ fn a_package_at_two_versions_in_one_lockfile_is_one_place_in_the_tree_and_the_wo
         ],
         vec![],
     );
-    let (tree_places, fix) = dependency_fix(report);
+    let (tree_places, fix) = one_fix(report);
     assert_eq!(tree_places, 1, "the tree");
     // The Fix lists each advisory (a dependency Fix never merges advisories into one site), so its
     // place set is read from the sites' place keys: both advisories are at one place.
@@ -64,18 +84,19 @@ fn a_package_at_two_versions_in_one_lockfile_is_one_place_in_the_tree_and_the_wo
 }
 
 #[test]
-fn a_dependency_fix_counts_places_by_package_and_names_no_place_it_does_not_have() {
+fn a_dependency_fix_counts_places_by_package_in_a_lockfile_and_names_no_place_it_does_not_have() {
+    // One upgrade (lodash) found in two lockfiles: three advisories, two places.
     let report = report_with(
         vec![
-            advisory("qs@6.0.1", "high", "G1"),
-            advisory("qs@6.0.1", "high", "G2"),
-            advisory("lodash@4.17.0", "high", "G3"),
+            advisory_at("a/package-lock.json", "lodash@4.17.0", "high", "G1"),
+            advisory_at("a/package-lock.json", "lodash@4.17.0", "high", "G2"),
+            advisory_at("b/package-lock.json", "lodash@4.16.0", "high", "G3"),
         ],
         vec![],
     );
-    let (_, fix) = dependency_fix(report);
+    let (_, fix) = one_fix(report);
     assert_eq!(fix.open.len(), 3, "every advisory stays listed");
-    assert_eq!(fix.open_site_total, 2, "two packages, two places");
+    assert_eq!(fix.open_site_total, 2, "two lockfiles, two places");
     assert_eq!(fix.live_sites, 2);
     let rule = &fix.rules[0];
     assert_eq!(rule.places, 2);
@@ -96,23 +117,74 @@ fn a_dependency_fix_has_the_severity_of_its_highest_advisory() {
         ],
         vec![],
     );
-    let (_, fix) = dependency_fix(report);
+    let (_, fix) = one_fix(report);
     assert_eq!(fix.severity, "Critical");
+}
+
+#[test]
+fn a_suppressed_advisory_is_shown_in_its_fix_but_drives_neither_severity_nor_places() {
+    // One upgrade: a carried High beside an active Medium.
+    let report = report_with(
+        vec![
+            carried(advisory("qs@6.0.1", "high", "G1")),
+            advisory("qs@6.0.1", "medium", "G2"),
+        ],
+        vec![],
+    );
+    let (_, fix) = one_fix(report);
+    assert_eq!(fix.severity, "Medium", "the carried High does not set it");
+    assert_eq!(
+        fix.open.len(),
+        1,
+        "only the active advisory is still to fix"
+    );
+    assert_eq!(fix.open_site_total, 1);
+    assert_eq!(fix.live_sites, 1, "the carried one shares the place");
+}
+
+#[test]
+fn a_via_fix_with_one_suppressed_package_counts_only_the_places_still_to_fix() {
+    // web brings in qs and minimist; the baseline carries the qs advisory.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"dependencies":{"web":"^1.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("package-lock.json"),
+        r#"{"lockfileVersion":3,"packages":{
+ "":{"dependencies":{"web":"^1.0.0"}},
+ "node_modules/web":{"version":"1.0.0","dependencies":{"qs":"^6.0.0","minimist":"^1.0.0"}},
+ "node_modules/qs":{"version":"6.0.1"},
+ "node_modules/minimist":{"version":"1.2.0"}}}"#,
+    )
+    .unwrap();
+    let report = report_with(
+        vec![
+            carried(advisory("qs@6.0.1", "high", "G1")),
+            advisory("minimist@1.2.0", "medium", "G2"),
+        ],
+        vec![],
+    );
+    let sources = vec![("owner/repo".to_string(), dir.path().to_path_buf())];
+    let (_, fixes) = dependency_fixes(report, &sources);
+    assert_eq!(fixes.len(), 1, "both packages are one upgrade of web");
+    assert_eq!(fixes[0].open_site_total, 1, "only minimist is still to fix");
+    assert_eq!(fixes[0].severity, "Medium");
+    assert_eq!(fixes[0].live_sites, 2, "both are listed");
 }
 
 #[test]
 fn a_dependency_fix_of_only_suppressed_advisories_is_not_in_the_plan() {
     // An old sealed report: every advisory of one upgrade carried by the baseline.
-    let mut rows = vec![
-        advisory("qs@6.0.1", "high", "G1"),
-        advisory("qs@6.0.1", "high", "G2"),
+    let rows = vec![
+        carried(advisory("qs@6.0.1", "high", "G1")),
+        carried(advisory("qs@6.0.1", "high", "G2")),
     ];
-    for r in &mut rows {
-        r.status = "suppressed-baseline".to_string();
-    }
     let mut report = report_with(rows, vec![]);
     report.assign_site_keys();
-    report.attach_tree();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &[]);
     let sealed = report.seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
     let (rows, deps) = partition_rows_for(&reviewed, None, &HashMap::new(), false);
@@ -127,9 +199,29 @@ fn a_dependency_fix_of_only_suppressed_advisories_is_not_in_the_plan() {
 
 #[test]
 fn a_dependency_fix_with_one_live_advisory_among_suppressed_ones_is_in_the_plan() {
-    let mut carried = advisory("qs@6.0.1", "high", "G1");
-    carried.status = "carried-baseline".to_string();
-    let report = report_with(vec![carried, advisory("qs@6.0.1", "high", "G2")], vec![]);
-    let (_, fix) = dependency_fix(report);
-    assert_eq!(fix.open.len(), 2);
+    let report = report_with(
+        vec![
+            carried(advisory("qs@6.0.1", "high", "G1")),
+            advisory("qs@6.0.1", "high", "G2"),
+        ],
+        vec![],
+    );
+    let (_, fix) = one_fix(report);
+    assert_eq!(fix.open.len(), 1);
+}
+
+#[test]
+fn the_plan_link_of_a_dependency_fix_counts_advisories_not_places() {
+    let report = report_with(
+        vec![
+            advisory("qs@6.0.1", "high", "G1"),
+            advisory("qs@6.0.1", "high", "G2"),
+            advisory("qs@6.0.1", "high", "G3"),
+        ],
+        vec![],
+    );
+    let (_, fix) = one_fix(report);
+    assert_eq!(fix.open_site_total, 1, "one package in one lockfile");
+    assert_eq!(sheets::dependency_go_text(fix.open.len()), "3 advisories");
+    assert_eq!(sheets::dependency_go_text(1), "1 advisory");
 }

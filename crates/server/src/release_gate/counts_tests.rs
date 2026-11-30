@@ -1883,3 +1883,19 @@ fn a_package_whose_only_advisories_are_suppressed_has_no_dependency_fix_to_do() 
     let problems = counts_problems(&entries, &report_json);
     assert!(problems.is_empty(), "the gate: {}", messages(&problems));
 }
+
+#[test]
+fn a_fix_with_a_carried_high_and_an_active_medium_has_the_order_the_gate_expects() {
+    // One upgrade: the baseline carries the High, so the Fix is as urgent as the Medium. The plan
+    // and the gate's recount read the same rule, so the gate has nothing to refuse.
+    let mut report = lockfile_report(&["qs"]);
+    report.findings[0].severity = "high".to_string();
+    report.findings[0].status = "suppressed-baseline".to_string();
+    report.findings[1].severity = "medium".to_string();
+    report.assign_site_keys();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &[]);
+    let (entries, report_json) = export_of(report);
+    assert_eq!(report_json.counts.fixes.to_do, 1);
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+}

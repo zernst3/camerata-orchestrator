@@ -286,43 +286,58 @@ fn subgroup_facts_with(
             .unwrap_or_default();
 
         if !dep_in_group.is_empty() {
-            let rank = dep_in_group
+            // An advisory the baseline or a waiver carries is shown in the Fix (it is still a row
+            // of the group) and is never a change to make: it drives no severity, no order and
+            // no place count, as a suppressed problem row drives none. The Fix plan leaves out a
+            // Fix of only such advisories, so `open` is empty only for a Fix nobody reads.
+            let is_open = |d: &&DepRow| !crate::finding_status::is_suppressed(&d.status);
+            let driving: Vec<&DepRow> = if dep_in_group.iter().any(|d| is_open(d)) {
+                dep_in_group
+                    .iter()
+                    .copied()
+                    .filter(|d| is_open(d))
+                    .collect()
+            } else {
+                dep_in_group.clone()
+            };
+            let rank = driving
                 .iter()
                 .map(|d| severity_rank(&d.severity))
                 .min()
                 .unwrap_or(3);
             let severity = severity_title(rank).to_string();
-            let mut sites: Vec<SiteFact> = dep_in_group
-                .iter()
-                .map(|d| SiteFact {
-                    site_id: d.facts.site_id.clone(),
-                    repo: d.repo.clone(),
-                    path: d.path.clone(),
-                    line: 0,
-                    place_subject: crate::review_tree::place_subject_of(
-                        crate::dep_audit::DEP_AUDIT_RULE_ID,
-                        0,
-                        &d.package,
-                    )
-                    .to_string(),
-                    severity: title_case(&d.severity),
-                    headline: format!("{}: {}", d.package, d.advisory),
-                    count: 1,
-                    review_level: d.facts.review_level.clone(),
-                    escalated: d.facts.escalated,
-                    decided: String::new(),
-                    waiting: String::new(),
-                    rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
-                    rule_title: "Known vulnerable dependency".to_string(),
-                    rule_known: true,
-                    citation: String::new(),
-                    also_rules: Vec::new(),
-                    class: dependency_class(&d.severity),
-                })
-                .collect();
-            sites.sort_by(|a, b| {
+            let site_of_dep = |d: &&DepRow| SiteFact {
+                site_id: d.facts.site_id.clone(),
+                repo: d.repo.clone(),
+                path: d.path.clone(),
+                line: 0,
+                place_subject: crate::review_tree::place_subject_of(
+                    crate::dep_audit::DEP_AUDIT_RULE_ID,
+                    0,
+                    &d.package,
+                )
+                .to_string(),
+                severity: title_case(&d.severity),
+                headline: format!("{}: {}", d.package, d.advisory),
+                count: 1,
+                review_level: d.facts.review_level.clone(),
+                escalated: d.facts.escalated,
+                decided: String::new(),
+                waiting: String::new(),
+                rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                rule_title: "Known vulnerable dependency".to_string(),
+                rule_known: true,
+                citation: String::new(),
+                also_rules: Vec::new(),
+                class: dependency_class(&d.severity),
+            };
+            let by_place_and_headline = |a: &SiteFact, b: &SiteFact| {
                 (&a.repo, &a.path, &a.headline).cmp(&(&b.repo, &b.path, &b.headline))
-            });
+            };
+            let mut sites: Vec<SiteFact> = dep_in_group.iter().map(site_of_dep).collect();
+            sites.sort_by(by_place_and_headline);
+            let mut open_sites: Vec<SiteFact> = driving.iter().map(site_of_dep).collect();
+            open_sites.sort_by(by_place_and_headline);
             let example = dep_in_group
                 .iter()
                 .find_map(|d| {
@@ -343,10 +358,10 @@ fn subgroup_facts_with(
                 rule_title: "Known vulnerable dependency".to_string(),
                 citation: String::new(),
                 category: "Dependencies".to_string(),
-                class: class_of_fix(sites.iter().map(|s| s.class)),
+                class: class_of_fix(open_sites.iter().map(|s| s.class)),
                 severity,
-                live: sites.clone(),
-                open: sites,
+                live: sites,
+                open: open_sites,
                 effort: String::new(),
                 fix: DEPENDENCY_FIX.to_string(),
                 fix_raw: DEPENDENCY_FIX.to_string(),
