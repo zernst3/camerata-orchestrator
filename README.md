@@ -112,7 +112,9 @@ A real inspection costs model tokens and needs an Anthropic key (saved in the ap
 cargo run -p camerata -- inspect --repo <PATH> --client "<CLIENT NAME>" --export <OUT.zip>
 ```
 
-A sample report costs nothing: `cargo test -p camerata-server --test generate_sample_report -- --ignored` builds one from a hand-built fixture (not a scan of real code) into `sample-report/` and needs Typst 0.15 on the `PATH`. More commands are in [`PLATFORM.md`](PLATFORM.md#try-it-runnable-demos).
+Nothing else needs installing: on first use Camerata downloads every scan tool, the Python and Node.js they run on and Typst for the PDF into its own tooling folder, each at a pinned version checked against a SHA-256, and runs them from there. Tools already on the machine are never used or changed ([`docs/USER_GUIDE.md`](docs/USER_GUIDE.md), "Camerata installs every scan tool itself").
+
+A sample report costs nothing: `cargo test -p camerata-server --test generate_sample_report -- --ignored` builds one from a hand-built fixture (not a scan of real code) into `sample-report/` and needs Typst 0.15: the pinned one in Camerata's tooling folder when it is installed, else one on the `PATH` (a test never downloads). More commands are in [`PLATFORM.md`](PLATFORM.md#try-it-runnable-demos).
 
 ## Status
 
@@ -144,3 +146,5 @@ Roadmap: [Camerata roadmap](https://github.com/users/zernst3/projects/1) shows w
 ## License
 
 Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). The code is fully readable, and noncommercial use (study, evaluation, personal and research projects) is permitted. Commercial and competing use is reserved by the copyright holder, Zachary Ernst. This is a deliberate choice over a permissive license: a license can be loosened later but never tightened, so it starts reserved.
+
+**Tools Camerata downloads.** Camerata does not ship these; it downloads each from its project's official release on first use, into its own tooling folder, where each keeps the licence files its release carries: ruff (MIT), Node.js (MIT), eslint and its plugins (MIT), CPython from python-build-standalone (PSF-2.0, with its components' licences), semgrep (LGPL-2.1, run unmodified as a separate program), osv-scanner (Apache-2.0) and Typst (Apache-2.0, with its `LICENSE` and `NOTICE` beside the binary). The xz decoder used to unpack Typst, `lzma-rs`, is MIT.

@@ -435,7 +435,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    self-contained: every scan tool and every runtime a tool needs is downloaded on first use into
    Camerata's own tooling folder, at a pinned version, and checked against a SHA-256 pinned in
    Camerata before it is unpacked. Nothing comes from your `PATH` or a global install (no Homebrew
-   `ruff`, no system `python3`, no `node` of your own), and nothing is installed onto them.
+   `ruff` or `typst`, no system `python3`, no `node` of your own), and nothing is installed onto them.
+   Tools you installed yourself are left exactly as they are.
 
    - **The folder:** `~/Library/Application Support/camerata/tooling/` on macOS
      (`~/.local/share/camerata/tooling/` on Linux). Each download lives under `pinned/<tool>-<version>/`;
@@ -449,6 +450,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      | eslint (with its plugins) | 9.39.5 | Node.js v24.22.3 | nodejs.org/dist, then the npm registry from Camerata's lockfile |
      | semgrep | 1.185.0 | CPython 3.12.16 (python-build-standalone 20261110) | python-build-standalone releases on GitHub, then PyPI by hash |
      | osv-scanner | v1.9.2 | itself | github.com/google/osv-scanner releases |
+     | typst (renders the PDF report) | 0.15.0 | itself | github.com/typst/typst releases |
 
      Builds are pinned for Apple silicon Macs (macOS arm64), the only Mac Camerata supports. **Intel Macs
      are not supported:** an inspection or a plan on one is refused before any model call with one line,
@@ -456,8 +458,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      because Camerata's tests and CI run on Linux.
    - **When:** the moment an inspection is started. Camerata works out the tool set from the stacks it
      detects and the rules it selected (a Python repo needs ruff; a JavaScript or TypeScript repo needs
-     eslint). It prints the list and installs what is missing; only then does it make its first model
-     call. The first inspection on a new machine downloads about 200 MB; later ones reuse the folder.
+     eslint; every inspection needs typst for its PDF). It prints the list and installs what is missing;
+     only then does it make its first model call. A PDF exported later (from the app) uses the same
+     pinned typst, installed on first use if it is not there yet. The first inspection on a new machine downloads about 200 MB; later ones reuse the folder.
    - **The list** (`camerata inspect --plan-only` and the pre-flight both show it under `== TOOLS ==`):
      each tool with its version and state: `ready`, `will be installed` or `cannot be provisioned`, plus
      the folder. `--plan-only` only reads the folder; it never downloads or installs.
@@ -475,12 +478,16 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      Camerata, with npm's own config files and cache in the tooling folder (your `~/.npmrc` and
      `npm_config_*` variables are ignored). semgrep installs with pip reading no configuration file and none
      of your `PIP_*` variables. Every download is HTTPS only and capped at 256 MB.
-   - `cargo clippy` is the one tool Camerata does not install: it builds the repository with this
-     machine's own Rust toolchain, and in a client inspection it only runs with **Run client tooling**.
-     The list shows it as "not provisioned".
+   - Two programs are the machine's own, and the list shows each as "not provisioned": `cargo clippy`
+     builds the repository with this machine's own Rust toolchain, and in a client inspection it only
+     runs with **Run client tooling**; `claude` is this machine's own Claude Code install and sign-in,
+     which an AI review through Claude Code starts (a run with an API key does not start it).
+   - **A clean machine is enough.** CI runs an inspection, PDF included, inside a bare Ubuntu image that
+     has no `python3`, `node`, `git`, `typst` or `ruff` (the "Clean container inspection" job).
    - **First run on a clean Mac (for the owner):** `cargo test -p camerata-server --lib
      real_first_run_provision -- --ignored --nocapture` downloads every tool for real into a temporary
-     folder, checks every checksum and runs each tool once. It needs the network; nothing else runs it.
+     folder, checks every checksum (typst included) and runs each tool once. It needs the network;
+     nothing else runs it.
 
    Pick the **model** and the **scan mode** (the select's exact options are in §3c; Camerata
    auto-selects a recommended one by the codebase's size):
@@ -2466,7 +2473,8 @@ pre-linted at dev time across all seven languages.
 
 > Each language uses its own pinned tooling: Rust via `cargo`, JS/TS via the lockfile-detected
 > package manager (`npm`/`pnpm`/`yarn`), Python in an isolated venv from `requirements.txt`/
-> `pyproject.toml`, Go via `go.mod`, **Ruby** via `Gemfile.lock` + bundler (`bundle exec rubocop` +
+> `pyproject.toml` (with `ruff` the pinned one Camerata installs in its tooling folder, not the venv's),
+> Go via `go.mod`, **Ruby** via `Gemfile.lock` + bundler (`bundle exec rubocop` +
 > `rspec`/`rake test`), **Java** via the repo's `./mvnw verify` / `./gradlew check` wrapper, and
 > **C#** via `dotnet format`/`build`/`test` (SDK pinned by `global.json`). This matches the seven
 > languages the rule corpus ships rules for; the layer-2 language gap is closed.
