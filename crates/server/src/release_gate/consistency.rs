@@ -1272,29 +1272,9 @@ pub fn pdf_count_reconciliation_problems(
         Some(Ok(tally)) => tally,
     };
     problems.extend(tally_differences("PDF data", "the PDF", &json, &pdf));
-    // The cover counts Fixes by the severity of the highest row each covers (#626), recounted
-    // from the rows' Fix ids in the package's files.
+    // The cover counts Fixes (#626): `counts_check` holds `cover.stats` to the recount, and it
+    // refuses a package it cannot recount. Here the matrix is held to the problems.
     let problem_places = places_tally(entries, &crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS);
-    let stats = &report.cover.stats;
-    if let Ok(recount) = super::counts_check::recount(entries, report) {
-        let by = &recount.fixes.by_severity;
-        for (severity, printed, w) in [
-            ("critical", stats.critical, by.critical),
-            ("high", stats.high, by.high),
-            ("medium", stats.medium, by.medium),
-            ("low", stats.low, by.low),
-        ] {
-            if w != printed {
-                problems.push(problem(
-                    "PDF data",
-                    &format!("cover.stats.{severity}"),
-                    format!(
-                        "the PDF summary counts {printed} Fixes and {ALL_FINDINGS_JSON} gives {w}"
-                    ),
-                ));
-            }
-        }
-    }
     let place_counts = by_severity_bucket(&problem_places);
     let cover_places = |severity: &str| place_counts.get(severity).copied().unwrap_or(0);
     // The grid counts the problems (places) of the All problems sheet, minus those whose bucket

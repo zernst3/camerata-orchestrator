@@ -266,37 +266,6 @@ pub(super) fn recount(
     }
 
     c.fixes.total = fixes.len();
-    // The Fixes by the severity of the highest row each covers (#626): the gate's own tally, over
-    // the live problem rows and every dependency advisory. A row in no Fix stands as a Fix of its
-    // own (a problem row by its place, an advisory by itself).
-    let mut worst_of_fix: BTreeMap<String, usize> = BTreeMap::new();
-    for r in &problem_rows {
-        let id = text(r, "fix_id");
-        let key = if id.is_empty() {
-            format!("place:{:?}", place_key_of(r))
-        } else {
-            format!("fix:{id}")
-        };
-        let rank = severity_slot(&text(r, "severity"));
-        let slot = worst_of_fix.entry(key).or_insert(rank);
-        *slot = (*slot).min(rank);
-    }
-    for (i, d) in deps.iter().enumerate() {
-        let id = text(d, "fix_id");
-        let key = if id.is_empty() {
-            format!("advisory:{i}")
-        } else {
-            format!("fix:{id}")
-        };
-        let rank = severity_slot(&text(d, "severity"));
-        let slot = worst_of_fix.entry(key).or_insert(rank);
-        *slot = (*slot).min(rank);
-    }
-    for rank in worst_of_fix.into_values() {
-        c.fixes
-            .by_severity
-            .add(["critical", "high", "medium", "low"][rank.min(3)]);
-    }
     // A Fix is to do while a place of it is still to change: a problem row a reviewer, a baseline
     // record or a waiver has not accepted, at a place that does not wait for a decision, or any
     // dependency advisory. A Fix whose only places wait for a decision is not yet a change to make.
@@ -317,6 +286,68 @@ pub(super) fn recount(
         .iter()
         .filter(|f| to_do.contains(&text(f, "id")))
         .count();
+    // The Fixes by severity (#626): the Fixes to do, each at the severity the plan prints, which is
+    // the worst of its places still to fix (a problem row not accepted, or an advisory not
+    // suppressed), or, with none, the worst of every row it holds. The gate's own tally, from the
+    // rows' `fix_id` and `severity`. A Fix with a problem and nothing to do is accepted (nothing
+    // still to fix) or waiting (a place still open waits for a decision).
+    #[derive(Default)]
+    struct Held {
+        open: Option<usize>,
+        live: Option<usize>,
+        has_problem: bool,
+    }
+    let worse = |slot: &mut Option<usize>, rank: usize| {
+        *slot = Some(slot.map_or(rank, |s| s.min(rank)));
+    };
+    let mut by_fix: BTreeMap<String, Held> = BTreeMap::new();
+    for r in &live {
+        let id = text(r, "fix_id");
+        if id.is_empty() {
+            continue;
+        }
+        let held = by_fix.entry(id).or_default();
+        worse(&mut held.live, severity_slot(&text(r, "severity")));
+        if is_problem(&r) {
+            held.has_problem = true;
+            if !matches!(
+                text(r, "disposition_kind").as_str(),
+                "Ignored" | "BaselineAccepted" | "WaivedInline"
+            ) {
+                worse(&mut held.open, severity_slot(&text(r, "severity")));
+            }
+        }
+    }
+    for d in &deps {
+        let id = text(d, "fix_id");
+        if id.is_empty() {
+            continue;
+        }
+        let held = by_fix.entry(id).or_default();
+        held.has_problem = true;
+        worse(&mut held.live, severity_slot(&text(d, "severity")));
+        if !is_suppressed_row(d) {
+            worse(&mut held.open, severity_slot(&text(d, "severity")));
+        }
+    }
+    for f in fixes {
+        let id = text(f, "id");
+        let Some(held) = by_fix.get(&id) else {
+            continue;
+        };
+        if to_do.contains(&id) {
+            let rank = held.open.or(held.live).unwrap_or(3);
+            c.fixes
+                .by_severity
+                .add(["critical", "high", "medium", "low"][rank.min(3)]);
+        } else if held.has_problem {
+            if held.open.is_none() {
+                c.fixes.accepted += 1;
+            } else {
+                c.fixes.waiting += 1;
+            }
+        }
+    }
 
     c.other.files_scanned = report.cover.files_scanned;
     c.other.repositories = report.cover.repos.len();
@@ -362,6 +393,9 @@ fn identity_failures(c: &ReportCounts) -> Vec<&'static str> {
     }
     if p.total != sev.critical + sev.high + sev.medium + sev.low {
         out.push("problems are not critical + high + medium + low");
+    }
+    if c.fixes.to_do != c.fixes.by_severity.sum() {
+        out.push("Fixes by severity do not add up to the Fixes to do");
     }
     out
 }
@@ -552,7 +586,7 @@ pub(super) fn counts_problems_with(
         ("high", stats.high, want.fixes.by_severity.high),
         ("medium", stats.medium, want.fixes.by_severity.medium),
         ("low", stats.low, want.fixes.by_severity.low),
-        ("accepted", stats.accepted, want.problems.accepted),
+        ("accepted", stats.accepted, want.fixes.accepted),
         (
             "dependency_advisories",
             stats.dependency_advisories,
@@ -877,6 +911,23 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
             &xlsx_name,
             "sheet \"Start here\" Fixes by severity",
             "Start here has no Fixes row",
+        )),
+    }
+    // The Fixes the headline leaves out, in words (#626): the row is there when there are any.
+    let apart = counts_prose::fix_not_counted_phrase(want);
+    let printed_apart: Option<String> = start
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::FIXES_NOT_COUNTED))
+        .map(|row| row.get(1).cloned().unwrap_or_default());
+    match (apart.is_empty(), printed_apart) {
+        (true, None) => {}
+        (false, Some(printed)) if printed == apart => {}
+        (_, printed) => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Not counted above",
+            format!(
+                "Start here states {printed:?} for the Fixes not counted and the counts give {apart:?}"
+            ),
         )),
     }
     // The Not checked sheet lists a row for each rule that could not be completed.

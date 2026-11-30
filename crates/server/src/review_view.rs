@@ -371,6 +371,23 @@ impl<'a> ReviewComposer<'a> {
             run_id: self.inputs.run_id.to_string(),
             engine_version: self.inputs.engine_version.to_string(),
             counts,
+            fixes: {
+                let c = crate::report_export::report_counts(
+                    self.inputs.reviewed,
+                    self.inputs.corpus,
+                    &crate::report_export::ReportOptions::default(),
+                )
+                .fixes;
+                camerata_api_types::review_view::FixHeadline {
+                    to_do: c.to_do,
+                    critical: c.by_severity.critical,
+                    high: c.by_severity.high,
+                    medium: c.by_severity.medium,
+                    low: c.by_severity.low,
+                    accepted: c.accepted,
+                    waiting: c.waiting,
+                }
+            },
             budget: self.budget,
             lanes: LaneCounts {
                 tree_undecided: counts.unresolved,

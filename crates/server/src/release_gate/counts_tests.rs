@@ -2296,3 +2296,240 @@ fn a_saved_run_regrouped_reports_the_same_fix_counts_as_a_fresh_run() {
         assert_eq!(a[name], b[name], "{name}");
     }
 }
+
+// ── Round 2 (#626): one severity function, one Fix set, one Covers count ──────────────────
+
+fn plan_severities(entries: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let plan = super::archive::xlsx_sheet_grid(&entries[&xlsx_name()], "Fix plan").unwrap();
+    let sev = plan[0].iter().position(|h| h == "Severity").unwrap();
+    let id = plan[0].iter().position(|h| h == "Fix id").unwrap();
+    let mut out: Vec<String> = plan
+        .iter()
+        .skip(1)
+        .filter(|r| !r[id].is_empty())
+        .map(|r| r[sev].to_ascii_lowercase())
+        .collect();
+    out.sort();
+    out
+}
+
+fn fix_field(report: &AuditReportJson, key: &str) -> usize {
+    serde_json::to_value(&report.counts).unwrap()["fixes"][key]
+        .as_u64()
+        .unwrap_or(usize::MAX as u64) as usize
+}
+
+#[test]
+fn an_accepted_critical_row_beside_an_open_medium_one_is_a_medium_fix_on_the_cover_and_the_plan() {
+    // One rule, three places: a critical accepted by the reviewer, a medium still to fix and a
+    // low. The Fix is Medium on the plan, so it is one medium Fix on the cover.
+    let (entries, report) = package_of_rows(
+        vec![
+            plain_row("SYN-A-1", "src/a.rs", 5, "critical"),
+            plain_row("SYN-A-1", "src/c.rs", 7, "medium"),
+            plain_row("SYN-A-1", "src/d.rs", 9, "low"),
+        ],
+        &[("src/a.rs", "Ignored")],
+    );
+    assert_eq!(
+        plan_severities(&entries),
+        ["medium"],
+        "anti-vacuity: the plan"
+    );
+    assert_eq!(fix_severity_counts(&report), [0, 0, 1, 0]);
+    let s = &report.cover.stats;
+    assert_eq!((s.critical, s.high, s.medium, s.low), (0, 0, 1, 0));
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn a_fix_takes_its_worst_open_row_not_its_first() {
+    // The low row comes first in the report; the high one is later. Worst, not first.
+    let (entries, report) = package_of_rows(
+        vec![
+            plain_row("SYN-B-1", "src/b.rs", 3, "low"),
+            plain_row("SYN-B-1", "src/e.rs", 4, "high"),
+            plain_row("SYN-A-1", "src/a.rs", 5, "medium"),
+        ],
+        &[],
+    );
+    assert_eq!(plan_severities(&entries), ["high", "medium"]);
+    assert_eq!(fix_severity_counts(&report), [0, 1, 1, 0]);
+}
+
+#[test]
+fn a_waived_critical_advisory_beside_an_open_high_one_is_a_high_fix() {
+    let mut report = upgrade_and_ordinary_fixes_report(2);
+    report.findings[0].status = "suppressed-baseline".to_string();
+    report.findings[1].severity = "high".to_string();
+    let (entries, json) = export_of(report);
+    assert_eq!(plan_severities(&entries), ["high", "high", "medium"]);
+    assert_eq!(fix_severity_counts(&json), [0, 2, 1, 0]);
+    let problems = counts_problems(&entries, &json);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn the_headline_counts_the_fixes_the_plan_lists_and_states_the_others_in_words() {
+    let mut held = plain_row("SYN-B-1", "src/b.rs", 9, "high");
+    held.needs_review = true;
+    let (entries, report) = package_of_rows(
+        vec![
+            plain_row("SYN-A-1", "src/a.rs", 5, "medium"),
+            held,
+            plain_row("SYN-C-1", "src/c.rs", 7, "high"),
+        ],
+        &[("src/a.rs", "Ignored")],
+    );
+    // The plan lists one Fix (the high one); the accepted Fix and the waiting Fix are stated apart.
+    assert_eq!(report.counts.fixes.to_do, 1, "{:?}", report.counts.fixes);
+    assert_eq!(fix_severity_counts(&report), [0, 1, 0, 0]);
+    assert_eq!(fix_field(&report, "accepted"), 1);
+    assert_eq!(fix_field(&report, "waiting"), 1);
+    let narrative = &report.executive_summary.narrative;
+    assert!(
+        narrative.contains("Not counted above: 1 Fix whose problems were all accepted as risk and 1 Fix that waits for a decision."),
+        "{narrative}"
+    );
+    assert!(
+        report.cover.strip.contains("1 Fix accepted as risk"),
+        "{}",
+        report.cover.strip
+    );
+    let start = super::archive::xlsx_sheet_grid(&entries[&xlsx_name()], "Start here").unwrap();
+    let row = start
+        .iter()
+        .find(|r| r.first().is_some_and(|c| c == "Fixes"))
+        .unwrap();
+    assert_eq!(
+        row[1..=5].iter().map(String::as_str).collect::<Vec<_>>(),
+        ["0", "1", "0", "0", "1"]
+    );
+    assert!(
+        start.iter().any(|r| r.first().is_some_and(|c| c == "Not counted above")
+            && r[1] == "1 Fix whose problems were all accepted as risk and 1 Fix that waits for a decision"),
+        "{start:?}"
+    );
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn each_per_repository_fix_is_counted_once() {
+    let (entries, report) = export_of(cross_repo_report());
+    assert_eq!(fix_severity_counts(&report), [0, 3, 0, 0]);
+    assert_eq!(report.counts.fixes.to_do, 3);
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn covers_and_places_state_the_same_open_set_in_the_plan_and_the_ticket() {
+    // One upgrade with three advisories, one carried by the baseline; and an ordinary Fix at two
+    // places.
+    let mut report = upgrade_and_ordinary_fixes_report(3);
+    report.findings[0].status = "suppressed-baseline".to_string();
+    let (entries, _) = export_of(report);
+    let plan = super::archive::xlsx_sheet_grid(&entries[&xlsx_name()], "Fix plan").unwrap();
+    let covers = plan[0].iter().position(|h| h == "Covers").unwrap();
+    let places = plan[0].iter().position(|h| h == "Places").unwrap();
+    let mut cells: Vec<(String, String)> = plan
+        .iter()
+        .skip(1)
+        .map(|r| (r[covers].clone(), r[places].clone()))
+        .collect();
+    cells.sort();
+    assert_eq!(
+        cells,
+        [
+            ("One change, covers 1 place".to_string(), "1".to_string()),
+            ("One change, covers 2 places".to_string(), "2".to_string()),
+            (
+                "One package upgrade, covers 2 advisories in 1 place".to_string(),
+                "1".to_string()
+            ),
+        ]
+    );
+    let descriptions: Vec<String> = csv::Reader::from_reader(entries["csv/tickets.csv"].as_slice())
+        .records()
+        .map(|r| r.unwrap()[1].to_string())
+        .collect();
+    for want in [
+        "Covers: 2 advisories in 1 place (one package upgrade).",
+        "Covers: 2 places in one change.",
+        "Covers: 1 place in one change.",
+    ] {
+        assert!(
+            descriptions.iter().any(|d| d.contains(want)),
+            "{want}: {descriptions:?}"
+        );
+    }
+    assert!(
+        !descriptions.iter().any(|d| d.contains("covers")),
+        "the ticket line does not say covers twice: {descriptions:?}"
+    );
+}
+
+#[test]
+fn the_gate_refuses_fix_counts_that_were_changed_in_the_object_or_on_start_here() {
+    let (entries, report) = export_of(upgrade_and_ordinary_fixes_report(6));
+    let baseline = located(&counts_problems(&entries, &report));
+    let mut tampered = entries.clone();
+    edit_json(&mut tampered, "json/inspection.json", |v| {
+        v["counts"]["fixes"]["by_severity"]["critical"] = json!(6);
+    });
+    let new = new_problems(&tampered, &report, &baseline);
+    assert!(
+        has(
+            &new,
+            "json/inspection.json",
+            "counts.fixes.by_severity.critical"
+        ),
+        "{new:?}"
+    );
+    let mut tampered = entries.clone();
+    let name = xlsx_name();
+    let grid = super::archive::xlsx_sheet_grid(&tampered[&name], "Start here").unwrap();
+    let row = grid
+        .iter()
+        .position(|r| r.first().is_some_and(|c| c == "Fixes"))
+        .unwrap()
+        + 1;
+    let cell = format!("r=\"B{row}\"");
+    tampered.insert(
+        name.clone(),
+        rewrite_xlsx_part(&tampered[&name], "xl/worksheets/sheet1.xml", |xml| {
+            let at = xml.find(&cell).expect("the cell");
+            let v0 = xml[at..].find("<v>").unwrap() + at + 3;
+            let v1 = xml[v0..].find("</v>").unwrap() + v0;
+            format!("{}6{}", &xml[..v0], &xml[v1..])
+        }),
+    );
+    let new = new_problems(&tampered, &report, &baseline);
+    assert!(
+        has(&new, &name, "sheet \"Start here\" Fixes by severity"),
+        "{new:?}"
+    );
+}
+
+#[test]
+fn the_fix_sentences_use_one_verb_and_name_advisories() {
+    let (_, report) = export_of(upgrade_and_ordinary_fixes_report(6));
+    let narrative = &report.executive_summary.narrative;
+    assert!(
+        narrative.contains("at the severity of the highest problem or advisory it covers"),
+        "{narrative}"
+    );
+    assert!(narrative.contains("one package upgrade that covers many advisories is one Fix"));
+    for text in [narrative.as_str(), report.cover.strip.as_str()] {
+        assert!(
+            !text.contains("clears") && !text.contains("closes"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        report.scorecard.footnote,
+        "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers."
+    );
+}

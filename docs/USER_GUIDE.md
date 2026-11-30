@@ -2835,9 +2835,9 @@ problem once except All source rows. The full list, with the glossary, is in
 
 | Sheet | What is on it |
 |---|---|
-| **Start here** | The title, a linked list of every sheet with its row count, the Fixes by severity (the headline: a package upgrade that clears many advisories is one Fix, so one critical), the scorecard by area and the facts of the inspection. |
+| **Start here** | The title, a linked list of every sheet with its row count, the Fixes by severity (the headline: the Fixes on the Fix plan, and a package upgrade that covers many advisories is one Fix, so one critical; Fixes that are accepted as risk or wait for a decision are stated apart), the scorecard by area and the facts of the inspection. |
 | **Glossary** | What every word and column means. |
-| **Fix plan** | One row per fix, in the order to do them: First, Next or Later. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix clears, for example "One package upgrade, covers 2,500 advisories in 9 places". |
+| **Fix plan** | One row per fix, in the order to do them: First, Next or Later. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
 | **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |

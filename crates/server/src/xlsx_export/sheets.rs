@@ -1982,6 +1982,12 @@ pub(super) fn write_start_here(
         }
         ws.write_number_with_format(r, 5, by.sum() as f64, &fmts.bold)?;
         r += 1;
+        let apart = crate::report_export::counts_prose::fix_not_counted_phrase(facts.totals);
+        if !apart.is_empty() {
+            ws.write_text(r, 0, v::FIXES_NOT_COUNTED)?;
+            ws.write_text(r, 1, &apart)?;
+            r += 1;
+        }
         ws.write_text(r, 0, v::FIXES_BY_SEVERITY_NOTE)?;
         r += 2;
     }

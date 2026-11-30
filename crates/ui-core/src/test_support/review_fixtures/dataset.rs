@@ -1804,6 +1804,16 @@ fn assemble(
             merged,
             held: held_rows.len(),
         },
+        // Three Fixes to do (one critical, two high) and one accepted: what the report states.
+        fixes: camerata_api_types::review_view::FixHeadline {
+            to_do: 3,
+            critical: 1,
+            high: 2,
+            medium: 0,
+            low: 0,
+            accepted: 1,
+            waiting: 0,
+        },
         budget,
         lanes: LaneCounts {
             tree_undecided: unresolved,

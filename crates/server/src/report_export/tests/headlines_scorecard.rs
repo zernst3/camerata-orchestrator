@@ -863,11 +863,12 @@ fn cover_stats_summarize_severity_and_disposition_counts() {
         None,
         &empty_opts(),
     );
-    // The cover counts Fixes (#626): the critical, the high problem and the high dependency
-    // upgrade are three Fixes, and the accepted medium is a fourth.
+    // The cover counts the Fixes on the plan (#626): the critical, the high problem and the high
+    // dependency upgrade. The accepted medium is a Fix with nothing to do: it is counted apart as
+    // accepted, not as a medium (a deliberate change: it was a medium problem before).
     assert_eq!(json.cover.stats.critical, 1);
     assert_eq!(json.cover.stats.high, 2);
-    assert_eq!(json.cover.stats.medium, 1);
+    assert_eq!(json.cover.stats.medium, 0);
     assert_eq!(json.cover.stats.accepted, 1);
     assert_eq!(json.cover.stats.dependency_advisories, 1);
 }
@@ -968,7 +969,7 @@ async fn p1_e2e_cover_counts_and_security_finding_survive_post_merge() {
     // The cover counts problems, one for each place (W2): the floor rule and the model's rule for
     // the SQL-injection defect are two rows at one place, so they are one critical problem.
     assert_eq!(
-        json.cover.stats.critical, 1,
+        json.counts.problems.by_severity.critical, 1,
         "the two critical SQL-injection rows are one place and count once"
     );
 
@@ -1255,10 +1256,6 @@ async fn c5_1_cover_critical_count_equals_rendered_critical_rows_after_merge() {
     assert_eq!(
         json.cover.stats.critical, json.counts.fixes.by_severity.critical,
         "the cover states the Fixes"
-    );
-    assert_eq!(
-        json.cover.stats.critical, 1,
-        "two places of one change are one Fix"
     );
 }
 

@@ -1348,15 +1348,6 @@ pub(crate) struct CountRow {
     pub reviewed_in_person: bool,
     pub rule_id: String,
     pub place_subject: String,
-    /// The Fix the row is in; empty for a row in no Fix (a report with no review tree).
-    pub fix_id: String,
-}
-
-/// One dependency advisory as the Fix counts read it.
-#[derive(Debug, Clone)]
-pub(crate) struct CountDependency {
-    pub fix_id: String,
-    pub severity: String,
 }
 
 impl crate::review_tree::PlaceRow for CountRow {
@@ -1388,14 +1379,19 @@ impl crate::review_tree::PlaceRow for CountRow {
 pub(crate) struct CountingView {
     pub rows: Vec<CountRow>,
     pub dependency_rows: usize,
-    /// Every dependency advisory with its Fix and severity, for the Fix counts (#626).
-    pub dependency_fixes: Vec<CountDependency>,
     /// The places of other rules that ruled-out rows carry in THIS (reviewed, overlaid) report
     /// and that stay open ([`open_beside_ruled_out`]). The counts read them here and nowhere
     /// else, so a place a ruling already split into a problem of its own is never counted twice.
     pub open_beside_ruled_out: Vec<OpenSiteJson>,
     /// Fixes with a place still to change: the Fix plan rows and the tickets.
     pub fix_ids_to_do: std::collections::HashSet<String>,
+    /// The severity rank of each of those Fixes (0 critical to 3 low), by the one Fix severity
+    /// rule ([`subgroups::fix_severity_rank`]) the plan prints (#626).
+    pub fix_severities_to_do: Vec<usize>,
+    /// Fixes with problems and nothing to do: every problem accepted as risk (`fixes_accepted`),
+    /// or the places still open wait for a decision (`fixes_waiting`).
+    pub fixes_accepted: usize,
+    pub fixes_waiting: usize,
 }
 
 /// The counting view of `reviewed`: ONE partition pass, shared with every other consumer's
@@ -1409,11 +1405,31 @@ pub(crate) fn counting_view(
     let (all_rows, dep_rows) = partition_rows_for(reviewed, corpus, chosen_options, internal);
     // The Fixes of the plan: those with a place still to change (not ruled out, not accepted).
     // The Fix plan sheet and the ticket file are this same list.
-    let fix_ids_to_do: std::collections::HashSet<String> =
-        subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus)
-            .into_iter()
-            .map(|g| g.id)
-            .collect();
+    let plan = subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus);
+    let fix_severities_to_do: Vec<usize> = plan
+        .iter()
+        .map(|g| crate::report_export::counts::tier_rank(&g.severity.to_ascii_lowercase()))
+        .collect();
+    let fix_ids_to_do: std::collections::HashSet<String> = plan.into_iter().map(|g| g.id).collect();
+    // The Fixes with a problem that are not on the plan: wholly accepted, or waiting.
+    let with_problems: std::collections::HashSet<String> = all_rows
+        .iter()
+        .filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings)
+        .map(|r| r.facts.fix_id.clone())
+        .chain(dep_rows.iter().map(|d| d.facts.fix_id.clone()))
+        .filter(|id| !id.is_empty())
+        .collect();
+    let (mut fixes_accepted, mut fixes_waiting) = (0, 0);
+    for g in subgroups::fix_facts(reviewed, &all_rows, &dep_rows, corpus, true) {
+        if !with_problems.contains(&g.id) || fix_ids_to_do.contains(&g.id) {
+            continue;
+        }
+        if g.open.is_empty() {
+            fixes_accepted += 1;
+        } else {
+            fixes_waiting += 1;
+        }
+    }
     let rows = all_rows
         .iter()
         .map(|r| CountRow {
@@ -1433,21 +1449,16 @@ pub(crate) fn counting_view(
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             rule_id: r.rule_id.clone(),
             place_subject: r.place_subject.clone(),
-            fix_id: r.facts.fix_id.clone(),
         })
         .collect();
     CountingView {
         open_beside_ruled_out: open_beside_ruled_out(reviewed),
         rows,
         dependency_rows: dep_rows.len(),
-        dependency_fixes: dep_rows
-            .iter()
-            .map(|d| CountDependency {
-                fix_id: d.facts.fix_id.clone(),
-                severity: d.severity.clone(),
-            })
-            .collect(),
         fix_ids_to_do,
+        fix_severities_to_do,
+        fixes_accepted,
+        fixes_waiting,
     }
 }
 

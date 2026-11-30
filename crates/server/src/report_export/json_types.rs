@@ -53,7 +53,7 @@ pub struct AuditedRefJson {
 /// Cover-page stat strip (nice-to-have): a one-line severity/disposition summary so the
 /// story starts on page 1 instead of the cover being ~60% dead space until "Executive
 /// summary". `critical` to `low` count Fixes by the severity of the highest row each covers
-/// (#626); `accepted` counts problems; `dependency_advisories` counts advisory rows.
+/// (#626); `accepted` counts Fixes accepted as risk; `dependency_advisories` counts advisory rows.
 #[derive(Debug, Clone, Serialize)]
 pub struct CoverStatsJson {
     pub critical: usize,

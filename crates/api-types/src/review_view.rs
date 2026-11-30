@@ -526,6 +526,24 @@ pub struct ReviewCounts {
     pub held: usize,
 }
 
+/// The Fixes of the run as the client report counts them (#626): the Fixes to do by the severity
+/// the Fix plan prints, and the Fixes not counted. A package upgrade that covers 2,500 advisories is
+/// one Fix, so one critical. From the report's own counts object, so the app and the report agree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixHeadline {
+    /// The Fixes on the Fix plan.
+    pub to_do: usize,
+    pub critical: usize,
+    pub high: usize,
+    pub medium: usize,
+    pub low: usize,
+    /// Fixes whose problems are all accepted as risk.
+    pub accepted: usize,
+    /// Fixes whose open places wait for a reviewer's decision.
+    pub waiting: usize,
+}
+
 /// The numbers on the lane switcher (spec section 4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -560,6 +578,9 @@ pub struct ReviewShellView {
     pub run_id: String,
     pub engine_version: String,
     pub counts: ReviewCounts,
+    /// The Fixes by severity, as the report states them.
+    #[serde(default)]
+    pub fixes: FixHeadline,
     pub budget: EscalationBudget,
     pub lanes: LaneCounts,
     pub export_gate: ExportGateView,

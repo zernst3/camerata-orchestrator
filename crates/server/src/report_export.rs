@@ -2030,7 +2030,7 @@ pub fn build_report_json_with_counts(
         high: counts.fixes.by_severity.high,
         medium: counts.fixes.by_severity.medium,
         low: counts.fixes.by_severity.low,
-        accepted: counts.problems.accepted,
+        accepted: counts.fixes.accepted,
         dependency_advisories: counts.rows.dependency,
     };
     // P6: hide the "Code volume" row entirely rather than ever render "0 characters"/"0
@@ -2224,7 +2224,7 @@ pub fn build_report_json_with_counts(
         three_things,
         scorecard: ScorecardJson {
             rows: scorecard_rows,
-            footnote: "Each count is a problem, which is a place with a problem, in its area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers.".to_string(),
+            footnote: "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers.".to_string(),
         },
         matrix,
         priority_grid,

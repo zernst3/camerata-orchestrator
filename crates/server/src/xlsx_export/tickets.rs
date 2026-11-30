@@ -120,7 +120,11 @@ fn ticket_row(g: &FixFacts) -> [String; 8] {
             g.siblings.join("; ")
         ));
     }
-    description.push(format!("{}: {}.", v::H_COVERS, g.covers));
+    description.push(v::ticket_covers_line(
+        g.is_dependency,
+        g.covers_advisories,
+        g.open_site_total,
+    ));
     description.push(format!(
         "{} {}, listed as rows below and on the {} sheet (filter {} = {}).",
         g.open_site_total,

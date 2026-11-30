@@ -314,7 +314,6 @@ fn row(i: usize, bucket: &'static str, severity: &str, kind: CountKind) -> Count
         escalated: false,
         reviewed_in_person: false,
         rule_id: format!("SYN-{}", i % 161),
-        fix_id: String::new(),
     }
 }
 
@@ -391,9 +390,11 @@ fn scale_view() -> CountingView {
     CountingView {
         rows,
         dependency_rows: DEPS,
-        dependency_fixes: Vec::new(),
         open_beside_ruled_out: Vec::new(),
         fix_ids_to_do: HashSet::new(),
+        fix_severities_to_do: vec![2; 618],
+        fixes_accepted: 0,
+        fixes_waiting: 0,
     }
 }
 
@@ -435,5 +436,52 @@ fn the_counts_at_the_size_of_the_scale_run_hold_the_identities() {
     // The two readings that were mixed: problem rows are NOT problems.
     assert_ne!(c.rows.problem, p.total);
     assert_eq!(c.fixes.to_do, 618);
+    assert_eq!(c.identity_failures(), Vec::<&str>::new());
+}
+
+#[test]
+fn a_problem_row_in_no_fix_is_a_problem_and_in_no_fix_count() {
+    // A report with no review tree has no Fix: its one problem row is a problem and is on no plan
+    // row, so it is in no Fix count (#626).
+    let view = CountingView {
+        rows: vec![row(0, "do_now", "critical", CountKind::Problem)],
+        dependency_rows: 0,
+        open_beside_ruled_out: Vec::new(),
+        fix_ids_to_do: HashSet::new(),
+        fix_severities_to_do: Vec::new(),
+        fixes_accepted: 0,
+        fixes_waiting: 0,
+    };
+    let c = counts_of(&view, FixCounts::default(), OtherCounts::default());
+    assert_eq!(c.problems.total, 1);
+    assert_eq!(c.problems.by_severity.critical, 1);
+    assert_eq!(c.fixes.by_severity.sum(), 0);
+    assert_eq!(c.fixes.to_do, 0);
+    assert_eq!(c.identity_failures(), Vec::<&str>::new());
+}
+
+#[test]
+fn the_fix_severities_to_do_are_the_fixes_by_severity() {
+    let view = CountingView {
+        rows: Vec::new(),
+        dependency_rows: 0,
+        open_beside_ruled_out: Vec::new(),
+        fix_ids_to_do: HashSet::new(),
+        fix_severities_to_do: vec![0, 1, 1, 3],
+        fixes_accepted: 2,
+        fixes_waiting: 1,
+    };
+    let c = counts_of(
+        &view,
+        FixCounts {
+            to_do: 4,
+            total: 7,
+            ..FixCounts::default()
+        },
+        OtherCounts::default(),
+    );
+    let by = &c.fixes.by_severity;
+    assert_eq!((by.critical, by.high, by.medium, by.low), (1, 2, 0, 1));
+    assert_eq!((c.fixes.accepted, c.fixes.waiting), (2, 1));
     assert_eq!(c.identity_failures(), Vec::<&str>::new());
 }
