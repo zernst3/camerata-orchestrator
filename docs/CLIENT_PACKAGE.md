@@ -99,7 +99,7 @@ A report that no human reviewer has signed off carries a draft banner on every p
 
 ## What Coverage says about files that are not read
 
-Coverage names every file the inspection did not read and says what each class got. Generated files that declare themselves generated are searched for secrets and by the linters and not billed. Build output (`dist/`, `build/`, minified bundles), vendored code (a committed `node_modules/`) and lockfiles are never read, billed or counted; the secret checks search their contents by pattern, never by the model, and Coverage states how many files of each class were searched and how many were checked by name only (a file over 20 MB, a file that is not text, or a file past the search limits of 256 MB in one run and 100,000 files per repository).
+Coverage names every file the inspection did not read and says what each class got. Generated files that declare themselves generated are searched for secrets and by the linters and not billed. Build output (`dist/`, `build/`, minified bundles), vendored code (a committed `node_modules/`) and lockfiles are never read, billed or counted; the secret checks search their contents by pattern with no model call, and Coverage states how many files of each class were searched and how many were not (a file over 20 MB, a file that is not text, or a file past the search limits of 256 MB in one run and 100,000 files per repository). Generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still be given to the architectural check as reference text, which is not billed or counted.
 
 ## How the escalation line works
 
