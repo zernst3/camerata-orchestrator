@@ -500,6 +500,9 @@ mod tests {
         assert!(waits.is_empty(), "a stopped run waited: {waits:?}");
     }
 
+    /// A named case: what it stands for, and the error its every send fails with.
+    type Case = (&'static str, fn() -> anyhow::Error);
+
     /// A transport failure whose last attempt is `last`.
     fn transport_after(last: crate::failure::AttemptRecord) -> anyhow::Error {
         let mut f = LlmCallFailure::new(FailureClass::Transport, "Anthropic API request failed");
@@ -530,7 +533,7 @@ mod tests {
     #[tokio::test]
     async fn a_stall_a_reply_timeout_and_an_http_answer_are_never_waited_out() {
         let _g = SERIAL.lock().await;
-        let cases: [(&str, fn() -> anyhow::Error); 3] = [
+        let cases: [Case; 3] = [
             ("a stalled stream", || {
                 transport_after(crate::failure::AttemptRecord {
                     stalled: true,
@@ -561,7 +564,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_connect_and_a_dropped_connection_still_wait() {
         let _g = SERIAL.lock().await;
-        let cases: [(&str, fn() -> anyhow::Error); 3] = [
+        let cases: [Case; 3] = [
             ("a refused connection", || {
                 transport_after(crate::failure::AttemptRecord {
                     not_sent: true,
