@@ -3182,8 +3182,11 @@ that starts with `AI-`). Two of those names can be the same kind of problem, and
 its own rule, so one problem could show as many Fixes. Rule fit puts such a finding under a rule from
 the library, but only on a **genuine fit**: the finding is what that rule describes.
 
-- **A fit.** The findings under that name move under the library rule and group with its Fixes. Each
-  finding keeps its own name, wording and decisions; the reason for the fit is recorded on it.
+- **A fit.** The findings under that name move under the library rule and group with its Fixes. The
+  workbook and the tickets name and count them under that rule too: the Rule and Rules columns show
+  the library rule, a Fix lists it once and "N of M rules" counts it once. Each finding keeps its own
+  name (shown as detail in its Rule ids cell, "filed by the finder as" that name), wording and
+  decisions; the reason for the fit is recorded on it.
 - **No fit.** The findings stay exactly as found. Camerata never merges two made-up names because
   they look alike and never sweeps them into a catch-all group.
 - **Rule candidates.** Every name with no fit is a rule candidate: a possible new rule for the
@@ -3193,19 +3196,28 @@ the library, but only on a **genuine fit**: the finding is what that rule descri
 
 It runs in two steps. First the engine's own match, with no model call: a made-up name fits when its
 words are the words of exactly one library rule's id (for example `AI-RAW-SQL-CONCAT` and
-`SEC-NO-RAW-SQL-CONCAT-1`). Then the **rule fit judge**, a model (the **Rule fit model** row of the
+`SEC-NO-RAW-SQL-CONCAT-1`), and words like `NO` and `MISSING` cannot turn the meaning round
+(`AI-MISSING-RETRY-LOOP` is never matched to `ARCH-NO-RETRY-LOOP-1`; the judge decides it). A rule
+the inspection checked the repository for is never matched by name alone. Then the **rule fit judge**, a model (the **Rule fit model** row of the
 Inspection settings, Claude Sonnet 5.5 unless set, or `--rule-fit-model`): it is shown the name, a few
 of its findings and a short list of library rules, ten names a call, and answers with one of those
 rules or none. Rules on the repository's own checklist are on that list too. When the judge fits a
 finding to one of them, the Rules checked sheet shows that rule with what it found ("Found 1 place"),
 never "Clean". Every answer is saved on the run, so a name is asked about once. The judge's model is
 fixed when the run starts: a resume or a recheck uses the same model, whatever the project names now.
+A run started before rule fit existed has no model fixed; the first recheck that asks the judge fixes
+the model it asks on, and every later recheck uses it.
 
 In a new inspection both steps run on their own, before the group reviewer. If a judge call fails or
 its answer cannot be read, those names are marked **not judged**: nothing is guessed and the findings
-stay as found. The failed call is a failed part of the run, like any other: the run is incomplete, a
-client export is refused, and the failure report names the part ("rule fit"). Run the recheck below
-with `--judge-rule-fits`: it asks about the names left not judged, and only those.
+stay as found. A name not judged holds the run, however it came about (a failed call, a recheck
+without the flag, a run saved before rule fit existed): the run is incomplete, its status and the
+report say "N problem name(s) the finder made up were not compared with the rule library" and name
+the command below, an internal export is marked incomplete, and a client export is refused. A failed
+call is also a failed part, so the failure report names it ("rule fit"). Run the recheck below with
+`--judge-rule-fits`: it asks about the names left not judged, and only those. `camerata run import`
+of a run saved before rule fit existed records its names not judged, so the app reads the inspection
+as held until such a recheck.
 
 On a saved run, use the recheck:
 
@@ -3218,8 +3230,8 @@ camerata run rule-candidates --run <RUN-ID>
 The first line prints how many names the judge would be asked about and how many calls that is, and
 sends nothing. The second asks, and prints the calls it made. Without `--judge-rule-fits` a recheck
 applies the engine's match and the saved answers only and makes no call; a later recheck with the
-flag asks about what is left. A client run with a failed judge call is refused by a recheck without
-the flag, before anything runs. A name with a saved fit or no fit is never asked about again.
+flag asks about what is left, and until then the run is held. A client recheck without the flag is
+refused before anything runs while any name is not judged, and the refusal names the flag. A name with a saved fit or no fit is never asked about again.
 
 `camerata run rule-candidates` prints each candidate (the name, how many findings carry it, their
 repositories, one line from the findings, **no fit** or **not judged** and why) and, below, each

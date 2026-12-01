@@ -6403,7 +6403,14 @@ are what that rule describes. Nothing else changes.
 library rule id) and `rule_fit_reason`. `review_tree::place_row` then puts the row under
 `rule:<library id>` and `family_of` returns the library rule, so the collapse, the grouping, the Fix
 merge and the place merge treat it as a row of that rule; a Fix lists the library rule for it
-(`FixNode::rules`), never the made-up id. The row's own `rule_id` is **never changed**, so its site
+(`FixNode::rules`), never the made-up id. The package names and counts it the same way (#696, PO
+ruling 2026-12-01): the export row carries `fitted_rule_id` (absent on every other row), and
+`FindingRow::counted_rule_id` is the one reading for every surface that names or counts a row's rule:
+the Rules columns, a Fix's rules on the Fix plan and on its ticket, the Fix's decision count ("N of M
+rules"), the PDF's rule list of an escalated place, the rules with problems figure
+(`report_counts`) and the release gate's recount of it (`counts_check`, which reads `fitted_rule_id`
+from `json/all-findings.json`). The made-up id shows only as detail in the row's Rule ids cell
+("<library id> (filed by the finder as <made-up id>)"). The row's own `rule_id` is **never changed**, so its site
 key and every decision recorded on it are as they were, and the made-up id stays on the row as the
 audit trail. Row-level text is unchanged too: the row still reads as a model finding,
 with no citation borrowed from the library rule. The run's rule snapshot and rule digest (section 14)
@@ -6435,14 +6442,19 @@ findings, may.
 1. Take the words of both ids: split at `-`, drop numbers (the version suffix) and the `AI` mark, and
    leave out the polarity words (`NO`, `NOT`, `NEVER`, `AVOID`, `DONT`, `MISSING`, `REQUIRE`,
    `REQUIRED`, `MUST`, `ALWAYS`, `USE`): a library id states the rule (`NO-RAW-SQL`) and a made-up id
-   names the problem (`RAW-SQL`).
+   names the problem (`RAW-SQL`). The polarity words left out must be able to mean the same on both
+   sides (`polarity_agrees`): the same words; none on the made-up id against a rule that only
+   forbids (`RAW-SQL` under `NO-RAW-SQL`); or `MISSING` alone against a rule that only requires
+   (`MISSING-TIMEOUT` under `REQUIRE-TIMEOUT`). Anything else can be the opposite meaning
+   (`MISSING-RETRY-LOOP` is not `NO-RETRY-LOOP`) and is left to the judge.
 2. The made-up id's words must equal, **in order**, all the words of the library id, or all but its
    first word. The first word may be left out only for a rule that is not a stack's own: `SEC-` and
    `ARCH-` may be left out, `RUST-` and `SUPABASE-` may not (`stack_domains`: a domain whose rules are
    named for the domain itself).
 3. At least 2 words must match (`MIN_MATCH_WORDS`). One word names a topic, not a rule.
-4. The rule must be one the id may be fitted to (the list above), must not be on the checklist of a
-   repository holding the rows, and its category
+4. The rule must be one the id may be fitted to (the list above), must not be a rule a repository
+   holding the rows was checked for (on its checklist, or run there whatever was selected, as a
+   floor rule is: read from the rule ledger, `ScanLedger::rule_in_repo`), and its category
    (`categorize_rule_id`) must not disagree with the rows' calibration category. A rule or a set of
    rows with no category is not held to this.
 5. Exactly one library rule may match. Two is no match.
@@ -6471,7 +6483,8 @@ a bad list is not a fit, and that `null` is always safe.
 * **The model is pinned** at the start of the run, like the clone judge's (`EnginePin::rule_fit_model`,
   in `run.json`). A resume and a recheck ask on the pinned model whatever the project or the command
   line names now (`hold_rule_fit_model`, with a run note when the pick had to be put back). A run
-  pinned before rule fit existed has none and uses the model named when it is rechecked.
+  pinned before rule fit existed has none: the first recheck that asks the judge pins the model it
+  asks on (`RunStore::pin_rule_fit_model`), so every later recheck uses the same.
 * **Plumbing:** the shared runner (`stage_batch::run_stage`), so it has the run's spend limit, the
   outage stop, one re-ask of a rejected reply, the stage checkpoint (`rule-fit`), stage telemetry and
   the Message Batch path on a batch run on the API backend, like the duplicate check. Its text is
@@ -6480,14 +6493,23 @@ a bad list is not a fit, and that `null` is always safe.
   read is turned down. A call that still has no usable reply, or was stopped by the spend limit, a
   cost checkpoint, an outage or a cancel, leaves its ids **not judged**: they stay as found and are
   listed as rule candidates marked not judged.
-* **A failed call holds the run** (PO ruling on #695). It is a failed part like any other: one
-  `rule fit` entry on the report's failed parts (`judge::FAILED_PASS_NAME`), with the failure's class
-  and attempts, so the run is incomplete, the failure report names it and a client export is refused.
+* **A not judged id holds the run** (PO ruling 1 on #695). While any finder-named id of the report
+  is recorded not judged (`rule_fit::not_judged_ids`), `ScanReport::incomplete_reasons` carries one
+  hold (`rule_fit::hold_reason`): "N problem name(s) the finder made up were not compared with the
+  rule library, so the findings under them may belong to a library rule; run `camerata inspect
+  --recheck-saved <RUN> --judge-rule-fits` to compare them". So the run's status and its record
+  name it, an internal export is marked incomplete with it, and a client export and the release gate
+  refuse it. The hold reaches an internal package's cover, so it is worded without the operator's
+  rule fit terms. Why the id was not judged makes no difference: a failed call, a recheck without
+  the flag, a rerun with no stored reply, or a run saved before rule fit existed (`camerata run
+  import` records such ids not judged as the run comes in, `rule_fit::mark_undecided`).
+* **A failed call is also a failed part**: one `rule fit` entry on the report's failed parts
+  (`judge::FAILED_PASS_NAME`), with the failure's class and attempts, so the failure report names it.
   A recheck with `--judge-rule-fits` redoes exactly that part: it asks about the ids left not judged
-  and no others, and the entry goes when every one has an answer. A client recheck without the flag
-  is refused before anything runs, naming the part, as for any failed part it cannot redo.
-* **Never asked is not failed.** An id nobody asked about (a recheck without the flag on a run saved
-  before rule fit existed, or a rerun, below) is not judged and is not a failed part.
+  and no others, and the entry and the hold go when every one has an answer.
+* **A client recheck without the flag** is refused before anything is asked or written while any
+  id is undecided (recorded not judged, or with no decision at all), and the refusal names the flag.
+  An internal recheck without it goes ahead and records the ids not judged, so the run reads as held.
 * **A rerun** (`--rerun-deterministic`) never asks a model: it reads the judge replies the saved run
   holds and leaves any id without one not judged, so a run saved before this stage reruns as before.
 
@@ -6505,7 +6527,8 @@ carries a fit the run does not record.
   before the group reviewer, whenever the AI review ran.
 * **A recheck of a saved run** (`--recheck-saved`, section 6k): before the final checks. Without a
   flag it applies the engine's match and the recorded decisions and makes **no call**; ids with no
-  decision are recorded not judged and the output says how many calls the judge would take.
+  decision are recorded not judged, which holds the run (above), and the output says how many calls
+  the judge would take.
   `--judge-rule-fits` asks the judge about exactly the ids with no recorded decision, through the
   run's journal with the run's own delimiter seed, so a reply an earlier attempt stored is read back
   and not paid for twice. `--dry-run` prints the same count and sends nothing. A run saved before
@@ -6521,8 +6544,8 @@ library rule, who decided and why. It is in two places, both the operator's:
 * `camerata run rule-candidates --run <RUN>` (`--json` for the same file's shape), which reads the
   run's saved report and changes nothing.
 
-It is **never** in a client package or an internal one: no exporter reads the block or the two
-captures, and `release_gate/rule_fit_tests.rs` plants a fit, a no fit and a not judged id and checks
+It is **never** in a client package or an internal one: no exporter reads the block or the reason
+capture (the fit itself shows only as the library rule the row counts under, above), and `release_gate/rule_fit_tests.rs` plants a fit, a no fit and a not judged id and checks
 every surface of a released package (the PDF's data, every workbook part and cell, every JSON and
 CSV member, the member names) for the file name, the words "rule candidate", the status words and
 the recorded reasons. The same test file checks that the counts check (section 6o) balances on that
