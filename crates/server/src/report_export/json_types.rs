@@ -303,6 +303,10 @@ pub struct FindingRefJson {
     /// The Fix the row's sub-group is in (empty for a report with no review tree).
     pub fix_id: String,
     pub rule_id: String,
+    /// The rule the row counts under: the library rule it was fitted to (#616, #696), else its
+    /// own. Read by the "three things" place; never part of the serialized report.
+    #[serde(skip)]
+    pub counted_rule_id: String,
     pub repo: String,
     pub path: String,
     pub line: usize,

@@ -417,7 +417,11 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
     let mut report = scan_report();
     report.findings.extend([
         row(RULE, "src/list.rs", 61, "The list query returns every row"),
-        row(MADE_UP, "src/list.rs", 40, "The orders query has no limit"),
+        Finding {
+            // The same area as the library rule, so the scorecard compares one area.
+            category: crate::ai_audit::categorize_rule_id(RULE),
+            ..row(MADE_UP, "src/list.rs", 40, "The orders query has no limit")
+        },
     ]);
     report.assign_site_keys();
     let mut block = RuleFitBlock::default();
@@ -452,7 +456,7 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
         replaces: None,
         revoked_at: None,
     };
-    let reviewed = apply_overlay(&sealed, &[confirmed], &[], &[]);
+    let reviewed = apply_overlay(&sealed, std::slice::from_ref(&confirmed), &[], &[]);
     let options = client_options();
     let xlsx = crate::xlsx_export::build_workbook(&reviewed, None, &options).expect("workbook");
     let col = |grid: &[Vec<String>], header: &str| {
@@ -519,6 +523,48 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
 
     // The counts and the gate's own recount: one rule with problems more than the base report.
     let json = build_report_json(&reviewed, None, &options);
+    // The PDF scorecard ("N checked, M clean") reads the same rule as the workbook: the report
+    // with the fitted row has the same rules checked and clean as the one with only the library
+    // rule's own row, and its three things this week never print the made-up name.
+    let plain = {
+        let mut r = scan_report();
+        r.findings.push(row(
+            RULE,
+            "src/list.rs",
+            61,
+            "The list query returns every row",
+        ));
+        r.assign_site_keys();
+        let sealed = r.seal();
+        let own = sealed.findings.iter().find(|f| f.line == 61).unwrap();
+        let confirmed = Decision {
+            key: own.site_key.clone(),
+            ..confirmed.clone()
+        };
+        build_report_json(
+            &apply_overlay(&sealed, &[confirmed], &[], &[]),
+            None,
+            &options,
+        )
+    };
+    let totals = |j: &crate::report_export::AuditReportJson| {
+        j.scorecard
+            .rows
+            .iter()
+            .fold((0, 0), |(a, c), r| (a + r.audited_rules, c + r.clean_rules))
+    };
+    assert_eq!(
+        totals(&json),
+        totals(&plain),
+        "the PDF scorecard counts the fitted row under its library rule"
+    );
+    for item in &json.three_things.items {
+        assert!(
+            !item.place.contains(MADE_UP),
+            "the three things name the counted rule: {}",
+            item.place
+        );
+    }
     let data = render_data_json(&json).expect("data.json renders");
     let package = assemble_package(
         &reviewed,
@@ -546,4 +592,42 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+/// #616 round 3: a fitted row with a place absorbed under its own made-up name lists the made-up
+/// id once, in the "filed by the finder as" detail, and never again as a rule of its own.
+#[test]
+fn a_fitted_row_with_an_absorbed_place_of_its_own_name_lists_the_made_up_id_once() {
+    use crate::xlsx_export::vocabulary as v;
+    const RULE: &str = "ARCH-UNBOUNDED-QUERY-1";
+    const MADE_UP: &str = "AI-PAGINATION-ABSENT";
+    let mut report = scan_report();
+    let mut fitted = row(MADE_UP, "src/list.rs", 40, "The orders query has no limit");
+    fitted.also_locations = vec![crate::onboard::MergedLocation::site(
+        "acme/portal".to_string(),
+        "src/other.rs".to_string(),
+        12,
+        MADE_UP.to_string(),
+        "call_at_12()".to_string(),
+        false,
+    )];
+    report.findings.push(fitted);
+    report.assign_site_keys();
+    let mut block = RuleFitBlock::default();
+    block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
+    crate::rule_fit::finish(&mut report, block);
+    let sealed = report.seal();
+    let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[], &[]);
+    let xlsx =
+        crate::xlsx_export::build_workbook(&reviewed, None, &client_options()).expect("workbook");
+    let problems = xlsx_sheet_grid(&xlsx, v::ALL_PROBLEMS).unwrap();
+    let col = problems[0].iter().position(|h| h == v::H_RULE_IDS).unwrap();
+    let line = problems[0].iter().position(|h| h == v::H_LINE).unwrap();
+    let ids = &problems
+        .iter()
+        .skip(1)
+        .find(|r| r[line] == "40")
+        .expect("the fitted row")[col];
+    assert_eq!(ids.matches(MADE_UP).count(), 1, "{ids}");
+    assert!(ids.starts_with(RULE), "{ids}");
 }

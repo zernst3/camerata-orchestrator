@@ -3196,8 +3196,11 @@ the library, but only on a **genuine fit**: the finding is what that rule descri
 
 It runs in two steps. First the engine's own match, with no model call: a made-up name fits when its
 words are the words of exactly one library rule's id (for example `AI-RAW-SQL-CONCAT` and
-`SEC-NO-RAW-SQL-CONCAT-1`), and words like `NO` and `MISSING` cannot turn the meaning round
-(`AI-MISSING-RETRY-LOOP` is never matched to `ARCH-NO-RETRY-LOOP-1`; the judge decides it). A rule
+`SEC-NO-RAW-SQL-CONCAT-1`), and words like `NO` and `MISSING` cannot turn the meaning round. A made-up name that carries a
+word like `NO`, `NOT`, `NEVER`, `AVOID`, `DONT`, `REQUIRE`, `MUST`, `ALWAYS` or `USE` is never matched by
+name, even to an id with the same words (`AI-NO-RETRY-LOOP` and `AI-MISSING-RETRY-LOOP` are never matched
+to `ARCH-NO-RETRY-LOOP-1`; the judge decides them). `MISSING` alone fits a rule that requires the thing
+(`AI-MISSING-REQUEST-TIMEOUT`), and a name with no such word fits a rule that forbids it. A rule
 the inspection checked the repository for is never matched by name alone. Then the **rule fit judge**, a model (the **Rule fit model** row of the
 Inspection settings, Claude Sonnet 5.5 unless set, or `--rule-fit-model`): it is shown the name, a few
 of its findings and a short list of library rules, ten names a call, and answers with one of those

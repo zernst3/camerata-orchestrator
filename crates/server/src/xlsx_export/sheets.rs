@@ -506,18 +506,23 @@ fn rule_id_list(row: &FindingRow) -> Vec<String> {
         Some(own) => v::fitted_rule_ids(row.counted_rule_id(), own),
         None => row.rule_id.clone(),
     }];
+    // The first entry may be the combined "LIB (filed by the finder as X)" text, so the row's own
+    // id and the counted id are skipped by name, not found by `contains`.
+    let listed = |ids: &[String], id: &str| {
+        id == row.rule_id || id == row.counted_rule_id() || ids.iter().any(|i| i == id)
+    };
     for b in &row.flagged_by {
-        if !ids.contains(&b.rule_id) {
+        if !listed(&ids, &b.rule_id) {
             ids.push(b.rule_id.clone());
         }
     }
     for l in &row.also_locations {
-        if !l.rule_id.is_empty() && !ids.contains(&l.rule_id) {
+        if !l.rule_id.is_empty() && !listed(&ids, &l.rule_id) {
             ids.push(l.rule_id.clone());
         }
     }
     for id in &row.also_match_ids {
-        if !id.is_empty() && !ids.contains(id) {
+        if !id.is_empty() && !listed(&ids, id) {
             ids.push(id.clone());
         }
     }

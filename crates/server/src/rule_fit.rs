@@ -88,7 +88,8 @@ pub const SHORTLIST_SIZE: usize = 8;
 const ENGINE_MADE_IDS: &[&str] = &["AI-OPEN-QUESTION"];
 
 /// Words that say which way a rule points, not what it is about. A library id states the rule
-/// (`NO-RAW-SQL`); an invented id names the problem (`RAW-SQL`). They are ignored on both sides.
+/// (`NO-RAW-SQL`); an invented id names the problem (`RAW-SQL`). They are left out of the subject
+/// on both sides; whether the two sides' polarity can mean the same is `polarity_agrees`.
 const POLARITY_WORDS: &[&str] = &[
     "NO", "NOT", "NEVER", "AVOID", "DONT", "MISSING", "REQUIRE", "REQUIRED", "MUST", "ALWAYS",
     "USE",
@@ -255,18 +256,23 @@ fn polarity_of(words: &[String]) -> BTreeSet<String> {
 }
 
 /// Whether an invented id's polarity words can mean the same as a library id's. A made-up id
-/// names the problem and a library id states the rule, so three shapes agree: the same words on
-/// both sides; no polarity word on the invented id against a rule that only forbids (`RAW-SQL`
-/// under `NO-RAW-SQL`); and `MISSING` alone against a rule that only requires (`MISSING-RLS`
-/// under `REQUIRE-RLS`). Anything else can be the opposite meaning (`MISSING-X` is not `NO-X`)
-/// and is never matched by name: the judge reads the findings.
+/// names the problem and a library id states the rule, so a made-up id that carries a forbid or
+/// require word is never matched by name (`NO-X` can mean "there is no X", the opposite of a rule
+/// `NO-X`): the judge reads the findings. Four shapes agree: no polarity word on either side;
+/// no polarity word on the invented id against a rule that only forbids (`RAW-SQL` under
+/// `NO-RAW-SQL`); and `MISSING` alone against a rule that only requires (`MISSING-RLS` under
+/// `REQUIRE-RLS`) or against `MISSING` alone.
 fn polarity_agrees(invented: &BTreeSet<String>, library: &BTreeSet<String>) -> bool {
     let all_in = |set: &BTreeSet<String>, words: &[&str]| {
         !set.is_empty() && set.iter().all(|w| words.contains(&w.as_str()))
     };
-    invented == library
-        || (invented.is_empty() && all_in(library, FORBID_WORDS))
-        || (invented.len() == 1 && invented.contains("MISSING") && all_in(library, REQUIRE_WORDS))
+    let carries = |words: &[&str]| invented.iter().any(|w| words.contains(&w.as_str()));
+    if carries(FORBID_WORDS) || carries(REQUIRE_WORDS) {
+        return false;
+    }
+    let missing_only = invented.len() == 1 && invented.contains("MISSING");
+    (invented.is_empty() && (library.is_empty() || all_in(library, FORBID_WORDS)))
+        || (missing_only && (invented == library || all_in(library, REQUIRE_WORDS)))
 }
 
 /// The subject words of an invented id, its `AI` mark left off.

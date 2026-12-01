@@ -236,12 +236,13 @@ fn the_engine_match_is_exact_words_only() {
         let rows = [row(id, "src/a.rs", 1, "A finding")];
         engine_fit(&invented_ids(&rows)[0], &corpus, &[], None).map(|(rule, _)| rule)
     };
-    // Polarity words that mean the same are ignored on both sides, and the first word of a rule
-    // that is not a stack's own may be left out.
+    // A problem named plainly fits the rule that forbids it, and the first word of a rule that
+    // is not a stack's own may be left out. A made-up id with a forbid word goes to the judge.
     assert_eq!(
-        fit("AI-NO-RAW-SQL-CONCAT").as_deref(),
+        fit("AI-RAW-SQL-CONCAT").as_deref(),
         Some("SEC-NO-RAW-SQL-CONCAT-1")
     );
+    assert_eq!(fit("AI-NO-RAW-SQL-CONCAT"), None);
     assert_eq!(
         fit("AI-SEC-RAW-SQL-CONCAT").as_deref(),
         Some("SEC-NO-RAW-SQL-CONCAT-1")
@@ -288,15 +289,13 @@ fn opposite_polarity_words_are_never_matched_by_name() {
         let rows = [row(id, "src/a.rs", 1, "A finding")];
         engine_fit(&invented_ids(&rows)[0], &corpus, &[], None).map(|(rule, _)| rule)
     };
-    // The same polarity, or a problem named plainly under a rule that forbids it.
-    assert_eq!(
-        fit("AI-NO-RETRY-LOOP").as_deref(),
-        Some("ARCH-NO-RETRY-LOOP-1")
-    );
+    // A problem named plainly under a rule that forbids it.
     assert_eq!(
         fit("AI-RETRY-LOOP").as_deref(),
         Some("ARCH-NO-RETRY-LOOP-1")
     );
+    // A made-up id that carries a forbid word names "there is no X", which can be the opposite.
+    assert_eq!(fit("AI-NO-RETRY-LOOP"), None);
     // The opposite meaning: a retry loop that is missing is not one the rule forbids.
     assert_eq!(fit("AI-MISSING-RETRY-LOOP"), None);
     assert_eq!(fit("AI-REQUIRE-RETRY-LOOP"), None);
@@ -1080,4 +1079,28 @@ fn the_rule_fit_model_is_pinned_at_the_start_and_held_on_a_resume() {
     later.review.rule_fit_model = "claude-haiku-5-5".to_string();
     assert_eq!(old.hold_rule_fit_model(&mut later), None);
     assert_eq!(later.rule_fit_model_for(), "claude-haiku-5-5");
+}
+
+/// A made-up id with a forbid or require word names a problem, so `NO-X` or `USE-X` can be the
+/// opposite of the library rule with the same words: it always goes to the judge by name match.
+#[test]
+fn a_made_up_id_with_a_forbid_or_require_word_goes_to_the_judge_even_with_identical_words() {
+    let corpus = library(&[
+        (
+            "ARCH-NO-RETRY-LOOP-1",
+            "api-layer",
+            "No unbounded retry loop",
+        ),
+        (
+            "ARCH-USE-CONNECTION-POOL-1",
+            "api-layer",
+            "Use a connection pool",
+        ),
+    ]);
+    let fit = |id: &str| {
+        let rows = [row(id, "src/a.rs", 1, "A finding")];
+        engine_fit(&invented_ids(&rows)[0], &corpus, &[], None).map(|(rule, _)| rule)
+    };
+    assert_eq!(fit("AI-NO-RETRY-LOOP"), None);
+    assert_eq!(fit("AI-USE-CONNECTION-POOL"), None);
 }

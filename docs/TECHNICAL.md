@@ -6442,11 +6442,13 @@ findings, may.
 1. Take the words of both ids: split at `-`, drop numbers (the version suffix) and the `AI` mark, and
    leave out the polarity words (`NO`, `NOT`, `NEVER`, `AVOID`, `DONT`, `MISSING`, `REQUIRE`,
    `REQUIRED`, `MUST`, `ALWAYS`, `USE`): a library id states the rule (`NO-RAW-SQL`) and a made-up id
-   names the problem (`RAW-SQL`). The polarity words left out must be able to mean the same on both
-   sides (`polarity_agrees`): the same words; none on the made-up id against a rule that only
-   forbids (`RAW-SQL` under `NO-RAW-SQL`); or `MISSING` alone against a rule that only requires
-   (`MISSING-TIMEOUT` under `REQUIRE-TIMEOUT`). Anything else can be the opposite meaning
-   (`MISSING-RETRY-LOOP` is not `NO-RETRY-LOOP`) and is left to the judge.
+   names the problem (`RAW-SQL`). A made-up id that carries any forbid word (`NO`, `NOT`, `NEVER`, `AVOID`,
+   `DONT`) or require word (`REQUIRE`, `REQUIRED`, `MUST`, `ALWAYS`, `USE`) is never matched by name,
+   even to a library id with the same words, because `NO-RETRY-LOOP` on a made-up id can mean "there is
+   no retry loop" (`polarity_agrees`). Otherwise the polarity must agree: none on either side; none on
+   the made-up id against a rule that only forbids (`RAW-SQL` under `NO-RAW-SQL`); or `MISSING` alone
+   against a rule that only requires (`MISSING-TIMEOUT` under `REQUIRE-TIMEOUT`) or against `MISSING`
+   alone. Anything else is left to the judge.
 2. The made-up id's words must equal, **in order**, all the words of the library id, or all but its
    first word. The first word may be left out only for a rule that is not a stack's own: `SEC-` and
    `ARCH-` may be left out, `RUST-` and `SUPABASE-` may not (`stack_domains`: a domain whose rules are
