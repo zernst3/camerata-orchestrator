@@ -4555,19 +4555,23 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   code of its own.
 * Once the run is incomplete or stopped, no run-wide stage starts
   (`ScanReport::cross_repo_stage_refusal`): the group reviewer and the possible-duplicate check
-  refuse unless every repository's finder and fix text are complete. After an outage stop no
-  export is written at all, `--internal` included (issue #582, EM review round 2): the pipeline
+  refuse unless every repository's finder and fix text are complete, and so does the rule fit judge
+  (`rule_fit::judge::fit_invented_rules_in_scan`; a recheck calls the judge directly). After an
+  outage stop no export is written at all, `--internal` included (issue #582): the pipeline
   saves the run as incomplete before the export phase and returns an outcome with nothing exported
   (`export_zip_bytes` 0, the summary says "nothing exported"), exit 6; a client run is refused as
   before. A stop that trips inside a run-wide stage is folded into the report and ledger by the
-  stage itself: the group reviewer's `fold_spend_into_report` and the possible-duplicate check's
-  own fold (`possible_duplicate::check`, EM review round 2), so the export gate reads it. The
+  stage itself: the group reviewer's `fold_spend_into_report`, and the rule fit judge's and the
+  possible-duplicate check's own folds (`rule_fit::judge`, `possible_duplicate::check`), so the
+  export gate reads it. The
   scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
   asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
   surface); each leaves one run note. The stderr stop line (`inspect_cmd::outage_stop_line`)
-  names the trigger's own phrase (`OutageTrigger::phrase`).
-* **Older run folders.** Before round 3 the stage resent a canceled or expired batch row in the same
-  process, as a batch of its own; now the journal resends such a row on a resume
+  and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
+  (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
+  billing refusal.
+* **Older run folders.** Builds before the resume resend of canceled rows sent a canceled or
+  expired batch row again in the same process, as a batch of its own; now the journal resends such a row on a resume
   (`StoredRow::needs_resend`). So a folder an older build wrote is not paid twice, the journal's
   submit first adopts a fetched, unlinked batch of the very same requests (every custom id among
   the items, and the hash of those items its key) that holds a paid answer for a row it would send

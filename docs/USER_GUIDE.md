@@ -1754,7 +1754,7 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   review and the possible-duplicate check included. Nothing else runs after the stop either: the
   preview checks, the runtime end of life check and the dependency audit are noted as not run, and
   the resume runs them. The line on the error output names why the run stopped: the service could
-  not be reached, it kept answering that it was over its rate limit, or it refused the request for
+  not be reached, it kept answering that it was over its rate limit or it refused the request for
   billing.
 - **A client export is refused** while any part failed or did not run. Nothing is written and the run
   stays resumable. With `--internal` (and no outage stop) an export is still written but is **marked INTERNAL INCOMPLETE**
