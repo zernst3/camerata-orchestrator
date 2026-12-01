@@ -99,9 +99,16 @@ folder when the disk fills, so runs are no longer kept there. When you set `CAME
 
 The first start after an update moves everything an earlier version kept in the cache folder
 (`~/Library/Caches/camerata`) into the app data folder: saved runs, scan caches, ledgers and
-project lists. Your runs still appear under **Resume**. The move waits while a run is in use, and
-if it cannot finish, the old folder stays in use and is left as it was. The per call prompt files
-in the cache folder are temporary and are not moved.
+project lists. If the app data folder already has saved runs, the two sets are merged: each run
+moves whole and nothing is ever overwritten. Your runs still appear under **Resume**, and for a week
+after a move the scan screen says how many saved runs were moved.
+
+Nothing moves while a run is in progress or another copy of Camerata is still using the old folder.
+A move that cannot finish leaves every run whole in one folder or the other and is tried again on
+the next start. If the same run is in both folders with different contents, neither copy is touched:
+the scan screen lists it under "Saved runs that need attention" with both locations. Keep the copy
+you want and delete the other folder by hand. The per call prompt files in the cache folder are
+temporary and are not moved.
 
 ### Run an inspection in its own folders
 

@@ -5689,12 +5689,38 @@ the scanned repository.
 
 Earlier versions kept this folder in the platform cache folder (`~/Library/Caches/camerata/` on
 macOS, `$XDG_CACHE_HOME/camerata` or `~/.cache/camerata` elsewhere), which macOS may empty under
-disk pressure. On first use, when the new folder has no saved runs, everything there except `tmp/`
-is moved to the new folder: renamed, or copied, verified byte for byte and only then removed from
-the old folder. A run in use, another Camerata process still using the old folder or a name already
-taken in the new folder stops the move before anything changes; the old folder then stays in use,
-untouched, and one log line on stderr says why. Nothing is moved while `CAMERATA_STATE_DIR` is set.
-The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache folder. The key `<key>` is `<name>-<fnv32 of the
+disk pressure. On the first start of each process, everything there except `tmp/` and the
+`.state-*` files is moved to the new folder, merged by run id (PO ruling on #342, 2026-12-01): each
+top level entry and each run (`runs/<run-id>/`) moves whole, renamed, or copied into
+`.state-migration-staging/` in the new folder, verified byte for byte, placed, and only then removed
+from the old folder. Nothing is ever overwritten:
+
+- an entry not in the new folder moves;
+- an entry already in the new folder with the same bytes (an interrupted move placed it) has its
+  old copy removed after the check;
+- an entry in the new folder with other contents is left untouched in both folders. A run id in
+  both is listed on the scan screen with both locations (`state_dir::runs_in_both`, in
+  `GET /api/inspections` as `state_folder.runs_in_both`).
+
+Nothing moves while a run in either folder is live (the run store's lock probe on
+`runs/<run-id>/lock.json`) or another Camerata process still uses the old folder. Then the old folder
+stays in use when the new one has no runs, otherwise the new one; one log line on stderr says why,
+and the move is tried again on the next start. A kill at any point leaves every run whole in one
+folder or the other; the next start clears the staging folder and finishes. Each moved entry is
+appended to `.state-migration.log` in the new folder (time and name, no content), and the scan screen
+shows how many runs moved in the last 7 days (`state_folder.runs_moved`). The move creates two lock
+files: `.state-migration.lock` in the new folder (two processes starting together take turns) and
+`.state-dir-in-use.lock` in the old folder (held shared by a process that keeps it). Nothing is
+moved while `CAMERATA_STATE_DIR` is set. Source deletion searches the folder in use, the other
+default folder and the staging folder (`StorageRoots::state_dirs`).
+
+A test never resolves the real folders: a cargo test binary, or a binary the test harness started
+(it inherits `NEXTEST_RUN_ID` or `CARGO_TARGET_TMPDIR`), gets `<temp>/camerata-test-state/camerata`
+whenever either default folder is outside the temp folder, and every test that spawns a built binary
+sets `CAMERATA_STATE_DIR` (checked by `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`).
+
+The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
+folder. The key `<key>` is `<name>-<fnv32 of the
 canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` for several.
 
 | Path | What it is |
@@ -5714,6 +5740,8 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
+| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead |
+| `.state-migration.lock`, `.state-migration.log`, `.state-migration-staging/` | the move from the cache folder: its lock, its record of moved entries, and its staging folder (empty except during a copy) |
 
 Run folders are mode 0700 because they hold model answers derived from client code, and deleting a
 checkout deletes every file here that covers it. The newest 5 runs per project are kept
