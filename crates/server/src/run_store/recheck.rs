@@ -1167,6 +1167,9 @@ pub async fn recheck_saved_run(
     lines.push(fit.line());
     // The scan settles tool causes after its last row-adding stage, over the whole report.
     crate::settle_tool_causes(&mut report, inputs.corpus);
+    // A development-only advisory is lowered from the clone's manifests and lockfiles, with no
+    // model call (#692).
+    crate::dep_scope::settle_dependency_scopes(&mut report, inputs.sources);
     crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, inputs.sources);
     run_integrity_checks(&mut report);
 

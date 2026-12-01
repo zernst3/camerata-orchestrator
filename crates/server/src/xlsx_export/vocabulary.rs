@@ -13,6 +13,29 @@
 use camerata_api_types::package_paths::{workbook_name, DS_ALL_FINDINGS, DS_FALSE_POSITIVES};
 use camerata_api_types::review::FpReason;
 
+// ── The Task: the one place its name is written (#690) ─────────────────────────────────
+
+/// The name of the top level of the client package: one thing a developer needs to do, covering
+/// one or more Fixes, and one ticket in `csv/tickets.csv`. The word is written ONCE, in
+/// `camerata_api_types::pkg_task_word` (with its plural, `pkg_tasks_word`), so the export panel can
+/// name it too. Every header, sheet name, sentence and Glossary entry below is built from these
+/// two macros, so a rename is those two lines and a search of the docs.
+macro_rules! task_word {
+    () => {
+        camerata_api_types::pkg_task_word!()
+    };
+}
+/// The plural of [`task_word`].
+macro_rules! tasks_word {
+    () => {
+        camerata_api_types::pkg_tasks_word!()
+    };
+}
+/// One thing a developer needs to do. It covers one or more Fixes: one ticket.
+pub const TASK: &str = task_word!();
+/// The plural, and the name of the sheet that lists every Task.
+pub const TASKS: &str = tasks_word!();
+
 /// Excel refuses a sheet name over this many characters.
 pub const SHEET_NAME_MAX_CHARS: usize = 31;
 
@@ -81,7 +104,7 @@ pub struct SheetInfo {
 
 /// Every sheet a client workbook can hold, in reading order. The Patterns across services
 /// sheet exists only for a project of several repos.
-pub const SHEETS: [SheetInfo; 15] = [
+pub const SHEETS: [SheetInfo; 16] = [
     SheetInfo {
         name: START_HERE,
         group: SheetGroup::Start,
@@ -91,6 +114,15 @@ pub const SHEETS: [SheetInfo; 15] = [
         name: GLOSSARY,
         group: SheetGroup::Start,
         purpose: "What every word and column in this file means.",
+    },
+    SheetInfo {
+        name: TASKS,
+        group: SheetGroup::WhatToFix,
+        purpose: concat!(
+            "One row per ",
+            task_word!(),
+            ": one thing a developer needs to do, with the fixes it covers. One ticket each."
+        ),
     },
     SheetInfo {
         name: FIX_PLAN,
@@ -196,19 +228,20 @@ pub const DETAIL_MAP: [(&str, &str); 8] = [
     ("What did we not check?", NOT_CHECKED),
 ];
 
-// ── The PDF: its fifteen sections ───────────────────────────────────────────────────────
+// ── The PDF: its sixteen sections ───────────────────────────────────────────────────────
 
 /// The PDF's sections, in order, as the PDF outline names them. The template reads these from
 /// its data, so the outline and this list cannot differ.
-pub const PDF_SECTIONS: [&str; 15] = [
+pub const PDF_SECTIONS: [&str; 16] = [
     "Cover",
     "Contents",
     "Executive summary",
+    KEY_TERMS,
     "If you only do three things this week",
     "Area scorecard",
     "Severity by effort matrix",
     "The most serious problems",
-    "The other fixes",
+    TASKS,
     "Your conventions",
     "What is healthy",
     "Dependencies",
@@ -277,6 +310,23 @@ pub const FIXES_BY_SEVERITY_NOTE: &str = "A Fix is one change. It counts once, a
 /// The Start here row that states the Fixes the headline leaves out, in words.
 pub const FIXES_NOT_COUNTED: &str = "Fixes with nothing left to do";
 pub const H_AREAS: &str = "Areas";
+/// The column that names the Task a Fix belongs to, and the Task's own name on the Tasks sheet.
+pub const H_TASK: &str = TASK;
+/// How many Fixes a Task covers.
+pub const H_FIXES: &str = FIXES_ROW;
+/// The Fixes a Task covers, one to a line.
+pub const H_FIX_LIST: &str = "Fix list";
+/// Start here, the headline block: the Tasks by severity, and the label of its first row.
+pub const TASKS_BY_SEVERITY: &str = concat!(tasks_word!(), " by severity");
+pub const TASKS_ROW: &str = TASKS;
+/// The note under the headline block.
+pub const TASKS_BY_SEVERITY_NOTE: &str = concat!(
+    "A ",
+    task_word!(),
+    " is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repositories. The ",
+    tasks_word!(),
+    " sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
+);
 pub const H_RULE: &str = "Rule";
 pub const H_RULES: &str = "Rules";
 pub const H_FOLDERS: &str = "Folders";
@@ -352,6 +402,10 @@ pub const H_BACK_TO_START: &str = "Back to Start here";
 // Technical band (ids for tooling).
 pub const H_PLACE_ID: &str = "Place id";
 pub const H_FIX_ID: &str = "Fix id";
+/// The id of a Task: a ticket's key, and a technical column of the Tasks and Fix plan sheets.
+pub const H_TASK_ID: &str = concat!(task_word!(), " id");
+/// The Fix id of every Fix a Task covers, one to a line.
+pub const H_FIX_IDS: &str = "Fix ids";
 pub const H_RULE_ID: &str = "Rule id";
 pub const H_RULE_IDS: &str = "Rule ids";
 pub const H_KIND: &str = "Kind";
@@ -453,6 +507,12 @@ pub const LEVEL_RULE_GROUP: &str = "Rule group";
 pub const LEVEL_FIX: &str = "Fix";
 /// The tickets file's estimate suffix for a fix with several places.
 pub const PER_PLACE: &str = "per place";
+/// What the manifest says the tickets file is.
+pub const TICKETS_FILE_PURPOSE: &str = concat!(
+    "One ticket for each ",
+    task_word!(),
+    ", for a Jira, Linear or GitHub Issues importer."
+);
 /// The line of a ticket that introduces the rules it closes.
 pub const TICKET_CLOSES: &str = "This ticket closes these rules:";
 pub const WHOLE_FILE: &str = "whole file";
@@ -604,6 +664,17 @@ pub fn needs_a_decision_line(why: &str) -> String {
     format!("Needs a decision before work starts: {why}")
 }
 
+/// The lead line of a Fix that waits for a decision, on the ticket of a Task of several Fixes: the
+/// same words as [`needs_a_decision_line`], naming the Fix.
+pub fn needs_a_decision_fix_line(label: &str, fix_id: &str, why: &str) -> String {
+    let why = if why.is_empty() {
+        "a reviewer has not ruled on it yet"
+    } else {
+        why
+    };
+    needs_a_decision_line(&format!("{label} ({fix_id}): {why}"))
+}
+
 /// The same facts as a ticket line: "Covers: 2 places in one change." or "Covers: 2 advisories in
 /// 1 place (one package upgrade)."
 pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize) -> String {
@@ -617,6 +688,239 @@ pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize)
     } else {
         format!("{H_COVERS}: {places} in one change.")
     }
+}
+
+// ── The Task: every sentence that names it ──────────────────────────────────────────────
+
+/// The note under the PDF's area scorecard: what it counts, and what the cover counts.
+pub fn scorecard_footnote() -> String {
+    format!(
+        "Each count is the number of places with a problem in that area. A place with rules from \
+         several areas is counted in each. The cover counts {TASKS}: one thing to do, however many \
+         places it covers."
+    )
+}
+
+/// "9 Tasks", "1 Task".
+pub fn tasks_count(n: usize) -> String {
+    crate::report_export::counts_prose::noun(n, TASK, TASKS)
+}
+
+/// What a Task is, in one sentence, where a headline states Tasks.
+pub fn task_definition() -> String {
+    format!(
+        "A {TASK} is one thing a developer needs to do. It covers one or more Fixes and counts \
+         once, at its highest severity."
+    )
+}
+
+/// The sentence that ties the Tasks to the Fixes: "The 9 Tasks cover the 14 Fixes of the Fix plan
+/// sheet. Each Task is one ticket in csv/tickets.csv."
+pub fn tasks_cover_fixes(tasks: usize, fixes: usize) -> String {
+    use crate::report_export::counts_prose::noun;
+    let (cover, each) = if tasks == 1 {
+        ("covers", "It")
+    } else {
+        ("cover", "Each one")
+    };
+    format!(
+        "The {} {cover} the {} of the {FIX_PLAN} sheet. {each} is one ticket in {}.",
+        noun(tasks, TASK, TASKS),
+        noun(fixes, "Fix", "Fixes"),
+        camerata_api_types::package_paths::TICKETS_CSV
+    )
+}
+
+/// The name of the Task that holds the dependency upgrades of one repository.
+pub fn dependency_task_title(repo: &str) -> String {
+    if repo.is_empty() {
+        "Upgrade dependencies".to_string()
+    } else {
+        format!("Upgrade dependencies in {repo}")
+    }
+}
+
+/// What to do for that Task.
+pub const DEPENDENCY_TASK_WHAT_TO_DO: &str = concat!(
+    "Make the upgrades of the Fixes listed for this ",
+    task_word!(),
+    ". Each Fix is one upgrade and names the advisories it closes. Every package and advisory is a row of the Dependencies sheet."
+);
+
+/// The name of the Task that holds the tool-fixable lint of one repository and one tool.
+pub fn lint_task_title(tool: &str, repo: &str) -> String {
+    if repo.is_empty() {
+        format!("Apply the {tool} configuration with auto-fix")
+    } else {
+        format!("Apply the {tool} configuration with auto-fix in {repo}")
+    }
+}
+
+/// What to do for such a Task. `command` is the tool's own command, such as `eslint --fix`.
+pub fn lint_task_what_to_do(tool: &str, command: &str) -> String {
+    format!(
+        "Apply the {tool} configuration and run its auto-fix ({command}) in the repository, then \
+         review the diff and commit it. Every rule of the Fixes listed for this {TASK} is one \
+         {tool} rewrites by itself."
+    )
+}
+
+/// What to do for a Task of one rule in several Fixes: the rule, how many Fixes and where, and
+/// where each Fix's own instruction is. The Fixes have different causes, so the Task never
+/// repeats the instruction of one of them.
+pub fn same_rule_task_what_to_do(rule_title: &str, fixes: usize, repos: &[String]) -> String {
+    use crate::report_export::counts_prose::noun;
+    let named: Vec<&str> = repos
+        .iter()
+        .map(String::as_str)
+        .filter(|r| !r.is_empty())
+        .collect();
+    let place = match named.as_slice() {
+        [] => String::new(),
+        [one] => format!(" in {one}"),
+        many => format!(
+            " in {} ({})",
+            noun(many.len(), "repo", "repos"),
+            many.join("; ")
+        ),
+    };
+    format!(
+        "Bring the code in line with this rule: {rule_title}. It is broken in {}{place}. Each Fix \
+         has its own cause and its own {H_WHAT_TO_DO} text, listed with the Fix and on the \
+         {FIX_PLAN} sheet.",
+        noun(fixes, "Fix", "Fixes")
+    )
+}
+
+/// The Estimate of a ticket of several Fixes: the true total over its Fixes. Each Fix that has an
+/// estimate counts its per-place band once for every place of it, and the total is stated for those
+/// places and Fixes. The Fixes that have no estimate are counted apart, never folded in. `None`
+/// hours when no Fix of it is estimated.
+pub fn task_estimate(
+    hours: Option<(u32, u32)>,
+    places: usize,
+    estimated: usize,
+    not_estimated: usize,
+) -> String {
+    use crate::report_export::counts_prose::noun;
+    let Some((low, high)) = hours else {
+        return "not estimated this run".to_string();
+    };
+    let mut text = format!(
+        "{low} to {high} hours in total for {} in {}",
+        places_count(places),
+        noun(estimated, "Fix", "Fixes")
+    );
+    if not_estimated > 0 {
+        text.push_str(&format!(
+            "; {} not estimated this run",
+            noun(not_estimated, "more Fix is", "more Fixes are")
+        ));
+    }
+    text
+}
+
+/// The line of a ticket that introduces the Fixes its Task covers.
+pub fn task_covers_line() -> String {
+    format!("This {TASK} covers these Fixes:")
+}
+
+/// One Fix of a Task, as a ticket and the Tasks sheet list it: "Missing semicolons (0123456789ab):
+/// Low, 14 places", with the repository first when the Task spans several.
+pub fn task_fix_line(
+    repo: &str,
+    label: &str,
+    fix_id: &str,
+    severity: &str,
+    places: usize,
+) -> String {
+    let line = format!("{label} ({fix_id}): {severity}, {}", places_count(places));
+    if repo.is_empty() {
+        line
+    } else {
+        format!("{repo}: {line}")
+    }
+}
+
+/// Where the rest of a Task's places are, when a ticket lists only the first.
+pub fn task_more_places(more: usize) -> String {
+    format!(
+        "and {more} more rows, see the {ALL_PROBLEMS} sheet, filter {H_FIX_ID} by the {H_FIX_IDS} \
+         of this ticket"
+    )
+}
+
+/// The last line of the description of a ticket of several Fixes.
+pub fn task_places_line(places: usize) -> String {
+    format!(
+        "{}, listed as rows below and on the {ALL_PROBLEMS} sheet (filter {H_FIX_ID} by the \
+         {H_FIX_IDS} of this ticket).",
+        places_count(places)
+    )
+}
+
+/// What one Task covers, as its line in the PDF says it: "14 Fixes, 212 places in acme/web", or
+/// "in 3 repos (acme/api; acme/web; acme/worker)" when its Fixes are in several. Every repo the
+/// Task touches is named.
+pub fn task_covers(fixes: usize, places: usize, repos: &[String]) -> String {
+    use crate::report_export::counts_prose::noun;
+    let base = format!("{}, {}", noun(fixes, "Fix", "Fixes"), places_count(places));
+    let named: Vec<&str> = repos
+        .iter()
+        .map(String::as_str)
+        .filter(|r| !r.is_empty())
+        .collect();
+    match named.as_slice() {
+        [] => base,
+        [one] => format!("{base} in {one}"),
+        many => format!(
+            "{base} in {} ({})",
+            noun(many.len(), "repo", "repos"),
+            many.join("; ")
+        ),
+    }
+}
+
+/// What the PDF's roll-up calls the Tasks whose Fixes are in several repositories.
+pub const ROLLUP_SEVERAL_REPOS: &str = "Several repos";
+
+/// One area of the PDF's roll-up of the Tasks below high: "Security: 5 medium, 7 low". A count of
+/// zero is left out.
+pub fn rollup_area_line(area: &str, medium: usize, low: usize) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if medium > 0 {
+        parts.push(format!("{medium} medium"));
+    }
+    if low > 0 {
+        parts.push(format!("{low} low"));
+    }
+    format!("{area}: {}", parts.join(", "))
+}
+
+/// The sentence above the PDF's roll-up.
+///
+/// `listed` is how many Tasks are listed above it: with none, the rest are not "other" Tasks.
+pub fn rollup_intro(tasks: usize, listed: usize) -> String {
+    use crate::report_export::counts_prose::noun;
+    let (one, many) = if listed > 0 {
+        ("other Task is", "other Tasks are")
+    } else {
+        ("Task is", "Tasks are")
+    };
+    format!(
+        "{} medium or low, counted here by repo and area. Each one is a row of the {TASKS} sheet \
+         and a ticket.",
+        noun(tasks, one, many)
+    )
+}
+
+/// The sentence above the PDF's list of critical and high Tasks.
+pub fn task_lines_intro() -> String {
+    format!(
+        "One line for each critical or high {TASK}, grouped by area and in the order to do them. \
+         The {TASKS} sheet opens each {TASK} to its Fixes, and the {FIX_PLAN} and {ALL_PROBLEMS} \
+         sheets hold the text and the places of each Fix."
+    )
 }
 
 /// "problem" or "problems" for a count.
@@ -716,6 +1020,45 @@ pub struct GlossaryEntry {
     pub term: &'static str,
     pub meaning: &'static str,
     pub where_you_meet_it: &'static str,
+    /// For a key term: its place among the key terms (1 is first) and its plain wording, one or
+    /// two sentences for a reader who may not be a developer. `None` for every other term.
+    pub key: Option<(u8, &'static str)>,
+}
+
+impl GlossaryEntry {
+    /// Mark the entry a key term, with its place in the list and its plain wording.
+    const fn key(mut self, rank: u8, plain: &'static str) -> Self {
+        self.key = Some((rank, plain));
+        self
+    }
+}
+
+/// The heading of the short glossary: the PDF page after the executive summary and the first
+/// block of the Glossary sheet.
+pub const KEY_TERMS: &str = "Key terms";
+/// The line under that heading.
+pub const KEY_TERMS_INTRO: &str = "The few words to know first, in plain language. The Glossary sheet of the workbook defines every term and every column.";
+/// The line under that heading on the Glossary sheet, where the full list follows.
+pub const KEY_TERMS_SHEET_INTRO: &str = "The few words to know first, in plain language. Every term and every column is defined in the rows below them.";
+/// The most key terms, and the most words in the plain wording of one. A test holds the list to
+/// both, so the short glossary stays short.
+pub const KEY_TERMS_MAX: usize = 15;
+pub const KEY_TERM_MAX_WORDS: usize = 40;
+/// An advisory in a package used only for development (#692).
+pub const DEVELOPMENT_ONLY: &str = "Development-only";
+
+/// The key terms, in reading order: each term with its plain wording. They are entries of
+/// [`GLOSSARY_ENTRIES`] marked as key, so the PDF, the workbook and the docs read one list.
+pub fn key_terms() -> Vec<(&'static str, &'static str)> {
+    let mut marked: Vec<(u8, &'static str, &'static str)> = GLOSSARY_ENTRIES
+        .iter()
+        .filter_map(|e| e.key.map(|(rank, plain)| (rank, e.term, plain)))
+        .collect();
+    marked.sort_by_key(|(rank, _, _)| *rank);
+    marked
+        .into_iter()
+        .map(|(_, term, plain)| (term, plain))
+        .collect()
 }
 
 /// Every term the client package uses, defined once. Sheet names and every column header used
@@ -726,7 +1069,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Fix",
         "One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers.",
         "Fix plan; the Fixes row on Start here; the Fix column on All problems",
-    ),
+    )
+    .key(2, "One change that clears a set of problems with the same cause in one repo."),
     e(
         "Covers",
         "What a Fix covers: the places still to fix and, for a package upgrade, the advisories still to fix.",
@@ -753,6 +1097,75 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Fix plan; the tickets file",
     ),
     e(
+        TASK,
+        concat!(
+            "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repositories. Counted once, at its highest severity. A ",
+            task_word!(),
+            " is one ticket in ",
+            camerata_api_types::pkg_tickets_csv!(),
+            "."
+        ),
+        concat!(
+            "The ",
+            tasks_word!(),
+            " sheet; the ",
+            tasks_word!(),
+            " row on Start here; the ",
+            task_word!(),
+            " column of Fix plan; the tickets file; the PDF"
+        ),
+    )
+    .key(1, concat!(
+            "One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each ",
+            task_word!(),
+            " is one ticket."
+        )),
+    e(
+        TASKS,
+        concat!(
+            "One row for each ",
+            task_word!(),
+            ", with the Fixes it covers, how many they are and their highest severity. The tickets file has the same rows."
+        ),
+        "The What to fix tabs",
+    ),
+    e(
+        H_TASK_ID,
+        concat!(
+            "A code that names one ",
+            task_word!(),
+            ". It matches a row of the ",
+            tasks_word!(),
+            " sheet and one ticket. A ",
+            task_word!(),
+            " of one Fix has the Fix id of that Fix."
+        ),
+        "The technical columns; the tickets file",
+    ),
+    e(
+        H_FIX_IDS,
+        concat!(
+            "The Fix id of every Fix a ",
+            task_word!(),
+            " covers, one to a line."
+        ),
+        concat!("The technical columns of ", tasks_word!(), "; the tickets file"),
+    ),
+    e(
+        H_FIX_LIST,
+        concat!(
+            "The Fixes a ",
+            task_word!(),
+            " covers, one to a line, each with its severity and its places."
+        ),
+        TASKS,
+    ),
+    e(
+        H_FIXES,
+        concat!("How many Fixes a ", task_word!(), " covers."),
+        concat!(tasks_word!(), "; the Fixes row on Start here"),
+    ),
+    e(
         "Shares places with",
         "The other fixes that list the same place without one containing the other, with how many places they share.",
         "Fix plan",
@@ -761,12 +1174,14 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Place",
         "One file and line, or one whole file, where a problem was seen.",
         "File and Line columns; every Places count",
-    ),
+    )
+    .key(4, "One file and line, or one whole file, where a problem was seen."),
     e(
         "Problem",
         "What was found at a place. A problem lists every rule it breaks.",
         "All problems; the Problem column",
-    ),
+    )
+    .key(3, "Something wrong that we found at one place in your code."),
     e(
         "Area",
         "The part of your system a rule belongs to, such as security or testing.",
@@ -776,7 +1191,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Rule",
         "One thing we looked for.",
         "Rules checked; the Rule and Rules columns",
-    ),
+    )
+    .key(5, "One thing we looked for in your code."),
     e(
         TERM_ALSO_MATCHES,
         "A rule that another problem at the same place also breaks. The problem that heads the place lists it, and each such rule keeps its own severity, kind and decision.",
@@ -791,7 +1207,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Fix order",
         "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only.",
         "Fix plan; All problems; Needs a decision",
-    ),
+    )
+    .key(7, "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."),
     e(
         "First",
         "Fix order: do this fix before the others. Every critical and high fix, and the medium fixes that are quick.",
@@ -816,7 +1233,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Severity",
         "How bad the problem is if it is left alone: Critical, High, Medium or Low. Info marks an observation that is not a defect, such as a convention noted.",
         "Every table of problems; the scorecard on Start here",
-    ),
+    )
+    .key(6, "How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low."),
     e(
         "Info",
         "A severity for an observation that is not a defect, such as a convention noted. It counts in the Low column of the scorecard.",
@@ -836,17 +1254,20 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Confidence",
         "How sure the review is that the problem is real: High, Low or Disputed. Low has three causes. One is that the review marked the problem unsure. Another is that no published standard backs it. The third is that it reads as a convention to consider. Only the first means the review was unsure, and only those problems are always read in person. Disputed means the review judged it probably not a real problem. A Low problem waits on Needs a decision.",
         "All problems; Needs a decision",
-    ),
+    )
+    .key(12, "How sure the review is that a problem is real."),
     e(
         "Needs a decision",
         "A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do.",
         "The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan",
-    ),
+    )
+    .key(8, "A person who reviews the report must decide whether this is a real problem before you act on it."),
     e(
         "Ruled out",
         "Looked at and not a problem. The reason is on the Ruled out sheet.",
         "The Ruled out sheet",
-    ),
+    )
+    .key(9, "Looked at and found not to be a problem. The reason is written down."),
     e(
         "Convention",
         "A habit your code already follows consistently.",
@@ -941,7 +1362,14 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Dependency advisory",
         "A published vulnerability in a package you depend on.",
         "The Dependencies sheet",
-    ),
+    )
+    .key(10, "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."),
+    e(
+        DEVELOPMENT_ONLY,
+        "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is lowered only where the lockfile confirms the package runs no install script, which is an npm lockfile of version 2 or 3. A Yarn, Cargo, npm version 1 or pub lockfile cannot confirm it, so those advisories keep their full severity. It is never lowered for a malware advisory or an advisory known to be exploited. When no rating is published for the advisory, there is nothing to lower and it stays as it is.",
+        "The Dependencies sheet",
+    )
+    .key(11, "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."),
     e(
         "Status",
         "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools.",
@@ -1195,8 +1623,12 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Go to fix",
-        "A link to the fix for the rule's problems, or to the problems when no fix covers them.",
-        "Rules checked",
+        concat!(
+            "A link to a row of the Fix plan: the fix for a rule's problems (or the problems when no fix covers them), or the first fix of a ",
+            task_word!(),
+            "."
+        ),
+        concat!("Rules checked; ", tasks_word!()),
     ),
     e(
         "Ruled out by",
@@ -1427,6 +1859,7 @@ const fn e(
         term,
         meaning,
         where_you_meet_it,
+        key: None,
     }
 }
 
@@ -1441,8 +1874,15 @@ pub const GLOSSARY_BLOCK_END: &str = "<!-- glossary:end -->";
 /// [`GLOSSARY_BLOCK_END`], and a test holds the file to it.
 pub fn glossary_markdown() -> String {
     let cell = |s: &str| s.replace('|', "\\|");
-    let mut out =
-        format!("| {H_TERM} | {H_PLAIN_MEANING} | {H_WHERE_YOU_MEET_IT} |\n|---|---|---|\n");
+    let mut out = format!(
+        "**{KEY_TERMS}.** {KEY_TERMS_INTRO}\n\n| {H_TERM} | {H_PLAIN_MEANING} |\n|---|---|\n"
+    );
+    for (term, plain) in key_terms() {
+        out.push_str(&format!("| {} | {} |\n", cell(term), cell(plain)));
+    }
+    out.push_str(&format!(
+        "\n**Every term.**\n\n| {H_TERM} | {H_PLAIN_MEANING} | {H_WHERE_YOU_MEET_IT} |\n|---|---|---|\n"
+    ));
     for e in GLOSSARY_ENTRIES {
         out.push_str(&format!(
             "| {} | {} | {} |\n",
@@ -1576,6 +2016,11 @@ pub const CONCEPTS: &[Concept] = &[
         "one cause, one change, any number of places",
         "Fix",
         &["remediation item"],
+    ),
+    k(
+        "one thing a developer needs to do, covering one or more fixes; one ticket",
+        TASK,
+        &[],
     ),
     k(
         "the places of one rule that share one cause",
@@ -1892,15 +2337,113 @@ mod tests {
     }
 
     #[test]
-    fn the_pdf_sections_are_fifteen_distinct_titles_with_no_dash() {
+    fn the_pdf_sections_are_sixteen_distinct_titles_with_no_dash() {
         let unique: std::collections::HashSet<_> = PDF_SECTIONS.iter().collect();
-        assert_eq!(unique.len(), 15);
+        assert_eq!(unique.len(), 16);
+        // The Key terms page is right after the executive summary (#690).
+        assert_eq!(PDF_SECTIONS[2], "Executive summary");
+        assert_eq!(PDF_SECTIONS[3], KEY_TERMS);
         for s in PDF_SECTIONS {
             assert!(!s.contains(['\u{2014}', '\u{2013}', '\u{00D7}']), "{s:?}");
         }
         // The titles the sheets own are the sheets' own names.
         assert!(PDF_SECTIONS.contains(&DEPENDENCIES));
         assert!(PDF_SECTIONS.contains(&YOUR_CONVENTIONS));
+    }
+
+    /// #690: the short glossary stays short. At most fifteen key terms, at most forty words in the
+    /// plain wording of each, and the terms the owner listed are all there, in reading order.
+    #[test]
+    fn the_key_terms_are_at_most_fifteen_and_at_most_forty_words_each() {
+        let keys = key_terms();
+        assert!(keys.len() >= 12, "{} key terms", keys.len());
+        assert!(keys.len() <= KEY_TERMS_MAX, "{} key terms", keys.len());
+        for (term, plain) in &keys {
+            let words = plain.split_whitespace().count();
+            assert!(
+                (1..=KEY_TERM_MAX_WORDS).contains(&words),
+                "{term}: {words} words"
+            );
+            assert!(plain.ends_with('.'), "{term}: {plain}");
+        }
+        let terms: Vec<&str> = keys.iter().map(|(t, _)| *t).collect();
+        assert_eq!(
+            terms,
+            vec![
+                TASK,
+                "Fix",
+                "Problem",
+                "Place",
+                "Rule",
+                "Severity",
+                "Fix order",
+                "Needs a decision",
+                "Ruled out",
+                "Dependency advisory",
+                DEVELOPMENT_ONLY,
+                "Confidence",
+            ]
+        );
+    }
+
+    /// The key terms are entries of the one Glossary, marked as key, each with its own place in
+    /// the list: no second list of terms exists to drift from the first.
+    #[test]
+    fn every_key_term_is_a_glossary_entry_with_its_own_rank() {
+        let ranks: Vec<u8> = GLOSSARY_ENTRIES
+            .iter()
+            .filter_map(|e| e.key.map(|(rank, _)| rank))
+            .collect();
+        let unique: std::collections::BTreeSet<u8> = ranks.iter().copied().collect();
+        assert_eq!(unique.len(), ranks.len(), "two key terms share a rank");
+        assert_eq!(ranks.len(), key_terms().len());
+        // The plain wording covers the severities, the fix orders and the development-only rule.
+        let plain = |term: &str| {
+            key_terms()
+                .into_iter()
+                .find(|(t, _)| *t == term)
+                .map(|(_, p)| p)
+                .unwrap()
+        };
+        for word in ["Critical", "High", "Medium", "Low"] {
+            assert!(plain("Severity").contains(word), "{word}");
+        }
+        for word in [FIX_ORDER_FIRST, FIX_ORDER_NEXT, FIX_ORDER_LATER] {
+            assert!(plain("Fix order").contains(word), "{word}");
+        }
+        // The #692 ruling, each part of it.
+        let dev = plain(DEVELOPMENT_ONLY);
+        // The #692 ruling as it stands: lowered only where the lockfile confirms no install script.
+        assert!(dev.contains("Lowered one level") && dev.contains("never below Low"));
+        assert!(dev.contains("only if an npm lockfile confirms no install script runs"));
+        assert!(dev.contains("Never for malware or known-exploited advisories"));
+        assert!(dev.contains("No published rating, no change"));
+        // One word for a repository across the key terms, and the plain one.
+        for (term, text) in key_terms() {
+            assert!(
+                !text.contains("repositor") && !text.contains("codebase"),
+                "{term}: {text}"
+            );
+        }
+        assert!(plain("Fix").contains("one repo"));
+        // Needs a decision says who decides, in plain words.
+        assert!(
+            plain("Needs a decision").starts_with("A person who reviews the report must decide")
+        );
+    }
+
+    /// The docs block states the key terms first, from the same list.
+    #[test]
+    fn the_glossary_markdown_opens_with_the_key_terms() {
+        let md = glossary_markdown();
+        assert!(
+            md.starts_with(&format!("**{KEY_TERMS}.**")),
+            "{}",
+            &md[..80]
+        );
+        for (term, plain) in key_terms() {
+            assert!(md.contains(&format!("| {term} | {plain} |")), "{term}");
+        }
     }
 
     #[test]

@@ -3975,3 +3975,5 @@ async fn the_first_judging_recheck_pins_the_rule_fit_model_on_an_older_run() {
     assert_eq!(llm.models.lock().unwrap().as_slice(), ["claude-opus-5-5"]);
     assert_eq!(done.report.ledger.rule_fit().model, "claude-opus-5-5");
 }
+
+mod dep_scope;

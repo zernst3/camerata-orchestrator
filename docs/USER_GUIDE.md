@@ -456,7 +456,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as
-   "excluded by agreement". Before a run starts, the desktop and `camerata inspect` check the list
+   "excluded by agreement". A symbolic link the list names (under an excluded folder, or of an
+   excluded file type) is listed the same way, as excluded by agreement, when a file of its type
+   would be (a `.png` link there is listed nowhere, as a `.png` file is); a link the list does not
+   name is listed as "a symbolic link; what it points to is not read through it". Before a run starts, the desktop and `camerata inspect` check the list
    against the files of each repo. A pattern that matches no file anywhere stops the start until
    you remove it or fix it ("Excluded by agreement holds a pattern that matches no file"). A
    pattern that matches only files in a folder Camerata never reads anyway (`node_modules`,
@@ -1485,7 +1488,10 @@ as the engine finder does.
 
 With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
 `acme/api: finder stage about $4.20 (range $2.52 to $7.56), 3 piece(s)`. It is built from the number
-of pieces and the lines in them, and it is a **starting guess** with a range, not a quote. The dollar
+of pieces and the lines in them (every line, blank lines included: unlike `camerata count`, whose
+counted lines leave blank lines out, until the finder rate is refit on counted lines), and it is a
+**starting guess** with a range, not a quote. The app shows its basis under the
+figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
 figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
 figures; the group review and the fix stage are extra. The estimate uses fixed per-line and per-piece
 figures, so it does not change with the Finder model picked. The finder stage is not
@@ -1664,11 +1670,15 @@ body as a start.
 ("repo: 360000 characters in 41 file(s), ~$1.23 (4 model calls)"; a repo whose rule choice is not
 known yet says "rules chosen: unknown. Open this repo's rule list to include it in the estimate."
 and is left out rather than priced on a guess; a repo that could not be read says "could not be read
-(...). It is not in this estimate."). **It is an estimate, not a quote, and it can overestimate.** The
-note under it says why in the operator's own situation: output tokens (found issues) dominate; on the
-API backend prompt caching across batches keeps the input side down, so the real bill can land below
-the figure; on the CLI backend each call is a separate process with its own fresh cache, so no
-caching discount is to be expected; an **incremental** scan bills only changed files ("Scope:
+(...). It is not in this estimate."). **It is an estimate, not a quote, and it can overestimate.** It
+is **at API prices** whatever the project's backend, with the prompt caching and the batch discount the
+engine really applies, never at command-line backend prices. A line under the figure says so: "At API prices
+with prompt caching. The batch discount is applied: the scan is half price." when the run is priced as
+a Message Batch (**Default** or **Batch** on the API backend), and "At API prices with prompt caching.
+The run is real time, so the scan is full price." otherwise (Parallel, Sequential, and every mode on
+the CLI backend, which cannot batch). The note under it says why in the operator's own situation:
+output tokens (found issues) dominate; prompt caching across batches keeps the input side down, so the
+real bill can land below the figure; an **incremental** scan bills only changed files ("Scope:
 INCREMENTAL"), a **full** scan bills everything ("Scope: FULL"); the deterministic floor is free; a
 repeat run on an unchanged tree reuses findings. With the **Deep** tier on, the note says it is
 included and is the most expensive option. With the agent finder, the figure is the finder stage per
@@ -1769,7 +1779,9 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
 asynchronously). The **CLI** backend drives the operator's own Claude Code subscription; it is for
 the operator's own development only (a client engagement refuses it), it has no batch discount, and
-each call is its own subprocess. The estimate is priced for the backend in use. On the command line
+each call is its own subprocess. The app's estimate is at API prices for either backend (on the CLI
+backend it is the real-time run's API price, since that backend cannot batch); the command line
+pre-flight still prices the backend in use. On the command line
 `--backend api` is the default and `--backend cli` is an explicit choice for internal runs.
 
 ---
@@ -2961,9 +2973,14 @@ one, and the report lists the step as incomplete.
 To size a repo before quoting it, run `cargo run -p camerata -- count <PATH>` (add `--json` for
 machine-readable output). It uses no model and no network, reads the repo through the inspection's
 own file filter (gitignore, noise denylist, extension allowlist, tracked files) and prints counted
-files and non-blank lines per language, the totals and how many files and lines were excluded as
+files and counted lines per language, the totals and how many files and lines were excluded as
 noise. That is the number the inspection is priced on; a plain `cloc` differs because it counts
 generated and vendored files.
+
+**What a counted line is.** The one definition, used the same way by the count, the estimate, the
+quote, the report and the site:
+
+> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the estimate, the quote, the report and the site use its number.
 
 ### The three artifacts have three different jobs
 
@@ -2993,9 +3010,10 @@ problem once except All source rows. The full list, with the glossary, is in
 
 | Sheet | What is on it |
 |---|---|
-| **Start here** | The title, a linked list of every sheet with its row count, the Fixes by severity (the headline: the Fixes on the Fix plan, and a package upgrade that covers many advisories is one Fix, so one critical; a Fix that waits for a decision is counted and marked Needs a decision on the Fix plan; a Fix with nothing left to do, because every problem is accepted as risk or covered by a waiver or a baseline record, is stated apart), the scorecard by area and the facts of the inspection. |
-| **Glossary** | What every word and column means. |
-| **Fix plan** | One row per fix, in the order to do them: First, Next or Later. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
+| **Start here** | The title, a linked list of every sheet with its row count, the Tasks by severity (the headline: a Task is one thing a developer needs to do, it covers one or more Fixes and counts once at its highest severity) with the Fixes by severity under it (the Fixes on the Fix plan, and a package upgrade that covers many advisories is one Fix, so one critical; a Fix that waits for a decision is counted and marked Needs a decision on the Fix plan; a Fix with nothing left to do, because every problem is accepted as risk or covered by a waiver or a baseline record, is stated apart), the scorecard by area and the facts of the inspection. |
+| **Glossary** | What every word and column means. The first rows, under **Key terms**, are the few words to know first in plain language; the PDF prints the same list on one page after the executive summary. |
+| **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task. A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A ticket of several Fixes gives the true total of the estimate for its places and Fixes. `csv/tickets.csv` has the same rows, one ticket each. |
+| **Fix plan** | One row per fix, in the order to do them: First, Next or Later. **Task** names the Task the fix belongs to and links to its row on the Tasks sheet. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
 | **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |
@@ -3028,6 +3046,30 @@ its fix but does not set the fix's severity or order and is not counted in its p
 no model and `--recheck-saved` applies it to a saved inspection. It stores the result on each row,
 so a saved report regroups without the folders again. The Fix ids of the
 dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
+
+**Development-only advisories are lowered one level.** An advisory in a package that only builds,
+tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
+inspection records each dependency's scope (production, development or unknown) and lowers a
+development-only advisory by one level, never below low. A package is development-only only when
+the lockfile and manifest prove it; anything else is unknown and keeps its full severity. The
+severity it had is kept on the row and stated beside the new one ("Severity lowered from high to
+medium: development-only package") in the report, the workbook and the JSON, so nothing is hidden.
+A row is lowered only when the lockfile confirms the package runs no install script (install
+scripts run in CI where secrets live). Only an npm lockfile of version 2 or 3 records them
+(`hasInstallScript`); for an npm version 1 lockfile, Yarn, Cargo (a crate's `build.rs` is the
+equivalent) and pub (a build hook) the development-only row keeps its full severity and says "Not lowered: this repo's
+lockfile doesn't record install scripts." Never lowered: an advisory for a malicious package (an id
+that starts with `MAL-`), a package that runs an install script, a known exploited advisory and an
+advisory with no published rating. Scope is read from the inspected folder: `package-lock.json` and
+`npm-shrinkwrap.json` (the `dev` flag; `devOptional` is production, since it still installs without
+dev), classic `yarn.lock` (unknown when a workspace member could not be read), `Cargo.lock` with
+the `Cargo.toml` of every local package (unknown for the whole lockfile when one was not read or a
+dependency cannot be resolved) and `pubspec.lock` (`direct dev` is unknown: the lockfile has no
+tree). Other lockfiles are unknown. `--recheck-saved` applies it to a saved inspection with no
+model call; what the lockfile now reads wins over what an earlier read stored, and a clone with no
+lockfile gives a transitive package unknown scope. The severity feeds the High and Critical triage
+rules, the Task counts and the release gate's counts check, which all read the lowered severity.
+If a reviewer sets a row's severity by hand, the "Severity lowered" sentence is dropped.
 
 **Known exploited and exploit probability on dependency advisories.** Each vulnerable dependency is
 checked against two public feeds: the CISA Known Exploited Vulnerabilities (KEV) catalog and the

@@ -13,6 +13,26 @@
 //! The `const` is always built from the macro, so the two cannot differ. A source-grep test in
 //! the server crate (`package_paths_guard`) fails the build if a path is spelled any other way.
 
+/// The name of the top level of the client package (#690): one thing a developer needs to do,
+/// covering one or more Fixes, and one ticket in the tickets file. THE ONE PLACE the word is
+/// written: the server's vocabulary builds every header, sheet name, sentence and Glossary entry
+/// from this macro and [`pkg_tasks_word`], and the export panel names the PDF section from it, so
+/// a rename is these two macros and a search of the docs.
+#[macro_export]
+macro_rules! pkg_task_word {
+    () => {
+        "Task"
+    };
+}
+
+/// The plural of [`pkg_task_word`]: also the name of the sheet and of the PDF section.
+#[macro_export]
+macro_rules! pkg_tasks_word {
+    () => {
+        "Tasks"
+    };
+}
+
 /// The folder every JSON file of the package sits in, with its trailing slash.
 #[macro_export]
 macro_rules! pkg_json_dir {
@@ -151,7 +171,8 @@ macro_rules! pkg_all_findings_csv {
     };
 }
 
-/// One ticket for each fix, for an issue-tracker importer.
+/// One ticket for each Task (one thing to do that addresses one or more Fixes), for an
+/// issue-tracker importer.
 #[macro_export]
 macro_rules! pkg_tickets_csv {
     () => {

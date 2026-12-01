@@ -155,6 +155,7 @@ pub use camerata_app_core::schedule;
 /// from the built-in language gate commands + manifest checks. See
 /// `docs/decisions/2026-06-22_check_manifest_single_source_of_truth.md`.
 pub mod credentials;
+pub mod dep_scope;
 pub mod dep_upgrade_groups;
 /// A10: a finding the engine throws out is kept, marked and left out of the client export, never
 /// deleted. See the module doc comment.
@@ -2914,6 +2915,8 @@ async fn onboard_audit(
         }
         // The tool causes are decided after the group reviewer, which re-sorts the rows of a rule.
         settle_tool_causes(&mut report, corpus.as_ref());
+        // A development-only advisory is lowered before the Fixes are grouped (#692).
+        dep_scope::settle_dependency_scopes(&mut report, &sources);
         dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
         // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
@@ -3760,6 +3763,8 @@ pub(crate) async fn start_audit_job(
             // The tool causes are decided after the group reviewer, which re-sorts the rows of a
             // rule.
             settle_tool_causes(&mut report, corpus.as_ref());
+            // A development-only advisory is lowered before the Fixes are grouped (#692).
+            dep_scope::settle_dependency_scopes(&mut report, &sources);
             dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
             // The run is complete when no part failed or was left out; a scan that is not can be
@@ -4709,7 +4714,7 @@ pub fn product_export_readme(
 
     // Every sheet the README names is spelled from the vocabulary, so a renamed sheet renames
     // the README with it.
-    let [title, description, priority, labels, estimate, group_id, places, place_list] =
+    let [title, description, priority, labels, estimate, task_id, fix_ids, places, place_list] =
         TICKET_HEADERS;
     // A project of several repos gets one more paragraph: where the services differ on a rule.
     let patterns = if provenance.repos.len() > 1 {
@@ -4743,7 +4748,8 @@ pub fn product_export_readme(
          \x20 The complete working list for the engineers doing the fixes. Open the {start} sheet\n\
          \x20 first: it lists the sheets and says what each one holds, and the {glossary} sheet says\n\
          \x20 what every word and column means. The {fix_plan} sheet has one row for each fix, in the\n\
-         \x20 order to do them. The {all_problems} sheet has every problem once, as a row to\n\
+         \x20 order to do them. The {tasks} sheet has one row for each {task}: one thing to do, the\n\
+         \x20 fixes it addresses and one ticket. The {all_problems} sheet has every problem once, as a row to\n\
          \x20 sort and filter, with the place it was seen and what to do there. The {needs} sheet\n\
          \x20 holds the problems a reviewer must rule on before anyone acts on them. {conventions},\n\
          \x20 {departures} and {dependencies} say what the code already does consistently,\n\
@@ -4777,22 +4783,28 @@ pub fn product_export_readme(
          \x20 level because it describes the whole ZIP.\n\
          \n\
          {tickets_csv}\n\
-         \x20 One ticket for each fix (one kind of problem with one cause) that still has places to\n\
-         \x20 change. A place ruled out or accepted as a risk is on no ticket.\n\
-         \x20 Columns: {title}, {description}, {priority}, {labels}, {estimate}, {group_id}, {places}\n\
-         \x20 and {place_list}. {places} counts the places of the ticket and {place_list} names the\n\
-         \x20 first {INLINE_SITES}, then points to the {all_problems} sheet. {group_id} is the {fix_id}\n\
-         \x20 of the {all_problems} sheet. To import the file:\n\
+         \x20 One ticket for each {task}: one thing to do that addresses one or more fixes that still\n\
+         \x20 have places to change. Most tickets are one fix (one kind of problem with one cause).\n\
+         \x20 One step that makes several fixes, such as one run of a linter's automatic fix, is\n\
+         \x20 one ticket that lists each of them. Every fix of the {fix_plan} sheet is on exactly\n\
+         \x20 one ticket. A place ruled out or accepted as a risk is on no ticket.\n\
+         \x20 Columns: {title}, {description}, {priority}, {labels}, {estimate}, {task_id}, {fix_ids},\n\
+         \x20 {places} and {place_list}. {places} counts the places of the ticket and {place_list}\n\
+         \x20 names the first {INLINE_SITES}, then points to the {all_problems} sheet. {task_id}\n\
+         \x20 names the ticket's row on the {tasks} sheet. {fix_ids} lists the {fix_id} of each fix\n\
+         \x20 the ticket addresses, one to a line. To import the file:\n\
          \x20 - Jira: map {title} to Summary, {description} to Description, {priority} to Priority\n\
          \x20   (Highest, High, Medium or Low), {labels} to Labels (split on commas) and {place_list} to\n\
-         \x20   any text field. {estimate} is text, not a duration.\n\
+         \x20   any text field. {estimate} is text, not a duration: for one fix it is the estimate\n\
+         \x20   for one place, and for a ticket of several fixes it is the total: each fix's\n\
+         \x20   estimate for one place times its places, added up.\n\
          \x20 - Linear: {title}, {description} and {labels} map to the fields of the same name.\n\
          \x20   {priority} maps as Highest to Urgent, High to High, Medium to Medium and Low to\n\
          \x20   Low.\n\
          \x20 - GitHub Issues: map {title} to Title, {description} to Body and {labels} to Labels\n\
          \x20   (comma separated). {priority} and {estimate} have no field there, so put them in\n\
          \x20   the body or drop them.\n\
-         \x20 Keep {group_id} in a custom field or in the body: it is the {fix_id} to filter the\n\
+         \x20 Keep {fix_ids} in a custom field or in the body: each is a {fix_id} to filter the\n\
          \x20{tickets_end}\n",
         start = v::START_HERE,
         glossary = v::GLOSSARY,
@@ -4809,6 +4821,8 @@ pub fn product_export_readme(
         decisions = v::REVIEWER_DECISIONS,
         grouped = v::HOW_PROBLEMS_WERE_GROUPED,
         fix_id = v::H_FIX_ID,
+        task = v::TASK,
+        tasks = v::TASKS,
         pdf = package_paths::pdf_name(stem),
         workbook = package_paths::workbook_name(stem),
         inspection = package_paths::INSPECTION_JSON,
@@ -5275,7 +5289,7 @@ fn manifest_file_facts(path: &str) -> (String, Option<String>) {
     } else if path == DECISIONS_JSON {
         "Every decision record the report was reviewed with, for tools."
     } else if path == TICKETS_CSV {
-        "One ticket for each fix, for a Jira, Linear or GitHub Issues importer."
+        xlsx_export::vocabulary::TICKETS_FILE_PURPOSE
     } else if path == ALL_FINDINGS_CSV {
         concat!(
             "Every row that was not ruled out, the same rows as ",
@@ -5303,7 +5317,17 @@ fn manifest_file_facts(path: &str) -> (String, Option<String>) {
         || path == DECISIONS_JSON
     {
         let dataset = base.trim_end_matches(".csv").trim_end_matches(".json");
-        Some(format!("{dataset}/1.0"))
+        // #690: the inspection file gained the `tasks` list and `counts.tasks` (an addition,
+        // 1.1), and the tickets file is one row for each Task with Task id and Fix ids columns
+        // where it had Fix id (a breaking column change, 2.0).
+        let version = if path == INSPECTION_JSON {
+            "1.1"
+        } else if path == TICKETS_CSV {
+            "2.0"
+        } else {
+            "1.0"
+        };
+        Some(format!("{dataset}/{version}"))
     } else {
         None
     };
