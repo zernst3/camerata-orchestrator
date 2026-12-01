@@ -285,8 +285,9 @@ impl<'a> Layout<'a> {
                         .entry(member.facts.fix_id.clone())
                         .or_insert(at);
                 }
+                // A row fitted to a library rule is a problem of that rule (#696).
                 first_problem_of_rule
-                    .entry(member.rule_id.clone())
+                    .entry(member.counted_rule_id().to_string())
                     .or_insert(at);
             }
         }
@@ -497,9 +498,14 @@ fn rules_cell(row: &FindingRow) -> Cell {
     Cell::wrap(lines.join("\n"))
 }
 
-/// Every rule id behind a row: its own, the ones collapsed into it and the ones absorbed.
+/// Every rule id behind a row: its own, the ones collapsed into it and the ones absorbed. A row
+/// fitted to a library rule (#696) is listed under that rule, with the finder's own name for it
+/// as detail.
 fn rule_id_list(row: &FindingRow) -> Vec<String> {
-    let mut ids = vec![row.rule_id.clone()];
+    let mut ids = vec![match row.fitted_from() {
+        Some(own) => v::fitted_rule_ids(row.counted_rule_id(), own),
+        None => row.rule_id.clone(),
+    }];
     for b in &row.flagged_by {
         if !ids.contains(&b.rule_id) {
             ids.push(b.rule_id.clone());
@@ -788,8 +794,8 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     let mut seen_rules: Vec<&str> = Vec::new();
     let mut titles: Vec<String> = Vec::new();
     for r in members {
-        if !seen_rules.contains(&r.rule_id.as_str()) {
-            seen_rules.push(r.rule_id.as_str());
+        if !seen_rules.contains(&r.counted_rule_id()) {
+            seen_rules.push(r.counted_rule_id());
             titles.push(r.rule_title.clone());
         }
     }

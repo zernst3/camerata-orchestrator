@@ -396,3 +396,154 @@ fn a_client_package_with_an_id_not_judged_is_refused_and_an_internal_one_is_mark
     );
 }
 
+/// #696 (PO ruling 2026-12-01, folded into #616): a fitted finding counts under its library rule
+/// on every surface, from one source (#626). A Fix holding a library rule's own finding and a
+/// finding fitted to that rule lists ONE rule in the Fix plan's Rules column and on its ticket,
+/// its decision counts one rule, the fitted row's Rules cell names the library rule only (the
+/// made-up name is detail in its Rule ids cell), and the counts and the gate's own recount count
+/// one rule with problems. The row keeps its own rule id.
+#[test]
+fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
+    use crate::report_export::apply_overlay;
+    use crate::xlsx_export::vocabulary as v;
+    use camerata_api_types::decisions::{Decision, DecisionState, Scope};
+    const RULE: &str = "ARCH-UNBOUNDED-QUERY-1";
+    const MADE_UP: &str = "AI-PAGINATION-ABSENT";
+    let base_rules = package_of(scan_report(), client_options())
+        .report_json
+        .counts
+        .other
+        .rules_with_problems;
+    let mut report = scan_report();
+    report.findings.extend([
+        row(RULE, "src/list.rs", 61, "The list query returns every row"),
+        row(MADE_UP, "src/list.rs", 40, "The orders query has no limit"),
+    ]);
+    report.assign_site_keys();
+    let mut block = RuleFitBlock::default();
+    block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
+    crate::rule_fit::finish(&mut report, block);
+    let sealed = report.seal();
+    let fitted = sealed
+        .findings
+        .iter()
+        .find(|f| f.line == 40)
+        .expect("the fitted row");
+    assert_eq!(fitted.rule_id, MADE_UP, "the row keeps its own rule id");
+    // The reviewer confirms the library rule's own place and leaves the fitted one open.
+    let own = sealed.findings.iter().find(|f| f.line == 61).unwrap();
+    let confirmed = Decision {
+        id: "dec-000001".to_string(),
+        key: own.site_key.clone(),
+        state: DecisionState::Confirmed,
+        reason: "a real problem".to_string(),
+        scope: Scope::Site,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: None,
+        decided_by: "REVIEWER".to_string(),
+        decided_at: "2026-12-01T10:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: "0.0.0-test".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
+        revoked_at: None,
+    };
+    let reviewed = apply_overlay(&sealed, &[confirmed], &[], &[]);
+    let options = client_options();
+    let xlsx = crate::xlsx_export::build_workbook(&reviewed, None, &options).expect("workbook");
+    let col = |grid: &[Vec<String>], header: &str| {
+        grid[0]
+            .iter()
+            .position(|h| h == header)
+            .unwrap_or_else(|| panic!("no {header:?} column in {:?}", grid[0]))
+    };
+
+    // The Fix plan: one Fix for the two places, one rule, and the decision counts one rule.
+    let plan = xlsx_sheet_grid(&xlsx, v::FIX_PLAN).unwrap();
+    let fix = plan
+        .iter()
+        .skip(1)
+        .find(|r| r[col(&plan, v::H_RULES)].contains(RULE))
+        .unwrap_or_else(|| panic!("a Fix names the library rule: {plan:?}"));
+    let rules = &fix[col(&plan, v::H_RULES)];
+    assert_eq!(rules.lines().count(), 1, "one rule: {rules}");
+    assert!(!rules.contains(MADE_UP), "{rules}");
+    assert!(!rules.to_lowercase().contains("pagination"), "{rules}");
+    let state = &fix[col(&plan, v::H_DECISION_SO_FAR)];
+    assert!(state.starts_with(v::OPEN), "{state}");
+    assert!(!state.contains(" of 2 rules"), "one rule, not two: {state}");
+    assert!(
+        plan.iter()
+            .skip(1)
+            .all(|r| !r[col(&plan, v::H_RULES)].contains(MADE_UP)),
+        "no Fix lists the made-up name as a rule: {plan:?}"
+    );
+
+    // The fitted row on All problems: its Rules cell is the library rule; the made-up name is
+    // detail in its Rule ids cell.
+    let problems = xlsx_sheet_grid(&xlsx, v::ALL_PROBLEMS).unwrap();
+    let at_40 = problems
+        .iter()
+        .skip(1)
+        .find(|r| r[col(&problems, v::H_LINE)] == "40")
+        .expect("the fitted row is listed");
+    let own_at_61 = problems
+        .iter()
+        .skip(1)
+        .find(|r| r[col(&problems, v::H_LINE)] == "61")
+        .expect("the library rule's own row is listed");
+    assert_eq!(
+        at_40[col(&problems, v::H_RULES)],
+        own_at_61[col(&problems, v::H_RULES)],
+        "the same rule as the library rule's own row"
+    );
+    let ids = &at_40[col(&problems, v::H_RULE_IDS)];
+    assert!(ids.starts_with(RULE), "{ids}");
+    assert!(
+        ids.contains(MADE_UP),
+        "the made-up name is detail on the row: {ids}"
+    );
+
+    // The ticket closes one rule.
+    let tickets = String::from_utf8(
+        crate::xlsx_export::tickets::tickets_csv(&reviewed, None, &HashMap::new())
+            .expect("tickets"),
+    )
+    .unwrap();
+    assert!(tickets.contains(RULE), "{tickets}");
+    assert!(!tickets.contains(MADE_UP), "{tickets}");
+
+    // The counts and the gate's own recount: one rule with problems more than the base report.
+    let json = build_report_json(&reviewed, None, &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let package = assemble_package(
+        &reviewed,
+        None,
+        &options,
+        STEM,
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    let report_json = package.report_json.clone();
+    assert_eq!(
+        report_json.counts.other.rules_with_problems,
+        base_rules + 1,
+        "the fitted finding counts under its library rule"
+    );
+    let released = release(package).expect("the package clears the gate");
+    let entries = read_zip_entries(&released.bytes).expect("the zip reads");
+    let problems = counts_problems(&entries, &report_json);
+    assert!(
+        problems.is_empty(),
+        "{}",
+        problems
+            .iter()
+            .map(|p| format!("{} | {} | {}", p.file, p.location, p.message))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
