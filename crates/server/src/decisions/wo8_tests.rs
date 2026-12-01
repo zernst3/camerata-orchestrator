@@ -1378,7 +1378,7 @@ async fn a_ruling_from_the_promoted_row_leaves_the_rule_already_ruled_out_alone(
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(done.decision.applies_to, vec![b.clone()]);
     let active = state.decisions.active(&pid);
-    let latest_on_a = active.iter().filter(|d| d.key == a).last().unwrap();
+    let latest_on_a = active.iter().rfind(|d| d.key == a).unwrap();
     assert_eq!(
         latest_on_a.state,
         DecisionState::FalsePositive,
