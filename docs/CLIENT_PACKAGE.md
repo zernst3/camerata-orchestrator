@@ -33,7 +33,7 @@ The words are the same in every file: a **fix** is one cause and one change that
 | `csv/false-positives.csv` and `json/false-positives.json` | The same rows as the Ruled out sheet | Tools |
 | `csv/coverage.csv` and `json/coverage.json` | The same rows as the Rules checked sheet | Tools |
 | `csv/rules-applied.csv` and `json/rules-applied.json` | For each rule with several accepted ways to do a thing, the way the inspection judged the code against, with the evidence | Tools |
-| `manifest.json` | At the top level, because it describes the whole ZIP: the list of the files in the ZIP, each with its purpose, its schema version and a checksum, and the facts of the inspection: the commit of each repo, the engine version, the rule library version and the models used | Anyone checking that the package is whole and unchanged |
+| `manifest.json` | At the top level, because it describes the whole ZIP: the list of the files in the ZIP, each with its purpose, its schema version and a checksum, and the facts of the inspection: the commit of each repo, the build the inspection was made with (`scanned_with`) and the build that made the package (`package_built_with`), the engine version, the rule library version and the models used | Anyone checking that the package is whole and unchanged |
 | `README.txt` | What each file is and how to import the tickets | Whoever opens the ZIP first |
 
 `<stem>` is `camerata-inspection-<repo>-<short commit>`, so the file names the repo and the commit it describes. A project of several repos is named `camerata-inspection-<project>-<N>-repos`.
@@ -98,6 +98,8 @@ The PDF is a summary. Its outline has fifteen sections, in this order:
 15. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
 
 A report that no human reviewer has signed off carries a draft banner on every page.
+
+The last page, after the signature block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
 
 ## What Coverage says about files that are not read
 

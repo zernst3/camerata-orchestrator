@@ -18,6 +18,9 @@
 //!   the order it asked ([`journal`]).
 //! * `batches/<key>-<n>.json` - one file per submitted Message Batch: its id the moment the submit
 //!   returned, and its results once fetched.
+//! * `rules/sha256-<hex>.json` - the rule snapshot: the parsed rules the run loaded, named by the
+//!   rule digest its pin records. Every export reads its rules from it, never from the live
+//!   library ([`rule_snapshot`]).
 //!
 //! Every file is written to a temporary name and renamed, so a process killed at any instant
 //! leaves the previous complete file or the new complete file, never half of one.
@@ -37,8 +40,10 @@
 //! there are (files in a chunk, findings in a batch) depends on the stage before it.
 
 pub mod engine_pin;
+pub mod figures;
 pub mod journal;
 pub mod recheck;
+pub mod rule_snapshot;
 pub mod store_only;
 
 use std::path::{Path, PathBuf};
@@ -486,6 +491,10 @@ pub struct RunRecord {
     /// checks. The pin above never changes, so a normal resume on another build stays refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reruns: Vec<engine_pin::RerunRecord>,
+    /// The saved run this one was started again from (see [`NewRun::restarted_from`]); `None`
+    /// for a run started from scratch and for runs saved before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restarted_from: Option<String>,
     /// Names the project (the repos together) so the cleanup and `latest` can find its runs.
     pub project_key: String,
     pub repos: Vec<RepoRecord>,
@@ -1096,7 +1105,7 @@ pub(crate) struct StoreState {
 }
 
 /// What to create a run from.
-pub struct NewRun {
+pub struct NewRun<'a> {
     pub project_key: String,
     pub repos: Vec<(String, PathBuf)>,
     pub models: ModelsRecord,
@@ -1110,6 +1119,13 @@ pub struct NewRun {
     pub project_id: Option<String>,
     /// The build and rule library this run starts on, from [`engine_pin::EnginePin::for_run`].
     pub pin: engine_pin::EnginePin,
+    /// The rule library the run loaded: the same set `pin`'s rule digest was computed over. It
+    /// is kept in the run's folder ([`rule_snapshot`]) so every later export reads exactly these
+    /// rules. `None` only when no rule library loaded (the pin's digest is then empty).
+    pub rules: Option<&'a camerata_rules::RuleSet>,
+    /// The saved run this one starts again ("Start again on this build", for a run another build
+    /// started); `None` for a run started from scratch. The new run reuses none of its replies.
+    pub restarted_from: Option<String>,
 }
 
 /// A fresh run id: the time, then six random hex digits.
@@ -1163,13 +1179,36 @@ fn plan_for(repos: &[(String, PathBuf)], include_alternatives: bool) -> Vec<Part
 impl RunStore {
     /// Begin a new run: the folder, the record with every part pending and the lock, all written
     /// before any work starts.
-    pub fn create(new: NewRun) -> Result<Arc<Self>, RunStoreError> {
+    ///
+    /// The rule snapshot is written here, before the record, for the command line and the app
+    /// alike: a run whose rules cannot be kept is not created, because it could never be
+    /// exported.
+    pub fn create(new: NewRun<'_>) -> Result<Arc<Self>, RunStoreError> {
         let session = Session::begin();
         let run_id = new_run_id();
         let dir = runs_dir().join(&run_id);
         create_private_dir(&dir).map_err(|e| RunStoreError::Io(e.to_string()))?;
         create_private_dir(&dir.join("calls")).map_err(|e| RunStoreError::Io(e.to_string()))?;
         create_private_dir(&dir.join("batches")).map_err(|e| RunStoreError::Io(e.to_string()))?;
+        if new.rules.is_none() && !new.pin.corpus_version.is_empty() {
+            return Err(RunStoreError::Refused(
+                "the run names a rule library but was not handed the rules to keep; the run \
+                 was not started"
+                    .to_string(),
+            ));
+        }
+        if let Some(rules) = new.rules {
+            let digest = rule_snapshot::write_in(&dir, rules).map_err(|e| {
+                RunStoreError::Io(format!("the rules this run loaded could not be kept: {e}"))
+            })?;
+            if digest != new.pin.corpus_version {
+                return Err(RunStoreError::Refused(format!(
+                    "the rules kept with this run ({digest}) are not the rules its build \
+                     recorded ({}); the run was not started",
+                    new.pin.corpus_version
+                )));
+            }
+        }
         let mut seed = [0u8; crate::prompt_frame::NONCE_BYTES];
         getrandom::getrandom(&mut seed).map_err(|e| RunStoreError::Io(e.to_string()))?;
         let repos = new
@@ -1199,6 +1238,7 @@ impl RunStore {
             engine_version: engine_version(),
             pin: Some(new.pin),
             reruns: Vec::new(),
+            restarted_from: new.restarted_from,
             project_key: new.project_key,
             repos,
             rules_fingerprint: new.ai_scan_key.directives_fingerprint.clone(),
@@ -1383,6 +1423,21 @@ impl RunStore {
     /// run goes.
     pub fn checkpoint_dir(&self) -> PathBuf {
         crate::checkpoint::checkpoint_dir_of(&self.dir)
+    }
+
+    /// Point the run's cost checkpoint at this run's folder, where each checkpoint is recorded
+    /// ([`crate::cost_checkpoint::CHECKPOINT_FILE`]), and, when `controls` carries no pre-flight
+    /// plan (a resume has none), start the projection from the checkpoint the earlier attempt
+    /// left there. THE one place this is decided: the command line and the app's scan job both
+    /// call it, so a resume at a raised limit still under the projection pauses before its first
+    /// fresh piece on both, and the app's resume route can tell a checkpoint pause from the
+    /// folder (`checkpoint_stopped`).
+    pub fn arm_checkpoint(&self, controls: &mut crate::cost_cap::RunControls) {
+        if controls.checkpoint.plan.is_none() {
+            controls.checkpoint.plan =
+                crate::cost_checkpoint::CheckpointPlan::from_stored(&self.dir);
+        }
+        controls.checkpoint.run_folder = Some(self.dir.clone());
     }
 
     /// Keep the incremental-scan baseline the run started from. A resume starts from this one,
@@ -1872,10 +1927,24 @@ pub struct InspectionSummary {
     /// The expected cost of resuming it, in US dollars; 0 when nothing remains.
     pub estimate_usd: f64,
     /// Whether "Run what remains" can be offered here: it is interrupted or incomplete (never live
-    /// or complete) and this place started it.
+    /// or complete), this place started it, and it was started on this build (never when
+    /// [`Self::other_build`]).
     pub resumable_here: bool,
     /// Why an incomplete inspection is incomplete, in plain words.
     pub reasons: Vec<String>,
+    /// The first 12 characters of the commit of the build it was started on; `None` for a run
+    /// saved before builds were recorded, or on a build that recorded no commit.
+    pub started_on_build: Option<String>,
+    /// The folder the build it was started on was made in ([`engine_pin::BuildId::built_from`]),
+    /// when the pin recorded it. Operator state, shown in the app only.
+    pub built_from: Option<String>,
+    /// True when it was started on another commit than this build: "Run what remains" is refused
+    /// here (the build that starts an inspection must finish it), and the app offers "Start again
+    /// on this build" instead.
+    pub other_build: bool,
+    /// The refusal for [`Self::other_build`], in the words a resume would refuse with
+    /// ([`engine_pin::other_build_refusal`]), naming the kept folder when it is known.
+    pub build_refusal: Option<String>,
 }
 
 /// Every saved inspection under `root` that `belongs` to the project being asked about, newest
@@ -1887,6 +1956,7 @@ pub fn list_inspections_in(
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
+    let now = engine_pin::BuildId::current();
     let mut out: Vec<InspectionSummary> = entries
         .filter_map(Result::ok)
         .filter_map(|e| {
@@ -1910,6 +1980,10 @@ pub fn list_inspections_in(
             } else {
                 0.0
             };
+            let build_refusal = unfinished
+                .then(|| engine_pin::other_build_refusal(record.pin.as_ref(), &now))
+                .flatten();
+            let other_build = build_refusal.is_some();
             Some(InspectionSummary {
                 id: record.run_id.clone(),
                 started: record.created_at.clone(),
@@ -1918,8 +1992,12 @@ pub fn list_inspections_in(
                 origin: record.origin,
                 remaining_parts,
                 estimate_usd,
-                resumable_here: unfinished && record.origin == RunOrigin::Cockpit,
+                resumable_here: unfinished && record.origin == RunOrigin::Cockpit && !other_build,
                 reasons: record.incomplete_reasons.clone(),
+                started_on_build: record.pin.as_ref().and_then(|p| p.build.short_commit()),
+                built_from: record.pin.as_ref().and_then(|p| p.build.built_from.clone()),
+                other_build,
+                build_refusal,
             })
         })
         .collect();

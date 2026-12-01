@@ -142,7 +142,20 @@ When you run `cargo run -p camerata-ui`:
    already on the port instead of spawning a duplicate, and runs a detached
    watchdog that kills the child process when the desktop app exits.
    `camerata-ui` no longer has a crate dependency on `camerata-server` at all.
-2. The BFF binds Axum to `127.0.0.1:8787`. All cockpit data flows over
+   **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
+   `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
+   (`scan_cache::state_dir::dir()`). Before reusing a healthy server, the launcher
+   (`decide_reuse_or_spawn`) compares them with the app's own build and the folders
+   its own environment resolves (`build_guard::Folders::for_this_app`, through the
+   same `camerata_api_types::data_dir` and `state_dir` functions the server uses):
+   build first, then data folder, then state folder. A server that differs, or names
+   no folder where the app has one, is `LaunchDecision::Refuse`d: the launcher neither attaches to it nor
+   spawns over it nor kills it, and `BuildGuard` shows the screen that names both
+   sides instead of the cockpit. A spawned server inherits the app's environment, so
+   `CAMERATA_DATA_DIR` and `CAMERATA_STATE_DIR` reach it (pinned by
+   `the_spawned_server_inherits_the_data_and_state_folders`).
+2. The BFF binds Axum to `CAMERATA_SERVER_ADDR`, `127.0.0.1:8787` by default; the app
+   starts or attaches to its server on the same variable (`bff_addr`). All cockpit data flows over
    localhost HTTP/WebSocket (today via raw `reqwest` calls from `crates/ui`,
    not yet through the typed `camerata-client`). The cockpit never calls
    backend crates directly.
@@ -793,7 +806,9 @@ Key design points:
   (`docs/design/2026-09-22_per-project-backend.md`). Every project-scoped seam (the
   brownfield scan, the alternative-recommendation pass, the disagreement rescan, and the
   gov-dev driver) resolves the transport from that project's own `Project.backend` field
-  (`Cli` | `Api`, default `Cli`) via `resolve_backend_for_project` in
+  (`Cli` | `Api`; a new project starts on `Api`; an absent key reads as `Cli`, except that
+  `ProjectStore::load_or_new` opens a client engagement saved before the field existed on `Api`,
+  #565) via `resolve_backend_for_project` in
   `crates/server/src/lib.rs`: `Cli` always drives `claude -p` through `ClaudeCliDriver`;
   `Api` with an Anthropic key present (the keychain-saved key, else the `ANTHROPIC_API_KEY` env
   fallback; see "Anthropic key resolution" below) runs Camerata's Claude agents
@@ -4106,7 +4121,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rule corpus). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). How each route loads the rule corpus: the decision route, apply-to-kept and the remediation work set load it strictly (`load_review_corpus_strict`: a missing directory, a rule file that does not parse or a folder with no rules is an error, a 503 `corpus_unavailable` with nothing recorded); the export-gate route loads it leniently but reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads load it leniently and report nothing, because they show counts and marks and feed no write; the export itself keeps its own lenient load. Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
+| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin or hold no rule are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
@@ -4440,6 +4455,37 @@ the telemetry table prints.
 | Agent finder | `finder` | finder model |
 | Possible-duplicate check | `duplicate-check` | duplicate check model |
 
+### The Run figures panel (operator only, #293)
+
+After a run, the Inspection screen shows a **Run figures** panel under the agent activity drawer
+(`crates/ui/src/cockpit/scan/run_figures_panel.rs`; the model, tables, formatting and copy text are
+pure, in `crates/ui-core/src/run_figures.rs`). It is metrics only and never part of the client
+package. One table; buttons switch the views Summary, Stages, Agent roles, Models and Batches, and
+**Copy** copies every figure as plain text, one per line. A figure the run did not record reads "not
+recorded", never zero. It has two sources, read separately:
+
+* the report the screen already holds (`ScanReportView` keeps `code_lines`,
+  `code_lines_by_language` and `ledger` as raw JSON, read only through `run_figures_report()`): lines,
+  files read and not read by skip reason (files in scope = read + not read; coverage = read over in
+  scope), the language count, and the ledger's stage figures (calls, tokens in, out and cached with the
+  cache hit share computed as `StageUsage::cache_hit_share` does, models, busy time, first and last
+  call, batch wait);
+* `GET /api/inspections/:id/figures` (read-only, `run_store::figures::record_figures`, the shared type
+  `camerata_api_types::run_figures::RunRecordFigures`): the wall clock summed over the run's session
+  segments (first run and each resume) and the session count, and per batch stage how many batches
+  are submitted, processing or ended. It reads `run.json`, `batches/*.json` and each stage
+  checkpoint's `*.batches.json`, counts batches per stage and names none (a batch no checkpoint lists
+  counts under the scan passes). The run id is checked to be letters, digits and dashes before any
+  folder is read, and a 404 carries no path. Processing is told apart from submitted by the batch
+  file's `last_status`, the provider's `processing_status` at the last recorded poll
+  (`JournalBatchApi::poll`, written only when it changes). A batch with fetched rows, or recorded as
+  gone, is ended.
+
+Agent roles group the stages (no role is recorded on its own; `STAGES` in `ui-core/src/run_figures.rs`):
+Finder = scan, finder and deep tier; Reviewer = calibration, group review, duplicate check and clone
+judge; Writer = alternatives, detail and fix. No path, code, finding, batch id, run id, repository or
+language name reaches the panel or its copy.
+
 ### How a failure is treated
 
 The rule is run to completion: a deliverable never holds a failed or unfinished part.
@@ -4483,7 +4529,7 @@ review, flags, export) is the same for both.
 | Idea | The engine cuts the code into chunks, asks the model about each chunk against the rules in batches, then a calibration stage rates each site | One model agent reads each part of the code in a review room and writes its problems. The rules are its checklist. |
 | Switch (app) | Settings, Finder row, "Engine (rule by rule)" | Settings, Finder row, "Agent (one model reviews each part)" |
 | Switch (CLI) | `--finder engine` | `--finder agent` |
-| Default today | Opt in | **Agent.** `ProjectFinder::default()` is `Agent` (`crates/api-types/src/project.rs`) and `--finder` defaults to `agent`. A project saved before the setting existed loads as Engine. |
+| Default today | Opt in | **Agent.** `ProjectFinder::default()` is `Agent` (`crates/api-types/src/project.rs`) and `--finder` defaults to `agent`. A project saved before the setting existed opens on Agent too, with `ReviewSettings::finder_moved_to_agent` set (it is read through `StoredReviewSettings`, where a missing `finder` is seen as missing); the settings show `FINDER_MOVED_NOTE` under the Finder row until a finder is picked, and picking one clears it (#565). A saved `engine` is kept. |
 | Model setting | scan model and calibration model | finder model (built-in default Opus 5.5) |
 | Stages used | alternatives, scan passes, resolution, detail, calibration | the agent stages of this section (pieces, joints, conventions) |
 | Rating of a row | calibration (stage 1) | the agent's own `sure`, `effort` and `label`, through the same `apply_verdicts` code a calibration verdict goes through (`run/rating.rs`). The stored note says "Rated by the review agent that found it; no second reviewer rated this problem." |
@@ -4923,7 +4969,7 @@ are locked until it finishes.").
 | Finder model | `finder_model` | The agent finder's model. Used only when the finder is Agent. | Opus 5.5 (`FINDER_DEFAULT_MODEL`). Hint: "not set: Claude Opus 5.5; used when the finder is agent". | yes |
 | Duplicate check | `duplicate_check` | The possible-duplicate check (section 6h) | Sonnet 5.5 (`DUP_CHECK_DEFAULT_MODEL`). Hint: "not set: Claude Sonnet 5.5". | yes |
 | Clone judge | `clone_judge` | The duplicate-code checker, which judges clone candidates. Runs only when a clone rule is selected. | The project's fast tier model, whose built-in default is Haiku 5.5. Hint: "not set: the project's fast tier model". | yes |
-| Finder (separate row) | `finder` | Not a model. `agent` or `engine`. The choices read "Agent (one model reviews each part)" and "Engine (rule by rule)". Hint: "agent: one model reviews each part; engine: rule by rule". | **Agent** (`ProjectFinder::default()`; a project saved before the setting existed loads as Engine) | no |
+| Finder (separate row) | `finder` | Not a model. `agent` or `engine`. The choices read "Agent (one model reviews each part)" and "Engine (rule by rule)". Hint: "agent: one model reviews each part; engine: rule by rule". | **Agent** (`ProjectFinder::default()`; a project saved before the setting existed opens on Agent with the one line note, #565) | no |
 
 "(not set)" means the setting is empty and the run uses the default named in the table. It is
 offered only where a run-time default exists that an explicit pick would override. Choosing it sends
@@ -5622,6 +5668,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/lock.json` | the lock, with process id and a heartbeat |
 | `runs/<run-id>/calls/`, `batches/` | every stored model answer, and every submitted Message Batch |
 | `runs/<run-id>/prior_manifest.json` | the incremental baseline the run started from |
+| `runs/<run-id>/rules/sha256-<hex>.json` | the rule snapshot: the parsed rules the run loaded, named by its pinned rule digest (section 14) |
 | `runs/<run-id>/checkpoints/` | stage checkpoints: `finder_<repo>`, `alternatives_<repo>`, `fix_<repo>`, `duplicate-check` and the others |
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
@@ -5642,7 +5689,9 @@ decisions, edits and Engine Check verdicts are `decisions/<project>.json`, `edit
 ### The pre-flight estimate
 
 Printed before the first model call (the command line prints it, the cockpit shows it on the scan
-screen). Code: `crates/cli/src/inspect_cmd/preflight.rs` (`build`), the arithmetic in
+screen). Code: `crates/server/src/preflight/wording.rs` (`build`; the command line's
+`inspect_cmd/preflight.rs` re-exports it, so the command line and the app's pre-flight route word the
+same estimate the same way), the arithmetic in
 `crates/ui-core/src/scan.rs` (`estimate_run_cost_by_repo`) and the facts in
 `crates/server/src/preflight.rs`. It is "an estimate, not a quote". It prints:
 
@@ -5683,6 +5732,17 @@ tested but nothing in the pipeline calls it. The pieces are priced for the cost 
 loudly: a run that stops early is incomplete, and says so everywhere.
 
 * Without it there is no limit. The pre-flight still prints the expected cost.
+* **A client inspection started from the app needs one** (#564). On `POST /api/onboard/audit/start`
+  (in the job, through `AuditJobOptions::spend_checks`, set only by that route) and on the
+  synchronous `POST /api/onboard/audit`, a client engagement (`Project::client_engagement`, or no
+  project) whose limit is blank, zero or not a positive number does not start: "This client
+  inspection did not start: it needs a spend limit. Enter a spend limit above zero in US dollars (the
+  pre-flight suggests one), then start again. Nothing was read and no model was called." A limit a
+  real run would refuse under its projection does not start either, with the plan's own reason (the
+  agent finder's checkpoint projection, the clone judge's stage boundary, the batch gate); a run with
+  the AI review off calls no model and is not refused for its projection. Both checks run after the
+  client lock and the build check, so those reasons keep their precedence, and before any repository
+  is located. An internal inspection may leave the limit blank.
 * **Checked before every model call or batch of every stage** starts: each scan pass, the alternatives
   call, each detail regeneration batch, each calibration batch, each group review call, each fix
   batch, each deep tier call, each clone judge batch, each agent finder piece and the joints call.
@@ -5705,7 +5765,10 @@ loudly: a run that stops early is incomplete, and says so everywhere.
   resume prints "spend limit: $X. The limit counts the whole run, stored replies included: $Y is
   already spent, so $Z remain for what is left to do", or that no further call will be sent when the
   stored replies already pass the limit. Set the limit to the stored spend plus what you will allow
-  for the rest.
+  for the rest. The stored spend (`journal::stored_spend`) reads `calls/`, `batches/` and the agent
+  finder's stage checkpoint (`checkpoints/finder_<repo>.jsonl`, the last line of each key, as the
+  replay reads it), because a finished finder piece is kept there and not in `calls/`. Other stages'
+  checkpoint lines are not added: their replies are already under `calls/` or `batches/` (#567).
 
 ### The live cost panel and Approve and continue
 
@@ -5726,6 +5789,12 @@ spend limit has no checkpoint.
 * After each finished piece the command line prints "Spent $X of $Y approved; projected $Z for the
   finder stage". Each checkpoint is written to `cost_checkpoint.json` in the run folder and published
   to the scan job's state, which the scan screen polls.
+* **Arming** is `RunStore::arm_checkpoint`, the one function the command line and the app's scan job
+  both call: it points the checkpoint at the run's folder and, when the controls carry no pre-flight
+  plan (a resume has none), starts the projection from the checkpoint the earlier attempt left there
+  (`CheckpointPlan::from_stored`). So the app's resume route can tell a checkpoint pause from the
+  folder (`checkpoint_stopped`), and a resume at a raised limit still under the projection pauses
+  before its first fresh piece on both paths (#567).
 * **The cost panel** (`crates/ui/src/cockpit/scan/cost_panel.rs`): a "Cost" heading with "Spent $X of
   $Y approved", a bar, "Projected $Z for the finder stage" (or "with the group review" or "with the
   <name> stage"), and "N pieces done, M left". It shows while a run goes and after it ends, and says
@@ -5809,7 +5878,10 @@ both read the arguments the run was started with from `run.json`, and `--export`
 ### `--plan-only`
 
 `plan_only::run_plan_only` runs the front half of a real run and stops before the first model call
-and before anything is saved. It reads the working tree and the bundled rule library and nothing else:
+and before anything is saved. The command line only resolves its flags into
+`camerata_server::run_plan::PlanInputs` and prints two header lines; the computation is
+`camerata_server::run_plan::plan`, which the app's `POST /api/onboard/plan` also calls (below), so the
+command line and the app cannot plan differently (#564). It reads the working tree and the bundled rule library and nothing else:
 no network, no credential store, no state folder written (no run, no ledger, no rooms), so no copy of
 client code is made. It prints figures and repository-relative paths, never file text.
 
@@ -5822,20 +5894,44 @@ real run makes before its estimate, from the same functions (`refuse_unsupported
 for the `cli` backend); then prints three blocks.
 
 1. **ADMISSION.** Per repo, the files, lines and bytes a real run would read, and the files left out
-   by reason (oversize, long line, not text, beyond the file cap, excluded by agreement, generated,
-   a type the inspection does not read), counts only; a total; every start warning.
+   by reason, counts only; a total; every start warning. The not-read groups come from
+   `onboard::count::count_repo`, the walk `camerata count` uses, so they carry the reasons the
+   report's Coverage gives (a type opened for declared versions only and a tracked name that is not
+   UTF-8 text among them) and are printed in Coverage's order (excluded by agreement first).
 2. **PIECES.** For the agent finder, one line per piece from `agent_finder::run::piece_figures`: the
    unit, files, lines, bytes, context files and bytes, checklist bytes, the size of the first request
    in tokens, the output reserve, the lower bound of the tokens once every file is read against the
    context guard (section 6e, "Limits of one piece"), and the turn limit. Built without a model.
 3. **PRE-FLIGHT.** The text a real run prints (`preflight::build_agent_finder`, or `build` for the
    engine finder), every figure labelled "projected, API prices", and the spend limit check: the
-   checkpoint plan the pre-flight fills is handed to a meter under the same controls, and the meter's
+   checkpoint plan (pieces, cost per piece, joints calls) is built by
+   `preflight::agent_finder_checkpoint_plan`, the one function the real run also calls, and is handed
+   to a meter under the same controls, and the meter's
    `projection_stops_piece` decides, exactly as it does before a real run's first piece. A batch run
    goes through `batch_refusal_reason`.
 
+The figures end with the full-scan estimate `camerata count --estimate` prints for the same repos
+(point figure, range, suggested spend limit, `camerata_server::preflight::full_scan`), on the same
+counted lines.
+
+**`POST /api/onboard/plan`** (behind the source gate) returns the same plan for the inspection on the
+scan screen, fed from the active project the way the app's inspection job resolves it (the project's
+models, finder, exclusion list and baseline; the request's rules, mode and limit), as
+`{ ok, client_engagement, plan, start_refusal }` or `{ ok: false, error }`. It makes no model call and
+reads no credential: the backend is resolved as if a key were saved. The scan screen's **Inspect code
+against selected rules** opens its result as the **Pre-flight** panel (`cockpit/scan/preflight_panel.rs`);
+**Start inspection** there sends the inspection and is off while the plan loads and when
+`start_refusal` is set. Changing a run choice closes the panel, so the inspection sent is the one
+shown.
+
 Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
-the projection, a build with uncommitted changes on a client run, any validation or scope refusal).
+the projection, a build with uncommitted changes on a client run, any validation or scope refusal, an
+agent finder run with a current baseline and no `--full`, refused with the real run's own message).
+
+`crates/cli/tests/inspect_plan_only_drift.rs` holds the plan to the real run: over two repositories
+(one cut into several pieces, one with a file for each not-read reason a fixture can make) the plan's
+admitted files, its not-read counts per reason and its pieces, in order, must equal the real run's
+pieces and Coverage (#358).
 The API key is not looked up, so a missing key is not reported (a real run refuses without one).
 
 ### `--rerun-deterministic`
@@ -6399,7 +6495,8 @@ JSON files in `dirs::data_dir()/camerata/`:
 | `uow.json` | `UowStore` (`crates/server/src/uow.rs`, methods under `crates/server/src/uow/`) | `HashMap<story_id, UnitOfWork>`. Each UoW holds `branch`, `DevStatus`, the precise `UowStage` lifecycle, `history`, `gate_provenance`, `sign_off`, `evidence`, and a `decisions` read-cache (durable home is the `ArtifactStore`). See §10. |
 | `routines.json` | `RoutineStore` (`crates/server/src/routine.rs`) | Scheduled routines: name, schedule, intent, operational prompt, scope, model, enabled/provisioned, `RoutineStatus` (Idle/Running/BlockedNeedsReview/Done/Failed), last_run/last_fired, project_id, and a bounded `runs` history (cap 20). The auto-fire scheduler (`auto_fire.rs`) ticks over these; see 4c. |
 | `escalations.json` | `EscalationStore` (`crates/server/src/escalation.rs`) | Routine escalations: a blocked run's reason/options/suggestions, the human↔lead-engineer conversation, status (open/resolved), and the translated resume directive. |
-| `inspections/<project_id>.json` | `InspectionStore` (`crates/server/src/inspections.rs`) | One file per project: every completed inspection as an `InspectionEntry` (id, `InspectionKind` Full or DeltaRetest, the audited refs with commit, branch, origin and default branch, the sealed report with its finding excerpts, the Claude Code sessions its model calls created, and the `PackageRecord` of the client package generated from it). The durable twin of the in-memory last scan: `AppState::get_last_scan` falls back to the latest entry after a restart, so exports and the review screen never need the source. Written atomically (temp file and rename). |
+| `inspections/<project_id>.json` | `InspectionStore` (`crates/server/src/inspections.rs`) | One file per project: every completed inspection as an `InspectionEntry` (id, `InspectionKind` Full or DeltaRetest, the audited refs with commit, branch, origin and default branch, the sealed report with its finding excerpts, the Claude Code sessions its model calls created, the `PackageRecord` of the client package generated from it, and `rule_digest`, the rules it ran with). The durable twin of the in-memory last scan: `AppState::get_last_scan` falls back to the latest entry after a restart, so exports and the review screen never need the source. Written atomically (temp file and rename). |
+| `inspections/rule-snapshots/sha256-<hex>.json` | `InspectionStore::keep_rule_snapshot` (`crates/server/src/inspections/rule_snapshots.rs`) | The rule snapshot of each inspection's run, copied when the inspection is recorded, one file per distinct rule library. Every export and review screen reads its rules from here (section 14). |
 | `source-records.json` | `SourceRecordStore` (`crates/server/src/client_source/records.rs`) | Machine-local proof of source deletion (`DeletionRecord`: what was removed from where and when, byte and file counts, outcome per location, the method sentence, residuals) and re-fetch records. Per-project strictly increasing `seq` decides whether a repo is deleted or fetched back; timestamps are never compared. Never exported with a project. |
 | `scan-cache.json` | `ScanCacheStore` (`crates/server/src/scan_cache.rs`) | Per-project incremental-scan manifest (file fingerprints and the last AI findings). Holds finding excerpts, so source deletion purges the repo's slice (`remove_repo`). |
 
@@ -8589,6 +8686,45 @@ Besides those files the run folder holds `checkpoints/` (stage checkpoints), `co
 occurrence. `batches/<digest>-<n>.json` holds a submitted Message Batch (its id the moment the
 submit returned, its results once fetched). `lock.json` is the lock (below) and holds the process id and a heartbeat time.
 `prior_manifest.json` is the incremental baseline the run started from.
+`rules/sha256-<hex>.json` is the rule snapshot (below).
+
+**The rules a run ran with (#560).** Only the inspection is pinned to an engine build; triage and
+export can run on any newer build, but the rules a client package carries must be exactly the
+rules the inspection ran with. So `RunStore::create`, which the command line and the cockpit both
+call, writes the parsed rule set the run loaded to `rules/sha256-<hex>.json`, named by the rule
+digest the engine pin records (`camerata_rules::corpus_version`), and refuses to start a run whose
+rules cannot be kept or do not match its pin (`run_store::rule_snapshot`). When the cockpit records
+the inspection, the snapshot is copied beside the inspection store
+(`inspections/rule-snapshots/`, content addressed, and named on the entry as `rule_digest`), because
+deleting a client's source removes the run folder while the inspection stays.
+
+Every export (the PDF, the package with its workbook, CSV and JSON, the triage log) and every review
+screen (the review rows, the rewrite advisory, the finding modal's fix) reads its rule text, fix
+text, citations, severities and sources from that snapshot (`crate::export_rules` in the app,
+`rule_snapshot::read_run_dir` at the end of `camerata inspect`), never from the live library; the
+guard test `export_rules_guard.rs` fails on any export or review path that names the live loader.
+A read verifies the snapshot every time: it must parse, name its kind and format, read back with
+no field dropped (a field this build does not know refuses; one this build added since, at its
+default, is fine) and recompute to the run's pinned digest. The export fails closed: a missing
+snapshot, a digest mismatch or a parse error refuses it with `{ ok: false, gate: "rule_snapshot",
+reason, message }`, and a missing one names the backfill command (`camerata run snapshot-rules
+--run <id> --from <rule library folder>`). There is no fallback to "AI-advisory, model-inferred"
+citations any more. A review screen without a verified snapshot shows no rule data. An internal
+`camerata inspect` whose run folder could not be created goes on and keeps its sealed report beside
+its ledger (#561); it keeps its snapshot there too (`<state>/rules/sha256-<hex>.json`, written from
+the rules it loaded, `snapshot_beside_ledger`) and its export reads that back with the same verified
+read. A client run never starts without a run folder.
+
+*Backfill.* A run made before snapshots were kept is given one with `camerata run snapshot-rules
+--run <id> --from <rule library folder>` (`rule_snapshot::backfill`, in its own module
+`rule_snapshot/backfill.rs` because it loads an operator-named folder and is not an export path;
+shared, so the app can call it too). It loads the folder the way an inspection loads its library and refuses, writing nothing,
+unless every rule file loads and the folder's digest equals the run's pinned rule digest; a run
+with no pin, no rule library or an id that is a path is refused, and a run that already keeps a
+snapshot that verifies is left as it is. An app inspection made from the run picks the snapshot up
+at its next export and keeps a copy of it. Renderer,
+wording and format fixes in a newer build apply to an older run; the rule content stays the
+inspection's.
 
 **Granularity.** Parts are tracked at the stage level in the plan, and individual model calls are
 recorded as the stage reaches them, because how many calls a stage makes depends on the stage
@@ -8617,7 +8753,14 @@ lock refuses a second worker, in another process or in the same one, and two tak
 win because the lock is one system call. The file's content (process id, heartbeat every 5
 seconds) is for the operator, and the fallback when the lock cannot be probed: then a process
 that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted. Batches: an
-already submitted batch is polled and fetched, never submitted again.
+already submitted batch is polled and fetched, never submitted again. A batch whose results
+expired, or that the provider no longer has, before they were fetched is recorded as gone on its
+batch file (`BatchFile::gone`; also a batch whose last poll ended with nothing succeeded or errored
+and whose fetch then fails). A gone batch is never polled, fetched or handed back again (the journal
+answers for it with `BatchGone`), and the rows it owed are sent once more, as a batch chained to it,
+the way a credit-stopped row is resent. A resend batch has one owner: a submit never adopts a batch
+another file already links to, and for an older run that holds one linked from two files the walk
+back picks the file submitted first (#356).
 
 **One resume.** `run_store::open_for_resume` checks and opens a run; `camerata inspect --resume`
 and the server's `POST /api/inspections/:id/resume` (the cockpit's **Run what remains**, after
@@ -8693,6 +8836,40 @@ with the agent runs under `/api/runs`; the first cockpit build called `/api/runs
 release (the cockpit itself now calls the new ones). The scan screen offers the newest unfinished
 one on app start and when a project is opened (`cockpit/saved_inspections.rs`), through the same
 plan preview, resume request and `LoadingGuard` (`run_what_remains`) as the incomplete-scan banner.
+
+**The diagnostic bundle from the app (#567).** `POST /api/inspections/:id/diagnostic-bundle` (also
+under `/api/runs/:id/`, `routes/diagnostic_bundle_route.rs`) makes the bundle `camerata diagnose
+bundle` makes, from the run record plus the inspection's own saved report (its ledger, and the
+failure report rebuilt by `failure_report::build`), into the app's diagnostics folder. The build, the
+leak check, the write and the refusal words are `diagnostic_bundle::make`, which the command line
+calls too. The route is refused outside the project that started the inspection, as the resume is.
+The incomplete banner's **Make a diagnostic bundle** button shows where it was saved and its preview,
+or the server's reason.
+**The build that starts an inspection finishes it (issue #341).** Every unfinished row also says
+`Started on build <12 characters>` (`InspectionSummary.started_on_build`, from the run's pin), and
+`built_from` names the folder that build was compiled in (`BuildId::built_from`, the workspace root
+at compile time; operator state only, never exported, dropped by the diagnostic bundle). A row
+started on another commit is `other_build`: `resumable_here` is false, the row shows the refusal
+(`engine_pin::other_build_refusal`, the same sentence `check_resume` gives, naming the folder when
+known) in place of "Run what remains", and `POST /api/inspections/:id/resume` refuses it with 409
+before any job exists. "Start again on this build" calls `POST /api/inspections/:id/restart`, which
+starts the saved request again from scratch as a NEW run that records `RunRecord.restarted_from`,
+with the incremental cache off, so no stored reply of the other build is reused.
+
+**The builds in the package (issue #341).** The scan saves the build it ran on as
+`ScanProvenance.scanned_with` (`ScanBuild`: version, commit, dirty, rule library), from the run's pin,
+so a later export by another build states it as saved. `CoverJson.scanned_with` and
+`json/inspection.json`'s `provenance.scanned_with` carry it beside `engine_commit` and
+`corpus_version`, which keep meaning the exporting build. `manifest.json`'s `inspection` block has
+`scanned_with` and `package_built_with` objects and keeps `engine_version` for old readers; its
+`corpus_version` is the scan's saved library when recorded. An internal README states one line,
+`Scanned with and package built with: Camerata 0.4.0, build 1a2b3c4d5e6f`, when the builds match,
+else `Scanned with: ...` then `Package built with: ...` (`Scanned with: not recorded` for an
+inspection saved before this), with `(built with uncommitted changes)` after a dirty build; the
+release gate renders the same lines from the manifest (`render_build_lines`) and holds them equal.
+The client PDF's last page carries one sentence (owner ruling Q2): "Inspected with Camerata
+<version> (reference <12 characters>). The full technical record is in the manifest file included
+with this report.", from the scanning build, and nothing else that identifies a build.
 
 **Where a run is resumed.** A run records its origin (`RunOrigin`): the arguments saved with a cockpit
 run are the scan request (`AuditReq`), those of a command line run are the flags (`InspectArgs`),

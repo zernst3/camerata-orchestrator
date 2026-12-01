@@ -11,6 +11,29 @@ use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::{router, AppState};
 use tower::ServiceExt;
 
+/// The bundled rule library, kept as the rules the project's current inspection ran with: the
+/// decision routes and the release gate read an inspection's own rules (#560).
+fn keep_bundled_rules(state: &AppState, project: &str) {
+    static RULES: std::sync::OnceLock<camerata_rules::RuleSet> = std::sync::OnceLock::new();
+    let rules = RULES.get_or_init(|| {
+        std::thread::spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(camerata_rules::load_corpus_lenient(
+                    &camerata_rules::corpus_path(),
+                ))
+                .0
+        })
+        .join()
+        .unwrap()
+    });
+    assert!(state
+        .inspections()
+        .attach_rule_snapshot(project, rules)
+        .unwrap());
+}
+
 fn advisory(coord: &str, id: &str) -> Finding {
     let mut f = Finding {
         repo: "acme/app".to_string(),
@@ -100,6 +123,7 @@ async fn a_decision_on_a_dependency_fix_covers_its_advisories_and_no_other_upgra
     assert_eq!(fix.members.len(), 1, "one upgrade, one Fix");
     let fix_node = fix.node_id();
     state.inspections().append(entry).unwrap();
+    keep_bundled_rules(&state, &project.id);
     let app = router(state.clone());
     let status = post(
         &app,
