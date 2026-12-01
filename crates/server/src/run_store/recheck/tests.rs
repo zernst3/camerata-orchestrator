@@ -3373,3 +3373,5 @@ async fn a_saved_run_missing_a_non_secret_floor_rule_is_still_searched() {
         plan_secret_search(&inputs(&saved, &c, ReaskFlag::Off, false), &record, &report).await;
     assert!(matches!(step, SecretStep::Planned(_)));
 }
+
+mod dep_scope;

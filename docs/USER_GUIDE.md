@@ -3028,6 +3028,22 @@ no model and `--recheck-saved` applies it to a saved inspection. It stores the r
 so a saved report regroups without the folders again. The Fix ids of the
 dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
 
+**Development-only advisories are lowered one level.** An advisory in a package that only builds,
+tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
+inspection records each dependency's scope (production, development or unknown) and lowers a
+development-only advisory by one level, never below low. The severity it had is kept on the row and
+stated beside the new one ("Severity lowered from high to medium: development-only package") in the
+report, the workbook and the JSON, so nothing is hidden. Never lowered: an advisory for a malicious
+package (an id that starts with `MAL-`), a package that runs an install script (npm's
+`hasInstallScript`, since install scripts run in CI where secrets live), a known exploited
+advisory and an advisory with no published rating. An unknown scope keeps the full severity. Scope
+is read from the inspected folder: `package-lock.json` and `npm-shrinkwrap.json` (the `dev` and
+`devOptional` flags), classic `yarn.lock`, `Cargo.lock` with `Cargo.toml` and `pubspec.lock`;
+other lockfiles are unknown. `--recheck-saved` applies it to a saved inspection with no model call,
+and a clone with no lockfile gives a transitive package unknown scope. The severity feeds the High
+and Critical triage rules, the Task counts and the release gate's counts check, which all read the
+lowered severity.
+
 **Known exploited and exploit probability on dependency advisories.** Each vulnerable dependency is
 checked against two public feeds: the CISA Known Exploited Vulnerabilities (KEV) catalog and the
 FIRST.org EPSS exploit-probability scores. Matching is by CVE, including a CVE that a GitHub or

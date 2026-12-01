@@ -155,6 +155,7 @@ pub use camerata_app_core::schedule;
 /// from the built-in language gate commands + manifest checks. See
 /// `docs/decisions/2026-06-22_check_manifest_single_source_of_truth.md`.
 pub mod credentials;
+pub mod dep_scope;
 pub mod dep_upgrade_groups;
 /// A10: a finding the engine throws out is kept, marked and left out of the client export, never
 /// deleted. See the module doc comment.
@@ -2898,6 +2899,8 @@ async fn onboard_audit(
         }
         // The tool causes are decided after the group reviewer, which re-sorts the rows of a rule.
         settle_tool_causes(&mut report, corpus.as_ref());
+        // A development-only advisory is lowered before the Fixes are grouped (#692).
+        dep_scope::settle_dependency_scopes(&mut report, &sources);
         dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
         // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
@@ -3725,6 +3728,8 @@ pub(crate) async fn start_audit_job(
             // The tool causes are decided after the group reviewer, which re-sorts the rows of a
             // rule.
             settle_tool_causes(&mut report, corpus.as_ref());
+            // A development-only advisory is lowered before the Fixes are grouped (#692).
+            dep_scope::settle_dependency_scopes(&mut report, &sources);
             dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
             // The run is complete when no part failed or was left out; a scan that is not can be

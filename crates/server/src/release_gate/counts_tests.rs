@@ -2662,3 +2662,55 @@ fn a_held_fixs_ticket_opens_with_the_decision_line_and_an_ordinary_one_does_not(
         "an ordinary ticket carries no such line"
     );
 }
+
+// ── Development-only advisories (#692) ───────────────────────────────────────────────────
+
+#[test]
+fn a_lowered_development_advisory_keeps_the_counts_balanced_and_is_stated_in_the_package() {
+    // Two packages, two advisories each, all high. `qs` ships; `glob` is development-only.
+    let mut report = lockfile_report(&["qs", "glob"]);
+    for f in &mut report.findings {
+        f.repo = "acme/portal".to_string();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("package-lock.json"),
+        r#"{ "lockfileVersion": 3, "packages": {
+            "": { "name": "acme-portal" },
+            "node_modules/qs": { "version": "1.0.0" },
+            "node_modules/glob": { "version": "1.0.0", "dev": true } } }"#,
+    )
+    .unwrap();
+    let sources = vec![("acme/portal".to_string(), dir.path().to_path_buf())];
+    assert!(crate::dep_scope::settle_dependency_scopes(
+        &mut report,
+        &sources
+    ));
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
+    let lowered = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == "medium")
+        .count();
+    assert_eq!(lowered, 2, "the two development-only advisories are medium");
+    let (entries, report_json) = export_of(report);
+    assert_eq!(report_json.counts.rows.dependency, 4);
+    // The gate recounts every surface from the same rows and finds the counts balanced.
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+    // The JSON states what the severity was and why it changed.
+    let where_found: Vec<&String> = entries
+        .iter()
+        .filter(|(_, v)| {
+            String::from_utf8_lossy(v)
+                .to_ascii_lowercase()
+                .contains("severity lowered from high to medium: development-only package")
+        })
+        .map(|(n, _)| n)
+        .collect();
+    assert!(
+        !where_found.is_empty(),
+        "the original severity is stated beside the new one: {:?}",
+        entries.keys().collect::<Vec<_>>()
+    );
+}
