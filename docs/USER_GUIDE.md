@@ -1736,10 +1736,18 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   possible-duplicate check read every repository at once, so they wait until every repository's
   finder and fix text are complete; a resume runs them once, over all of them. **After an outage
   stop nothing is exported**, not even with `--internal`: the run is saved, the command exits 6 and
-  says "nothing exported", and `--resume` finishes it.
+  says "nothing exported", and `--resume` finishes it. This holds wherever the stop comes, the group
+  review and the possible-duplicate check included. Nothing else runs after the stop either: the
+  preview checks, the runtime end of life check and the dependency audit are noted as not run, and
+  the resume runs them. The line on the error output names why the run stopped: the service could
+  not be reached, it kept answering that it was over its rate limit, or it refused the request for
+  billing.
 - **A client export is refused** while any part failed or did not run. Nothing is written and the run
   stays resumable. With `--internal` (and no outage stop) an export is still written but is **marked INTERNAL INCOMPLETE**
-  (on the cover, in `json/inspection.json` and in the README) and is **not for a client**. The release gate
+  (on the cover, which is the PDF's first page, in the first row of every workbook sheet, in
+  `json/inspection.json` and in the README) and is **not for a client**. The marking names every
+  part that failed or did not run, by repository and part, so the export can never be mistaken for
+  a finished run (PO ruling, 2026-12-01). The release gate
   refuses any package that carries that marking ("this package records an inspection that did not run
   to completion, so it is not for a client"), so an incomplete package cannot pass as a client one.
 - The scan screen shows an **Incomplete: N pass(es) or stage(s) did not run** banner (a compact line
@@ -3176,7 +3184,9 @@ cancel is printed with its id and listed in the failure report beside the ledger
 canceled"): cancel it by hand in the Anthropic console, since it may still run and be billed. If
 the stop is slow (the service is slow to answer a cancel), press Ctrl+C again to exit at once with
 code 130. A cancel the service has not answered within 7 seconds is listed as not canceled, and the
-command never waits past 10 seconds after the first Ctrl+C or SIGTERM. The
+command never waits past 10 seconds after the first Ctrl+C or SIGTERM. After a stop nothing is
+exported, internal or for a client, even when the last stage finished during those seconds. A
+stopped `--recheck-saved` names its run for `--resume` and writes its failure report like any run. The
 app's Stop does the same for a scan the app started: nothing is sent after it and a call that is
 waiting for the network sends nothing more.
 

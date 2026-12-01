@@ -4279,7 +4279,7 @@ key). Row parity does not re-run `req_d2`'s count reconciliation at runtime.
 | 10 | The runtime and framework end-of-life audit, the dependency audit (OSV), the KEV and EPSS enrichment | `runtime_audit`, `dep_audit`, `vuln_intel` | none | ledger stage `dependency-audit-merge` |
 | 11 | The evidence of violation gate, then the corpus severity bounds over the final rows | `apply_evidence_gate`, `apply_scan_severity_bounds` | none | ledger stage notes |
 | 12 | The group reviewer (stage 2, section 6g). Skipped where the compliance gate blocked the AI review. | `group_review::review_scan_report` | one call per rule group | `checkpoints/`, stage telemetry |
-| 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
+| 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part; an outage stop that trips during it stops the run like any stage's. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
 | 14 | Settle the tool causes after the group reviewer has re-sorted the rows | `settle_tool_causes` | none | nothing |
 | 15 | Save the incremental baseline. In `camerata inspect` only when nothing failed and the finder was the engine finder (`inspect_cmd.rs`). The app stores it after every scan with no such condition, in a different file: `scan_cache.put` in `crates/server/src/lib.rs` writes `<data dir>/camerata/scan-cache.json`, one store keyed by project id, and only when there is an active project (`<data dir>` is `CAMERATA_DATA_DIR`, else the platform data directory, `app_dirs::camerata_dir`), so the next engine finder scan with the default incremental setting re-audits only the changed files. **The agent finder is never incremental:** the app reads the stored baseline only when `uses_prior_manifest(incremental, finder)` is true (`incremental && finder != Agent`, `crates/server/src/lib.rs`, both scan entry points), so an Agent run that asks for an incremental scan runs in full, with no prior manifest; and `camerata inspect` refuses an agent run when an earlier baseline exists unless `--full` is given. The stored baseline is still written after an agent run, and a later engine finder run can read it. Record the working tree as it now stands in the run. | `save_manifest`, `record_tree_end` | none | `camerata inspect`: `<state>/<key>.cache.json`; the app: `<data dir>/camerata/scan-cache.json`; both: `tree_at_end` in `run.json` |
 | 16 | Render the ledger summary. Write the ledger and the failure report, before the seal. | `render_ledger_summary`, `failure_report::write` | none | `<key>.ledger.json`, `<key>.failures.json` and `.md` |
@@ -4556,7 +4556,20 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   export is written at all, `--internal` included (issue #582, EM review round 2): the pipeline
   saves the run as incomplete before the export phase and returns an outcome with nothing exported
   (`export_zip_bytes` 0, the summary says "nothing exported"), exit 6; a client run is refused as
-  before. On a resume, a group review
+  before. A stop that trips inside a run-wide stage is folded into the report and ledger by the
+  stage itself: the group reviewer's `fold_spend_into_report` and the possible-duplicate check's
+  own fold (`possible_duplicate::check`, EM review round 2), so the export gate reads it. The
+  scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
+  asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
+  surface); each leaves one run note. The stderr stop line (`inspect_cmd::outage_stop_line`)
+  names the trigger's own phrase (`OutageTrigger::phrase`).
+* **Older run folders.** Before round 3 the stage resent a canceled or expired batch row in the same
+  process, as a batch of its own; now the journal resends such a row on a resume
+  (`StoredRow::needs_resend`). So a folder an older build wrote is not paid twice, the journal's
+  submit first adopts a fetched, unlinked batch of the very same requests (every custom id among
+  the items, and the hash of those items its key) that holds a paid answer for a row it would send
+  again, and links it as the chain's follow-up (`journal::adopt_earlier_answers`). A store-only
+  rerun or recheck finds the reply the same way. On a resume, a group review
   batch an earlier process submitted over a partial repo set is never absorbed, and every item
   fetched from a stale batch is metered on the ledger and against `--max-cost-usd`, matched or not
   (`stage_batch.rs`, `group_review.rs`).
@@ -4566,8 +4579,12 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   export of an incomplete run is refused before anything is built, with the message "This
   inspection did not run to completion, so it cannot be exported for a client", and exit code 4
   (spend limit) or 6 (anything else, an outage stop included). An `--internal` run writes the export and marks it
-  INTERNAL INCOMPLETE (the README line, `manifest.json` `inspection.run_incomplete` and a marking in
-  `json/inspection.json`). The release gate refuses such a package for a client even when the files are
+  INTERNAL INCOMPLETE (the README line, `manifest.json` `inspection.run_incomplete`, a marking in
+  `json/inspection.json`, the PDF's cover and the first row of every workbook sheet). The marking
+  (`report_export::internal_incomplete_marking`) names every part that failed or did not run, by
+  repository and part (PO ruling on #582, 2026-12-01). On a sheet it takes row 1 and the sheet's own
+  rows move down by one, links included; the gate's grid reader (`archive::xlsx_sheet_grid`) drops
+  that row, so every check reads the sheet as it reads an unmarked one. The release gate refuses such a package for a client even when the files are
   edited by hand (`incomplete_run_problems`).
 * A resume (`camerata inspect --resume`) sends again only what is not stored as good (section 14).
 
@@ -5674,7 +5691,12 @@ reply), and the command exits 130 or 143. Any stop wakes a call asleep in a netw
 once, the agent finder's included. A part refused after the run's own stop names its reason (the
 provider not reached, a rate limit that would not clear, billing). The process is gone within
 `STOP_EXIT_WINDOW` (10 seconds) of the first signal: past it, the listener's thread exits with the
-same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143).
+same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143). A run that
+finishes inside the drain window exports nothing: the pipeline reads `RunControl::is_stopped`
+before the export phase and saves the run as incomplete ("the operator stopped the run, so nothing
+was exported"), internal and client runs alike. The control keeps the id of the run it last held
+(`RunControl::last_run_id`), and the recheck sets the run's ledger file on it, so a stop that lands
+after a recheck let go of its folder still names the run and writes its failure report.
 
 **What it prints.** `camerata inspect: wrote <path> (<bytes> bytes), backend: <api|cli>, findings:
 <n>`; `release gate: passed (<n> checks)`; `integrity ledger: <path>`; the token and cost report; the
