@@ -829,6 +829,7 @@ pub(crate) fn finding_ref(
         repo: f.repo.clone(),
         path: f.path.clone(),
         line: f.line,
+        place_subject: crate::review_tree::place_subject(f).to_string(),
         severity: severity.to_string(),
         headline,
         why_waiting: None,
@@ -1016,11 +1017,11 @@ pub(crate) const NOT_ASSESSED_LINE: &str =
     "Team, process and roadmap were not assessed; this inspection reads the code.";
 
 /// The first method paragraph, for the finder that ran.
-pub(crate) fn deterministic_note_for(finder: FinderRan) -> String {
+pub(crate) fn deterministic_note_for(finder: FinderRan, pruned_searched: Option<bool>) -> String {
     format!(
         "{} {}",
         deterministic_checks_note(finder),
-        crate::onboard::files::inspected_types_sentence()
+        crate::onboard::files::inspected_types_sentence(pruned_searched)
     )
 }
 
@@ -1071,12 +1072,13 @@ fn read_in_person_sentence(review: &ReviewCounts) -> String {
             .to_string();
     }
     let clause = if review.every_critical_and_unsure_decided {
-        ", including every critical problem and every problem the review marked unsure"
+        " Every critical problem and every problem the review marked unsure was shown to me and \
+         decided, on its own or together with the other problems of its fix."
     } else {
         ""
     };
     format!(
-        "I reviewed {n} {} in person{clause}. The rest were checked by the engine against the \
+        "I reviewed {n} {} in person.{clause} The rest were checked by the engine against the \
          code; the {} column of the {} sheet shows which.",
         v::places_word(n),
         v::H_REVIEWED_IN_PERSON,

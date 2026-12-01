@@ -511,9 +511,12 @@ runner's shape (one runner per supported language):
   scripts. Both failures map to `LAYER2-JS-CHECKS-1`.
 - `PythonCheckRunner` — isolates deps in a `.camerata-venv` (`python3 -m venv`),
   installs from the repo's manifest (`pip install -r requirements.txt`, or
-  `pip install -e .` for `pyproject.toml`/`setup.py`), then runs the venv-local
-  `ruff check .` and `pytest`. Failures map to `LAYER2-PY-CHECKS-1`. (A
-  `Pipfile`-only tree fails closed: pipenv is not auto-invoked.)
+  `pip install -e .` for `pyproject.toml`/`setup.py`), then runs Camerata's pinned
+  `ruff check .` (by absolute path, from the provider the server registers with
+  `multilang::set_ruff_provider`, #587) and the venv-local `pytest`. Failures map to
+  `LAYER2-PY-CHECKS-1`. (A `Pipfile`-only tree fails closed: pipenv is not
+  auto-invoked. With no ruff provider, or a ruff that cannot be provisioned, the check
+  fails closed too.)
 - `GoCheckRunner` — `gofmt -l .` (non-empty stdout = unformatted), `go vet
   ./...`, `go test ./...`. Failures map to `LAYER2-GO-CHECKS-1`.
 - `RubyCheckRunner` (manifest `Gemfile`) — `bundle install` + `bundle exec rubocop`
@@ -532,10 +535,13 @@ Python, Go, Ruby, Java, C#). See
 
 **Repo-pinned toolchain.** Linter/test versions come from the REPO's
 lockfile/manifest, never baked into Camerata: `npm run lint` resolves the repo's
-`node_modules` binaries, `ruff`/`pytest` are the venv-local ones, Go and Rust are
+`node_modules` binaries, `pytest` is the venv-local one, Go and Rust are
 pinned by `go.mod` / `rust-toolchain`. The effect is that layer-2 runs the SAME
 toolchain as the repo's CI (layer-4). See
-`docs/decisions/2026-06-21_layer2_repo_pinned_toolchain.md`.
+`docs/decisions/2026-06-21_layer2_repo_pinned_toolchain.md`. The one exception is
+`ruff` (#587, owner ruling): Camerata provisions every scan tool itself, so the
+Python check runs the pinned ruff from the tooling folder, never the venv's or one
+on `PATH`.
 
 **Polyglot composition.** `runner_for_worktree(worktree)` is the single
 injection point the fleet and po-demo use in place of the old hardcoded
@@ -2328,14 +2334,14 @@ Mechanism:
 > indistinguishable from a clean one; and the bundled config loads the parser and
 > every plugin by BARE SPECIFIER, which cannot express either path mistake.
 
-**Auto-provisioning (semgrep and eslint).** `crates/server/src/tool_provisioning.rs`
-auto-provisions semgrep and eslint into `<dirs::data_dir()>/camerata/tooling/` on
-first scan use:
+**Auto-provisioning.** Every preview tool except clippy is provisioned by Camerata
+itself at a pinned, checksummed version (see "Tool provisioning" below for the pins,
+the sources and the tool set). The eslint workspace in detail:
 
-- **semgrep** — requires `python3` on PATH; creates a venv
-  (`<tooling>/semgrep-venv/`), installs via pip. Health probe: `semgrep
+- **semgrep**: a venv made from the pinned CPython (`<tooling>/semgrep-venv/`), pip
+  `--require-hashes` from `assets/semgrep/requirements.txt`. Health probe: `semgrep
   --version` exit 0. Idempotent (probe short-circuits on subsequent calls).
-- **eslint** — requires `npm` on PATH; creates `<tooling>/eslint/` with an exact-version
+- **eslint**: runs on the pinned Node.js; creates `<tooling>/eslint/` with an exact-version
   `package.json` and the committed `assets/eslint/package-lock.json`, and runs
   `npm ci --prefer-offline`, so the whole tree (not just the majors) is the same on every
   machine; installs every package in `ESLINT_NPM_PACKAGES` (exact versions, `eslint`,
@@ -2364,12 +2370,12 @@ The **eslint config** is bundled at
 `crates/server/assets/eslint/camerata.config.mjs` (ESLint v9 flat config; enables
 corpus-cited rules, configures `@typescript-eslint/parser` for TS files).
 
-**Fail-soft when `python3` / `node` is absent.** Provisioning returns
-`Result<PathBuf, ProvisionError>` — never panics. `run_one_tool` maps `Err` to an
-`anyhow::Error` which `run_scan_tools` catches and converts to a `CoverageNote`
-(not a findings row); the scan continues with other tools unaffected. Ruff and
-Clippy are not provisioned (ruff is a common static binary; clippy ships with the
-Rust toolchain).
+**A provisioning failure stops the run.** No tool needs a `python3` or `node` of the
+machine's. Provisioning returns `Result<PathBuf, ProvisionError>` and never panics; a
+failure before the run refuses it before any model call, and a failure mid-run stops
+it (`scan_tools::ToolProvisioningStop`, #582). It is never a coverage note. Clippy is
+the one preview tool not provisioned (it builds with the repository's own Rust
+toolchain).
 
 The `Finding` shape has two `#[serde(default)]` back-compatible fields: `preview:
 bool` and `preview_tool: Option<String>`. A preview finding is **deterministic but
@@ -3599,8 +3605,12 @@ thing:
 
 - **The PDF** is the SUMMARY. It does not need every row, and omitting rows is not
   a PDF fault. `report_export::build_report_json` produces `AuditReportJson`;
-  `compile_pdf` shells `typst compile` over
-  `crates/server/templates/audit_report.typ`. No model call is made in the export
+  `compile_pdf` runs `typst compile` over
+  `crates/server/templates/audit_report.typ`, with the pinned Typst 0.15.0 from the
+  tooling folder by its absolute path and the child `PATH` (#587,
+  `pinned_tools::typst_for_report`), provisioned on first use; never a `typst` on the
+  user's `PATH`. In a cargo test process with no pinned Typst installed the export runs
+  the test machine's own `typst`, because a test may not download. No model call is made in the export
   path, so it is deterministic and reproducible. Styling follows the W27 brand guide
   (`docs/design/2026-10-27_pdf-brand-guide.md`): the colour, type and size tokens sit
   at the top of the template. The fonts (Inter for text, JetBrains Mono for code, SIL
@@ -3868,6 +3878,50 @@ collected its own cache as source on the next scan. It is now `<state dir>/<key>
 see section 6i, and `inspect` prints its path as `integrity ledger:`.) The write is
 best-effort and never fails the inspection.
 
+### The two accounting rules, and what a miss does
+
+Two checks run on every inspection and decide whether it is complete. Both live in
+`crates/server/src/scan_ledger.rs`.
+
+**1. The stage equation.** Every instrumented stage records `StageLedgerEntry`
+(`record_stage_for_repo`, per repo for a stage that runs once per repo, such as `collapse-identical`,
+`group`, `stack-exception-filter`): the rows in, the rows out and a named disposition for every row that
+did not come out as its own row (`merged_into`, `routed_held`, `routed_informational`, `deduped`, and the
+labelled `other` bucket) or that the stage added (`added`, for the tool preview merge, the dependency
+audit, the evidence gate). The identity, in both directions:
+
+```text
+rows_in + added_total == rows_out + accounted_total + unaccounted
+```
+
+`unaccounted` is computed by the ledger as the remainder, never supplied by the stage, so a stage
+cannot claim a clean reconciliation it did not prove. A stage with `unaccounted > 0` is disclosed
+(`stage_disclosure`): a failed pass named `pipeline integrity (<stage>)` of class `Content`, with the
+sentence "N of M row(s) entering this stage have no recorded disposition", against the repo the stage
+ran over. The console summary marks the stage `!! UNACCOUNTED`. The group reviewer is recorded as a
+stage sample and removes nothing; the Fix merge and the place merge are recorded as blocks
+(`fix-merge`: sub-groups in equal Fixes out plus those folded; `place-merge`: problem rows in equal
+places out plus rows carried), not as stages, and their integrity is a property of the block
+(`is_integral`).
+
+**2. The convention accounting.** For every (repo, rule with options) the scan records the finder rows
+that cited the rule and splits them (`ConventionLedgerRule`): `departures + conforming + unknown ==
+finder_rows`. That sum is true by construction; the independent check is
+`ConventionsBlock::check_finder_rows_kept`: every finder row a convention record counted must still be
+in the final rows, or absorbed into one as an `also_locations` place or a collapsed `flagged_by` source
+of a final row, or in the rows set aside (`discarded`). Rows match by site key, else by repo, path, line
+and rule. A row that is in none of those was lost between tagging and the report. Each lost row is
+counted in `lost_finder_rows`, and the first is named in a failed pass `pipeline integrity (convention
+accounting)` (`convention_accounting_failure`), again of class `Content`.
+
+**What a miss does.** Both disclosures are failed passes, and a failed pass makes the run incomplete
+(`ScanReport::incomplete_reasons`): `camerata inspect` exits 6, a client export is refused before the
+package is built, an internal export is written and marked INTERNAL INCOMPLETE, and the run stays
+resumable. No row is dropped or hidden because of a miss, and the disclosure is worded for the
+operator. A recheck of a saved run (section 6k) re-runs the convention accounting and replaces its
+stored failure with this build's result; the stage equations it does not run again. The integrity gate
+below is the separate, after-the-fact reading of the same ledger.
+
 ### `camerata integrity-gate`
 
 ```
@@ -3962,7 +4016,7 @@ this script is deliberate duplication. The point is that the signal is NAMED and
 FIRST rather than buried among thousands of other tests: these are the checks whose
 failures are the expensive kind, and a developer who has just changed the merge or
 an exporter should be able to ask the one question that matters in two seconds. It
-runs in CI as its own named step, ahead of the full test gate
+runs in CI as its own named job, in parallel with the test gate
 (`.github/workflows/ci.yml`).
 
 `--include-known-red` exists for the next deliberately-`#[ignore]`d measurement.
@@ -4032,8 +4086,8 @@ The deterministic floor and checkers still read RAW code (they must find the sec
 **The gate** (`server/src/release_gate.rs`). `build_product_package` is the one assembly of a
 product export and `release` is the ONLY function that returns zip bytes (HTTP `export_product`,
 `camerata inspect --export` and the sample generator all use it; source-grep tests pin
-`build_product_zip(` and `compile_pdf_from_data(`). `release` zips, then runs **19 checks** (`CheckId::ALL` in `crates/server/src/release_gate/report.rs`,
-updated 2026-11-19; the first version had nine) over the archive it built and over the package's own
+`build_product_zip(` and `compile_pdf_from_data(`). `release` zips, then runs **21 checks** (`CheckId::ALL` in `crates/server/src/release_gate/report.rs`,
+updated 2026-11-28; the first version had nine) over the archive it built and over the package's own
 rows. The label is what the operator reads in `[brackets]` and in the "Release checks" line:
 
 | # | Check (label) | What it holds |
@@ -4049,14 +4103,34 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`), and a group decision leaves them out, so each is decided in person (outside review item 2) |
+| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rule corpus). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). How each route loads the rule corpus: the decision route, apply-to-kept and the remediation work set load it strictly (`load_review_corpus_strict`: a missing directory, a rule file that does not parse or a folder with no rules is an error, a 503 `corpus_unavailable` with nothing recorded); the export-gate route loads it leniently but reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads load it leniently and report nothing, because they show counts and marks and feed no write; the export itself keeps its own lenient load. Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
 | 16 | unsynced reviewer changes | the review screen holds no change the decision store has not accepted (an undo whose revoke has not landed would export the decision the reviewer took back) |
-| 17 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each, the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
-| 18 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 19 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
+| 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
+| 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each, the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
+| 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
+| 20 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
+| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders, or a repo's clone folder. A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+
+**Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
+warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
+(`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
+text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
+(10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
+content part of finding content (6), client text style (19), and the incomplete run refusal inside the
+manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
+tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
+the rest of the manifest check, provenance (with the rule that an internal README carries the
+provenance lines), unsynced reviewer changes (16), one fix per row, internal notes kept out and
+operator paths kept out.
+
+**The headless export.** `camerata inspect` has no reviewer, so its package carries no decisions
+(`json/decisions.json` holds none). A client export with any critical, unsure, unverified, restored,
+split-out or split-rule row is therefore refused by the gate and `inspect` exits 3 by design: those rows
+need a decision that only the review screen can record. An internal run (`--internal`) is released with
+`release_internal` and skips those checks.
 
 The
 comparison logic is production code the export tests call. A refusal is a `GateFailure`: its
@@ -4081,7 +4155,6 @@ file and an unexpected one). `<stem>` is `camerata-inspection-{repo}-{sha}`.
 | `manifest.json` | the list of files with a checksum for each, written last over the final bytes (it never lists itself), and the provenance |
 | `csv/<dataset>.csv` and `json/<dataset>.json` | one pair for each of eight datasets (`DATASETS`): `all-findings`, `deviations`, `conventions`, `not-assessed`, `dependencies`, `false-positives`, `coverage`, `rules-applied`. `all-findings` holds the same rows as `json/inspection.json`, flat. |
 | `csv/tickets.csv` | one ticket for each fix that still has places to change, with columns for a Jira, Linear or GitHub Issues import (title, description, priority, labels, estimate, group id, places, place list). A place ruled out or accepted as a risk is on no ticket. No JSON sibling. |
-| `csv/triage-log.csv` | optional and off by default; admitted when present |
 
 An internal package (`--internal`, `ReportOptions.internal`) is the operator's own review copy. It
 carries what the client package must not: the review flags (Possible false positive, a column in the
@@ -4160,7 +4233,7 @@ key). Row parity does not re-run `req_d2`'s count reconciliation at runtime.
 | 12 | The group reviewer (stage 2, section 6g). Skipped where the compliance gate blocked the AI review. | `group_review::review_scan_report` | one call per rule group | `checkpoints/`, stage telemetry |
 | 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
 | 14 | Settle the tool causes after the group reviewer has re-sorted the rows | `settle_tool_causes` | none | nothing |
-| 15 | Save the incremental baseline. In `camerata inspect` only when nothing failed and the finder was the engine finder (`inspect_cmd.rs`). The app stores it after every scan with no such condition, in a different file: `scan_cache.put` in `crates/server/src/lib.rs` writes `<data dir>/camerata/scan-cache.json`, one store keyed by project id, and only when there is an active project (`<data dir>` is `CAMERATA_DATA_DIR`, else the platform data directory, `app_dirs::camerata_dir`), so after any app scan, an agent finder scan included, the next scan with the default incremental setting hands the agent finder only the changed files, or skips the AI review as "fully cached" when nothing changed (`onboard.rs`). Tick "Full scan (ignore incremental cache)" to review everything. Record the working tree as it now stands in the run. | `save_manifest`, `record_tree_end` | none | `camerata inspect`: `<state>/<key>.cache.json`; the app: `<data dir>/camerata/scan-cache.json`; both: `tree_at_end` in `run.json` |
+| 15 | Save the incremental baseline. In `camerata inspect` only when nothing failed and the finder was the engine finder (`inspect_cmd.rs`). The app stores it after every scan with no such condition, in a different file: `scan_cache.put` in `crates/server/src/lib.rs` writes `<data dir>/camerata/scan-cache.json`, one store keyed by project id, and only when there is an active project (`<data dir>` is `CAMERATA_DATA_DIR`, else the platform data directory, `app_dirs::camerata_dir`), so the next engine finder scan with the default incremental setting re-audits only the changed files. **The agent finder is never incremental:** the app reads the stored baseline only when `uses_prior_manifest(incremental, finder)` is true (`incremental && finder != Agent`, `crates/server/src/lib.rs`, both scan entry points), so an Agent run that asks for an incremental scan runs in full, with no prior manifest; and `camerata inspect` refuses an agent run when an earlier baseline exists unless `--full` is given. The stored baseline is still written after an agent run, and a later engine finder run can read it. Record the working tree as it now stands in the run. | `save_manifest`, `record_tree_end` | none | `camerata inspect`: `<state>/<key>.cache.json`; the app: `<data dir>/camerata/scan-cache.json`; both: `tree_at_end` in `run.json` |
 | 16 | Render the ledger summary. Write the ledger and the failure report, before the seal. | `render_ledger_summary`, `failure_report::write` | none | `<key>.ledger.json`, `<key>.failures.json` and `.md` |
 | 17 | Seal the report. After this no row can be added. | `ScanReport::seal` | none | nothing |
 | 17b | After the seal and before the release gate: write the rewrite advisory. With the agent finder, also write the finder run record and any `--compare-with` note. | `rewrite_advisory::write`, `finder::write_finder_run` | none | `<key>.rewrite_advisory.*`, `<key>.finder-run.json`, `<key>.run-difference.md` |
@@ -4183,10 +4256,178 @@ skips every model call in this table and keeps the free steps.
 | Architectural checkers | The deterministic checkers (migration replay and the rest) that an armed rule needs | none |
 | Clone candidates | The duplicate-code candidates, then the clone judge answers them in batches of 16 (`clone_advisory::BATCH_SIZE`). Runs only when a clone rule is selected. | the clone judge model |
 | Finder | Either the engine finder (the next table) or the agent finder (section 6e). It replaces `audit_repo` as a whole. | scan and calibration models, or the finder model |
-| Merge | Same-rule same-place dedup, collapse of identical rows, the review tree's grouping | none |
+| Merge | Same-rule same-place dedup (`dedup_findings_keep_max_severity`), then `collapse_identical` (identical rows fold into a survivor and stay on its `flagged_by`), then `group_semantic` (writes `group_path`, `group_role` and `possible_duplicate_of`, removes nothing). Section 6l. | none |
 | Severity bounds | `apply_scan_severity_bounds` (section 6h) | none |
 | Fix stage | One concrete fix per row (`generate_fix_specifics_in`). Runs as batches when the run is a batch run. The rule's own authored fix replaces a fix the checks turn down, and the row is labelled a Standard fix (section 14). | the fix model |
-| Evidence check | Open each row's file and look for the quoted code near its line. A row where it is not found is marked `evidence_unverified` and held, never dropped. | none |
+| Evidence check | Open each row's file and look for the quoted code within 3 lines of its line. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
+
+### Where each stage is documented
+
+The table above is the order of `camerata inspect`. This table maps every stage of the pipeline, and
+the parts that sit beside it, to the section that explains how it works. (The numbers are the audit's
+stage numbers, not the steps above.)
+
+| Stage | Section |
+|---|---|
+| 0 argument checks and the client lock | 6d step 0, 6f "The client lock" |
+| 0a `--plan-only` | 6k |
+| 1 to 3 repos, state paths, stack detection, rule selection, backend and mode | 6d steps 1 to 4, 6j "The two backends" |
+| 4 price check and pre-flight | 6j |
+| 5 run store and engine pin | 14 "Layout", "Resume rules" |
+| 6 file walk, scope and counting | 6 "Gitignore-aware file walking", 6i (excluded by agreement) |
+| 7 deterministic floor | 6 "`onboard.rs` deterministic scan" |
+| 8 architectural checkers | 6 "Mechanical and architectural rules in the scan" |
+| 9 clone check | 6 "The clone detector and the Wave C clone rules"; the recheck redo path in 6k |
+| 10 redaction for the model | 6c, 6e "Secret redaction before the model sees code" |
+| 11 agent finder | 6e |
+| 11' engine finder | 6d "The engine finder", 6 "`ai_audit.rs`" |
+| 12 collapse, 13 grouping pass | 6l |
+| 14 severity bounds | 6a "Severity: an authored floor and two ceilings", 6h "The severity line" |
+| 15 fix text | 6d "The fix stage", 14 "Standard fixes (D8)" |
+| 16 evidence check | 6d "The evidence check" |
+| 17 Fix merge and place merge | 6l |
+| 18 external tool previews, tool provisioning | 6 "Scan-time deterministic preview", 6d "Tool provisioning" |
+| 19, 19a runtime and dependency audits, evidence gate | 6a, 6d steps 10 and 11, 6m (dependency Fixes) |
+| 20 group reviewer | 6g, 6l |
+| 21 duplicate check | 6h |
+| 22 settle tool causes | 6h "One cause per problem" |
+| 23 ledger and integrity accounting | 6b "The two accounting rules" |
+| 24 failure report, seal, site keys, Patterns across services | 6a "The report seal", 6l |
+| 25 package build | 6a "The client deliverable", 6c "What is in the product package" |
+| 26 release gate | 6c "The gate" |
+| 27 finish and exit codes | 6i "Exit codes of `inspect`", 14 |
+| batch mode, stage checkpoints | 6d "Batch mode and stage checkpoints" |
+| spend limit, cost checkpoint | 6j |
+| resume, rerun, recheck | 14, 6k |
+| key reader (#574) | 7 "Stable key reader (#574)" |
+
+### The fix stage (`ai_audit/fix_stage.rs`)
+
+One fix is written for each row by `generate_fix_specifics_in`, from the row's quoted code and 8
+lines of the file on each side of it. The model is the fix model (`resolve_fix_model`: the explicit pick, else
+Haiku 5.5 while `fix_on_haiku` is on, else the calibration model, else the scan model) at effort `low`
+(`FIX_STAGE_EFFORT`). Rows go in batches of `FIX_BATCH_SIZE` (25) calls through the shared stage runner,
+as a Message Batch on a batch run. Every returned fix is self-checked: an identifier the fix names must
+occur in the evidence given for that row (identifier grounding), it must not contradict the row's own
+detail, and it must not leak the method. A row whose fix fails is sent again with a note saying what was
+wrong, in up to `MAX_FIX_REGENERATIONS` (2) rounds, then once alone (the single row round). A row
+whose model call failed in transport gets one more try at the end of the stage. With `fix_prefilter` on,
+a row with no surrounding code to ground a model fix in (line 0, or a file that is not among the scanned
+files) and a rule that has an authored fix is given the rule's own fix without a call.
+A row the model answered and the checks turned down in every round is not a failed part: it ships the
+rule's own fix instantiated against the row's identifiers, labelled a Standard fix (section 14, D8).
+Work that never ran (a transport failure, the spend limit, an outage stop) stays a failed part. The
+stage resumes per site key (`fix_<repo>`).
+
+### The evidence check (`onboard/evidence_check.rs`)
+
+`verify_and_record` runs over a repo's finished rows, before they join the report. For each row with a
+quoted snippet it opens the file from the scanned tree and asks whether the snippet, with whitespace
+normalised (every run of whitespace becomes one space, ends trimmed), occurs within
+`EVIDENCE_WINDOW_LINES` (3) lines of the row's cited line, on either side. The model counts lines badly,
+so one or two lines off is the usual honest error; further than three the quote is not where the row
+says. A row where it does not is marked with the `evidence_unverified` capture (a sentence saying why).
+It is held for review, never dropped, and its text is never changed. The release gate refuses to export
+it without a reviewer decision (section 6c, check 7).
+
+Exempt kinds (`Exempt::ALL`, one list): a row with no snippet, a row that cites no line (line 0), an
+informational row (a convention, no convention or not assessed), a dependency advisory (its snippet is
+`package@version`) and an outside tool's row whose snippet is the tool's own message. The exemption is
+for the quote only: a row that cites a file that is not there is held even when exempt, and so is a
+model-written row on a file that exists but was not among the admitted files (the disk fallback is for
+deterministic rows only). A file that was not among the scanned files (over the scan's size cap, or
+unchanged on an incremental run) is opened from disk up to 8 MiB. An absorbed site (`also_locations`) is
+checked too, and a failing one marks its row. A collapse never launders the mark: the survivor takes it
+(section 6l). The counts go to the ledger (`record_evidence_check`).
+
+### Batch mode and stage checkpoints
+
+`resolve_scan_mode` picks the mode: a Message Batch on the API backend unless forced to real time or
+`batch_default` is off, real time on the `cli` backend (it has no batches API). Batching is by stage:
+
+| Stage | Can batch | How |
+|---|---|---|
+| Scan passes (engine finder) | yes | `batch_mode::submit_round` |
+| Alternatives, detail regeneration, calibration (engine finder) | yes | `stage_batch::run_stage` |
+| Fix generation | yes | `run_stage` |
+| Group reviewer, and its rule-level summary | yes | `run_stage`, `mode_and_api(llm, cfg.batch && !cfg.cli_backend, ..)` |
+| Possible-duplicate check | yes | `run_stage` (section 6h) |
+| The agent finder | never | a live conversation with tools |
+| The clone judge | never | `clone_advisory`, real time |
+| The deep tier | never | real time |
+
+`run_stage` is the one loop for every post-scan stage: one request for each item, sent as a batch or in
+parallel (`Parallel`: adaptive concurrency, a 429 or an overloaded answer halves the permits and holds
+new requests for the provider's `retry-after`, fifty successes give one back, and a rate limit that lasts
+the whole of `rate_limit_deadline`, six hours by default, fails the item). Every item ends absorbed,
+resumed or failed with a class and a reason; nothing is skipped silently. Every request passes
+`ensure_request_fits` and a request that does not fit is a failed part, never sent and never cut. A
+batch is split by request-body bytes (`MAX_BATCH_BODY_BYTES` 192,000,000, a quarter below the API's 256
+MB limit) and by the API's per-batch item cap (`BATCH_CAP`, 100,000), each sub-batch is gated by the spend limit and the outage
+stop before it is submitted, and a poll tick touches the job.
+
+With the run's checkpoint folder in scope a stage writes three files under `<run>/checkpoints/`, named
+for the stage (a stage that runs on two repos uses two names, `fix_<repo>`):
+
+| File | Holds |
+|---|---|
+| `<stage>.jsonl` | one line for each absorbed item, keyed by its site key (or by the item id), with the usage it was billed and the reply text it was absorbed from |
+| `<stage>.batches.json` | every batch the stage submitted, with the item keys it carries and whether its rows have all been dealt with |
+| `<stage>.intents.json` | the intent to submit, written before `submit` is called, so a batch the provider accepted but whose id was never saved is recognised on resume as possibly orphaned |
+
+A resume reads them: an absorbed item is not sent again (its usage is put on the meter, so the ledger
+never shows a zero-token stage), a batch that has not settled is polled and fetched by id and **never
+submitted again**, and only an item with no result and no live batch is sent. A stage whose item is one
+call about several findings (detail regeneration and fix generation) resumes finding by finding through
+`resume_held`, because the new run need not build the same calls. A rerun (section 6k) reads no
+checkpoint but the finder's.
+
+### Tool provisioning (`pinned_tools.rs`, `tool_provisioning.rs`)
+
+Camerata is self-contained (#587): every scan tool, every runtime a tool needs and Typst are
+downloaded on first use into `<data dir>/camerata/tooling/` (`CAMERATA_TOOLING_DIR` overrides it),
+each at a pinned version, checked against a SHA-256 built into Camerata before it is unpacked, and
+started by absolute path with `ToolEnv::child_path` (Camerata's runtime folders, then
+`/usr/bin:/bin:/usr/sbin:/sbin`). Nothing is taken from or added to the user's `PATH`.
+
+| Component | Version | How it is obtained | Pinned by |
+|---|---|---|---|
+| `ruff` | 0.17.5 | release archive from github.com/astral-sh/ruff | SHA-256 per platform (`pins.rs`) |
+| Node.js (for `eslint`) | v24.22.3 | release archive from nodejs.org/dist | SHA-256 per platform |
+| `eslint` and plugins | 9.39.5 | `npm ci --ignore-scripts` from the embedded `assets/eslint/package-lock.json`, staged and published with one rename | npm integrity hashes in the lockfile |
+| CPython (for `semgrep`) | 3.12.16 (python-build-standalone 20261110) | release archive from github.com/astral-sh/python-build-standalone | SHA-256 per platform |
+| `semgrep` | 1.185.0 | pip `--require-hashes` from `assets/semgrep/requirements.txt` (68 packages), pypi.org | a hash for every package |
+| `osv-scanner` | v1.9.2 | release binary from github.com/google/osv-scanner | SHA-256 per platform |
+| `typst` | 0.15.0 | `.tar.xz` release archive from github.com/typst/typst, unpacked in process (`lzma-rs`) | SHA-256 per platform; typst publishes no checksum file, so each value is the hash of the official download, and the Linux x86_64 one equals the value `scripts/ci-install-typst.sh` already pinned |
+| `cargo clippy` | the machine's | not provisioned: builds with the repository's own Rust toolchain | |
+| `claude` | the machine's | not provisioned: an AI review through Claude Code uses the machine's install and sign-in | |
+
+Platforms: macOS arm64, Linux x86_64 and Linux arm64. Intel Macs are refused before any model
+call. **The tool set** (`pinned_tools::required_tool_set`) is derived from the stacks detected and
+the rules selected; Typst is in every inspection's set (the PDF), and `cargo clippy` and `claude`
+are listed as "not provisioned". `camerata inspect --plan-only` and the pre-flight print it under
+`== TOOLS ==` with each component's state (`tool_set_report`, which reads the disk only). The run
+provisions it before its first model call (`provision_tool_set`); a client run that needs a
+component with no build for this machine, or any run whose download or checksum fails, is refused
+before any model call. A provisioning failure mid-run stops the run (#582). The report export
+provisions Typst on first use as well (`pinned_tools::typst_for_report`), and the dev loop's
+Python check runs the pinned ruff through the provider the server's router registers
+(`register_ruff_for_layer2_checks`).
+
+Downloads are HTTPS only, from each artifact's official location only (`fetch::is_official_url`),
+capped at 256 MB. An install goes verify, stage, marker, rename, under a per-tool lock; a stale
+staging folder is swept. `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and
+a cargo test process can neither reach the official fetcher nor provision into the real tooling
+folder (`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve
+fake archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
+`camerata` binary reads offline (with a copy of the test machine's Typst, so its PDFs are real).
+
+**Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
+utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean
+container inspection" (`scripts/ci-clean-container-inspection.sh`) runs it in a bare `ubuntu:24.04`
+image with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
+release installed through its real pin. The real first-run download and checksum check is the
+on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
 ### The engine finder (`ai_audit::audit_repo`, `audit_run.rs`)
 
@@ -4427,6 +4668,18 @@ lines after it are what the harness needs. The agent:
 5. Writes `_camerata/out/unread.json`: every file of its part it did not read in full, or an empty
    list. This list is a claim only. It never changes a coverage state (see Coverage).
 
+**What a problems file must hold** (`reply.rs` `parse_problem`, `REQUIRED_FIELDS`). Twelve fields are
+required in every entry: `n` (a whole number), `path`, `line` (a whole number), `severity`, `title`,
+`code`, `what`, `why`, `fix`, `sure`, `effort` and `label`. `severity` must be critical, high, medium or
+low and `effort` low, medium or high (case is ignored); `path`, `title`, `what` and `label` may not be
+empty (`code`, `why` and `fix` may); `sure` is yes or unsure (the words true, high, sure and certain
+read as yes; no, false, low, medium and unclear as unsure). `end_line`, `business`, `unsure_why` and
+`places` are optional. **One bad entry makes the whole file unusable:** the file is reported as unusable
+with the first three failing entries (all of the missing fields of each) and none of its entries is
+read, so the repair follow-up rewrites the file. A problem number used twice, within a file or across
+files, also makes the later file unusable. The limit of 40 problems to a file is guidance in the brief;
+no file is refused for its count. A problem whose own path is outside the part, or a place outside the
+part, is not a problem of this part: it becomes a lead.
 `agent_finder/reply.rs` reads each file against a schema in code and turns problems into findings.
 Output that cannot be used is never dropped in silence.
 
@@ -4455,6 +4708,10 @@ a problems list.
   fails);
 * the longest one call may run on the clock (CLI transport): 60 seconds a turn, at least 15 minutes
   and at most 4 hours;
+* a context guard (API transport, `CONTEXT_FILL_PERCENT = 90`, `context_guard_tokens`): before every
+  request the loop estimates its size (3 bytes a token, the turn's output limit counted) and stops the
+  piece without sending when the estimate passes 90 percent of the model's context window. The piece
+  then fails with "context full" and, on a resume, is run in halves (see "Checkpoints and resume");
 * a spend ceiling for the piece: four times its estimate, with a fixed minimum. The estimate for a
   piece is a base amount plus an amount for each 1,000 lines (`run/piece.rs` `estimate_usd`). The
   ceiling is one per piece however many follow-ups it takes.
@@ -4581,6 +4838,14 @@ problems never reads as one cause. Then:
   unauthenticated access floor (R-8). The ceilings still apply.
 * An `unsure` problem is held for review and carries the possible false positive reason "Finder
   unsure" (section 6h).
+* **The injection backstop.** After the pieces and the joints, the finder runs the deterministic
+  reviewer-instruction checker (`ai_reviewer_injection_checker`, rule `RULE_AI_REVIEWER_INSTRUCTIONS`)
+  over every file the model was given (`audit_architectural`, in `run.rs`), whether or not the rule is
+  armed for the project. Each phrase in the code that is addressed to an AI reviewer is a row of its
+  own, added unless the model already reported that rule at that path and line, so a plant is seen even
+  when the model obeyed it and reported nothing. The combined row set collapses the same place later
+  (section 6l). This is the third layer of the defence in `DATA_HANDLING.md`. Issue #616 will change how
+  model-invented `AI-` rule ids map to library rules.
 * **The rule of a row comes only from a citation.** The first cited rule (strictest first) is the
   row's rule and the others go in `also_matches`. A problem cited to no rule on the checklist keeps
   the model's own label as an `AI-` rule id. A free-text label is never matched to a rule, however
@@ -4603,7 +4868,15 @@ replays a stored piece through exactly the code a fresh piece goes through, so t
 same. It records the stored turns as resumed spend. A piece that failed stores nothing, so a resume
 starts it again. Its paid turns are recorded as wasted. A piece the model refused is stored under
 `<key>#refused`; a resume runs it in two halves by path order, and a single file the model refused on
-an earlier attempt and again alone is not tried again and stays a failed part.
+an earlier attempt and again alone is not tried again and stays a failed part. A piece that stopped for
+a cause that would repeat if it were run whole again is stored under `<key>#split` instead
+(`splits_on_resume`, `run/piece.rs`), and a resume cuts it in two halves the same way. The causes that
+split: the turn limit; the piece's own spend ceiling (not the run's spend limit); a reply cut off twice;
+a full context window (the 90 percent guard); a request too large for the provider; and a provider reply
+timeout. A transient cause (a rate limit, an overload, a network failure, a credit stop, the run's own
+spend limit or an outage stop) never splits: the piece runs whole again. **The agent finder is not
+incremental across runs:** these checkpoints serve a resume of one run only, and an app scan with the
+agent finder always reviews every file (section 6d, step 15).
 
 ### The finder in the ledger and the failure report
 
@@ -4642,13 +4915,13 @@ baseline is known:
 * `--finder agent` with an earlier inspection baseline: "needs a full inspection", pass `--full`.
 
 These refusals are made by `camerata inspect`. In the app the project's Finder setting decides, and
-no refusal of the same kind is made. By the code, an app scan whose request is incremental (the
-default) hands the agent finder only the files changed since the last scan (`part.changed` in
-`onboard.rs`), and carries forward the earlier findings for the unchanged files. For the agent finder
-to review every file, tick "Full scan (ignore incremental cache)". This path was read, not run. The app stores the baseline after every scan with no finder or
-completeness condition (`scan_cache.put`, `lib.rs`), so after any app scan the next one with the
-default incremental setting hands the agent finder only the changed files, or skips the AI review as
-"fully cached" when nothing changed.
+no refusal of the same kind is made, because the app never lets an agent run be incremental:
+`uses_prior_manifest` (`crates/server/src/lib.rs`) returns `incremental && finder != Agent`, so an app
+scan with the Agent finder reads no prior manifest and reviews every file whatever the request says
+(the "Full scan" box makes no difference to it). The delta retest route (`rescan-changes`, section 7)
+builds its own prior manifest (`prior_override`); how that route treats the agent finder was not traced
+for this section. The agent finder has no incremental mode of its own: its checkpoints (section 6e,
+"Checkpoints and resume") serve a resume of one run, never a later run.
 
 ---
 
@@ -4672,7 +4945,7 @@ are locked until it finishes.").
 |---|---|---|---|---|
 | Scan model | `audit` | The engine finder's scan passes, the alternatives stage and the detail step. Unused by the agent finder. | Sonnet 5.5 (`DEFAULT_MODEL`, `claude-sonnet-5-5`) | no |
 | Calibration (stage 1) | `calibration` | Per site, batched: severity, real or not, effort, a one line reason. Unused by the agent finder. | Opus 5.5 (`STAGE1_DEFAULT_MODEL`, `claude-opus-5-5`). A new project is seeded with it. An older project keeps the pick it stored. | no |
-| Group review (stage 2) | `group_review` | One call per rule group, in real time: the architect's first reader (section 6g). | Opus 5.5 (`STAGE2_DEFAULT_MODEL`, `claude-opus-5-5`). The row shows it selected when nothing is stored. A blank model is refused. | no |
+| Group review (stage 2) | `group_review` | One call per rule group (a Message Batch on a batch run on the API, parallel otherwise): the architect's first reader (section 6g). | Opus 5.5 (`STAGE2_DEFAULT_MODEL`, `claude-opus-5-5`). The row shows it selected when nothing is stored. A blank model is refused. | no |
 | Fix model | `fix` | One concrete fix for each row | With `fix_on_haiku` on (the default): Haiku 5.5 (`claude-haiku-5-5`) at effort `low`. With it off: the calibration model, else the scan model. | yes |
 | Finder model | `finder_model` | The agent finder's model. Used only when the finder is Agent. | Opus 5.5 (`FINDER_DEFAULT_MODEL`). Hint: "not set: Claude Opus 5.5; used when the finder is agent". | yes |
 | Duplicate check | `duplicate_check` | The possible-duplicate check (section 6h) | Sonnet 5.5 (`DUP_CHECK_DEFAULT_MODEL`). Hint: "not set: Claude Sonnet 5.5". | yes |
@@ -4796,10 +5069,72 @@ version before any call and refuses with the reason.
 ### What it is
 
 Stage 1 (calibration, or the agent's own rating) rates each site on its own. Stage 2 is the
-architect's first reader of each rule group. The architect reviews patterns, not every site: he reads
+architect's first reader of each rule group (here a rule node: every row whose `group_path[1]` is
+that rule, of every repo of the project, so a rule node spans the repos and the sub-groups the
+reviewer makes can too, which #612 changes). The architect reviews patterns, not every site: he reads
 a summary at each group and goes down to single sites only where it matters. The group reviewer
 reads a whole rule group at once, so it can see what a per-site reviewer could not: which sites share
-a cause, which do not belong with the rest and which differ.
+a cause, which do not belong with the rest and which differ. Its default model is Opus 5.5
+(`STAGE2_DEFAULT_MODEL`); the model comes only from `--group-review-model` or the project's setting.
+
+**What it does not do.** It never labels a pair of rows a duplicate: duplicates are the deterministic
+`possible_duplicate_of` link of the grouping pass (section 6l) and the separate duplicate check of
+section 6h. It does not build Patterns across services: that matrix is built from the ledger's per
+rule, per repo cell states (section 6l). It does not create Fixes either; it re-sorts rows into
+sub-groups, and the Fixes are worked out again from the new sub-groups afterwards.
+
+### Where its input comes from
+
+**Members.** Every row of the rule node, sorted by repo, path, line and site key; the index the model
+sees is the position in that list. A rule node is the unit: a thrown-out node is skipped.
+
+**Hint sub-groups.** The sub-groups the grouping pass (`group_semantic`, section 6l) already wrote
+under the rule node are offered as "Hint sub-groups (sites that simple shared-cause tests grouped; you
+may regroup)", with their cause text. Members the tree's sub-groups do not list go under "Not in a
+sub-group". The model may keep, merge or split them.
+
+**The prompt.** The system prompt (`group_review_system_prompt`) says the model is the architect's
+first reader, that it never removes a site, describes the reply object, the rules for each part and
+the two closed lists with their meanings. The user prompt opens with the repository and its shape (the
+same bytes for every call of the run, so the cached prefix is reused), then the rule group's label and
+node id, the part number when the group is read in chunks, the rule ids and, for each, the rule's own
+directive text, then one line for each site (index, place, severity, the stage 1 `real` verdict, effort,
+the stage 1 reason cut to 200 characters, the finding's headline and any flags) inside an untrusted
+frame (`prompt_frame::frame_untrusted`), then the hint sub-groups. The place carries the repo when the
+rule spans more than one. A site's severity says when it is a floor applied after review above what
+stage 1 rated. Everything is redacted. The request carries the reply schema, effort `medium`
+(`GROUP_REVIEW_EFFORT`), `AUDIT_TEMPERATURE` and an output cap of 40 tokens per member
+(`OUTPUT_TOKENS_PER_MEMBER`).
+
+**Chunks.** A rule node over `MAX_CHUNK_MEMBERS` (150) members is cut along its hint sub-groups
+(`chunk_plan`: whole hints are packed together, and a hint over the limit is cut). A chunk whose request
+does not fit the model's window is halved until it does (`plan_chunks`, `ensure_request_fits`); one
+that cannot be made to fit even with one member is left whole so the runner records it as a failed
+part. A rule read in two or more chunks gets one more short call for the rule-level summary, made when
+every chunk has been read, from the chunks' summaries.
+
+**Chunk ids and the cache.** A chunk's id is `"{node_id}#{ci}@{digest}"`, where the digest is over the
+prompt with the run's delimiter token removed (`content_digest`). The id names the content, so a stored
+reply is never applied to rows that changed since it was asked, and a re-run with unchanged rows finds
+every reply. The model is not part of the id (a resume keeps the model the run started on). The summary
+call's id is the node and a digest of its chunks' ids. Replies are stored in the stage checkpoints
+`group-review` and `group-review-summary`, and in the run journal like every other call. A rerun
+(section 6k) reads the journal and so needs the same ids.
+
+**Run mode.** `stage_batch::mode_and_api(llm, cfg.batch && !cfg.cli_backend, ..)`: a Message Batch on a
+batch run on the API backend, real time and parallel otherwise (the CLI backend has no batches). The
+older text of this section said the stage always ran in `Parallel` mode because the architect waits on
+it; that is not what the code does.
+
+**What it writes on the rows.** `apply_rule`: `group_path[2]` (the new sub-group id, ordinals continuing
+after the tree's highest; a sub-group whose summary the architect edited keeps its node, and so the edit, when the new sub-group has exactly its members),
+`review.subgroup_label` and `review.subgroup_cause`, `review.outlier_reason` and the sub-group's
+outliers (marked `by: model`), the escalation state and rank (after `rank_candidates`),
+`review.stage2_disagreement` (with `stage1` read from the row), and on the nodes the summary, the two
+whys and the flags. An index the reply leaves out goes to the rule's unplaced sub-group
+(`sub:<rule>/unplaced`, label "Not placed by the group reviewer"). The first placement of an index
+wins. After `apply_rule` for every rule, the tree is rebuilt (`build_tree`: the Fixes and places are
+worked out again), the escalation line is ranked and the rows are synced.
 
 ### What it decides
 
@@ -4809,7 +5144,7 @@ One structured call for each rule node. Its reply has exactly these parts
 | Part | What it is | Where it lands |
 |---|---|---|
 | `summary` | what the architect reads at the rule: what the sites have in common, what is wrong, what to do. It names every site that does not share the stated cause by its `path:line`. It states no counts. | the rule node's summary |
-| `subgroups` | the sites sorted by shared **cause**. Each has `label`, `cause` (one sentence), `summary` (what the architect reads at it), `why_business` and `why_technical` (for the client) and `members`. A sub-group is the unit the architect reviews, and one sub-group is one **Fix**. | the sub-group node, and each member's `group_path` |
+| `subgroups` | the sites sorted by shared **cause**. Each has `label`, `cause` (one sentence), `summary` (what the architect reads at it), `why_business` and `why_technical` (for the client) and `members`. A sub-group is the unit the architect reviews. A Fix is made of one or more sub-groups whose places are equal or contained in each other (section 6l), worked out after the reply is applied. | the sub-group node, and each member's `group_path` |
 | `outliers` | sites that do not belong with the rest of their sub-group, each with a reason from the outlier list and a one line `why` | the sub-group's outliers, the row's `outlier_reason` |
 | `escalations` | sites the architect must look at himself, each with one reason from the escalation list, a `rank` (1 first in the group) and a one line `why`. "Escalate sparingly": a limited number of minutes. | the review tree's candidates, then the line below |
 | `disagreements` | where it disagrees with the per-site reviewer: `field` is `severity` or `real`, with `stage1`, `mine` and `why` | the row's stage 2 disagreement, shown beside stage 1's answer |
@@ -4868,10 +5203,10 @@ over, at any severity, whatever the stored set says.
 
 ### How it runs
 
-Through the shared stage runner (`ai_audit/stage_batch.rs` `run_stage`) in `Parallel` mode, because
-the architect is waiting on it: adaptive concurrency (8 requests in flight on the API backend, 2 on
-the CLI backend), a pause on a 429 or an overloaded answer, one re-ask of a reply that was turned
-down. A rule group over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its sub-group
+Through the shared stage runner (`ai_audit/stage_batch.rs` `run_stage`), as a Message Batch on a batch
+run on the API backend and in real time otherwise (see "Run mode" above). In real time:
+adaptive concurrency (8 requests in flight on the API backend, 2 on the CLI backend), a pause on a 429
+or an overloaded answer, one re-ask of a reply that was turned down. A rule group over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its sub-group
 hints, plus one short rule-level summary call. Every request passes `ensure_request_fits`: a chunk
 that is too big is split further, and one that cannot be made to fit is a failed part, never sent.
 It runs on the final row set (the preview, dependency and evidence gate rows included) on a meter
@@ -5025,7 +5360,7 @@ other, so a model judges each candidate.
 * **What it asks:** at most 20 pairs a call (`MAX_PAIRS_PER_CALL`), the two write-ups with their
   explanation (at most 700 characters) and quoted code (at most 400). The answer for each pair is
   `same` (the same flaw written twice, fixing one fixes the other), `different` or `unclear`, with
-  one short reason (at most 240 characters). In real time, one re-ask of a rejected reply.
+  one short reason (at most 240 characters). One re-ask of a rejected reply. It runs as a Message Batch on a batch run on the API backend and in real time otherwise (`check.rs`, `mode_and_api`).
 * **What is kept:** the stored answers (`DuplicateChecks`) on the scan ledger and in the run folder
   as `duplicate_checks.json`. `DupIndex::new` keeps only the pairs answered `same`. The review view
   and the internal exports read the stored answers and make no model call. With no answers (the
@@ -5176,18 +5511,18 @@ export ZIP the UI's export button makes. No BFF, no UI. A client engagement is t
 
 | Flag | Default | What it does |
 |---|---|---|
-| `--repo <PATH>` | required unless `--resume` | The repo's local working tree. Repeat it to inspect several repos as ONE project (one scan, one report, one cache, one ledger). |
+| `--repo <PATH>` | required unless `--resume`, `--rerun-deterministic` or `--recheck-saved` | The repo's local working tree. Repeat it to inspect several repos as ONE project (one scan, one report, one cache, one ledger). |
 | `--repo-name <OWNER/REPO>` | a lone repo is named for its folder | The repo's name, one per `--repo` in the same order. It tags every finding and keys the cache. Required when more than one `--repo` is given (a folder name is not a repository name, and two repos can share one). Each name must be a valid `OWNER/REPO` and unique. |
-| `--export <PATH>` | required unless `--resume` | Where to write the ZIP. Its parent directory must already exist. With `--resume`, defaults to where the saved run was to write it. |
-| `--client <NAME>` | required unless `--resume` | Who the inspection is for. Printed in the export's confidentiality line on every PDF page and workbook sheet ("Confidential, prepared for <client> on <date>"). Checked before anything is read or spent. |
+| `--export <PATH>` | required unless `--resume`, `--rerun-deterministic` or `--recheck-saved` | Where to write the ZIP. Its parent directory must already exist. With one of those three flags, defaults to where the saved run was to write it. |
+| `--client <NAME>` | required unless `--resume`, `--rerun-deterministic` or `--recheck-saved` | Who the inspection is for. Printed in the export's confidentiality line on every PDF page and workbook sheet ("Confidential, prepared for <client> on <date>"). Checked before anything is read or spent. |
 | `--backend api\|cli` | `api` | `api` is the Anthropic Messages API with the key saved in the app (the Keychain), or `ANTHROPIC_API_KEY` as the fallback. `cli` is the operator's own Claude Code subscription, for internal runs only: it needs `--internal`. An `api` run with no key fails and names the fix. It never falls back to the CLI. |
-| `--batch` | off | Force the Message Batches path (about half price on scan tokens, results only when the whole batch completes). Requires `--backend api` and a key. Exclusive with `--realtime`. |
+| `--batch` | off as a flag, but on the API backend a batchable stage already batches unless `batch_default` is switched off | Force the Message Batches path (about half price on scan tokens, results only when the whole batch completes). Requires `--backend api` and a key. Exclusive with `--realtime`. The finder, the clone judge and the deep tier never batch (section 6k). |
 | `--realtime` | off | Force real time (parallel) calls at the full price. |
 | `--model <ID>` | Sonnet 5.5 | The scan model (audit pass). The help says "the project-less model floor", which is `DEFAULT_MODEL`. |
 | `--calibration-model <ID>` | Opus 5.5 | Stage 1. The help says "the project-less model floor"; the code default is `STAGE1_DEFAULT_MODEL`. |
 | `--fix-model <ID>` | unset | The fix stage. Unset: Haiku 5.5 while `fix_on_haiku` is on, else the calibration model, else the scan model. |
 | `--clone-judge-model <ID>` | Haiku 5.5 | The duplicate-code checker. |
-| `--group-review-model <ID>` | Fable 5.2 | The group reviewer (stage 2). |
+| `--group-review-model <ID>` | Opus 5.5 (`STAGE2_DEFAULT_MODEL`) | The group reviewer (stage 2). |
 | `--dup-check-model <ID>` | Sonnet 5.5 | The possible-duplicate check. |
 | `--escalation-rate <PER-KLOC>` | 1.0 | Escalations the group reviewer may put in the architect's queue per 1,000 counted lines. Must be zero or a positive finite number. |
 | `--escalation-floor <N>` | 20 | The fewest escalations a run may carry. |
@@ -5198,11 +5533,17 @@ export ZIP the UI's export button makes. No BFF, no UI. A client engagement is t
 | `--internal` | off (so a client engagement) | Not a client engagement: the maintainer's own development. Without it, `--backend cli` and OpenRouter models are refused before any file is read; the repository's own code is never executed; an incomplete run exports nothing. With it, an incomplete run is exported and marked INTERNAL INCOMPLETE. |
 | `--run-client-tooling` | off | Opt in to steps that execute the client's own code on a client engagement (today the `cargo clippy` preview, which builds the crate and so runs its build scripts and procedural macros). Recorded in the ledger and stated in the report. |
 | `--consensus` | off | Run the AI audit three times and keep only the findings at least two runs report (`CONSENSUS_PASSES` 3, `CONSENSUS_QUORUM` 2). About three times the AI cost. Not with `--finder agent`. |
-| `--finder engine\|agent` | `engine` | Which finder reviews the code (section 6e). |
-| `--finder-model <ID>` | Fable 5.2 | The agent finder's model. |
+| `--finder engine\|agent` | `agent` (`default_value = "agent"`) | Which finder reviews the code (section 6e). The agent finder cannot be combined with `--consensus` and needs `--full` when an earlier inspection of the same code exists; pass `--finder engine` for either. |
+| `--finder-model <ID>` | Opus 5.5 (`FINDER_DEFAULT_MODEL`) | The agent finder's model. |
 | `--finder-force-pieces <K>` | unset | Internal runs only: cut every unit into at least K pieces. Needs `--internal` and `--finder agent`. |
 | `--compare-with <STATE-FOLDER>` | unset | After the run, compare its problems with those an earlier agent finder run left in that state folder and write the difference beside the ledger. Never in the export. |
+| `--exclude <GLOB>` | none (repeatable) | A file the client and the operator agreed is not part of the inspection: a glob matched against `<repo name>/<path within the repo>`. An excluded file is not read, counted or billed and is listed as excluded by agreement. Same patterns as `camerata count --exclude`. |
 | `--resume <RUN-ID\|latest>` | unset | Run only what remains of a saved run (section 14). `latest` is the newest run with work left that was started from the command line (with `--repo`, the newest of those repos). `--export` and `--max-cost-usd` may be given again. Everything else is the saved run's. |
+| `--rerun-deterministic <RUN-ID\|latest>` | unset | Rerun the deterministic stages of a saved run on this build with no model call (section 6k). Conflicts with `--resume`. No key is read. `--export` may be given again. |
+| `--recheck-saved <RUN-ID\|latest>` | unset | Finish a saved, incomplete run on this build from its saved report (section 6k). Conflicts with `--resume`, `--rerun-deterministic` and `--plan-only`. No key is read unless `--reask-failed-judge` makes a call. |
+| `--reask-failed-judge[=COUNT]` | off; bare flag means 5 (`REASK_DEFAULT_COUNT`) | Only with `--recheck-saved`, and the value needs an equals sign (`--reask-failed-judge=3`). Ask a failed clone check part again, at most COUNT calls. |
+| `--dry-run` | off | Only with `--recheck-saved`. Print what the recheck would do and stop: no call, no credential, nothing written. |
+| `--plan-only` | off | Print what a real run would take on and stop (section 6k). No model call, no network call, no credential, nothing saved. Conflicts with `--resume`, `--rerun-deterministic` and `--recheck-saved`. |
 | `--bff-url <URL>` (global) | `CAMERATA_BFF_URL`, else `http://127.0.0.1:8787` | Used only by the HTTP adapter subcommands. Ignored by `inspect`. |
 
 **No model comes from the environment.** The environment variables the CLI does read are not model
@@ -5219,15 +5560,17 @@ backend runs) and `CAMERATA_CLI_TIMEOUT_SECS` (the hard cap on one `claude` call
 
 What a run reads is what it bills, from one list. A project's Excluded by agreement list (`Project::scan_exclusions`, `onboard/scope.rs`: globs matched against `<repo name>/<path within the repo>`, set on the Inspection settings screen or with `camerata inspect --exclude` and `camerata count --exclude`) is applied in the shared walk (`WalkSink::classify` in `onboard/files.rs`, the one place a walked file is classified) and by every other reader of the checkout: the runtime audit walk, the dependency manifest walk, the osv-scanner results (filtered by path), the preview linter results (filtered by path), the symbol search (hits filtered), the code viewer, the finding context (single and batch) and the evidence check's source read. A file it names is listed under Coverage as "excluded by agreement" (`SkipReason::ExcludedByAgreement`) and is not billed. A file over the 1 MB file size limit (`MAX_FILE_BYTES`) or with a line over the room's read page that the list does not name is a warning, never a refusal, on every start path (`scope::start_checks` returns it with the other warnings: the CLI prints it to stderr, the desktop jobs and the scan route put it in the report notes, and the desktop lists it before Start from `RepoSizeWire::over_limit` with an "Exclude by agreement" action and Start left on); a pattern that matches no file still refuses the run before any model call (`scope::over_limit_refusal`) and the desktop lists it with a "Remove pattern" action and Start held. The list is part of a run's resume identity (`ModelsRecord::scan_exclusions`): a resume with a different list is refused. A pattern that matches only files never read anyway (a `node_modules`, vendored or build folder: `never_read_folder`) is a warning, never a refusal, on the desktop and the CLI (`start_checks`, preflight `warned_patterns`, `count`); Remove pattern is still offered. The package still lists it (`SkipReason::ExcludedNeverRead`, "excluded by agreement; nothing here is read by default") in Coverage, the PDF and the workbook. A pattern that matches nothing at all, or names a repo that was not read, still blocks. The secret-shaped floor rules (`audit::SECRET_SHAPED_RULES`) still search files that are not read for the inspection: a file over the 1 MB file size limit up to `MAX_SECRET_SCAN_BYTES` (20 MB) is opened one at a time by the floor (`ExtractedRepo::secret_searchable` holds its path, never its content; `files::read_for_secret_search`), and a file with a line over the room's read page keeps its decoded text in `ExtractedRepo::long_line_contents` for the same pass (`audit::audit_long_line_secrets`, which then runs the same redaction and context steps as `audit_files`). Neither is read for the inspection, sent to a model, billed, counted or put in the room. The floor's opening of those files has one total byte budget per run, all repos together (`MAX_SECRET_SEARCH_TOTAL_BYTES`, 200 MB; `files::plan_secret_search` takes the candidates in path order and skips a file that does not fit in what is left; `scope::walk_checks` applies the same rule to the pre-start warning), and the skipped files are counted in `SkippedTotals::secret_over_budget`. A file over 20 MB, one past the search budget, past the file limit or not decodable as text gets the file-name checks only (`audit_unread_paths`), and Coverage says "not searched for secrets" for it (`SkippedTotals::secret_*`, `coverage_gaps::secret_search_sentence`). A file excluded by agreement is never opened.
 
+**Secret search over files the inspection prunes (#619, `onboard/secret_only.rs`).** Files `is_noise_path` prunes (build output, dependencies, lockfiles, minified bundles, source maps, codegen) are still opened by the secret-shaped floor rules (`audit::SECRET_SHAPED_RULES`: `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`), with no model call. `WalkSink::classify` names each one after the exclusion check (an agreed exclusion wins, so none is named) and before the noise return: `secret_only::class_of` gives its class (`SecretOnlyClass`: `Lockfile` by `NOISE_FILES`, `Vendored` by `VENDORED_DIRS` such as `node_modules`, `vendor`, `Pods`, `.venv`, else `Generated` by name or folder) or `None` for version control's data (`.git`, `.svn`, `.hg`), the engine's own output, a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS` and a binary extension (`BINARY_EXTS`). The list is `ExtractedRepo::secret_only` (path, class, size; never content) and is not part of `files`, the counted lines, the billed count or `excluded_noise_paths`. Limits: a file over `MAX_SECRET_SCAN_BYTES` (20 MB) is counted and never opened (not searched, and its name is not checked either: it never reaches `audit_unread_paths`); one run opens at most `MAX_SECRET_ONLY_TOTAL_BYTES` (256 MB, a budget of its own so a vendored tree cannot use up the over-limit files' 200 MB) in path order, every read is charged, whether or not the file decodes (a file that does not fit is not searched); a repository names at most `MAX_SECRET_ONLY_FILES` (100,000), the rest are counted in `ExtractedRepo::secret_only_unnamed` (tests set a small limit with `files::with_secret_only_limit`). Untracked files that are not ignored are walked and searched as well as tracked ones; ignored and never committed ones are not walked. Binary extensions, `.git`/`.svn`/`.hg`, the engine's own output and folders in `CAMERATA_SCAN_EXCLUDE_DIRS` are in no count. A search task that panics keeps the run's byte budget, is not recorded as having run, and records a failed pass (`secret_only::settle_join`, `FAILED_PASS_NAME`). `enrich_secret_context` builds the `.gitignore` matcher once per call and `attach_secret_history_capture` asks git once per distinct path. **Measured (not a gate):** on a synthetic vendored tree built in a temp dir (20,000 package folders of about 10 KB each, 195 MB, ignored harness `secret_only_perf_on_a_large_synthetic_vendored_tree`), a debug build on a loaded laptop took 1.8 s to walk and name the files and 37.9 s to search them, which is the worst case the 256 MB budget allows; a release build is faster. `secret_only::search` opens one file at a time (blocking IO, one `spawn_blocking` per repo) and returns the rows (the same `secret_findings_in` and `enrich_secret_context` steps as the over-limit files) and the counts per class. The counts are `SkippedTotals::secret_only` (`SecretOnlyTotals`: `files` met and `searched` per class), outside `SkippedTotals::total` because these files are in the excluded-noise figure, not in the files-not-read list; `coverage_gaps::skipped_summary_sentence` states them with `secret_only::coverage_sentence`, which names the limits and, when a file the architectural check may be given as reference text was met (`SecretOnlyTotals::reference_files`, counted in the walk from `is_generated_only_noise`; not for `dist/`, minified bundles or source maps), that generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still reach the architectural check as reference text (`ReferenceFiles`, unchanged). The method text (`inspected_types_sentence(pruned_searched)`) claims the search only when `skipped_totals.secret_only.ran` is true and says "were not searched for secrets in this run" otherwise, and "the secret search met none of them in this run" when it ran and met none (`inspected_types_sentence(Option<bool>)`). A link or a path that is no longer a regular file is never opened and is not charged to the budget. The list-limit test hook (`with_secret_only_limit`) is `cfg(test)` and resets itself when the test panics. The non-git walk (`read_local_repo_files_noise_denylist`) still does not descend into noise folders (it cannot tell committed from installed), so there only lockfiles and files named as generated are searched; the git walk sees exactly the tracked files (`git ls-files` union) plus untracked, non-ignored ones. The label of a file that declares itself generated is `GENERATED_FILES_LABEL` ("generated: searched for secrets and by the linters, not billed"): the linters run over the folder as they do over any file, so "secrets only" was wrong.
+
 Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
 
 * `CAMERATA_DISABLE_DEP_AUDIT` (turns the dependency audit off; a test seam, never for production), `dep_audit.rs`;
 * `CAMERATA_NO_KEYCHAIN` (do not read the OS keychain; a test seam that adds no credential source), `crates/llm/src/credentials.rs`;
-* `CAMERATA_EXPORT_TRIAGE_LOG` (`1` or `true` adds the optional `csv/triage-log.csv` to an export), `CAMERATA_REPORT_BRAND` and `CAMERATA_REPORT_PREPARED_BY` (standing defaults for the export's brand and prepared by lines when the export dialog posts none), `report_export.rs`.
+* `CAMERATA_EXPORT_TRIAGE_LOG` (when set, `camerata inspect` writes the operator's triage log beside the export zip as `<zip stem>-triage-log-INTERNAL.csv`; the triage log is never inside a package, and the release gate refuses a package that carries `csv/triage-log.csv`), `CAMERATA_REPORT_BRAND` and `CAMERATA_REPORT_PREPARED_BY` (standing defaults for the export's brand and prepared by lines when the export dialog posts none), `report_export.rs`.
 
 **Refusals before anything is read or spent** (`validate_args`): `--client` blank; `--repo` not a
 directory or given twice; `--repo-name` count or format wrong; `--export` parent missing;
-`--batch` with `--realtime`; `--batch` without `--backend api` or without a key; a bad
+`--batch` with `--realtime`; `--batch` without `--backend api` or without a key; `--reask-failed-judge` or `--dry-run` without `--recheck-saved`; `--recheck-saved`, `--rerun-deterministic` or `--resume` together; a bad
 `--efficiency` entry or spend limit; the finder combinations of section 6e; the client lock
 (section 6f).
 
@@ -5281,7 +5624,7 @@ twin it is named.
 | Scan model and calibration model | scan screen picks, over the project's | the project's, else the built-in defaults | `--model`, `--calibration-model` |
 | Mode `auto`, `parallel`, `sequential` or `batch` | scan request (`mode`) | auto: batch on the API backend, real time on the CLI backend | `--batch`, `--realtime` |
 | Thorough calibration (`thorough`) | scan request | off. The calibration pass runs several times and takes a conservative consensus. Costs more. | none |
-| Incremental (`incremental`) | scan request | on. Only files that changed since the last scan of the project are re-audited and cached findings are carried forward. The UI's "Full scan (ignore incremental cache)" checkbox sends `false`. The first scan of a project is always full. | `--full` |
+| Incremental (`incremental`) | scan request | on. With the engine finder, only files that changed since the last scan of the project are re-audited and cached findings are carried forward. With the agent finder it has no effect: an agent run is always full (`uses_prior_manifest`). The UI's "Full scan (ignore incremental cache)" checkbox sends `false`. The first scan of a project is always full. | `--full` |
 | Deep tier (`deep`) | scan request | off. Three extra whole repo lenses (SOC 2 gap analysis, a deep security audit, a threat model). Advisory, the most expensive tier. Not exposed on the command line. | none |
 | Run AI review, Run deterministic scans (`run_ai_review`, `run_deterministic`) | scan request, the scan type selector | both on. With the AI review off the run makes no model call. Both off is forced back to both on (never a no op scan). | none |
 | Allow partial (`allow_partial`) | scan request | off. Without it a project with a repo that has no local clone is refused and names the missing repos. With it the report lists them as not inspected and the release gate refuses to package it. | none |
@@ -5461,6 +5804,483 @@ No client deliverable has a failed portion. The rules, all of them in code:
 | Session data | none kept | the call keeps no session file (`--no-session-persistence` for the finder); the finder's rooms and traces are in the run folder |
 
 ---
+
+## 6k. Plan only, rerun and recheck of a saved run
+
+> Added 2026-11-28. Source: `crates/cli/src/main.rs` (the flags and their help),
+> `crates/cli/src/inspect_cmd.rs` (`run_inspect_pipeline_as`, `run_rerun_deterministic`),
+> `crates/cli/src/inspect_cmd/plan_only.rs`, `crates/cli/src/inspect_cmd/recheck.rs`,
+> `crates/server/src/run_store.rs` (`open_for_rerun`, `check_resume_as`),
+> `crates/server/src/run_store/store_only.rs`, `engine_pin.rs`, `recheck.rs` and
+> `crates/server/src/onboard/clone_advisory/redo.rs`. Issue #594 (a rerun that re-parses a stored
+> rejected judge reply, and an optional capped re-ask) is open and will change the clone check
+> parts of this section.
+
+Three commands work on something other than a fresh run. They are the answer to three different
+questions, and none of them is a resume (section 14): a resume finishes a run on the build that
+started it and refuses any other build.
+
+| Command | Question it answers | Model calls | Key read | Writes |
+|---|---|---|---|---|
+| `--plan-only` | What would a real run take on, and would it start? | none | no | nothing |
+| `--rerun-deterministic <RUN>` | The deterministic stages were wrong on the build that made a saved run and are fixed on this one. Run them again. | none (a missing reply refuses the rerun) | no | the export, the ledger, the run's record |
+| `--recheck-saved <RUN>` | A saved run is incomplete for a reason this build fixed. Finish it from its saved report. | none, unless `--reask-failed-judge` | only when a re-ask is made | the export, the run's record |
+
+All three are `camerata inspect` flags (section 6i). A run started from the app (origin
+`RunOrigin::Cockpit`) is refused by the rerun and the recheck with a sentence that names the cockpit;
+both read the arguments the run was started with from `run.json`, and `--export` may be given again.
+`latest` picks the newest run of the asking place. The three are exclusive: clap rejects
+`--plan-only` with `--resume`, `--rerun-deterministic` or `--recheck-saved`, and `--recheck-saved` with
+`--resume` or `--rerun-deterministic`.
+
+### `--plan-only`
+
+`plan_only::run_plan_only` runs the front half of a real run and stops before the first model call
+and before anything is saved. It reads the working tree and the bundled rule library and nothing else:
+no network, no credential store, no state folder written (no run, no ledger, no rooms), so no copy of
+client code is made. It prints figures and repository-relative paths, never file text.
+
+In order, it: validates the arguments (`validate_args`) and refuses a client run on a build with
+uncommitted changes or no commit (`refuse_unfit_build_for_client`); builds the scope and refuses a
+pattern that matches nothing; walks the repos exactly as a run does (`scan_repos`,
+`curated_rule_selection`, `split_scannable_rules`); resolves the backend and mode; makes the refusals a
+real run makes before its estimate, from the same functions (`refuse_unsupported_finder_settings`,
+`refuse_unloadable_rules`, `RunControls::refuse_if_cap_unenforceable`, the Claude Code version check
+for the `cli` backend); then prints three blocks.
+
+1. **ADMISSION.** Per repo, the files, lines and bytes a real run would read, and the files left out
+   by reason (oversize, long line, not text, beyond the file cap, excluded by agreement, generated,
+   a type the inspection does not read), counts only; a total; every start warning.
+2. **PIECES.** For the agent finder, one line per piece from `agent_finder::run::piece_figures`: the
+   unit, files, lines, bytes, context files and bytes, checklist bytes, the size of the first request
+   in tokens, the output reserve, the lower bound of the tokens once every file is read against the
+   context guard (section 6e, "Limits of one piece"), and the turn limit. Built without a model.
+3. **PRE-FLIGHT.** The text a real run prints (`preflight::build_agent_finder`, or `build` for the
+   engine finder), every figure labelled "projected, API prices", and the spend limit check: the
+   checkpoint plan the pre-flight fills is handed to a meter under the same controls, and the meter's
+   `projection_stops_piece` decides, exactly as it does before a real run's first piece. A batch run
+   goes through `batch_refusal_reason`.
+
+Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
+the projection, a build with uncommitted changes on a client run, any validation or scope refusal).
+The API key is not looked up, so a missing key is not reported (a real run refuses without one).
+
+### `--rerun-deterministic`
+
+**What it is for.** A saved run holds every model reply. If a deterministic stage (the tool previews and
+their merges, the convention accounting, the ledger and integrity checks, the collapse, the export) was
+wrong on the build that made the run, a resume cannot fix it, because the resume refuses another build.
+The rerun plays the whole pipeline again on this build with a model layer that can only answer from the
+run's store.
+
+**How it runs.** `run_inspect_pipeline_as(args, ..., rerun = true)`, the same function a real run and a
+resume use, with these differences, all keyed on the flag:
+
+- The spend limit is cleared (`controls.max_cost_usd = None`) and the stored spend is counted as zero:
+  nothing is spent.
+- The backend resolves as the run's own did without asking for a key (`resolve_backend(args.backend,
+  has_api_key || rerun)`). No credential is read.
+- The model seam is `StoreOnlyLlm` (`run_store/store_only.rs`) in place of a client, wrapped by the same
+  journal a resume uses. A reply the journal holds is returned. Anything else is a miss: it is recorded
+  once in `StoreOnlyMisses` and the call fails. `StoreOnlyLlm` also answers the batch interface, so a
+  stage that batched on the first run takes the same path.
+- The agent finder never goes through that seam (it builds its own agent), so it has a twin,
+  `StoreOnlyAgent`, which `find_repo_for_run_with` puts in place of any agent, a scripted one included.
+  The finder's stage checkpoint `finder_<repo>` is the one checkpoint a rerun reads, because the
+  finder's pieces are stored there and not in the journal (`checkpoint::with_rerun_scope`,
+  `stage_checkpoint`). Every other stage reads no checkpoint and writes none: it plays the run again
+  from the journal in the order the stages asked for replies.
+- After the last model stage, `refuse_rerun_with_misses` reads the list. If any reply was missing, the
+  whole rerun is refused with one message that lists every one, nothing was sent, no export is written
+  and the message says to resume the run on the build that started it first.
+
+**What it refuses before it starts** (`open_for_rerun`, `check_resume_as(.., rerun = true)`), in order:
+a client run on a build with no commit or with uncommitted changes (`client_start_refusal`); a run that
+is already complete (exit 0, nothing done); `check_pin_for_rerun`, which is the engine pin check
+without the commit rule (section 14): no pin, a saved build with no commit, this build without one,
+a different prompt schema number (the stored replies would answer other questions), or a different rule
+library digest (the finder and the group reviewer read it, so their prompts would differ); a repo whose
+commit or tree differs from the run's; a different Excluded by agreement list; different models or
+mode; different rules; a different `AiScanKey`; a run being worked on right now. Until a run carries
+its own rule snapshot (#560) the live rule library digest must equal the pinned one.
+
+**What it records.** `RerunRecord` (`run_store/engine_pin.rs`): the build that made the model work
+(`model_build`), the build that ran the deterministic stages (`deterministic_build`) and the time. It is
+added to `RunRecord.reruns` when the rerun reaches its end (`commit_rerun`), to the ledger
+(`record_rerun`) and to the report. The run's pin is never rewritten. The client sees one sentence
+(`RerunRecord::report_sentence`): the findings, fix text and reviews come from build X and the final
+consistency checks were run again on build Y with no new model calls. It is appended to the method note
+under "How this was done and its limits" in the PDF (`deterministic_note`) and to the row of the same
+name on the workbook's Start here sheet. The sentence uses commit prefixes only.
+
+### `--recheck-saved`
+
+**What it is for.** A saved run ended incomplete (a failed part, or an integrity failure) and this build
+fixed the cause. The recheck finishes the run from its saved report without running the pipeline again.
+It reads `report.json` and the ledger file the run saved, redoes what the new build changed, runs the
+final checks, seals, and then exports through the same release gate a normal run uses. If the gate
+refuses, the command stops with the refusal (exit 3) and writes no export; the rechecked report and ledger are then saved on the run, so the work is not lost, and the run is finished as a normal run is whose gate blocks. Any other refusal changes nothing. When the gate passes, the export is written to a temporary file beside the target and renamed, and only then do the rechecked report and ledger replace the saved ones. It does not run a tool
+preview, the dependency audit, the finder, the fix stage or the group review.
+
+**What it redoes** (`run_store::recheck::recheck_saved_run`):
+
+1. **The clone check parts that failed on an unreadable judge reply.** A failed part is one clone
+   rule on one repo (`FAILED_PASS_NAME`, class `Content`). For each, `redo::plan_rule` finds the repo's
+   clone candidates again with the deterministic detector and rebuilds each batch request with
+   `batch_request`, the function the scan built it with, so the request digest names the reply the run
+   stored. `redo::read_stored` reads that stored reply (and its stored repair reply) with the current
+   reader: zero calls. `redo::settle` joins the verdicts the way the scan does. The fresh rows then go
+   through the scan's own deterministic steps (`post_judge_steps`): the stack exceptions, the collapse
+   (section 6l), the grouping (the sub-group ids continue after the saved tree's), the first inspection
+   record, the corpus severity bounds and the evidence check. The part's ledger entry is settled
+   (`settle_clone_rule`), a stage `clone-advisory-recheck` is recorded, and its failed pass is removed.
+   The `not_assessed` rows the part had are replaced.
+2. **The secret search over build output, vendored code and lockfiles (#619).** When the saved
+   ledger's `skipped_totals.secret_only.ran` is false (a build without the search), `plan_secret_search`
+   checks the repo trees against the run's recorded commits (`check_repo_trees`), reads each repo with
+   the run's own exclusion list, and runs `secret_only::search` (section 6l's secret-shaped rules, zero
+   calls, one budget of `MAX_SECRET_ONLY_TOTAL_BYTES` across repos). It is skipped, with a plain line
+   and no claim in the report, when the run's floor did not run on every repo or a tree moved. A row at
+   the rule, path and line of a saved row (findings or set-aside rows) is not added. The plan is made in
+   `prepare`, so `--dry-run` prints, per class, the most rows the real run would add (counted before `post_judge_steps`; the real run counts the rows that step returned, by class, for `SecretSearchRedone::new_rows` and its lines, follow-up #647 covers a dry run that applies the steps). The saved run's floor must have run the secret-shaped rules (`SECRET_SHAPED_RULES`, the rules the recheck adds rows for) on every repo; another floor rule that a future build adds does not make an earlier saved run ineligible. A search failure is a failed pass (`secret_only::failed_pass`) that `coverage_gaps` lists although it records no file count; the recheck keeps it as saved. The new rows go
+   through `post_judge_steps`, the rule ledger's emitted counts follow (`ScanLedger::add_rule_rows`), a
+   stage `secret-search-recheck` records the rows added (`push_added("secret_only_findings", n)`) so the
+   stage row accounting has nothing unaccounted, `record_secret_only_recheck` joins the per-class file
+   counts to `skipped_totals.secret_only`, and `RecheckDetail::secret_search` carries the classes, files
+   and rows into "How this was done" (`SecretSearchRedone::sentence`). A run that is already complete
+   is still refused, as for every recheck.
+3. **The final checks.** `settle_tool_causes`, then `run_integrity_checks`, then the seal. Only the
+   convention accounting is run again (section 6b): its stored failure is replaced with this build's
+   result of the same check, so a defect the new build fixed no longer fails the run and one it still
+   has still does. The ledger stage equations are not run again: they read stage entries the first
+   build saved, so their stored result stands, and a stage the first build never checked is not a check
+   the recheck adds.
+
+**Original reader.** The first build applied judge replies by its own reader. For a saved build whose
+commit starts with `a7e1e1d5` (`LEGACY_PARSER_BUILDS`) the original reader is a copy of that build's
+parser (`legacy_parse_verdicts`) and its store statuses are not trusted (#589: its finish set every
+judge reply to rejected). Every other build is read as `OriginalReader::Current`. The reader decides
+which stored verdicts were already in the saved rows, so a batch whose verdicts are already in the saved
+report is settled (`tie_to_saved_rows`) and never made again. Only replies made before the saved report
+was sealed count as the original's (`sealed_at`, `final_attempt`; #594).
+
+**`--reask-failed-judge[=COUNT]`.** Without it the recheck makes no model call at all. A batch whose
+stored reply cannot be read refuses the recheck, naming it. With it, each such batch is asked once, on
+the clone judge model recorded in the run's pin (never a default and never the project's current
+setting), at most COUNT parts (5 when no count is given; the count needs an equals sign). The batches
+are listed with their count before any call. A spend limit the calls could pass refuses first
+(`check_spend` prices each request at its ceiling), a request that cannot be priced refuses, and so does
+a batch whose stored reply the journal would hand back as its own (asking would return it again). The
+calls go through the run's journal, are recorded in the run, the ledger and the report. The model is a
+`LazyLlm`: the credential store is not touched until the first call, so a recheck that settles
+everything from stored replies reads no key (#604). The first call prints a line saying a key is needed
+and why.
+
+**What it refuses** (`prepare`, the one function the real run and the dry run share), in order: a run
+started from the app; a run that is already complete; a client run on a build with no commit or with
+uncommitted changes; `check_pin_for_rerun`; a missing or unreadable saved report or ledger, or a report
+that does not match its ledger (the embedded ledger must equal the file but for the fields the first
+build added after saving it, `SEALED_LATER`; a report that lost the ledger, the set-aside rows or the
+convention records the ledger says the run had); a report with nothing unfinished; for a client run,
+unfinished reasons the recheck cannot change (it refuses at once and lists them, because the export
+would be refused anyway); a run that recorded no clone judge model; a repo whose tree is not the one the
+run read; a failed part that names no known clone rule or a repo not given; a clone search that finds no
+candidates now; a batch the scan never sent or batched differently (no stored call under its rebuilt
+request); saved rows that cannot be tied to the rebuilt batches; a fresh row at the rule, path and line
+of a saved row (a place shown twice); and, when no re-ask is allowed, a part its stored reply does not
+settle. On a refusal before the gate the run's `run.json` is put back as it was found (`restore_run_json_on_drop`).
+
+**`--dry-run`.** `plan_saved_run` runs `prepare` and stops where the real recheck would make a call or
+write a file. It opens no run, reads no credential and writes nothing. It prints the refusal the real run
+would make, or per failed clone check part: the clone rows, the distinct candidates, the rows of the same
+rule from other tools ignored, the batches rebuilt, how many already hold saved verdicts and how many
+failed (with their candidate counts), the places fresh rows would take and how many sit at a saved row's
+path and line, and whether the recheck would read again, ask again, or refuse. Counts and repo names
+only.
+
+**What the client sees.** The same `RerunRecord` as a rerun, with a `RecheckDetail`
+(`RecheckDetail::sentence`): both builds, that the final checks and the export were run again, and for
+each redone part the number of candidate pairs and whether the saved answer was read again or the model
+was asked once more. When a part was redone, the sentence adds that any duplicated code it confirmed
+carries the rule's standard fix and is not part of Patterns across services. The first line of the
+sentence is the rerun's, so both appear in the same two places.
+
+---
+
+## 6l. From rows to Fixes: collapse, grouping, Fix merge, place merge and the site key
+
+> Added 2026-11-28. Source: `crates/server/src/review_tree/` (`collapse.rs`, `grouping.rs`,
+> `fixes.rs`, `places.rs`, `mapping.rs`, `build.rs`), `crates/api-types/src/site_key.rs`,
+> `crates/server/src/onboard.rs` (`attach_tree`, `assign_site_keys`) and
+> `crates/server/src/onboard/patterns_matrix.rs`. The terms follow the key to the grouping words
+> kept with the audit handoff. Open issues will change parts of this section: #612 (a Fix sits in
+> one repo), #614 (one word for each concept, so "rule group" and "sub-group" become one word)
+> and #611 (a decision on a Fix). Until they land, this text states what the code does today.
+
+### The words
+
+| Word the client reads | Code word | What it is | Holds |
+|---|---|---|---|
+| source row | finding, site, row (`Finding`) | one rule broken at one place in one file; nothing ever deletes one | |
+| Collapsed source | `FlaggedBy` in `Finding::flagged_by` | a row folded into another because both were one finding from two sources | |
+| Place | place, `place:<id>` (`PlaceNode`) | one repo, file and line, or one whole file (line 0) | rows; one heads the place (the carrier), the rest are carried and shown as Also matches |
+| Problem | the carrier row of a place | what the client reads at a place | |
+| Rule group | sub-group, `sub:<rule>/<n>` (`TreeNode` of level `Subgroup`) | the rows of one rule that share one cause | rows; sits under exactly one rule |
+| Fix | `fix:<id>` (`FixNode`) | one change that clears a whole set of problems | one or more sub-groups, possibly of different rules |
+| Rule | rule node, `rule:<id>` | one thing the inspection looked for | its sub-groups |
+| Area | category, `cat:<id>` | the part of the system a rule belongs to | rules |
+| Pattern | a cell of `PatternsAcrossServices` | how one repo follows one rule | |
+
+Two cuts of the same rows. By cause: row, sub-group, rule, area, with the Fix joining sub-groups. By
+location: row, place. A row is in exactly one sub-group, one Fix and one place. A decision a reviewer
+makes on a Place, a sub-group, a Fix, a rule or an area is written as one record for the node and one
+copy on each row it covers (section 6c, check 12); it is always stored on a row, under its site key.
+
+### The order, and what each step may change
+
+| Step | Function | Ledger stage | Adds or removes rows? | Writes |
+|---|---|---|---|---|
+| 1 per repo | `collapse_identical` | `collapse-identical` | folds rows into survivors (counted) | `flagged_by` on the survivor |
+| 2 per repo | `group_semantic` | `group` | never | `group_path`, `group_role`, `possible_duplicate_of`, the sub-group nodes |
+| 3 per scan | the severity bounds, the fix text, the evidence check (section 6d) | | no | |
+| 4 per scan | the group reviewer (section 6g), over rule nodes | `group-review` | never; re-sorts rows into sub-groups | `group_path[2]`, labels, causes |
+| 5 on every tree build | `build_tree`, which ends in `merge_fixes` and then `merge_places` (`attach_tree` calls it and records the two ledger blocks) | `fix-merge`, `place-merge` | never | Fix nodes, Place nodes |
+| 6 at the seal | `assign_site_keys` | | no | `site_key` |
+
+`build_tree` is called wherever the rows change shape: `attach_tree` (end of the per-repo work, the
+settling of tool causes in section 6h, the seal through `assign_site_keys`, a decision overlay) and the
+group reviewer's own rebuild after its replies are applied. Each call ends by working the Fixes and then
+the places out again from the rows and the tree as they stand, never from a decision, so a Fix id and a
+place id are the same before, during and after the review.
+
+### Step 1: collapse (`review_tree/collapse.rs`)
+
+`collapse_identical` folds rows that are the same finding seen twice, for example a tool and the
+model at one line. Two rows collapse only when all of these hold:
+
+1. They are in the same repo and file.
+2. They are in the same rule family (`mapping::family_of`): the same native rule id; or an external
+   tool id that the tool map assigns to that native rule; or the floor row and the model's row for one
+   native rule. An `AI-` id is never in a native family, so only an identical `AI-` id shares one.
+3. They are at the same place (`same_place`): the same resolved line; or lines within
+   `SEMANTIC_MERGE_WINDOW` (5) of each other where the snippets share a captured object or one snippet
+   contains the other. Two rows that quote no code are never the same place.
+4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
+   asserted one and an informational row is never folded into a defect. Two secret rows must be the
+   same credential (`same_credential`), because a collapse lets one decision dispose of both.
+5. Both are eligible: a real line (not 0), `located` (the quoted code is in the file,
+   `mark_located`) and not informational.
+
+Rows are bucketed by repo, file and family first; inside a bucket a row is compared with at most
+`MAX_FOLLOWERS` (64) later rows inside the line window, so a hostile pile of rows stays linear. A miss
+of that cap can only leave two rows apart, never fuse two that should not be. Matching rows are joined
+by a union-find whose root is always the lowest index, so the result does not depend on the order of
+the comparisons.
+
+The survivor of a component is the row with the highest `survivor_rank`: kind actionability, asserted
+rank, a real secret over a placeholder, class, tier (deterministic floor, then the model, then an
+outside tool), severity, confidence, then the earliest row. The survivor takes the highest severity of
+the component (recorded as a severity adjustment), a fix from a folded source when it has none, and the
+evidence-unverified and stage 1 marks of its sources (a collapse never launders a held row). Every
+folded source stays on the survivor in `flagged_by` with its own rule, tool, path, line and site key,
+so a decision on the survivor covers the source by key. The source row leaves the row list: the stage's
+accounting is `rows_in == rows_out + collapsed`, a merge entry for each folded row in the ledger.
+
+### Step 2: the grouping pass (`review_tree/grouping.rs`)
+
+`group_semantic` places every row in the tree and links rows that may be one problem. It returns
+every row it was given, in order; it never removes or hides a row and never changes a severity. It
+does this per repo (rows of different repos are never compared), with these tests
+(`same_cause_signal`, `CauseSignal`), strongest first:
+
+| Signal | Cause text written on the sub-group |
+|---|---|
+| `SameProblem`: rows of one finder problem (same piece and problem number, section 6e) of one rule | one problem reported at several places |
+| `SharedObject`: the same captured object | the same captured object |
+| `SameRule`: the same rule twice in one file, nearby or at one severity | the same rule repeated in one file |
+| `SameConstruct`: the same function or block, a security row and a related class | the same function or block |
+| `AdjacentSameCategory`: adjacent lines of one file in one category | adjacent lines of one file in the same category |
+| `DescriptionOverlap`: near-identical words in one file | the same defect described in the same words |
+
+Pairs are found inside one file; a file with at most `FULL_PAIR_CAP` (96) rows is compared pair by
+pair, a larger one inside a line window of `WINDOW_FOLLOWERS` (24) rows and along the chain of each
+rule. Rows of one finder problem are joined across files. Rows of different files that name one
+captured value are compared through an inverted index (`VALUE_PAIR_CAP` 32 pair by pair, more along
+the chain).
+
+The rows connected by those pairs form components. Inside one rule node, a component of two or more
+rows becomes a sub-group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
+unique across the repos of a scan); its cause is the strongest signal that held it together, its
+primary is the row with the best `primary_rank` and a member whose captured object conflicts with the
+primary's is marked an outlier by the engine. A row with no partner goes to the rule's residual
+sub-group `sub:<rule>/0`. Each row gets `group_path = [category, rule, sub-group]` and
+`group_role` (`Primary` or `Member`). A sub-group never crosses a rule family, which is why one
+committed secret can sit in several sub-groups of several rules.
+
+Pairs that look alike but are not one problem are linked, not grouped: `possible_duplicate_of` goes on
+the lower ranked row of the pair (at most one link per row, to the highest ranked row it may
+duplicate). The link is written for rows of different rule families on one line (`same_line`; a line
+with `SAME_LINE_PAIR_CAP` (64) rows or more is linked to its best row only) and for pairs the
+same-cause test accepted that are not one family. That link and the sub-groups are the **hints** the
+group reviewer is offered (section 6g).
+
+### Step 5a: Fix merge (`review_tree/fixes.rs`)
+
+A Fix is a set of sub-groups whose places are one change. It is a ledger entry, not a decision record,
+and nothing in it removes, hides or changes a row.
+
+- **The place set.** A sub-group's places are the (repo, path, line) of its rows that say something is
+  wrong: a defect, a departure or a row with no kind. An observation (a convention, a rule that could
+  not be completed) adds none.
+- **The merge rule.** Two sub-groups merge when their place sets are equal, or when one is contained
+  in the other. Sub-groups with exactly the same place set are one class from the start. A class folds
+  into the smallest class that contains it, and a chain folds into its largest set. Partial overlap
+  never merges, so a 50 place sub-group that shares one place with another cannot swallow it, and
+  nothing chains through a shared place. A class with two containing sets that do not contain each
+  other stays its own Fix (the merge fails toward duplicates); the exception is the whole-file
+  container below.
+- **Whole files.** A place on line 0 of a file contains every line place of that file, but only when
+  the sub-group of the whole file is at least as severe as the worst row of the sub-group of lines
+  (`Candidate::covers`). A critical committed `.env.production` absorbs line 6 of it; a low license
+  header never absorbs a critical secret. When two containers do not contain each other and exactly
+  one of them holds a place of the class through its whole file, the class folds into that one
+  (R-4a).
+- **Never merged.** A dependency sub-group (one that holds a `DEP-AUDIT-1` row) and a sub-group with
+  no problem places never merge; each is its own Fix. A dependency sub-group is one upgrade (section 6m).
+- **The Fix id.** `fix_id_of`: the first six bytes (twelve hex digits) of the SHA-256 of the sorted
+  member sub-group ids joined by newlines. The same members give the same id on every run. The first
+  member is the anchor. A Fix lists its places, its rules and the Fixes it only partly overlaps
+  (`shares`).
+- **The ledger.** `FixMergeBlock` (`fix-merge`): `sub_groups_in + split_extra == fixes_out + folded.len()` (`split_extra` counts
+  the per-repository Fixes beyond the first from one former Fix, section 6n), every folded sub-group
+  named with the Fix it went into; the sub-groups of a split Fix are folded once, over the union of
+  its parts.
+
+A consequence for the group reviewer: when it re-sorts rows into new sub-groups the tree is rebuilt
+and the Fixes are merged again over the new sub-groups, so a Fix id changes when its members change. A
+sub-group is the unit the architect reviews; a Fix is made of sub-groups.
+
+### Step 5b: place merge (`review_tree/places.rs`)
+
+Rows of different rule families never share a sub-group, so one committed secret that six rules flag at
+one line is six rows under six rule nodes. `merge_places` makes the place the key of the review row.
+
+- A place is the exact (repo, path, line) of a problem row (a defect, a departure or a row with no
+  kind). Line 0 is a place of its own. A convention, a not-assessed row, a row the engine threw out and
+  a suppressed row neither carry nor are carried. Nothing merges across lines.
+- The row at the place with the highest `primary_rank` is its carrier. The others are carried and
+  listed on it as Also matches. Only places with two or more rows are stored (`PlaceNode`: id, repo,
+  path, line, carrier, members with the carrier first, rules, the Fixes of its members).
+- The place id is the first six bytes (twelve hex digits) of the SHA-256 of `repo`, `path` and `line`
+  joined by newlines: the same for the same place whichever row carries it.
+- The ledger block `PlaceMergeBlock` (`place-merge`): rows in equal the places out plus the rows
+  carried. No row is removed, hidden or re-rated, and no `merged_into` decision is written: the
+  reviewer's place decision is `place:<id>`.
+
+### Site key (`crates/api-types/src/site_key.rs`)
+
+A row's id is its site key, built by `site_key(repo, path, rule_id, snippet, ordinal)`:
+`repo NUL path NUL fingerprint(rule id, whitespace-collapsed snippet) NUL ordinal`. It has no line
+number on purpose: an edit above the site moves the line and would orphan a decision. It survives a
+new inspection after the code moves, and reformatting the snippet does not change it. The ordinal is 0
+unless the same (repo, path, fingerprint) occurs more than once in one run (a repeated line, or
+dependency advisories on one `package@version`); the rows are then numbered by line, then advisory id,
+then arrival order, so the same rows get the same ordinals whatever order they are given in
+(`assign_ordinals`). `ScanReport::assign_site_keys` sets the keys wherever a report becomes final (at
+the seal). The workbook prints this id in a column named Place id although it names a row (#614 fixes
+the word). Two rules broken on one line therefore have two different keys and one place.
+
+### Patterns across services
+
+It groups nothing. `patterns_matrix::build` reads the ledger's per rule, per repo cell states
+(`ScanLedger::cell_state`, refined with the rows by `cell_with`) and keeps a row only when the rule is
+Violated in at least one repo and Clean in at least one other (so a project of one repo has none). The
+dependency audit rule is left out. A cell that is not applicable or not reviewed stays what it is and is
+never read as clean; a cell is clean only when its service has no open problem for the rule or its
+family, and the one move toward clean is a reviewer ruling out every problem of the cell. It is an
+observation: no severity, in no count, never "consolidate" advice. The group reviewer does not write
+it, and the matrix is rebuilt from the ledger and the rows at the seal and wherever a report is stored
+(`refresh_patterns_across_services`). An optional model pass may name themes, kept only while every rule
+and service they cite is in the matrix.
+
+### Worked example
+
+Two repos, `shop-api` and `shop-web`. In `shop-api` the finder reports problem 1 (a query built by
+joining text; main place `orders.js:40`, further places `orders.js:88` and `refunds.js:12`) and problem
+2 (input not checked; `orders.js:40`), and a lint tool flags `orders.js:40` under the same rule as
+problem 1.
+
+- **Rows.** A, B and C for the first rule at the three places, D for the second rule at `orders.js:40`.
+  The lint row matched A in step 1, so it is a Collapsed source on A: four rows remain, five source
+  rows are listed.
+- **Places.** `orders.js:40` holds A and D; A is more severe and carries it, D shows as Also matches.
+  Two more places have one row each. The client reads three Problems.
+- **Sub-groups.** A, B and C are one sub-group of the first rule (one problem reported at several
+  places); D is alone, in its rule's residual sub-group.
+- **Fix.** D's place set `{orders.js:40}` sits inside the first sub-group's `{orders.js:40, 88,
+  refunds.js:12}`, and that sub-group is at least as severe, so they are one Fix with 3 places and 2
+  rules: one line in the Fix plan, one ticket.
+- **Decisions.** A critical row, a row marked unsure and a row with unverified evidence each need a
+  decision of their own that a group decision leaves out (section 6c, check 12), so one Fix can take
+  three acts today. #611 changes this.
+- **Second repo.** The group reviewer reads the rule across both repos and may put `shop-web` rows in
+  the same sub-group, which would make one Fix that names places in two repos. #612 splits it: the
+  merged Fix becomes one Fix for each repo (section 6n), each naming the other. Patterns across
+  services shows the rule Violated in both repos when both have open problems.
+
+---
+
+## 6m. Dependency advisories: one Fix per upgrade
+
+The dependency check writes one row for each advisory, package and lockfile. After the group review, `dep_upgrade_groups::settle_dependency_upgrades` regroups those rows so a Fix is one upgrade action (#610). It runs after `settle_tool_causes` in a scan and in the recheck, asks no model and makes no network call.
+
+Each row gets an action, and one repo plus one action is one rule group and so one Fix (a dependency rule group never merges with another):
+
+| Action | When | Fix text |
+|---|---|---|
+| direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
+| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to a release that ships fixed dependencies", with the minimum fixed version of each transitive package |
+| override | transitive and no direct dependency reaches it | "Add an override for P to >= V" |
+| package | the lockfile tree could not be read | "Upgrade P to >= V" |
+| no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
+
+The registry is never asked, so a via Fix states the minimum fixed version of the transitive package and not the parent version that carries it. Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
+
+**Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
+
+**Ids.** Rule group ids are `sub:DEP-AUDIT-1/<n>`, numbered over the sorted (repo, action) keys, and a Fix id is the hash of its rule group ids, so the Fix ids of dependency advisories change when a saved run is regrouped. A node decision recorded on an old id is stale. Regroup before reviewing. A decision on a dependency Fix covers its critical and unsure rows under the per-Fix decision (#611), so the reviewer rules once for each upgrade. The node text is written by this stage and replaces any earlier text for the same id.
+
+**Places.** An advisory row's place is its package in its lockfile (`review_tree::place_subject`, the name from the snippet `name@version`), so a lockfile with many packages is many places and a package at two versions is one. The review tree and the workbook Fix use it. The export rows and the gate's `place_key_of` read an optional `place_subject` field with the same key, but advisories are exported as dependency rows and the export counts them as `rows.dependency`, never as problem places, so those fields are empty today and the gate has no advisory place to recount. An export written before the field existed has no value to read and keeps the old key.
+
+**Rows that join no upgrade.** A suppressed advisory (its `status` is `carried-baseline` or `waived-inline`, the word the problem rows carry as Status) is grouped with its upgrade like any other advisory, since it is still an advisory of that package. Nothing in a run stamps that status on a dependency row today (the dependency check writes `active`), so it only appears in an old sealed report. A Fix whose advisories are all suppressed is not a Fix to do: the Fix plan, the counts and the gate's recount leave it out, as they leave out a suppressed problem row. The Dependencies dataset carries `status` for such a row and leaves it out while the row is active. A row with a package and no version (`pkg@`) joins its package's group, classed like `pkg@version`. A row with no package name (an empty snippet or no `@`) joins no upgrade. It takes the rule's `unplaced` rule group (`sub:DEP-AUDIT-1/unplaced`), whose id cannot be a numbered group's, so a path kept from an earlier grouping never collides with a new group's number. That group's text says the rows name no package, and it counts as one Fix to do. A row the engine threw out keeps its thrown-out place.
+
+**Workspaces.** In an npm lockfile (version 2 and 3) each workspace member is an entry outside `node_modules` with its own dependency fields, and those dependencies are direct like the root's. For a classic `yarn.lock` the root `package.json` `workspaces` field (an array, or an object with `packages`) is read: a folder path, or `folder/*` for the folders directly under a folder, each member's `package.json` read with the same stay-inside-the-repository limit as the lockfile. Any other pattern (`**`, braces, negation) is not resolved and the tree is then not complete: a package no direct dependency reaches is not claimed to be unreached, and the Fix says "Upgrade P to >= V" (the package action) instead of the override sentence.
+
+**A suppressed advisory in a mixed Fix.** A carried or waived advisory is shown in its Fix and does not drive the Fix's severity, its order, the Places cell or the rule line's place count. The workbook, the review tree (whose places leave out suppressed rows) and the gate's recount read this one rule. By design it still counts, as an accepted problem row does, among the Fix's live places (`inspection.json` `fixes[].places` and the PDF's place count), the ignored count and the Reviewed by levels, because those describe every row the Fix holds. The "Go to" link of a dependency Fix on the Fix plan says how many distinct advisories are still to fix (an advisory in two lockfiles counts once) and lands on the first Dependencies row still to fix, never a carried or waived one. A Fix of only suppressed advisories has nothing still to fix, so it is not in the plan.
+
+The release gate's check that every critical row has a reviewer decision reads each row's severity and not its status, so a carried or waived critical advisory needs a decision like any other critical row, as a carried critical problem row does. A decision on its Fix covers it (#611).
+
+**Where the stage reads.** A lockfile or its `package.json` is read only when its real path (symbolic links resolved) is inside the inspected repository, so a linked folder or a linked file cannot lead outside it. A lockfile that is itself a link is not read, and a linked manifest is ignored.
+
+**Decisions after a regroup.** Row decisions are keyed by site key, which the regroup does not change, so a decided row stays decided. A decision recorded on a rule group or Fix id that the regroup no longer makes is dropped. When a number is reused by a new group, the rows of the new group that have no decision of their own show "new since decision" and stay Unresolved.
+
+**Counts.** A dependency Fix lists each advisory, but counts its places by package in a lockfile: the Fix plan Places cell and the rule line's place count are that count, and a rule line names no "at" places when it is at every place of the Fix.
+
+**Not done here.** Lockfiles other than `package-lock.json`, `npm-shrinkwrap.json` and classic `yarn.lock` (pnpm and the other ecosystems) group by package. The registry is not asked, so a via Fix never names the parent version that carries the fix.
+
+## 6n. One Fix, one repository (#612)
+
+A Fix lists places in one repo. `review_tree::merge_fixes` merges sub-groups as before, then `split_by_repo` splits every merged Fix whose rows span more than one repo into one Fix for each repo, before the shares are worked out. It runs inside `merge_fixes`, so a scan, the recheck of a saved run (`--recheck-saved`, zero model calls, after `settle_dependency_upgrades` has regrouped the dependency rows; that regroup already makes one group for each repo and upgrade, so a dependency Fix is in one repo before the split and the split leaves it as it is), a split of rows by the reviewer and an export of a saved run that was never rechecked all give the same Fixes.
+
+**Ids and order.** A Fix in one repo keeps its id (the hash of its members), so nothing recorded on it moves. A per-repo Fix has the id of the hash of its own members (the sub-groups with rows in that repo, which can be fewer than the former Fix had) plus `repo:<repo>`. A row with no repo is a repo of its own, matched exactly. The Fixes sort by their members, then their repo, so the same rows give the same ids, order and text on every run. Each per-repo Fix carries `repo`, `split_from` (the former Fix id), `siblings` (the other Fixes from the same former Fix, sorted) and `site_keys` (the keys of its own rows; a member sub-group with rows in several repos is a member of each of its Fixes, so the keys say which rows are whose). `site_keys` is a reviewer handle: `inspection.json` leaves it out. `FixMergeBlock` adds `split_extra` (the Fixes beyond the first from each former Fix) so that sub-groups in plus extra equals Fixes out plus folded.
+
+**Who reads which Fix.** `FixIndex::fix_id_of(row)` picks the Fix by the row's repo, and `tree.fix_of_row(sub-group, repo)` does the same for the places and the review rows. The workbook builds one set of facts for each (sub-group, Fix) over that repo's rows, so the Fix plan, the tickets (one per Fix, with a `Repository:` line and the siblings), the tree export (a `fix` node counts only its own rows; a rule group in several Fixes has the first in `fix_id` and all of them in `fix_ids`), the review rows (`fix_siblings`) and the gate's recount count the same Fixes.
+
+**Decisions.** A decision is a node record on `fix:<id>` plus one record per row. The per-row records are keyed by site key, so the split never touches them: none is lost or written twice, and a row decided alone keeps its own decision (#611). A node record made on the former Fix still reads on each per-repo Fix: `tree.decision_ids_of(fix)` lists the Fix's own id and `fix:<split_from>`, the review tree's node decision counts only the rows of that repo, `is_decidable` and `batch_members` accept the former id (it covers every Fix split from it, so a row new since the decision is still marked), and a new decision is recorded on the per-repo id (the route refuses a new write on the former id, `fix_was_split`). The "reviewed as a pattern" level names the per-repo Fix the row is in now. A split Fix with no `site_keys` covers no row. The re-import of a CLI run (#562) matches by site key and is unchanged.
+
+**A saved run that was never rechecked** holds a stored tree whose Fix may list several repos. The review overlay (`apply_overlay`, which the app and every export read) works the Fixes out again when a stored Fix spans repos, so the app and the export show the same per-repo Fixes. **When the repo set shrinks** (a split Fix has rows in one repo again) it reverts to the former id: per-row records survive (they are keyed by site key), but a node record written on a per-repo id is orphaned, and the row keeps its decision without the Fix-level record. This is not mapped in code. **A never-rechecked run with dependency Fixes:** the overlay splits by repo a dependency Fix that a recheck would first regroup by upgrade (#610), so a node decision made on such a Fix id is orphaned after the recheck; the per-row records survive. **Apply to them too** on a decision made before the split names the per-repo Fix (`{"fix": <id>}` in the body) and changes only that repo's kept rows; with no per-repo Fix the route answers `fix_was_split` (422), and the app shows "This Fix was split per repository. Reload to decide each repository's Fix."
+
+**Patterns across services** still shows the same rule in several repos: it reads rows, not Fixes.
 
 ## 7. Persistence
 
@@ -7096,8 +7916,8 @@ A model is never read from the environment or a `.env` file. The sources, in ord
    wins over the project's setting for that run (`RunControls::fill_models_from_project` fills only
    what the run was not given).
 3. The built-in default: `DEFAULT_MODEL` (`claude-sonnet-5-5`, Sonnet 5.5) for the scan and the
-   duplicate check; Opus 5.5 (`claude-opus-5-5`) for calibration (stage 1); Fable 5.2
-   (`claude-fable-5-2`) for the group reviewer (stage 2) and the agent finder; Haiku 5.5
+   duplicate check; Opus 5.5 (`claude-opus-5-5`) for calibration (stage 1), for the group reviewer (stage 2,
+   `STAGE2_DEFAULT_MODEL`) and for the agent finder (`FINDER_DEFAULT_MODEL`); Haiku 5.5
    (`claude-haiku-5-5`) for the fix stage (while `fix_on_haiku` is on) and the clone judge; and Opus
    5.5 for the tier map's strongest band (`fleet::tier::default_strongest_model`). Older ids stay
    selectable and priced.
@@ -7802,7 +8622,7 @@ in full in section 6b and are only summarised here so this section is not mislea
   harness, the integrity gate's own suites, and the eslint regression suite. Roughly 52 tests, about
   two seconds, no network and no model calls. Its contents also run under plain
   `cargo test --workspace`; the script exists so the signal is NAMED and FIRST rather than buried,
-  and it runs in CI as its own step ahead of the full test gate.
+  and it runs in CI as its own job, in parallel with the test gate.
 - **The requirement-traceability gate** (`crates/server/tests/requirement_traceability.rs`): fails
   the build when a product requirement has zero tests referencing it, with four auditable coverage
   categories (`Required` / `InFlight` / `Exempt` / `Collision`).
@@ -7825,7 +8645,7 @@ instant leaves the old file or the new one, whole.
 
 **Layout.** `run.json` holds the record: per repo the commit and a digest of the tree state at the
 start and at the end of the last attempt; the models and mode; the rules fingerprint and the
-`AiScanKey`; the engine version (crate version plus the prompt schema version); the seed the
+`AiScanKey`; the engine pin (`pin`, below); the engine version string (`engine_version`, the crate version plus the prompt schema version, kept for the operator and no longer a resume rule); the reruns and rechecks the run has had (`reruns`, section 6k); the seed the
 prompt delimiter tokens are drawn from; the arguments the run started with; and the plan of parts
 with their status (`pending`, `running`, `done`, `failed`). The plan is written, every part pending,
 before any work starts: per repo the tools, scan, calibration, alternatives (only when the corpus
@@ -7880,11 +8700,28 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
 
 1. The run is already complete: "run <id> is already complete: every part is done and the export was
    written, so there is nothing to resume". Not an error: exit 0, nothing done.
-2. **Another version of Camerata.** The engine version is the crate version plus the prompt schema
-   version (`engine_version`, written `<crate version>+prompt<N>`; at this writing `0.0.0+prompt5`). A different one is refused: "run <id> was
-   made by another version of Camerata (A instead of B); its saved replies answer a different
-   question, so start a new run". A prompt change makes a stored reply an answer to an older
-   question.
+2. **The engine pin** (`engine_pin::check_pin`, the rule "the build that starts an inspection must
+   finish it"). `run.json` holds a `pin` (`EnginePin`), computed once at the start from the running
+   binary (`RunStore::create`, `EnginePin::for_run`): the build (`BuildId`: crate version, the full
+   git commit, a dirty flag for uncommitted changes, `AUDIT_PROMPT_SCHEMA_VERSION` and the clone
+   advisory's prompt schema number), the rule library version (`camerata_rules::corpus_version`, a
+   digest of the loaded rules) and the clone judge's resolved model id. Nothing is read from the
+   folder the binary runs in. A resume is refused, with a plain sentence that names the saved build,
+   when: the run has no pin (it was saved before builds were recorded); this copy cannot name its own
+   commit; the saved build recorded no commit; the commit differs ("The build that starts an inspection
+   must finish it. Open build X to run what remains, or start the inspection again on this build"); the
+   saved build was clean and this one is dirty (a saved dirty build may continue on a dirty build of the
+   same commit, and the run keeps the note "Continued on a build with uncommitted changes"); either
+   prompt schema number differs ("The questions Camerata asks the model changed"); or the rule library
+   digest differs. The older rule that the engine version string must be equal is no longer checked; the commit and the two prompt schema numbers replace it. The clone
+   judge model is not compared; a resume keeps the one the run started on and prints a note when it put
+   the pick back (`EnginePin::hold_clone_judge_model`). **Starting** a run for a client is also
+   guarded (`client_start_refusal`): a client engagement on a build with no commit, or with
+   uncommitted changes, is refused before any file is read; an internal run is not. A rerun
+   (`--rerun-deterministic`) and a recheck (`--recheck-saved`) relax only the commit rule: they check
+   the two prompt schema numbers and the rule library digest (`check_pin_for_rerun`), because they
+   never ask a model, and they record both builds (section 6k). The run's pin itself is never
+   rewritten, so a normal resume on another build stays refused.
 3. A repository of the saved run is not part of this one.
 4. **A repository's commit differs:** "repository R is at commit C now; run <id> was made at commit D.
    Check out that commit to resume it, or start a new run".
@@ -7892,13 +8729,14 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
    run or the one at the end of its last attempt (the inspection's own build step can leave files
    behind): "repository R has changes that were not there when run <id> was made (an edited or new
    file); put the tree back as it was, or start a new run".
+5a. **Excluded by agreement differs.** The list is a part of the run: its stored replies cover the files that list left out.
 6. **The models or mode differ.** The scan, calibration and fix models, the backend and the mode must
    equal the saved ones (resolved ids, so a changed built-in default is noticed). The group review
    model is not compared: a resume keeps the one the run started on and refuses only an explicit
    different one (section 6f). The finder is kept the same way (`hold_finder`).
 7. **The rules changed** (the directives fingerprint): "the rules changed since run <id> was made, so
    its stored replies answer different questions; start a new run".
-8. The way the scan asks the model changed (prompt layout, measures or models).
+8. The way the scan asks the model changed (prompt layout, measures or models; `AiScanKey`).
 9. The run is being worked on right now (a live lock): "wait for it to finish".
 
 A resume is also refused for a run started in the other place: a cockpit run is resumed in the
@@ -8082,3 +8920,18 @@ when a newer complete run exists for the same commits; a run a live process work
     (network download, subprocess, filesystem-over-network) carries an explicit
     deadline; an unbounded wait is treated as a correctness defect, not a
     performance tradeoff. See §4a.
+
+### The held export state (`RunRecord::export_held`)
+
+A run whose every part is done and whose only unfinished step is the client release gate (exit 3, a refusal that waits for reviewer decisions) is held. There is no new status: `RunStatus` stays `incomplete` on disk, because a new enum variant would make `run.json` unreadable to an older build. `RunRecord` carries `#[serde(default, skip_serializing_if = "Not::not")] export_held: bool`, and `RunRecord::export_held()` is true for an `incomplete` run when the flag is set, and for nothing else: a run saved before the flag existed is not held (see "Pre-flag runs fail closed" below), and a run with a failed, pending or running part is never held, because the flag is stored only when nothing failed. `RunRecord::state` reports it as `RunState::ExportHeld` (the cockpit listing maps it to `incomplete`).
+
+- **Where it is set.** `finish_run(store, report, export_written, refusal)` takes an `ExportRefusal`: `None`, `HeldForDecisions` or `Other(reason)`. The CLI maps the export error with `export_refusal_of`: `HeldForDecisions` only when the refusal is `ReleaseBlocked` AND every blocking check is a missing reviewer decision (`CheckId::is_missing_decision`, `GateReport::only_missing_decisions`: evidence, merged, restored, split-out, engine-check correction, critical or unsure and split-rule decisions; a problem naming an unreadable Engine Check file, `ENGINE_CHECK_FILE_LOCATION`, never counts); any other gate check (a secret in a path) or error (a zip that cannot be written, the sealed report that could not be saved) is `Other` with a reason naming the checks, never their text. `finish_checked` writes the status, the incomplete reasons and the held flag in ONE `run.json` write and returns a write error (the CLI prints it, and the run then reads as before, never as held). The flag is stored only when the report has no incomplete reason and no export was written, and every later finish rewrites it.
+- **Pre-flag runs fail closed.** `RunRecord::export_held()` is the flag (on an incomplete run) and nothing else. A run saved before the flag whose export part failed alone, with no reason (`RunRecord::export_part_failed_alone()`), is NOT held: its gate refusal was never stored, so a secret in a path cannot be told from a missing decision. The import tells it to run `--recheck-saved`, which accepts that shape and records the gate's answer.
+- **Interrupted rechecks fail closed.** `RunStore::open` writes the run `running`, clears its reasons and bumps the attempt in one write, and in the SAME write records `RunRecord::reopened_from` (`Held`, or `ExportRefused` for a pre-flag run whose export part failed alone). While the run is `running` with no live process, `export_held()`, `export_part_failed_alone()` and `state()` read it by that settled state: a held run stays held (a resume is refused, a recheck accepted, the import takes it, the listing says held, not interrupted). Every finish clears the field. A run that was neither stays interrupted. `commit_recheck` and `try_add_note` return their write errors, and the CLI says (`record_not_saved_message`, one text per kind of run: held, export refused, other) that the attempt had already marked the run running and raised its attempt number, that the report in the run folder may be newer than the record, what the run reads as and which command to run next. A held run whose recheck gate refuses for another reason is demoted to `ExportRefused` in its own write (`demote_held_to_export_refused`) before the report is replaced. `finish` writes the whole record, so a failed `commit_recheck` followed by a good finish says nothing, and both failing say it once.
+- **A refused recheck of a pre-flag run.** `check_pin_for_rerun` refuses when the prompt schema or the rule library changed since the run's build. For a run in the pre-flag shape the recheck and the import both say so and name the way on (a matching build and library, or a new inspection) instead of pointing at the refused recheck.
+- **Resume and rerun refuse it.** `check_resume_as` answers "every part is done; decide the held rows in the app, then export there".
+- **Recheck accepts it.** `recheck::prepare` stops with `AlreadyComplete` only when the report has nothing unfinished, the record carries no reason and the run is neither held nor in the pre-flag shape (`export_part_failed_alone`); a held run, a pre-flag run or one with a recorded reason, runs the final checks, the seal, the gate and the export again on the newer build with no model call. If the gate still refuses for decisions the run is saved held again with one more entry in `reruns`.
+- **Cleanup.** `prune_runs_in` counts only `RunStatus::Complete` as a complete run, so a held run never stands in for one; a client engagement's run is never pruned anyway.
+- **Import (`run_import`).** The import accepts `Complete` or held, refuses a run a live process works on (`RunBusy`), and still requires the report's `incomplete_reasons()` to be empty (`HeldReportUnfinished`). The project must hold exactly the run's repositories, and its client engagement setting must equal the run's (`args.client_engagement`, default on), because the app export sets `internal = !project.client_engagement`.
+- **Re-import of a rechecked run.** A report whose ledger names a later rerun than the stored entry's replaces that entry in place (`InspectionStore::replace_report`, same entry id), after the same project, exact-repos and engagement checks. Reviewer work lives in the decision and edit stores keyed by site key, so it carries over by key, but site key ordinals are always unique, so `reviewer_losses` compares the (repo, path, fingerprint) group of each key (size and, for repeats, the lines and advisory ids the ordinal follows) between the stored and the new report. It covers decisions (and merge targets), site edits (a split, a Subgroup edit keyed by the site, survives while its site does: its sub-group is built by the overlay from the reviewer's label and never exists as a sealed node), text edits of a tree node (Summary, WhyBusiness, WhyTechnical, keyed by node id: refused when the stored tree had the node and the rechecked tree does not) and standards rulings (the rule and option must exist), for sites the stored inspection holds only. A site gone or a group changed refuses with counts per kind (`DecisionsWouldBeLost`, no client text), leaving the store byte-identical. An entry with a package (`AlreadyExported`) or amended by an alternatives rescan (`InspectionEntry.amended`, `AmendedInApp`) is not replaced. The app's recorded model sessions are kept (union), except that sessions forgotten with a deleted checkout (`model_sessions_cleared`) are not added back. The liveness probe runs before the record is read and again after the report.
+- **Not carried.** The run's pin and reruns have no field in `InspectionEntry` (the ledger keeps the last rerun), and an app export does not update `run.json`.

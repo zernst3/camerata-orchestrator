@@ -149,7 +149,8 @@ fn every_spawn_of_a_camerata_binary_in_any_test_runs_offline() {
     );
 }
 
-/// The shared helper sets the switch, so a spawn made with it runs offline.
+/// The shared helper sets the switch, so a spawn made with it runs offline. It also sets the
+/// no-keychain seam, so a binary it starts never blocks on a macOS Keychain prompt.
 #[test]
 fn the_shared_helper_sets_the_offline_switch() {
     let cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
@@ -157,6 +158,12 @@ fn the_shared_helper_sets_the_offline_switch() {
         cmd.get_envs()
             .any(|(k, v)| k == OFFLINE && v == Some(std::ffi::OsStr::new("1"))),
         "{cmd:?}"
+    );
+    let no_keychain = camerata_server::credentials::NO_KEYCHAIN_ENV;
+    assert!(
+        cmd.get_envs()
+            .any(|(k, v)| k == no_keychain && v == Some(std::ffi::OsStr::new("1"))),
+        "the shared helper sets {no_keychain}=1: {cmd:?}"
     );
 }
 

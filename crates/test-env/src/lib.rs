@@ -186,12 +186,18 @@ pub fn python3_on_path_for(test: &str) -> bool {
 /// the server; a test holds the two names equal).
 pub const OFFLINE_ENV: &str = "CAMERATA_OFFLINE";
 
+/// The variable that keeps a Camerata binary away from the OS keychain
+/// (`credentials::NO_KEYCHAIN_ENV` in `camerata-llm`; this crate depends on nothing of Camerata's).
+pub const NO_KEYCHAIN_ENV: &str = "CAMERATA_NO_KEYCHAIN";
+
 /// A command for a Camerata binary that runs offline: a tool it is missing is a refusal, never a
-/// download (#587). The one shared helper for a test that starts a Camerata binary and builds
+/// download (#587). It also never reads the OS keychain, so a fresh build cannot block on a macOS
+/// Keychain prompt. The one shared helper for a test that starts a Camerata binary and builds
 /// the command over several statements; a single builder chain may instead set the switch itself.
 pub fn offline_command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
     cmd.env(OFFLINE_ENV, "1");
+    cmd.env(NO_KEYCHAIN_ENV, "1");
     cmd
 }
 

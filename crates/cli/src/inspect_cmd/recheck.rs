@@ -11,6 +11,7 @@ use camerata_server::run_store as rs;
 use camerata_server::run_store::recheck::{
     recheck_saved_run, ReaskFlag, RecheckError, RecheckInputs, Rechecked,
 };
+use camerata_server::run_store::ExportRefusal;
 
 use super::{
     api_key_present, finish_run, release_product_export, render_ledger_summary, save_ledger,
@@ -130,26 +131,25 @@ fn failed(e: RecheckError) -> InspectError {
     }
 }
 
-/// [`run_recheck_saved`] with its credential store and seams explicit. A model handed in through
-/// `seams.llm` is the only model the recheck may ask, and only for a clone check part the flag
-/// allows.
-#[allow(clippy::too_many_arguments)]
-pub async fn recheck_saved_inspect(
+/// What a recheck derives from the saved run and the checkout, the way the inspection did.
+struct Derived {
+    run_id: String,
+    args: InspectArgs,
+    controls: camerata_server::cost_cap::RunControls,
+    sources: Vec<(String, PathBuf)>,
+    selected: Vec<camerata_server::onboard::SelectedRule>,
+    corpus: Option<camerata_rules::RuleSet>,
+    pin: camerata_server::run_store::engine_pin::EnginePin,
+    ledger_file: PathBuf,
+}
+
+/// Read the saved run and derive its inputs. Reads only: no model, no credential.
+async fn derive(
     run: &str,
     repos: &[PathBuf],
     export: Option<PathBuf>,
     max_cost_usd: Option<f64>,
-    reask: Option<usize>,
-    creds: &dyn camerata_server::credentials::CredentialStore,
-    seams: Seams<'_>,
-) -> Result<InspectOutcome, InspectError> {
-    // With `--reask-failed-judge` the recheck may ask a model, so it is a paid run: on a machine
-    // Camerata does not run on (an Intel Mac) it is refused first, before any model call.
-    if reask.is_some() {
-        if let Some(line) = super::machine_refusal(seams.tools) {
-            return Err(InspectError::Failed(line.to_string()));
-        }
-    }
+) -> Result<Derived, InspectError> {
     let project_key = match repos {
         [] => None,
         [one] => Some(camerata_server::scan_cache::state_dir::repo_state_key(one)),
@@ -178,20 +178,6 @@ pub async fn recheck_saved_inspect(
     if max_cost_usd.is_some() {
         args.max_cost_usd = max_cost_usd;
     }
-    // The export is written last, to a folder that must be there: refused before anything is read
-    // or changed.
-    let export_dir = args
-        .export
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    if !export_dir.is_dir() {
-        return Err(InspectError::Failed(format!(
-            "the folder for the export ({}) does not exist; make it first. Nothing was read or \
-             changed.",
-            export_dir.display()
-        )));
-    }
     let mut controls = args.run_controls()?;
     let sources = args.resolve_sources()?;
     let names: Vec<String> = sources.iter().map(|(n, _)| n.clone()).collect();
@@ -209,6 +195,91 @@ pub async fn recheck_saved_inspect(
         camerata_server::split_scannable_rules(selected.clone()).await;
     let pin = rs::engine_pin::EnginePin::for_run(corpus.as_ref(), &controls);
     let (_manifest, ledger_file) = args.state_paths();
+    Ok(Derived {
+        run_id,
+        args,
+        controls,
+        sources,
+        selected,
+        corpus,
+        pin,
+        ledger_file,
+    })
+}
+
+/// `--recheck-saved <RUN> --dry-run`: what the recheck would do. Makes no call, reads no
+/// credential and writes nothing; prints counts only.
+pub async fn plan_saved_inspect(
+    run: &str,
+    repos: &[PathBuf],
+    reask: Option<usize>,
+) -> Result<String, InspectError> {
+    let d = derive(run, repos, None, None).await?;
+    let inputs = RecheckInputs {
+        run_id: d.run_id.clone(),
+        sources: &d.sources,
+        selected: &d.selected,
+        corpus: d.corpus.as_ref(),
+        controls: &d.controls,
+        pin: d.pin,
+        client_engagement: d.args.client_engagement,
+        ledger_file: &d.ledger_file,
+        reask: match reask {
+            Some(max_parts) => ReaskFlag::Allow { max_parts },
+            None => ReaskFlag::Off,
+        },
+    };
+    camerata_server::run_store::recheck::plan_saved_run(&inputs)
+        .await
+        .map_err(failed)
+}
+
+/// [`run_recheck_saved`] with its credential store and seams explicit. A model handed in through
+/// `seams.llm` is the only model the recheck may ask, and only for a clone check part the flag
+/// allows.
+#[allow(clippy::too_many_arguments)]
+pub async fn recheck_saved_inspect(
+    run: &str,
+    repos: &[PathBuf],
+    export: Option<PathBuf>,
+    max_cost_usd: Option<f64>,
+    reask: Option<usize>,
+    creds: &dyn camerata_server::credentials::CredentialStore,
+    seams: Seams<'_>,
+) -> Result<InspectOutcome, InspectError> {
+    // With `--reask-failed-judge` the recheck may ask a model, so it is a paid run: on a machine
+    // Camerata does not run on (an Intel Mac) it is refused first, before any model call.
+    if reask.is_some() {
+        if let Some(line) = super::machine_refusal(seams.tools) {
+            return Err(InspectError::Failed(line.to_string()));
+        }
+    }
+    let d = derive(run, repos, export, max_cost_usd).await?;
+    // The export is written last, to a folder that must be there: refused before anything is read
+    // or changed.
+    let export_dir = d
+        .args
+        .export
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    if !export_dir.is_dir() {
+        return Err(InspectError::Failed(format!(
+            "the folder for the export ({}) does not exist; make it first. Nothing was read or \
+             changed.",
+            export_dir.display()
+        )));
+    }
+    let Derived {
+        run_id,
+        args,
+        controls,
+        sources,
+        selected,
+        corpus,
+        pin,
+        ledger_file,
+    } = d;
 
     // A model is handed to the recheck only when the flag could use one, and even then it is built
     // (and the credential read) by its first call, which the recheck makes only once a failed
@@ -279,7 +350,45 @@ pub async fn recheck_saved_inspect(
     {
         Ok(released) => released,
         Err(e) => {
-            // Nothing is changed: the store puts the run's record back when it is dropped.
+            // The release gate alone refused (the engine's own checks all passed, or the recheck
+            // would have ended before here): the finished work is saved and the run ends as a
+            // normal inspection ends when its gate blocks, with the client export held. The
+            // owner's review of what the gate names happens on the saved run.
+            if matches!(e, InspectError::ReleaseBlocked(_)) {
+                // A held run whose gate now refuses for another reason stops reading as held
+                // BEFORE its report is replaced (fail closed against a kill or a failed final
+                // write after the replacement).
+                if super::export_refusal_of(&e) != ExportRefusal::HeldForDecisions {
+                    if let Err(werr) = store.demote_held_to_export_refused() {
+                        return Err(InspectError::Failed(format!(
+                            "the release gate refused and the run's record could not be updated \
+                             ({werr}); nothing was saved and the run is left as it was found"
+                        )));
+                    }
+                }
+                let report_path = store.dir().join(rs::REPORT_FILE);
+                if let Err(werr) = rs::write_report(&report_path, &report) {
+                    return Err(InspectError::Failed(format!(
+                        "the release gate refused and the rechecked report could not be saved \
+                         ({}: {werr}); the run is left as it was found",
+                        report_path.display()
+                    )));
+                }
+                save_ledger(&ledger_file, &report.ledger);
+                if let Err(werr) =
+                    camerata_server::failure_report::write(&ledger_file, &failure_report)
+                {
+                    eprintln!("camerata inspect: could not write the failure report: {werr}");
+                }
+                store.keep_changes();
+                // The finish below writes the whole record, the rerun and its note included, so
+                // it is the one write whose failure is said (once, by `finish_run`).
+                let _committed = store.commit_recheck(rerun);
+                finish_run(Some(&store), &report, false, super::export_refusal_of(&e));
+                return Err(e);
+            }
+            // Any other refusal changes nothing: the store puts the run's record back when it
+            // is dropped.
             let run_notes = store.record().notes;
             return Err(match e {
                 InspectError::Incomplete(refusal) => {
@@ -334,8 +443,10 @@ pub async fn recheck_saved_inspect(
         eprintln!("camerata inspect: could not write the failure report: {e}");
     }
     store.keep_changes();
-    store.commit_recheck(rerun);
-    finish_run(Some(&store), &report, true);
+    // The finish writes the whole record, the rerun and its note included: its failure is the one
+    // that is said (once, by `finish_run`).
+    let _committed = store.commit_recheck(rerun);
+    finish_run(Some(&store), &report, true, ExportRefusal::None);
     let run_notes = store.record().notes;
     let release_gate = format!(
         "release gate: passed ({} checks)",

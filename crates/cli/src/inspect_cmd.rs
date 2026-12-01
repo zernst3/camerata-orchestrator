@@ -41,13 +41,16 @@ use std::sync::Arc;
 pub mod finder;
 pub mod plan_only;
 pub mod recheck;
-pub use recheck::{recheck_saved_inspect, run_recheck_saved, run_recheck_saved_with_store};
+pub use recheck::{
+    plan_saved_inspect, recheck_saved_inspect, run_recheck_saved, run_recheck_saved_with_store,
+};
 pub(crate) mod preflight;
 
 use camerata_server::ai_audit::{ActualUsage, FailedPass, ScanMode};
 use camerata_server::llm::{resolve_backend, BackendResolution, ProjectBackend};
 use camerata_server::onboard::{ProposedRule, SelectedRule};
 use camerata_server::report_export::ReportOptions;
+use camerata_server::run_store::ExportRefusal;
 use camerata_server::scan_cache::ScanManifest;
 // The per-user bookkeeping location and the per-repo key live in `camerata_server` (ONE
 // implementation, shared with source deletion, which must find exactly the files this command
@@ -1907,7 +1910,14 @@ async fn run_inspect_pipeline_as(
             report_path.display()
         ),
         Some(message) if report.incomplete_reasons().is_empty() => {
-            finish_run(store.as_ref(), &report, false);
+            // Without its saved report the run is not a held export: the reason is written with
+            // the record, and the run stays resumable.
+            finish_run(
+                store.as_ref(),
+                &report,
+                false,
+                ExportRefusal::Other("the sealed report could not be saved".to_string()),
+            );
             return Err(InspectError::Failed(format!(
                 "{message}\nNo export was written."
             )));
@@ -1980,7 +1990,10 @@ async fn run_inspect_pipeline_as(
     {
         Ok(released) => released,
         Err(e) => {
-            let run_notes = finish_run(store.as_ref(), &report, false);
+            // Held for the owner's decisions only when every block is a missing reviewer decision;
+            // any other refusal leaves an incomplete run whose reason names it, written in the
+            // same record.
+            let run_notes = finish_run(store.as_ref(), &report, false, export_refusal_of(&e));
             return Err(match e {
                 // The refusal still tells the operator what the run did and did not do.
                 InspectError::Incomplete(refusal) => {
@@ -2010,7 +2023,12 @@ async fn run_inspect_pipeline_as(
         released.report.checks.len()
     );
     let written = std::fs::write(&args.export, &zip_bytes);
-    let run_notes = finish_run(store.as_ref(), &report, written.is_ok());
+    let refusal = if written.is_ok() {
+        ExportRefusal::None
+    } else {
+        ExportRefusal::Other("the export file could not be written".to_string())
+    };
+    let run_notes = finish_run(store.as_ref(), &report, written.is_ok(), refusal);
     written.map_err(|e| format!("could not write {}: {e}", args.export.display()))?;
     // `CAMERATA_EXPORT_TRIAGE_LOG` asks for the operator's triage log. It is written beside the
     // zip, never inside it: the client package carries no triage log, whatever is set.
@@ -2122,16 +2140,107 @@ fn report_not_saved(path: &Path, error: &std::io::Error, run_id: Option<&str>) -
     )
 }
 
-/// The end of an attempt: tell the store which parts failed and whether the run is complete.
+/// Why the export of a run was refused, for the run's record. The release gate refusing for
+/// missing reviewer decisions alone is the one refusal the owner clears by deciding the named rows
+/// in the app (the run is then held). Any other refusal (another gate check such as a secret in a
+/// path, or any other error) is recorded as an incomplete run with a reason that names the
+/// refusing checks, never their text. A run whose report already says it is incomplete needs no
+/// extra reason.
+pub(crate) fn export_refusal_of(e: &InspectError) -> ExportRefusal {
+    match e {
+        InspectError::ReleaseBlocked(f) if f.report.only_missing_decisions() => {
+            ExportRefusal::HeldForDecisions
+        }
+        InspectError::ReleaseBlocked(f) => {
+            let names: Vec<&str> = f
+                .report
+                .blocking_checks()
+                .into_iter()
+                .map(|c| c.label())
+                .collect();
+            ExportRefusal::Other(format!(
+                "the release gate refused the export ({})",
+                names.join(", ")
+            ))
+        }
+        InspectError::Incomplete(_) | InspectError::IncompleteRun(_) => ExportRefusal::None,
+        _ => ExportRefusal::Other("the export could not be produced".to_string()),
+    }
+}
+
+/// What the run was before the attempt whose record could not be written opened it, which is what
+/// its on-disk record still says it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunWas {
+    /// Held for the owner's decisions.
+    Held,
+    /// Only its export part failed and the record does not say why.
+    ExportRefused,
+    /// Anything else: a new run, or an ordinary resumed one.
+    Other,
+}
+
+impl RunWas {
+    fn of(record: &camerata_server::run_store::RunRecord) -> Self {
+        match record.reopened_from {
+            Some(camerata_server::run_store::ReopenedFrom::Held) => Self::Held,
+            Some(camerata_server::run_store::ReopenedFrom::ExportRefused) => Self::ExportRefused,
+            None => Self::Other,
+        }
+    }
+}
+
+/// What to tell the operator when the run's record could not be written at the end of an attempt.
+/// Every clause is true for the case it is printed in. The attempt had already opened the run: the
+/// record on disk was written then, marked running with the attempt number raised, and the sealed
+/// report in the run folder may be newer than it. What the run reads as now depends on what it was
+/// before ([`RunWas`]).
+pub(crate) fn record_not_saved_message(
+    run_id: &str,
+    error: &dyn std::fmt::Display,
+    was: RunWas,
+) -> String {
+    let now = match was {
+        RunWas::Held => format!(
+            "The run still reads as held for your decisions: a resume is refused and \
+             `camerata inspect --recheck-saved {run_id}` is accepted. Run it again once the run \
+             folder can be written to."
+        ),
+        RunWas::ExportRefused => format!(
+            "The run still reads as one whose export was refused: run \
+             `camerata inspect --recheck-saved {run_id}` again once the run folder can be \
+             written to."
+        ),
+        RunWas::Other => format!(
+            "The run is marked running and reads as interrupted, and any reasons it recorded \
+             before were cleared when this attempt opened it: run \
+             `camerata inspect --resume {run_id}` once the run folder can be written to."
+        ),
+    };
+    format!(
+        "the run's record could not be saved ({error}). This attempt had already marked the run \
+         running and raised its attempt number, and the report in the run folder may already be \
+         newer than the record. {now}"
+    )
+}
+
+/// The end of an attempt: tell the store which parts failed and whether the run is complete. The
+/// record is written once; a write that fails is said (see [`record_not_saved_message`]).
 fn finish_run(
     store: Option<&Arc<camerata_server::run_store::RunStore>>,
     report: &camerata_server::onboard::ScanReport,
     export_written: bool,
+    refusal: ExportRefusal,
 ) -> Vec<String> {
     let Some(store) = store else {
         return Vec::new();
     };
-    camerata_server::run_store::finish_run(store, report, export_written);
+    if let Err(e) = camerata_server::run_store::finish_run(store, report, export_written, refusal) {
+        eprintln!(
+            "camerata inspect: {}",
+            record_not_saved_message(&store.run_id(), &e, RunWas::of(&store.record()))
+        );
+    }
     store.record().notes
 }
 
@@ -2767,6 +2876,91 @@ mod finder_tests;
 mod tests {
     use super::*;
     use camerata_server::scan_ledger::StageAccounting;
+
+    fn gate_failure(checks: &[camerata_server::release_gate::CheckId]) -> InspectError {
+        use camerata_server::release_gate::{CheckOutcome, GateFailure, GateReport, Problem};
+        InspectError::ReleaseBlocked(GateFailure {
+            stem: "acme-app".to_string(),
+            report: GateReport {
+                checks: checks
+                    .iter()
+                    .map(|c| CheckOutcome {
+                        check: *c,
+                        problems: vec![Problem::new("f", "l", "m", None)],
+                    })
+                    .collect(),
+            },
+        })
+    }
+
+    /// A gate block holds the run for the owner's decisions only when every blocking check is a
+    /// missing reviewer decision; a secret, a parity mismatch or any other block records a reason
+    /// instead, and a block mixing the two does too.
+    #[test]
+    fn only_a_block_that_is_nothing_but_missing_decisions_holds_the_run() {
+        use camerata_server::release_gate::CheckId;
+        assert_eq!(
+            export_refusal_of(&gate_failure(&[
+                CheckId::CriticalOrUnsureWithoutDecision,
+                CheckId::EvidenceUnverified,
+            ])),
+            ExportRefusal::HeldForDecisions
+        );
+        let other = |e: InspectError| matches!(export_refusal_of(&e), ExportRefusal::Other(_));
+        assert!(other(gate_failure(&[CheckId::Secrets])));
+        assert!(other(gate_failure(&[
+            CheckId::CriticalOrUnsureWithoutDecision,
+            CheckId::OperatorPaths,
+        ])));
+        assert!(other(gate_failure(&[])));
+        assert!(other(InspectError::Failed("x".to_string())));
+        match export_refusal_of(&gate_failure(&[CheckId::Secrets])) {
+            ExportRefusal::Other(reason) => {
+                assert!(reason.contains("release gate refused") && reason.contains("secrets"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The message after a failed write of the run's record says, for each kind of run, what changed
+    /// and what to run next, and never claims the run is untouched.
+    #[test]
+    fn the_record_not_saved_message_is_true_for_each_kind_of_run() {
+        let common = "the run's record could not be saved (disk full). This attempt had already \
+                      marked the run running and raised its attempt number, and the report in \
+                      the run folder may already be newer than the record. ";
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::Held),
+            format!(
+                "{common}The run still reads as held for your decisions: a resume is refused \
+                 and `camerata inspect --recheck-saved run-1` is accepted. Run it again once \
+                 the run folder can be written to."
+            )
+        );
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::ExportRefused),
+            format!(
+                "{common}The run still reads as one whose export was refused: run `camerata \
+                 inspect --recheck-saved run-1` again once the run folder can be written to."
+            )
+        );
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::Other),
+            format!(
+                "{common}The run is marked running and reads as interrupted, and any reasons it \
+                 recorded before were cleared when this attempt opened it: run `camerata \
+                 inspect --resume run-1` once the run folder can be written to."
+            )
+        );
+        for was in [RunWas::Held, RunWas::ExportRefused, RunWas::Other] {
+            let m = record_not_saved_message("run-1", &"x", was);
+            assert!(
+                !m.contains("not updated") && !m.contains("left as it was"),
+                "{m}"
+            );
+            assert!(!m.contains('\u{2014}') && !m.contains('\u{2013}'), "{m}");
+        }
+    }
 
     /// A run with no run folder saves its report beside the ledger, under the ledger's stem.
     #[test]

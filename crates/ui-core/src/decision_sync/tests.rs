@@ -56,6 +56,8 @@ fn record(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     }
 }

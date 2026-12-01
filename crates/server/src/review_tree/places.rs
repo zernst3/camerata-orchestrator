@@ -85,9 +85,9 @@ impl PlaceMergeBlock {
     /// The block for the problem rows of `findings` and the multi-row `places` among them.
     pub fn of(findings: &[Finding], places: &[PlaceNode]) -> Self {
         let rows: Vec<&Finding> = findings.iter().filter(|f| is_place_row(f)).collect();
-        let distinct: BTreeSet<(&str, &str, usize, &str)> = rows
+        let distinct: BTreeSet<(&str, &str, usize, std::borrow::Cow<'_, str>)> = rows
             .iter()
-            .map(|f| place_key(&f.repo, &f.path, f.line, &f.rule_id))
+            .map(|f| place_key(&f.repo, &f.path, f.line, &f.rule_id, place_subject(f)))
             .collect();
         Self {
             stage: PLACE_MERGE_STAGE.to_string(),
@@ -95,6 +95,22 @@ impl PlaceMergeBlock {
             places_out: distinct.len(),
             carried: places.iter().map(|p| p.members.len() - 1).sum(),
         }
+    }
+}
+
+/// The package a dependency advisory row is about (`name` of the snippet `name@version`), and
+/// empty for any other row. A lockfile is one file but holds many packages, so the place of an
+/// advisory row is its package in its lockfile, not the whole lockfile (#610).
+pub fn place_subject(f: &Finding) -> &str {
+    place_subject_of(&f.rule_id, f.line, &f.snippet)
+}
+
+/// [`place_subject`] from the three facts it reads, for the export rows that carry no [`Finding`].
+pub fn place_subject_of<'a>(rule_id: &str, line: usize, snippet: &'a str) -> &'a str {
+    if line == 0 && rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
+        snippet.rsplit_once('@').map_or("", |(name, _)| name)
+    } else {
+        ""
     }
 }
 
@@ -143,12 +159,19 @@ pub fn merge_places_where(
 ) -> Vec<PlaceNode> {
     let n = findings.len();
     // The same key `places_of` uses: a whole-file problem (line 0) is a place of its own rule.
-    let mut at: BTreeMap<(&str, &str, usize, &str), Vec<usize>> = BTreeMap::new();
+    let mut at: BTreeMap<(&str, &str, usize, std::borrow::Cow<'_, str>), Vec<usize>> =
+        BTreeMap::new();
     for (i, f) in findings.iter().enumerate() {
         if is_place_row(f) && !excluded(f) {
-            at.entry(place_key(&f.repo, &f.path, f.line, &f.rule_id))
-                .or_default()
-                .push(i);
+            at.entry(place_key(
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                place_subject(f),
+            ))
+            .or_default()
+            .push(i);
         }
     }
     at.into_iter()
@@ -160,8 +183,12 @@ pub fn merge_places_where(
                 rows.iter().map(|&i| findings[i].rule_id.clone()).collect();
             let fix_ids: BTreeSet<String> = rows
                 .iter()
-                .filter_map(|&i| findings[i].group_path.get(2))
-                .filter_map(|sub| tree.fix_of(sub))
+                .filter_map(|&i| {
+                    let f = &findings[i];
+                    f.group_path
+                        .get(2)
+                        .and_then(|sub| tree.fix_of_row(sub, &f.repo))
+                })
                 .map(|fx| fx.id.clone())
                 .collect();
             let members: Vec<String> = rows.iter().map(|&i| findings[i].site_key.clone()).collect();
@@ -241,6 +268,11 @@ pub trait PlaceRow {
     fn place_line(&self) -> usize;
     /// The rule of the row. It is part of the place key only for a whole-file problem (line 0).
     fn place_rule_id(&self) -> &str;
+    /// The package of a dependency advisory row, else empty. It is part of the place key for a
+    /// whole-file problem ([`place_key`]).
+    fn place_subject(&self) -> &str {
+        ""
+    }
     fn place_severity(&self) -> &str;
     /// `"do_now"` | `"do_next"` | `"plan"` | `"accepted"` | `"informational"` | `"held"`.
     fn place_bucket(&self) -> &str;
@@ -352,14 +384,24 @@ impl From<PlaceClass> for FixClass {
 
 /// The key of a place: (repo, path, line), and for a whole-file problem (line 0) the rule id as
 /// well, so the whole-file problems of different rules in one file are separate places. A
-/// whole-file row and a line row never share a place.
+/// whole-file row and a line row never share a place. A dependency advisory row also has the
+/// `subject` (its package, [`place_subject`]) after the rule id, so a lockfile is one place for
+/// each package and not one place for all of them (#610); every other row has no subject and its
+/// key is unchanged.
 pub fn place_key<'a>(
     repo: &'a str,
     path: &'a str,
     line: usize,
     rule_id: &'a str,
-) -> (&'a str, &'a str, usize, &'a str) {
-    (repo, path, line, if line == 0 { rule_id } else { "" })
+    subject: &str,
+) -> (&'a str, &'a str, usize, std::borrow::Cow<'a, str>) {
+    use std::borrow::Cow;
+    let rule = match (line, subject.is_empty()) {
+        (0, true) => Cow::Borrowed(rule_id),
+        (0, false) => Cow::Owned(format!("{rule_id}\n{subject}")),
+        _ => Cow::Borrowed(""),
+    };
+    (repo, path, line, rule)
 }
 
 /// THE place rule: one place for each [`place_key`] of the problem rows given, in the order the
@@ -368,7 +410,7 @@ pub fn place_key<'a>(
 /// the stable key (repo, path, line, rule id). The caller passes problem rows only (it knows what
 /// a problem is: a defect or a departure that is not ruled out); this function never drops a row.
 pub fn places_of<'a, T: PlaceRow>(rows: impl IntoIterator<Item = &'a T>) -> Vec<Place<'a, T>> {
-    type Key<'k> = (&'k str, &'k str, usize, &'k str);
+    type Key<'k> = (&'k str, &'k str, usize, std::borrow::Cow<'k, str>);
     let mut order: Vec<Key<'a>> = Vec::new();
     let mut at: std::collections::HashMap<Key<'a>, Vec<&'a T>> = std::collections::HashMap::new();
     for r in rows {
@@ -377,8 +419,9 @@ pub fn places_of<'a, T: PlaceRow>(rows: impl IntoIterator<Item = &'a T>) -> Vec<
             r.place_path(),
             r.place_line(),
             r.place_rule_id(),
+            r.place_subject(),
         );
-        at.entry(key)
+        at.entry(key.clone())
             .or_insert_with(|| {
                 order.push(key);
                 Vec::new()

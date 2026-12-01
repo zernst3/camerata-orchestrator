@@ -1699,3 +1699,427 @@ fn the_gate_refuses_a_grid_whose_cells_do_not_add_up_to_the_problems_for_action(
         messages(&problems)
     );
 }
+
+// ── A lockfile is one place for each package (#610) ────────────────────────────────────────
+
+fn lockfile_report(packages: &[&str]) -> crate::onboard::ScanReport {
+    let mut report = scan_report();
+    report.findings = packages
+        .iter()
+        .flat_map(|p| {
+            (0..2).map(move |n| {
+                let mut f = Finding {
+                    repo: "acme/portal".to_string(),
+                    path: "package-lock.json".to_string(),
+                    line: 0,
+                    rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                    severity: "high".to_string(),
+                    snippet: format!("{p}@1.0.0"),
+                    detail: format!("{p} advisory {n}"),
+                    kind: Some(camerata_api_types::audit::FindingKind::Defect),
+                    status: "active".to_string(),
+                    ..Finding::default()
+                };
+                f.captures
+                    .insert("advisory".to_string(), format!("GHSA-{p}-{n}"));
+                f.captures
+                    .insert("osv_fixed_version".to_string(), "2.0.0".to_string());
+                f
+            })
+        })
+        .collect();
+    report.assign_site_keys();
+    report
+}
+
+fn export_of(report: crate::onboard::ScanReport) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+    let sealed = report.seal();
+    let options = client_options();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let json = build_report_json(&reviewed, None, &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let package = assemble_package(
+        &reviewed,
+        None,
+        &options,
+        STEM,
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    let report_json = package.report_json.clone();
+    let bytes = super::zip_package(&package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
+    (read_zip_entries(&bytes).unwrap(), report_json)
+}
+
+#[test]
+fn the_tree_the_export_and_the_gate_count_one_place_for_each_package_in_a_lockfile() {
+    // One ordinary problem beside the lockfile, so the gate has a place to recount.
+    let mut report = lockfile_report(&["qs", "lodash", "minimist"]);
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 5,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "let x = 1;".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
+    report.attach_tree();
+    let tree = report.tree.as_ref().unwrap();
+    let advisory_places = tree
+        .places
+        .iter()
+        .filter(|p| {
+            p.rules
+                .iter()
+                .any(|r| r == crate::dep_audit::DEP_AUDIT_RULE_ID)
+        })
+        .count();
+    assert_eq!(advisory_places, 3, "the tree: one place for each package");
+    let (entries, report_json) = export_of(report);
+    // The export counts advisories as dependency rows, never as problem places (the Dependencies
+    // sheet holds them). Its one problem place is the ordinary row, and the gate recounts the
+    // same one from the exported rows.
+    assert_eq!(report_json.counts.rows.dependency, 6, "the export");
+    assert_eq!(report_json.counts.problems.total, 1, "the export's places");
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+}
+
+/// The gate's own key for a whole-file row: the package is part of it when the row names one.
+#[test]
+fn the_gates_place_key_tells_two_packages_of_one_lockfile_apart() {
+    let row = |subject: Option<&str>| {
+        let mut r = json!({
+            "repo": "acme/portal", "path": "package-lock.json", "line": 0,
+            "rule_id": crate::dep_audit::DEP_AUDIT_RULE_ID,
+        });
+        if let Some(s) = subject {
+            r["place_subject"] = json!(s);
+        }
+        r
+    };
+    use super::counts_check::place_key_of;
+    assert_ne!(
+        place_key_of(&row(Some("qs"))),
+        place_key_of(&row(Some("lodash")))
+    );
+    assert_eq!(
+        place_key_of(&row(Some("qs"))),
+        place_key_of(&row(Some("qs")))
+    );
+    // An export that predates the field has no key to read and keeps the old key: one place for
+    // the whole lockfile and rule.
+    assert_eq!(place_key_of(&row(None)), place_key_of(&row(Some(""))));
+    assert_ne!(place_key_of(&row(None)), place_key_of(&row(Some("qs"))));
+    // A row on a line never takes the subject.
+    let mut on_line = row(Some("qs"));
+    on_line["line"] = json!(7);
+    let mut on_line_bare = row(None);
+    on_line_bare["line"] = json!(7);
+    assert_eq!(place_key_of(&on_line), place_key_of(&on_line_bare));
+}
+
+/// An export that predates the field has no `place_subject` key at all. Today's export leaves the
+/// key out of every row it is empty on, so it has exactly that shape: the test proves it, and that
+/// the gate counts it as it always did.
+#[test]
+fn an_export_that_predates_the_place_subject_field_still_gates() {
+    let mut report = lockfile_report(&["qs"]);
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 0,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "whole file".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
+    let (entries, report_json) = export_of(report);
+    for name in ["json/all-findings.json", "json/inspection.json"] {
+        let text = String::from_utf8_lossy(&entries[name]);
+        assert!(!text.contains("place_subject"), "{name} carries the field");
+    }
+    assert!(
+        report_json.counts.problems.total >= 1,
+        "the gate has a place to recount"
+    );
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn a_package_whose_only_advisories_are_suppressed_has_no_dependency_fix_to_do() {
+    // An old sealed report: both advisories of one upgrade carried by the baseline, beside one
+    // ordinary problem. The Fix to do is the ordinary one alone, and the gate agrees.
+    let mut report = lockfile_report(&["qs"]);
+    for f in &mut report.findings {
+        f.status = "suppressed-baseline".to_string();
+    }
+    report.findings.push(Finding {
+        repo: "acme/portal".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 5,
+        rule_id: "SYN-A-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: "let x = 1;".to_string(),
+        detail: "detail".to_string(),
+        ..Finding::default()
+    });
+    report.assign_site_keys();
+    let (entries, report_json) = export_of(report);
+    assert_eq!(
+        report_json.counts.rows.dependency, 2,
+        "the advisories are still rows"
+    );
+    assert_eq!(
+        report_json.counts.fixes.to_do, 1,
+        "only the ordinary Fix is to do"
+    );
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+}
+
+#[test]
+fn a_fix_with_a_carried_high_and_an_active_medium_has_the_order_the_gate_expects() {
+    // One upgrade: the baseline carries the High, so the Fix is as urgent as the Medium. The plan
+    // and the gate's recount read the same rule, so the gate has nothing to refuse.
+    let mut report = lockfile_report(&["qs"]);
+    report.findings[0].severity = "high".to_string();
+    report.findings[0].status = "suppressed-baseline".to_string();
+    report.findings[1].severity = "medium".to_string();
+    report.assign_site_keys();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &[]);
+    let (entries, report_json) = export_of(report);
+    assert_eq!(report_json.counts.fixes.to_do, 1);
+    let problems = counts_problems(&entries, &report_json);
+    assert!(problems.is_empty(), "the gate: {}", messages(&problems));
+}
+
+// ── One Fix, one repository (#612) ───────────────────────────────────────────────────────
+
+/// One change found in two repositories, and one found in one: three Fixes after the split.
+fn cross_repo_report() -> crate::onboard::ScanReport {
+    let row = |repo: &str, rule: &str, path: &str, line: usize| Finding {
+        repo: repo.to_string(),
+        path: path.to_string(),
+        line,
+        rule_id: rule.to_string(),
+        severity: "high".to_string(),
+        snippet: format!("let x{line} = {repo};"),
+        detail: format!("detail {rule}"),
+        ..Finding::default()
+    };
+    let mut report = scan_report();
+    report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
+    report.findings = vec![
+        row("acme/web", "SYN-A-1", "src/a.rs", 5),
+        row("acme/web", "SYN-A-1", "src/b.rs", 9),
+        row("acme/api", "SYN-A-1", "src/a.rs", 5),
+        row("acme/api", "SYN-Z-1", "src/z.rs", 1),
+    ];
+    report
+}
+
+#[test]
+fn a_cross_repo_change_is_one_fix_per_repo_in_the_plan_the_tickets_and_the_recount() {
+    let (entries, report) = entries_of(package_for(cross_repo_report()));
+    // The same change in two repositories is two Fixes (plus the one other Fix).
+    let json: Value =
+        serde_json::from_slice(&entries[camerata_api_types::package_paths::INSPECTION_JSON])
+            .unwrap();
+    let fixes = json["fixes"].as_array().unwrap().clone();
+    assert_eq!(fixes.len(), 3, "{fixes:?}");
+    for fx in &fixes {
+        let repos: std::collections::BTreeSet<_> = fx["places"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["repo"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(repos.len(), 1, "no Fix lists two repositories: {fx:?}");
+    }
+    assert!(
+        fixes.iter().all(|f| f.get("site_keys").is_none()),
+        "site keys never ride in the client package"
+    );
+    let linked: Vec<_> = fixes
+        .iter()
+        .filter(|f| f.get("siblings").is_some())
+        .collect();
+    assert_eq!(
+        linked.len(),
+        2,
+        "the two parts of one change name each other"
+    );
+    assert_eq!(report.counts.fixes.total, 3);
+    assert_eq!(report.counts.fixes.to_do, 3);
+    // One ticket and one plan row for each per-repository Fix.
+    let tickets = csv::Reader::from_reader(entries["csv/tickets.csv"].as_slice())
+        .records()
+        .count();
+    assert_eq!(tickets, 3, "one ticket for each Fix");
+    let name = xlsx_name();
+    let plan = super::archive::xlsx_sheet_grid(&entries[&name], "Fix plan").unwrap();
+    assert_eq!(plan.len() - 1, 3, "one plan row for each Fix");
+    let same = plan[0].iter().position(|h| h == "Same change in").unwrap();
+    assert_eq!(
+        plan.iter().skip(1).filter(|r| !r[same].is_empty()).count(),
+        2,
+        "the workbook links the two parts of one change"
+    );
+    // The bookkeeping check (the gate's recount) agrees with the tree, the plan and the tickets.
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+/// Two critical rows of one rule, one in each repository, with a Fix decision recorded on the
+/// Fix as it was before the split and a per-row record for each row.
+fn decided_before_the_split() -> (
+    crate::onboard::SealedReport,
+    Vec<camerata_api_types::decisions::Decision>,
+) {
+    use camerata_api_types::decisions::{Decision, DecisionState, Scope};
+    let mut report = cross_repo_report();
+    report.findings.truncate(3);
+    report.findings.remove(1);
+    for f in &mut report.findings {
+        f.severity = "critical".to_string();
+    }
+    let sealed = report.seal();
+    let tree = sealed.tree.clone().unwrap();
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    let former = format!("fix:{}", tree.fixes[0].split_from);
+    let keys: Vec<String> = sealed.findings.iter().map(|f| f.site_key.clone()).collect();
+    let record = |id: &str, key: &str, scope: Scope, parent: Option<&str>| Decision {
+        id: id.to_string(),
+        key: key.to_string(),
+        state: DecisionState::Confirmed,
+        reason: "reviewed as one change".to_string(),
+        scope,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: parent.map(str::to_string),
+        decided_by: "reviewer".to_string(),
+        decided_at: "2026-11-04T09:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: "0.0.0-test".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
+        revoked_at: None,
+    };
+    let mut node = record("dec-0", &former, Scope::Node(former.clone()), None);
+    node.applies_to = keys.clone();
+    let mut records = vec![node];
+    for (n, key) in keys.iter().enumerate() {
+        records.push(record(
+            &format!("dec-0.{n}"),
+            key,
+            Scope::Site,
+            Some("dec-0"),
+        ));
+    }
+    (sealed, records)
+}
+
+#[test]
+fn a_fix_decision_made_before_the_split_reads_the_same_in_the_export_and_the_gate() {
+    let (sealed, records) = decided_before_the_split();
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    // The gate: both critical rows are covered by the Fix decision made before the split.
+    assert!(
+        crate::release_gate::needs_decision::undecided(&reviewed.report().findings, &reviewed)
+            .next()
+            .is_none()
+    );
+    let options = client_options();
+    let json = build_report_json(&reviewed, None, &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let package = assemble_package(
+        &reviewed,
+        None,
+        &options,
+        STEM,
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    let (entries, report) = entries_of(package);
+    let name = xlsx_name();
+    let all = super::archive::xlsx_sheet_grid(&entries[&name], "All problems").unwrap();
+    let col = all[0].iter().position(|h| h == "Decision so far").unwrap();
+    assert!(
+        all.iter().skip(1).all(|r| !r[col].is_empty()),
+        "every row reads as decided: {:?}",
+        all.iter()
+            .skip(1)
+            .map(|r| r[col].clone())
+            .collect::<Vec<_>>()
+    );
+    let plan = super::archive::xlsx_sheet_grid(&entries[&name], "Fix plan").unwrap();
+    let col = plan[0].iter().position(|h| h == "Decision so far").unwrap();
+    assert_eq!(plan.len() - 1, 2, "one plan row for each repository's Fix");
+    assert!(
+        plan.iter().skip(1).all(|r| !r[col].starts_with("Open")),
+        "{:?}",
+        plan.iter()
+            .skip(1)
+            .map(|r| r[col].clone())
+            .collect::<Vec<_>>()
+    );
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+#[test]
+fn a_row_decided_with_the_former_fix_is_reviewed_as_a_pattern_of_its_own_repos_fix() {
+    let (sealed, records) = decided_before_the_split();
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    let tree = reviewed.report().tree.clone().unwrap();
+    for f in &reviewed.report().findings {
+        let fix = tree
+            .fix_of_row(f.group_path.get(2).unwrap(), &f.repo)
+            .unwrap();
+        let wire = reviewed
+            .review_level(f)
+            .map(camerata_api_types::review::ReviewLevel::as_wire)
+            .unwrap();
+        assert!(
+            wire.ends_with(&fix.node_id()),
+            "{wire} should name {}",
+            fix.node_id()
+        );
+    }
+}
+
+#[test]
+fn a_saved_tree_that_lists_a_fix_in_two_repos_is_split_when_the_review_loads_it() {
+    let (sealed, _) = decided_before_the_split();
+    let stale = sealed.overlaid(|r| {
+        let tree = r.tree.as_mut().unwrap();
+        let one = crate::review_tree::FixNode {
+            id: tree.fixes[0].split_from.clone(),
+            members: tree.fixes[0].members.clone(),
+            places: tree.fixes.iter().flat_map(|f| f.places.clone()).collect(),
+            ..crate::review_tree::FixNode::default()
+        };
+        tree.fixes = vec![one];
+    });
+    assert_eq!(stale.tree.as_ref().unwrap().fixes.len(), 1);
+    // What the app reads (the overlay) and what the export reads agree: one Fix per repository.
+    let reviewed = crate::report_export::apply_overlay(&stale, &[], &[], &[]);
+    let tree = reviewed.report().tree.as_ref().unwrap();
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    assert!(tree.fixes.iter().all(|f| f.is_split()));
+    assert!(reviewed
+        .report()
+        .ledger
+        .fix_merge()
+        .is_some_and(|b| b.is_integral()));
+}

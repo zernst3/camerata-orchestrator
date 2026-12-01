@@ -13,6 +13,10 @@
 //!   `github.com/astral-sh/python-build-standalone/releases/tag/20261110`.
 //! - osv-scanner v1.9.2: `osv-scanner_SHA256SUMS` on
 //!   `github.com/google/osv-scanner/releases/tag/v1.9.2`.
+//! - Typst 0.15.0: the project publishes no checksum file, so each value is the SHA-256 of the
+//!   asset downloaded from `github.com/typst/typst/releases/tag/v0.15.0` (2026-11-30). The
+//!   Linux x86_64 value equals the one CI has pinned for the same file since it adopted 0.15.0
+//!   (`scripts/ci-install-typst.sh`), from an earlier, independent download.
 //!
 //! Every pin was at least two weeks old when it was chosen, so a release pulled for a defect in
 //! its first days is not the one Camerata ships.
@@ -37,6 +41,8 @@ pub enum Artifact {
     Python,
     /// The osv-scanner dependency auditor, a single static binary.
     OsvScanner,
+    /// The Typst compiler, a single static binary; it renders the PDF report.
+    Typst,
 }
 
 /// How the downloaded file becomes an install.
@@ -44,6 +50,8 @@ pub enum Artifact {
 pub enum ArchiveKind {
     /// A gzip-compressed tar archive, unpacked into the install folder as it is.
     TarGz,
+    /// An xz-compressed tar archive (Typst's only macOS and Linux format), unpacked the same way.
+    TarXz,
     /// A bare executable, written into the install folder under [`PlatformPin::files`]'s first
     /// name and marked executable.
     Binary,
@@ -96,15 +104,17 @@ pub fn pins(artifact: Artifact) -> &'static ArtifactPins {
         Artifact::Node => &NODE,
         Artifact::Python => &PYTHON,
         Artifact::OsvScanner => &OSV_SCANNER,
+        Artifact::Typst => &TYPST,
     }
 }
 
 /// Every artifact, in report order.
-pub const ALL_ARTIFACTS: [Artifact; 4] = [
+pub const ALL_ARTIFACTS: [Artifact; 5] = [
     Artifact::Ruff,
     Artifact::Node,
     Artifact::Python,
     Artifact::OsvScanner,
+    Artifact::Typst,
 ];
 
 pub const RUFF_VERSION: &str = "0.17.5";
@@ -232,6 +242,36 @@ static OSV_SCANNER: ArtifactPins = ArtifactPins {
             url: "https://github.com/google/osv-scanner/releases/download/v1.9.2/osv-scanner_linux_arm64",
             sha256: "9c6160afb26c79449a1f1b667323b989a57dda8fc19f22936c9ff920fd97ddfa",
             files: &["osv-scanner"],
+        },
+    ],
+};
+
+pub const TYPST_VERSION: &str = "0.15.0";
+
+static TYPST: ArtifactPins = ArtifactPins {
+    artifact: Artifact::Typst,
+    name: "typst",
+    version: TYPST_VERSION,
+    official_source: "https://github.com/typst/typst/releases/download/",
+    kind: ArchiveKind::TarXz,
+    pins: &[
+        PlatformPin {
+            platform: Platform::MacArm64,
+            url: "https://github.com/typst/typst/releases/download/v0.15.0/typst-aarch64-apple-darwin.tar.xz",
+            sha256: "fe53838737abf93a774495952a1a797b4686e9c4a21c2d99b9fdf77f46cc3572",
+            files: &["typst-aarch64-apple-darwin/typst"],
+        },
+        PlatformPin {
+            platform: Platform::LinuxX64,
+            url: "https://github.com/typst/typst/releases/download/v0.15.0/typst-x86_64-unknown-linux-musl.tar.xz",
+            sha256: "59b207df01be2dab9f13e80f73d04d7ff8273ffd46b3dd1b9eef5c60f3eeabea",
+            files: &["typst-x86_64-unknown-linux-musl/typst"],
+        },
+        PlatformPin {
+            platform: Platform::LinuxArm64,
+            url: "https://github.com/typst/typst/releases/download/v0.15.0/typst-aarch64-unknown-linux-musl.tar.xz",
+            sha256: "cdf50ffc7b8ba759ed02200632eda3d78eb8b99aacb6611f4f75684990647620",
+            files: &["typst-aarch64-unknown-linux-musl/typst"],
         },
     ],
 };

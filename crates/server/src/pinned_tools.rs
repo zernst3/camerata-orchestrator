@@ -10,11 +10,19 @@
 //! | eslint      | the pinned Node.js              | nodejs.org/dist, then registry.npmjs.org (lock) |
 //! | semgrep     | the pinned CPython (a venv)     | python-build-standalone releases, then PyPI     |
 //! | osv-scanner | itself (static binary)          | github.com/google/osv-scanner releases          |
+//! | typst       | itself (static binary)          | github.com/typst/typst releases                 |
 //!
 //! Each downloaded file is checked against a SHA-256 pinned in [`pins`] before it is unpacked.
 //! The eslint packages are pinned by the committed `package-lock.json` (npm checks every
 //! package's integrity hash), and semgrep with every dependency by the committed hash-locked
 //! `assets/semgrep/requirements.txt` (pip `--require-hashes`).
+//!
+//! Typst renders the PDF report ([`typst`]): every inspection needs it, so it is in every tool
+//! set, and the export provisions it on first use as well.
+//!
+//! Two programs a run may start are NOT provisioned, and the tool list says so: `cargo clippy`
+//! builds the repository with the machine's own Rust toolchain, and an AI review through the
+//! `claude` command uses the machine's own Claude Code install and sign-in.
 //!
 //! # When
 //!
@@ -37,11 +45,16 @@ pub mod pins;
 pub mod platform;
 mod semgrep;
 mod tool_set;
+pub mod typst;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 #[cfg(test)]
+mod layer2_ruff_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod typst_tests;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -55,6 +68,7 @@ pub use tool_set::{
     provision_tool_set, required_tool_set, tool_set_report, Component, ComponentState,
     RequiredTools, ToolSetEntry, ToolSetRefusal, ToolSetReport,
 };
+pub use typst::{ensure_typst, typst_for_report, typst_for_report_in, TypstCommand};
 
 use crate::tool_provisioning::ProvisionError;
 
@@ -252,6 +266,21 @@ impl ToolEnv {
             home: Some(self.tooling.join("npm")),
         }
     }
+}
+
+/// Register the product's pinned ruff as the one the layer-2 Python check runs
+/// ([`camerata_checks::multilang::set_ruff_provider`]): provisioned on first use into the
+/// product tooling folder, started by its absolute path. Called once by the server's router;
+/// later calls change nothing.
+pub fn register_ruff_for_layer2_checks() {
+    camerata_checks::multilang::set_ruff_provider(Arc::new(
+        || -> camerata_checks::multilang::RuffFuture {
+            Box::pin(async {
+                let env = ToolEnv::product()?;
+                env.ensure_ruff().await.map_err(|e| e.to_string())
+            })
+        },
+    ));
 }
 
 /// The paths of a pinned Node.js install.

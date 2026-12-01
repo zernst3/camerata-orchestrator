@@ -306,8 +306,13 @@ pub(crate) fn sanitize_finding_text(finding: &Finding) -> Finding {
     // Zero-width characters are stripped and secrets redacted below; nothing is rewritten.
     f.snippet = strip_zero_width(&f.snippet).into_owned();
     f.detail = client_detail(&strip_zero_width(&f.detail));
-    for v in f.captures.values_mut() {
+    for (name, v) in f.captures.iter_mut() {
         *v = strip_zero_width(v).into_owned();
+        // The severity notes are model-written prose the exporters print: the same house
+        // punctuation as every other model-written field, at this one ingestion point.
+        if name == crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE {
+            *v = client_prose(v);
+        }
     }
     // The three free-text fields this sanitizer used to miss, all of which reach the client:
     // the model-written fix (`fix_specific`), every absorbed evidence site's snippet, and the
@@ -1760,8 +1765,7 @@ pub fn build_report_json_with_counts(
     // The box lists only places that are First by the one place rule: a do-now row at a place
     // another row holds for a decision is not First, so the box is empty exactly when no problem
     // is First.
-    let mut buckets_at: std::collections::HashMap<(&str, &str, usize, &str), Vec<&str>> =
-        std::collections::HashMap::new();
+    let mut buckets_at: std::collections::HashMap<_, Vec<&str>> = std::collections::HashMap::new();
     for f in matrix
         .do_now
         .iter()
@@ -1773,7 +1777,11 @@ pub fn build_report_json_with_counts(
     {
         buckets_at
             .entry(crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .or_default()
             .push(f.bucket.as_str());
@@ -1784,7 +1792,11 @@ pub fn build_report_json_with_counts(
         }
         let first_place = buckets_at
             .get(&crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .is_some_and(|b| {
                 crate::review_tree::class_of_place(b.iter().copied())
@@ -2092,7 +2104,10 @@ pub fn build_report_json_with_counts(
         held_for_review: held_for_review_total,
         next_steps: counts_prose::next_steps(counts, multi_repo, review_state, opts.internal),
         deterministic_note: {
-            let base = deterministic_note_for(method_facts.finder);
+            let base = deterministic_note_for(method_facts.finder, {
+                let t = &report.ledger.input().skipped_totals.secret_only;
+                t.ran.then(|| t.any())
+            });
             let base = if pom_checked(report.ledger.audited_dependency_files()) {
                 format!("{base} {MAVEN_DECLARED_ONLY}")
             } else {
@@ -2706,14 +2721,20 @@ tokio::task_local! {
     pub(crate) static TYPST_PROGRAM: std::path::PathBuf;
 }
 
-/// The `typst` executable to run: the task-local test override if one is scoped, else `typst`
-/// from `PATH`.
-fn typst_program() -> std::ffi::OsString {
+/// The `typst` to run: the task-local test override if one is scoped, else the pinned Typst
+/// Camerata provisions into its tooling folder, by its absolute path (#587,
+/// [`crate::pinned_tools::typst`]). Never a `typst` from the user's `PATH`.
+async fn typst_program() -> anyhow::Result<crate::pinned_tools::TypstCommand> {
     #[cfg(test)]
     if let Ok(p) = TYPST_PROGRAM.try_with(|p| p.clone()) {
-        return p.into_os_string();
+        return Ok(crate::pinned_tools::TypstCommand {
+            program: p.into_os_string(),
+            path_env: None,
+        });
     }
-    "typst".into()
+    crate::pinned_tools::typst_for_report()
+        .await
+        .map_err(anyhow::Error::msg)
 }
 
 /// The files the template reads besides `data.json`, written next to it for every compile: the
@@ -2773,8 +2794,8 @@ enum FontSources {
 /// Compile `data_json` (from [`render_data_json`]) into a PDF via a bundled Typst template.
 /// Self-contained: the template
 /// text is embedded in the binary (`include_str!`), so no external file needs to ship
-/// alongside the server. Fails soft with an actionable message when `typst` isn't on PATH
-/// (matches the dep-audit coverage-note tone: name the tool, name the fix).
+/// alongside the server. Typst itself is the pinned one Camerata provisions (#587); when it cannot
+/// be provisioned the compile fails with the reason, naming the tool.
 ///
 /// Runs `typst compile report.typ report.pdf --root <tmpdir>` in a scratch temp dir (RAII
 /// cleanup on drop) with a time budget that scales with the report (see [`typst_timeout`]),
@@ -2883,7 +2904,11 @@ async fn run_typst_within(
             .with_context(|| format!("could not write {name}"))?;
     }
 
-    let mut cmd = tokio::process::Command::new(typst_program());
+    let typst = typst_program().await?;
+    let mut cmd = tokio::process::Command::new(&typst.program);
+    if let Some(path) = &typst.path_env {
+        cmd.env("PATH", path);
+    }
     cmd.current_dir(tmp.path())
         .arg("compile")
         .arg("report.typ")
@@ -2924,7 +2949,10 @@ async fn run_typst_within(
     let output = match tokio::time::timeout(allowed, cmd.output()).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            anyhow::bail!("Install Typst: brew install typst");
+            anyhow::bail!(
+                "could not start Typst ({}): it was not found",
+                std::path::Path::new(&typst.program).display()
+            );
         }
         Ok(Err(e)) => return Err(anyhow::Error::new(e).context("could not run typst")),
         Err(_elapsed) => anyhow::bail!(typst_timeout_message(pdf_site_count(data_json), allowed)),

@@ -306,6 +306,13 @@ pub struct RedonePart {
     pub batches: usize,
     /// How many of them were asked again (the rest were read from their stored replies).
     pub asked_again: usize,
+    /// When this recheck made its first re-ask, and the run's attempt number then. Every stored
+    /// call of the part's batches recorded at or after that time is this recheck's own, never
+    /// what the first build applied. Absent when nothing was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasked_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasked_attempt: Option<u32>,
     pub how: RedoHow,
 }
 
@@ -314,6 +321,21 @@ pub struct RedonePart {
 pub struct RecheckDetail {
     /// The clone check parts redone; empty when the first build's only failure was a check.
     pub clone_parts: Vec<RedonePart>,
+    /// The secret search the recheck ran over build output, vendored code and lockfiles, which the
+    /// saved build did not search. `None` when the saved build already had it, when the
+    /// repositories held no such file, or when the checkout was not the tree the run read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_search: Option<SecretSearchRedone>,
+}
+
+/// What the recheck's secret search over build output, vendored code and lockfiles did: no model
+/// call, over the inspected repositories at their recorded commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SecretSearchRedone {
+    /// Files of each class met, and files opened.
+    pub files: crate::scan_ledger::SecretOnlyTotals,
+    /// Rows the search added to the report, by class.
+    pub new_rows: crate::scan_ledger::SecretOnlyRows,
 }
 
 impl RerunRecord {
@@ -388,6 +410,50 @@ pub fn client_start_refusal(client_engagement: bool, build: &BuildId) -> Option<
     None
 }
 
+impl SecretSearchRedone {
+    /// The sentence "How this was done" carries for the secret search: which classes of file were
+    /// searched on the newer build, how many files, and how many rows it added. Client words: no
+    /// dashes, no serial commas.
+    pub fn sentence(&self, checks_build: &str) -> String {
+        use crate::onboard::secret_only::SecretOnlyClass;
+        let classes: Vec<String> = SecretOnlyClass::ALL
+            .iter()
+            .filter(|c| c.of(&self.files).files > 0)
+            .map(|c| c.label().to_string())
+            .collect();
+        let rows = |n: usize| {
+            if n == 1 {
+                "1 row".to_string()
+            } else {
+                format!("{n} rows")
+            }
+        };
+        let by_class: Vec<String> = SecretOnlyClass::ALL
+            .iter()
+            .filter(|c| c.of(&self.files).files > 0)
+            .map(|c| {
+                let n = match c {
+                    SecretOnlyClass::Generated => self.new_rows.generated,
+                    SecretOnlyClass::Vendored => self.new_rows.vendored,
+                    SecretOnlyClass::Lockfile => self.new_rows.lockfile,
+                };
+                format!("{} for {}", rows(n), c.label())
+            })
+            .collect();
+        format!(
+            " The pattern checks for secrets were also run on Camerata build {checks_build}, with no \
+             model call, over files the inspection does not read, at the commits it inspected: {}. \
+             They opened {} of {} such files and added {} ({}). {}",
+            classes.join("; "),
+            self.files.searched(),
+            self.files.generated.files + self.files.vendored.files + self.files.lockfile.files,
+            rows(self.new_rows.total()),
+            by_class.join("; "),
+            crate::onboard::secret_only::limits_sentence()
+        )
+    }
+}
+
 impl RecheckDetail {
     /// "How this was done" for a recheck: both builds, what ran again and what did not. Client
     /// words: no dashes, no serial commas, American English.
@@ -418,6 +484,9 @@ impl RecheckDetail {
                 " Any duplicated code it confirmed carries the rule's standard fix and is not included in \
                  Patterns across services.",
             );
+        }
+        if let Some(search) = &self.secret_search {
+            out.push_str(&search.sentence(checks_build));
         }
         out
     }

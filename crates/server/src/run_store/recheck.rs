@@ -16,6 +16,13 @@
 //!    with this build's result of the same checks. The release gate and the export follow in the
 //!    caller, which writes nothing when the gate refuses.
 //!
+//! A recheck also runs the secret search over the files the inspection never reads (build output,
+//! vendored code, lockfiles: [`crate::onboard::secret_only`]) when the saved run was made by a
+//! build without it ([`plan_secret_search`]): over the inspected clones at their recorded commits,
+//! with no model call. A new row joins the report through the same deterministic steps as the rows
+//! of the redone clone check ([`post_judge_steps`]), the stage is on the ledger so the row
+//! accounting adds up, and "How this was done" names the classes of file searched.
+//!
 //! Both builds are recorded in the run, the ledger and "How this was done" ([`RerunRecord`]).
 
 use std::collections::{HashMap, HashSet};
@@ -27,7 +34,7 @@ use camerata_checks::clone_rules::CloneRule;
 
 use super::engine_pin::{
     check_pin_for_rerun, client_start_refusal, EnginePin, RecheckDetail, RedoHow, RedonePart,
-    RerunRecord,
+    RerunRecord, SecretSearchRedone,
 };
 use super::{
     check_repo_trees, decode_seed, read_record, runs_dir, tree_state, RunOrigin, RunStatus,
@@ -37,8 +44,9 @@ use crate::ai_audit::{FailedPass, FailureClass};
 use crate::llm::LlmPort;
 use crate::onboard::clone_advisory::redo::{self, PlannedBatch, RedoInput, RulePlan};
 use crate::onboard::clone_advisory::FAILED_PASS_NAME;
+use crate::onboard::secret_only::{self, SecretOnlyClass};
 use crate::onboard::{ScanReport, SealedReport, SelectedRule};
-use crate::scan_ledger::ConventionsBlock;
+use crate::scan_ledger::{ConventionsBlock, SecretOnlyRows, SecretOnlyTotals};
 
 /// The most clone check parts `--reask-failed-judge` may ask again unless the flag carries its own
 /// count.
@@ -262,7 +270,7 @@ fn saved_rows_of<'a>(
     report
         .findings
         .iter()
-        .filter(move |f| f.repo == repo && f.rule_id == rule.id())
+        .filter(move |f| f.repo == repo && f.rule_id == rule.id() && redo::is_clone_row(f))
 }
 
 /// One clone check part to redo, planned from the run's data.
@@ -316,13 +324,66 @@ fn render_asks(asks: &[(&RulePlan, &PlannedBatch)], model: &str) -> String {
     out
 }
 
-/// Finish an incomplete saved run on this build; see the module doc. `llm` is used only for the
-/// parts [`ReaskFlag::Allow`] lets be asked again, once each, after `announce` has listed them.
-pub async fn recheck_saved_run(
+/// What the checks of a recheck settle before anything is asked or written.
+struct Prepared {
+    record: super::RunRecord,
+    saved_pin: EnginePin,
+    run_dir: PathBuf,
+    report: ScanReport,
+    parts: Vec<PartPlan>,
+    judge_model: String,
+    secret: SecretStep,
+}
+
+/// What the recheck does about the secret search over files the inspection never reads.
+enum SecretStep {
+    /// The saved run already had it: nothing to add.
+    AlreadySearched,
+    /// It cannot be run on this checkout, said in plain words. The report is not changed by it
+    /// and makes no claim about these files.
+    NotRun(String),
+    /// Run over the repositories: the rows it would add and what it opened.
+    Planned(SecretPlan),
+}
+
+/// The secret search over build output, vendored code and lockfiles, done before anything is
+/// written, so the dry run and the real recheck report the same rows.
+struct SecretPlan {
+    repos: Vec<RepoSecrets>,
+    totals: SecretOnlyTotals,
+    /// New rows by class: found there and not already a saved row at the same place.
+    new_rows: SecretOnlyRows,
+}
+
+struct RepoSecrets {
+    repo: String,
+    dir: PathBuf,
+    /// The repo's audited files, as the scan read them (context for the new rows' steps).
+    files: Vec<(String, String)>,
+    rows: Vec<crate::onboard::Finding>,
+}
+
+/// The refusal for a batch whose stored reply the journal would hand back as its own.
+fn replay_refusal(plan: &RulePlan, batch: &PlannedBatch) -> String {
+    format!(
+        "the stored reply for the clone check of rule {} in {} ({}) names no verdict for the \
+         candidates asked about, and asking again would return the same stored reply. No export \
+         was written.",
+        plan.rule.id(),
+        plan.repo,
+        batch.describe()
+    )
+}
+
+/// Every check and refusal of the recheck, in order, up to the point where it would make a model
+/// call or write a file. The real recheck and the dry-run both go through here, so the dry-run
+/// reports exactly the refusals the real run would. `llm_available` is whether a model would be
+/// handed to the asks; `announce` is told what would be asked.
+async fn prepare(
     inputs: &RecheckInputs<'_>,
-    llm: Option<&dyn LlmPort>,
-    announce: &mut (dyn FnMut(&str) + Send),
-) -> Result<Rechecked, RecheckError> {
+    llm_available: bool,
+    mut announce: Option<&mut (dyn FnMut(&str) + Send)>,
+) -> Result<Prepared, RecheckError> {
     let run_id = inputs.run_id.as_str();
     let record = read_record(run_id).map_err(|e| RecheckError::Refused(e.to_string()))?;
     if record.origin == RunOrigin::Cockpit {
@@ -346,13 +407,33 @@ pub async fn recheck_saved_run(
         &inputs.pin.build,
         &inputs.pin.corpus_version,
     )
-    .map_err(RecheckError::Refused)?;
+    .map_err(|why| {
+        if record.export_part_failed_alone() && !record.export_held() {
+            // The one way to import this run is a recheck that records why its export was
+            // refused; saying so keeps the refusal from being a dead end.
+            RecheckError::Refused(format!(
+                "{why} This run's export was refused and its record does not say why (it was \
+                 saved before the record kept the reason), so it cannot be imported until a \
+                 recheck records it. With this recheck refused, either use a build and rule \
+                 library that match the run's, or run a new inspection."
+            ))
+        } else {
+            RecheckError::Refused(why)
+        }
+    })?;
     let Some(saved_pin) = record.pin.clone() else {
         return refused("this run did not record the build it started on");
     };
     let run_dir = runs_dir().join(run_id);
-    let mut report = load_saved_report(&run_dir, inputs.ledger_file)?;
-    if report.incomplete_reasons().is_empty() {
+    let report = load_saved_report(&run_dir, inputs.ledger_file)?;
+    // A held run (every part done, only the client release gate refused) has a report with nothing
+    // unfinished, and is rechecked all the same: the final checks and the export run again on this
+    // build, so a later fix to them reaches the saved run with no model call.
+    if report.incomplete_reasons().is_empty()
+        && record.incomplete_reasons.is_empty()
+        && !record.export_held()
+        && !record.export_part_failed_alone()
+    {
         return Err(RecheckError::AlreadyComplete(format!(
             "the saved report of run {run_id} has nothing left unfinished, so there is nothing \
              to recheck"
@@ -412,7 +493,7 @@ pub async fn recheck_saved_run(
             }
             let files = files_by_repo[&fp.repo].clone();
             let armed = armed_on(inputs.selected, &fp.repo);
-            let plan = crate::prompt_frame::with_seed(Some(seed), async {
+            let mut plan = crate::prompt_frame::with_seed(Some(seed), async {
                 redo::plan_rule(&RedoInput {
                     repo: &fp.repo,
                     files: &files,
@@ -421,6 +502,10 @@ pub async fn recheck_saved_run(
                     judge_model: &judge_model,
                     corpus: inputs.corpus,
                     run_dir: &run_dir,
+                    original: redo::OriginalReader::for_build(saved_pin.build.commit.as_deref()),
+                    final_attempt: Some(record.attempt).filter(|a| *a > 0),
+                    sealed_at: Some(report.provenance.finished_at.as_str())
+                        .filter(|s| !s.is_empty()),
                 })
             })
             .await;
@@ -457,14 +542,16 @@ pub async fn recheck_saved_run(
                 discarded: report
                     .discarded
                     .iter()
-                    .filter(|f| f.repo == fp.repo && f.rule_id == rule.id())
+                    .filter(|f| {
+                        f.repo == fp.repo && f.rule_id == rule.id() && redo::is_clone_row(f)
+                    })
                     .collect(),
                 folded: report
                     .findings
                     .iter()
                     .filter(|f| f.repo == fp.repo)
                     .flat_map(|f| &f.flagged_by)
-                    .filter(|b| b.rule_id == rule.id())
+                    .filter(|b| b.rule_id == rule.id() && redo::is_clone_source(b.tool.as_deref()))
                     .map(|b| (b.path.as_str(), b.line))
                     .collect(),
             };
@@ -524,15 +611,207 @@ pub async fn recheck_saved_run(
                 unread.len()
             ));
         }
-        if llm.is_none() {
+        if !llm_available {
             return refused(
                 "no model is available to ask the clone check parts again. Nothing was sent and \
                  no export was written.",
             );
         }
+        // A stored reply the journal would hand back as its own is the one that was read and
+        // held no verdict: asking would return it again and be no call at all.
+        if let Some((plan, batch)) = unread
+            .iter()
+            .find(|(_, b)| super::journal::stored_would_replay(&run_dir, b.request()))
+        {
+            return refused(replay_refusal(plan, batch));
+        }
         check_spend(inputs, &run_dir, &unread)?;
-        announce(&render_asks(&unread, &judge_model));
+        if let Some(say) = announce.as_mut() {
+            say(&render_asks(&unread, &judge_model));
+        }
     }
+    drop(unread);
+    let secret = plan_secret_search(inputs, &record, &report).await;
+    Ok(Prepared {
+        record,
+        saved_pin,
+        run_dir,
+        report,
+        parts,
+        judge_model,
+        secret,
+    })
+}
+
+/// Plan the secret search over build output, vendored code and lockfiles for a saved run made by a
+/// build without it. Read-only and deterministic: the repositories are checked at the commits the
+/// run recorded (the same test as the clone check), each file is opened one at a time by the
+/// scan's own secret rules, and a row at the rule, path and line of a saved row is not added.
+async fn plan_secret_search(
+    inputs: &RecheckInputs<'_>,
+    record: &super::RunRecord,
+    report: &ScanReport,
+) -> SecretStep {
+    if report.ledger.input().skipped_totals.secret_only.ran {
+        return SecretStep::AlreadySearched;
+    }
+    // A run that did not run the security floor did not search for secrets at all, so there is
+    // nothing to extend: it is not made to.
+    let floor_ran = |repo: &str| {
+        crate::onboard::audit::SECRET_SHAPED_RULES
+            .iter()
+            .all(|rid| {
+                report
+                    .ledger
+                    .rule_for_repo(rid, repo)
+                    .is_some_and(|r| r.ran)
+            })
+    };
+    if !inputs.sources.iter().all(|(name, _)| floor_ran(name)) {
+        return SecretStep::NotRun(
+            "the saved run did not run its secret checks on every repository, so it did not search for secrets and the search is not added to it"
+                .to_string(),
+        );
+    }
+    let trees = inputs
+        .sources
+        .iter()
+        .map(|(name, dir)| (name.clone(), tree_state(dir)))
+        .collect::<Vec<_>>();
+    if let Err(e) = check_repo_trees(record, &trees) {
+        return SecretStep::NotRun(format!(
+            "the secret search over build output, vendored code and lockfiles was not run: {e}"
+        ));
+    }
+    let saved: HashSet<(String, String, String, usize)> = report
+        .findings
+        .iter()
+        .chain(report.discarded.iter())
+        .map(|f| (f.repo.clone(), f.rule_id.clone(), f.path.clone(), f.line))
+        .collect();
+    let mut plan = SecretPlan {
+        repos: Vec::new(),
+        totals: SecretOnlyTotals::default(),
+        new_rows: SecretOnlyRows::default(),
+    };
+    let mut used = 0u64;
+    for (name, dir) in inputs.sources {
+        let scope = inputs.controls.scope.for_repo(name);
+        let (root, repo) = (dir.clone(), name.clone());
+        let before = used;
+        let done = tokio::task::spawn_blocking(move || {
+            let extracted = crate::onboard::read_local_repo_files(&root, &scope)?;
+            let mut used = before;
+            let found = secret_only::search(
+                &root,
+                &repo,
+                &extracted.secret_only,
+                &extracted.secret_only_unnamed,
+                &mut used,
+                secret_only::MAX_SECRET_ONLY_TOTAL_BYTES,
+            );
+            Ok::<_, anyhow::Error>((extracted.files, found, used))
+        })
+        .await;
+        let (files, mut found, spent) = match done {
+            Ok(Ok(x)) => x,
+            Ok(Err(e)) => {
+                return SecretStep::NotRun(format!(
+                    "the secret search was not run: the repository {name} could not be read ({e:#})"
+                ))
+            }
+            Err(e) => {
+                return SecretStep::NotRun(format!(
+                    "the secret search was not run: reading {name} failed ({e})"
+                ))
+            }
+        };
+        used = spent;
+        crate::onboard::audit::enrich_secret_context(&mut found.findings, &files);
+        crate::onboard::attach_secret_history_capture(&mut found.findings, dir).await;
+        found.findings.retain(|f| {
+            !saved.contains(&(f.repo.clone(), f.rule_id.clone(), f.path.clone(), f.line))
+        });
+        for f in &found.findings {
+            match secret_only::class_of_searched_path(&f.path) {
+                Some(SecretOnlyClass::Generated) => plan.new_rows.generated += 1,
+                Some(SecretOnlyClass::Vendored) => plan.new_rows.vendored += 1,
+                Some(SecretOnlyClass::Lockfile) => plan.new_rows.lockfile += 1,
+                None => {}
+            }
+        }
+        plan.totals.add(found.totals);
+        plan.repos.push(RepoSecrets {
+            repo: name.clone(),
+            dir: dir.clone(),
+            files,
+            rows: found.findings,
+        });
+    }
+    SecretStep::Planned(plan)
+}
+
+/// The operator's lines on the secret search: what it would add (dry run) or added.
+fn secret_lines(step: &SecretStep, done: bool) -> Vec<String> {
+    match step {
+        SecretStep::AlreadySearched => vec![
+            "secret search over build output, vendored code and lockfiles: the saved run already \
+             had it, nothing to add"
+                .to_string(),
+        ],
+        SecretStep::NotRun(why) => vec![format!(
+            "secret search over build output, vendored code and lockfiles: {why}"
+        )],
+        SecretStep::Planned(plan) => {
+            // A dry run counts the rows found, before the scan's own merge steps (a collapse can
+            // join two of them); the real run counts the rows it added.
+            let (verb, note) = if done {
+                ("added", "")
+            } else {
+                ("would add up to", " (counted before the merge steps)")
+            };
+            let mut lines = vec![format!(
+                "secret search over build output, vendored code and lockfiles, on this build, no \
+                 model call: {} file(s) opened, {verb} {} new row(s){note}",
+                plan.totals.searched(),
+                plan.new_rows.total()
+            )];
+            for c in SecretOnlyClass::ALL {
+                let t = c.of(&plan.totals);
+                let n = match c {
+                    SecretOnlyClass::Generated => plan.new_rows.generated,
+                    SecretOnlyClass::Vendored => plan.new_rows.vendored,
+                    SecretOnlyClass::Lockfile => plan.new_rows.lockfile,
+                };
+                lines.push(format!(
+                    "  {}: {} file(s) met, {} opened, {verb} {n} new row(s)",
+                    c.label(),
+                    t.files,
+                    t.searched
+                ));
+            }
+            lines
+        }
+    }
+}
+
+/// Finish an incomplete saved run on this build; see the module doc. `llm` is used only for the
+/// parts [`ReaskFlag::Allow`] lets be asked again, once each, after `announce` has listed them.
+pub async fn recheck_saved_run(
+    inputs: &RecheckInputs<'_>,
+    llm: Option<&dyn LlmPort>,
+    announce: &mut (dyn FnMut(&str) + Send),
+) -> Result<Rechecked, RecheckError> {
+    let run_id = inputs.run_id.as_str();
+    let Prepared {
+        record,
+        saved_pin,
+        run_dir,
+        mut report,
+        parts,
+        judge_model,
+        secret,
+    } = prepare(inputs, llm.is_some(), Some(announce)).await?;
 
     // From here the run is opened (its lock held) and every way out finishes it.
     let run_json_before = std::fs::read(run_dir.join("run.json"))
@@ -550,6 +829,7 @@ pub async fn recheck_saved_run(
         for part in &parts {
             let mut got = Vec::new();
             let mut asked_again = 0usize;
+            let mut reasked_from: Option<String> = None;
             for batch in &part.plan.batches {
                 if let Some(read) = &batch.read {
                     got.push(read.clone());
@@ -565,19 +845,9 @@ pub async fn recheck_saved_run(
                 // A stored reply the journal would hand back as its own is the one that was read
                 // and held no verdict: asking would return it again and be no call at all.
                 if model.replays(batch.request()) {
-                    return Err(abandon(
-                        &store,
-                        &report,
-                        format!(
-                            "the stored reply for the clone check of rule {} in {} ({}) names no \
-                             verdict for the candidates asked about, and asking again would \
-                             return the same stored reply. No export was written.",
-                            part.plan.rule.id(),
-                            part.plan.repo,
-                            batch.describe()
-                        ),
-                    ));
+                    return Err(abandon(&store, &report, replay_refusal(&part.plan, batch)));
                 }
+                reasked_from.get_or_insert_with(super::now);
                 let asked_call = crate::prompt_frame::with_seed(
                     Some(decode_seed(&record.nonce_seed)),
                     redo::ask_once(model, part.plan.rule, batch),
@@ -610,6 +880,8 @@ pub async fn recheck_saved_run(
                 candidates: part.plan.found(),
                 batches: part.plan.batches.len(),
                 asked_again,
+                reasked_attempt: reasked_from.as_ref().map(|_| store.record().attempt),
+                reasked_from,
                 how: if asked_again == 0 {
                     RedoHow::ReadStored
                 } else {
@@ -633,12 +905,37 @@ pub async fn recheck_saved_run(
             &judge_model,
             inputs.corpus,
         );
+        // A fresh clone row at the rule, path and line of a saved row would duplicate a place.
+        // The saved rows are not changed and the fresh row is not folded into them: refused,
+        // before anything is written, with the count only.
+        let saved_places: HashSet<(&str, usize)> = report
+            .findings
+            .iter()
+            .filter(|f| f.repo == repo && f.rule_id == rule.id() && f.line > 0)
+            .map(|f| (f.path.as_str(), f.line))
+            .collect();
+        let duplicates = outcome
+            .findings
+            .iter()
+            .filter(|f| saved_places.contains(&(f.path.as_str(), f.line)))
+            .count();
+        if duplicates > 0 {
+            return Err(RecheckError::Refused(format!(
+                "the clone check for rule {} in {} would add {duplicates} row(s) at the same \
+                 rule, path and line as a saved row, which would show a place twice. Saved rows \
+                 are not changed and fresh ones are not merged into them, so nothing was written \
+                 and no export was made.",
+                rule.id(),
+                repo
+            )));
+        }
         let rows_in = report.findings.len();
         let removed = {
             let before = report.findings.len();
             report.findings.retain(|f| {
                 !(f.repo == repo
                     && f.rule_id == rule.id()
+                    && redo::is_clone_row(f)
                     && matches!(f.kind, Some(FindingKind::NotAssessed(_))))
             });
             before - report.findings.len()
@@ -690,9 +987,65 @@ pub async fn recheck_saved_run(
             counts.confirmed
         ));
     }
+    // ── The secret search over build output, vendored code and lockfiles ──────────────────────
+    let mut secret = secret;
+    if let SecretStep::Planned(plan) = &mut secret {
+        // The rows the search ADDED, by class, counted from the rows the scan's own steps
+        // returned (a collapse or a stack exception can join or set aside some of those found).
+        plan.new_rows = SecretOnlyRows::default();
+        for repo in std::mem::take(&mut plan.repos) {
+            let rows_in = report.findings.len();
+            let by_rule: Vec<String> = repo.rows.iter().map(|f| f.rule_id.clone()).collect();
+            let rows = post_judge_steps(
+                &mut report,
+                &repo.repo,
+                &repo.files,
+                &repo.dir,
+                repo.rows,
+                inputs.corpus,
+            );
+            let added = rows.len();
+            for f in &rows {
+                match secret_only::class_of_searched_path(&f.path) {
+                    Some(SecretOnlyClass::Generated) => plan.new_rows.generated += 1,
+                    Some(SecretOnlyClass::Vendored) => plan.new_rows.vendored += 1,
+                    Some(SecretOnlyClass::Lockfile) => plan.new_rows.lockfile += 1,
+                    None => {}
+                }
+            }
+            // The rule ledger counts what each rule emitted at detection, as the scan does.
+            let mut per_rule: std::collections::BTreeMap<&str, usize> =
+                std::collections::BTreeMap::new();
+            for rule in &by_rule {
+                *per_rule.entry(rule.as_str()).or_insert(0) += 1;
+            }
+            for (rule, n) in per_rule {
+                report.ledger.add_rule_rows(&repo.repo, rule, n);
+            }
+            report.findings.extend(rows);
+            let mut acc = crate::scan_ledger::StageAccounting::default();
+            acc.push_added("secret_only_findings", added);
+            report.ledger.record_stage_for_repo(
+                &repo.repo,
+                "secret-search-recheck",
+                rows_in,
+                report.findings.len(),
+                acc,
+            );
+        }
+        report.ledger.record_secret_only_recheck(plan.totals);
+        if plan.totals.any() {
+            detail.secret_search = Some(SecretSearchRedone {
+                files: plan.totals,
+                new_rows: plan.new_rows,
+            });
+        }
+    }
+    lines.extend(secret_lines(&secret, true));
     add_spend(&mut report, &spent);
     // The scan settles tool causes after its last row-adding stage, over the whole report.
     crate::settle_tool_causes(&mut report, inputs.corpus);
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, inputs.sources);
     run_integrity_checks(&mut report);
 
     let record_of_rerun = RerunRecord::for_recheck(&saved_pin.build, &inputs.pin.build, detail);
@@ -704,6 +1057,103 @@ pub async fn recheck_saved_run(
         record: record_of_rerun,
         lines,
     })
+}
+
+/// `camerata inspect --recheck-saved <RUN> --dry-run`: what the recheck would do, from the saved
+/// run alone. It runs the SAME checks as the real recheck ([`prepare`]) and stops where the real
+/// one would make a call or write a file, so a refusal here is the refusal the real run makes.
+/// Read-only: it opens no run, writes nothing, asks no model and needs no credential. The text
+/// holds counts and repo names only: no paths and no finding text.
+pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, RecheckError> {
+    let mut out =
+        String::from("recheck plan (read-only: no call, no credential, nothing written)\n");
+    let may_ask = matches!(inputs.reask, ReaskFlag::Allow { .. });
+    let prepared = match prepare(inputs, may_ask, None).await {
+        Ok(p) => p,
+        Err(RecheckError::AlreadyComplete(why)) | Err(RecheckError::Refused(why)) => {
+            out.push_str(&format!("the recheck would refuse: {why}\n"));
+            return Ok(out);
+        }
+    };
+    let Prepared {
+        report,
+        parts,
+        run_dir: _,
+        secret,
+        ..
+    } = prepared;
+    for line in secret_lines(&secret, false) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    if parts.is_empty() {
+        out.push_str("no failed clone check part: only the final checks would run again\n");
+    }
+    for part in &parts {
+        let plan = &part.plan;
+        let same_rule: Vec<&crate::onboard::Finding> = report
+            .findings
+            .iter()
+            .filter(|f| f.repo == plan.repo && f.rule_id == plan.rule.id())
+            .collect();
+        let clone_rows = same_rule.iter().filter(|f| redo::is_clone_row(f)).count();
+        let families: HashSet<&String> = same_rule
+            .iter()
+            .filter(|f| redo::is_clone_row(f))
+            .filter_map(|f| f.captures.get("family"))
+            .collect();
+        out.push_str(&format!(
+            "clone check, rule {}, repo {}: {clone_rows} clone row(s), {} distinct candidate(s), {} \
+             finder or other row(s) of the same rule ignored\n",
+            plan.rule.id(),
+            plan.repo,
+            families.len(),
+            same_rule.len() - clone_rows
+        ));
+        let merged = plan.batches.iter().filter(|b| b.merged).count();
+        let failed: Vec<String> = plan
+            .batches
+            .iter()
+            .filter(|b| !b.merged)
+            .map(|b| b.asked_count().to_string())
+            .collect();
+        let unread = plan.unread().count();
+        out.push_str(&format!(
+            "  batches rebuilt: {}; with saved verdicts: {merged}; failed: {} (candidates per \
+             failed batch: {})\n",
+            plan.batches.len(),
+            failed.len(),
+            failed.join(", ")
+        ));
+        for state in plan.batch_states() {
+            out.push_str(&format!("  {state}\n"));
+        }
+        let sites = plan.fresh_sites();
+        let saved_places: HashSet<(&str, usize)> = report
+            .findings
+            .iter()
+            .filter(|f| f.repo == plan.repo)
+            .map(|f| (f.path.as_str(), f.line))
+            .collect();
+        let overlap = sites
+            .iter()
+            .filter(|(path, line)| saved_places.contains(&(*path, *line)))
+            .count();
+        out.push_str(&format!(
+            "  fresh clone rows would be made at up to {} place(s); {overlap} of them at the same \
+             path and line as a saved row (saved rows stay as they are; the real recheck \
+             refuses if any of these become rows)\n",
+            sites.len()
+        ));
+        out.push_str(&if unread == 0 {
+            "  the recheck would: read again, every failed batch reads from its stored reply, no \
+             call\n"
+                .to_string()
+        } else {
+            format!("  the recheck would: ask {unread} batch(es) once each (the rest read again)\n")
+        });
+    }
+    Ok(out)
 }
 
 /// The scan's own deterministic steps after the clone judge, applied to the rows the redone part

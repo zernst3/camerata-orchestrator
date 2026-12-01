@@ -14,7 +14,7 @@ use super::*;
 use crate::inspections::{InspectionEntry, InspectionKind};
 use crate::onboard::{Finding, ScanReport};
 use crate::release_gate::evidence::{unverified_without_decision, ReviewerDecisions};
-use crate::review_tree::{match_runs, NodeLevel, ReviewTree};
+use crate::review_tree::{match_runs, FixNode, NodeLevel, ReviewTree};
 use crate::{router, AppState};
 
 // ── fixtures ──────────────────────────────────────────────────────────────────────────────
@@ -367,6 +367,8 @@ fn decision_applies_only_to_an_exact_key_match() {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     };
     let forged = vec![
@@ -966,20 +968,24 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let node_done: DecisionRecorded = serde_json::from_value(body).expect("DecisionRecorded");
-    assert_eq!(node_done.inherited_count, 3);
+    // The reviewer decided `a` on the row itself, so the node decision leaves it with its own
+    // decision (PO ruling on #611) and names it.
+    assert_eq!(node_done.inherited_count, 2);
+    assert_eq!(node_done.decision.kept_own, vec![a.clone()]);
 
     // GET: records and standings.
     let (status, body) = call(&app, "GET", &uri, None).await;
     assert_eq!(status, StatusCode::OK);
     let got: DecisionsResp = serde_json::from_value(body).expect("DecisionsResp");
-    assert_eq!(got.decisions.len(), 1 + 1 + 3);
+    assert_eq!(got.decisions.len(), 1 + 1 + 2);
     assert!(!got.migrated_from_draft);
     assert_eq!(got.standings.len(), 3);
-    // The node decision is the newer record for `a`, so it is the one that applies.
+    // `a` keeps the reviewer's own decision: the node decision did not change it.
     let on_a = got.standings.iter().find(|s| s.key == a).unwrap();
+    assert_eq!(on_a.decision.as_ref().unwrap().inherited_from, None);
     assert_eq!(
-        on_a.decision.as_ref().unwrap().inherited_from.as_deref(),
-        Some(node_done.decision.id.as_str())
+        on_a.decision.as_ref().unwrap().state,
+        DecisionState::Ignored
     );
 
     // Revoke the node decision.
@@ -992,7 +998,7 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let revoked: RevokeResp = serde_json::from_value(body).expect("RevokeResp");
-    assert_eq!(revoked.revoked.len(), 4);
+    assert_eq!(revoked.revoked.len(), 3);
     assert!(!revoked.revoked_at.is_empty());
 
     // Refusals share one body shape.
@@ -2283,4 +2289,220 @@ async fn the_standards_read_returns_the_active_rulings_of_the_latest_inspection(
         serde_json::json!([]),
         "a withdrawn ruling is not returned"
     );
+}
+
+// ── One Fix, one repository (#612) ─────────────────────────────────────────────────────────
+
+fn row_of_repo(repo: &str, path: &str, line: usize, snippet: &str) -> Finding {
+    Finding {
+        repo: repo.to_string(),
+        ..row("SEC-1", path, line, snippet)
+    }
+}
+
+#[test]
+fn a_fix_decision_made_before_the_split_reads_on_each_repo_fix_and_loses_no_row_decision() {
+    // Before the split: a Fix over rows of two repos, decided as one, one row decided alone first.
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/web", "src/b.rs", 20, "let b = secret_b();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+    ];
+    let (rows, tree) = tree_of(rows);
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    let web = tree.fixes.iter().find(|f| f.repo == "acme/web").unwrap();
+    let api = tree.fixes.iter().find(|f| f.repo == "acme/api").unwrap();
+    assert_eq!(web.split_from, api.split_from);
+    let former = format!("fix:{}", web.split_from);
+
+    let store = DecisionStore::new();
+    let all: Vec<String> = rows.iter().map(|f| f.site_key.clone()).collect();
+    let own = key_at(&rows, "src/b.rs");
+    store
+        .record_site(
+            "p",
+            &site_req(&own, DecisionState::Ignored, "own call on this row"),
+            ctx("insp-1"),
+        )
+        .unwrap();
+    let rest: Vec<String> = all.iter().filter(|k| **k != own).cloned().collect();
+    let (node_record, written) = store
+        .record_node(
+            "p",
+            &former,
+            &rest,
+            &node_req(&former, DecisionState::Confirmed, "reviewed as one change"),
+            ctx("insp-1"),
+        )
+        .unwrap();
+    assert_eq!(written, 2);
+    let before = store.active("p").len();
+
+    // After the split: the node record is not lost, and the rows keep their own records.
+    assert!(tree.is_decidable(&former));
+    let applied = apply_to(&tree, &store.active("p"), &[]);
+    let decided = |k: &str| {
+        applied
+            .get(k)
+            .and_then(|s| s.decision.as_ref())
+            .map(|d| d.state.clone())
+    };
+    assert_eq!(decided(&own), Some(DecisionState::Ignored), "kept its own");
+    assert_eq!(
+        decided(&key_at(&rows, "src/a.rs")),
+        Some(DecisionState::Confirmed)
+    );
+    assert_eq!(
+        decided(&key_at(&rows, "src/c.rs")),
+        Some(DecisionState::Confirmed)
+    );
+    assert_eq!(store.active("p").len(), before, "nothing written or lost");
+    // Both repo Fixes read the one record, each counting only its own rows.
+    for fx in [web, api] {
+        assert!(tree.decision_ids_of(&fx.node_id()).contains(&former));
+    }
+    let covered_in = |fx: &FixNode| {
+        node_record
+            .applies_to
+            .iter()
+            .filter(|k| fx.site_keys.contains(k))
+            .count()
+    };
+    assert_eq!(covered_in(web), 1, "the row decided alone is not covered");
+    assert_eq!(covered_in(api), 1);
+
+    // A row new since the decision, in either repo, is marked against the former Fix.
+    let mut again = rows.clone();
+    again.push(row_of_repo(
+        "acme/api",
+        "src/d.rs",
+        40,
+        "let d = secret_d();",
+    ));
+    let (again_rows, tree2) = tree_of(again);
+    let applied2 = apply_to(&tree2, &store.active("p"), &[]);
+    let new_key = key_at(&again_rows, "src/d.rs");
+    assert!(
+        applied2
+            .get(&new_key)
+            .is_some_and(|s| s.new_since_decision.is_some()),
+        "{applied2:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_repo_fix_is_taken() {
+    let (state, app, pid) = app_with_project();
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+    ];
+    let entry = state
+        .inspections
+        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .unwrap();
+    let tree = entry.report.tree.clone().unwrap();
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    let former = format!("fix:{}", tree.fixes[0].split_from);
+    let uri = format!("/api/projects/{pid}/decisions");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(to_json(&PostDecisionsReq::Decide(node_req(
+            &former,
+            DecisionState::Confirmed,
+            "all repos at once",
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        serde_json::from_value::<DecisionError>(body).unwrap().code,
+        "fix_was_split"
+    );
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(to_json(&PostDecisionsReq::Decide(node_req(
+            &tree.fixes[0].node_id(),
+            DecisionState::Confirmed,
+            "this repo",
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn apply_to_kept_on_a_pre_split_fix_decision_changes_only_the_named_repos_rows() {
+    let (state, app, pid) = app_with_project();
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/web", "src/b.rs", 20, "let b = secret_b();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+        row_of_repo("acme/api", "src/d.rs", 40, "let d = secret_d();"),
+    ];
+    let entry = state
+        .inspections
+        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .unwrap();
+    let tree = entry.report.tree.clone().unwrap();
+    let rows = entry.report.findings.clone();
+    let api = tree.fixes.iter().find(|f| f.repo == "acme/api").unwrap();
+    let former = format!("fix:{}", api.split_from);
+    let (web_own, api_own) = (key_at(&rows, "src/a.rs"), key_at(&rows, "src/c.rs"));
+    for key in [&web_own, &api_own] {
+        state
+            .decisions
+            .record_site(
+                &pid,
+                &site_req(key, DecisionState::Ignored, "own call"),
+                ctx(&entry.id),
+            )
+            .unwrap();
+    }
+    // A Fix decision made before the split: it left the two rows decided alone as they were.
+    let all: Vec<String> = rows.iter().map(|f| f.site_key.clone()).collect();
+    let kept = vec![web_own.clone(), api_own.clone()];
+    let mut req = node_req(&former, DecisionState::Confirmed, "reviewed as one change");
+    req.except = kept.clone();
+    let (record, _) = state
+        .decisions
+        .record_node_keeping(&pid, &former, &all, &kept, &req, ctx(&entry.id))
+        .unwrap();
+    let uri = format!("/api/projects/{pid}/decisions/{}/apply-to-kept", record.id);
+    // Naming no per-repo Fix is refused: the action acts on what the reviewer sees.
+    let (status, body) = call(&app, "POST", &uri, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "fix_was_split");
+    // Naming the api Fix changes the api row only.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "fix": api.id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["inherited_count"], 1);
+    let active = state.decisions.active(&pid);
+    let effective = effective_by_key(&active);
+    let state_of = |k: &str| effective.get(k).map(|d| d.state.clone());
+    assert_eq!(state_of(&api_own), Some(DecisionState::Confirmed));
+    assert_eq!(
+        state_of(&web_own),
+        Some(DecisionState::Ignored),
+        "web's stays"
+    );
+    // A Fix of another former Fix is refused too.
+    let (status, _) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "fix": "000000000000" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }

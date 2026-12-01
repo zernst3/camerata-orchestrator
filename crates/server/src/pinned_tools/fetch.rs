@@ -76,7 +76,7 @@ impl OfficialReleaseSource {
 
 /// True when this process is a cargo test binary: it may not download (no test reaches the
 /// internet; a test hands in a fixture source).
-fn in_a_test_process() -> bool {
+pub(crate) fn in_a_test_process() -> bool {
     std::env::current_exe()
         .ok()
         .is_some_and(|exe| crate::tool_provisioning::is_cargo_test_binary(&exe))
@@ -361,18 +361,22 @@ async fn build_install(
 ) -> Result<(), ProvisionError> {
     tokio::fs::create_dir_all(staging).await?;
     match artifact.kind {
-        ArchiveKind::TarGz => {
+        ArchiveKind::TarGz | ArchiveKind::TarXz => {
             let dest = staging.to_path_buf();
-            tokio::task::spawn_blocking(move || unpack_tar_gz(&bytes, &dest))
-                .await
-                .map_err(|e| ProvisionError::InstallFailed {
-                    tool: artifact.name,
-                    detail: format!("unpacking task failed: {e}"),
-                })?
-                .map_err(|e| ProvisionError::InstallFailed {
-                    tool: artifact.name,
-                    detail: format!("could not unpack the verified archive: {e}"),
-                })?;
+            let kind = artifact.kind;
+            tokio::task::spawn_blocking(move || match kind {
+                ArchiveKind::TarXz => unpack_tar_xz(&bytes, &dest),
+                _ => unpack_tar_gz(&bytes, &dest),
+            })
+            .await
+            .map_err(|e| ProvisionError::InstallFailed {
+                tool: artifact.name,
+                detail: format!("unpacking task failed: {e}"),
+            })?
+            .map_err(|e| ProvisionError::InstallFailed {
+                tool: artifact.name,
+                detail: format!("could not unpack the verified archive: {e}"),
+            })?;
         }
         ArchiveKind::Binary => {
             let name = pin.files.first().copied().unwrap_or(artifact.name);
@@ -399,6 +403,18 @@ async fn build_install(
 fn unpack_tar_gz(bytes: &[u8], dest: &Path) -> std::io::Result<()> {
     let gz = flate2::read::GzDecoder::new(bytes);
     let mut archive = tar::Archive::new(gz);
+    archive.set_preserve_permissions(true);
+    archive.set_overwrite(true);
+    archive.unpack(dest)
+}
+
+/// Unpack an xz tar archive into `dest`, the same way as [`unpack_tar_gz`]. The xz stream is
+/// decoded in memory first: the archive is already in memory and capped at the download limit.
+fn unpack_tar_xz(bytes: &[u8], dest: &Path) -> std::io::Result<()> {
+    let mut tar_bytes = Vec::new();
+    lzma_rs::xz_decompress(&mut std::io::BufReader::new(bytes), &mut tar_bytes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let mut archive = tar::Archive::new(tar_bytes.as_slice());
     archive.set_preserve_permissions(true);
     archive.set_overwrite(true);
     archive.unpack(dest)

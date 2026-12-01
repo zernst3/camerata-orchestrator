@@ -330,6 +330,13 @@ pub struct CarriedRuleView {
     pub escalation_rank: Option<u32>,
     /// The decision the carried row stands under now: its own, or the place's inherited one.
     pub decision: Option<DecisionView>,
+    /// The release gate needs a decision on this row by name or with its Fix: critical or marked
+    /// unsure as the gate reads it (export-time bounds included), decided or not.
+    #[serde(default)]
+    pub needs_own_decision: bool,
+    /// The reviewer decided this row on the row itself (their own record, or a severity edit).
+    #[serde(default)]
+    pub decided_alone: bool,
 }
 
 /// The row that carries this one (D2): where its decision is made unless it is decided alone.
@@ -438,6 +445,11 @@ pub struct SiteRow {
     /// Every rule id of the Fix, so a reviewer sees what a decision on it covers.
     #[serde(default)]
     pub fix_rules: Vec<String>,
+    /// The other Fixes split from the same Fix: the same change in another repository (#612). A
+    /// Fix lists places in one repository, so a change found in several repositories is one Fix
+    /// for each, linked here. Empty when the Fix was not split.
+    #[serde(default)]
+    pub fix_siblings: Vec<String>,
     /// The place this row heads or is carried at (node id `place:<id>`); empty when the row is
     /// alone at its place. Deciding the place writes a record for every rule it covers.
     #[serde(default)]
@@ -464,6 +476,16 @@ pub struct SiteRow {
     pub merged_into: Option<MergedIntoView>,
     /// Why the release gate holds the row, when it does.
     pub held: Option<HoldReason>,
+    /// The release gate needs a decision on this row made on the row itself or with its Fix: it is
+    /// critical or marked unsure, as the gate reads it (export-time bounds included), decided or
+    /// not. A batch decision never overwrites such a row the reviewer decided alone.
+    #[serde(default)]
+    pub needs_own_decision: bool,
+    /// The reviewer decided this row on the row itself: their own record or a severity edit, not a
+    /// record a group decision wrote. A Fix or rule group decision never overwrites such a row
+    /// that needs its own decision.
+    #[serde(default)]
+    pub decided_alone: bool,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
     /// The reviewer added this finding.
@@ -608,6 +630,11 @@ pub struct NodeDecisionSummary {
     pub covered: usize,
     /// How many members it deliberately left out (unticked outliers, held rows).
     pub left_out: usize,
+    /// How many rows kept their own decision: the reviewer had decided them on the row itself, and
+    /// a group decision never changes such a row. The reviewer can apply the decision to them
+    /// with an explicit action.
+    #[serde(default)]
+    pub kept_own: usize,
 }
 
 /// One node of the tree (spec section 5, `TreeNodeView`). Never lists its sites.
@@ -967,6 +994,16 @@ pub struct ExportGateView {
     /// option or leaves the rule to the client before a client package can be built.
     #[serde(default)]
     pub split_rules: Vec<SplitRuleHold>,
+    /// The site keys of every row the gate needs a decision on, critical or unsure as the gate
+    /// reads it (export-time bounds included), decided or not. A group action on a screen leaves
+    /// each of them for a decision of its own, so the screen never has to work the set out.
+    #[serde(default)]
+    pub needs_own_decision: Vec<String>,
+    /// Set when the rule corpus could not be read in full (missing, a rule file that does not parse,
+    /// or no rules): `needs_own_decision` may then lack the rows a rule raises to critical at
+    /// export. A screen's group action waits instead of writing.
+    #[serde(default)]
+    pub corpus_problem: Option<String>,
 }
 
 /// A rule the release gate holds because it is split with no decision.
@@ -1168,6 +1205,8 @@ mod tests {
             merged_without_decision: vec![row("k2", HoldReason::MergedWithoutDecision)],
             node_decisions_missing_members: Vec::new(),
             split_rules: Vec::new(),
+            needs_own_decision: Vec::new(),
+            corpus_problem: None,
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
     }

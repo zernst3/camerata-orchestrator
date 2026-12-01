@@ -104,6 +104,36 @@ pub fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
         .expect("finish an in-memory archive")
 }
 
+/// An xz tar archive of `(path, content)` files, every one mode 0755 (Typst's release format).
+pub fn tar_xz(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (path, content) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, path, *content)
+            .expect("append to an in-memory archive");
+    }
+    let tar_bytes = builder.into_inner().expect("finish an in-memory archive");
+    let mut xz = Vec::new();
+    lzma_rs::xz_compress(&mut std::io::BufReader::new(tar_bytes.as_slice()), &mut xz)
+        .expect("xz an in-memory archive");
+    xz
+}
+
+/// The fake Typst: answers `--version`; `compile IN OUT ...` writes a one-line stand-in for a PDF
+/// at OUT. It cannot render the report: a test that reads the PDF's text needs a real Typst (see
+/// [`seed_fakes_under_the_real_pins`]).
+pub const FAKE_TYPST: &str = r#"#!/bin/sh
+echo "$PATH" >> "$0.runs"
+if [ "$1" = "--version" ]; then echo "typst 0.15.0 (fake)"; exit 0; fi
+if [ "$1" = "compile" ]; then printf '%%PDF-1.7\n%% fake typst\n' > "$3"; exit 0; fi
+echo "fake typst: unexpected $*" >&2
+exit 2
+"#;
+
 /// The fake ruff: answers `--version`; for `check`, reports one finding of the first selected
 /// code in `app.py` of the folder it runs in.
 pub const FAKE_RUFF: &str = r#"#!/bin/sh
@@ -226,6 +256,7 @@ fn fake_archive(artifact: Artifact, pin: &PlatformPin, kind: ArchiveKind) -> Vec
             (entry, fake_node().as_bytes()),
             (pin.files[1], b"// fake npm-cli.js\n"),
         ]),
+        (Artifact::Typst, _) => tar_xz(&[(entry, FAKE_TYPST.as_bytes())]),
     }
 }
 
@@ -274,6 +305,7 @@ impl FakeTools {
             .files[0];
         let bytes = match real.kind {
             ArchiveKind::TarGz => tar_gz(&[(entry, script.as_bytes())]),
+            ArchiveKind::TarXz => tar_xz(&[(entry, script.as_bytes())]),
             ArchiveKind::Binary => script.as_bytes().to_vec(),
         };
         Self::with_archives(platform, &[(artifact, bytes)])
@@ -356,12 +388,26 @@ impl Default for FakeTools {
     }
 }
 
+/// The `typst` on this test machine's `PATH`, when it has one. Test fixture code only: the
+/// product never looks for a `typst` on `PATH`.
+pub fn typst_of_the_test_machine() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("typst"))
+        .find(|candidate| candidate.is_file())
+}
+
 /// Seed `tooling` with fake tools that read as installed under the REAL pins, so a `camerata`
 /// binary started by a test with `CAMERATA_TOOLING_DIR=<tooling>` and `CAMERATA_OFFLINE=1`
 /// finds every tool ready and downloads nothing. Each downloaded artifact is written as its fake
 /// at the real pin's paths with the real pin's marker; eslint and semgrep are then installed by
 /// the fake Node.js and the fake CPython, exactly as the product installs them. Nothing is
 /// fetched (the source serves nothing).
+///
+/// Typst is the one exception: a fake cannot render a PDF, and the binaries these tests start
+/// write real ones. When the test machine has a `typst` ([`typst_of_the_test_machine`]) a copy
+/// of it is seeded as the pinned Typst; otherwise the fake is, and a test that reads the PDF
+/// gates on the test machine's Typst as it did before #587.
 pub async fn seed_fakes_under_the_real_pins(tooling: &Path) {
     let platform = Platform::current().unwrap_or(Platform::LinuxX64);
     for artifact in pins::ALL_ARTIFACTS {
@@ -373,6 +419,20 @@ pub async fn seed_fakes_under_the_real_pins(tooling: &Path) {
         let bytes = fake_archive(artifact, pin, real.kind);
         std::fs::create_dir_all(&dir).expect("the install folder");
         match real.kind {
+            ArchiveKind::TarXz => {
+                use std::os::unix::fs::PermissionsExt;
+                let entry = dir.join(pin.files[0]);
+                std::fs::create_dir_all(entry.parent().expect("the entry has a folder"))
+                    .expect("the entry folder");
+                match typst_of_the_test_machine() {
+                    Some(real_typst) => {
+                        std::fs::copy(&real_typst, &entry).expect("copy the machine's typst");
+                    }
+                    None => std::fs::write(&entry, FAKE_TYPST).expect("write the fake"),
+                }
+                std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755))
+                    .expect("make the typst executable");
+            }
             ArchiveKind::TarGz => {
                 let gz = flate2::read::GzDecoder::new(bytes.as_slice());
                 let mut archive = tar::Archive::new(gz);
@@ -404,9 +464,37 @@ pub async fn seed_fakes_under_the_real_pins(tooling: &Path) {
         .into_iter()
         .collect(),
         dep_audit: true,
+        report_pdf: true,
     };
     super::provision_tool_set(&env, &all, true)
         .await
         .unwrap_or_else(|refusal| panic!("seeding the fake tools: {refusal}"));
     assert!(source.fetched().is_empty(), "seeding downloads nothing");
+}
+
+/// Replace the Typst in a seeded `tooling` folder with the REAL Typst release, installed through
+/// the REAL pin: `archive` (the official release file, which the caller fetched) is served by a
+/// fixture source at the pin's own URL, and the install checks it against the pin's SHA-256 like
+/// any first run. Returns the installed binary. The clean-container proof uses it, so its PDF is
+/// rendered by the pinned Typst and nothing else.
+pub async fn seed_real_typst_from_archive(tooling: &Path, archive: Vec<u8>) -> PathBuf {
+    let real = pins::pins(Artifact::Typst);
+    let platform = Platform::current().expect("the real Typst is pinned for this machine");
+    let pin = real
+        .for_platform(platform)
+        .expect("the real pins cover every platform");
+    let _ = std::fs::remove_dir_all(super::fetch::install_dir(tooling, real));
+    let source = Arc::new(FakeSource::default());
+    source.serve(pin.url, archive);
+    let env = ToolEnv::new(tooling, Some(platform), source.clone());
+    let typst = env
+        .ensure(Artifact::Typst)
+        .await
+        .unwrap_or_else(|e| panic!("the real Typst archive did not install under its pin: {e}"));
+    assert_eq!(
+        source.fetched(),
+        vec![pin.url.to_string()],
+        "fetched at the pin's URL"
+    );
+    typst
 }
