@@ -115,6 +115,11 @@ pub struct InspectArgs {
     /// Never the environment.
     #[serde(default)]
     pub dup_check_model: Option<String>,
+    /// `--rule-fit-model`: the rule fit judge's model (#616). `None`/blank = the built-in default,
+    /// Sonnet 5.5 (`camerata_server::rule_fit::judge::resolve_rule_fit_model`). Never the
+    /// environment.
+    #[serde(default)]
+    pub rule_fit_model: Option<String>,
     /// `--escalation-rate`: escalations per 1,000 counted lines. `None` = 1.0.
     #[serde(default)]
     pub escalation_rate: Option<f32>,
@@ -310,6 +315,7 @@ impl InspectArgs {
                 dup_check_model: self.dup_check_model.clone().unwrap_or_default(),
                 finder_model: String::new(),
                 clone_judge_model: String::new(),
+                rule_fit_model: self.rule_fit_model.clone().unwrap_or_default(),
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
                 finder_moved_to_agent: false,
@@ -1208,6 +1214,10 @@ async fn run_inspect_pipeline_as(
         if let Some(line) = store.hold_clone_judge_model(&mut controls) {
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
+        // So does the rule fit judge (#616).
+        if let Some(line) = store.hold_rule_fit_model(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
         // An agent finder run finishes its remaining pieces on the finder model it started with.
         if let Some(line) = store
             .hold_finder_model(&mut controls)
@@ -1665,6 +1675,20 @@ async fn run_inspect_pipeline_as(
             camerata_server::checkpoint::with_run_checkpoints(
                 store.as_ref().map(|s| s.checkpoint_dir()),
                 camerata_server::prompt_frame::with_seed(token_seed, async {
+                    // Rule fit (#616), before the group reviewer so a fitted finding is read with
+                    // its library rule's group. A failure of it is a note, never a failed part.
+                    camerata_server::rule_fit::judge::fit_invented_rules(
+                        &mut report,
+                        model_seam,
+                        &controls,
+                        corpus.as_ref(),
+                        &selected,
+                        llm_backend == camerata_server::llm::Backend::Cli,
+                        batch,
+                        None,
+                        None,
+                    )
+                    .await;
                     camerata_server::ai_audit::group_review::review_scan_report(
                         &mut report,
                         model_seam,
@@ -3029,6 +3053,7 @@ mod tests {
             clone_judge_model: None,
             group_review_model: None,
             dup_check_model: None,
+            rule_fit_model: None,
             escalation_rate: None,
             escalation_floor: None,
             full: false,

@@ -45,7 +45,12 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     t.leaves(
         "run.pin",
-        &[("corpus_version", Version), ("clone_judge_model", ModelId)],
+        &[
+            ("corpus_version", Version),
+            ("clone_judge_model", ModelId),
+            // #616: the rule fit judge's pinned model.
+            ("rule_fit_model", ModelId),
+        ],
     );
     t.leaves(
         "run.segments[]",
@@ -419,6 +424,25 @@ pub(super) fn build_standard() -> DecisionTable {
         ],
     );
     t.insert("ledger.duplicate_checks.not_run", Node::Leaf(Text));
+    // #616: the rule fit decisions.
+    t.leaves(
+        "ledger.rule_fit.decisions[]",
+        &[
+            ("outcome", Enum(e::FIT_OUTCOME)),
+            ("rule_id", RuleId),
+            ("by", Enum(e::FIT_BY)),
+            ("model", ModelId),
+            ("effort", Text),
+            // (open) The engine's or the model's reason about the client's findings: the skeleton.
+            ("reason", Text),
+            // (open) The name the finder made up for the client's code: dropped.
+            ("invented_id", Drop),
+        ],
+    );
+    t.leaves(
+        "ledger.rule_fit",
+        &[("calls", Number), ("model", ModelId), ("effort", Text)],
+    );
 
     // ── FailureReport ──
     t.insert("failures.generated_at", Node::Leaf(Timestamp));

@@ -23,7 +23,7 @@
 > panel, run to completion and the two backends: 6j. The release gate's 18 checks and the files in
 > the export package: 6c. Saved runs and the resume rules: 14. The current defaults: the finder is
 > **Agent**; the scan model is Sonnet 5.5; calibration is Opus 5.5; the group reviewer and the
-> agent finder are Opus 5.5; the duplicate check is Sonnet 5.5; the fix stage is Haiku 5.5; the
+> agent finder are Opus 5.5; the duplicate check and the rule fit judge are Sonnet 5.5; the fix stage is Haiku 5.5; the
 > clone judge is Haiku 5.5.
 >
 > | Word | Meaning in this file |
@@ -4248,6 +4248,7 @@ key). Row parity does not re-run `req_d2`'s count reconciliation at runtime.
 | 9 | The mechanical preview tools: `ruff`, `eslint` and `semgrep` read the code as data. `cargo clippy` builds the crate, so on a client engagement it runs only with `--run-client-tooling` (`ScanTool::executes_repo_code`, `crates/server/src/scan_tools.rs`). The ledger and the report say which ran. | `merge_scan_preview` | none | nothing |
 | 10 | The runtime and framework end-of-life audit, the dependency audit (OSV), the KEV and EPSS enrichment | `runtime_audit`, `dep_audit`, `vuln_intel` | none | ledger stage `dependency-audit-merge` |
 | 11 | The evidence of violation gate, then the corpus severity bounds over the final rows | `apply_evidence_gate`, `apply_scan_severity_bounds` | none | ledger stage notes |
+| 11b | Rule fit (section 6p): the engine's own match, then the rule fit judge for the finder-named ids still undecided. A failed judge call is a failed part: the run is incomplete until a recheck has asked again. Skipped where the compliance gate blocked the AI review. | `rule_fit::judge::fit_invented_rules` | one call per 10 undecided ids | the `rule_fit` block on the ledger, stage telemetry |
 | 12 | The group reviewer (stage 2, section 6g). Skipped where the compliance gate blocked the AI review. | `group_review::review_scan_report` | one call per rule group | `checkpoints/`, stage telemetry |
 | 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
 | 14 | Settle the tool causes after the group reviewer has re-sorted the rows | `settle_tool_causes` | none | nothing |
@@ -4370,6 +4371,7 @@ checked too, and a failing one marks its row. A collapse never launders the mark
 | Fix generation | yes | `run_stage` |
 | Group reviewer, and its rule-level summary | yes | `run_stage`, `mode_and_api(llm, cfg.batch && !cfg.cli_backend, ..)` |
 | Possible-duplicate check | yes | `run_stage` (section 6h) |
+| Rule fit judge | yes | `run_stage` (section 6p); real time in a recheck |
 | The agent finder | never | a live conversation with tools |
 | The clone judge | never | `clone_advisory`, real time |
 | The deep tier | never | real time |
@@ -4434,7 +4436,7 @@ an open decision; until it is made this section and `DATA_HANDLING.md` state the
 With `--finder agent` (or the project's Finder set to Agent) the alternatives, scan passes,
 resolution round, detail regeneration and calibration steps do not run. The finder returns the same
 values `audit_repo` returns, so every step after it is unchanged. The model roles of such a run are
-the finder, group review, fix generation, the duplicate check and, when a clone rule is selected,
+the finder, group review, fix generation, the rule fit judge, the duplicate check and, when a clone rule is selected,
 the clone judge (`cost_cap::models_the_run_will_use`).
 
 ### The ten model-call stages
@@ -4454,6 +4456,7 @@ the telemetry table prints.
 | Clone judge | `clone-judge` | clone judge model |
 | Agent finder | `finder` | finder model |
 | Possible-duplicate check | `duplicate-check` | duplicate check model |
+| Rule fit judge | `rule-fit` | rule fit model |
 
 ### The Run figures panel (operator only, #293)
 
@@ -4482,7 +4485,7 @@ recorded", never zero. It has two sources, read separately:
   gone, is ended.
 
 Agent roles group the stages (no role is recorded on its own; `STAGES` in `ui-core/src/run_figures.rs`):
-Finder = scan, finder and deep tier; Reviewer = calibration, group review, duplicate check and clone
+Finder = scan, finder and deep tier; Reviewer = calibration, group review, rule fit, duplicate check and clone
 judge; Writer = alternatives, detail and fix. No path, code, finding, batch id, run id, repository or
 language name reaches the panel or its copy.
 
@@ -4863,8 +4866,8 @@ problems never reads as one cause. Then:
   armed for the project. Each phrase in the code that is addressed to an AI reviewer is a row of its
   own, added unless the model already reported that rule at that path and line, so a plant is seen even
   when the model obeyed it and reported nothing. The combined row set collapses the same place later
-  (section 6l). This is the third layer of the defence in `DATA_HANDLING.md`. Issue #616 will change how
-  model-invented `AI-` rule ids map to library rules.
+  (section 6l). This is the third layer of the defence in `DATA_HANDLING.md`. Section 6p says how a
+  finder-named `AI-` rule id is fitted to a library rule afterwards (#616).
 * **The rule of a row comes only from a citation.** The first cited rule (strictest first) is the
   row's rule and the others go in `also_matches`. A problem cited to no rule on the checklist keeps
   the model's own label as an `AI-` rule id. A free-text label is never matched to a rule, however
@@ -4876,7 +4879,7 @@ The finder stage is priced by a formula of three terms: a figure for each 1,000 
 each piece and a figure for each joints call, with a low and a high multiple for the range
 (`AGENT_FINDER_*` in `crates/ui-core/src/scan.rs`). The constants are starting guesses. The cockpit
 shows a line for each repo ("finder stage about ... (range ... to ...), N piece(s)"). The
-group review, the fix stage and the duplicate check are not in the figure. See section 6j for how
+group review, the fix stage, the rule fit judge and the duplicate check are not in the figure. See section 6j for how
 the estimate, the limit and the cost checkpoint behave.
 
 ### Checkpoints and resume
@@ -4967,6 +4970,7 @@ are locked until it finishes.").
 | Group review (stage 2) | `group_review` | One call per rule group (a Message Batch on a batch run on the API, parallel otherwise): the architect's first reader (section 6g). | Opus 5.5 (`STAGE2_DEFAULT_MODEL`, `claude-opus-5-5`). The row shows it selected when nothing is stored. A blank model is refused. | no |
 | Fix model | `fix` | One concrete fix for each row | With `fix_on_haiku` on (the default): Haiku 5.5 (`claude-haiku-5-5`) at effort `low`. With it off: the calibration model, else the scan model. | yes |
 | Finder model | `finder_model` | The agent finder's model. Used only when the finder is Agent. | Opus 5.5 (`FINDER_DEFAULT_MODEL`). Hint: "not set: Claude Opus 5.5; used when the finder is agent". | yes |
+| Rule fit model | `rule_fit` | The rule fit judge (section 6p): is a finding the finder named itself what a library rule describes? Effort `medium`, fixed for the stage (`RULE_FIT_EFFORT`). | Sonnet 5.5 (`RULE_FIT_DEFAULT_MODEL`). Hint: "not set: Claude Sonnet 5.5". | yes |
 | Duplicate check | `duplicate_check` | The possible-duplicate check (section 6h) | Sonnet 5.5 (`DUP_CHECK_DEFAULT_MODEL`). Hint: "not set: Claude Sonnet 5.5". | yes |
 | Clone judge | `clone_judge` | The duplicate-code checker, which judges clone candidates. Runs only when a clone rule is selected. | The project's fast tier model, whose built-in default is Haiku 5.5. Hint: "not set: the project's fast tier model". | yes |
 | Finder (separate row) | `finder` | Not a model. `agent` or `engine`. The choices read "Agent (one model reviews each part)" and "Engine (rule by rule)". Hint: "agent: one model reviews each part; engine: rule by rule". | **Agent** (`ProjectFinder::default()`; a project saved before the setting existed opens on Agent with the one line note, #565) | no |
@@ -4989,7 +4993,7 @@ The order is the command line flag, then the project setting, then the built-in 
 environment is never a source.
 
 * **`camerata inspect`** has no project. It reads only its flags (`--model`, `--calibration-model`,
-  `--fix-model`, `--clone-judge-model`, `--group-review-model`, `--dup-check-model`,
+  `--fix-model`, `--clone-judge-model`, `--group-review-model`, `--dup-check-model`, `--rule-fit-model`,
   `--finder-model`). Unset, the built-in default applies.
 * **The app** reads the open project. `RunControls` is built by
   `AuditReq::run_controls_for_project` (`routes/scan_jobs.rs`): the project's fix model, its
@@ -5027,7 +5031,7 @@ the operator turns it off, and every `camerata inspect` unless `--internal` is g
 * **Every model the run calls is checked before any file is read.** The list comes from
   `models_a_scan_may_use` over the run's own controls: with the engine finder the scan and
   calibration models, with the agent finder the finder model in their place (the scan and
-  calibration models are not checked then), then group review, fix, duplicate check and the deep tier
+  calibration models are not checked then), then group review, fix, the rule fit judge, duplicate check and the deep tier
   when it is on. The clone judge is always included, because which rules are selected is not known until files have
   been read. On the command line this is `validate_args` then `require_client_lock`. In the app it
   is `client_lock_refusal_for_scan` (`routes/chat_models.rs`). A resume checks again after the kept
@@ -5053,7 +5057,7 @@ In the app, on the project's review screen, open the Settings lane and set three
 2. Finder model: Opus 5.5.
 3. Group review (stage 2): Opus 5.5.
 
-Leave Fix model, Duplicate check and Clone judge at "(not set)" unless a different model is wanted
+Leave Fix model, Rule fit model, Duplicate check and Clone judge at "(not set)" unless a different model is wanted
 for them. The backend must be API for a client engagement (the project's backend setting). Scan model
 and Calibration are not used while the finder is Agent. Changes are refused while a run is in flight.
 
@@ -5543,6 +5547,7 @@ export ZIP the UI's export button makes. No BFF, no UI. A client engagement is t
 | `--clone-judge-model <ID>` | Haiku 5.5 | The duplicate-code checker. |
 | `--group-review-model <ID>` | Opus 5.5 (`STAGE2_DEFAULT_MODEL`) | The group reviewer (stage 2). |
 | `--dup-check-model <ID>` | Sonnet 5.5 | The possible-duplicate check. |
+| `--rule-fit-model <ID>` | Sonnet 5.5 (`RULE_FIT_DEFAULT_MODEL`) | The rule fit judge (section 6p). |
 | `--escalation-rate <PER-KLOC>` | 1.0 | Escalations the group reviewer may put in the architect's queue per 1,000 counted lines. Must be zero or a positive finite number. |
 | `--escalation-floor <N>` | 20 | The fewest escalations a run may carry. |
 | `--full` | off | Ignore the on-disk incremental cache and re-scan every file. |
@@ -5672,6 +5677,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/checkpoints/` | stage checkpoints: `finder_<repo>`, `alternatives_<repo>`, `fix_<repo>`, `duplicate-check` and the others |
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
+| `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
 
 Run folders are mode 0700 because they hold model answers derived from client code, and deleting a
@@ -5712,12 +5718,12 @@ previous scan's cache exists; unchanged files reuse its findings, so this run ca
 `terse_output` the detail step is an upper bound, and "rule routing by declared scope is not
 modeled, so a scan that skips rules costs less". The engine finder's figure prices the scan,
 calibration, group review, fix and (when a clone rule is selected) clone judge models. It does not
-price the duplicate check. A model with no list price leaves its stage out of the figure, and the
+price the duplicate check or the rule fit judge (section 6p: its calls are known only once the finder has named its findings; a recheck's `--dry-run` prints them). A model with no list price leaves its stage out of the figure, and the
 figure says so (the group review model is named when that happens).
 
 **The agent finder's estimate** is the formula of section 6e (per 1,000 lines, per piece, per joints
 call, with a low and a high multiple). It is the finder stage alone: the group review, the fix stage
-and the duplicate check are extra. The cockpit shows it as a line under the estimate for each repo.
+the rule fit judge and the duplicate check are extra. The cockpit shows it as a line under the estimate for each repo.
 Help text differences (the code is stated throughout this file): the `--calibration-model` help says "project-less model floor" (`main.rs`) while the default is Opus 5.5; the `integrity-gate --ledger` help names the old repo path of the ledger (section 6i); the outage rule of three failures in a row that must span 120 seconds is in a code comment (`run_health.rs`), not in the CLI help.
 
 Known gap: `camerata inspect --finder agent` still prints the engine finder's estimate text
@@ -6018,7 +6024,11 @@ preview, the dependency audit, the finder, the fix stage or the group review.
    counts to `skipped_totals.secret_only`, and `RecheckDetail::secret_search` carries the classes, files
    and rows into "How this was done" (`SecretSearchRedone::sentence`). A run that is already complete
    is still refused, as for every recheck.
-3. **The final checks.** `settle_tool_causes`, then `run_integrity_checks`, then the seal. Only the
+3. **Rule fit (#616, section 6p).** The engine's own match and the decisions the run already records
+   are applied with zero calls; with `--judge-rule-fits` the rule fit judge is asked about the ids that
+   have no recorded decision. A fitted row moves under its library rule when the tree is rebuilt at the
+   seal, and the Fixes are worked out again from the rows, as for #612.
+4. **The final checks.** `settle_tool_causes`, then `run_integrity_checks`, then the seal. Only the
    convention accounting is run again (section 6b): its stored failure is replaced with this build's
    result of the same check, so a defect the new build fixed no longer fails the run and one it still
    has still does. The ledger stage equations are not run again: they read stage entries the first
@@ -6366,6 +6376,177 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 **Saved runs.** The counts and every sentence are built from the saved report with no model call, so `--recheck-saved` (which regroups the dependency rows first) gives the same headline a fresh run gives.
 
 **Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the shell with the counts at the tree view's budget on 30,000 sites.
+
+## 6p. Rule fit: finder-named ids, library rules and rule candidates (#616)
+
+> Added 2026-11-30. Source: `crates/server/src/rule_fit.rs` and `rule_fit/judge.rs`;
+> `review_tree/mapping.rs` (`family_of`, `place_row`), `review_tree/build.rs` and
+> `review_tree/fixes.rs` read the result. Owner rulings of 2026-11-30 on issue #616.
+
+**The problem.** The finder files a problem it cannot cite to a checklist rule under a name it makes
+up, an `AI-` rule id (section 6f). Every such id was its own rule family, so the same kind of
+problem under two made-up names never grouped, and one real run showed about 300 Fixes that came from
+these ids alone.
+
+**The ruling.** A finder-named id moves under a library rule only on a **genuine fit**: the findings
+are what that rule describes. Nothing else changes.
+
+* A fit maps. The rows group under the library rule, and the reason for the fit is recorded on each row.
+* No fit stays separate. The id keeps its own grouping exactly as before. There are no catch-all
+  categories, and two finder-named ids are never merged because they look alike: a row moves only onto
+  a library rule.
+* Every id with no fit is a **rule candidate**: a possible new rule for the library, listed for the
+  operator and never in a client package. (A rule candidate is not a *proposed rule*: proposed rules
+  are the per-repo ruleset picked at onboarding.)
+
+**What a fit changes, and what it never changes.** A fit is two captures on the row, `rule_fit` (the
+library rule id) and `rule_fit_reason`. `review_tree::place_row` then puts the row under
+`rule:<library id>` and `family_of` returns the library rule, so the collapse, the grouping, the Fix
+merge and the place merge treat it as a row of that rule; a Fix lists the library rule for it
+(`FixNode::rules`), never the made-up id. The row's own `rule_id` is **never changed**, so its site
+key and every decision recorded on it are as they were, and the made-up id stays on the row as the
+audit trail. Row-level text is unchanged too: the row still reads as a model finding,
+with no citation borrowed from the library rule. The run's rule snapshot and rule digest (section 14)
+are not touched. A row fitted after it was placed (every fit is: the stage runs on the finished rows)
+leaves the model-named node (`rule:ai/...`) it was placed under and is placed in the library rule's
+residual sub-group (`build_tree`, `moved_by_fit`); a place the group reviewer or a reviewer gave it
+since is kept; in an inspection the group reviewer runs next and reads it with that rule's group.
+
+**Which library rules may be fitted** (`allowed_rules`):
+
+1. a rule the scan could assess (`Rule::is_inspectable`);
+2. that no row of the id was cited to and then moved off (`finder-rules` capture).
+
+**Checklist rules are offered to the judge too** (PO ruling on #695). Otherwise the rules checked
+list could say a rule is clean while a finding that really belongs to it sits under a made-up name.
+When a fit lands on a rule the repository was checked for, the rule's found count on the rule ledger
+takes the finding (`rule_fit::finish`, `ScanLedger::add_rule_rows`, once: applying the same decision
+again adds nothing), so the rule is no longer `verified_clean`; the workbook's Rules checked sheet
+counts fitted findings for the rule (`build_coverage_rows`) and reads "Found N place(s)", never
+"Clean"; and the "What's healthy" list already leaves out any rule a row is filed under
+(`rule_ids_with_any_finding` reads the row's rule node). A fit on a rule the repository was not
+checked for adds no ledger entry: the inspection makes no claim about that rule there. The engine's
+own match (step 1) never lands on a checklist rule: the finder had that rule in front of it and used
+its own name, and a name alone does not overrule that (section 6f); only the judge, who reads the
+findings, may.
+
+**Step 1, the engine's own match** (`engine_fit`, zero model calls). It is deliberately narrow:
+
+1. Take the words of both ids: split at `-`, drop numbers (the version suffix) and the `AI` mark, and
+   leave out the polarity words (`NO`, `NOT`, `NEVER`, `AVOID`, `DONT`, `MISSING`, `REQUIRE`,
+   `REQUIRED`, `MUST`, `ALWAYS`, `USE`): a library id states the rule (`NO-RAW-SQL`) and a made-up id
+   names the problem (`RAW-SQL`).
+2. The made-up id's words must equal, **in order**, all the words of the library id, or all but its
+   first word. The first word may be left out only for a rule that is not a stack's own: `SEC-` and
+   `ARCH-` may be left out, `RUST-` and `SUPABASE-` may not (`stack_domains`: a domain whose rules are
+   named for the domain itself).
+3. At least 2 words must match (`MIN_MATCH_WORDS`). One word names a topic, not a rule.
+4. The rule must be one the id may be fitted to (the list above), must not be on the checklist of a
+   repository holding the rows, and its category
+   (`categorize_rule_id`) must not disagree with the rows' calibration category. A rule or a set of
+   rows with no category is not held to this.
+5. Exactly one library rule may match. Two is no match.
+
+So `AI-RAW-SQL-CONCAT` fits `SEC-NO-RAW-SQL-CONCAT-1`, and `AI-SQL-CONCAT`, `AI-CONCAT-SQL-RAW` and
+`AI-ERROR-HANDLING` (against `RUST-ERROR-HANDLING-1`) do not. The reason recorded reads
+"invented id AI-RAW-SQL-CONCAT matches library rule SEC-NO-RAW-SQL-CONCAT-1: id words {raw, sql,
+concat}, same category (injection)". Anything looser is left to the judge.
+
+**Step 2, the rule fit judge** (`rule_fit::judge`, stage `rule-fit`). For each id the engine did not
+settle, a model is shown the id, its category, up to 3 of its findings (headline 200 characters,
+explanation 400) and a **shortlist** of at most 8 library rules (`shortlist`: the allowed rules that
+share at least one word with the id or those headlines, most shared words first, then the rules of
+the rows' own category; each with its id, title and summary. The category only orders the list: it
+is worked out from a rule's id alone, too coarse to keep a rule from a judge who reads the rule). An id whose shortlist is empty is recorded as no fit by the engine and no call
+is made for it. The judge answers, for each id, one of the listed rule ids or `null`, with one
+sentence. Its prompt says a rule that is only related, about the same technology, or the closest of
+a bad list is not a fit, and that `null` is always safe.
+
+* **Batch size:** 10 ids a call (`IDS_PER_CALL`), so 1,000 undecided ids are 100 calls. Ten ids keep a
+  call near eleven thousand input tokens and its reply under a thousand, the size at which every
+  numbered item comes back answered. (The duplicate check asks 20 at a time, of items a third the size.)
+* **Model and effort:** the Rule fit model row of the Inspection settings or `--rule-fit-model`,
+  default Sonnet 5.5; effort `medium`, fixed for the stage. Never the environment. Both are recorded
+  with each decision and on the ledger block.
+* **The model is pinned** at the start of the run, like the clone judge's (`EnginePin::rule_fit_model`,
+  in `run.json`). A resume and a recheck ask on the pinned model whatever the project or the command
+  line names now (`hold_rule_fit_model`, with a run note when the pick had to be put back). A run
+  pinned before rule fit existed has none and uses the model named when it is rechecked.
+* **Plumbing:** the shared runner (`stage_batch::run_stage`), so it has the run's spend limit, the
+  outage stop, one re-ask of a rejected reply, the stage checkpoint (`rule-fit`), stage telemetry and
+  the Message Batch path on a batch run on the API backend, like the duplicate check. Its text is
+  framed as untrusted data (section 15).
+* **It never guesses.** A reply that names a rule the item was not shown, skips an item or cannot be
+  read is turned down. A call that still has no usable reply, or was stopped by the spend limit, a
+  cost checkpoint, an outage or a cancel, leaves its ids **not judged**: they stay as found and are
+  listed as rule candidates marked not judged.
+* **A failed call holds the run** (PO ruling on #695). It is a failed part like any other: one
+  `rule fit` entry on the report's failed parts (`judge::FAILED_PASS_NAME`), with the failure's class
+  and attempts, so the run is incomplete, the failure report names it and a client export is refused.
+  A recheck with `--judge-rule-fits` redoes exactly that part: it asks about the ids left not judged
+  and no others, and the entry goes when every one has an answer. A client recheck without the flag
+  is refused before anything runs, naming the part, as for any failed part it cannot redo.
+* **Never asked is not failed.** An id nobody asked about (a recheck without the flag on a run saved
+  before rule fit existed, or a rerun, below) is not judged and is not a failed part.
+* **A rerun** (`--rerun-deterministic`) never asks a model: it reads the judge replies the saved run
+  holds and leaves any id without one not judged, so a run saved before this stage reruns as before.
+
+**What is recorded** (`RuleFitBlock`, the `rule_fit` field of the scan ledger, absent from a ledger
+that has none). One decision for each finder-named id: `fit` with the rule, `no_fit`, or
+`not_judged`; the reason; who decided (`engine` or `model`); and for the judge its model and effort.
+Also the judge calls the run made in all. A decision of fit or no fit stands: no later run looks at
+that id again, so a recheck of a run with every id decided makes zero calls. A not judged id is
+asked again. The rows' captures are rewritten from the block every time (`apply`), so a row never
+carries a fit the run does not record.
+
+**Where it runs.**
+
+* **An inspection** (`camerata inspect`, and both scan paths of the app): on the final rows, right
+  before the group reviewer, whenever the AI review ran.
+* **A recheck of a saved run** (`--recheck-saved`, section 6k): before the final checks. Without a
+  flag it applies the engine's match and the recorded decisions and makes **no call**; ids with no
+  decision are recorded not judged and the output says how many calls the judge would take.
+  `--judge-rule-fits` asks the judge about exactly the ids with no recorded decision, through the
+  run's journal with the run's own delimiter seed, so a reply an earlier attempt stored is read back
+  and not paid for twice. `--dry-run` prints the same count and sends nothing. A run saved before
+  rule fit existed has no block; with no rule library in reach it rechecks unchanged.
+
+**The rule candidate list** (`RuleCandidateList`). For each id with no fit: the id, how many
+findings carry it, their repositories, one line from the findings' own text (the first one's
+headline), `no fit` or `not judged`, and the recorded reason. Below it, each fitted id with its
+library rule, who decided and why. It is in two places, both the operator's:
+
+* `runs/<run-id>/rule-candidates.json`, written beside `report.json` every time the report is saved
+  (`run_store::write_report`), readable by its owner only;
+* `camerata run rule-candidates --run <RUN>` (`--json` for the same file's shape), which reads the
+  run's saved report and changes nothing.
+
+It is **never** in a client package or an internal one: no exporter reads the block or the two
+captures, and `release_gate/rule_fit_tests.rs` plants a fit, a no fit and a not judged id and checks
+every surface of a released package (the PDF's data, every workbook part and cell, every JSON and
+CSV member, the member names) for the file name, the words "rule candidate", the status words and
+the recorded reasons. The same test file checks that the counts check (section 6o) balances on that
+package.
+
+**Operator commands for a saved run:**
+
+```
+camerata run snapshot-rules --run <RUN> --from <rule library folder>
+camerata inspect --recheck-saved <RUN> --repo <PATH> --judge-rule-fits --dry-run
+camerata inspect --recheck-saved <RUN> --repo <PATH> --export <ZIP> --judge-rule-fits
+camerata run rule-candidates --run <RUN>
+camerata run import --run <RUN>
+```
+
+**Limits, said plainly.** The engine's match will fit few ids on its own; most fits come from the
+judge. An id whose rows span repositories is decided once, for all of them. `--recheck-saved` cannot
+take a new `--rule-fit-model` (the pinned model is used), and the pre-flight estimate has no rule fit
+line (#695). The workbook's Fix plan
+lists a Fix's rules from each row's own `rule_id`, so a Fix that holds fitted findings shows the
+finder's name beside the library rule in its Rules column (the grouping and the Fix count are the
+library rule's; `FixNode::rules` lists the library rule). A run that completed and
+exported cannot be rechecked (section 6k); a failed judge call keeps a run from completing, so that
+only concerns ids that were never asked about. There is no screen for the list in the app yet (#694).
 
 ## 7. Persistence
 
@@ -7940,7 +8121,7 @@ A model is never read from the environment or a `.env` file. The sources, in ord
    map, the L3 review model). A project file written before a setting existed loads with the
    built-in defaults (`#[serde(default)]`).
 2. On the command line, only the explicit flags: `--model`, `--calibration-model`, `--fix-model`,
-   `--clone-judge-model`, `--group-review-model`, `--dup-check-model` and `--finder-model`. A flag
+   `--clone-judge-model`, `--group-review-model`, `--dup-check-model`, `--rule-fit-model` and `--finder-model`. A flag
    wins over the project's setting for that run (`RunControls::fill_models_from_project` fills only
    what the run was not given).
 3. The built-in default: `DEFAULT_MODEL` (`claude-sonnet-5-5`, Sonnet 5.5) for the scan and the

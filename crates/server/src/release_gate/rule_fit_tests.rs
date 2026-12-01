@@ -1,0 +1,343 @@
+//! Rule fit and the client package (#616). Synthetic rows only.
+//!
+//! Two things are pinned here. First, the counts check still balances on a package whose rows
+//! include a finding fitted to a library rule, a finding with no fit and a finding that was not
+//! judged. Second, the rule candidate list is the operator's: nothing of it (its file, its name,
+//! its status words, the reason recorded with a decision) is on any surface of a released
+//! package, client or internal.
+
+use std::collections::HashMap;
+
+use super::archive::xlsx_sheet_grid;
+use super::consistency::counts_problems;
+use super::tests::{client_options, scan_report};
+use super::*;
+use crate::onboard::{Finding, ScanReport};
+use crate::report_export::{build_report_json, render_data_json, ReportOptions};
+use crate::rule_fit::{
+    FitBy, FitOutcome, RuleCandidateList, RuleFitBlock, RuleFitDecision, CANDIDATES_FILE,
+    CANDIDATES_KIND, RULE_FIT_CAPTURE, RULE_FIT_REASON_CAPTURE, STATUS_NOT_JUDGED, STATUS_NO_FIT,
+};
+
+const STEM: &str = "acme-inspection";
+
+/// Marker words only a decision's reason holds, so a leak of one is unmistakable.
+const FIT_REASON: &str = "zqfitreason the findings are what the rule is about";
+const NO_FIT_REASON: &str = "zqnofitreason no listed rule is about this";
+const NOT_JUDGED_REASON: &str = "zqnotjudgedreason the judge's call had no usable answer";
+
+fn row(rule_id: &str, path: &str, line: usize, headline: &str) -> Finding {
+    Finding {
+        repo: "acme/portal".to_string(),
+        path: path.to_string(),
+        line,
+        rule_id: rule_id.to_string(),
+        severity: "medium".to_string(),
+        snippet: format!("call_at_{line}()"),
+        detail: format!(
+            "{headline}{}It is reachable from the public handler.",
+            crate::ai_audit::HEADLINE_SEP
+        ),
+        kind: Some(camerata_api_types::audit::FindingKind::Defect),
+        ..Finding::default()
+    }
+}
+
+fn decision(id: &str, outcome: FitOutcome, rule: &str, reason: &str) -> RuleFitDecision {
+    RuleFitDecision {
+        invented_id: id.to_string(),
+        outcome,
+        rule_id: rule.to_string(),
+        reason: reason.to_string(),
+        by: FitBy::Model,
+        model: "claude-sonnet-5-5".to_string(),
+        effort: "medium".to_string(),
+    }
+}
+
+/// The clean one-row report plus three finder-named findings: one fitted, one with no fit, one
+/// not judged, with their decisions recorded and applied as the stage does.
+fn report_with_rule_fits() -> ScanReport {
+    let mut report = scan_report();
+    report.findings.extend([
+        row(
+            "AI-PAGINATION-ABSENT",
+            "src/list.rs",
+            12,
+            "The list query returns every row",
+        ),
+        row(
+            "AI-TENANT-LEAK",
+            "src/tenant.rs",
+            30,
+            "Tenant id is not checked",
+        ),
+        row(
+            "AI-RETRY-STORM",
+            "src/retry.rs",
+            44,
+            "Retries have no backoff",
+        ),
+    ]);
+    report.assign_site_keys();
+    let mut block = RuleFitBlock::default();
+    block.set(decision(
+        "AI-PAGINATION-ABSENT",
+        FitOutcome::Fit,
+        "ARCH-UNBOUNDED-QUERY-1",
+        FIT_REASON,
+    ));
+    block.set(decision(
+        "AI-TENANT-LEAK",
+        FitOutcome::NoFit,
+        "",
+        NO_FIT_REASON,
+    ));
+    block.set(decision(
+        "AI-RETRY-STORM",
+        FitOutcome::NotJudged,
+        "",
+        NOT_JUDGED_REASON,
+    ));
+    block.calls = 1;
+    block.model = "claude-sonnet-5-5".to_string();
+    crate::rule_fit::finish(&mut report, block);
+    report
+}
+
+fn package_of(report: ScanReport, options: ReportOptions) -> ProductPackage {
+    let sealed = report.seal();
+    let reviewed = || crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let json = build_report_json(&reviewed(), None, &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    assemble_package(
+        &reviewed(),
+        None,
+        &options,
+        STEM,
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles")
+}
+
+#[test]
+fn the_fixture_has_a_fit_a_no_fit_and_a_not_judged_id() {
+    let report = report_with_rule_fits();
+    let fitted = report
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "AI-PAGINATION-ABSENT")
+        .unwrap();
+    assert_eq!(fitted.captures[RULE_FIT_CAPTURE], "ARCH-UNBOUNDED-QUERY-1");
+    assert_eq!(fitted.captures[RULE_FIT_REASON_CAPTURE], FIT_REASON);
+    assert_eq!(fitted.group_path[1], "rule:ARCH-UNBOUNDED-QUERY-1");
+    let list = RuleCandidateList::of(&report);
+    let statuses: Vec<(&str, &str)> = list
+        .candidates
+        .iter()
+        .map(|c| (c.invented_id.as_str(), c.status.as_str()))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("AI-RETRY-STORM", STATUS_NOT_JUDGED),
+            ("AI-TENANT-LEAK", STATUS_NO_FIT)
+        ]
+    );
+    assert_eq!(list.fitted.len(), 1);
+}
+
+/// Done-when 4: the counts check balances, and the gate releases the package.
+#[test]
+fn the_counts_check_balances_on_a_package_with_fitted_and_unfitted_rows() {
+    let package = package_of(report_with_rule_fits(), client_options());
+    let report_json = package.report_json.clone();
+    assert_eq!(
+        report_json.counts.problems.total, 4,
+        "anti-vacuity: every row counts"
+    );
+    let released = release(package).expect("the package clears the gate");
+    let entries = read_zip_entries(&released.bytes).expect("the zip reads");
+    let problems = counts_problems(&entries, &report_json);
+    assert!(
+        problems.is_empty(),
+        "{}",
+        problems
+            .iter()
+            .map(|p| format!("{} | {} | {}", p.file, p.location, p.message))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// Every operator-only term of rule fit found on any surface of a package: the file name stem,
+/// the PDF's data, every member's name and text, every part and string of the workbook.
+fn operator_terms_in(zip: &[u8], data_json: &str, stem: &str) -> Vec<(String, String)> {
+    let terms = [
+        CANDIDATES_FILE,
+        CANDIDATES_KIND,
+        "rule candidate",
+        "rule_candidate",
+        "rule-candidate",
+        STATUS_NOT_JUDGED,
+        RULE_FIT_CAPTURE,
+        "rule fit",
+        "zqfitreason",
+        "zqnofitreason",
+        "zqnotjudgedreason",
+        "finder-named",
+    ];
+    let mut found: Vec<(String, String)> = Vec::new();
+    let mut scan = |artifact: String, text: &str| {
+        let lower = text.to_lowercase();
+        for term in terms {
+            if lower.contains(&term.to_lowercase()) {
+                found.push((artifact.clone(), term.to_string()));
+            }
+        }
+    };
+    scan("zip file name stem".to_string(), stem);
+    scan("PDF data (data.json)".to_string(), data_json);
+    let entries = read_zip_entries(zip).expect("the released package is a zip");
+    for (name, bytes) in &entries {
+        scan(format!("member name {name}"), name);
+        if name.ends_with(".xlsx") {
+            for (part, part_bytes) in &read_zip_entries(bytes).expect("the workbook is a zip") {
+                scan(
+                    format!("{name} > {part}"),
+                    &String::from_utf8_lossy(part_bytes),
+                );
+            }
+            for cell in xlsx_strings(bytes).expect("the workbook reads") {
+                scan(format!("{name} (cell text)"), &cell);
+            }
+        } else {
+            scan(name.clone(), &String::from_utf8_lossy(bytes));
+        }
+    }
+    found
+}
+
+/// Done-when 5: the rule candidate list is absent from the client package (the PDF's data, the
+/// workbook and the JSON export), and from the operator's internal package too.
+#[test]
+fn nothing_of_the_rule_candidate_list_is_in_a_released_package() {
+    for (what, internal) in [("client", false), ("internal", true)] {
+        let options = ReportOptions {
+            internal,
+            ..client_options()
+        };
+        let package = package_of(report_with_rule_fits(), options);
+        let data_json = package.data_json.clone();
+        let stem = package.stem.clone();
+        let released = if internal {
+            release_internal(package)
+        } else {
+            release(package)
+        }
+        .unwrap_or_else(|e| panic!("{what}: the package clears the gate: {e}"));
+        let found = operator_terms_in(&released.bytes, &data_json, &stem);
+        assert!(
+            found.is_empty(),
+            "{what}: operator-only text leaked: {found:?}"
+        );
+        // Anti-vacuity: the scan reads the surfaces (the finding's own headline is in them).
+        let entries = read_zip_entries(&released.bytes).unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|(_, bytes)| String::from_utf8_lossy(bytes)
+                    .contains("Tenant id is not checked")),
+            "{what}: the unfitted finding itself is in the package"
+        );
+        assert!(!entries.contains_key(CANDIDATES_FILE));
+    }
+}
+
+/// PO ruling on #695: when a fit lands on a rule the inspection checked, that rule is never
+/// shown clean beside the finding. The Rules checked sheet says what it found and the healthy
+/// list leaves it out, and the counts check still balances.
+#[test]
+fn a_checklist_rule_with_a_fitted_finding_never_reads_clean() {
+    const RULE: &str = "ARCH-UNBOUNDED-QUERY-1";
+    let build = |fitted: bool| {
+        let mut report = scan_report();
+        report.provenance.audited_rule_ids.push(RULE.to_string());
+        // The inspection checked the repository for the rule and found nothing under it.
+        report.ledger.record_rule(
+            "acme/portal",
+            RULE,
+            crate::scan_ledger::RuleTier::Semantic,
+            true,
+            None,
+            4,
+            0,
+        );
+        report.ledger.record_rule(
+            "acme/portal",
+            "SEC-NO-RAW-SQL-CONCAT-1",
+            crate::scan_ledger::RuleTier::Deterministic,
+            true,
+            None,
+            4,
+            1,
+        );
+        report.findings.push(row(
+            "AI-PAGINATION-ABSENT",
+            "src/list.rs",
+            12,
+            "The list query returns every row",
+        ));
+        report.assign_site_keys();
+        if fitted {
+            let mut block = RuleFitBlock::default();
+            block.set(decision(
+                "AI-PAGINATION-ABSENT",
+                FitOutcome::Fit,
+                RULE,
+                FIT_REASON,
+            ));
+            crate::rule_fit::finish(&mut report, block);
+        }
+        package_of(report, client_options())
+    };
+    let result_of = |package: ProductPackage| -> (String, bool) {
+        let healthy = package
+            .report_json
+            .whats_healthy
+            .rules
+            .iter()
+            .any(|r| r.rule_id == RULE);
+        let report_json = package.report_json.clone();
+        let released = release(package).expect("the package clears the gate");
+        let entries = read_zip_entries(&released.bytes).unwrap();
+        let problems = counts_problems(&entries, &report_json);
+        assert!(
+            problems.is_empty(),
+            "the counts balance: {}",
+            problems.len()
+        );
+        let (_, workbook) = entries
+            .iter()
+            .find(|(name, _)| name.ends_with(".xlsx"))
+            .expect("the workbook is in the package");
+        let grid = xlsx_sheet_grid(workbook, "Rules checked").expect("the sheet reads");
+        let line = grid
+            .iter()
+            .find(|cells| cells.iter().any(|c| c == RULE))
+            .unwrap_or_else(|| panic!("the rule has a row: {grid:?}"));
+        (line.join(" | "), healthy)
+    };
+    // Anti-vacuity: without the fit the rule reads clean and is on the healthy list.
+    let (line, healthy) = result_of(build(false));
+    assert!(line.contains("Clean"), "{line}");
+    assert!(healthy);
+    // With the fit it says what it found and is not healthy.
+    let (line, healthy) = result_of(build(true));
+    assert!(line.contains("Found 1 place"), "{line}");
+    assert!(!line.contains("Clean"), "{line}");
+    assert!(
+        !healthy,
+        "a rule with a finding fitted under it is not healthy"
+    );
+}

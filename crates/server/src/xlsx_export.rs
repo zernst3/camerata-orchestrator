@@ -2179,7 +2179,15 @@ fn build_coverage_rows(
                 .flat_map(|f| f.also_locations.iter())
                 .filter(|l| &l.rule_id == rid)
                 .count();
-            let mut findings_count = primary_rows + absorbed_sites;
+            // #616: a finding the finder named itself that was fitted to this rule is grouped
+            // under it, so the rule found it: it can never read "Clean" beside that finding.
+            let fitted_rows = report
+                .findings
+                .iter()
+                .filter(|f| crate::rule_fit::fitted_rule(f) == Some(rid.as_str()))
+                .filter(|f| !crate::report_export::is_ruled_out(dispositions, f))
+                .count();
+            let mut findings_count = primary_rows + absorbed_sites + fitted_rows;
             if findings_count == 0 {
                 findings_count = report
                     .findings

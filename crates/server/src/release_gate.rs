@@ -939,6 +939,9 @@ pub(crate) fn test_internal_incomplete_package() -> ProductPackage {
 mod counts_tests;
 
 #[cfg(test)]
+mod rule_fit_tests;
+
+#[cfg(test)]
 mod patterns_tests;
 
 #[cfg(test)]

@@ -131,6 +131,11 @@ pub const GROUP_REVIEW_EFFORT: &str = "medium";
 /// evidence shown, so `medium`.
 pub const ALTERNATIVES_EFFORT: &str = "medium";
 
+/// The effort the rule fit judge asks for (#616): for each finder-named id, pick one library rule
+/// from a short list or none. A wrong pick mislabels a client finding, so it reads with care, and
+/// the answer is one id and one sentence, so `medium`.
+pub const RULE_FIT_EFFORT: &str = "medium";
+
 /// The effort the fix stage asks for: one concrete sentence per finding, so `low`.
 pub const FIX_EFFORT: &str = "low";
 
