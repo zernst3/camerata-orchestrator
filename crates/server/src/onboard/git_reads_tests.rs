@@ -171,6 +171,15 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
         &dir,
         &["merge", "-q", "--no-ff", "-m", "merge", "acme-feature"],
     );
+    // A side branch whose change the merge drops (`-s ours`), then deleted: git's history
+    // simplification does not count its commit, since it is reachable only through a merge that
+    // kept main's version.
+    run(&dir, &["switch", "-q", "-c", "acme-dropped"]);
+    write(&dir, "README.md", "# acme dropped\n");
+    run(&dir, &["commit", "-q", "-am", "dropped"]);
+    run(&dir, &["switch", "-q", "main"]);
+    run(&dir, &["merge", "-q", "-s", "ours", "-m", "keep main", "acme-dropped"]);
+    run(&dir, &["branch", "-q", "-D", "acme-dropped"]);
     run(&dir, &["update-index", "--chmod=+x", "run.sh"]);
     run(&dir, &["commit", "-q", "-m", "five"]);
     run(&dir, &["rm", "-q", "src/main.rs"]);
