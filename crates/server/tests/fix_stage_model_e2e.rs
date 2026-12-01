@@ -436,7 +436,11 @@ async fn the_scan_records_each_stage_s_model_for_the_client_report() {
     };
     assert_eq!(
         fix_line,
-        Some(format!("Fix text: {FIX_STAGE_HAIKU_MODEL}, live.{tail}")),
+        // #661: the stub answers as no real backend, so the run cannot say what effort the
+        // wire carried and names the model's default.
+        Some(format!(
+            "Fix text: {FIX_STAGE_HAIKU_MODEL}, default reasoning effort, live.{tail}"
+        )),
         "{listed:?}"
     );
 }

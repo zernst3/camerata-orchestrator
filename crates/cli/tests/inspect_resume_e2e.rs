@@ -168,7 +168,9 @@ impl Scripted {
             elapsed_ms: None,
             text,
             model: req.model.clone(),
-            backend: "stub".to_string(),
+            // The inspection runs on the API backend, so a live answer comes back as the API
+            // client labels it (#661: the run records each stage's effort from that label).
+            backend: "api".to_string(),
             cost_usd: Some(0.01),
             input_tokens: Some(1_000),
             output_tokens: Some(100),
