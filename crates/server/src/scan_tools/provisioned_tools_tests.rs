@@ -7,7 +7,7 @@
 
 use camerata_rules::EnforcementKind;
 
-use super::tests::{lookup_over, rule_with, selected};
+use super::tests_routing::{lookup_over, rule_with, selected};
 use super::*;
 use crate::pinned_tools::fixtures::FakeTools;
 use crate::pinned_tools::Artifact;

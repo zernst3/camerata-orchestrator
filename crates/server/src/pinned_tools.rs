@@ -50,7 +50,11 @@ pub mod typst;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 #[cfg(test)]
+mod integrity_tests;
+#[cfg(test)]
 mod layer2_ruff_tests;
+#[cfg(test)]
+mod notices_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

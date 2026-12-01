@@ -81,21 +81,34 @@ struct Site {
 const SITES: &[Site] = &[
     // The transports: every wire builder reads the request through `model_input::guarded`.
     Site {
-        file: "crates/llm/src/llm.rs",
+        file: "crates/llm/src/llm/http.rs",
         builders: &[
             ("messages_request_body", "model_input::guarded("),
             ("count_tokens_body", "model_input::guarded("),
+        ],
+    },
+    Site {
+        file: "crates/llm/src/llm/batch.rs",
+        builders: &[
             ("build_batch_item", "model_input::guarded("),
-            ("build_openrouter_chat_body", "model_input::guarded("),
+            ("batch_submit_body", "model_input::redact_json_for_model("),
+        ],
+    },
+    Site {
+        file: "crates/llm/src/llm/openrouter.rs",
+        builders: &[("build_openrouter_chat_body", "model_input::guarded(")],
+    },
+    Site {
+        file: "crates/llm/src/llm/cli_run.rs",
+        builders: &[
             ("build_cli_command", "model_input::guarded("),
             // The system prompt's private file is written from the same redacted copy.
             ("build_cli_command", "SystemPromptFile::create("),
-            ("batch_submit_body", "model_input::redact_json_for_model("),
         ],
     },
     // The agentic API loop speaks to the provider directly (it sends tool schemas).
     Site {
-        file: "crates/server/src/api_agent_driver.rs",
+        file: "crates/server/src/api_agent_driver/anthropic_wire.rs",
         builders: &[
             ("build_anthropic_request_body", "redact_conversation("),
             ("build_openrouter_agent_body", "redact_conversation("),
@@ -150,6 +163,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "crates/llm/src/llm/model_input_tests.rs",
         "the chokepoint's own tests: they read the wire bodies and argv the builders make",
         &["reqwest::", ".spawn(", ".output("],
+    ),
+    (
+        "crates/llm/src/llm/part_c_tests.rs",
+        "the transports' test module that runs fake `claude` scripts from a scratch dir; the \
+         request itself goes through the transports",
+        &["reqwest::", ".post(", "api.anthropic.com"],
     ),
     (
         "crates/llm/src/llm/temperature_tests.rs",
@@ -371,7 +390,14 @@ fn a_known_builder_that_skips_the_chokepoint_is_caught() {
     let files: Vec<(String, String)> = workspace_sources()
         .into_iter()
         .map(|(path, text)| {
-            if path == "crates/llm/src/llm.rs" {
+            if [
+                "crates/llm/src/llm/http.rs",
+                "crates/llm/src/llm/batch.rs",
+                "crates/llm/src/llm/openrouter.rs",
+                "crates/llm/src/llm/cli_run.rs",
+            ]
+            .contains(&path.as_str())
+            {
                 // The bypass: the builder reads the request directly.
                 (
                     path,

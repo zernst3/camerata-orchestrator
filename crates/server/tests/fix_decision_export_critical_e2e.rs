@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used)]
 //! A decision on a rule group never overwrites a row the reviewer decided alone, including a row
-//! that is critical only at export (#611, #615). Through the real HTTP route and a real on-disk
-//! corpus whose rule raises a medium row to critical: the route loads the same corpus the review
-//! screens and the release gate read, so the route and the gate agree on which rows need a
-//! decision of their own.
-//!
-//! Its own test binary because it points `CAMERATA_CORPUS_PATH` at a temp corpus.
+//! that is critical only at export (#611, #615). Through the real HTTP route and real rule files
+//! whose rule raises a medium row to critical, kept as the rules the inspection ran with (its rule
+//! snapshot, #560): the route reads the same rules the review screens and the release gate read,
+//! so the route and the gate agree on which rows need a decision of their own. Rules that are not
+//! kept, do not verify or hold no rule refuse a group decision, as a corpus that could not be read
+//! did before the snapshot.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -16,6 +16,58 @@ use camerata_server::{router, AppState};
 use tower::ServiceExt;
 
 const RULE: &str = "EXPORT-RAISED-1";
+
+/// The rules in the rule files of `dir`, loaded the way an inspection loads its library.
+async fn rules_in(dir: &std::path::Path) -> camerata_rules::RuleSet {
+    let (rules, errors) = camerata_rules::load_corpus_lenient(dir).await;
+    assert!(errors.is_empty(), "the rule files load: {errors:?}");
+    rules
+}
+
+/// One plain rule with no floor.
+async fn plain_rules() -> camerata_rules::RuleSet {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("a-1.toml"),
+        "id = \"A-1\"\ntitle = \"T\"\ndomain = \"universal\"\nenforcement = \"prose\"\n\
+         directive = \"Do it.\"\n",
+    )
+    .unwrap();
+    rules_in(dir.path()).await
+}
+
+/// Keep `rules` as the rules the project's current inspection ran with (#560).
+fn keep_rules(state: &AppState, project: &str, rules: &camerata_rules::RuleSet) {
+    assert!(
+        state
+            .inspections()
+            .attach_rule_snapshot(project, rules)
+            .unwrap(),
+        "the project has an inspection"
+    );
+}
+
+/// Change one byte of the rules the project's current inspection kept, so they no longer verify.
+fn corrupt_kept_rules(state: &AppState, project: &str) {
+    let digest = state
+        .inspections()
+        .latest(project)
+        .unwrap()
+        .rule_digest
+        .unwrap();
+    let mut bytes = state
+        .inspections()
+        .rule_snapshot_bytes(&digest)
+        .unwrap()
+        .unwrap()
+        .to_vec();
+    let at = bytes.len() / 2;
+    bytes[at] = if bytes[at] == b'x' { b'y' } else { b'x' };
+    state
+        .inspections()
+        .keep_rule_snapshot(&digest, &bytes)
+        .unwrap();
+}
 
 fn row(path: &str, line: usize) -> Finding {
     Finding {
@@ -117,7 +169,6 @@ async fn a_group_decision_leaves_out_an_outlier_that_the_corpus_raises_to_critic
             )
             .unwrap();
         }
-        let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
         let state = AppState::seeded();
         let project = state
             .projects()
@@ -151,6 +202,7 @@ async fn a_group_decision_leaves_out_an_outlier_that_the_corpus_raises_to_critic
         });
         let group_id = group.id.clone();
         state.inspections().append(entry).unwrap();
+        keep_rules(&state, &project.id, &rules_in(corpus.path()).await);
         let app = router(state.clone());
         let status = post(
             &app,
@@ -261,6 +313,7 @@ async fn an_empty_except_does_not_cover_a_critical_outlier_of_a_rule_group() {
     });
     let group_id = group.id.clone();
     state.inspections().append(entry).unwrap();
+    keep_rules(&state, &project.id, &plain_rules().await);
     let app = router(state.clone());
 
     // The POST names no exception: the server still leaves the critical outlier out.
@@ -331,8 +384,7 @@ fn two_rows(state: &AppState) -> (String, String, Vec<String>) {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_missing_corpus_refuses_a_group_decision_and_writes_nothing() {
-    let missing = tempfile::tempdir().unwrap().path().join("no-such-corpus");
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &missing);
+    // The inspection kept no rules: there is nothing to check the rows against.
     let state = AppState::seeded();
     let (project, group, _) = two_rows(&state);
     let app = router(state.clone());
@@ -349,11 +401,11 @@ async fn a_missing_corpus_refuses_a_group_decision_and_writes_nothing() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_corpus_rule_that_does_not_parse_refuses_a_group_decision_and_writes_nothing() {
-    let corpus = tempfile::tempdir().unwrap();
-    std::fs::write(corpus.path().join("broken.toml"), "id = [this is not toml").unwrap();
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
+    // The kept rules no longer read back as the rules the inspection ran with.
     let state = AppState::seeded();
     let (project, group, _) = two_rows(&state);
+    keep_rules(&state, &project, &plain_rules().await);
+    corrupt_kept_rules(&state, &project);
     let app = router(state.clone());
     let status = post(
         &app,
@@ -370,8 +422,6 @@ async fn a_corpus_rule_that_does_not_parse_refuses_a_group_decision_and_writes_n
 /// A corpus whose rule raises every row of `RULE` to critical at export, and a project with two
 /// such rows (stored medium): `alone` the reviewer decides by name first, `other` left undecided.
 struct Raised {
-    _corpus: tempfile::TempDir,
-    _env: camerata_test_env::EnvGuard,
     state: AppState,
     app: axum::Router,
     project: String,
@@ -390,7 +440,6 @@ async fn raised_rows() -> Raised {
         ),
     )
     .unwrap();
-    let env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
     let state = AppState::seeded();
     let project = state
         .projects()
@@ -409,6 +458,7 @@ async fn raised_rows() -> Raised {
             InspectionKind::Full,
         ))
         .unwrap();
+    keep_rules(&state, &project.id, &rules_in(corpus.path()).await);
     let key_of = |path: &str| {
         entry
             .report
@@ -429,8 +479,6 @@ async fn raised_rows() -> Raised {
     .await;
     assert_eq!(status, StatusCode::OK);
     Raised {
-        _corpus: corpus,
-        _env: env,
         state,
         app,
         project: project.id,
@@ -544,19 +592,19 @@ async fn the_reviewed_report_counts_the_export_critical_row_as_awaiting_a_ruling
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn the_export_gate_says_when_the_rule_corpus_could_not_be_read_in_full() {
-    // A missing corpus, an unparseable rule file and an empty folder each mark the gate incomplete.
-    let missing = tempfile::tempdir().unwrap().path().join("no-such-corpus");
-    let broken = tempfile::tempdir().unwrap();
-    std::fs::write(broken.path().join("broken.toml"), "id = [this is not toml").unwrap();
-    let empty = tempfile::tempdir().unwrap();
-    for (what, path) in [
-        ("missing", missing.clone()),
-        ("broken", broken.path().to_path_buf()),
-        ("empty", empty.path().to_path_buf()),
-    ] {
-        let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &path);
+    // Rules not kept, kept rules that no longer verify, and kept rules that hold no rule each mark
+    // the gate incomplete.
+    for what in ["missing", "broken", "empty"] {
         let state = AppState::seeded();
         let (project, _, _) = two_rows(&state);
+        match what {
+            "missing" => {}
+            "broken" => {
+                keep_rules(&state, &project, &plain_rules().await);
+                corrupt_kept_rules(&state, &project);
+            }
+            _ => keep_rules(&state, &project, &camerata_rules::RuleSet::default()),
+        }
         let app = router(state);
         let gate = get_json(&app, &format!("/api/projects/{project}/review/export-gate")).await;
         assert!(
@@ -564,17 +612,10 @@ async fn the_export_gate_says_when_the_rule_corpus_could_not_be_read_in_full() {
             "{what}: the gate says its corpus is incomplete: {gate}"
         );
     }
-    // A readable corpus leaves the gate complete.
-    let good = tempfile::tempdir().unwrap();
-    std::fs::write(
-        good.path().join("a-1.toml"),
-        "id = \"A-1\"\ntitle = \"T\"\ndomain = \"universal\"\nenforcement = \"prose\"\n\
-         directive = \"Do it.\"\n",
-    )
-    .unwrap();
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", good.path());
+    // Readable kept rules leave the gate complete.
     let state = AppState::seeded();
     let (project, _, _) = two_rows(&state);
+    keep_rules(&state, &project, &plain_rules().await);
     let app = router(state);
     let gate = get_json(&app, &format!("/api/projects/{project}/review/export-gate")).await;
     assert!(gate["corpus_problem"].is_null(), "{gate}");
@@ -583,10 +624,10 @@ async fn the_export_gate_says_when_the_rule_corpus_could_not_be_read_in_full() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn an_empty_corpus_folder_refuses_a_group_decision() {
-    let empty = tempfile::tempdir().unwrap();
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", empty.path());
+    // Kept rules that hold no rule.
     let state = AppState::seeded();
     let (project, group, _) = two_rows(&state);
+    keep_rules(&state, &project, &camerata_rules::RuleSet::default());
     let app = router(state.clone());
     let status = post(
         &app,
