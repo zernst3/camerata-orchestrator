@@ -95,7 +95,7 @@ async fn a_typst_download_that_does_not_match_its_checksum_is_refused() {
 #[tokio::test]
 async fn the_report_is_compiled_by_the_provisioned_typst_with_the_child_path() {
     let tools = FakeTools::new();
-    let command = typst_for_report_in(&tools.env, false)
+    let command = typst_for_report_in(&tools.env)
         .await
         .expect("the export's typst");
     assert_eq!(
@@ -120,7 +120,7 @@ async fn offline_with_no_typst_the_export_names_the_reason_and_never_falls_back_
         Some(Platform::current().unwrap_or(Platform::LinuxX64)),
         Arc::new(OfflineSource),
     );
-    let err = typst_for_report_in(&env, false)
+    let err = typst_for_report_in(&env)
         .await
         .expect_err("refused offline");
     assert!(err.contains("Typst 0.15.0"), "{err}");
@@ -178,5 +178,24 @@ async fn provisioning_the_tool_set_installs_typst_before_the_run() {
         tools.env.is_installed(Artifact::Typst),
         "{}",
         report.render()
+    );
+}
+
+/// The product never falls back to a `typst` on `PATH` (#587, review round 2): the one fallback,
+/// for in-process tests on a machine with no pinned Typst, is compiled only into test builds.
+#[test]
+fn the_test_machines_typst_is_compiled_only_into_test_builds() {
+    let src = include_str!("typst.rs");
+    let fallback = src
+        .find("program: \"typst\".into()")
+        .expect("the test fallback names the bare program once");
+    assert_eq!(src.matches("\"typst\".into()").count(), 1, "one fallback");
+    let gate = src[..fallback].rfind("#[cfg(any(test, feature = \"test-support\"))]");
+    assert!(gate.is_some(), "the fallback is behind the test-build gate");
+    let between = &src[gate.unwrap_or(0)..fallback];
+    assert_eq!(
+        between.matches("fn ").count(),
+        1,
+        "the gate covers the function that falls back, and only it: {between}"
     );
 }

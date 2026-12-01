@@ -141,6 +141,10 @@ sha2 = { workspace = true }
 test-support = []
 
 [dev-dependencies]
+# The crate's own integration tests (tests/*.rs) build it with its test seams, as the CLI's and the
+# app's tests do; a product build never has them (resolver 2 keeps dev-dependency features out of
+# normal builds).
+camerata-server = { path = ".", features = ["test-support"] }
 camerata-llm = { path = "../llm", features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
