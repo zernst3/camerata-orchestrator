@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::files::git_tracked_files;
-use super::{capture_audited_ref, commits_touching_path};
+use super::{capture_audited_ref, commits_touching_path, HistoryCount};
 use crate::client_source::remote::no_git_tests::{
     assert_no_git_on_path, delegated_to_empty_path_child, gix_remote, serve_smart_http,
 };
@@ -27,7 +27,9 @@ fn runtime() -> tokio::runtime::Runtime {
 
 /// The tracked paths, sorted, as one list to compare.
 fn tracked(root: &Path) -> Option<Vec<String>> {
-    let mut paths = git_tracked_files(root)?.text;
+    let mut paths = git_tracked_files(root)
+        .expect("the index is readable")?
+        .text;
     paths.sort();
     Some(paths)
 }
@@ -50,7 +52,8 @@ fn the_inspection_reads_its_repository_with_no_git_on_path() {
     ))
     .unwrap();
 
-    let stamp = rt.block_on(capture_audited_ref("acme/app", &clone));
+    let (stamp, problems) = rt.block_on(capture_audited_ref("acme/app", &clone));
+    assert_eq!(problems, Vec::<String>::new());
     assert_eq!(stamp.repo, "acme/app");
     assert_eq!(stamp.sha, Some(ids[3].to_string()), "the commit stamp");
     assert_eq!(stamp.branch.as_deref(), Some("main"));
@@ -63,15 +66,65 @@ fn the_inspection_reads_its_repository_with_no_git_on_path() {
 
     assert_eq!(tracked(&clone), Some(vec!["a.txt".to_string()]));
     // Every one of the four commits changed `a.txt`.
-    assert_eq!(rt.block_on(commits_touching_path(&clone, "a.txt")), Some(4));
+    let counted = |commits| {
+        Ok(Some(HistoryCount {
+            commits,
+            partial: false,
+        }))
+    };
+    assert_eq!(
+        rt.block_on(commits_touching_path(&clone, "a.txt")),
+        counted(4)
+    );
     assert_eq!(
         rt.block_on(commits_touching_path(&clone, "absent.txt")),
-        Some(0)
+        counted(0)
     );
 
     // A file that is not committed makes the tree dirty.
     std::fs::write(clone.join("acme-notes.txt"), "not committed\n").unwrap();
-    assert!(rt.block_on(capture_audited_ref("acme/app", &clone)).dirty);
+    assert!(rt.block_on(capture_audited_ref("acme/app", &clone)).0.dirty);
+}
+
+/// The dependency files the scanner is given come from the index, with no git on PATH: a
+/// committed lockfile under `vendor/` is in, an untracked one is out.
+#[test]
+fn the_dependency_files_come_from_the_index_with_no_git_on_path() {
+    if delegated_to_empty_path_child(
+        "onboard::git_reads_tests::the_dependency_files_come_from_the_index_with_no_git_on_path",
+    ) {
+        return;
+    }
+    assert_no_git_on_path();
+    let tmp = tempfile::TempDir::new().unwrap();
+    crate::client_source::remote::no_git_tests::gix_remote_with_files(
+        &tmp.path().join("remote.git"),
+        &[
+            ("Cargo.lock", "# acme\n"),
+            ("vendor/acme-lib/Cargo.lock", "# acme vendored\n"),
+            ("src/main.rs", "fn main() {}\n"),
+        ],
+    );
+    let url = serve_smart_http(tmp.path().join("remote.git"), 200);
+    let rt = runtime();
+    let clone = tmp.path().join("acme-app");
+    rt.block_on(crate::client_source::remote::clone_full_from(
+        &url, "acme/app", &clone, "",
+    ))
+    .unwrap();
+    std::fs::create_dir_all(clone.join("vendor/acme-untracked")).unwrap();
+    std::fs::write(clone.join("vendor/acme-untracked/Cargo.lock"), "# no\n").unwrap();
+
+    let files =
+        crate::scan_mirror::dependency_files(&clone, &crate::onboard::scope::RepoScope::none());
+    assert_eq!(
+        files.as_deref(),
+        Ok(vec![
+            "Cargo.lock".to_string(),
+            "vendor/acme-lib/Cargo.lock".to_string()
+        ]
+        .as_slice())
+    );
 }
 
 /// System git in `dir` with the test identity and no configuration of the machine's: stdout,
@@ -119,7 +172,8 @@ fn git_stamp(dir: &Path) -> (Option<String>, Option<String>, bool) {
 }
 
 fn assert_stamp_matches_git(rt: &tokio::runtime::Runtime, dir: &Path, state: &str) {
-    let stamp = rt.block_on(capture_audited_ref("acme/app", dir));
+    let (stamp, problems) = rt.block_on(capture_audited_ref("acme/app", dir));
+    assert_eq!(problems, Vec::<String>::new(), "when {state}");
     assert_eq!(
         (stamp.sha, stamp.branch, stamp.dirty),
         git_stamp(dir),
@@ -220,7 +274,8 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
 
     // The stamp, in every state the dirty flag can take.
     assert_stamp_matches_git(&rt, &dir, "the tree is clean");
-    let stamp = rt.block_on(capture_audited_ref("acme/app", &dir));
+    let (stamp, problems) = rt.block_on(capture_audited_ref("acme/app", &dir));
+    assert_eq!(problems, Vec::<String>::new());
     assert_eq!(
         stamp.origin_url,
         system(&dir, &["config", "--get", "remote.origin.url"])
@@ -289,8 +344,65 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
             .unwrap();
         assert_eq!(
             rt.block_on(commits_touching_path(&dir, path)),
-            Some(expected),
+            Ok(Some(HistoryCount {
+                commits: expected,
+                partial: false
+            })),
             "commits touching {path}"
         );
     }
+}
+
+/// A copy cloned with a depth limit holds only part of its history. The history count stops at
+/// the boundary as git's does, and the finding says the history it counted is partial, never
+/// that the secret was committed once.
+#[tokio::test]
+async fn a_shallow_copy_counts_to_its_boundary_and_says_the_history_is_partial() {
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!(
+            "SKIPPED a_shallow_copy_counts_to_its_boundary_and_says_the_history_is_partial: it \
+             needs a system git to make a shallow clone, and none is installed"
+        );
+        return;
+    }
+    let tmp = tempfile::TempDir::new().unwrap();
+    let full = tmp.path().join("acme-full");
+    std::fs::create_dir_all(&full).unwrap();
+    run(&full, &["init", "-q"]);
+    for i in 1..=3 {
+        write(&full, ".env", &format!("ACME_TOKEN=acme{i}\n"));
+        write(&full, "README.md", &format!("# acme {i}\n"));
+        run(&full, &["add", "-A"]);
+        run(&full, &["commit", "-q", "-m", &format!("acme {i}")]);
+    }
+    let shallow = tmp.path().join("acme-shallow");
+    let url = format!("file://{}", full.display());
+    run(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "2",
+            &url,
+            &shallow.to_string_lossy(),
+        ],
+    );
+    let mut findings = vec![crate::onboard::Finding {
+        repo: "acme/app".to_string(),
+        path: ".env".to_string(),
+        rule_id: "SEC-NO-SECRET-FILE-1".to_string(),
+        ..crate::onboard::Finding::default()
+    }];
+    let _ = crate::onboard::attach_secret_history_capture(&mut findings, &shallow).await;
+    let status = findings[0]
+        .captures
+        .get("history-status")
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        status.contains("1 earlier commit") && status.contains("shallow"),
+        "the count stops at the boundary and says the history is partial: {status:?}"
+    );
+    assert!(!status.contains('\u{2014}'), "no em dash: {status}");
 }

@@ -5676,6 +5676,8 @@ mod model_input_chat_tests;
 #[cfg(test)]
 mod ai_only_tool_set_tests;
 #[cfg(test)]
+mod git_read_notes_tests;
+#[cfg(test)]
 mod intel_refusal_tests;
 #[cfg(test)]
 mod site_key_paths_tests;

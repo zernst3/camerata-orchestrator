@@ -112,6 +112,35 @@ pub(crate) fn gix_remote(dir: &Path, commits: usize) -> Vec<gix::ObjectId> {
     ids
 }
 
+/// A bare repository made with gitoxide holding `files` in one commit on `main`. Returns the
+/// commit id.
+pub(crate) fn gix_remote_with_files(dir: &Path, files: &[(&str, &str)]) -> gix::ObjectId {
+    let repo = gix::init_bare(dir).unwrap();
+    let mut editor = repo.edit_tree(repo.empty_tree().id).unwrap();
+    for (path, text) in files {
+        let blob = repo.write_blob(*text).unwrap().detach();
+        editor
+            .upsert(*path, gix::objs::tree::EntryKind::Blob, blob)
+            .unwrap();
+    }
+    let tree = editor.write().unwrap().detach();
+    let (mut t1, mut t2) = (
+        gix::date::parse::TimeBuf::default(),
+        gix::date::parse::TimeBuf::default(),
+    );
+    let sig = signature();
+    repo.commit_as(
+        sig.to_ref(&mut t1),
+        sig.to_ref(&mut t2),
+        "refs/heads/main",
+        "acme files",
+        tree,
+        None::<gix::ObjectId>,
+    )
+    .unwrap()
+    .detach()
+}
+
 fn pkt(data: &[u8]) -> Vec<u8> {
     let mut v = format!("{:04x}", data.len() + 4).into_bytes();
     v.extend_from_slice(data);

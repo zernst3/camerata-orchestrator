@@ -88,9 +88,29 @@ pub(crate) fn origin_url_blocking(dir: &Path) -> Result<Option<String>, String> 
 }
 
 /// Whether `dir` or a folder above it holds a `.git` (a repository git would find).
-fn in_a_repository(dir: &Path) -> bool {
+pub(crate) fn in_a_repository(dir: &Path) -> bool {
     dir.ancestors()
         .any(|folder| std::fs::symlink_metadata(folder.join(".git")).is_ok())
+}
+
+/// Run a blocking gitoxide read off the async runtime. The read gets a stop flag that is set
+/// when the returned future is dropped (an inspection cancelled mid-read), so a long walk stops
+/// at its next check instead of running on unseen: the counterpart of `kill_on_drop` for the git
+/// commands this replaces. `Err` when the blocking task itself failed.
+pub(crate) async fn blocking_until_dropped<T: Send + 'static>(
+    read: impl FnOnce(&std::sync::atomic::AtomicBool) -> T + Send + 'static,
+) -> Result<T, String> {
+    struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _guard = StopOnDrop(std::sync::Arc::clone(&stop));
+    tokio::task::spawn_blocking(move || read(&stop))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Run `read` over the repository at `dir` off the async runtime (gitoxide reads block). `None`
