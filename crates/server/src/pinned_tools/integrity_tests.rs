@@ -187,3 +187,19 @@ async fn an_uncontended_lock_says_nothing() {
     .unwrap();
     assert!(said.lock().unwrap().is_empty());
 }
+
+/// The one download source a test binary may use exists only in test builds (#587, review
+/// round 2): a product build cannot construct it.
+#[test]
+fn the_first_run_harness_source_is_compiled_only_into_test_builds() {
+    let src = include_str!("fetch.rs");
+    let at = src
+        .find("pub fn for_the_first_run_harness(")
+        .expect("the harness constructor");
+    let before: Vec<&str> = src[..at].trim_end().lines().rev().take(1).collect();
+    assert_eq!(
+        before,
+        vec!["    #[cfg(any(test, feature = \"test-support\"))]"],
+        "the line right above the constructor gates it to test builds"
+    );
+}

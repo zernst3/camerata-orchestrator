@@ -65,7 +65,8 @@ pub struct OfficialReleaseSource {
 impl OfficialReleaseSource {
     /// The source the on-demand first-run harness uses: the only one a cargo test binary may
     /// download through. `pem` (one or more PEM certificates) is also trusted, for a network that
-    /// re-signs TLS through a proxy.
+    /// re-signs TLS through a proxy. Test builds only: a product build cannot construct it.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_the_first_run_harness(pem: Option<Vec<u8>>) -> Self {
         Self {
             extra_roots_pem: pem,
