@@ -2878,7 +2878,7 @@ async fn onboard_audit(
             // Rule fit (#616), before the group reviewer so a fitted finding is read with its
             // library rule's group. A failed judge call is a failed part, and an id left not
             // judged holds the run until a recheck has had it judged.
-            crate::rule_fit::judge::fit_invented_rules(
+            crate::rule_fit::judge::fit_invented_rules_in_scan(
                 &mut report,
                 &llm,
                 &review_controls,
@@ -3747,7 +3747,7 @@ pub(crate) async fn start_audit_job(
                             // Rule fit (#616), before the group reviewer so a fitted finding is
                             // read with its library rule's group. A failed judge call is a failed
                             // part, and an id left not judged holds the run.
-                            crate::rule_fit::judge::fit_invented_rules(
+                            crate::rule_fit::judge::fit_invented_rules_in_scan(
                                 &mut report,
                                 model_seam,
                                 &review_controls,

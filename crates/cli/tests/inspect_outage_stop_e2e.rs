@@ -74,6 +74,7 @@ enum Stage {
     Finder,
     Fix,
     CloneJudge,
+    RuleFit,
     GroupReview,
     DuplicateCheck,
     Other,
@@ -81,7 +82,9 @@ enum Stage {
 
 fn stage_of(req: &LlmRequest) -> Stage {
     let system = req.system.as_deref().unwrap_or_default();
-    if camerata_server::ai_audit::group_review::stand_in_reply(Some(system), "").is_some() {
+    if camerata_server::rule_fit::judge::is_judge_request(req) {
+        Stage::RuleFit
+    } else if camerata_server::ai_audit::group_review::stand_in_reply(Some(system), "").is_some() {
         Stage::GroupReview
     } else if system.starts_with(&camerata_server::possible_duplicate::check::system_prompt()) {
         Stage::DuplicateCheck
@@ -122,6 +125,9 @@ struct Provider {
     /// The stage whose first answered request is followed by the operator's stop on the watched
     /// control, as Ctrl+C does while the run is still polled ([`operator_stop::run_until_stopped`]).
     stop_on: Mutex<Option<Stage>>,
+    /// The finder names one rule that is not in the library (an invented id), so the rule fit
+    /// judge has an id to ask about.
+    invent: std::sync::atomic::AtomicBool,
     /// Set once the provider stopped the run ([`Self::stop_after`]).
     stopped: std::sync::atomic::AtomicBool,
 }
@@ -137,6 +143,7 @@ impl Provider {
             after_stop: std::sync::atomic::AtomicUsize::new(0),
             batches: Mutex::new(Vec::new()),
             stop_on: Mutex::new(None),
+            invent: std::sync::atomic::AtomicBool::new(false),
             stopped: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -151,6 +158,47 @@ impl Provider {
             self.stopped.store(true, Ordering::SeqCst);
             control.stop().await;
         }
+    }
+
+    /// With [`Self::invent`] set: the finder's invented finding, and well-formed replies for the
+    /// parts a model finding goes through after it (its calibration and its fix), so a run that
+    /// carries it completes. `None` otherwise, and for any other request.
+    fn invented_part_reply(&self, stage: Stage, req: &LlmRequest) -> Option<String> {
+        use camerata_server::run_store::PartKind;
+        if !self.invent.load(Ordering::SeqCst) {
+            return None;
+        }
+        if stage == Stage::Finder {
+            return Some(INVENTED_FINDING.to_string());
+        }
+        match camerata_server::run_store::journal::classify(req).0 {
+            PartKind::Calibration => Some(
+                serde_json::json!({
+                    "severity": "medium", "real": "yes", "reason": "checked", "effort": "low",
+                })
+                .to_string(),
+            ),
+            PartKind::Fix => {
+                // A fix is addressed by the opaque id its block's frame is labeled with.
+                let fixes: Vec<serde_json::Value> = req
+                    .prompt
+                    .lines()
+                    .filter(|l| l.starts_with("<<<UNTRUSTED "))
+                    .filter_map(|l| l.split("\"finding ").nth(1))
+                    .filter_map(|rest| rest.split('"').next())
+                    .map(|id| serde_json::json!({"id": id, "fix": "Add a limit to the query."}))
+                    .collect();
+                Some(serde_json::json!({ "fixes": fixes }).to_string())
+            }
+            _ => None,
+        }
+    }
+
+    /// [`Self::new`] with a finder that names an invented id ([`INVENTED_FINDING`]).
+    fn inventing(clock: &ClockGuard, fault: Option<Fault>) -> Self {
+        let p = Self::new(clock, fault);
+        p.invent.store(true, Ordering::SeqCst);
+        p
     }
 
     fn watch(&self, control: &Arc<camerata_server::operator_stop::RunControl>) {
@@ -233,6 +281,13 @@ impl Provider {
         let stage = stage_of(req);
         let text = if stage == Stage::CloneJudge {
             clone_verdicts(&req.prompt)
+        } else if let Some(reply) =
+            camerata_server::rule_fit::judge::stand_in_reply(req.system.as_deref(), &req.prompt)
+        {
+            // No listed rule fits: the id stays a rule candidate, and the run is complete.
+            reply
+        } else if let Some(reply) = self.invented_part_reply(stage, req) {
+            reply
         } else {
             camerata_server::ai_audit::group_review::stand_in_reply(
                 req.system.as_deref(),
@@ -297,6 +352,10 @@ fn clone_verdicts(prompt: &str) -> String {
         .collect();
     serde_json::json!({ "verdicts": verdicts }).to_string()
 }
+
+/// The finder's reply when it names an invented id: one finding of a rule the library does not
+/// hold, quoting a line the fixture has.
+const INVENTED_FINDING: &str = r#"{"findings":[{"rule":"LIST-QUERY-RETURNS-EVERY-ROW-1","severity":"medium","path":"src/db.rs","line":8,"code":"pub fn find_user_query(user_id: &str) -> String {","title":"The list query returns every row","detail":"The query has no limit, so a large table is read whole."}],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#;
 
 /// Two copies of one pricing decision: the clone check's candidates.
 const DECISION: &str = "pub fn FUNC(order: &Order, user: &User) -> f64 {\n    let base = order.subtotal * order.quantity as f64;\n    if user.is_premium {\n        let discount = base * RATE;\n        return base - discount;\n    }\n    if base > 100.0 && order.coupon.is_some() {\n        return base - 10.0;\n    }\n    base + order.shipping\n}\n";
@@ -490,12 +549,18 @@ impl Workspace {
             clone_judge_model: None,
             group_review_model: None,
             dup_check_model: None,
+            rule_fit_model: None,
             escalation_rate: None,
             escalation_floor: None,
             full: true,
             verbose: false,
             max_cost_usd: None,
-            efficiency: vec!["warm_schedule=off".to_string()],
+            // Full details from the finder: a model finding then needs no detail rewrite, which
+            // the fake provider does not answer.
+            efficiency: vec![
+                "warm_schedule=off".to_string(),
+                "terse_output=off".to_string(),
+            ],
             client: "Acme Corp".to_string(),
             client_engagement: false,
             run_client_tooling: false,
@@ -864,10 +929,10 @@ async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
         return;
     }
     let clock = ClockGuard::install();
-    let (want, want_group_calls, want_dup_calls) = {
+    let (want, want_fit_calls, want_group_calls, want_dup_calls) = {
         let ws = Workspace::with(2, true);
         plant_a_candidate_pair(&ws);
-        let llm = Provider::new(&clock, None);
+        let llm = Provider::inventing(&clock, None);
         let export = ws.export("reference.zip");
         let outcome = ws
             .run(&llm, &export)
@@ -880,10 +945,15 @@ async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
         );
         (
             findings_of(&export),
+            llm.calls_of(Stage::RuleFit),
             llm.calls_of(Stage::GroupReview),
             llm.calls_of(Stage::DuplicateCheck),
         )
     };
+    assert!(
+        want_fit_calls > 0,
+        "the reference run asked the rule fit judge"
+    );
     assert!(want_group_calls > 0, "the reference run had a group review");
     assert!(
         want_dup_calls > 0,
@@ -891,7 +961,7 @@ async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
     );
     let ws = Workspace::with(2, true);
     plant_a_candidate_pair(&ws);
-    let down = Provider::new(
+    let down = Provider::inventing(
         &clock,
         Some(Fault::Drop {
             from,
@@ -911,7 +981,14 @@ async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
         "the run waited the whole network wait before stopping: {} s",
         clock.now()
     );
-    if from == Stage::GroupReview {
+    if from == Stage::RuleFit {
+        assert_eq!(
+            down.calls_of(Stage::GroupReview),
+            0,
+            "the group reviewer was called after the outage stop"
+        );
+    }
+    if matches!(from, Stage::RuleFit | Stage::GroupReview) {
         assert_eq!(
             down.calls_of(Stage::DuplicateCheck),
             0,
@@ -933,7 +1010,7 @@ async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
     );
 
     // The provider is back: the resume finishes the stopped stage and everything after it.
-    let up = Provider::new(&clock, None);
+    let up = Provider::inventing(&clock, None);
     let resumed_export = ws.export("resumed.zip");
     let resumed = ws
         .resume(&up, &run_id, &resumed_export)
@@ -945,7 +1022,20 @@ async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
         resumed.incomplete_reasons
     );
     assert_eq!(resumed.exit_code(), 0);
-    if from == Stage::GroupReview {
+    if from == Stage::RuleFit {
+        assert_eq!(
+            up.calls_of(Stage::RuleFit),
+            want_fit_calls,
+            "the resume asks the rule fit judge once"
+        );
+    } else {
+        assert_eq!(
+            up.calls_of(Stage::RuleFit),
+            0,
+            "the rule fit judge that answered before the stop is replayed, never paid again"
+        );
+    }
+    if matches!(from, Stage::RuleFit | Stage::GroupReview) {
         assert_eq!(
             up.calls_of(Stage::GroupReview),
             want_group_calls,
@@ -964,6 +1054,65 @@ async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
         "the resume runs the possible-duplicate check once"
     );
     assert_eq!(findings_of(&resumed_export), want);
+}
+
+/// A stop before the rule fit judge (#582, round 3 confirmation review): the judge is a run-wide
+/// stage, so after a long drop in the fix stage it sends nothing and leaves one note.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_long_drop_before_the_rule_fit_judge_never_asks_it() {
+    if !typst("a_long_drop_before_the_rule_fit_judge") {
+        return;
+    }
+    let clock = ClockGuard::install();
+    {
+        let ws = Workspace::new(1);
+        let llm = Provider::inventing(&clock, None);
+        let export = ws.export("reference.zip");
+        ws.run(&llm, &export)
+            .await
+            .expect("the reference run completes");
+        assert!(
+            llm.calls_of(Stage::RuleFit) > 0,
+            "anti-vacuity: an uninterrupted run asks the rule fit judge"
+        );
+    }
+    let ws = Workspace::new(1);
+    let down = Provider::inventing(
+        &clock,
+        Some(Fault::Drop {
+            from: Stage::Fix,
+            secs: 24 * 3600,
+        }),
+    );
+    let export = ws.export("stopped.zip");
+    let run_id = stopped_without_export(ws.run(&down, &export).await, &export);
+    assert_eq!(
+        down.calls_of(Stage::RuleFit),
+        0,
+        "the rule fit judge was asked after the outage stop"
+    );
+    let saved: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(
+            camerata_server::run_store::runs_dir()
+                .join(&run_id)
+                .join(camerata_server::run_store::REPORT_FILE),
+        )
+        .expect("the saved report"),
+    )
+    .expect("it parses");
+    let notes = saved["ledger"]["runner_notes"].to_string();
+    assert!(
+        notes.contains("rule fit judge: not started"),
+        "the judge says it did not start: {notes}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_long_drop_during_the_rule_fit_judge_stops_the_run_with_no_export() {
+    a_long_drop_in_a_run_wide_stage_case(Stage::RuleFit, "a_long_drop_during_the_rule_fit_judge")
+        .await;
 }
 
 #[tokio::test]
