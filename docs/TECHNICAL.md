@@ -4872,8 +4872,8 @@ problems never reads as one cause. Then:
 
 ### Cost and the estimate
 
-The finder stage is priced by a formula of three terms: a figure for each 1,000 counted lines
-(section 6j: the number `camerata count` states), a figure for each piece and a figure for each joints call, with a low and a high multiple for the range
+The finder stage is priced by a formula of three terms: a figure for each 1,000 lines (every line,
+blank lines included: the one named exception to the counted line, section 6j), a figure for each piece and a figure for each joints call, with a low and a high multiple for the range
 (`AGENT_FINDER_*` in `crates/ui-core/src/scan.rs`). The constants are starting guesses. The cockpit
 shows a line for each repo ("finder stage about ... (range ... to ...), N piece(s)"). The
 group review, the fix stage and the duplicate check are not in the figure. See section 6j for how
@@ -5699,11 +5699,18 @@ and the README to) and `counted_lines`, the one function that counts. Which file
 `files::read_local_repo_files` (`WalkSink::classify`, the one place a walked file is classified, with
 the project's exclusion list from `onboard/scope.rs`), and every reason a file is not read is listed by
 `count::not_read_groups`. The report's `ScanReport::code_lines` (`propose::count_source_lines`, whose
-`non_blank_lines` calls `counted_lines`), the escalation budget per 1,000 counted lines and the agent
-finder's estimate (`preflight::agent_finder_pieces`, which counted blank lines too before #336) all
-count through it. The same e2e test pins that `camerata count`, the estimate (the pieces, the rows,
-the dollars and the repository size the app prices) and the report of a run with no model calls state
-the same counted lines on one fixture.
+`non_blank_lines` calls `counted_lines`), the escalation budget per 1,000 counted lines and the plan a
+real run prints (`run_plan::plan`, the ADMISSION lines of `camerata inspect --plan-only` and the app's
+plan, which counted blank lines too before #336) all count through it. The same e2e test pins that
+`camerata count`, the plan and the report of a run with no model calls state the same counted lines on
+one fixture. The engine finder's estimate is sized in characters, not lines.
+
+**One named exception, decided on PR 681.** The agent finder's estimate (`preflight::agent_finder_pieces`,
+so the pieces, the rows, the dollars and the repository size the app prices) and its per-piece spend
+ceiling (`run/piece.rs` `lines_of`) are sized on every line, blank lines included. The fixed rate
+`AGENT_FINDER_USD_PER_1000_LINES` was set on that basis, so the estimate and the ceiling stay on one
+basis until the rate is refit on counted lines, and then move together (a follow-up issue). The e2e
+test pins that number too, so the exception cannot grow or move unnoticed.
 
 **The cost basis.** Every cost estimate the app shows is at API prices, with the batch discount and the
 prompt caching the engine really applies, never the CLI backend's own prices.
@@ -5747,7 +5754,7 @@ calibration, group review, fix and (when a clone rule is selected) clone judge m
 price the duplicate check. A model with no list price leaves its stage out of the figure, and the
 figure says so (the group review model is named when that happens).
 
-**The agent finder's estimate** is the formula of section 6e (per 1,000 counted lines, per piece, per joints
+**The agent finder's estimate** is the formula of section 6e (per 1,000 lines, blank lines included, per piece, per joints
 call, with a low and a high multiple). It is the finder stage alone: the group review, the fix stage
 and the duplicate check are extra. The cockpit shows it as a line under the estimate for each repo.
 Help text differences (the code is stated throughout this file): the `--calibration-model` help says "project-less model floor" (`main.rs`) while the default is Opus 5.5; the `integrity-gate --ledger` help names the old repo path of the ledger (section 6i); the outage rule of three failures in a row that must span 120 seconds is in a code comment (`run_health.rs`), not in the CLI help.

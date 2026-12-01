@@ -1488,8 +1488,9 @@ as the engine finder does.
 
 With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
 `acme/api: finder stage about $4.20 (range $2.52 to $7.56), 3 piece(s)`. It is built from the number
-of pieces and the counted lines in them (the number `camerata count` states: blank lines are not
-counted), and it is a **starting guess** with a range, not a quote. The app shows its basis under the
+of pieces and the lines in them (every line, blank lines included: unlike `camerata count`, whose
+counted lines leave blank lines out, until the finder rate is refit on counted lines), and it is a
+**starting guess** with a range, not a quote. The app shows its basis under the
 figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
 figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
 figures; the group review and the fix stage are extra. The estimate uses fixed per-line and per-piece
@@ -1670,7 +1671,7 @@ known yet says "rules chosen: unknown. Open this repo's rule list to include it 
 and is left out rather than priced on a guess; a repo that could not be read says "could not be read
 (...). It is not in this estimate."). **It is an estimate, not a quote, and it can overestimate.** It
 is **at API prices** whatever the project's backend, with the prompt caching and the batch discount the
-engine really applies, never at command line prices. A line under the figure says so: "At API prices
+engine really applies, never at command-line backend prices. A line under the figure says so: "At API prices
 with prompt caching. The batch discount is applied: the scan is half price." when the run is priced as
 a Message Batch (**Default** or **Batch** on the API backend), and "At API prices with prompt caching.
 The run is real time, so the scan is full price." otherwise (Parallel, Sequential, and every mode on

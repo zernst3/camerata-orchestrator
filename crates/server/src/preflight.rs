@@ -325,9 +325,10 @@ pub fn repo_sizes(
         .collect()
 }
 
-/// The pieces the agent finder would cut a repo into, with each piece's counted lines
-/// (`onboard::count::counted_lines`, the number `camerata count` states): build 1's planner over
-/// the same model-facing (redacted) text the room is built from.
+/// The pieces the agent finder would cut a repo into, with each piece's lines: build 1's planner
+/// over the same model-facing (redacted) text the room is built from. Every line counts here,
+/// blank lines included, on the same basis as the per-piece spend ceiling; this is the one named
+/// exception to `onboard::count::counted_lines` until the finder rate is refit on counted lines.
 pub fn agent_finder_pieces(
     facts: &RepoScanFacts,
     force_pieces: Option<usize>,
@@ -336,8 +337,10 @@ pub fn agent_finder_pieces(
     let units = crate::ai_audit::agent_finder::pieces::units_for(&facts.repo, &files);
     let lines: std::collections::HashMap<&str, usize> = files
         .iter()
-        // Counted lines (GitHub #336): the estimate prices the count's number, never blank lines.
-        .map(|(p, text)| (p.as_str(), crate::onboard::count::counted_lines(text)))
+        // Every line, blank lines included: the one named exception to the counted line (decided
+        // on PR 681). The fixed rate and the per-piece spend ceiling (`run/piece.rs` `lines_of`)
+        // are sized on every line and move to counted lines together once the rate is refit.
+        .map(|(p, text)| (p.as_str(), text.lines().count()))
         .collect();
     crate::ai_audit::agent_finder::pieces::plan_pieces(
         &units,

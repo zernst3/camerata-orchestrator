@@ -31,8 +31,13 @@ pub const COUNTED_LINE_DEFINITION: &str = "A counted line is a non-blank line in
 /// implementation; the estimate, the quote, the report and the site use its number.
 ///
 /// Which files are read is [`read_local_repo_files`]; why each other file is not is
-/// [`not_read_groups`]. Every surface that states lines (`propose::count_source_lines` for the
-/// report, `preflight::agent_finder_pieces` for the estimate) counts through this function.
+/// [`not_read_groups`]. The report (`propose::count_source_lines`, so `ScanReport::code_lines`),
+/// the escalation budget per 1,000 counted lines (which reads `code_lines`) and the plan a real
+/// run prints (`run_plan::plan`, its ADMISSION lines) count through this function. The Engine
+/// finder's estimate is sized in characters, not lines. One named exception, decided on PR 681: the Agent
+/// finder's estimate (`preflight::agent_finder_pieces`) and its per-piece spend ceiling
+/// (`ai_audit::agent_finder::run::piece::lines_of`) are sized on every line, blank lines included,
+/// and move to counted lines together once the finder rate is refit on them.
 pub fn counted_lines(content: &str) -> usize {
     content.lines().filter(|l| !l.trim().is_empty()).count()
 }

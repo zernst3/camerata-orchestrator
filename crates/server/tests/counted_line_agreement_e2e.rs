@@ -5,9 +5,10 @@
 //! implementation; the estimate and the report use its number. The fixture holds everything the
 //! definition names: blank lines (not counted), comments and a test file (counted, because they
 //! are read), and the files that are not read (a lockfile, vendored code, a minified file, a file
-//! that declares itself generated, a binary and a listed not-read type). The count, the pre-start
-//! estimate and the report of a run with no model calls must state the same counted lines, and
-//! that number is pinned.
+//! that declares itself generated, a binary and a listed not-read type). The count, the plan a
+//! real run prints and the report of a run with no model calls must state the same counted lines,
+//! and that number is pinned. The Agent finder's estimate is the one named exception (every line,
+//! until its rate is refit on counted lines), and its number is pinned too.
 
 use std::path::Path;
 
@@ -116,7 +117,7 @@ async fn report_of(root: &Path, corpus: &camerata_rules::RuleSet) -> onboard::Sc
 }
 
 #[tokio::test]
-async fn the_count_the_estimate_and_the_report_state_the_same_counted_lines() {
+async fn the_count_the_plan_and_the_report_state_the_same_counted_lines() {
     let dir = fixture();
     let (corpus, errors) =
         camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
@@ -127,7 +128,33 @@ async fn the_count_the_estimate_and_the_report_state_the_same_counted_lines() {
     assert_eq!(count.total_lines, COUNTED, "the count: {}", count.to_text());
     assert_eq!(count.total_files, 4, "{}", count.to_text());
 
-    // The estimate: the pre-start figures are priced on the count's number.
+    // The plan a real run prints (`camerata inspect --plan-only` and the app's plan): its
+    // ADMISSION lines are counted lines.
+    let plan = camerata_server::run_plan::plan(camerata_server::run_plan::PlanInputs {
+        sources: vec![(SPEC.to_string(), dir.path().to_path_buf())],
+        selected: selected(),
+        corpus: Some(corpus.clone()),
+        corpus_load_failures: Vec::new(),
+        controls: camerata_server::cost_cap::RunControls::default(),
+        backend: camerata_server::llm::ProjectBackend::Api,
+        backend_resolution: camerata_server::llm::BackendResolution::Api,
+        requested_mode: None,
+        model: None,
+        calibration_model: None,
+        incremental: false,
+        client_engagement: false,
+        start_warnings: Vec::new(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(plan.repos[0].lines, COUNTED, "the plan's ADMISSION lines");
+    assert_eq!(plan.total_lines, COUNTED, "the plan's total: {}", plan.text);
+
+    // The Agent finder's estimate is the one exception, decided on PR 681: its fixed rate and
+    // the per-piece spend ceiling (`run/piece.rs`) are both sized on every line, blank lines
+    // included, and move to counted lines together once the rate is refit on them (follow-up
+    // issue). Pinned here, so the exception cannot grow or move unnoticed.
+    const EVERY_LINE: usize = 5 + 3 + 3 + 1;
     let facts = camerata_server::preflight::gather_scan_facts(
         &[(SPEC.to_string(), dir.path().to_path_buf())],
         &selected(),
@@ -140,11 +167,11 @@ async fn the_count_the_estimate_and_the_report_state_the_same_counted_lines() {
         .iter()
         .map(|(_, n)| n)
         .sum();
-    assert_eq!(piece_lines, COUNTED, "the pieces the estimate prices");
+    assert_eq!(piece_lines, EVERY_LINE, "the pieces the estimate prices");
     let estimate = camerata_server::preflight::agent_finder_estimate(&facts[0], None);
     let estimate_lines: usize = estimate.rows.iter().map(|r| r.lines).sum();
-    assert_eq!(estimate_lines, COUNTED, "the estimate's lines");
-    let want_usd = COUNTED as f64 / 1000.0
+    assert_eq!(estimate_lines, EVERY_LINE, "the estimate's lines");
+    let want_usd = EVERY_LINE as f64 / 1000.0
         * camerata_ui_core::scan::AGENT_FINDER_USD_PER_1000_LINES
         + estimate.pieces as f64 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_PIECE
         + estimate.joints_calls as f64 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL;
@@ -156,7 +183,7 @@ async fn the_count_the_estimate_and_the_report_state_the_same_counted_lines() {
     let sizes = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[]);
     assert_eq!(
         sizes[0].agent_finder.as_ref().map(|a| a.lines),
-        Some(COUNTED),
+        Some(EVERY_LINE),
         "the repository size the app prices"
     );
 

@@ -564,6 +564,32 @@ async fn an_engine_project_shows_run_mode_a_free_full_inspection_and_its_own_est
     );
 }
 
+/// GitHub #336: on the CLI backend the Engine figure is still at API prices, and the label says
+/// the run is real time (that backend cannot batch), never that the batch discount is applied.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_cli_backend_engine_estimate_is_at_api_prices_and_says_the_run_is_real_time() {
+    let (server, shared) = stub_server("engine", Sizes::Back).await;
+    {
+        let mut project = shared.0.lock().unwrap();
+        project["backend"] = json!("cli");
+        project["client_engagement"] = json!(false);
+    }
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(900).await;
+    let estimate = visible_text(&block(&screen.html(), "inspection-estimate"));
+    assert!(estimate.contains("Estimated cost"), "{estimate}");
+    assert!(
+        estimate.contains("At API prices with prompt caching. The run is real time"),
+        "{estimate}"
+    );
+    assert!(
+        !estimate.contains("batch discount is applied"),
+        "{estimate}"
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn deterministic_checks_only_costs_nothing_for_both_finders() {
