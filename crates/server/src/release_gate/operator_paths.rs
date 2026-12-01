@@ -30,10 +30,9 @@ const SHARED_FOLDERS: [&str; 4] = ["/tmp", "/var/tmp", "/private/tmp", "/private
 /// resolves, as resolved (`/var/...` is `/private/var/...` on macOS).
 pub fn roots(extra: &[PathBuf]) -> Vec<String> {
     let storage = crate::client_source::storage::StorageRoots::from_environment();
-    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut folders: Vec<PathBuf> = storage.state_dirs();
     folders.extend(storage.home);
     folders.extend(storage.data_dir);
-    folders.extend(storage.cli_state_dir);
     folders.push(crate::scan_mirror::mirrors_root());
     folders.push(std::env::temp_dir());
     folders.extend(extra.iter().cloned());

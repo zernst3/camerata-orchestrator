@@ -68,6 +68,65 @@ pub struct SavedInspection {
 pub struct SavedInspections {
     #[serde(default)]
     pub inspections: Vec<SavedInspection>,
+    /// What the move of saved runs out of the cache folder did on this machine (issue 342).
+    #[serde(default)]
+    pub state_folder: StateFolder,
+}
+
+/// The move of saved runs from the cache folder an earlier version used into the app data folder
+/// (issue 342), as the scan screen reports it: how many runs moved lately, and the runs left in
+/// both folders because their contents differ (neither copy is touched; a person picks one).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+pub struct StateFolder {
+    /// Saved runs moved in the last 7 days.
+    #[serde(default)]
+    pub runs_moved: usize,
+    #[serde(default)]
+    pub runs_in_both: Vec<RunInBoth>,
+}
+
+/// A saved run whose id is in both folders with different contents.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunInBoth {
+    pub run_id: String,
+    /// The app data folder's copy, then the cache folder's.
+    #[serde(default)]
+    pub locations: Vec<String>,
+}
+
+impl StateFolder {
+    /// The heading over the runs in both folders.
+    pub const ATTENTION_HEADING: &'static str = "Saved runs that need attention";
+    /// What to do about them, in plain words.
+    pub const ATTENTION_TEXT: &'static str = "These saved runs are in two folders with different \
+        contents, so neither copy was moved or changed. Keep the copy you want and delete the \
+        other by hand.";
+
+    /// Nothing to say.
+    pub fn is_empty(&self) -> bool {
+        self.runs_moved == 0 && self.runs_in_both.is_empty()
+    }
+
+    /// The one line about the move, when runs moved lately.
+    pub fn moved_line(&self) -> Option<String> {
+        match self.runs_moved {
+            0 => None,
+            1 => Some(
+                "1 saved run was moved from the cache folder to the app data folder this week."
+                    .to_string(),
+            ),
+            n => Some(format!(
+                "{n} saved runs were moved from the cache folder to the app data folder this week."
+            )),
+        }
+    }
+}
+
+impl RunInBoth {
+    /// The run and both its locations, for the list.
+    pub fn line(&self) -> String {
+        format!("{} is in {}", self.run_id, self.locations.join(" and in "))
+    }
 }
 
 /// What the scan screen shows.
@@ -386,5 +445,39 @@ mod tests {
         assert_eq!(parsed.inspections.len(), 1);
         assert_eq!(parsed.inspections[0].status, SavedStatus::Interrupted);
         assert!(parsed.inspections[0].resumable_here);
+    }
+
+    /// Issue 342: the move's notice and the runs in both folders come with the list; a server
+    /// that sends neither reads as nothing to say.
+    #[test]
+    fn the_state_folder_notice_parses_and_reads_in_plain_words() {
+        let body = serde_json::json!({
+            "inspections": [],
+            "state_folder": {
+                "runs_moved": 3,
+                "runs_in_both": [{
+                    "run_id": "r-1",
+                    "locations": [
+                        "/Users/auditor/Library/Application Support/camerata/runs/r-1",
+                        "/Users/auditor/Library/Caches/camerata/runs/r-1"
+                    ]
+                }]
+            }
+        });
+        let parsed: SavedInspections = serde_json::from_value(body).unwrap();
+        let folder = &parsed.state_folder;
+        assert_eq!(
+            folder.moved_line().unwrap(),
+            "3 saved runs were moved from the cache folder to the app data folder this week."
+        );
+        assert_eq!(
+            folder.runs_in_both[0].line(),
+            "r-1 is in /Users/auditor/Library/Application Support/camerata/runs/r-1 and in \
+             /Users/auditor/Library/Caches/camerata/runs/r-1"
+        );
+        let empty: SavedInspections =
+            serde_json::from_value(serde_json::json!({ "inspections": [] })).unwrap();
+        assert!(empty.state_folder.is_empty());
+        assert_eq!(empty.state_folder.moved_line(), None);
     }
 }
