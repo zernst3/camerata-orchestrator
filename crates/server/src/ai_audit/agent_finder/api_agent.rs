@@ -555,11 +555,8 @@ impl ApiPieceAgent {
             let mut wait_exhausted = false;
             // The long network wait covers what a down network looks like: a transport-class
             // failure, but not a reply that timed out (the request itself is too slow, and waiting
-            // for the network does not make it faster) and not an HTTP answer such as a 5xx (the
-            // provider answered, so the network is up). The run's seam reads it the same way
-            // (`failure::is_dropped_connection`, EM review round 2).
-            let network_wait =
-                class == FailureClass::Transport && !reply_timed_out && status.is_none();
+            // for the network does not make it faster).
+            let network_wait = class == FailureClass::Transport && !reply_timed_out;
             let mut network_exhausted = false;
             let delay = if !retryable {
                 None
