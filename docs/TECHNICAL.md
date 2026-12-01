@@ -5635,8 +5635,14 @@ stopped it with SIGTERM. Codes 5 and 7 are retired (owner's binding answer, 2026
 from the start of the command. The first signal calls `RunControl::stop`, the same stop as the app's
 Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
 at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
-in the failure report and in the run's notes. The pipeline is dropped where it stood (the journal
-already holds every reply), and the command exits 130 or 143. The process is gone within
+in the failure report and in the run's notes. While the stop cancels, the pipeline is still
+polled (every new send is refused), and a little longer while a batch submit is on its way, at most
+`STOP_DRAIN` (7 seconds) from the signal: a batch the provider accepts as the run stops is canceled
+by the submit itself and listed in the report, canceled or not, and a submit still on its way at
+the end is named too. Then the pipeline is dropped where it stood (the journal already holds every
+reply), and the command exits 130 or 143. Any stop wakes a call asleep in a network-wait step at
+once, the agent finder's included. A part refused after the run's own stop names its reason (the
+provider not reached, a rate limit that would not clear, billing). The process is gone within
 `STOP_EXIT_WINDOW` (10 seconds) of the first signal: past it, the listener's thread exits with the
 same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143).
 
