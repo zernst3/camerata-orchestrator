@@ -5692,12 +5692,15 @@ macOS, `$XDG_CACHE_HOME/camerata` or `~/.cache/camerata` elsewhere), which macOS
 disk pressure. On the first start of each process, everything there except `tmp/` and the
 `.state-*` files is moved to the new folder, merged by run id (PO ruling on #342, 2026-12-01): each
 top level entry and each run (`runs/<run-id>/`) moves whole, renamed, or copied into
-`.state-migration-staging/` in the new folder, verified byte for byte, placed, and only then removed
-from the old folder. Nothing is ever overwritten:
+`.state-migration-staging/` in the new folder, verified byte for byte, placed and synced to disk.
+Only then is the old copy removed: it is first renamed in the old folder to
+`.state-removing-run.<run-id>` (or `.state-removing-top.<name>`), then removed, so a kill part way
+through a removal never leaves part of a run under its own name. Nothing is ever overwritten:
 
 - an entry not in the new folder moves;
-- an entry already in the new folder with the same bytes (an interrupted move placed it) has its
-  old copy removed after the check;
+- an entry already in the new folder that is identical (the same file list and the same bytes in
+  every file; an interrupted move placed it) has its old copy removed after the check. Anything
+  short of identical, a partial copy included, is never treated as placed;
 - an entry in the new folder with other contents is left untouched in both folders. A run id in
   both is listed on the scan screen with both locations (`state_dir::runs_in_both`, in
   `GET /api/inspections` as `state_folder.runs_in_both`).
@@ -5706,18 +5709,25 @@ Nothing moves while a run in either folder is live (the run store's lock probe o
 `runs/<run-id>/lock.json`) or another Camerata process still uses the old folder. Then the old folder
 stays in use when the new one has no runs, otherwise the new one; one log line on stderr says why,
 and the move is tried again on the next start. A kill at any point leaves every run whole in one
-folder or the other; the next start clears the staging folder and finishes. Each moved entry is
-appended to `.state-migration.log` in the new folder (time and name, no content), and the scan screen
-shows how many runs moved in the last 7 days (`state_folder.runs_moved`). The move creates two lock
+folder or the other; the next start clears the staging folder, finishes every removal whose entry is
+in the new folder, and finishes the move. Each entry is appended to `.state-migration.log` in the new
+folder as it lands (time and name, no content; a `returned` line when a failed step puts it back),
+and the scan screen shows how many runs moved in the last 7 days (`state_folder.runs_moved`), each
+run once. The move creates two lock
 files: `.state-migration.lock` in the new folder (two processes starting together take turns) and
 `.state-dir-in-use.lock` in the old folder (held shared by a process that keeps it). Nothing is
 moved while `CAMERATA_STATE_DIR` is set. Source deletion searches the folder in use, the other
-default folder and the staging folder (`StorageRoots::state_dirs`).
+default folder and the staging folder (`StorageRoots::state_dirs`), and the old copies waiting for
+removal (`.state-removing-*`) in each.
 
-A test never resolves the real folders: a cargo test binary, or a binary the test harness started
-(it inherits `NEXTEST_RUN_ID` or `CARGO_TARGET_TMPDIR`), gets `<temp>/camerata-test-state/camerata`
-whenever either default folder is outside the temp folder, and every test that spawns a built binary
-sets `CAMERATA_STATE_DIR` (checked by `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`).
+A test never resolves the real folders: a cargo test binary, or a binary started under nextest (it
+inherits `NEXTEST_RUN_ID`), gets `<temp>/camerata-test-state/camerata` whenever either default
+folder is outside the temp folder. Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an
+integration test, so under plain `cargo test` a spawned binary inherits no harness variable. There
+the guard is `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`: it checks each spawn of a
+built binary in a workspace test (`Command::new` of a built binary, or `assert_cmd`'s `cargo_bin`)
+and requires `CAMERATA_STATE_DIR` on that same command. A spawn of another program carries the
+comment `// not a Camerata binary`.
 
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the
@@ -5740,8 +5750,9 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
-| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead |
-| `.state-migration.lock`, `.state-migration.log`, `.state-migration-staging/` | the move from the cache folder: its lock, its record of moved entries, and its staging folder (empty except during a copy) |
+| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead. Each run folder names the repository it copies in `source-path`, and deleting a checkout's source deletes its mirrors in every state folder (issue 717) |
+| `.state-migration.lock`, `.state-migration.log`, `.state-migration-staging/` | the move from the cache folder: its lock, its record of moved entries and its staging folder (empty except during a copy) |
+| `.state-removing-*` (old folder only) | an old copy the move verified in the new folder and is removing; the next start finishes it |
 
 Run folders are mode 0700 because they hold model answers derived from client code, and deleting a
 checkout deletes every file here that covers it. The newest 5 runs per project are kept

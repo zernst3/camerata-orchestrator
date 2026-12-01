@@ -106,8 +106,11 @@ after a move the scan screen says how many saved runs were moved.
 Nothing moves while a run is in progress or another copy of Camerata is still using the old folder.
 A move that cannot finish leaves every run whole in one folder or the other and is tried again on
 the next start. If the same run is in both folders with different contents, neither copy is touched:
-the scan screen lists it under "Saved runs that need attention" with both locations. Keep the copy
-you want and delete the other folder by hand. The per call prompt files in the cache folder are
+the scan screen lists it under "Saved runs that need attention" with both locations. To settle it,
+quit Camerata first, then delete only the other copy of that run: the folder named after the run id
+at the location you do not want to keep (for example `~/Library/Caches/camerata/runs/<run id>`).
+Never delete a whole `camerata` folder. On the next start the run you kept is used, and a copy left
+in the cache folder moves to the app data folder. The per call prompt files in the cache folder are
 temporary and are not moved.
 
 ### Run an inspection in its own folders
@@ -2071,7 +2074,8 @@ machine**. Findings, the review screen and every export stay; only the code goes
 
 **Deleting.** Open the Danger zone and press the button. Camerata first checks that the folder really
 is a clone of this repo (the same `owner/repo` as GitHub says) and shows the list of everything it will
-remove: the checkout, any worktrees, its scan caches, the command-line cache and the Claude Code
+remove: the checkout, any worktrees, its scan caches, the command-line cache, any scan mirrors (the
+private copies of the code a scan that was stopped part way left behind) and the Claude Code
 session files that hold the code it sent to the model. If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
