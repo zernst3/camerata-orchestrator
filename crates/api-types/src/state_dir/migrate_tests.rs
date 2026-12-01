@@ -19,10 +19,26 @@ struct Faulty {
     /// Fail the copy of the Nth file (1 based).
     fail_copy_at: Option<usize>,
     copies: Cell<usize>,
+    /// Panic at the Nth rename or copy (1 based): the process is killed there. Nothing after it
+    /// runs, as after a real kill (no clean up, no put back); the locks are released as the
+    /// operating system releases them for a dead process.
+    kill_at: Option<usize>,
+    steps: Cell<usize>,
+}
+
+impl Faulty {
+    fn step(&self) {
+        let n = self.steps.get() + 1;
+        self.steps.set(n);
+        if self.kill_at == Some(n) {
+            panic!("killed at step {n}");
+        }
+    }
 }
 
 impl Ops for Faulty {
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.step();
         let blocked = self
             .fail_rename_from
             .as_ref()
@@ -34,6 +50,7 @@ impl Ops for Faulty {
         std::fs::rename(from, to)
     }
     fn copy_file(&self, from: &Path, to: &Path) -> std::io::Result<u64> {
+        self.step();
         let n = self.copies.get() + 1;
         self.copies.set(n);
         if self.fail_copy_at == Some(n) {
@@ -257,7 +274,8 @@ fn a_rename_that_fails_part_way_is_put_back_before_anything_else() {
     let fx = fixture();
     let before = snapshot(&fx.old);
     let ops = Faulty {
-        fail_rename_of: Some(fx.old.join("runs")),
+        // Runs move one by one, runs last: the last run's rename fails.
+        fail_rename_of: Some(fx.old.join("runs/r-2")),
         fail_copy_at: Some(1),
         ..Faulty::default()
     };
@@ -266,18 +284,54 @@ fn a_rename_that_fails_part_way_is_put_back_before_anything_else() {
     assert_old_intact(&fx, &before);
 }
 
+/// PO ruling 2026-12-01 (merge by run id): runs already in the new folder stay, and the old
+/// folder's runs join them. Before the ruling nothing moved here and the old runs were stranded.
 #[test]
-fn nothing_moves_when_the_new_folder_already_has_runs() {
+fn two_disjoint_sets_of_runs_merge() {
     let fx = fixture();
     write(&fx.new.join("runs/r-9/run.json"), r#"{"run_id":"r-9"}"#);
-    let (old_before, new_before) = (snapshot(&fx.old), snapshot(&fx.new));
+    let before = snapshot(&fx.old);
     let out = migrate(&fx.old, &fx.new);
+    assert!(matches!(out, MigrationOutcome::Moved { .. }), "{out:?}");
+    assert_moved(&fx, &before);
     assert_eq!(
-        out,
-        MigrationOutcome::NewAlreadyHasRuns { old_has_runs: true }
+        std::fs::read_to_string(fx.new.join("runs/r-9/run.json")).unwrap(),
+        r#"{"run_id":"r-9"}"#,
+        "the run already in the new folder is untouched"
     );
-    assert_eq!(snapshot(&fx.old), old_before);
-    assert_eq!(snapshot(&fx.new), new_before);
+    assert!(!fx.old.join("runs").exists(), "no run is left behind");
+}
+
+/// A run id in both folders with different contents: neither copy is touched, every other run
+/// moves.
+#[test]
+fn a_run_id_in_both_folders_is_left_untouched_in_both() {
+    let fx = fixture();
+    write(
+        &fx.new.join("runs/r-1/run.json"),
+        r#"{"run_id":"r-1","later":true}"#,
+    );
+    let old_r1 = snapshot(&fx.old.join("runs/r-1"));
+    let new_r1 = snapshot(&fx.new.join("runs/r-1"));
+    let out = migrate(&fx.old, &fx.new);
+    assert!(matches!(out, MigrationOutcome::Moved { .. }), "{out:?}");
+    assert_eq!(
+        snapshot(&fx.old.join("runs/r-1")),
+        old_r1,
+        "the old copy is untouched"
+    );
+    assert_eq!(
+        snapshot(&fx.new.join("runs/r-1")),
+        new_r1,
+        "the new copy is untouched"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.new.join("runs/r-2/run.json")).unwrap(),
+        r#"{"run_id":"r-2"}"#,
+        "the other run moved"
+    );
+    assert!(!fx.old.join("runs/r-2").exists());
+    assert!(fx.new.join("web-0011aabb.cache.json").is_file());
 }
 
 #[test]
@@ -311,19 +365,24 @@ fn a_run_in_use_is_not_moved() {
     drop(held);
 }
 
+/// A name already taken in the new folder with other contents is never overwritten: that entry
+/// stays in both, everything else moves. (Before the merge ruling the whole move stopped.)
 #[test]
-fn a_name_already_taken_in_the_new_folder_stops_the_move_before_it_starts() {
+fn a_name_already_taken_with_other_contents_is_left_in_both() {
     let fx = fixture();
     write(&fx.new.join("web-0011aabb.ledger.json"), "someone else's");
-    let before = snapshot(&fx.old);
     let out = migrate(&fx.old, &fx.new);
-    assert!(matches!(out, MigrationOutcome::KeptOld { .. }), "{out:?}");
-    assert_eq!(snapshot(&fx.old), before);
+    assert!(matches!(out, MigrationOutcome::Moved { .. }), "{out:?}");
     assert_eq!(
         std::fs::read_to_string(fx.new.join("web-0011aabb.ledger.json")).unwrap(),
         "someone else's"
     );
-    assert!(!fx.new.join("runs").exists());
+    assert_eq!(
+        std::fs::read_to_string(fx.old.join("web-0011aabb.ledger.json")).unwrap(),
+        "ledger"
+    );
+    assert!(fx.new.join("runs/r-1/run.json").is_file());
+    assert!(fx.new.join("runs/r-2/run.json").is_file());
 }
 
 /// An empty `runs` folder in the new location (created by a listing, say) holds no runs and does
@@ -336,4 +395,241 @@ fn an_empty_runs_folder_in_the_new_location_does_not_block_the_move() {
     let out = migrate(&fx.old, &fx.new);
     assert!(matches!(out, MigrationOutcome::Moved { .. }), "{out:?}");
     assert_moved(&fx, &before);
+}
+
+/// The files of every run in the fixture, with their bytes.
+fn run_files(before: &BTreeMap<String, Option<Vec<u8>>>, run: &str) -> Vec<(String, Vec<u8>)> {
+    before
+        .iter()
+        .filter(|(rel, _)| rel.starts_with(&format!("runs/{run}/")))
+        .filter_map(|(rel, bytes)| bytes.clone().map(|b| (rel.clone(), b)))
+        .collect()
+}
+
+/// True when `root` holds the run with exactly its original files.
+fn whole_in(root: &Path, files: &[(String, Vec<u8>)]) -> bool {
+    files
+        .iter()
+        .all(|(rel, bytes)| std::fs::read(root.join(rel)).ok().as_ref() == Some(bytes))
+}
+
+/// The PO's interrupted move: the process is killed at every step of the rename path and of the
+/// copy path in turn. After each kill every run is whole in one folder or the other (never a part
+/// of a run in the new folder), and the next start finishes the move. Before the fix a kill while
+/// the copies were placed left "already exists" on every later start, and a kill after placement
+/// left the old copies for good.
+#[test]
+fn a_kill_at_any_step_leaves_every_run_whole_and_the_next_start_finishes() {
+    for copy_path in [false, true] {
+        let mut kill_at = 1;
+        loop {
+            let fx = fixture();
+            let before = snapshot(&fx.old);
+            let ops = Faulty {
+                fail_rename_from: copy_path.then(|| fx.old.clone()),
+                kill_at: Some(kill_at),
+                ..Faulty::default()
+            };
+            let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                migrate_with(&fx.old, &fx.new, &ops)
+            }))
+            .is_err();
+            for run in ["r-1", "r-2"] {
+                let files = run_files(&before, run);
+                let (in_old, in_new) = (whole_in(&fx.old, &files), whole_in(&fx.new, &files));
+                assert!(
+                    in_old || in_new,
+                    "copy path {copy_path}, killed at step {kill_at}: {run} is whole nowhere"
+                );
+                assert!(
+                    in_new || !fx.new.join("runs").join(run).exists(),
+                    "copy path {copy_path}, killed at step {kill_at}: part of {run} is in the \
+                     new folder"
+                );
+            }
+            let out = migrate(&fx.old, &fx.new);
+            // Moved, or nothing left to move when this round ran to the end without a kill.
+            assert!(
+                matches!(out, MigrationOutcome::Moved { .. })
+                    || (!killed && out == MigrationOutcome::NothingToMove),
+                "copy path {copy_path}, killed at step {kill_at}: the next start gave {out:?}"
+            );
+            assert_moved(&fx, &before);
+            if !killed {
+                break;
+            }
+            kill_at += 1;
+        }
+        assert!(kill_at > 3, "the kill reached only {kill_at} steps");
+    }
+}
+
+/// A kill after every copy was placed but before the old copies were removed: the next start
+/// verifies each old copy against its copy in the new folder and removes it.
+#[test]
+fn placed_copies_whose_old_copies_were_not_removed_are_finished_on_the_next_start() {
+    let fx = fixture();
+    let before = snapshot(&fx.old);
+    for (rel, bytes) in &before {
+        if rel.starts_with("tmp") {
+            continue;
+        }
+        match bytes {
+            Some(b) => {
+                std::fs::create_dir_all(fx.new.join(rel).parent().unwrap()).unwrap();
+                std::fs::write(fx.new.join(rel), b).unwrap();
+            }
+            None => std::fs::create_dir_all(fx.new.join(rel)).unwrap(),
+        }
+    }
+    let out = migrate(&fx.old, &fx.new);
+    assert!(matches!(out, MigrationOutcome::Moved { .. }), "{out:?}");
+    assert_moved(&fx, &before);
+}
+
+/// An old copy that no longer matches its placed copy is never removed.
+#[test]
+fn a_placed_copy_that_does_not_verify_keeps_its_old_copy() {
+    let fx = fixture();
+    write(
+        &fx.new.join("runs/r-2/run.json"),
+        r#"{"run_id":"r-2","edited":1}"#,
+    );
+    let out = migrate(&fx.old, &fx.new);
+    assert!(matches!(out, MigrationOutcome::Moved { .. }), "{out:?}");
+    assert_eq!(
+        std::fs::read_to_string(fx.old.join("runs/r-2/run.json")).unwrap(),
+        r#"{"run_id":"r-2"}"#
+    );
+}
+
+/// No run moves while a run is live, in either folder.
+#[test]
+fn nothing_moves_while_a_run_in_either_folder_is_live() {
+    for live_in_new in [false, true] {
+        let fx = fixture();
+        write(&fx.new.join("runs/r-9/run.json"), r#"{"run_id":"r-9"}"#);
+        let lock_path = if live_in_new {
+            fx.new.join("runs/r-9/lock.json")
+        } else {
+            fx.old.join("runs/r-2/lock.json")
+        };
+        write(&lock_path, "{}");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+        held.try_lock().unwrap();
+        let before = snapshot(&fx.old);
+        let out = migrate(&fx.old, &fx.new);
+        assert!(
+            !matches!(
+                out,
+                MigrationOutcome::Moved { .. } | MigrationOutcome::NothingToMove
+            ),
+            "live in new: {live_in_new}: {out:?}"
+        );
+        assert_eq!(snapshot(&fx.old), before, "live in new: {live_in_new}");
+        assert!(
+            !fx.new.join("runs/r-1").exists(),
+            "live in new: {live_in_new}"
+        );
+        drop(held);
+    }
+}
+
+/// Two processes starting at once: the second waits on the migration lock, then finds the move
+/// done and touches nothing.
+#[test]
+fn a_second_process_waits_for_the_first_and_then_finds_nothing_to_move() {
+    let fx = fixture();
+    std::fs::create_dir_all(&fx.new).unwrap();
+    let first = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(fx.new.join(".state-migration.lock"))
+        .unwrap();
+    first.lock().unwrap();
+    let (old, new) = (fx.old.clone(), fx.new.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let second = std::thread::spawn(move || tx.send(migrate(&old, &new)).unwrap());
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(400))
+            .is_err(),
+        "the second process did not wait for the lock"
+    );
+    // The first process moves everything, then releases its lock.
+    let before = snapshot(&fx.old);
+    for entry in std::fs::read_dir(&fx.old).unwrap().flatten() {
+        let name = entry.file_name();
+        if name != "tmp" && !name.to_string_lossy().starts_with(".state-") {
+            std::fs::rename(entry.path(), fx.new.join(&name)).unwrap();
+        }
+    }
+    drop(first);
+    let out = rx.recv().unwrap();
+    second.join().unwrap();
+    assert_eq!(out, MigrationOutcome::NothingToMove);
+    assert_moved(&fx, &before);
+}
+
+/// Another process still using the old folder (it holds the in-use lock shared): nothing moves.
+#[test]
+fn nothing_moves_while_another_process_uses_the_old_folder() {
+    let fx = fixture();
+    let in_use = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(fx.old.join(".state-dir-in-use.lock"))
+        .unwrap();
+    in_use.lock_shared().unwrap();
+    let before = snapshot(&fx.old);
+    let out = migrate(&fx.old, &fx.new);
+    assert!(matches!(out, MigrationOutcome::KeptOld { .. }), "{out:?}");
+    assert_old_intact(&fx, &before);
+    drop(in_use);
+}
+
+/// A link in the old folder moves as a link on the copy path: it is never followed out of the
+/// folder, what it points at is neither copied nor removed.
+#[cfg(unix)]
+#[test]
+fn a_link_moves_as_a_link_and_is_never_followed_out_of_the_folder() {
+    let fx = fixture();
+    let outside = fx.old.parent().unwrap().parent().unwrap().join("outside");
+    write(&outside.join("secret.txt"), "not camerata's");
+    std::os::unix::fs::symlink(outside.join("secret.txt"), fx.old.join("runs/r-1/link")).unwrap();
+    std::os::unix::fs::symlink(&outside, fx.old.join("linked-folder")).unwrap();
+    let ops = Faulty {
+        fail_rename_from: Some(fx.old.clone()),
+        ..Faulty::default()
+    };
+    let out = migrate_with(&fx.old, &fx.new, &ops);
+    assert!(matches!(out, MigrationOutcome::Moved { .. }), "{out:?}");
+    for (link, target) in [
+        ("runs/r-1/link", outside.join("secret.txt")),
+        ("linked-folder", outside.clone()),
+    ] {
+        let placed = fx.new.join(link);
+        assert!(
+            std::fs::symlink_metadata(&placed)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "{link} arrived as a link"
+        );
+        assert_eq!(std::fs::read_link(&placed).unwrap(), target);
+        assert!(std::fs::symlink_metadata(fx.old.join(link)).is_err());
+    }
+    assert_eq!(
+        std::fs::read_to_string(outside.join("secret.txt")).unwrap(),
+        "not camerata's",
+        "what a link points at is untouched"
+    );
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
 }

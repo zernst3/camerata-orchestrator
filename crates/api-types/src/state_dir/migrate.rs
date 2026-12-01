@@ -1,38 +1,47 @@
-//! The one time move of an earlier version's state from the cache folder to the app data folder
+//! The move of an earlier version's state from the cache folder to the app data folder
 //! (issue 342). See the parent module for the two folders.
 //!
 //! # What moves
 //!
 //! Every top level entry of the old folder except the disposable per-call files (`tmp/`) and
-//! Camerata's own lock files: the saved runs (`runs/`), the CLI's scan caches and ledgers
-//! (`<key>.cache.json`, `<key>.ledger.json`), the project lists beside them
-//! (`project-<n>-<hash>.repos.json`) and the agent finder's rooms and traces kept outside a run.
-//! They travel together because source deletion finds a checkout's files under ONE folder: a
-//! cache left behind would hold client findings no deletion looks at. An entry this version
-//! does not know moves too, for the same reason.
+//! Camerata's own `.state-*` files: the CLI's scan caches and ledgers (`<key>.cache.json`,
+//! `<key>.ledger.json`), the project lists beside them (`project-<n>-<hash>.repos.json`), the
+//! agent finder's rooms and traces kept outside a run, the scan mirrors, and each saved run
+//! (`runs/<id>/`) on its own. An entry this version does not know moves too. Source deletion
+//! searches both folders and the staging folder, so an entry left behind is still found.
 //!
-//! # When
+//! # Merge by run id (PO ruling, 2026-12-01)
 //!
-//! Only when the new folder has no saved runs and the old folder has something to move, and
-//! never while `CAMERATA_STATE_DIR` is set (the caller does not get here then).
+//! The new folder may already hold runs (a later build ran first, or an earlier move was
+//! interrupted). Each entry is compared with the new folder:
+//! - not there: it moves;
+//! - there and identical (verified byte for byte): an interrupted move already placed it, so the
+//!   old copy is removed once the rest has moved;
+//! - there and different: neither copy is touched. A run id in both folders is shown in the app
+//!   as needing attention, with both locations ([`super::runs_in_both`]).
+//!
+//! Nothing is ever overwritten. Nothing moves while a run in either folder is live (its lock is
+//! held) or another Camerata process is still using the old folder.
 //!
 //! # How, and what a failure leaves
 //!
-//! 1. Refuse before touching anything when a run in the old folder is in use (its lock is held),
-//!    when another Camerata process is still using the old folder, or when a name to move is
-//!    already taken in the new folder.
-//! 2. Rename each entry, `runs/` last. A rename that fails puts back every entry renamed before
-//!    it, then the copy is tried.
-//! 3. Copy into a staging folder inside the new folder, verify every file byte for byte, rename
-//!    the staged entries into place (`runs/` last), and only then remove the old copies.
+//! 1. Rename each entry, runs last. A rename that fails puts back every entry renamed before it,
+//!    then the copy is tried.
+//! 2. Copy into a staging folder inside the new folder, verify every file byte for byte, rename
+//!    the staged entries into place (runs last), and only then remove the old copies.
 //!
-//! Any failure before the old copies are removed leaves the old folder exactly as it was, and the
-//! caller keeps using it. Two processes starting together are serialized by a lock in the new
-//! folder; a process that keeps the old folder holds a shared lock on it for its lifetime, so no
-//! later move pulls the folder out from under it.
+//! Each run is renamed or placed whole, so a kill at any point leaves every run complete in one
+//! folder or the other (a placed run whose old copy was not yet removed is complete in both, and
+//! the next start removes the old copy after verifying it). A staging folder holds only copies
+//! and is cleared on the next start. Each moved entry is recorded with its time in
+//! `.state-migration.log` in the new folder, which the app reads for its notice of how many runs
+//! moved. Two processes starting together are serialized by a lock in the new folder; a process
+//! that keeps the old folder holds a shared lock on it for its lifetime, so no later move pulls
+//! the folder out from under it. The locks are files: the move creates `.state-migration.lock`
+//! in the new folder and `.state-dir-in-use.lock` in the old one.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -41,10 +50,12 @@ const MIGRATION_LOCK: &str = ".state-migration.lock";
 /// Held shared by every process that keeps the old folder, exclusive by a migration.
 const IN_USE_LOCK: &str = ".state-dir-in-use.lock";
 /// Where the copy fallback stages its copy, inside the new folder.
-const STAGING: &str = ".state-migration-staging";
+pub(super) const STAGING: &str = ".state-migration-staging";
+/// One line per moved entry, `<unix seconds>\tmoved\t<entry>`, in the new folder.
+pub(super) const MOVE_LOG: &str = ".state-migration.log";
 /// The disposable per-call files, left in the cache folder.
 const DISPOSABLE: &str = "tmp";
-const RUNS: &str = "runs";
+pub(super) const RUNS: &str = "runs";
 
 /// How the entries reached the new folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,17 +70,21 @@ pub enum MoveMethod {
 pub enum MigrationOutcome {
     /// The old folder holds nothing to move. The new folder is used.
     NothingToMove,
-    /// The new folder already has saved runs, so nothing moved. The new folder is used.
-    NewAlreadyHasRuns { old_has_runs: bool },
-    /// The entries moved. The new folder is used. `leftovers` are old copies that verified in
-    /// the new folder but could not be removed from the old one.
+    /// The movable entries moved, or were already in place. The new folder is used.
     Moved {
         method: MoveMethod,
+        /// Every entry now only in the new folder (runs as `runs/<id>`).
         entries: Vec<String>,
+        /// Old copies that verified in the new folder but could not be removed from the old one.
         leftovers: Vec<String>,
+        /// Entries in both folders with different contents, left untouched in both.
+        in_both: Vec<String>,
     },
-    /// Nothing moved; the old folder is as it was and stays in use.
+    /// Nothing moved; the old folder is as it was and stays in use (the new one has no runs).
     KeptOld { reason: String },
+    /// Nothing moved; the new folder already has runs and stays in use. The old folder is as
+    /// it was and the move is tried again on the next start.
+    Postponed { reason: String },
 }
 
 impl MigrationOutcome {
@@ -82,46 +97,93 @@ impl MigrationOutcome {
     pub fn log_line(&self, old: &Path, new: &Path) -> Option<String> {
         let (old, new) = (old.display(), new.display());
         match self {
-            Self::NothingToMove
-            | Self::NewAlreadyHasRuns {
-                old_has_runs: false,
-            } => None,
-            Self::NewAlreadyHasRuns { old_has_runs: true } => Some(format!(
-                "[camerata] {old} still holds saved runs from an earlier version. They were not \
-                 moved because {new} already has saved runs."
-            )),
+            Self::NothingToMove => None,
             Self::Moved {
-                method, leftovers, ..
+                method,
+                entries,
+                leftovers,
+                in_both,
             } => {
                 let how = match method {
                     MoveMethod::Renamed => "renamed",
                     MoveMethod::Copied => "copied and verified",
                 };
-                let rest = if leftovers.is_empty() {
+                let runs: Vec<&str> = entries.iter().filter_map(|e| run_id_of(e)).collect();
+                let mut line = if entries.is_empty() {
                     String::new()
                 } else {
                     format!(
-                        " These old copies could not be removed and are still there: {}.",
-                        leftovers.join(" ")
+                        "[camerata] Moved {} saved runs ({}) and {} other files and folders \
+                         from {old} to {new} ({how}).",
+                        runs.len(),
+                        if runs.is_empty() {
+                            "none".to_string()
+                        } else {
+                            runs.join(" ")
+                        },
+                        entries.len() - runs.len()
                     )
                 };
-                Some(format!(
-                    "[camerata] Moved saved runs and inspection state from {old} to {new} \
-                     ({how}).{rest}"
-                ))
+                if !leftovers.is_empty() {
+                    line.push_str(&format!(
+                        " These old copies could not be removed and are still there: {}.",
+                        leftovers.join(" ")
+                    ));
+                }
+                if !in_both.is_empty() {
+                    line.push_str(&format!(
+                        " These are in both {old} and {new} with different contents and were \
+                         left untouched in both: {}.",
+                        in_both.join(" ")
+                    ));
+                }
+                let line = line.trim_start().to_string();
+                (!line.is_empty()).then(|| {
+                    if line.starts_with("[camerata]") {
+                        line
+                    } else {
+                        format!("[camerata] {line}")
+                    }
+                })
             }
             Self::KeptOld { reason } => Some(format!(
                 "[camerata] Saved runs stay in {old} for now and were not moved to {new}: \
                  {reason}. Nothing was deleted and the move is tried again on the next start."
             )),
+            Self::Postponed { reason } => Some(format!(
+                "[camerata] Saved runs in {old} were not moved to {new} this time: {reason}. \
+                 Nothing was deleted and the move is tried again on the next start."
+            )),
         }
     }
+}
+
+/// The run id of a `runs/<id>` entry name.
+pub(super) fn run_id_of(entry: &str) -> Option<&str> {
+    entry
+        .strip_prefix(RUNS)
+        .and_then(|rest| rest.strip_prefix('/'))
 }
 
 /// The file operations a move can fail at, injected so tests reach every failure branch.
 pub(crate) trait Ops {
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
     fn copy_file(&self, from: &Path, to: &Path) -> std::io::Result<u64>;
+    /// Remove a verified old copy: a folder with everything in it, or a file or link.
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        remove_entry(path)
+    }
+}
+
+/// Remove `path`: a folder with everything in it (links inside are removed, never followed), or
+/// a file or link.
+pub(crate) fn remove_entry(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 struct RealOps;
@@ -156,10 +218,10 @@ pub(super) fn settled(new: &Path, old: &Path) -> PathBuf {
     if let Some((_, _, root)) = settled.iter().find(|(n, o, _)| n == new && o == old) {
         return root.clone();
     }
-    let root = if test_binary_outside_temp(new, old) {
-        // A cargo test never moves the real folders of the machine it runs on: it keeps the
-        // folder every earlier version used, as before this change.
-        old.to_path_buf()
+    let root = if super::under_test_outside_temp(new, old) {
+        // A test (a cargo test binary, or a binary the test harness started) never reads, moves
+        // or writes the real folders of the machine it runs on: it gets a temp folder.
+        super::test_state_dir()
     } else {
         let (outcome, in_use) = migrate_holding(old, new, &RealOps);
         if let Some(line) = outcome.log_line(old, new) {
@@ -180,67 +242,54 @@ pub(super) fn settled(new: &Path, old: &Path) -> PathBuf {
     root
 }
 
-fn test_binary_outside_temp(new: &Path, old: &Path) -> bool {
-    let in_test = std::env::current_exe()
-        .ok()
-        .is_some_and(|exe| super::is_cargo_test_binary(&exe));
-    let temp = std::env::temp_dir();
-    in_test && !(old.starts_with(&temp) && new.starts_with(&temp))
-}
-
 /// [`migrate_with`], also returning the shared lock on the old folder when it is kept, taken
 /// while the migration lock is still held so no other process can move the folder in between.
 fn migrate_holding(old: &Path, new: &Path, ops: &dyn Ops) -> (MigrationOutcome, Option<File>) {
     if movable_entries(old).is_empty() {
         return (MigrationOutcome::NothingToMove, None);
     }
-    if has_runs(new) {
-        return (
-            MigrationOutcome::NewAlreadyHasRuns {
-                old_has_runs: has_runs(old),
-            },
-            None,
-        );
-    }
     if new.starts_with(old) || old.starts_with(new) {
-        return kept_old(old, "one folder is inside the other".to_string());
+        return not_moved(old, new, "one folder is inside the other".to_string());
     }
     if let Err(e) = create_private_dir(new) {
-        return kept_old(old, format!("{} could not be created ({e})", new.display()));
+        return not_moved(
+            old,
+            new,
+            format!("{} could not be created ({e})", new.display()),
+        );
     }
     let _migration = match lock_file(&new.join(MIGRATION_LOCK)) {
         Ok(file) => match file.lock() {
             Ok(()) => file,
-            Err(e) => return kept_old(old, format!("the move could not be locked ({e})")),
+            Err(e) => return not_moved(old, new, format!("the move could not be locked ({e})")),
         },
-        Err(e) => return kept_old(old, format!("the move could not be locked ({e})")),
+        Err(e) => return not_moved(old, new, format!("the move could not be locked ({e})")),
     };
     // Another process may have moved everything while this one waited for the lock.
     let entries = movable_entries(old);
     if entries.is_empty() {
         return (MigrationOutcome::NothingToMove, None);
     }
-    if has_runs(new) {
-        return (
-            MigrationOutcome::NewAlreadyHasRuns {
-                old_has_runs: has_runs(old),
-            },
-            None,
-        );
-    }
     let outcome = {
         let in_use = match lock_file(&old.join(IN_USE_LOCK)) {
             Ok(file) => file,
-            Err(e) => return kept_old(old, format!("the old folder could not be locked ({e})")),
+            Err(e) => {
+                return not_moved(
+                    old,
+                    new,
+                    format!("the old folder could not be locked ({e})"),
+                )
+            }
         };
         match in_use.try_lock() {
             Ok(()) => move_entries(old, new, &entries, ops),
-            Err(std::fs::TryLockError::WouldBlock) => MigrationOutcome::KeptOld {
-                reason: "another Camerata process is still using the old folder".to_string(),
-            },
-            Err(std::fs::TryLockError::Error(e)) => MigrationOutcome::KeptOld {
-                reason: format!("the old folder could not be locked ({e})"),
-            },
+            Err(std::fs::TryLockError::WouldBlock) => not_moved_outcome(
+                new,
+                "another Camerata process is still using the old folder".to_string(),
+            ),
+            Err(std::fs::TryLockError::Error(e)) => {
+                not_moved_outcome(new, format!("the old folder could not be locked ({e})"))
+            }
         }
         // The exclusive lock is released here, before the shared one is taken below.
     };
@@ -252,9 +301,25 @@ fn migrate_holding(old: &Path, new: &Path, ops: &dyn Ops) -> (MigrationOutcome, 
     }
 }
 
-/// `KeptOld` with the shared lock on the old folder taken.
-fn kept_old(old: &Path, reason: String) -> (MigrationOutcome, Option<File>) {
-    (MigrationOutcome::KeptOld { reason }, hold_shared(old))
+/// Nothing moved: keep the old folder when the new one has no runs (so this process sees every
+/// run), else keep the new one. See [`MigrationOutcome::Postponed`].
+fn not_moved_outcome(new: &Path, reason: String) -> MigrationOutcome {
+    if has_runs(new) {
+        MigrationOutcome::Postponed { reason }
+    } else {
+        MigrationOutcome::KeptOld { reason }
+    }
+}
+
+/// [`not_moved_outcome`], with the shared lock on the old folder taken when it is kept.
+fn not_moved(old: &Path, new: &Path, reason: String) -> (MigrationOutcome, Option<File>) {
+    let outcome = not_moved_outcome(new, reason);
+    let held = if outcome.keeps_old() {
+        hold_shared(old)
+    } else {
+        None
+    };
+    (outcome, held)
 }
 
 fn hold_shared(old: &Path) -> Option<File> {
@@ -265,45 +330,111 @@ fn hold_shared(old: &Path) -> Option<File> {
 
 /// The checks that need the locks, then the rename and, when it fails, the copy.
 fn move_entries(old: &Path, new: &Path, entries: &[String], ops: &dyn Ops) -> MigrationOutcome {
-    if let Some(run) = run_in_use(old) {
-        return MigrationOutcome::KeptOld {
-            reason: format!("the saved run {run} is in use by another process"),
-        };
+    for folder in [old, new] {
+        if let Some(run) = run_in_use(folder) {
+            return not_moved_outcome(
+                new,
+                format!(
+                    "the saved run {run} in {} is in use by another process",
+                    folder.display()
+                ),
+            );
+        }
     }
+    // A staging folder left by an interrupted attempt holds only copies: an original is removed
+    // only after its copy is verified in place in the new folder.
+    let staging = new.join(STAGING);
+    if std::fs::symlink_metadata(&staging).is_ok() {
+        if let Err(e) = std::fs::remove_dir_all(&staging) {
+            return not_moved_outcome(new, format!("an earlier staging folder remains ({e})"));
+        }
+    }
+    let (mut placed, mut in_both, mut to_move) = (Vec::new(), Vec::new(), Vec::new());
     for name in entries {
         let dest = new.join(name);
         if std::fs::symlink_metadata(&dest).is_err() {
-            continue;
+            to_move.push(name.clone());
+        } else if verify_tree(&old.join(name), &dest).is_ok() {
+            // An interrupted move placed it; the old copy goes once the rest has moved.
+            placed.push(name.clone());
+        } else {
+            in_both.push(name.clone());
         }
-        // An empty runs folder holds no runs (a listing may have created it).
-        if name == RUNS && dest.is_dir() && std::fs::remove_dir(&dest).is_ok() {
-            continue;
-        }
-        return MigrationOutcome::KeptOld {
-            reason: format!("{} already exists", dest.display()),
-        };
     }
-    let rename_failure = match rename_all(old, new, entries, ops) {
-        Ok(()) => {
-            return MigrationOutcome::Moved {
-                method: MoveMethod::Renamed,
-                entries: entries.to_vec(),
-                leftovers: Vec::new(),
+    let moves_runs = to_move.iter().any(|n| run_id_of(n).is_some());
+    if moves_runs {
+        if let Err(e) = create_private_dir(&new.join(RUNS)) {
+            return not_moved_outcome(
+                new,
+                format!("{} could not be created ({e})", new.join(RUNS).display()),
+            );
+        }
+    }
+    let method = if to_move.is_empty() {
+        MoveMethod::Renamed
+    } else {
+        match rename_all(old, new, &to_move, ops) {
+            Ok(()) => MoveMethod::Renamed,
+            Err(Undo::Stuck(reason)) => return not_moved_outcome(new, reason),
+            Err(Undo::RolledBack(rename_failure)) => {
+                match copy_verify_place(old, new, &to_move, ops) {
+                    Ok(()) => MoveMethod::Copied,
+                    Err(Undo::RolledBack(e)) => {
+                        // Only an empty runs folder this move created; one with runs stays.
+                        let _ = std::fs::remove_dir(new.join(RUNS));
+                        return not_moved_outcome(
+                            new,
+                            format!("renaming failed ({rename_failure}) and copying failed ({e})"),
+                        );
+                    }
+                    Err(Undo::Stuck(reason)) => return not_moved_outcome(new, reason),
+                }
             }
         }
-        Err(Undo::RolledBack(e)) => e,
-        Err(Undo::Stuck(reason)) => return MigrationOutcome::KeptOld { reason },
     };
-    match copy_verify_place(old, new, entries, ops) {
-        Ok(()) => MigrationOutcome::Moved {
-            method: MoveMethod::Copied,
-            entries: entries.to_vec(),
-            leftovers: remove_old_copies(old, entries),
-        },
-        Err(Undo::RolledBack(e)) => MigrationOutcome::KeptOld {
-            reason: format!("renaming failed ({rename_failure}) and copying failed ({e})"),
-        },
-        Err(Undo::Stuck(reason)) => MigrationOutcome::KeptOld { reason },
+    // Every entry in `to_move` and `placed` is now verified in place in the new folder.
+    let copied = if method == MoveMethod::Copied {
+        to_move.clone()
+    } else {
+        Vec::new()
+    };
+    let removable: Vec<String> = placed.iter().chain(copied.iter()).cloned().collect();
+    let leftovers = remove_old_copies(old, &removable, ops);
+    // The old runs folder, once every run has left it.
+    let _ = std::fs::remove_dir(old.join(RUNS));
+    let mut moved: Vec<String> = placed.into_iter().chain(to_move).collect();
+    moved.sort_by_key(|n| (run_id_of(n).is_some(), n.clone()));
+    record_moves(new, &moved);
+    MigrationOutcome::Moved {
+        method,
+        entries: moved,
+        leftovers,
+        in_both,
+    }
+}
+
+/// Append one line per moved entry to the move log in `new`. A failure to record loses only the
+/// notice, never a run, so it is not an error.
+fn record_moves(new: &Path, moved: &[String]) {
+    if moved.is_empty() {
+        return;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    if let Ok(mut log) = options.open(new.join(MOVE_LOG)) {
+        let lines: String = moved
+            .iter()
+            .map(|e| format!("{now}\tmoved\t{e}\n"))
+            .collect();
+        let _ = log.write_all(lines.as_bytes());
     }
 }
 
@@ -344,17 +475,15 @@ fn copy_verify_place(
     ops: &dyn Ops,
 ) -> Result<(), Undo> {
     let staging = new.join(STAGING);
-    // A staging folder left by an interrupted attempt holds only copies: the originals are
-    // still in the old folder, which nothing removes until a copy is fully in place.
-    if std::fs::symlink_metadata(&staging).is_ok() {
-        std::fs::remove_dir_all(&staging)
-            .map_err(|e| Undo::RolledBack(format!("an earlier staging folder remains ({e})")))?;
-    }
     let staged = (|| -> std::io::Result<()> {
         create_private_dir(&staging)?;
         for name in entries {
-            copy_tree(&old.join(name), &staging.join(name), ops)?;
-            verify_tree(&old.join(name), &staging.join(name))?;
+            let dst = staging.join(name);
+            if let Some(parent) = dst.parent() {
+                create_private_dir(parent)?;
+            }
+            copy_tree(&old.join(name), &dst, ops)?;
+            verify_tree(&old.join(name), &dst)?;
         }
         Ok(())
     })();
@@ -364,7 +493,7 @@ fn copy_verify_place(
     }
     match rename_all(&staging, new, entries, ops) {
         Ok(()) => {
-            let _ = std::fs::remove_dir(&staging);
+            let _ = std::fs::remove_dir_all(&staging);
             Ok(())
         }
         Err(Undo::RolledBack(e)) => {
@@ -376,17 +505,12 @@ fn copy_verify_place(
 }
 
 /// Remove the old copies of entries that are verified in place in the new folder. What cannot
-/// be removed is returned, for the log line.
-fn remove_old_copies(old: &Path, entries: &[String]) -> Vec<String> {
+/// be removed is returned, for the log line. A link is removed as a link, never followed.
+fn remove_old_copies(old: &Path, entries: &[String], ops: &dyn Ops) -> Vec<String> {
     let mut leftovers = Vec::new();
     for name in entries {
         let path = old.join(name);
-        let removed = match std::fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&path),
-            Ok(_) => std::fs::remove_file(&path),
-            Err(_) => Ok(()),
-        };
-        if removed.is_err() {
+        if std::fs::symlink_metadata(&path).is_ok() && ops.remove(&path).is_err() {
             leftovers.push(path.display().to_string());
         }
     }
@@ -493,30 +617,47 @@ fn read_full(file: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(filled)
 }
 
-/// The top level entries of `old` to move, `runs` last. Empty when `old` does not exist.
+/// The entries of `old` to move: its top level entries, each saved run as `runs/<id>`, runs
+/// last. Empty when `old` does not exist.
 fn movable_entries(old: &Path) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(old) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = read
+    let mut names: Vec<String> = Vec::new();
+    for name in read
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n != DISPOSABLE && !n.starts_with(".state-"))
-        .collect();
-    names.sort_by_key(|n| (n == RUNS, n.clone()));
+    {
+        let runs_folder =
+            name == RUNS && std::fs::symlink_metadata(old.join(RUNS)).is_ok_and(|m| m.is_dir());
+        if !runs_folder {
+            names.push(name);
+            continue;
+        }
+        if let Ok(runs) = std::fs::read_dir(old.join(RUNS)) {
+            names.extend(
+                runs.flatten()
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .map(|id| format!("{RUNS}/{id}")),
+            );
+        }
+    }
+    names.sort_by_key(|n| (run_id_of(n).is_some(), n.clone()));
     names
 }
 
 /// True when `root/runs` holds at least one saved run.
-fn has_runs(root: &Path) -> bool {
+pub(super) fn has_runs(root: &Path) -> bool {
     std::fs::read_dir(root.join(RUNS))
         .is_ok_and(|read| read.flatten().any(|e| e.path().join("run.json").is_file()))
 }
 
-/// The id of a run under `old` whose lock is held by a live process, if any. A lock that cannot
-/// be probed counts as held: moving a run out from under its worker is the one thing to avoid.
-fn run_in_use(old: &Path) -> Option<String> {
-    let read = std::fs::read_dir(old.join(RUNS)).ok()?;
+/// The id of a run under `root` whose lock is held by a live process, if any (the run store's
+/// lock probe). A lock that cannot be probed counts as held: moving a run out from under its
+/// worker is the one thing to avoid.
+fn run_in_use(root: &Path) -> Option<String> {
+    let read = std::fs::read_dir(root.join(RUNS)).ok()?;
     for entry in read.flatten() {
         let lock = entry.path().join("lock.json");
         if std::fs::symlink_metadata(&lock).is_err() {

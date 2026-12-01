@@ -378,6 +378,7 @@ impl Stack {
         let data = tempfile::tempdir().expect("a data folder");
         let logs = tempfile::tempdir().expect("a log folder");
         let data_dir = data.path().join("seed");
+        let state_dir = data.path().join("state");
 
         let seeded = Command::new(camerata)
             .args(["seed-review"])
@@ -387,6 +388,9 @@ impl Stack {
             .args(["--variant", seed.arg()])
             .current_dir(work.path())
             .env("CAMERATA_NO_KEYCHAIN", "1")
+            // Every spawned binary gets a temp state folder: it never resolves (or moves) the
+            // real state folders of the machine running the tests (issue 342).
+            .env("CAMERATA_STATE_DIR", &state_dir)
             .output()
             .expect("the seed command runs");
         let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
@@ -410,6 +414,7 @@ impl Stack {
         let server_child = Command::new(server_bin)
             .env("CAMERATA_NO_KEYCHAIN", "1")
             .env("CAMERATA_DATA_DIR", &data_dir)
+            .env("CAMERATA_STATE_DIR", &state_dir)
             .env("CAMERATA_SERVER_ADDR", format!("127.0.0.1:{server_port}"))
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENROUTER_API_KEY")
@@ -444,6 +449,8 @@ impl Stack {
                 format!("http://127.0.0.1:{}", proxy.port),
             )
             .env("CAMERATA_NO_KEYCHAIN", "1")
+            // The same state folder as the server, so the app's folder check agrees with it.
+            .env("CAMERATA_STATE_DIR", &state_dir)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENROUTER_API_KEY")
             .current_dir(work.path())

@@ -173,6 +173,8 @@ fn render_gallery(tag: &str) -> PathBuf {
         .arg("gallery")
         .arg(&dir)
         .env("CAMERATA_NO_KEYCHAIN", "1")
+        // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
+        .env("CAMERATA_STATE_DIR", dir.join("state"))
         .stdout(Stdio::null())
         .status()
         .expect("could not run the camerata-ui binary");

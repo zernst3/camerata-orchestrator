@@ -17,6 +17,8 @@ fn run_in(cwd: &Path, env: Option<&str>) -> Output {
         .arg("release-gate")
         .arg(cwd.join("missing.zip"))
         .env(camerata_server::credentials::NO_KEYCHAIN_ENV, "1")
+        // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
+        .env("CAMERATA_STATE_DIR", cwd.join("state"))
         .env_remove(VAR);
     if let Some(value) = env {
         cmd.env(VAR, value);

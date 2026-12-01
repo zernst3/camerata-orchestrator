@@ -13,6 +13,8 @@ fn camerata(cwd: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_camerata"))
         .current_dir(cwd)
         .env("CAMERATA_NO_KEYCHAIN", "1")
+        // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
+        .env("CAMERATA_STATE_DIR", cwd.join("state"))
         .args(args)
         .output()
         .expect("the binary runs")

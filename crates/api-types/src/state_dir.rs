@@ -27,9 +27,18 @@
 //! # The move from the cache folder
 //!
 //! The first time a process resolves [`dir`] on the default location, the saved state of an
-//! earlier version is moved out of the cache folder ([`migrate`]). The decision is made once
-//! per process and kept, so every caller in the process agrees on one folder. When the move
-//! cannot be made, the cache folder stays in use, untouched, with one log line saying why.
+//! earlier version is moved out of the cache folder ([`migrate`]), merged by run id into what
+//! the app data folder already holds. The decision is made once per process and kept, so every
+//! caller in the process agrees on one folder. When the move cannot be made, the cache folder
+//! stays in use (or the app data folder, when it already has runs) with one log line saying why,
+//! and the move is tried again on the next start. The move creates lock files in both folders.
+//!
+//! # Tests
+//!
+//! A test never resolves the real folders of the machine it runs on: a cargo test binary, or a
+//! binary the test harness started (it inherits `NEXTEST_RUN_ID` or `CARGO_TARGET_TMPDIR`), gets
+//! a folder under the temp dir instead whenever either default folder is outside the temp dir.
+//! Nothing is moved then.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -37,6 +46,10 @@ use std::path::{Path, PathBuf};
 mod migrate;
 
 pub use migrate::{migrate, MigrationOutcome, MoveMethod};
+
+/// Variables the test harness sets for every process it starts, inherited by any binary a test
+/// spawns: nextest's run id, and cargo's temp folder for integration tests.
+const HARNESS_ENV: [&str; 2] = ["NEXTEST_RUN_ID", "CARGO_TARGET_TMPDIR"];
 
 /// Environment variable that replaces the platform base directory. See the module docs.
 pub const STATE_DIR_ENV: &str = "CAMERATA_STATE_DIR";
@@ -124,12 +137,127 @@ pub fn dir() -> PathBuf {
     }
 }
 
+/// Every folder that may hold run state on this machine, the one in use ([`dir`]) first: on the
+/// default location also the other default folder and the move's staging folder, so source
+/// deletion finds what an interrupted or refused move left there. Under the override, only the
+/// override.
+pub fn search_dirs() -> Vec<PathBuf> {
+    match resolve(Platform::current(), &StateEnv::from_process()) {
+        Resolved::Override(dir) => vec![dir],
+        Resolved::Default { new, old } if under_test_outside_temp(&new, &old) => {
+            vec![migrate::settled(&new, &old)]
+        }
+        Resolved::Default { new, old } => {
+            search_dirs_for(&migrate::settled(&new, &old), &new, &old)
+        }
+    }
+}
+
+/// The pure rule behind [`search_dirs`]: `in_use` first, then the new and old default folders
+/// and the staging folder, each once.
+pub fn search_dirs_for(in_use: &Path, new: &Path, old: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for dir in [
+        in_use.to_path_buf(),
+        new.to_path_buf(),
+        old.to_path_buf(),
+        new.join(migrate::STAGING),
+    ] {
+        if !out.contains(&dir) {
+            out.push(dir);
+        }
+    }
+    out
+}
+
+/// A saved run whose id is in both default folders with different contents. The move touches
+/// neither copy; the app shows it as needing attention.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunInBoth {
+    pub run_id: String,
+    /// The copy in the app data folder, then the copy in the cache folder.
+    pub locations: Vec<PathBuf>,
+}
+
+/// The runs in both default folders of this machine. Empty under the override and in a test.
+pub fn runs_in_both() -> Vec<RunInBoth> {
+    match resolve(Platform::current(), &StateEnv::from_process()) {
+        Resolved::Default { new, old } if !under_test_outside_temp(&new, &old) => {
+            runs_in_both_in(&new, &old)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The pure rule behind [`runs_in_both`]: every run folder name under both `new/runs` and
+/// `old/runs`, sorted.
+pub fn runs_in_both_in(new: &Path, old: &Path) -> Vec<RunInBoth> {
+    let ids = |root: &Path| -> Vec<String> {
+        std::fs::read_dir(root.join(migrate::RUNS))
+            .map(|read| {
+                read.flatten()
+                    .filter(|e| e.path().is_dir())
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let in_old = ids(old);
+    let mut both: Vec<String> = ids(new)
+        .into_iter()
+        .filter(|id| in_old.contains(id))
+        .collect();
+    both.sort();
+    both.into_iter()
+        .map(|run_id| RunInBoth {
+            locations: vec![
+                new.join(migrate::RUNS).join(&run_id),
+                old.join(migrate::RUNS).join(&run_id),
+            ],
+            run_id,
+        })
+        .collect()
+}
+
+/// How many saved runs the move brought into this machine's app data folder in the last
+/// `window_secs` seconds (from its log). Zero under the override and in a test.
+pub fn runs_moved_within(window_secs: u64) -> usize {
+    match resolve(Platform::current(), &StateEnv::from_process()) {
+        Resolved::Default { new, old } if !under_test_outside_temp(&new, &old) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            runs_moved_since(&new, now.saturating_sub(window_secs))
+        }
+        _ => 0,
+    }
+}
+
+/// The pure rule behind [`runs_moved_within`]: the moved run lines of `new`'s move log at or
+/// after `since` (unix seconds).
+pub fn runs_moved_since(new: &Path, since: u64) -> usize {
+    let Ok(log) = std::fs::read_to_string(new.join(migrate::MOVE_LOG)) else {
+        return 0;
+    };
+    log.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let at: u64 = parts.next()?.parse().ok()?;
+            (parts.next()? == "moved").then_some(())?;
+            migrate::run_id_of(parts.next()?)?;
+            Some(at)
+        })
+        .filter(|at| *at >= since)
+        .count()
+}
+
 /// The per-user folder for files that are truly disposable (the per-call system prompt files):
 /// the platform cache folder, or the override when it is set. Nothing here is ever migrated, and
 /// a system that empties it loses nothing a run needs.
 pub fn cache_dir() -> PathBuf {
     match resolve(Platform::current(), &StateEnv::from_process()) {
         Resolved::Override(dir) => dir,
+        Resolved::Default { new, old } if under_test_outside_temp(&new, &old) => test_state_dir(),
         Resolved::Default { old, .. } => old,
     }
 }
@@ -190,6 +318,28 @@ pub fn cache_dir_for(
 
 fn non_blank(v: Option<&OsStr>) -> Option<&OsStr> {
     v.filter(|v| !v.to_string_lossy().trim().is_empty())
+}
+
+/// True when this process runs under a test (see the module docs) and a default folder is outside
+/// the temp dir, so it must not be touched.
+fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
+    let test_binary = std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| is_cargo_test_binary(&exe));
+    let harness = HARNESS_ENV.iter().any(|v| std::env::var_os(v).is_some());
+    guard_applies(test_binary || harness, new, old, &std::env::temp_dir())
+}
+
+/// The pure rule behind the test guard: under a test, unless both folders are inside `temp`.
+fn guard_applies(under_test: bool, new: &Path, old: &Path, temp: &Path) -> bool {
+    under_test && !(old.starts_with(temp) && new.starts_with(temp))
+}
+
+/// The folder a test process uses in place of the real default folders.
+fn test_state_dir() -> PathBuf {
+    std::env::temp_dir()
+        .join("camerata-test-state")
+        .join("camerata")
 }
 
 /// True when `exe` is a cargo test binary (`target/<profile>/deps/<name>-<hash>`).
