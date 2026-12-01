@@ -2226,6 +2226,11 @@ struct Formats {
     title: Format,
     section_title: Format,
     bold: Format,
+    /// The INTERNAL INCOMPLETE line of an internal export of a run that did not complete
+    /// ([`crate::report_export::internal_incomplete_marking`]): printed in the first row of every
+    /// sheet, above everything else (PO ruling on #582). `None` for every other workbook, whose
+    /// sheets are unchanged.
+    marking: Option<String>,
 }
 
 impl Formats {
@@ -2243,7 +2248,18 @@ impl Formats {
                 .set_font_size(11)
                 .set_font_color("#1F2937"),
             bold: Format::new().set_bold(),
+            marking: None,
         }
+    }
+
+    /// The marking line's own look: bold and red, as on the PDF's cover.
+    fn marking_format() -> Format {
+        Format::new().set_bold().set_font_color("#B00020")
+    }
+
+    /// The rows the marking takes above a sheet's own first row: one, or none.
+    fn marking_rows(&self) -> u32 {
+        u32::from(self.marking.is_some())
     }
 
     /// The Severity cell's own direct color (critical/high/medium/low), applied at write
@@ -2618,7 +2634,8 @@ pub fn build_workbook_with_counts(
             );
         }
     }
-    let fmts = Formats::new();
+    let mut fmts = Formats::new();
+    fmts.marking = crate::report_export::internal_incomplete_marking(report, opts);
 
     sheets::write_start_here(
         &mut wb,

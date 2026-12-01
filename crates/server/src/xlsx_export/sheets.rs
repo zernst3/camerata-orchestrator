@@ -1907,6 +1907,11 @@ pub(super) fn write_start_here(
     let wrap = fmts.cell(None, true, false);
 
     let mut r = 0u32;
+    // An internal export of an incomplete run says so above everything (PO ruling on #582).
+    if let Some(marking) = &fmts.marking {
+        ws.write_text_with_format(r, 0, marking, &Formats::marking_format())?;
+        r += fmts.marking_rows();
+    }
     ws.write_text_with_format(r, 0, v::WORKBOOK_TITLE, &fmts.title)?;
     r += 2;
     let opts = facts.opts;

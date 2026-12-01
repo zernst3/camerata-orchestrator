@@ -20,7 +20,7 @@ use crate::report_export::{build_report_json, render_data_json, RunIncomplete};
 const STEM: &str = "acme-inspection";
 const STAND_IN_PDF: &[u8] = b"%PDF-1.7 stand-in for the gate tests";
 
-fn failed(class: FailureClass) -> FailedPass {
+pub(super) fn failed(class: FailureClass) -> FailedPass {
     FailedPass {
         repo: "acme/portal".to_string(),
         pass: "audit pass[rust] 1/2 \u{b7} rules 1/1".to_string(),
@@ -40,7 +40,7 @@ fn incomplete_report() -> crate::onboard::ScanReport {
 }
 
 /// A package from `report` and `options` through the production assembly, around a stand-in PDF.
-fn package_from(
+pub(super) fn package_from(
     report: crate::onboard::ScanReport,
     options: &ReportOptions,
 ) -> anyhow::Result<ProductPackage> {
@@ -65,7 +65,7 @@ pub(super) fn internal_incomplete_package() -> ProductPackage {
     package_from(incomplete_report(), &internal_options()).expect("internal may export")
 }
 
-fn internal_options() -> ReportOptions {
+pub(super) fn internal_options() -> ReportOptions {
     ReportOptions {
         internal: true,
         ..client_options()
