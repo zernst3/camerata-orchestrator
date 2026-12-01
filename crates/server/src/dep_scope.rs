@@ -35,9 +35,9 @@
 //!   be exploited, and a row whose severity is only a placeholder because the source gave none.
 //! * **install scripts are checked, or nothing is lowered**: a development-only advisory is
 //!   lowered only where the lockfile lets us confirm the package runs no install script. That is
-//!   an npm lockfile of version 2 or 3 (`hasInstallScript`) and pub (it has no install scripts).
-//!   An npm version 1 lockfile, Yarn and Cargo (`build.rs` is the equivalent and the lockfile
-//!   does not say) cannot confirm it, so the row keeps full severity and says why.
+//!   an npm lockfile of version 2 or 3 (`hasInstallScript`).
+//!   An npm version 1 lockfile, Yarn, Cargo (`build.rs` is the equivalent) and pub (a build hook
+//!   such as `hook/build.dart`) record none of it, so they cannot confirm it, so the row keeps full severity and says why.
 //!
 //! The pass reads the inspected folder (a scan, or a recheck of a saved run) and nothing else: no
 //! model, no network. It is repeatable: the original severity is the base every time, so a second
@@ -619,11 +619,12 @@ fn pub_index(lock: &str) -> Index {
         index.add(
             name,
             version,
-            // Pub has no install scripts.
+            // `pubspec.lock` records only name, version, source and kind: it cannot show a build
+            // hook (`hook/build.dart` runs code at build time).
             Facts {
                 scope,
                 install_script: false,
-                install_checked: true,
+                install_checked: false,
             },
         );
     }
@@ -653,18 +654,21 @@ fn read_index(repo_root: &Path, lock_rel: &str) -> Option<Index> {
             Some(npm_index(lock.as_deref(), manifest.as_deref()))
         }
         "yarn.lock" => {
-            let manifest = read_inside(&dir.join("package.json"), &root_real)?;
+            // A lockfile that was read but proves nothing is an empty index (everything unknown),
+            // not "nothing read": a stored scope must not outlive it.
+            let lock = lock?;
+            let Some(manifest) = read_inside(&dir.join("package.json"), &root_real) else {
+                return Some(Index::default());
+            };
             let (members, complete) = workspace_manifests(&dir, &root_real, &manifest);
             let mut manifests = vec![manifest];
             manifests.extend(members);
-            match lock {
-                Some(lock) => yarn_index(&lock, &manifests, complete),
-                None => None,
-            }
+            yarn_index(&lock, &manifests, complete).or_else(|| Some(Index::default()))
         }
         "Cargo.lock" => {
+            let lock = lock?;
             let manifests = cargo_manifests(&dir, &root_real);
-            cargo_index(&lock?, &manifests)
+            cargo_index(&lock, &manifests).or_else(|| Some(Index::default()))
         }
         "pubspec.lock" => Some(pub_index(&lock?)),
         _ => None,
@@ -717,6 +721,9 @@ const SCOPE_SENTENCES: [&str; 2] = [
 ];
 const LOWERED_SENTENCE_START: &str = "Severity lowered from ";
 
+/// Set when the pass added the period that ends the advisory's own text before its sentences.
+const PERIOD_ADDED_CAPTURE: &str = "dep_detail_period_added";
+
 /// Said of a development-only row that is NOT lowered only because the lockfile cannot confirm
 /// the package runs no install script. Plain words: the row's detail is client text.
 pub const NOT_LOWERED_SENTENCE: &str =
@@ -763,6 +770,10 @@ fn write_scope_sentences(
         cut(&mut f.detail, at, at + NOT_LOWERED_SENTENCE.len());
     }
     drop_lowered_sentence(f);
+    // A period this pass added to a detail that had none goes with the sentences.
+    if f.captures.remove(PERIOD_ADDED_CAPTURE).is_some() && f.detail.ends_with('.') {
+        f.detail.pop();
+    }
     let mut add: Vec<String> = Vec::new();
     match scope {
         Scope::Production => add.push(SCOPE_SENTENCES[0].to_string()),
@@ -780,7 +791,13 @@ fn write_scope_sentences(
     if add.is_empty() {
         return;
     }
-    let sep = if f.detail.ends_with('.') { " " } else { ". " };
+    let sep = if f.detail.ends_with('.') {
+        " "
+    } else {
+        f.captures
+            .insert(PERIOD_ADDED_CAPTURE.to_string(), "true".to_string());
+        ". "
+    };
     f.detail = format!("{}{sep}{}", f.detail, add.join(" "));
 }
 
@@ -874,7 +891,8 @@ pub fn settle_dependency_scopes(
             base.clone()
         };
         // Said only of a row that would have been lowered but for the lockfile.
-        let not_lowered = development && !install_checked;
+        let not_lowered =
+            development && !install_checked && lowered_one_level(&base) != base.as_str();
         if target == base {
             // Nothing to lower now; a row lowered by an earlier pass goes back.
             if f.captures.contains_key(ORIGINAL_SEVERITY_CAPTURE) {

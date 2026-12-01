@@ -3037,8 +3037,8 @@ severity it had is kept on the row and stated beside the new one ("Severity lowe
 medium: development-only package") in the report, the workbook and the JSON, so nothing is hidden.
 A row is lowered only when the lockfile confirms the package runs no install script (install
 scripts run in CI where secrets live). Only an npm lockfile of version 2 or 3 records them
-(`hasInstallScript`); for an npm version 1 lockfile, Yarn and Cargo (a crate's `build.rs` is the
-equivalent) the development-only row keeps its full severity and says "Not lowered: this repo's
+(`hasInstallScript`); for an npm version 1 lockfile, Yarn, Cargo (a crate's `build.rs` is the
+equivalent) and pub (a build hook) the development-only row keeps its full severity and says "Not lowered: this repo's
 lockfile doesn't record install scripts." Never lowered: an advisory for a malicious package (an id
 that starts with `MAL-`), a package that runs an install script, a known exploited advisory and an
 advisory with no published rating. Scope is read from the inspected folder: `package-lock.json` and

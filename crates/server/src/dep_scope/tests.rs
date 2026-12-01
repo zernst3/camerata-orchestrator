@@ -786,6 +786,7 @@ fn only_a_row_that_would_be_lowered_but_for_the_lockfile_says_why_and_never_twic
         advisory("package-lock.json", "express@4.0.0", "high", "GHSA-n2"),
         advisory("package-lock.json", "left-pad@1.0.0", "high", "GHSA-n3"),
         advisory("package-lock.json", "jest@29.0.0", "critical", "MAL-2025-9"),
+        advisory("package-lock.json", "jest@29.0.0", "low", "GHSA-n6"),
     ]);
     for _ in 0..3 {
         settle_dependency_scopes(&mut report, &sources(dir.path()));
@@ -800,6 +801,11 @@ fn only_a_row_that_would_be_lowered_but_for_the_lockfile_says_why_and_never_twic
     assert_eq!(said(1), 0, "a production row says nothing");
     assert_eq!(said(2), 0, "an unknown row says nothing");
     assert_eq!(said(3), 0, "a malware row is kept for its own reason");
+    assert_eq!(
+        said(4),
+        0,
+        "a low row could never be lowered, so nothing is said"
+    );
 }
 
 #[test]
@@ -839,6 +845,89 @@ fn a_yarn_row_keeps_its_line_through_a_second_recheck_without_doubling() {
     assert_eq!(report.findings[0].detail, once);
     assert_eq!(once.matches(NOT_LOWERED_SENTENCE).count(), 1);
     assert_eq!(report.findings[0].severity, "high");
+}
+
+#[test]
+fn pub_cannot_confirm_a_build_hook_so_it_never_counts_as_install_checked() {
+    let index = pub_index(PUBSPEC_LOCK);
+    for (name, version) in [("http", "1.0.0"), ("test", "1.24.0"), ("async", "2.11.0")] {
+        assert!(!index.lookup(name, version).install_checked, "{name}");
+    }
+}
+
+#[test]
+fn a_read_that_proves_nothing_replaces_a_stored_development_scope() {
+    // Yarn: a workspace member that cannot be read after an earlier good read.
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "package.json",
+        r#"{ "devDependencies": { "jest": "^29.0.0" } }"#,
+    );
+    write(
+        dir.path(),
+        "yarn.lock",
+        "# yarn lockfile v1\n\njest@^29.0.0:\n  version \"29.0.0\"\n",
+    );
+    let mut report = report_of(vec![advisory(
+        "yarn.lock",
+        "jest@29.0.0",
+        "high",
+        "GHSA-r1",
+    )]);
+    settle_dependency_scopes(&mut report, &sources(dir.path()));
+    assert_eq!(scope_of(&report.findings[0]), "development");
+    write(
+        dir.path(),
+        "package.json",
+        r#"{ "workspaces": ["packages/*"], "devDependencies": { "jest": "^29.0.0" } }"#,
+    );
+    settle_dependency_scopes(&mut report, &sources(dir.path()));
+    assert_eq!(scope_of(&report.findings[0]), "unknown");
+    // Cargo: the manifest no longer declares what the lockfile needs.
+    let dir = cargo_dir();
+    let mut report = report_of(vec![advisory(
+        "Cargo.lock",
+        "proptest@1.0.0",
+        "high",
+        "RUSTSEC-2000-0020",
+    )]);
+    settle_dependency_scopes(&mut report, &sources(dir.path()));
+    assert_eq!(scope_of(&report.findings[0]), "development");
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\n",
+    );
+    settle_dependency_scopes(&mut report, &sources(dir.path()));
+    assert_eq!(scope_of(&report.findings[0]), "unknown");
+}
+
+#[test]
+fn cutting_the_sentences_leaves_the_advisory_text_as_it_was() {
+    // The advisory's own text ends with no period; the pass adds one to join its sentences and
+    // takes it away again when the sentences go.
+    let dir = dev_dir();
+    let original = advisory("package-lock.json", "jest@29.0.0", "high", "GHSA-p1");
+    let mut report = report_of(vec![original.clone()]);
+    settle_dependency_scopes(&mut report, &sources(dir.path()));
+    assert!(report.findings[0].detail.contains("Dependency scope"));
+    // The lockfile now proves nothing: no sentence is left to write.
+    write(dir.path(), "package-lock.json", "not json");
+    write(dir.path(), "package.json", "{}");
+    settle_dependency_scopes(&mut report, &sources(dir.path()));
+    assert_eq!(report.findings[0].detail, original.detail);
+    // A detail that already ends in a period keeps it.
+    let mut with_period = advisory("package-lock.json", "jest@29.0.0", "high", "GHSA-p2");
+    with_period.detail.push('.');
+    let want = with_period.detail.clone();
+    let mut report = report_of(vec![with_period]);
+    let dir = dev_dir();
+    settle_dependency_scopes(&mut report, &sources(dir.path()));
+    write(dir.path(), "package-lock.json", "not json");
+    write(dir.path(), "package.json", "{}");
+    settle_dependency_scopes(&mut report, &sources(dir.path()));
+    assert_eq!(report.findings[0].detail, want);
 }
 
 // ── What is proved, and what is not ──────────────────────────────────────────────────────────
