@@ -69,8 +69,8 @@ pub use pins::Artifact;
 pub use platform::Platform;
 pub use semgrep::{ensure_semgrep, semgrep_bin, semgrep_is_installed, SEMGREP_REQUIREMENTS};
 pub use tool_set::{
-    provision_tool_set, required_tool_set, tool_set_report, Component, ComponentState,
-    RequiredTools, ToolSetEntry, ToolSetRefusal, ToolSetReport,
+    provision_tool_set, required_tool_set, required_tool_set_for_run, tool_set_report, Component,
+    ComponentState, RequiredTools, ToolSetEntry, ToolSetRefusal, ToolSetReport,
 };
 pub use typst::{ensure_typst, typst_for_report, typst_for_report_in, TypstCommand};
 

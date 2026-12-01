@@ -2746,26 +2746,22 @@ async fn onboard_audit(
         r.message = Some(line.to_string());
         return Json(r);
     }
-    if run_deterministic {
-        let required = crate::pinned_tools::required_tool_set(
-            &sources,
-            &preview_rules,
-            corpus.as_ref(),
-            &scan_scope,
-            true,
-        );
-        let client = active_project.as_ref().is_none_or(|p| p.client_engagement);
-        if let Err(refusal) =
-            crate::pinned_tools::provision_tool_set(&tools, &required, client).await
-        {
-            let why =
-                format!("this inspection did not start: {refusal}. Nothing was sent to a model.");
-            let mut r = crate::onboard::ScanReport::gated(&repos);
-            r.gated = false;
-            r.ai_error = Some(why.clone());
-            r.message = Some(why);
-            return Json(r);
-        }
+    // Typst for the PDF report is required even with only the AI review on.
+    let required = crate::pinned_tools::required_tool_set_for_run(
+        &sources,
+        &preview_rules,
+        corpus.as_ref(),
+        &scan_scope,
+        run_deterministic,
+    );
+    let client = active_project.as_ref().is_none_or(|p| p.client_engagement);
+    if let Err(refusal) = crate::pinned_tools::provision_tool_set(&tools, &required, client).await {
+        let why = format!("this inspection did not start: {refusal}. Nothing was sent to a model.");
+        let mut r = crate::onboard::ScanReport::gated(&repos);
+        r.gated = false;
+        r.ai_error = Some(why.clone());
+        r.message = Some(why);
+        return Json(r);
     }
     let outcome = std::panic::AssertUnwindSafe(async move {
         let chosen_options = active_project
@@ -3595,29 +3591,27 @@ pub(crate) async fn start_audit_job(
                 body_jobs.fail(&body_jid, line.to_string());
                 return;
             }
-            if run_deterministic {
-                let required = crate::pinned_tools::required_tool_set(
-                    &sources,
-                    &preview_rules,
-                    corpus.as_ref(),
-                    &scan_scope,
-                    true,
+            // Typst for the PDF report is required even with only the AI review on.
+            let required = crate::pinned_tools::required_tool_set_for_run(
+                &sources,
+                &preview_rules,
+                corpus.as_ref(),
+                &scan_scope,
+                run_deterministic,
+            );
+            let client = engagement_project
+                .as_ref()
+                .is_none_or(|p| p.client_engagement);
+            if let Err(refusal) =
+                crate::pinned_tools::provision_tool_set(&tools, &required, client).await
+            {
+                body_jobs.fail(
+                    &body_jid,
+                    format!(
+                        "this inspection did not start: {refusal}. Nothing was sent to a model."
+                    ),
                 );
-                let client = engagement_project
-                    .as_ref()
-                    .is_none_or(|p| p.client_engagement);
-                if let Err(refusal) =
-                    crate::pinned_tools::provision_tool_set(&tools, &required, client).await
-                {
-                    body_jobs.fail(
-                        &body_jid,
-                        format!(
-                            "this inspection did not start: {refusal}. Nothing was sent to a \
-                             model."
-                        ),
-                    );
-                    return;
-                }
+                return;
             }
             let audit = Box::pin(crate::checkpoint::with_run_checkpoints(
                 run_store.as_ref().map(|s| s.checkpoint_dir()),
@@ -5657,6 +5651,8 @@ mod greenfield_lock_tests;
 #[cfg(test)]
 mod model_input_chat_tests;
 
+#[cfg(test)]
+mod ai_only_tool_set_tests;
 #[cfg(test)]
 mod intel_refusal_tests;
 #[cfg(test)]
