@@ -1284,15 +1284,19 @@ impl WalkSink {
     /// Name a symbolic link as not read. It is never opened, sized or followed, so what it points
     /// to (a file in the repository, a folder, a file outside it, or nothing) is not read through
     /// it. The project's exclusion list decides first, as it does for every file (GitHub #357): a
-    /// link it names, under an excluded folder or of an excluded file type, is excluded by
-    /// agreement (with no size, and its pattern marked matched), never listed as a link. Noise
-    /// paths are left out, as for any file. Every walk names a link through here, the three walk
-    /// bodies and the `git ls-files` union alike.
+    /// link it names, under an excluded folder or of an excluded file type, marks its pattern
+    /// matched and is never listed as a link. It is listed as excluded by agreement (with no size)
+    /// under the same file type rule as a file in [`Self::classify_inner`]: only when its name is
+    /// a type that is read or a type not inspected yet, so a `.png` link there is listed nowhere,
+    /// as a `.png` file there is. Noise paths are left out, as for any file. Every walk names a
+    /// link through here, the three walk bodies and the `git ls-files` union alike.
     fn symlink(&mut self, rel: String) {
         let hits = self.scope.matching(&rel);
         self.matched_patterns.extend(hits.iter().copied());
         if !hits.is_empty() {
-            self.excluded_by_agreement.push(rel);
+            if is_admissible_text(&rel) || is_not_inspected_type(&rel) {
+                self.excluded_by_agreement.push(rel);
+            }
             return;
         }
         if !is_noise_path(&rel, &self.extra_dirs) {
@@ -3774,6 +3778,37 @@ mod tests {
             dir.path(),
             &["app/seeds/**", "app/**/*.sql"],
         ));
+    }
+
+    /// A link the exclusion list names gets the file type rule a file gets: it is listed as
+    /// excluded by agreement only when a file of its name would be (a type that is read, or a
+    /// type not inspected yet), so a `.png` link under an excluded folder is listed nowhere, as a
+    /// `.png` file there is.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_exclusion_list_names_is_listed_only_when_a_file_of_its_type_would_be() {
+        use std::os::unix::fs::symlink;
+        for git in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let root = dir.path();
+            write(root, "src/main.rs", "fn main() {}\n");
+            fs::create_dir_all(root.join("seeds")).unwrap();
+            fs::write(root.join("seeds/logo.png"), [0x89, b'P', b'N', b'G']).unwrap();
+            symlink("logo.png", root.join("seeds/alias.png")).unwrap();
+            symlink("../src/main.rs", root.join("seeds/alias.rs")).unwrap();
+            symlink("../src/main.rs", root.join("seeds/schema.graphql")).unwrap();
+            if git {
+                git_init_and_add(root);
+            }
+            let extracted = scan_excluding(root, &["app/seeds/**"]);
+            assert_eq!(
+                extracted.excluded_by_agreement,
+                ["seeds/alias.rs", "seeds/schema.graphql"],
+                "git: {git}"
+            );
+            assert!(extracted.symlinks.is_empty(), "git: {git}");
+            assert_eq!(extracted.matched_patterns, [0], "git: {git}");
+        }
     }
 
     /// A tracked link the walk does not meet (it is gitignored) reaches the `git ls-files` union,
