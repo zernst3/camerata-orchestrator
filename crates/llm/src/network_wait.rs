@@ -127,6 +127,8 @@ pub(crate) fn spoken_wait(d: Duration) -> String {
 pub struct NetworkWait {
     /// Shared with each send in flight ([`send_stopped`]).
     stopped: Arc<AtomicBool>,
+    /// Wakes every call asleep in a network step when the wait is stopped.
+    wake: tokio::sync::Notify,
 }
 
 impl NetworkWait {
@@ -138,6 +140,23 @@ impl NetworkWait {
     /// nothing more.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
+        // A call already asleep in a step wakes at once (EM review round 2): a stopped run never
+        // sits out the rest of an 8 minute step.
+        self.wake.notify_waiters();
+    }
+
+    /// Resolves once the wait is stopped (at once if it already is): a wait of its own (the agent
+    /// finder's network steps) races this so a stop wakes it mid-step.
+    pub async fn until_stopped(&self) {
+        loop {
+            let woken = self.wake.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            if self.is_stopped() {
+                return;
+            }
+            woken.await;
+        }
     }
 
     /// True once [`Self::stop`] was called or an auth or billing failure came through.
@@ -194,7 +213,18 @@ impl NetworkWait {
                 spoken_wait(waited),
                 NETWORK_WAIT_TOTAL.as_secs() / 60
             );
-            ProcessSleeper.sleep(delay).await;
+            // Registered before the stop is checked, so a stop between the check and the sleep
+            // still wakes it.
+            let woken = self.wake.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            if self.is_stopped() {
+                return Err(e);
+            }
+            tokio::select! {
+                () = ProcessSleeper.sleep(delay) => {}
+                () = woken => return Err(e),
+            }
             waited += delay;
             if self.is_stopped() {
                 return Err(e);
@@ -548,6 +578,58 @@ mod tests {
             assert_eq!(sends, 6, "{what}: the first send and one after each wait");
             assert_eq!(waits, NETWORK_WAIT_STEPS.to_vec(), "{what}");
         }
+    }
+
+    /// A sleeper whose every wait lasts for ever: the network step a call is asleep in.
+    struct Forever;
+
+    impl Sleeper for Forever {
+        fn sleep<'a>(
+            &'a self,
+            _d: Duration,
+        ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// A stop (or an auth failure elsewhere) wakes a call already asleep in a network step, so
+    /// a stopped run never sits out the rest of an 8 minute step (EM review round 2).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_wakes_a_call_already_asleep_in_a_network_step() {
+        let _g = SERIAL.lock().await;
+        crate::retry::set_process_sleeper(Some(Arc::new(Forever)));
+        let wait = Arc::new(NetworkWait::new());
+        let sends = Arc::new(AtomicU64::new(0));
+        let call = {
+            let (wait, sends) = (wait.clone(), sends.clone());
+            tokio::spawn(async move {
+                wait.run(
+                    || {
+                        sends.fetch_add(1, Ordering::SeqCst);
+                        async { Err::<(), _>(transport()) }
+                    },
+                    &|| true,
+                )
+                .await
+            })
+        };
+        // The call failed once and is now asleep in the first network step.
+        while sends.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        wait.stop();
+        let ended = tokio::time::timeout(Duration::from_secs(5), call).await;
+        crate::retry::set_process_sleeper(None);
+        assert!(
+            ended.is_ok(),
+            "the stop did not wake the call asleep in its network step"
+        );
+        assert_eq!(
+            sends.load(Ordering::SeqCst),
+            1,
+            "nothing was sent after the stop"
+        );
     }
 
     #[tokio::test]

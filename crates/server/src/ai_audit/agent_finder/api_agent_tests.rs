@@ -3027,3 +3027,54 @@ async fn a_finder_turn_is_the_providers_own_answer_on_a_meter_that_counts_only_t
         "the finder's turn was a provider answer"
     );
 }
+
+/// A stop wakes the agent finder in the middle of a network-wait step (EM review round 2): the
+/// step does not run out first, and no request follows the stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_wakes_the_finder_asleep_in_a_network_step() {
+    let control = Arc::new(crate::operator_stop::RunControl::new());
+    let wire = ScriptedWire::new(
+        (0..(4 + NETWORK_WAIT_STEPS.len()))
+            .map(|_| connection_reset())
+            .collect(),
+    );
+    let dyn_wire: Arc<dyn FinderWire> = wire.clone();
+    // The three quick retries pass at once; the fourth pause, the first network step, sleeps for
+    // ever unless something wakes it.
+    let paused = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let pause: PauseFn = Arc::new(move |_d| {
+        if paused.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 {
+            Box::pin(async {})
+        } else {
+            Box::pin(std::future::pending())
+        }
+    });
+    let agent = crate::operator_stop::with_run_control(control.clone(), async {
+        ApiPieceAgent::new(MODEL, "sk-test-not-a-real-key")
+            .with_wire(dyn_wire)
+            .with_pause(pause)
+            .with_meter(Arc::new(UsageMeter::default()))
+    })
+    .await;
+    let room = room();
+    let limits = limits();
+    let stopper = {
+        let (control, wire) = (control.clone(), wire.clone());
+        tokio::spawn(async move {
+            // The first send and the three quick retries went; it is asleep in the first step.
+            while wire.calls() < 4 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            control.stop().await;
+        })
+    };
+    let run =
+        tokio::time::timeout(Duration::from_secs(5), agent.run(&room, "Review.", &limits)).await;
+    stopper.abort();
+    assert!(
+        run.is_ok(),
+        "the stop did not wake the finder asleep in its network step"
+    );
+    assert_eq!(wire.calls(), 4, "a request followed the stop");
+}

@@ -415,9 +415,23 @@ impl ApiPieceAgent {
     }
 
     async fn wait(&self, d: Duration) {
-        match &self.pause {
-            Some(pause) => pause(d).await,
-            None => tokio::time::sleep(d).await,
+        let pause = async {
+            match &self.pause {
+                Some(pause) => pause(d).await,
+                None => tokio::time::sleep(d).await,
+            }
+        };
+        // A stop (the operator's, or the run's outage stop) wakes the wait mid-step, so a
+        // stopped run never sits out an 8 minute step (EM review round 2). The caller checks the
+        // stop right after and sends nothing more.
+        match &self.control {
+            Some(control) => {
+                tokio::select! {
+                    () = pause => {}
+                    () = control.network_wait().until_stopped() => {}
+                }
+            }
+            None => pause.await,
         }
     }
 
