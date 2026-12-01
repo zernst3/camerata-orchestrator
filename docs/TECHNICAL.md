@@ -4905,7 +4905,7 @@ problems never reads as one cause. Then:
 The finder stage is priced from a token fit (#693, #715): for each of the four kinds of token a piece
 uses (fresh input, cache reads, cache writes, output), tokens for each 1,000 counted lines (the one
 counted line of section 6j) and tokens for each piece, priced at the configured finder model's API
-prices from the model registry (cache writes at the five minute price), plus a dollar figure for each
+prices from the model registry (cache writes at the five minute price; a model with a long-prompt tier is priced at that tier, because a piece's prompt is above its threshold, so the estimate errs high for a piece too small to reach it), plus a dollar figure for each
 joints call, with a low and a high multiple for the range (`AGENT_FINDER_*` in
 `crates/ui-core/src/scan.rs`). Because the constants are tokens, a price change needs no refit.
 `AGENT_FINDER_POOLED_FIT` is fitted on every recorded piece; `AGENT_FINDER_MODEL_FITS` holds a fit of
@@ -4913,7 +4913,7 @@ its own for each model whose pieces clear the bar (16 pieces from at least 2 fix
 data in the fit record). A model below the bar, a model the registry cannot price and a caller that
 names no model get the pooled fit (at the model's prices, or the default finder model's), and the
 estimate is marked `less_certain`: the app's model line and the command line pre-flight then say
-"less certain". `preflight::agent_finder_pricing` is the one place that picks the fit and the
+why ("few recorded inspections used it, so this estimate uses the shared figures priced at its rates"). A model the registry cannot price is named as priced at the default finder model's prices (`default_prices`). A dated snapshot id finds its base model's fit. `preflight::agent_finder_pricing` is the one place that picks the fit and the
 prices; the pre-flight, the app's priced size (`POST /api/onboard/preflight`, for the active
 project's Finder model) and the ceiling all price through it. The fits are made on counted lines,
 each piece weighted by its counted lines so that small forced pieces do not set the per-piece

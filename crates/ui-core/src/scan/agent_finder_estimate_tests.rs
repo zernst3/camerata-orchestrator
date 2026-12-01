@@ -1,5 +1,5 @@
 //! The agent finder's pre-flight figures: the token fit of design section 7 priced at the finder
-//! model's prices, the range, and the pieces table.
+//! model's prices, the range and the pieces table.
 
 use super::*;
 
@@ -80,6 +80,30 @@ fn a_model_with_its_own_fit_is_priced_on_it() {
     assert!(!e.less_certain);
     assert_ne!(fit, AGENT_FINDER_POOLED_FIT);
     assert!((e.expected_usd - estimate(&[piece("acme", 10, 2_000)]).expected_usd).abs() > 1e-6);
+}
+
+/// A dated snapshot id finds its base model's fit, as it finds its base model's prices.
+#[test]
+fn a_dated_model_id_finds_its_models_fit() {
+    let (model, fit) = AGENT_FINDER_MODEL_FITS[0];
+    let dated = format!("{model}-20261001");
+    assert_eq!(agent_finder_model_fit(&dated), Some(&fit));
+    let own = AgentFinderPricing {
+        model: Some(&dated),
+        prices: PRICES,
+    };
+    assert!(!own.less_certain());
+}
+
+/// An unpriced model's line says whose prices were used.
+#[test]
+fn an_unpriced_model_line_names_the_prices_used() {
+    let line = inspection_run::agent_model_line("acme-unpriced", true, true);
+    assert!(
+        line.starts_with("Priced at the default Finder model's API prices"),
+        "{line}"
+    );
+    assert!(!line.contains("Priced for"), "{line}");
 }
 
 /// GitHub #715: a model below the bar, and a caller that names no model, get the pooled fit at

@@ -31,6 +31,7 @@ fn agent_figure() -> EstimateBlock {
             high_usd: 7.56,
             // The default Finder model has too few recorded runs of its own (GitHub #715).
             less_certain: true,
+            default_prices: false,
         }],
         &[],
         "Claude Opus 5.5",

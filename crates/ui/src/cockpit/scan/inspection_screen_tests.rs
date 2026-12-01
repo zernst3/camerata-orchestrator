@@ -479,7 +479,7 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
         "{estimate}"
     );
     assert!(
-        estimate.contains("Few recorded runs used this model, so the figure is less certain."),
+        estimate.contains("Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates."),
         "{estimate}"
     );
     assert!(!estimate.contains("most likely"), "{estimate}");

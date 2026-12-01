@@ -229,6 +229,9 @@ pub struct AgentFinderWire {
     /// the pooled fit at its prices and is less certain (GitHub #715).
     #[serde(default)]
     pub less_certain: bool,
+    /// The registry has no prices for the Finder model, so the default model's prices were used.
+    #[serde(default)]
+    pub default_prices: bool,
 }
 
 /// The request body of `POST /api/onboard/preflight`.
@@ -376,8 +379,12 @@ pub fn agent_finder_pieces(
 /// at the default finder model's prices ([`crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL`]).
 pub fn agent_finder_pricing(model: Option<&str>) -> camerata_ui_core::scan::AgentFinderPricing<'_> {
     use camerata_ui_core::scan::{AgentFinderPricing, FinderTokenPrices};
+    // A finder turn on a piece carries a prompt above any long-prompt tier threshold, so a model
+    // with such a tier is priced at it (the fit stays tokens; only the prices are applied). This
+    // errs high for a piece too small to reach the tier, the safe side for the estimate and the
+    // ceiling.
     let prices_of = |id: &str| {
-        camerata_llm::model_registry::rates_for(id, 0).map(|r| FinderTokenPrices {
+        camerata_llm::model_registry::rates_for(id, u64::MAX).map(|r| FinderTokenPrices {
             input: r.input,
             cache_read: r.cache_read,
             cache_write: r.cache_write_5m,
@@ -439,6 +446,7 @@ fn agent_finder_wire(facts: &RepoScanFacts, finder_model: Option<&str>) -> Agent
         low_usd: e.low_usd,
         high_usd: e.high_usd,
         less_certain: e.less_certain,
+        default_prices: e.default_prices,
     }
 }
 
@@ -688,7 +696,7 @@ mod tests {
     #[test]
     fn an_estimate_with_no_model_is_the_pooled_fit_at_the_default_finder_models_prices() {
         use crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL;
-        let rates = camerata_llm::model_registry::rates_for(DEFAULT_FINDER_MODEL, 0)
+        let rates = camerata_llm::model_registry::rates_for(DEFAULT_FINDER_MODEL, u64::MAX)
             .expect("the default finder model is priced");
         for pricing in [
             agent_finder_pricing(None),
@@ -718,5 +726,24 @@ mod tests {
         assert_eq!(own_pricing.model, Some(own));
         assert!(!own_pricing.less_certain());
         assert!((own_pricing.prices.output - own_rates.output).abs() < 1e-15);
+    }
+
+    /// GitHub #693: a model with a long-prompt tier is priced at that tier, because a piece's
+    /// prompt is above its threshold. Haiku 5.5 is that model today.
+    #[test]
+    fn a_model_with_a_long_prompt_tier_is_priced_at_the_long_tier() {
+        let id = "claude-haiku-5-5";
+        let short = camerata_llm::model_registry::rates_for(id, 0).expect("priced");
+        let long = camerata_llm::model_registry::rates_for(id, u64::MAX).expect("priced");
+        assert!(long.input > short.input, "the model has a long-prompt tier");
+        let p = agent_finder_pricing(Some(id));
+        assert!(
+            (p.prices.input - long.input).abs() < 1e-15,
+            "{:?}",
+            p.prices
+        );
+        assert!((p.prices.output - long.output).abs() < 1e-15);
+        assert!((p.prices.cache_read - long.cache_read).abs() < 1e-15);
+        assert!((p.prices.cache_write - long.cache_write_5m).abs() < 1e-15);
     }
 }

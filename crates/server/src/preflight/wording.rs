@@ -399,15 +399,21 @@ pub fn build_agent_finder(
         total.expected_usd, total.low_usd, total.high_usd
     )
     .ok();
+    let pricing = crate::preflight::agent_finder_pricing(Some(finder_model));
     writeln!(
         out,
-        "  the range is {AGENT_FINDER_LOW_FACTOR} to {AGENT_FINDER_HIGH_FACTOR} times the figure. It is priced for {finder_model} at its API prices, from the tokens recorded runs used"
+        "  the range is {AGENT_FINDER_LOW_FACTOR} to {AGENT_FINDER_HIGH_FACTOR} times the figure. {}, from the tokens recorded runs used",
+        if pricing.model.is_none() {
+            format!("It is priced at the default finder model's API prices (no prices are known for {finder_model})")
+        } else {
+            format!("It is priced for {finder_model} at its API prices")
+        }
     )
     .ok();
-    if crate::preflight::agent_finder_pricing(Some(finder_model)).less_certain() {
+    if pricing.less_certain() {
         writeln!(
             out,
-            "  few recorded runs used {finder_model}, so the figure is less certain"
+            "  less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates"
         )
         .ok();
     }
@@ -1106,9 +1112,9 @@ mod tests {
             pooled.text
         );
         assert!(
-            pooled.text.contains(&format!(
-                "few recorded runs used {FINDER}, so the figure is less certain"
-            )),
+            pooled.text.contains(
+                "less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates"
+            ),
             "{}",
             pooled.text
         );

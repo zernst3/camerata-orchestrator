@@ -20,7 +20,7 @@
 //! - Fixtures used: faktura, hearth and supabase-portal-fixture ([`FIT_FIXTURES`]).
 //! - Hold-outs left out: never fitted, never opened. The list is the union of the fixture
 //!   registry's hold-outs and the sweep script's ([`HOLD_OUTS`]: tutorly, lumen, membersclub and
-//!   every ho-* fixture), kept as one list in the registry (`_fixtures.json`, `role: holdout`).
+//!   every ho-* fixture), kept as one list in the fixture registry.
 //! - Pieces per model: claude-fable-5-2 42 (three fixtures), claude-opus-5-5 4 (three fixtures),
 //!   claude-sonnet-5-5 1 (one fixture). [`the_pieces_per_model_are_as_recorded`] holds these.
 //! - Joints calls are NOT in the table, so the fitted estimate excludes them; the joints figure
@@ -47,7 +47,9 @@
 //!   writes at the API's five minute price), through `camerata_llm::llm::usage_cost_usd`. Its
 //!   estimate is the fit of that model (its own, or the pooled one) at the same prices, through
 //!   `camerata_server::preflight::agent_finder_pricing`, the function the pre-flight, the app and
-//!   the ceiling price through. The finder is not batched, so no batch discount applies.
+//!   the ceiling price through. A model with a long-prompt tier (Haiku 5.5) is priced at that tier:
+//!   a piece's prompt is above the threshold, and the fit stays tokens while prices are applied.
+//!   The finder is not batched, so no batch discount applies.
 
 use camerata_llm::llm::{usage_cost_usd, CacheTtl, CallUsage, PriceBasis};
 use camerata_server::ai_audit::agent_finder::PieceLimits;

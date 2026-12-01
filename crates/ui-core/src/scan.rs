@@ -1733,11 +1733,19 @@ impl FinderTokens {
     }
 }
 
+/// `id` without a trailing `-YYYYMMDD` date, when it has one.
+fn undated(id: &str) -> Option<&str> {
+    let (base, suffix) = id.rsplit_once('-')?;
+    (suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
 /// The token fit of `model`, when it has one of its own.
 pub fn agent_finder_model_fit(model: &str) -> Option<&'static AgentFinderTokenFit> {
     AGENT_FINDER_MODEL_FITS
         .iter()
-        .find(|(id, _)| *id == model.trim())
+        // A dated snapshot id has its base model's fit, as it has its base model's prices
+        // (`camerata_llm::model_registry::registry_entry_for`).
+        .find(|(id, _)| *id == model.trim() || Some(*id) == undated(model.trim()))
         .map(|(_, fit)| fit)
 }
 
@@ -1814,6 +1822,9 @@ pub struct AgentFinderEstimate {
     pub high_usd: f64,
     /// The finder model has no token fit of its own ([`AgentFinderPricing::less_certain`]).
     pub less_certain: bool,
+    /// The prices are the default finder model's because the registry has no prices for the
+    /// model that was asked for ([`AgentFinderPricing::model`] is `None`).
+    pub default_prices: bool,
 }
 
 /// The agent finder's estimate for the pieces of ONE repository, priced by `pricing`: for each
@@ -1852,6 +1863,7 @@ pub fn estimate_agent_finder(
         low_usd: expected_usd * AGENT_FINDER_LOW_FACTOR,
         high_usd: expected_usd * AGENT_FINDER_HIGH_FACTOR,
         less_certain: pricing.less_certain(),
+        default_prices: pricing.model.is_none(),
     }
 }
 
@@ -1865,6 +1877,7 @@ pub fn sum_agent_finder(parts: &[AgentFinderEstimate]) -> AgentFinderEstimate {
         low_usd: parts.iter().map(|p| p.low_usd).sum(),
         high_usd: parts.iter().map(|p| p.high_usd).sum(),
         less_certain: parts.iter().any(|p| p.less_certain),
+        default_prices: parts.iter().any(|p| p.default_prices),
     }
 }
 

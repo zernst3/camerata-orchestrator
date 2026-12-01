@@ -138,7 +138,7 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
                  them (the lines the inspection reads, blank lines left out). Earlier runs show how much model work a piece of that size \
                  takes. The figure prices that work at the API prices of the Finder model you \
                  pick, so it changes with the model. When few earlier runs used that model, the \
-                 figure rests on the runs of every model and the screen says it is less certain. \
+                 figure rests on the runs of every model and the screen says why it is less certain: few earlier inspections used that model. \
                  A repository cut into two or more pieces also \
                  gets one joints call, which looks across the pieces.",
                 "When the sizes cannot be read, the screen says the estimate is not available \

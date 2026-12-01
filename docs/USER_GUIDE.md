@@ -1496,8 +1496,8 @@ figure is the finder stage's; the token and pass counts in the headline stay the
 figures; the group review and the fix stage are extra. The estimate is priced for the Finder model
 picked: recorded runs show how many tokens a piece uses for each 1,000 counted lines and for the piece
 itself, and those tokens are priced at that model's API prices, so the figure changes with the model.
-When few recorded runs used the model, the figure uses the runs of every model and says it is less
-certain ("Few recorded runs used this model, so the figure is less certain."). The finder stage is not
+When few recorded runs used the model, the figure uses the runs of every model and says why it is less
+certain ("Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates."). A model the registry has no prices for is priced at the default Finder model's prices, and the line says so. The finder stage is not
 batched: every piece is a live conversation, so `--batch` does not apply to it (the command line
 says so).
 

@@ -153,6 +153,9 @@ pub struct AgentRepoFigure {
     /// The Finder model has too few recorded runs for a fit of its own, so the figure is less
     /// certain (`camerata_ui_core::scan::AgentFinderEstimate::less_certain`).
     pub less_certain: bool,
+    /// The registry has no prices for the Finder model, so the figure uses the default finder
+    /// model's prices.
+    pub default_prices: bool,
 }
 
 /// The Agent finder's estimate as the screen shows it.
@@ -255,7 +258,11 @@ pub fn agent_estimate_view(
         } else {
             format!("about {}", money(expected))
         },
-        model_line: agent_model_line(finder_model, figures.iter().any(|f| f.less_certain)),
+        model_line: agent_model_line(
+            finder_model,
+            figures.iter().any(|f| f.less_certain),
+            figures.iter().any(|f| f.default_prices),
+        ),
         calls: format!(
             "{}, {}",
             plural(pieces, "piece", "pieces"),
@@ -271,17 +278,22 @@ pub fn agent_estimate_view(
 /// use fitted on recorded runs, priced at that model's API prices. When few recorded runs used the
 /// model (`less_certain`), the figure rests on the runs of every model and the line says it is less
 /// certain.
-pub fn agent_model_line(finder_model: &str, less_certain: bool) -> String {
-    if less_certain {
-        format!("Priced for {finder_model} at its API prices. {AGENT_ESTIMATE_LESS_CERTAIN}")
+pub fn agent_model_line(finder_model: &str, less_certain: bool, default_prices: bool) -> String {
+    let base = if default_prices {
+        format!("Priced at the default Finder model's API prices (no prices are known for {finder_model}).")
     } else {
         format!("Priced for {finder_model} at its API prices.")
+    };
+    if less_certain {
+        format!("{base} {AGENT_ESTIMATE_LESS_CERTAIN}")
+    } else {
+        base
     }
 }
 
 /// The sentence the Agent finder's estimate adds when few recorded runs used the Finder model.
 pub const AGENT_ESTIMATE_LESS_CERTAIN: &str =
-    "Few recorded runs used this model, so the figure is less certain.";
+    "Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates.";
 
 /// The Engine finder's scope line under its estimate: what the figure is priced over.
 pub fn engine_scope_line(incremental: bool) -> &'static str {
@@ -305,6 +317,7 @@ mod tests {
             low_usd: usd * 0.6,
             high_usd: usd * 1.8,
             less_certain: false,
+            default_prices: false,
         }
     }
 
@@ -380,7 +393,7 @@ mod tests {
         };
         assert_eq!(
             text.model_line,
-            "Priced for Claude Opus 5.5 at its API prices. Few recorded runs used this model, so the figure is less certain."
+            "Priced for Claude Opus 5.5 at its API prices. Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates."
         );
     }
 
