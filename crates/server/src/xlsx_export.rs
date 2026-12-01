@@ -113,6 +113,13 @@ pub struct FindingRow {
     path: String,
     line: usize,
     rule_id: String,
+    /// #616 and #696: the library rule this row's finder-named rule id was fitted to, empty for
+    /// every other row (and so absent from the file). The row keeps its own `rule_id`; every
+    /// surface that names or counts a row's rule (the Rules columns, a Fix's rules, its ticket,
+    /// the rules with problems and the release gate's recount of them) reads
+    /// [`Self::counted_rule_id`], so a fitted row counts under its library rule everywhere.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    fitted_rule_id: String,
     /// The package of a dependency advisory row (empty for any other row): part of the place key.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     place_subject: String,
@@ -552,7 +559,19 @@ fn partition_rows_for(
         // entry of its own gets its real semantic category and, when the P3 class fallback
         // grounds its citation, a human-readable title too — see those functions' doc comments.
         let category = category_for_finding(f, corpus);
-        let title = title_for_finding(f, corpus);
+        // #696: a finding fitted to a library rule is named by that rule, as it counts under it.
+        let fitted_rule_id = crate::rule_fit::fitted_rule(f)
+            .unwrap_or_default()
+            .to_string();
+        let title = if fitted_rule_id.is_empty() {
+            title_for_finding(f, corpus)
+        } else {
+            // The title the library rule's own rows print (`title_for_finding` of a corpus rule).
+            corpus
+                .and_then(|c| c.get_by_id(&fitted_rule_id))
+                .map(|r| r.title.clone())
+                .unwrap_or_else(|| crate::client_text::plain_rule_name(&fitted_rule_id))
+        };
         let chosen_option_for_rule = chosen_options
             .get(&f.rule_id.to_ascii_uppercase())
             .map(String::as_str);
@@ -678,6 +697,7 @@ fn partition_rows_for(
             path: f.path.clone(),
             line: f.line,
             rule_id: f.rule_id.clone(),
+            fitted_rule_id,
             place_subject: crate::review_tree::place_subject(f).to_string(),
             category,
             bucket,
@@ -1299,6 +1319,23 @@ enum KindSheet {
     Coverage,
 }
 
+impl FindingRow {
+    /// The rule this row is named by and counts under: the library rule it was fitted to (#616,
+    /// #696), else its own. The ONE reading for every surface that lists or counts a row's rule.
+    pub(crate) fn counted_rule_id(&self) -> &str {
+        if self.fitted_rule_id.is_empty() {
+            &self.rule_id
+        } else {
+            &self.fitted_rule_id
+        }
+    }
+
+    /// The finder's own name for a row fitted to a library rule; `None` for any other row.
+    pub(crate) fn fitted_from(&self) -> Option<&str> {
+        (!self.fitted_rule_id.is_empty()).then_some(self.rule_id.as_str())
+    }
+}
+
 impl crate::review_tree::PlaceRow for FindingRow {
     fn place_subject(&self) -> &str {
         &self.place_subject
@@ -1347,7 +1384,21 @@ pub(crate) struct CountRow {
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
     pub rule_id: String,
+    /// The library rule the row was fitted to (#696), empty for any other row: see
+    /// [`Self::counted_rule_id`]. The place key keeps the row's own `rule_id`.
+    pub fitted_rule_id: String,
     pub place_subject: String,
+}
+
+impl CountRow {
+    /// The rule the row counts under, as [`FindingRow::counted_rule_id`].
+    pub fn counted_rule_id(&self) -> &str {
+        if self.fitted_rule_id.is_empty() {
+            &self.rule_id
+        } else {
+            &self.fitted_rule_id
+        }
+    }
 }
 
 impl crate::review_tree::PlaceRow for CountRow {
@@ -1466,6 +1517,7 @@ pub(crate) fn counting_view(
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             rule_id: r.rule_id.clone(),
+            fitted_rule_id: r.fitted_rule_id.clone(),
             place_subject: r.place_subject.clone(),
         })
         .collect();
@@ -2201,7 +2253,15 @@ fn build_coverage_rows(
                 .flat_map(|f| f.also_locations.iter())
                 .filter(|l| &l.rule_id == rid)
                 .count();
-            let mut findings_count = primary_rows + absorbed_sites;
+            // #616: a finding the finder named itself that was fitted to this rule is grouped
+            // under it, so the rule found it: it can never read "Clean" beside that finding.
+            let fitted_rows = report
+                .findings
+                .iter()
+                .filter(|f| crate::rule_fit::fitted_rule(f) == Some(rid.as_str()))
+                .filter(|f| !crate::report_export::is_ruled_out(dispositions, f))
+                .count();
+            let mut findings_count = primary_rows + absorbed_sites + fitted_rows;
             if findings_count == 0 {
                 findings_count = report
                     .findings

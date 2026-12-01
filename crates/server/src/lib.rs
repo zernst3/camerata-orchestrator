@@ -185,6 +185,7 @@ pub mod provider_policy;
 pub mod rate_limit;
 pub mod release_gate;
 pub mod review_flags;
+pub mod rule_fit;
 /// W1: the pipeline-integrity ledger — per-rule "did it actually run" tracking and
 /// per-stage row-accounting, so a rule that never ran can never be reported as
 /// "verified clean" and a row that vanishes between pipeline stages can never go
@@ -2872,6 +2873,21 @@ async fn onboard_audit(
                 review_backend,
                 Some(state.usage_ledger.clone()),
             );
+            // Rule fit (#616), before the group reviewer so a fitted finding is read with its
+            // library rule's group. A failed judge call is a failed part, and an id left not
+            // judged holds the run until a recheck has had it judged.
+            crate::rule_fit::judge::fit_invented_rules(
+                &mut report,
+                &llm,
+                &review_controls,
+                corpus.as_ref(),
+                &selected,
+                review_backend == crate::llm::Backend::Cli,
+                false,
+                None,
+                Some((&state.transcripts, SCAN_AUDIT_KEY)),
+            )
+            .await;
             crate::ai_audit::group_review::review_scan_report(
                 &mut report,
                 &llm,
@@ -3341,6 +3357,10 @@ pub(crate) async fn start_audit_job(
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {
                             store.add_note(&notice);
                         }
+                        // So does the rule fit judge (#616).
+                        if let Some(notice) = store.hold_rule_fit_model(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
                         // The group reviewer stays on the model the run started with.
                         // A project setting that is only the built-in default is no pick of
                         // its own (every new project is seeded with it).
@@ -3697,6 +3717,21 @@ pub(crate) async fn start_audit_job(
                 Box::pin(crate::checkpoint::with_run_checkpoints(
                     run_store.as_ref().map(|s| s.checkpoint_dir()),
                     crate::prompt_frame::with_seed(token_seed, async {
+                        // Rule fit (#616), before the group reviewer so a fitted finding is
+                        // read with its library rule's group. A failed judge call is a failed
+                        // part, and an id left not judged holds the run.
+                        crate::rule_fit::judge::fit_invented_rules(
+                            &mut report,
+                            model_seam,
+                            &review_controls,
+                            corpus.as_ref(),
+                            &selected,
+                            llm_backend == crate::llm::Backend::Cli,
+                            mode == crate::ai_audit::ScanMode::Batch,
+                            Some((&body_jobs, &body_jid)),
+                            Some((&transcripts, SCAN_AUDIT_KEY)),
+                        )
+                        .await;
                         crate::ai_audit::group_review::review_scan_report(
                             &mut report,
                             model_seam,

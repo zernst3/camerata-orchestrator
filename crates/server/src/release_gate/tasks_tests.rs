@@ -1154,3 +1154,43 @@ fn the_word_is_written_once_and_every_surface_is_built_from_it() {
         );
     }
 }
+
+/// #616 and #696: a Task of one rule is named by the rule its Fixes count under. A Fix whose only
+/// row in its repository was fitted to a library rule has the library rule as its main rule, so
+/// the Task is of that rule, and the gate's check of the Task reads each row's counted rule, not
+/// the made-up id the row keeps.
+#[test]
+fn a_task_of_one_rule_holds_a_fix_whose_row_was_fitted_to_that_rule() {
+    use crate::rule_fit::{FitBy, FitOutcome, RuleFitBlock, RuleFitDecision};
+    const RULE: &str = "ARCH-UNBOUNDED-QUERY-1";
+    const MADE_UP: &str = "AI-PAGINATION-ABSENT";
+    let mut report = scan_report();
+    report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
+    report.findings = vec![
+        row("acme/web", RULE, "src/list.rs", 61, "medium"),
+        row("acme/api", MADE_UP, "src/orders.rs", 40, "medium"),
+    ];
+    report.assign_site_keys();
+    let mut block = RuleFitBlock::default();
+    block.set(RuleFitDecision {
+        invented_id: MADE_UP.to_string(),
+        outcome: FitOutcome::Fit,
+        rule_id: RULE.to_string(),
+        reason: "the finding is what the rule is about".to_string(),
+        by: FitBy::Model,
+        model: "claude-sonnet-5-5".to_string(),
+        effort: "medium".to_string(),
+    });
+    crate::rule_fit::finish(&mut report, block);
+    let (entries, released) = entries_of(package_for(report));
+    let same = &tasks_by_kind(&entries)["same_rule"];
+    assert_eq!(same.len(), 1, "{same:?}");
+    assert_eq!(same[0]["rule_id"], RULE);
+    assert_eq!(fix_ids(&same[0]).len(), 2);
+    let problems = counts_problems(&entries, &released);
+    assert!(
+        !problems.iter().any(|p| p.message.contains("of one rule")),
+        "{}",
+        messages(&problems)
+    );
+}

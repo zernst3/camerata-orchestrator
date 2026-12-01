@@ -612,6 +612,7 @@ mod tests {
             decided: String::new(),
             waiting: String::new(),
             rule_id: rule.to_string(),
+            counted_rule_id: rule.to_string(),
             rule_title: format!("Title of {rule}"),
             rule_known: true,
             citation: String::new(),

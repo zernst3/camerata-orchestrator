@@ -197,6 +197,7 @@ impl Respond for StepModelsReply {
             "calibration" => ("step_models", "calibration"),
             "fix" => ("step_models", "fix"),
             "group_review" => ("review", "group_review_model"),
+            "rule_fit" => ("review", "rule_fit_model"),
             "duplicate_check" => ("review", "dup_check_model"),
             "clone_judge" => ("review", "clone_judge_model"),
             other => panic!("unknown step {other}"),

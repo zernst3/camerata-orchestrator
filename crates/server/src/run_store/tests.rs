@@ -3663,6 +3663,7 @@ fn a_changed_clone_judge_pick_is_put_back_to_the_saved_one_with_a_note() {
         build: engine_pin::BuildId::clean_test_build(),
         corpus_version: String::new(),
         clone_judge_model: "judge-a".to_string(),
+        rule_fit_model: String::new(),
     };
     let mut none = crate::cost_cap::RunControls::default();
     assert!(pin.hold_clone_judge_model(&mut none).is_some());

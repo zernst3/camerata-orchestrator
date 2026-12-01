@@ -1393,7 +1393,15 @@ pub fn build_report_json_with_counts(
         matched_rule_ids_by_category
             .entry(category_for_finding(f, corpus))
             .or_default()
-            .insert(f.rule_id.clone());
+            .insert(crate::rule_fit::grouping_rule_id(f).to_string());
+        // A row fitted to a library rule counts that rule in the rule's OWN area too, which is
+        // not the area of the finder's made-up name: the rule's clean count reads that area.
+        if let Some(lib) = crate::rule_fit::fitted_rule(f) {
+            matched_rule_ids_by_category
+                .entry(category_for(lib, corpus))
+                .or_default()
+                .insert(lib.to_string());
+        }
         for also_id in &f.also_matches {
             matched_rule_ids_by_category
                 .entry(category_for(also_id, corpus))
@@ -1432,7 +1440,7 @@ pub fn build_report_json_with_counts(
             let f = entry.0;
             let disposition = entry.1;
             let severity = entry.3.as_str();
-            rule_ids_with_findings.insert(f.rule_id.clone());
+            rule_ids_with_findings.insert(crate::rule_fit::grouping_rule_id(f).to_string());
             // `Confirmed` is still open: the auditor has established that the finding is real,
             // which is the opposite of it having been dealt with. Omitting it here would let a
             // fully-reviewed scan of real criticals report its category as "Clean".
@@ -1544,7 +1552,7 @@ pub fn build_report_json_with_counts(
     let rule_ids_with_any_finding: std::collections::HashSet<String> = code_findings
         .iter()
         .flat_map(|(f, _, _, _)| {
-            std::iter::once(f.rule_id.clone())
+            std::iter::once(crate::rule_fit::grouping_rule_id(f).to_string())
                 .chain(f.also_matches.iter().cloned())
                 .chain(f.also_locations.iter().map(|l| l.rule_id.clone()))
                 // A source collapsed into the row fired under its own rule at this place, and a
@@ -1981,7 +1989,7 @@ pub fn build_report_json_with_counts(
                 place: format!(
                     "{} ({})",
                     crate::xlsx_export::vocabulary::place_text(&f.repo, &f.path, f.line),
-                    f.rule_id
+                    f.counted_rule_id
                 ),
                 rule_id: f.rule_id.clone(),
                 severity: f.severity.clone(),
@@ -1991,7 +1999,7 @@ pub fn build_report_json_with_counts(
                 impact: fix
                     .map(|x| x.why_business.clone())
                     .filter(|t| !t.is_empty())
-                    .or_else(|| business_impact_for_rule(&f.rule_id).map(str::to_string)),
+                    .or_else(|| business_impact_for_rule(&f.counted_rule_id).map(str::to_string)),
             }
         })
         .collect();

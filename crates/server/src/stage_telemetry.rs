@@ -56,11 +56,14 @@ pub enum Stage {
     /// The possible-duplicate check: one model call per file of candidate pairs
     /// (`possible_duplicate::check`).
     DuplicateCheck,
+    /// The rule fit judge: one model call for every ten finder-named ids the engine could not
+    /// match to a library rule (`rule_fit::judge`).
+    RuleFit,
 }
 
 impl Stage {
     /// Every stage, in pipeline order (the order the table prints).
-    pub const ALL: [Stage; 10] = [
+    pub const ALL: [Stage; 11] = [
         Stage::ScanPass,
         Stage::Alternatives,
         Stage::DetailRegeneration,
@@ -71,6 +74,7 @@ impl Stage {
         Stage::CloneJudge,
         Stage::Finder,
         Stage::DuplicateCheck,
+        Stage::RuleFit,
     ];
 
     /// The short name the table and the logs use.
@@ -86,6 +90,7 @@ impl Stage {
             Stage::CloneJudge => "clone-judge",
             Stage::Finder => "finder",
             Stage::DuplicateCheck => "duplicate-check",
+            Stage::RuleFit => "rule-fit",
         }
     }
 }

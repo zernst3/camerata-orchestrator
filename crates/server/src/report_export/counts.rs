@@ -397,8 +397,9 @@ pub(crate) fn counts_of(
             p.beside_ruled_out += 1;
         }
     }
+    // A row fitted to a library rule counts under that rule (#696), as the gate recounts it.
     let distinct_rules: std::collections::BTreeSet<&str> =
-        problem_rows.iter().map(|r| r.rule_id.as_str()).collect();
+        problem_rows.iter().map(|r| r.counted_rule_id()).collect();
     other.rules_with_problems = distinct_rules.len();
 
     let mut fixes = fixes;

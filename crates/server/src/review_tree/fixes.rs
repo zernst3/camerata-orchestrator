@@ -75,7 +75,8 @@ pub struct FixNode {
     pub members: Vec<String>,
     /// The union of the members' places, sorted.
     pub places: Vec<FixPlace>,
-    /// Every rule id of the members' rows, sorted.
+    /// Every rule id of the members' rows, sorted. A row whose invented id fits a library rule
+    /// (#616) is listed by that rule.
     pub rules: Vec<String>,
     /// The Fixes this one shares a place with and does not contain.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -287,7 +288,10 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
                 .unwrap_or(3),
             mergeable: !is_dependency && !places.is_empty(),
             places,
-            rules: rows.iter().map(|f| f.rule_id.clone()).collect(),
+            rules: rows
+                .iter()
+                .map(|f| crate::rule_fit::grouping_rule_id(f).to_string())
+                .collect(),
         });
     }
 
@@ -532,7 +536,7 @@ fn split_by_repo(fixes: Vec<FixNode>, rows_of: &HashMap<&str, Vec<&Finding>>) ->
                     .collect(),
                 rules: rows
                     .iter()
-                    .map(|(_, f)| f.rule_id.clone())
+                    .map(|(_, f)| crate::rule_fit::grouping_rule_id(f).to_string())
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect(),

@@ -37,6 +37,10 @@ struct Scripted {
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(LlmResponse {
             reported_model: None,
@@ -74,6 +78,10 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -294,6 +302,7 @@ fn args(repo: &Path, export: &Path, client_engagement: bool) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -850,6 +859,7 @@ async fn recheck(
         Some(export.to_path_buf()),
         None,
         Some(5),
+        false,
         &camerata_server::credentials::MemoryCredentialStore::new(),
         Seams {
             resume: None,
@@ -1306,6 +1316,7 @@ fn a_recheck_that_makes_no_call_never_asks_the_credential_store() {
                 Some(export),
                 None,
                 reask,
+                false,
             ))
             .await
             .expect("the recheck passes with no key anywhere");
@@ -1324,6 +1335,7 @@ fn a_recheck_that_makes_no_call_never_asks_the_credential_store() {
                 Some(saved.out.path().join("direct.zip")),
                 None,
                 reask,
+                false,
             ))
             .await;
             camerata_server::credentials::forbid_reads_for_tests(false);
@@ -1401,6 +1413,10 @@ struct JudgeScript {
 #[async_trait]
 impl LlmPort for JudgeScript {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let ids = judge_ids(&req);
         if ids.is_empty() {
             return self.inner.complete(req).await;
@@ -1430,6 +1446,10 @@ impl LlmPort for JudgeScript {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -1448,6 +1468,10 @@ struct ReaskModel {
 #[async_trait]
 impl LlmPort for ReaskModel {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let ids = judge_ids(&req);
         self.asked.lock().unwrap().push(ids.clone());
         Ok(LlmResponse {
@@ -1471,6 +1495,10 @@ impl LlmPort for ReaskModel {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -1621,6 +1649,7 @@ async fn recheck_with(
         Some(export.to_path_buf()),
         None,
         reask,
+        false,
         &camerata_server::credentials::MemoryCredentialStore::new(),
         Seams {
             resume: None,
@@ -1777,6 +1806,7 @@ fn the_recheck_plan_is_read_only_and_prints_counts_only() {
             &run.saved.run_id,
             &[run.saved.repo.path().to_path_buf()],
             Some(5),
+            false,
         ))
         .await;
         camerata_server::credentials::forbid_reads_for_tests(false);

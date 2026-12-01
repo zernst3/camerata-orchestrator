@@ -394,9 +394,13 @@ pub(super) fn recount(
     c.review.review_budget = report.counts.review.review_budget;
     c.review.every_critical_and_unsure_decided =
         report.counts.review.every_critical_and_unsure_decided;
+    // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows
         .iter()
-        .map(|r| text(r, "rule_id"))
+        .map(|r| match text(r, "fitted_rule_id") {
+            fitted if !fitted.is_empty() => fitted,
+            _ => text(r, "rule_id"),
+        })
         .collect::<BTreeSet<_>>()
         .len();
     Ok(c)

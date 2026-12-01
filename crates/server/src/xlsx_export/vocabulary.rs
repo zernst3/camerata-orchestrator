@@ -952,6 +952,12 @@ pub fn more_in_sheet(n: usize, sheet: &str) -> String {
     crate::report_export::counts_prose::more_line(n, &format!("more in the {sheet} sheet"))
 }
 
+/// The Rule ids entry of a row the finder filed under a name of its own that was then grouped
+/// with a library rule (#696): the library rule, with the finder's name as detail.
+pub fn fitted_rule_ids(library_rule: &str, own_name: &str) -> String {
+    format!("{library_rule} (filed by the finder as {own_name})")
+}
+
 /// A rule line of a fix that covers only some of the fix's places: the rule, then where.
 /// `places` are the rule's own places, named when there are few.
 pub fn rule_at_places(title: &str, places: &[String], total: usize) -> String {

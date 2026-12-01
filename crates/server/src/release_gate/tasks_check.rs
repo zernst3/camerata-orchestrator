@@ -432,11 +432,16 @@ pub(super) fn problems(
                 }
             }
             "same_rule" => {
+                // The rule a Fix counts under, so a row fitted to a library rule has that rule (#696).
+                let counted_rule = |r: &Value| match text(r, "fitted_rule_id") {
+                    fitted if !fitted.is_empty() => fitted,
+                    _ => text(r, "rule_id"),
+                };
                 let rule = text(t, "rule_id");
                 let all_have_it = fixes.iter().all(|f| {
                     rows_of_fix
                         .get(f)
-                        .is_some_and(|rows| rows.iter().any(|r| text(r, "rule_id") == rule))
+                        .is_some_and(|rows| rows.iter().any(|r| counted_rule(r) == rule))
                 });
                 if fixes.len() < 2 || rule.is_empty() || !all_have_it {
                     refuse(format!(
