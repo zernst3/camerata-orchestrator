@@ -51,6 +51,7 @@ fn binaries() -> &'static (PathBuf, PathBuf) {
         // The variables `cargo test` sets for this test (the package, the manifest, the jobserver)
         // are not the build's: left in, they make the inner build disagree with a build from a
         // shell about what is up to date, and it recompiles the world every time.
+        // not a Camerata binary: cargo itself.
         let mut build = Command::new(cargo);
         build
             .args(["build", "-p", "camerata", "-p", "camerata-server"])

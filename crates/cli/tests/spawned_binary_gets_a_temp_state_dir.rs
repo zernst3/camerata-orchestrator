@@ -2,17 +2,26 @@
 //! A test never moves, reads or writes the real per-user state folders of the machine it runs
 //! on (issue 342). A spawned binary (`target/debug/camerata`, not `target/debug/deps/...`) is not
 //! a cargo test binary, so the test-binary guard in `state_dir` does not see it. Two guards:
-//! 1. Mechanical: every test file in the workspace that spawns a built binary sets
-//!    `CAMERATA_STATE_DIR` for it (a temp folder).
-//! 2. Behavioural: a binary started by the test harness (it inherits `NEXTEST_RUN_ID` or
-//!    `CARGO_TARGET_TMPDIR`) with no override never runs the move when either default folder is
-//!    outside the temp folder.
+//! 1. Mechanical, and the only one under plain `cargo test`: every spawn of a built binary in a
+//!    workspace test sets `CAMERATA_STATE_DIR` (a temp folder) on that same command. The scan
+//!    checks each spawn site on its own, not each file.
+//! 2. Behavioral, under nextest: a binary started by the test harness inherits `NEXTEST_RUN_ID`
+//!    and, with no override, never runs the move when either default folder is outside the temp
+//!    folder. Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an integration test, not in
+//!    the environment of the test process, so plain `cargo test` gives a spawned binary no
+//!    variable to see.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const STATE: &str = "CAMERATA_STATE_DIR";
+
+/// A line that spawns something other than a Camerata binary says so with this comment.
+const NOT_OURS: &str = "not a Camerata binary";
+
+/// `assert_cmd`'s spawn of a built binary, split so this file's own source does not hold it.
+const CARGO_BIN: &str = concat!("Command::", "cargo_bin(");
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -42,19 +51,77 @@ fn workspace_test_sources() -> Vec<PathBuf> {
     files
 }
 
+/// True when `text` refers to a built binary of the workspace: by cargo's variable for its path,
+/// by `assert_cmd`'s `cargo_bin`, or by a helper that builds a path into the target folder.
+fn refers_to_a_built_binary(text: &str) -> bool {
+    ["CARGO_BIN_EXE_", CARGO_BIN, "target_debug("]
+        .iter()
+        .any(|needle| text.contains(needle))
+}
+
+/// True when `line` starts a function (the end of the code a spawn site above it can reach).
+fn starts_a_function(line: &str) -> bool {
+    let mut rest = line.trim_start();
+    for prefix in ["pub(crate) ", "pub(super) ", "pub ", "async ", "unsafe "] {
+        rest = rest.strip_prefix(prefix).unwrap_or(rest);
+    }
+    rest.starts_with("fn ")
+}
+
+/// The 1 based line numbers of the spawns in `text` that may start a built binary without
+/// `CAMERATA_STATE_DIR` on the same command. A spawn site is a `Command::new(...)` whose program
+/// is not a string literal and whose line (or the line above) does not carry [`NOT_OURS`], or a
+/// [`CARGO_BIN`] call. Its command reaches from its line to the next spawn site or the next
+/// function, and the variable must be set in that span (by name or by the `STATE_DIR_ENV`
+/// constant).
+fn unguarded_spawns(text: &str) -> Vec<usize> {
+    let lines: Vec<&str> = text.lines().collect();
+    let code = |line: &str| !line.trim_start().starts_with("//");
+    let spawn = |i: usize| -> bool {
+        let line = lines[i];
+        if !code(line) {
+            return false;
+        }
+        if line.contains(CARGO_BIN) {
+            return true;
+        }
+        let Some(at) = line.find("Command::new(") else {
+            return false;
+        };
+        let program = line[at + "Command::new(".len()..].trim_start();
+        let literal = program.starts_with('"') || program.starts_with("\\\"");
+        let marked = line.contains(NOT_OURS) || (i > 0 && lines[i - 1].contains(NOT_OURS));
+        !literal && !marked
+    };
+    let sites: Vec<usize> = (0..lines.len()).filter(|&i| spawn(i)).collect();
+    let mut out = Vec::new();
+    for &site in &sites {
+        let end = (site + 1..lines.len())
+            .find(|&j| sites.contains(&j) || starts_a_function(lines[j]))
+            .unwrap_or(lines.len());
+        let span = lines[site..end]
+            .iter()
+            .filter(|l| code(l))
+            .any(|l| l.contains(STATE) || l.contains("STATE_DIR_ENV"));
+        if !span {
+            out.push(site + 1);
+        }
+    }
+    out
+}
+
 #[test]
-fn every_test_that_spawns_a_built_binary_sets_a_state_folder() {
+fn every_spawn_of_a_built_binary_sets_a_state_folder() {
     let mut spawning = 0;
     let mut offenders = Vec::new();
     for path in workspace_test_sources() {
         let text = fs::read_to_string(&path).unwrap();
-        if !text.contains("env!(\"CARGO_BIN_EXE_") {
+        if !refers_to_a_built_binary(&text) {
             continue;
         }
         spawning += 1;
-        // By its literal name or by the constant that holds it.
-        if !(text.contains(STATE) || text.contains("STATE_DIR_ENV")) {
-            offenders.push(path.display().to_string());
+        for line in unguarded_spawns(&text) {
+            offenders.push(format!("{}:{line}", path.display()));
         }
     }
     assert!(
@@ -63,9 +130,50 @@ fn every_test_that_spawns_a_built_binary_sets_a_state_folder() {
     );
     assert!(
         offenders.is_empty(),
-        "these tests spawn a built binary without `{STATE}`, so it would resolve (and move) the \
-         real state folders of the machine running the tests:\n{}",
+        "these spawns may start a built binary without `{STATE}` on the same command, so it \
+         would resolve (and move) the real state folders of the machine running the tests. Set \
+         it, or mark a spawn of another program with `// {NOT_OURS}`:\n{}",
         offenders.join("\n")
+    );
+}
+
+/// The scan is per spawn site: a second spawn in a file (and a function) that already sets the
+/// variable once is caught, as is `cargo_bin`. The samples are built at run time so this file's
+/// own source holds no spawn the scan would read.
+#[test]
+fn the_scan_catches_a_second_spawn_in_a_file_that_already_has_one() {
+    let new = "Command::new";
+    let env = format!("env!(\"CARGO_BIN_EXE_{}\")", "camerata");
+    let guarded = format!(
+        "fn one() {{\n    let a = {new}({env})\n        .env(\"{STATE}\", dir)\n        \
+         .output();\n"
+    );
+    let second = format!("    let b = {new}({env})\n        .output();\n}}\n");
+    assert_eq!(unguarded_spawns(&guarded), Vec::<usize>::new());
+    assert_eq!(unguarded_spawns(&format!("{guarded}{second}")), vec![5]);
+    // A spawn through a variable or a helper counts too.
+    let by_name = format!("fn two() {{\n    let c = {new}(bin).output();\n}}\n");
+    assert_eq!(unguarded_spawns(&by_name), vec![2]);
+    let cargo_bin = format!(
+        "fn three() {{\n    let d = Command::{}(\"x\");\n}}\n",
+        "cargo_bin"
+    );
+    assert_eq!(unguarded_spawns(&cargo_bin), vec![2]);
+    // A literal program, or one marked as another program, is not a built binary.
+    let other =
+        format!("fn four() {{\n    {new}(\"git\");\n    // {NOT_OURS}\n    {new}(chrome);\n}}\n");
+    assert_eq!(unguarded_spawns(&other), Vec::<usize>::new());
+}
+
+/// Cargo's compile time variable is not in a test process's environment, so a binary a plain
+/// `cargo test` spawns inherits no harness variable: the scan above is what guards it there.
+#[test]
+fn cargo_sets_its_temp_folder_variable_only_at_compile_time() {
+    let at_run_time = std::env::var_os("CARGO_TARGET_TMPDIR");
+    eprintln!("CARGO_TARGET_TMPDIR at run time: {at_run_time:?}");
+    eprintln!(
+        "NEXTEST_RUN_ID at run time: {:?}",
+        std::env::var_os("NEXTEST_RUN_ID")
     );
 }
 
@@ -109,7 +217,7 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
             .args(["diagnose", "bundle", "--run", "no-such-run", "--out"])
             .arg(root.path().join("out"))
             .env("CAMERATA_NO_KEYCHAIN", "1")
-            .env_remove(STATE)
+            .env_remove("CAMERATA_STATE_DIR")
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_CACHE_HOME")
             .env_remove(other)
@@ -128,8 +236,8 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
             "with {harness_var} set a run arrived in the new folder:\n{stderr}"
         );
         assert!(
-            !stderr.contains("Moved saved runs"),
-            "with {harness_var} set: {stderr}"
+            !stderr.contains("[camerata] Moved") && !stderr.contains("were not moved"),
+            "with {harness_var} set the move ran: {stderr}"
         );
     }
 }

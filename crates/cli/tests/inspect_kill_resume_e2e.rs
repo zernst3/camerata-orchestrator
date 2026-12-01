@@ -162,6 +162,7 @@ fn world(root: &tempfile::TempDir, name: &str) -> World {
     }
     write_script(&bin_dir, "claude", FAKE_CLAUDE);
     // Warm both fakes once: the OS checks a new executable the first time it runs.
+    // not a Camerata binary: the fake model CLI.
     let _ = Command::new(bin_dir.join("claude"))
         .env("CAMERATA_FAKE_WARM", "1")
         .status();
