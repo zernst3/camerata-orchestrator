@@ -1652,7 +1652,7 @@ async fn run_inspect_pipeline_as(
     camerata_server::runtime_audit::run_runtime_audit(&mut report, &sources, &controls.scope).await;
     let dep_audit_rows_in = report.findings.len();
     let mut osv_runs: Vec<camerata_server::vuln_intel::OsvRun> = Vec::new();
-    for (spec, dir) in &sources {
+    for (spec, dir) in camerata_server::dep_audit::sources_to_audit(&mut report, &sources) {
         let (dep_findings, dep_note, dep_files) = camerata_server::dep_audit::run_dep_audit_listed(
             spec,
             dir,
@@ -1918,6 +1918,25 @@ async fn run_inspect_pipeline_as(
         } else {
             ledger_summary
         };
+
+    // ── After the operator's stop, nothing is exported (#583) ───────────────────────────
+    // The command line's stop keeps the run polled for up to `STOP_DRAIN` (7 s) so a batch submit
+    // on its way is canceled (EM review round 2). A run can finish inside that window: it must
+    // write no export, internal or for a client, because the operator stopped it. The run is
+    // saved as incomplete and `--resume` finishes it.
+    if control.is_stopped() {
+        let _ = finish_run(
+            store.as_ref(),
+            &report,
+            false,
+            ExportRefusal::Other(
+                "the operator stopped the run, so nothing was exported".to_string(),
+            ),
+        );
+        return Err(InspectError::Failed(
+            "the operator stopped the run before its export; nothing was exported".to_string(),
+        ));
+    }
 
     // ── After an outage stop, nothing is exported (#582) ─────────────────────────────────
     // Issue #582: once the outage stop fires, no later stage runs, the export included, and no
@@ -2833,6 +2852,24 @@ async fn run_inspect_with_store_controlled(
         &camerata_server::run_store::engine_pin::BuildId::current(),
     )?;
     run_inspect_pipeline(args, has_api_key, store, control).await
+}
+
+/// The stderr line for a run its outage stop ended: why it stopped, that nothing was exported and
+/// how to resume it.
+pub fn outage_stop_line(outcome: &InspectOutcome) -> String {
+    // The stop record's own reason: a rate limit or a billing refusal is not "could not be
+    // reached" (EM review round 2).
+    let why = outcome
+        .outage
+        .as_ref()
+        .map_or(camerata_server::run_health::STOP_PHRASE_UNREACHABLE, |o| {
+            o.trigger.phrase()
+        });
+    format!(
+        "camerata inspect: THE RUN STOPPED because {why}. Nothing was exported, internal or for a \
+         client (see the passes listed as NOT RUN above). Resume it when the provider is back \
+         (camerata inspect --resume); the stop reason is in the run's run.json."
+    )
 }
 
 /// Format the final report block `main.rs` prints after a successful run.

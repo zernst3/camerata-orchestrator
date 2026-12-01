@@ -175,3 +175,45 @@ fn the_stops_cancels_fit_inside_the_ten_second_exit_window() {
         camerata_server::operator_stop::CANCEL_TIMEOUT
     );
 }
+
+/// EM review round 2: the stop line on stderr names the stop's own reason. A rate-limit or billing
+/// stop is not "could not be reached".
+#[test]
+fn the_stop_line_names_a_rate_limit_or_billing_stop_and_never_an_unreachable_provider() {
+    use camerata_server::cost_cap::FailureClass;
+    use camerata_server::run_health::{STOP_PHRASE_BILLING, STOP_PHRASE_RATE_LIMIT};
+    for (class, detail, phrase) in [
+        (
+            FailureClass::RateLimited,
+            "Anthropic API HTTP 429: rate_limit_error",
+            STOP_PHRASE_RATE_LIMIT,
+        ),
+        (
+            FailureClass::AuthOrBilling,
+            "Anthropic API HTTP 400: Your credit balance is too low to access the Anthropic API",
+            STOP_PHRASE_BILLING,
+        ),
+    ] {
+        let mut o = outcome();
+        let mut record = outage_record();
+        record.trigger.class = class;
+        record.trigger.detail = detail.to_string();
+        assert_eq!(record.trigger.phrase(), phrase, "the fixture's own reason");
+        o.outage = Some(record);
+        let line = outage_stop_line(&o);
+        assert!(
+            line.contains(phrase),
+            "the stop line does not name the stop's reason {phrase:?}: {line}"
+        );
+        assert!(
+            !line.contains("could not be reached"),
+            "a {class:?} stop says the provider could not be reached: {line}"
+        );
+    }
+    let mut o = outcome();
+    o.outage = Some(outage_record());
+    let line = outage_stop_line(&o);
+    assert!(line.contains("could not be reached"), "{line}");
+    assert!(line.contains("Nothing was exported"), "{line}");
+    assert!(line.contains("--resume"), "{line}");
+}

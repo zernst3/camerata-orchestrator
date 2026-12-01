@@ -119,6 +119,11 @@ struct Provider {
     after_stop: std::sync::atomic::AtomicUsize,
     /// The batches the provider accepted, by id: their items.
     batches: Mutex<Vec<(String, Vec<camerata_server::llm::BatchItem>)>>,
+    /// The stage whose first answered request is followed by the operator's stop on the watched
+    /// control, as Ctrl+C does while the run is still polled ([`operator_stop::run_until_stopped`]).
+    stop_on: Mutex<Option<Stage>>,
+    /// Set once the provider stopped the run ([`Self::stop_after`]).
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 impl Provider {
@@ -131,6 +136,20 @@ impl Provider {
             control: Mutex::new(None),
             after_stop: std::sync::atomic::AtomicUsize::new(0),
             batches: Mutex::new(Vec::new()),
+            stop_on: Mutex::new(None),
+            stopped: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// The operator's stop on the watched control, once, after the first answered request of the
+    /// stage [`Self::stop_on`] names.
+    async fn stop_after(&self, req: &LlmRequest, answered: bool) {
+        let stop = answered && *self.stop_on.lock().unwrap() == Some(stage_of(req));
+        let control = self.control.lock().unwrap().clone();
+        if let (true, Some(control)) = (stop, control) {
+            *self.stop_on.lock().unwrap() = None;
+            self.stopped.store(true, Ordering::SeqCst);
+            control.stop().await;
         }
     }
 
@@ -245,16 +264,21 @@ impl Provider {
 #[async_trait]
 impl LlmPort for Provider {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
-        self.respond(&req)
+        let out = self.respond(&req);
+        self.stop_after(&req, out.is_ok()).await;
+        out
     }
     async fn complete_streaming(
         &self,
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
-        let r = self.respond(&req)?;
-        on_delta(&r.text);
-        Ok(r)
+        let r = self.respond(&req);
+        if let Ok(r) = &r {
+            on_delta(&r.text);
+        }
+        self.stop_after(&req, r.is_ok()).await;
+        r
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -809,6 +833,156 @@ async fn a_long_drop_during_the_fix_stage_stops_the_run_before_the_group_review(
     .await;
 }
 
+/// Two problems of different rules two lines apart in one file of every fixture repo: the
+/// possible-duplicate check's candidate pair (a raw SQL concatenation and a secret in a URL).
+fn plant_a_candidate_pair(ws: &Workspace) {
+    for repo in &ws.repos {
+        std::fs::write(
+            repo.path().join("src/pair.rs"),
+            "pub fn lookup(id: &str) -> (String, String) {\n    let q = format!(\"SELECT * FROM orders WHERE id = {id}\");\n    let u = \"https://hooks.example.com/notify?token=abc123def456\".to_string();\n    (q, u)\n}\n",
+        )
+        .unwrap();
+        for args in [
+            &["add", "."][..],
+            &["commit", "-q", "-m", "a candidate pair"],
+        ] {
+            let out = std::process::Command::new("git")
+                .current_dir(repo.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        }
+    }
+}
+
+/// A long drop that starts in a run-wide stage, the group review or the possible-duplicate check
+/// (EM review round 2): the stop is folded into the report and ledger, so nothing is exported, the
+/// run exits 6 with the reason in run.json, and a resume finishes it like an uninterrupted run.
+async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
+    if !typst(test) {
+        return;
+    }
+    let clock = ClockGuard::install();
+    let (want, want_group_calls, want_dup_calls) = {
+        let ws = Workspace::with(2, true);
+        plant_a_candidate_pair(&ws);
+        let llm = Provider::new(&clock, None);
+        let export = ws.export("reference.zip");
+        let outcome = ws
+            .run(&llm, &export)
+            .await
+            .expect("the reference run completes");
+        assert!(
+            outcome.incomplete_reasons.is_empty(),
+            "{:?}",
+            outcome.incomplete_reasons
+        );
+        (
+            findings_of(&export),
+            llm.calls_of(Stage::GroupReview),
+            llm.calls_of(Stage::DuplicateCheck),
+        )
+    };
+    assert!(want_group_calls > 0, "the reference run had a group review");
+    assert!(
+        want_dup_calls > 0,
+        "the reference run had a possible-duplicate check"
+    );
+    let ws = Workspace::with(2, true);
+    plant_a_candidate_pair(&ws);
+    let down = Provider::new(
+        &clock,
+        Some(Fault::Drop {
+            from,
+            secs: 24 * 3600,
+        }),
+    );
+    let export = ws.export("stopped.zip");
+    let run_id = stopped_without_export(ws.run(&down, &export).await, &export);
+    assert!(down.calls_of(from) > 0, "the drop reached the stage");
+    assert_eq!(
+        down.after_stop(),
+        0,
+        "a model request of some kind reached the provider after the outage stop"
+    );
+    assert!(
+        clock.now() >= camerata_server::network_wait::NETWORK_WAIT_TOTAL.as_secs(),
+        "the run waited the whole network wait before stopping: {} s",
+        clock.now()
+    );
+    if from == Stage::GroupReview {
+        assert_eq!(
+            down.calls_of(Stage::DuplicateCheck),
+            0,
+            "the possible-duplicate check was called after the outage stop"
+        );
+    }
+    let record = camerata_server::run_store::read_record(&run_id).expect("run.json");
+    assert_eq!(
+        record.status,
+        camerata_server::run_store::RunStatus::Incomplete
+    );
+    assert!(
+        record
+            .incomplete_reasons
+            .iter()
+            .any(|r| r.contains("model provider could not be reached")),
+        "the outage stop is named in run.json: {:?}",
+        record.incomplete_reasons
+    );
+
+    // The provider is back: the resume finishes the stopped stage and everything after it.
+    let up = Provider::new(&clock, None);
+    let resumed_export = ws.export("resumed.zip");
+    let resumed = ws
+        .resume(&up, &run_id, &resumed_export)
+        .await
+        .expect("the resume completes");
+    assert!(
+        resumed.incomplete_reasons.is_empty(),
+        "{:?}",
+        resumed.incomplete_reasons
+    );
+    assert_eq!(resumed.exit_code(), 0);
+    if from == Stage::GroupReview {
+        assert_eq!(
+            up.calls_of(Stage::GroupReview),
+            want_group_calls,
+            "the resume runs exactly one group review, over every repo"
+        );
+    } else {
+        assert_eq!(
+            up.calls_of(Stage::GroupReview),
+            0,
+            "the group review that answered before the stop is replayed, never paid again"
+        );
+    }
+    assert_eq!(
+        up.calls_of(Stage::DuplicateCheck),
+        want_dup_calls,
+        "the resume runs the possible-duplicate check once"
+    );
+    assert_eq!(findings_of(&resumed_export), want);
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_long_drop_during_the_group_review_stops_the_run_with_no_export() {
+    a_long_drop_in_a_run_wide_stage_case(Stage::GroupReview, "a_long_drop_during_the_group_review")
+        .await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_long_drop_during_the_duplicate_check_stops_the_run_with_no_export() {
+    a_long_drop_in_a_run_wide_stage_case(
+        Stage::DuplicateCheck,
+        "a_long_drop_during_the_duplicate_check",
+    )
+    .await;
+}
+
 /// Issue #582: once the outage stop fires, no later stage runs, the export included (EM review
 /// round 2: no ruling allows an `--internal` export after a stop). The run is saved, nothing is
 /// exported, internal or not, the command exits 6 and `--resume` finishes it.
@@ -881,6 +1055,53 @@ async fn after_an_outage_stop_a_client_export_is_refused() {
     assert!(!export.exists(), "no package was written for the client");
     assert_eq!(llm.calls_of(Stage::GroupReview), 0);
     assert_eq!(llm.after_stop(), 0);
+}
+
+// ── A run that finishes while the operator's stop runs ──────────────────────────────────────
+
+/// EM review round 2: the command line's stop keeps the run polled for up to 7 s, so a run can
+/// finish after Ctrl+C. Nothing may be exported then, internal or for a client: the operator
+/// stopped the run. The provider stops the run's control as it answers the group review, the last
+/// model stage of a one-repo run, and the pipeline runs on to its end.
+async fn a_run_finished_after_the_operator_stop_case(client: bool, test: &str) {
+    if !typst(test) {
+        return;
+    }
+    let clock = ClockGuard::install();
+    let ws = Workspace::new(1);
+    let llm = Provider::new(&clock, None);
+    *llm.stop_on.lock().unwrap() = Some(Stage::GroupReview);
+    let export = ws.export("after-stop.zip");
+    let mut args = ws.args(&export);
+    args.client_engagement = client;
+    let result = ws.run_args(&llm, args).await;
+    assert!(
+        llm.stopped.load(Ordering::SeqCst),
+        "anti-vacuity: the operator's stop came as the group review answered"
+    );
+    assert_eq!(
+        llm.calls_of(Stage::DuplicateCheck),
+        0,
+        "anti-vacuity: no stage after the group review was refused by the stop"
+    );
+    assert!(
+        !export.exists(),
+        "an export was written after the operator stopped the run (client: {client}): {:?}",
+        result.as_ref().map(|o| o.export_zip_bytes)
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_that_finishes_after_the_operator_stop_writes_no_internal_export() {
+    a_run_finished_after_the_operator_stop_case(false, "a_run_that_finishes_after_the_stop").await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_that_finishes_after_the_operator_stop_writes_no_client_export() {
+    a_run_finished_after_the_operator_stop_case(true, "a_run_that_finishes_after_the_stop_client")
+        .await;
 }
 
 // ── An auth stop never waits ─────────────────────────────────────────────────────────────────

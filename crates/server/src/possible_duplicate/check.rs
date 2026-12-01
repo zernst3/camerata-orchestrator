@@ -21,7 +21,9 @@
 //! The hint is an operator review aid. A failed, skipped or stopped check never fails the run,
 //! never holds or locks an export and never touches a count: it leaves no hints and one operator
 //! note (a run note on the ledger), and a resume tries again (what an earlier try already read is
-//! replayed from the stage checkpoint and costs nothing). A run with no candidate pair makes no
+//! replayed from the stage checkpoint and costs nothing). One exception: an outage stop that
+//! trips during the check stops the RUN (#582), so it is folded into the report and ledger like
+//! any stage's outage, nothing is exported and the run exits 6. A run with no candidate pair makes no
 //! call. The model is only ever the project setting or `--dup-check-model` ([`resolve_dup_check_model`]);
 //! this stage reads no environment variable.
 
@@ -413,6 +415,17 @@ pub async fn check_possible_duplicates(
                 report.ledger.record_cost_cap(earlier);
             }
             None => report.ledger.record_cost_cap(cap),
+        }
+    }
+    // An outage that tripped during the check is the run's stop, not a failure of the check
+    // (EM review round 2): it is folded into the report and ledger exactly as the group review
+    // folds its own (`fold_spend_into_report`), so the export is held, the run exits 6 with the
+    // reason in run.json, and a resume runs the check once over the whole set. What it left
+    // unsent is listed as parts that did not run.
+    if let Some(outage) = meter.outage_record() {
+        report.failed_passes.extend(outage.failed_passes());
+        if report.ledger.outage().is_none() {
+            report.ledger.record_outage(outage);
         }
     }
     let fresh = meter.stage_telemetry(report.code_lines);
