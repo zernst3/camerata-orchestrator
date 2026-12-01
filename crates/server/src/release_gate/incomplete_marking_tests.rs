@@ -84,6 +84,21 @@ fn every_sheet_of_an_internal_incomplete_workbook_says_incomplete_and_names_the_
         .into_iter()
         .collect();
     assert!(names.len() > 3, "anti-vacuity: the workbook has its sheets");
+    // What feat added after the ruling is marked like the rest (round 3 confirmation review):
+    // the Tasks sheet, and the Key terms block, which opens the Glossary sheet.
+    use crate::xlsx_export::vocabulary as v;
+    assert!(
+        names.iter().any(|n| n == v::TASKS),
+        "the workbook has the {} sheet: {names:?}",
+        v::TASKS
+    );
+    assert!(
+        cells
+            .iter()
+            .any(|c| c.sheet == v::GLOSSARY && c.row > 0 && c.text == v::KEY_TERMS),
+        "the Glossary sheet opens with its {} block, below the marking",
+        v::KEY_TERMS
+    );
     for sheet in &names {
         let top = cells
             .iter()
