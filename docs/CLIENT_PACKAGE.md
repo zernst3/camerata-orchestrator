@@ -50,7 +50,7 @@ The sheets are in reading order and in four colour groups. Every table has its h
 
 **Start (dark tabs)**
 
-1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the Fixes by severity (the headline, equal to the rows of the Fix plan, with a "Fixes with nothing left to do" row for those Fixes; a Fix that waits for a decision is a plan row and is counted), the scorecard by area and the facts of the inspection, among them every model stage of the run and the model it ran on (the same list as the PDF's How this was done).
+1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the Fixes by severity (the headline, equal to the rows of the Fix plan, with a "Fixes with nothing left to do" row for those Fixes; a Fix that waits for a decision is a plan row and is counted), the scorecard by area and the facts of the inspection, among them every model stage of the run with the model it ran on and its reasoning effort (the same list as the PDF's How this was done).
 2. **Glossary.** What every word and column in the workbook means.
 
 **What to fix (red tabs)**
@@ -94,7 +94,7 @@ The PDF is a summary. Its outline has fifteen sections, in this order:
 11. **Dependencies.** The most serious dependency advisories, at most five, with the rest on the Dependencies sheet.
 12. **Next steps.**
 13. **Where the details are.** Which sheet answers which question, using the exact tab names.
-14. **How this was done and its limits.** The method and what it cannot show, with every model stage the run used and the model each ran on, read from the run's own record.
+14. **How this was done and its limits.** The method and what it cannot show, with every model stage the run used, the model each ran on and its reasoning effort, read from the run's own record. Each stage keeps a fixed reasoning effort, for example "Finder: acme-scan-model, high reasoning effort, batch and live." A stage that set none reads "default reasoning effort". A run saved before the effort was recorded says nothing about it.
 15. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
 
 A report that no human reviewer has signed off carries a draft banner on every page.
@@ -164,6 +164,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Info | A severity for an observation that is not a defect, such as a convention noted. It counts in the Low column of the scorecard. | The Severity column; the scorecard on Start here |
 | Effort | A rough size of the change for one place: low, medium or high. | Fix plan; All problems |
 | Estimated hours | The range of hours the effort stands for, for one place. | All problems |
+| Reasoning effort | How much a model was set to think before it answered, at one stage of the inspection: low, medium or high, or the model's own default. Each stage has a fixed setting. It is not the Effort of a change. | Start here; json/inspection.json |
 | Confidence | How sure the review is that the problem is real: High, Low or Disputed. Low has three causes. One is that the review marked the problem unsure. Another is that no published standard backs it. The third is that it reads as a convention to consider. Only the first means the review was unsure, and only those problems are always read in person. Disputed means the review judged it probably not a real problem. A Low problem waits on Needs a decision. | All problems; Needs a decision |
 | Needs a decision | A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do. | The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan |
 | Ruled out | Looked at and not a problem. The reason is on the Ruled out sheet. | The Ruled out sheet |

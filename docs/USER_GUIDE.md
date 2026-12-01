@@ -2870,8 +2870,13 @@ when it holds many "&" signs, because the workbook footer has room for 255 chara
 models by stage**, every stage of the run that called a model and the model it ran on: the finder
 (with the checks across repositories on a project of several repos), the group review, the
 duplicate check, the clone check, the fix text, calibration, the finding detail, the alternative
-options and the deep compliance and security review. Each line also says whether the stage ran as a
-batch or live. A stage that sent any request through the batch API reads batch, even when it also
+options and the deep compliance and security review. Each line names the reasoning effort the
+stage's calls were sent at next to its model, for example "Finder: acme-scan-model, high reasoning
+effort, batch and live." An inspection keeps a fixed effort for each stage; it never changes on its
+own. A call to a model that takes no effort setting ran at the model's own default and reads
+"default reasoning effort". So does every call through the CLI backend, which takes no effort from
+the request. A run saved before the effort was recorded says nothing about effort. Each line also says whether the
+stage ran as a batch or live. A stage that sent any request through the batch API reads batch, even when it also
 sent one request live to warm the prompt cache or tried a failed row again live, so a resumed run
 reads like the same run uninterrupted; the finder reads batch and live when its scan passes ran in
 batch and its agent turns live. A response that did not say which model answered is never printed

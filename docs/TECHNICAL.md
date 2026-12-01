@@ -2717,7 +2717,8 @@ rule-library remediation and fixture fix text, parsed by the pre-change parser a
 
 #### Model stages in the client report (#584)
 
-Every client export lists each model stage the run used and the model it ran on. One builder,
+Every client export lists each model stage the run used, the model it ran on and its reasoning
+effort. One builder,
 `report_export::model_stages(&ScanReport) -> ModelStagesJson`, feeds `CoverJson.model_stages` (the
 PDF data), `FindingsExport.provenance.model_stages` (`json/inspection.json`) and the workbook's
 Start here rows, so the three cannot disagree. It reads only the run's own record and never the
@@ -2740,6 +2741,25 @@ current defaults.
   call and its export must equal the uninterrupted run's (`inspect_resume_e2e`). A client stage of
   a batch and a live pipeline stage reads `batch and live`. The per-call counts stay in the operator
   telemetry.
+- **Effort (#661).** `StageUsage.efforts` counts each call under the reasoning effort its body
+  carried: `stage_telemetry::effort_key_of(stage, model, backend)`. An inspection stage asks for a
+  fixed effort (`ai_audit::stage_effort`, never chosen per call); on the `api` and `api/batch`
+  backends the key is `camerata_llm::llm::sent_effort(model, stage_effort(stage))`, which runs the
+  same two steps every Messages body goes through (`apply_request_effort`, then
+  `conform_messages_body`) on an empty body, so it names the conformer's `high` default too. The
+  agentic finder's wire sends no request effort, only that default. The CLI (which takes no effort
+  from the request) and OpenRouter send none: key `default`. `StageModelRecord.efforts` copies the
+  counts (serde default, so an older run loads with none), `add_calls` and `with_later_calls` add
+  theirs, and the recheck's re-asked clone check part keys its calls the same way. The report
+  names a client stage's efforts (`ModelStageJson.efforts`, lowest first, `default` last; printed
+  as "high reasoning effort", "low and default reasoning effort") only when every call of each of
+  its pipeline stages recorded one (`effort_complete`); otherwise it says nothing about effort,
+  never a guess. "Reasoning effort", because the client package's "Effort" is the size of a change;
+  the Glossary has both. Tests: `report_export/model_stages_effort_tests.rs`,
+  `stage_telemetry/tests.rs` (`each_stage_counts_its_calls_by_the_effort_they_were_sent_at`,
+  `the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it`), `stage_models/tests.rs`,
+  `run_store/recheck/tests.rs` and `camerata_llm`'s
+  `the_sent_effort_is_the_effort_the_wire_body_carries`.
 - **Model names.** An empty model id (a response that did not say which model answered) is dropped;
   a stage left with no named model reads "model not recorded". A CLI backend id carries
   " (requested)" (`stage_telemetry::model_key_of`).
