@@ -15,7 +15,7 @@ use axum::extract::Query;
 use axum::http::Request;
 use http_body_util::BodyExt;
 
-const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
+pub(crate) const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
 import json, os, re, sys, time
 args = sys.argv[1:]
 # The run's pre-flight reads the Claude Code version before any model call; it is not a call.
@@ -138,13 +138,13 @@ fn stage_fixture(dest: &std::path::Path) {
     g(&["commit", "-q", "-m", "fixture"]);
 }
 
-async fn body_json(resp: Response) -> serde_json::Value {
+pub(crate) async fn body_json(resp: Response) -> serde_json::Value {
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap()
 }
 
 /// Wait for the audit job `id` to leave `running`; the job's final state.
-async fn finished(state: &AppState, id: &str) -> crate::jobs::JobState {
+pub(crate) async fn finished(state: &AppState, id: &str) -> crate::jobs::JobState {
     let started = std::time::Instant::now();
     loop {
         let job = state.jobs.get(id).expect("the job exists");
@@ -489,6 +489,7 @@ fn saved_cockpit_run(
     use crate::run_store as rs;
     rs::RunStore::create(rs::NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "listing-test".to_string(),
         repos: vec![(name.to_string(), dir.to_path_buf())],
         models: rs::ModelsRecord {
@@ -508,6 +509,7 @@ fn saved_cockpit_run(
         estimate_usd: None,
         include_alternatives: false,
         origin: rs::RunOrigin::Cockpit,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap()
@@ -522,6 +524,7 @@ fn saved_cockpit_run_in(
     use crate::run_store as rs;
     rs::RunStore::create(rs::NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "listing-test".to_string(),
         repos: repos
             .iter()
@@ -544,6 +547,7 @@ fn saved_cockpit_run_in(
         estimate_usd: None,
         include_alternatives: false,
         origin: rs::RunOrigin::Cockpit,
+        restarted_from: None,
         project_id: project_id.map(str::to_string),
     })
     .unwrap()
@@ -714,6 +718,62 @@ fn a_run_record_without_a_project_id_reads_as_no_project() {
     json.as_object_mut().unwrap().remove("project_id");
     std::fs::write(&path, json.to_string()).unwrap();
     assert_eq!(crate::run_store::read_record(&id).unwrap().project_id, None);
+}
+
+/// #566: an inspection run under its own state folder (`CAMERATA_STATE_DIR`) is listed and
+/// previewed for resuming only while the server runs on that folder. A server on another folder
+/// lists none of its runs and does not find it by id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn resumes_find_only_the_runs_of_the_state_folder_the_server_runs_on() {
+    let root = tempfile::tempdir().unwrap();
+    let acme_state = root.path().join("acme-2026-state");
+    let other_state = root.path().join("dev-state");
+    let repo = root.path().join("repo");
+    for d in [&acme_state, &other_state, &repo] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    stage_fixture(&repo);
+
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("acme-isolated", vec!["acme/one".to_string()])
+        .unwrap();
+    state
+        .settings
+        .set_repo_path("acme/one", Some(repo.to_string_lossy().into_owned()));
+    let app = router(state.clone());
+    let listing = format!("/api/inspections?project_id={}", project.id);
+
+    let run_id = {
+        let _acme = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &acme_state);
+        let id = saved_cockpit_run_in(Some(&project.id), &[("acme/one", &repo)]).run_id();
+        let (_, body) = get_json(app.clone(), &listing).await;
+        let ids: Vec<&str> = body["inspections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["id"].as_str())
+            .collect();
+        assert_eq!(ids, [id.as_str()], "its own folder lists the run: {body}");
+        id
+    };
+
+    let _other = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &other_state);
+    let (status, body) = get_json(app.clone(), &listing).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["inspections"].as_array().unwrap().len(),
+        0,
+        "another state folder lists none of its runs: {body}"
+    );
+    let (status, _) = get_json(app.clone(), &format!("/api/inspections/{run_id}/plan")).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "another state folder does not find the run by id"
+    );
 }
 
 /// `GET /api/inspections` lists the open project's saved inspections with where each stands, a
@@ -1411,7 +1471,8 @@ async fn a_cockpit_resume_with_a_different_group_review_pick_is_refused() {
             &rig.project_id,
             camerata_api_types::project::ReviewSettings {
                 group_review_model: "claude-fable-5-2".to_string(),
-                ..camerata_api_types::project::ReviewSettings::legacy()
+                finder: camerata_api_types::project::ProjectFinder::Engine,
+                ..camerata_api_types::project::ReviewSettings::default()
             },
         )
         .expect("the project exists")
@@ -1866,9 +1927,23 @@ async fn a_plain_request_scan_shows_its_group_review_row_in_agent_activity() {
 
 // ---- the engine pin (V1 item 39): the build that starts an inspection finishes it ----
 
-/// A cockpit inspection saved on another build is not resumed on this one: the plan route
-/// returns the refusal in plain words, and "Run what remains" starts no job and makes no model
-/// call.
+/// The run folders under the state directory.
+fn run_folders() -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(crate::run_store::runs_dir())
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// A cockpit inspection saved on another build is not resumed on this one (issue #341):
+/// `/api/inspections` reports it as `other_build` and not `resumable_here`, the plan route returns
+/// the refusal in plain words, and "Run what remains" is refused by the route itself (409) with
+/// no job started, no run folder made and no model call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn a_cockpit_inspection_started_on_another_build_cannot_be_continued() {
@@ -1878,29 +1953,172 @@ async fn a_cockpit_inspection_started_on_another_build_cannot_be_continued() {
     let rig = interrupted_scan().await;
     patch_saved_run(&rig.run_id, |v| {
         v["pin"]["build"]["commit"] = serde_json::json!("1234567890abcdef1234567890abcdef12345678");
+        v["pin"]["build"]["built_from"] = serde_json::json!("/Users/auditor/camerata-scan-acme");
     });
     std::fs::remove_file(&rig.group_review_down).unwrap();
     let app = router(rig.state.clone());
+
+    let (status, listed) = get_json(app.clone(), "/api/inspections").await;
+    assert_eq!(status, StatusCode::OK);
+    let row = listed["inspections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == rig.run_id.as_str())
+        .unwrap_or_else(|| panic!("listed: {listed}"))
+        .clone();
+    assert_eq!(row["other_build"], true, "{row}");
+    assert_eq!(row["resumable_here"], false, "{row}");
+    assert_eq!(row["started_on_build"], "1234567890ab", "{row}");
+    assert_eq!(
+        row["built_from"], "/Users/auditor/camerata-scan-acme",
+        "{row}"
+    );
+    assert!(
+        row["build_refusal"].as_str().is_some_and(
+            |r| r.contains("must finish it") && r.contains("/Users/auditor/camerata-scan-acme")
+        ),
+        "{row}"
+    );
+
     let (status, plan) = get_json(app, &format!("/api/inspections/{}/plan", rig.run_id)).await;
     assert_eq!(status, StatusCode::OK);
     let refusal = plan["refusal"].as_str().unwrap_or_default();
     assert!(refusal.contains("started on build 1234567890ab"), "{plan}");
+
     let calls_before = stage_calls(&rig.log).len();
-    let job = resume_job(&rig).await;
-    assert_eq!(job.status, "failed", "{:?}", job.message);
-    assert!(
-        job.message
-            .clone()
-            .unwrap_or_default()
-            .contains("must finish it"),
-        "{:?}",
-        job.message
-    );
+    let folders_before = run_folders();
+    let segments_before = crate::run_store::read_record(&rig.run_id).unwrap().segments;
+    let resume = run_resume_start(
+        State(rig.state.clone()),
+        Path(rig.run_id.clone()),
+        Query(ResumeQuery::default()),
+    )
+    .await
+    .into_response();
+    assert_eq!(resume.status(), StatusCode::CONFLICT);
+    let body = body_json(resume).await;
+    assert!(body["job_id"].is_null(), "no job is started: {body}");
+    assert_eq!(body["other_build"], true, "{body}");
+    let why = body["error"].as_str().unwrap_or_default();
+    assert!(why.contains("must finish it"), "{body}");
+    assert!(why.contains("/Users/auditor/camerata-scan-acme"), "{body}");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(
         stage_calls(&rig.log).len(),
         calls_before,
         "no model call was made"
     );
+    assert_eq!(run_folders(), folders_before, "no run was made");
+    assert_eq!(
+        crate::run_store::read_record(&rig.run_id).unwrap().segments,
+        segments_before,
+        "the saved run was not opened"
+    );
+}
+
+/// "Start again on this build" (issue #341): `POST /api/inspections/:id/restart` starts the saved
+/// inspection again from scratch on this build, as a new run that records `restarted_from` and
+/// this build's pin. It reuses no stored reply: the scan's own model calls are sent again. The
+/// saved run another build started is left as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn an_inspection_another_build_started_is_started_again_on_this_build() {
+    if !camerata_test_env::python3_on_path_for("an_inspection_another_build_started_is_started") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["pin"]["build"]["commit"] = serde_json::json!("1234567890abcdef1234567890abcdef12345678");
+    });
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    let saved_before = std::fs::read(
+        crate::run_store::runs_dir()
+            .join(&rig.run_id)
+            .join("run.json"),
+    )
+    .unwrap();
+    let audit_calls = |log: &std::path::Path| {
+        stage_calls(log)
+            .iter()
+            .filter(|c| c.as_str() == "audit")
+            .count()
+    };
+    let audits_before = audit_calls(&rig.log);
+    assert!(audits_before > 0, "the first scan called the model");
+
+    let restart = run_restart_start(State(rig.state.clone()), Path(rig.run_id.clone()))
+        .await
+        .into_response();
+    assert_eq!(restart.status(), StatusCode::OK);
+    let job_id = body_json(restart).await["job_id"]
+        .as_str()
+        .expect("a job")
+        .to_string();
+    let job = finished(&rig.state, &job_id).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+
+    let report = rig.state.get_last_scan(&rig.project_id).unwrap();
+    let new_id = report
+        .run_id
+        .clone()
+        .expect("the restart is saved as a run");
+    assert_ne!(new_id, rig.run_id, "a new run, not the saved one");
+    let record = crate::run_store::read_record(&new_id).unwrap();
+    assert_eq!(record.restarted_from.as_deref(), Some(rig.run_id.as_str()));
+    assert_eq!(
+        record.pin.expect("pinned").build,
+        crate::run_store::engine_pin::BuildId::current(),
+        "started on this build"
+    );
+    assert_eq!(
+        audit_calls(&rig.log),
+        audits_before * 2,
+        "every scan call was sent again: no stored reply was reused"
+    );
+    assert_eq!(
+        report.provenance.scanned_with,
+        Some(crate::onboard::ScanBuild::from_pin(
+            &crate::run_store::read_record(&new_id).unwrap().pin.unwrap()
+        )),
+        "the report states the build that scanned it"
+    );
+    assert_eq!(
+        std::fs::read(
+            crate::run_store::runs_dir()
+                .join(&rig.run_id)
+                .join("run.json")
+        )
+        .unwrap(),
+        saved_before,
+        "the saved run is left as it was"
+    );
+    // A run that is not this project's, or not the app's, is refused with no job.
+    let missing = run_restart_start(State(rig.state.clone()), Path("no-such-run".to_string()))
+        .await
+        .into_response();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+/// The route is mounted where the app calls it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn the_restart_route_answers_under_the_inspections_namespace() {
+    use tower::ServiceExt;
+    let state_dir = tempfile::tempdir().unwrap();
+    let _g = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state_dir.path());
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let resp = router(state)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/inspections/no-such-run/restart")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
 /// A saved inspection with no pin (started before builds were recorded) and one whose rule
@@ -2016,7 +2234,8 @@ async fn a_cockpit_resume_keeps_the_clone_judge_the_inspection_started_on() {
             &rig.project_id,
             camerata_api_types::project::ReviewSettings {
                 clone_judge_model: "claude-sonnet-5-5".to_string(),
-                ..camerata_api_types::project::ReviewSettings::legacy()
+                finder: camerata_api_types::project::ProjectFinder::Engine,
+                ..camerata_api_types::project::ReviewSettings::default()
             },
         )
         .expect("the project exists")

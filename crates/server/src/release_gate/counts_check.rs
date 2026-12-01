@@ -195,8 +195,7 @@ pub(super) fn recount(
         at.entry(place_key_of(r)).or_default().push(r);
     }
     c.problems.total = at.len();
-    let mut waiting_places: BTreeSet<(String, String, String, String)> = BTreeSet::new();
-    for (place, members) in &at {
+    for members in at.values() {
         c.rows.folded += members.len() - 1;
         let worst = members
             .iter()
@@ -209,7 +208,6 @@ pub(super) fn recount(
         let known = ["do_now", "do_next", "plan", "informational", "accepted"];
         // Fail closed: a held row, or a bucket nobody knows, needs a decision.
         if buckets.iter().any(|b| !known.contains(&b.as_str())) {
-            waiting_places.insert(place.clone());
             c.problems.needs_decision += 1;
             c.problems.needs_decision_by_severity.add(sev);
         } else if buckets.iter().any(|b| b == "do_now") {
@@ -267,8 +265,8 @@ pub(super) fn recount(
 
     c.fixes.total = fixes.len();
     // A Fix is to do while a place of it is still to change: a problem row a reviewer, a baseline
-    // record or a waiver has not accepted, at a place that does not wait for a decision, or any
-    // dependency advisory. A Fix whose only places wait for a decision is not yet a change to make.
+    // record or a waiver has not accepted, or any advisory not suppressed. A place that waits for a
+    // decision is still to change: the plan lists it, marked as needing a decision (#626).
     let to_do: BTreeSet<String> = problem_rows
         .iter()
         .copied()
@@ -276,7 +274,7 @@ pub(super) fn recount(
             !matches!(
                 text(r, "disposition_kind").as_str(),
                 "Ignored" | "BaselineAccepted" | "WaivedInline"
-            ) && !waiting_places.contains(&place_key_of(r))
+            )
         })
         .chain(deps.iter().filter(|d| !is_suppressed_row(d)))
         .map(|r| text(r, "fix_id"))
@@ -286,6 +284,63 @@ pub(super) fn recount(
         .iter()
         .filter(|f| to_do.contains(&text(f, "id")))
         .count();
+    // The Fixes by severity (#626): the Fixes to do, each at the severity the plan prints, which is
+    // the worst of its places still to fix (a problem row not accepted, or an advisory not
+    // suppressed), or, with none, the worst of every row it holds. The gate's own tally, from the
+    // rows' `fix_id` and `severity`. A Fix with a problem and nothing left to do is accepted.
+    #[derive(Default)]
+    struct Held {
+        open: Option<usize>,
+        live: Option<usize>,
+        has_problem: bool,
+    }
+    let worse = |slot: &mut Option<usize>, rank: usize| {
+        *slot = Some(slot.map_or(rank, |s| s.min(rank)));
+    };
+    let mut by_fix: BTreeMap<String, Held> = BTreeMap::new();
+    for r in &live {
+        let id = text(r, "fix_id");
+        if id.is_empty() {
+            continue;
+        }
+        let held = by_fix.entry(id).or_default();
+        worse(&mut held.live, severity_slot(&text(r, "severity")));
+        if is_problem(&r) {
+            held.has_problem = true;
+            if !matches!(
+                text(r, "disposition_kind").as_str(),
+                "Ignored" | "BaselineAccepted" | "WaivedInline"
+            ) {
+                worse(&mut held.open, severity_slot(&text(r, "severity")));
+            }
+        }
+    }
+    for d in &deps {
+        let id = text(d, "fix_id");
+        if id.is_empty() {
+            continue;
+        }
+        let held = by_fix.entry(id).or_default();
+        held.has_problem = true;
+        worse(&mut held.live, severity_slot(&text(d, "severity")));
+        if !is_suppressed_row(d) {
+            worse(&mut held.open, severity_slot(&text(d, "severity")));
+        }
+    }
+    for f in fixes {
+        let id = text(f, "id");
+        let Some(held) = by_fix.get(&id) else {
+            continue;
+        };
+        if to_do.contains(&id) {
+            let rank = held.open.or(held.live).unwrap_or(3);
+            c.fixes
+                .by_severity
+                .add(["critical", "high", "medium", "low"][rank.min(3)]);
+        } else if held.has_problem && held.open.is_none() {
+            c.fixes.accepted += 1;
+        }
+    }
 
     c.other.files_scanned = report.cover.files_scanned;
     c.other.repositories = report.cover.repos.len();
@@ -331,6 +386,9 @@ fn identity_failures(c: &ReportCounts) -> Vec<&'static str> {
     }
     if p.total != sev.critical + sev.high + sev.medium + sev.low {
         out.push("problems are not critical + high + medium + low");
+    }
+    if c.fixes.to_do != c.fixes.by_severity.sum() {
+        out.push("Fixes by severity do not add up to the Fixes to do");
     }
     out
 }
@@ -517,15 +575,11 @@ pub(super) fn counts_problems_with(
     let want = &recounted;
     let stats = &report.cover.stats;
     for (name, printed, w) in [
-        (
-            "critical",
-            stats.critical,
-            want.problems.by_severity.critical,
-        ),
-        ("high", stats.high, want.problems.by_severity.high),
-        ("medium", stats.medium, want.problems.by_severity.medium),
-        ("low", stats.low, want.problems.by_severity.low),
-        ("accepted", stats.accepted, want.problems.accepted),
+        ("critical", stats.critical, want.fixes.by_severity.critical),
+        ("high", stats.high, want.fixes.by_severity.high),
+        ("medium", stats.medium, want.fixes.by_severity.medium),
+        ("low", stats.low, want.fixes.by_severity.low),
+        ("accepted", stats.accepted, want.fixes.accepted),
         (
             "dependency_advisories",
             stats.dependency_advisories,
@@ -816,6 +870,57 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
             &xlsx_name,
             "sheet \"Start here\" scorecard Total",
             "Start here has no scorecard Total row",
+        )),
+    }
+    // The headline block on Start here: the Fixes by severity and in all (#626).
+    let fixes = &want.fixes.by_severity;
+    let wanted_fixes = vec![
+        fixes.critical,
+        fixes.high,
+        fixes.medium,
+        fixes.low,
+        fixes.sum(),
+    ];
+    let fixes_row: Option<Vec<usize>> = start
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::FIXES_ROW))
+        .map(|row| {
+            (1..=5)
+                .map(|i| {
+                    row.get(i)
+                        .and_then(|t| t.parse::<f64>().ok())
+                        .map_or(usize::MAX, |x| x as usize)
+                })
+                .collect()
+        });
+    match fixes_row {
+        Some(printed) if printed != wanted_fixes => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Fixes by severity",
+            format!("the Fixes row states {printed:?} and the counts give {wanted_fixes:?}"),
+        )),
+        Some(_) => {}
+        None => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Fixes by severity",
+            "Start here has no Fixes row",
+        )),
+    }
+    // The Fixes the headline leaves out, in words (#626): the row is there when there are any.
+    let apart = counts_prose::fix_not_counted_phrase(want);
+    let printed_apart: Option<String> = start
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::FIXES_NOT_COUNTED))
+        .map(|row| row.get(1).cloned().unwrap_or_default());
+    match (apart.is_empty(), printed_apart) {
+        (true, None) => {}
+        (false, Some(printed)) if printed == apart => {}
+        (_, printed) => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Not counted above",
+            format!(
+                "Start here states {printed:?} for the Fixes not counted and the counts give {apart:?}"
+            ),
         )),
     }
     // The Not checked sheet lists a row for each rule that could not be completed.

@@ -19,7 +19,7 @@ Split the file into a Rust module tree:
   RuleDetailModal, CustomRulesPanel, SingleRuleEditor, RuleDriftNotice).
 - `cockpit/scan.rs` — scan/onboard UI (RepoHealthPanel, OnboardView, GreenfieldForm,
   GreenfieldResultView, ScanResults, DeterministicProgress, FindingsTable).
-- `cockpit/uow.rs` — UoW governance (GovernedDevPage, IssueManagementPanel,
+- `cockpit/uow.rs` (now split into `cockpit/uow/`) — UoW governance (GovernedDevPage, IssueManagementPanel,
   WorkItemTable, WorkItemDetail, CreateOrOpenUow, NewAuthoredUowButton,
   StoryAuthoringPanel, UowDevControls, UowUpdateBranchControl, UowPrControl,
   UowStepRunControls, UowPanel, CiRulesPanel).

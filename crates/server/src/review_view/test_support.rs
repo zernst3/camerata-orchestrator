@@ -89,6 +89,16 @@ pub(crate) fn compose<R>(
     stores: &Stores,
     f: impl FnOnce(&ReviewComposer<'_>) -> R,
 ) -> R {
+    compose_with(reviewed, stores, None, f)
+}
+
+/// As [`compose`], with a Fix counts cache of the test's own, so a hit or a miss is its own.
+pub(crate) fn compose_with<R>(
+    reviewed: &ReviewedReport,
+    stores: &Stores,
+    cache: Option<&super::FixCountsCache>,
+    f: impl FnOnce(&ReviewComposer<'_>) -> R,
+) -> R {
     // The Engine Check's holds are read from the reviewed report, as the routes build it.
     let reviewed =
         &reviewed
@@ -113,5 +123,9 @@ pub(crate) fn compose<R>(
         second_look_drawn: &stores.second_look,
         corpus: stores.corpus.as_ref(),
     };
-    f(&ReviewComposer::new(&inputs))
+    let composer = ReviewComposer::new(&inputs);
+    match cache {
+        Some(cache) => f(&composer.with_fix_counts_cache(cache)),
+        None => f(&composer),
+    }
 }

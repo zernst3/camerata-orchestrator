@@ -641,7 +641,10 @@ async fn the_route_always_excludes_held_rows_even_when_the_caller_forgot_them() 
     );
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let node = rule_node(entry.report.tree.as_ref().unwrap(), "SEC-1");
     let held = key_at(&entry.report.findings, "src/c.rs");
@@ -929,7 +932,10 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(entry_of(&pid, three_rows(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, three_rows(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let tree = entry.report.tree.clone().unwrap();
     let node = rule_node(&tree, "SEC-1");
@@ -1069,10 +1075,13 @@ async fn the_standings_route_shows_a_moved_site_stale_against_the_run_it_was_dec
     let (state, app, pid) = app_with_project();
     let first = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row("SEC-2", "src/b.rs", 40, "run(user_input)")],
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row("SEC-2", "src/b.rs", 40, "run(user_input)")],
+                "2026-11-02T10:00:00Z",
+            ),
         ))
         .unwrap();
     let old_key = first.report.findings[0].site_key.clone();
@@ -1093,29 +1102,35 @@ async fn the_standings_route_shows_a_moved_site_stale_against_the_run_it_was_dec
     // The rerun: the same site, edited a line away, and a second inspection after it.
     let second = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row(
-                "SEC-2",
-                "src/b.rs",
-                41,
-                "run(sanitize_badly(user_input))",
-            )],
-            "2026-11-03T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row(
+                    "SEC-2",
+                    "src/b.rs",
+                    41,
+                    "run(sanitize_badly(user_input))",
+                )],
+                "2026-11-03T10:00:00Z",
+            ),
         ))
         .unwrap();
     let new_key = second.report.findings[0].site_key.clone();
     let third = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row(
-                "SEC-2",
-                "src/b.rs",
-                44,
-                "run(sanitize_badly(user_input))",
-            )],
-            "2026-11-04T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row(
+                    "SEC-2",
+                    "src/b.rs",
+                    44,
+                    "run(sanitize_badly(user_input))",
+                )],
+                "2026-11-04T10:00:00Z",
+            ),
         ))
         .unwrap();
     // The third run's site has the second run's key; the decision was made on the first run.
@@ -1139,7 +1154,10 @@ async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     ];
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows.clone(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows.clone(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let key_of = |path: &str| key_at(&entry.report.findings, path);
 
@@ -1240,7 +1258,10 @@ async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     assert_eq!(status, StatusCode::CONFLICT);
     state3
         .inspections
-        .append(entry_of(&pid3, rows.clone(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state3,
+            entry_of(&pid3, rows.clone(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let (status, body) = call(&app3, "POST", &uri3, Some(empty)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1251,7 +1272,10 @@ async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     let (state2, app2, pid2) = app_with_project();
     let entry2 = state2
         .inspections
-        .append(entry_of(&pid2, rows.clone(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state2,
+            entry_of(&pid2, rows.clone(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let site_keyed = serde_json::json!({
         key_at(&entry2.report.findings, "src/a.rs"): {
@@ -1362,7 +1386,10 @@ mod bridge {
             .unwrap();
         let entry = state
             .inspections
-            .append(entry_of(&project.id, three_rows(), "2026-11-02T10:00:00Z"))
+            .append(crate::export_rules::test_support::with_bundled_rules(
+                &state,
+                entry_of(&project.id, three_rows(), "2026-11-02T10:00:00Z"),
+            ))
             .unwrap();
         let app = router(state.clone());
         let (status, _) = call(
@@ -1497,25 +1524,31 @@ async fn a_change_made_on_run_a_and_flushed_after_run_b_carries_run_a_and_shows_
     let (state, app, pid) = app_with_project();
     let run_a = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row("SEC-2", "src/b.rs", 40, "run(user_input)")],
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row("SEC-2", "src/b.rs", 40, "run(user_input)")],
+                "2026-11-02T10:00:00Z",
+            ),
         ))
         .unwrap();
     let old_key = run_a.report.findings[0].site_key.clone();
     // The site moves in run B (the code beside it was edited).
     let run_b = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row(
-                "SEC-2",
-                "src/b.rs",
-                41,
-                "run(sanitize_badly(user_input))",
-            )],
-            "2026-11-03T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row(
+                    "SEC-2",
+                    "src/b.rs",
+                    41,
+                    "run(sanitize_badly(user_input))",
+                )],
+                "2026-11-03T10:00:00Z",
+            ),
         ))
         .unwrap();
     let new_key = run_b.report.findings[0].site_key.clone();
@@ -1603,10 +1636,13 @@ async fn a_migration_with_no_scan_rows_stores_nothing_and_leaves_the_draft_untou
     // Once rows exist the same request migrates.
     state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row("SEC-1", "src/a.rs", 10, "x()")],
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row("SEC-1", "src/a.rs", 10, "x()")],
+                "2026-11-02T10:00:00Z",
+            ),
         ))
         .unwrap();
     let (status, body) = call(
@@ -1640,10 +1676,9 @@ async fn a_decision_for_a_discarded_rows_key_is_stored_and_read_back() {
     report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &pid,
-            report,
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(&pid, report, InspectionKind::Full),
         ))
         .unwrap();
     let discarded = &entry.report.discarded[0];
@@ -1722,7 +1757,10 @@ async fn a_node_decision_over_a_group_with_a_junk_row_leaves_that_row_unresolved
     rows[1].detail = "A title \u{2014} I cannot say.".to_string();
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let node = rule_node(entry.report.tree.as_ref().unwrap(), "SEC-1");
     let junk = key_at(&entry.report.findings, "src/b.rs");
@@ -1769,7 +1807,10 @@ async fn a_corrupt_decision_file_answers_503_keeps_the_file_and_is_never_replace
     let pid = project.id;
     state
         .inspections
-        .append(entry_of(&pid, three_rows(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, three_rows(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     state
         .decisions
@@ -1877,7 +1918,10 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
     );
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let tree = entry.report.tree.as_ref().unwrap();
     let place = place_id_of_tree(tree);
@@ -2091,10 +2135,9 @@ async fn ruling_out_a_flagged_row_without_a_reason_is_refused_and_with_one_is_ke
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(entry_of(
-            &pid,
-            two_flagged_one_plain(),
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, two_flagged_one_plain(), "2026-11-02T10:00:00Z"),
         ))
         .unwrap();
     let flagged = key_at(&entry.report.findings, "src/a.rs");
@@ -2152,10 +2195,9 @@ async fn ruling_out_a_batch_that_holds_a_flagged_row_without_a_reason_is_refused
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(entry_of(
-            &pid,
-            two_flagged_one_plain(),
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, two_flagged_one_plain(), "2026-11-02T10:00:00Z"),
         ))
         .unwrap();
     let tree = entry.report.tree.clone().unwrap();
@@ -2229,7 +2271,14 @@ fn entry_with_rule(project: &str) -> InspectionEntry {
 #[tokio::test]
 async fn the_standards_routes_store_refuse_replace_and_withdraw_a_ruling() {
     let (state, app, pid) = app_with_project();
-    let run = state.inspections.append(entry_with_rule(&pid)).unwrap().id;
+    let run = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_with_rule(&pid),
+        ))
+        .unwrap()
+        .id;
     let uri = format!("/api/projects/{pid}/standards");
     let post = |option: &str| {
         serde_json::json!({"repo": "acme/app", "rule_id": "arch-x-1",
@@ -2270,7 +2319,13 @@ async fn the_standards_routes_store_refuse_replace_and_withdraw_a_ruling() {
 #[tokio::test]
 async fn the_standards_read_returns_the_active_rulings_of_the_latest_inspection() {
     let (state, app, pid) = app_with_project();
-    state.inspections.append(entry_with_rule(&pid)).unwrap();
+    state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_with_rule(&pid),
+        ))
+        .unwrap();
     let uri = format!("/api/projects/{pid}/standards");
     let (status, none) = call(&app, "GET", &uri, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -2399,7 +2454,10 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
     ];
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let tree = entry.report.tree.clone().unwrap();
     assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
@@ -2446,7 +2504,10 @@ async fn apply_to_kept_on_a_pre_split_fix_decision_changes_only_the_named_repos_
     ];
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let tree = entry.report.tree.clone().unwrap();
     let rows = entry.report.findings.clone();

@@ -234,6 +234,8 @@ fn new_store() -> Arc<crate::run_store::RunStore> {
         origin: crate::run_store::RunOrigin::Cli,
         project_id: None,
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
+        restarted_from: None,
     })
     .expect("a run folder")
 }

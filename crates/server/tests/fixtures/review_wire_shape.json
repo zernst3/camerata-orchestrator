@@ -734,6 +734,14 @@
         "empty"
       ]
     },
+    "fixes": {
+      "accepted": "number",
+      "critical": "number",
+      "high": "number",
+      "low": "number",
+      "medium": "number",
+      "to_do": "number"
+    },
     "group_reviewed": "bool",
     "lanes": {
       "engine_check": "number",

@@ -208,15 +208,21 @@ pub fn load_saved_report(run_dir: &Path, ledger_file: &Path) -> Result<ScanRepor
     if records > 0 && report.conventions.is_empty() {
         return Err(missing("convention records"));
     }
-    let embedded = without_sealed_later(serde_json::to_value(&report.ledger).unwrap_or_default());
+    // Both sides as they were written, never through this build's ledger type: a field added
+    // after the run was saved would read as a default on one side only (#619 added
+    // `input.skipped_totals.secret_only`, and every run saved before it was refused), and a field
+    // this build no longer knows still counts.
+    let embedded = without_sealed_later(report_v["ledger"].clone());
     let on_file = without_sealed_later(ledger_v);
     if embedded != on_file {
-        let differs: Vec<&str> = embedded
-            .as_object()
+        let keys: std::collections::BTreeSet<&str> = [&embedded, &on_file]
             .into_iter()
-            .flatten()
-            .filter(|(k, v)| on_file.get(k.as_str()) != Some(*v))
-            .map(|(k, _)| k.as_str())
+            .filter_map(serde_json::Value::as_object)
+            .flat_map(|o| o.keys().map(String::as_str))
+            .collect();
+        let differs: Vec<&str> = keys
+            .into_iter()
+            .filter(|k| embedded.get(*k) != on_file.get(*k))
             .collect();
         return refused(format!(
             "the ledger inside the saved report does not match the saved ledger file ({}; \
