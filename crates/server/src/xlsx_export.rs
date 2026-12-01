@@ -1391,6 +1391,10 @@ pub(crate) struct CountingView {
     /// Fixes with problems and nothing left to do: every problem accepted as risk or covered by a
     /// baseline record or a waiver.
     pub fixes_accepted: usize,
+    /// The Tasks of the plan, one entry for each (#690): how many Fixes it covers and the rank of
+    /// its severity (0 critical to 3 low), the highest among those Fixes. The Fixes add up to the
+    /// Fixes to do.
+    pub tasks: Vec<(usize, usize)>,
 }
 
 /// The counting view of `reviewed`: ONE partition pass, shared with every other consumer's
@@ -1417,16 +1421,30 @@ pub(crate) fn counting_view(
     let mut fix_severities_to_do: Vec<usize> = Vec::new();
     let mut fix_ids_to_do: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut fixes_accepted = 0;
-    for g in subgroups::fix_facts(reviewed, &all_rows, &dep_rows, corpus, true) {
+    let all_fixes = subgroups::fix_facts(reviewed, &all_rows, &dep_rows, corpus, true);
+    for g in &all_fixes {
         if to_do.contains(&g.id) {
             fix_severities_to_do.push(crate::report_export::counts::tier_rank(
                 &g.severity.to_ascii_lowercase(),
             ));
-            fix_ids_to_do.insert(g.id);
+            fix_ids_to_do.insert(g.id.clone());
         } else if has_problem.contains(&g.id) {
             fixes_accepted += 1;
         }
     }
+    // The Tasks of the plan: the one rule ([`tasks::tasks_of`]) over the Fixes to do. Which Fixes
+    // share a Task does not depend on their order.
+    let plan: Vec<&subgroups::FixFacts> =
+        all_fixes.iter().filter(|g| to_do.contains(&g.id)).collect();
+    let task_facts: Vec<(usize, usize)> = tasks::tasks_of(&plan)
+        .iter()
+        .map(|t| {
+            (
+                t.fixes.len(),
+                crate::report_export::counts::tier_rank(&t.severity.to_ascii_lowercase()),
+            )
+        })
+        .collect();
     let rows = all_rows
         .iter()
         .map(|r| CountRow {
@@ -1455,6 +1473,7 @@ pub(crate) fn counting_view(
         fix_ids_to_do,
         fix_severities_to_do,
         fixes_accepted,
+        tasks: task_facts,
     }
 }
 
@@ -2488,6 +2507,7 @@ pub fn build_workbook_with_counts(
     // Every table, in reading order.
     let mut tables: Vec<tables::Table> = vec![
         sheets::glossary_table(opts.internal),
+        sheets::tasks_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::fix_plan_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::all_problems_table(&lay),
         sheets::needs_a_decision_table(&lay),
@@ -2569,7 +2589,9 @@ pub fn build_workbook_with_counts(
         (v::START_HERE.to_string(), 0),
         (
             v::GLOSSARY.to_string(),
-            v::GLOSSARY_ENTRIES.len()
+            // The Key terms block first (its heading and each key term), then every term.
+            sheets::key_term_rows().len()
+                + v::GLOSSARY_ENTRIES.len()
                 + if opts.internal {
                     v::INTERNAL_GLOSSARY_ENTRIES.len()
                 } else {
@@ -2590,6 +2612,7 @@ pub fn build_workbook_with_counts(
             n if n == v::ALL_PROBLEMS => report_counts.problems.total,
             n if n == v::NEEDS_A_DECISION => report_counts.problems.needs_decision,
             n if n == v::FIX_PLAN => report_counts.fixes.to_do,
+            n if n == v::TASKS => report_counts.tasks.total,
             n if n == v::DEPENDENCIES => report_counts.rows.dependency,
             n if n == v::YOUR_CONVENTIONS => report_counts.rows.convention,
             _ => t.rows.len(),
@@ -2719,6 +2742,9 @@ pub struct FindingsExport {
     /// The Fixes: the rule groups whose places are one change, with every place and rule of each
     /// (item #1). Every row's `fix_id` names one of these.
     pub fixes: Vec<crate::review_tree::FixNode>,
+    /// The Tasks (#690): one thing a developer needs to do, covering one or more Fixes, and one
+    /// ticket of `csv/tickets.csv`. Every Fix to do is in exactly one, named by its id in `fix_ids`.
+    pub tasks: Vec<tasks::TaskJson>,
 }
 
 /// The Place ids of the rows shown at critical severity once the rule corpus's own bounds are
@@ -2893,11 +2919,17 @@ pub fn build_findings_export(
     report_json: &crate::report_export::AuditReportJson,
     chosen_options: &HashMap<String, String>,
 ) -> FindingsExport {
-    let (rows, _dep_rows) =
+    let (rows, dep_rows) =
         partition_rows_for(reviewed, corpus, chosen_options, report_json.internal);
     let open_beside_ruled_out = open_beside_ruled_out(reviewed);
+    let tasks = {
+        let plan = subgroups::plan_facts(reviewed, &rows, &dep_rows, corpus);
+        let plan: Vec<&subgroups::FixFacts> = plan.iter().collect();
+        tasks::tasks_json(&plan, &tasks::tasks_of(&plan))
+    };
     let findings: Vec<FindingRow> = rows.into_iter().filter(|r| !r.is_fp).collect();
     FindingsExport {
+        tasks,
         open_beside_ruled_out,
         provenance: report_json.cover.clone(),
         summary: FindingsSummary::of(&report_json.executive_summary, &report_json.counts),
@@ -3089,6 +3121,7 @@ mod subgroups;
 mod tables;
 pub mod vocabulary;
 pub(crate) use subgroups::{effort_majority, no_tree_note, pdf_sections, PdfSections};
+pub mod tasks;
 pub mod tickets;
 pub mod triage_log;
 

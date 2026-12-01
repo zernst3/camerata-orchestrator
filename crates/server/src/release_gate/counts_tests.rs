@@ -19,7 +19,7 @@ use crate::report_export::{build_report_json, render_data_json};
 
 const STEM: &str = "acme-inspection";
 
-fn package_for(report: crate::onboard::ScanReport) -> ProductPackage {
+pub(super) fn package_for(report: crate::onboard::ScanReport) -> ProductPackage {
     package_with_dispositions(report, &HashMap::new())
 }
 
@@ -59,7 +59,7 @@ fn package_with_dispositions_via(
     .expect("the package assembles")
 }
 
-fn entries_of(package: ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+pub(super) fn entries_of(package: ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     let report_json = package.report_json.clone();
     let released = release(package).expect("a clean package clears the gate");
     (
@@ -73,13 +73,17 @@ fn consistent() -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     entries_of(package_for(scan_report()))
 }
 
-fn edit_json(entries: &mut BTreeMap<String, Vec<u8>>, name: &str, f: impl FnOnce(&mut Value)) {
+pub(super) fn edit_json(
+    entries: &mut BTreeMap<String, Vec<u8>>,
+    name: &str,
+    f: impl FnOnce(&mut Value),
+) {
     let mut value: Value = serde_json::from_slice(&entries[name]).unwrap();
     f(&mut value);
     entries.insert(name.to_string(), serde_json::to_vec(&value).unwrap());
 }
 
-fn messages(problems: &[super::report::Problem]) -> String {
+pub(super) fn messages(problems: &[super::report::Problem]) -> String {
     problems
         .iter()
         .map(|p| format!("{} | {} | {}", p.file, p.location, p.message))
@@ -390,7 +394,7 @@ fn a_package_built_by_todays_code_passes_the_counts_check() {
 
 // ── Round 1 fixes ─────────────────────────────────────────────────────────────────────────
 
-fn xlsx_name() -> String {
+pub(super) fn xlsx_name() -> String {
     format!("{STEM}-findings.xlsx")
 }
 
@@ -1270,22 +1274,13 @@ fn every_surface_gives_a_fix_the_one_order_and_the_gate_passes() {
         report.executive_summary.narrative
     );
     assert_eq!(report.three_things.items.len(), 1);
-    let lines: Vec<_> = report
-        .other_fixes
-        .groups
-        .iter()
-        .flat_map(|g| &g.lines)
-        .collect();
-    // The held Fix is a plan row too (#626), marked as needing a decision.
-    assert_eq!(lines.len(), 2, "the held fix is on the plan: {lines:?}");
-    assert_eq!(
-        lines
-            .iter()
-            .map(|l| l.fix_order.as_str())
-            .collect::<Vec<_>>(),
-        ["First", "Needs a decision"]
-    );
-    assert!(lines.iter().all(|l| !l.fix_id.is_empty()));
+    // The PDF's Tasks section (#690, in place of the fix lines): the high Task has a line of its
+    // own and says First; the held Fix is a low Task, counted in the roll-up. Both are plan rows.
+    let lines: Vec<_> = report.tasks.groups.iter().flat_map(|g| &g.lines).collect();
+    assert_eq!(lines.len(), 1, "the high Task is listed: {lines:?}");
+    assert_eq!(lines[0].fix_order, "First");
+    assert!(!lines[0].task_id.is_empty());
+    assert_eq!(report.tasks.rolled_up, 1, "the held Task is rolled up");
     // The workbook: two Fix plan rows, First and Needs a decision; All problems says each place's
     // own word.
     let xlsx = &entries[&xlsx_name()];
@@ -1336,13 +1331,13 @@ fn the_gate_refuses_a_forged_fix_plan_order_and_a_forged_fix_line() {
             .any(|(f, l)| f == &name && l.starts_with("sheet \"All problems\" Fix order")),
         "{new:?}"
     );
-    // A fix line in the PDF data that says another order than the places give.
+    // A Task line in the PDF data that says another order than the places of its Fixes give.
     let mut forged = report.clone();
-    forged.other_fixes.groups[0].lines[0].fix_order = "Next".to_string();
+    forged.tasks.groups[0].lines[0].fix_order = "Next".to_string();
     let new = new_problems(&entries, &forged, &baseline);
     assert!(
         new.iter()
-            .any(|(f, l)| f == "PDF data" && l.starts_with("other_fixes, fix ")),
+            .any(|(f, l)| f == "PDF data" && l.starts_with("tasks, ")),
         "{new:?}"
     );
     // A box of three things that is empty while a problem is First.
@@ -1969,11 +1964,15 @@ fn a_cross_repo_change_is_one_fix_per_repo_in_the_plan_the_tickets_and_the_recou
     );
     assert_eq!(report.counts.fixes.total, 3);
     assert_eq!(report.counts.fixes.to_do, 3);
-    // One ticket and one plan row for each per-repository Fix.
+    // One plan row for each per-repository Fix. The same rule in two repositories is one Task
+    // (#690), so the two parts of the change share a ticket that names both Fixes, and the other
+    // Fix has its own: two tickets for three Fixes.
     let tickets = csv::Reader::from_reader(entries["csv/tickets.csv"].as_slice())
         .records()
         .count();
-    assert_eq!(tickets, 3, "one ticket for each Fix");
+    assert_eq!(tickets, 2, "one ticket for each Task");
+    assert_eq!(report.counts.tasks.total, 2);
+    assert_eq!(report.counts.tasks.fixes_in_those, 2);
     let name = xlsx_name();
     let plan = super::archive::xlsx_sheet_grid(&entries[&name], "Fix plan").unwrap();
     assert_eq!(plan.len() - 1, 3, "one plan row for each Fix");
@@ -2197,14 +2196,15 @@ fn one_upgrade_that_clears_many_advisories_is_one_critical_fix_in_every_headline
     assert_eq!(report.counts.fixes.total, 3, "{:?}", report.counts.fixes);
     // The counts object: Fixes by severity.
     assert_eq!(fix_severity_counts(&report), [1, 1, 1, 0]);
-    // The PDF cover states the Fix counts, not the row counts.
+    // The PDF cover states the Task counts (#690; the Fix counts before), not the row counts.
+    // Each of the three Fixes is its own Task here.
     let s = &report.cover.stats;
     assert_eq!((s.critical, s.high, s.medium, s.low), (1, 1, 1, 0));
     assert!(
         report
             .cover
             .strip
-            .starts_with("3 Fixes: 1 critical · 1 high · 1 medium · 0 low"),
+            .starts_with("3 Tasks: 1 critical · 1 high · 1 medium · 0 low"),
         "{}",
         report.cover.strip
     );
@@ -2442,7 +2442,11 @@ fn a_held_high_fix_is_on_the_cover_the_plan_and_the_tickets_and_the_gate_agrees(
     let s = &report.cover.stats;
     assert_eq!((s.critical, s.high, s.medium, s.low), (0, 1, 0, 0));
     assert!(
-        report.cover.strip.starts_with("1 Fix: 0 critical · 1 high"),
+        // The cover states Tasks since #690; the held Fix is its own Task.
+        report
+            .cover
+            .strip
+            .starts_with("1 Task: 0 critical · 1 high"),
         "{}",
         report.cover.strip
     );
@@ -2611,11 +2615,13 @@ fn the_gate_refuses_fix_counts_that_were_changed_in_the_object_or_on_start_here(
 fn the_fix_sentences_use_one_verb_and_name_advisories() {
     let (_, report) = export_of(upgrade_and_ordinary_fixes_report(6));
     let narrative = &report.executive_summary.narrative;
+    // The headline states Tasks since #690, and says what a Task is in the vocabulary's words.
     assert!(
-        narrative.contains("at the severity of the highest problem or advisory it covers"),
+        narrative
+            .contains("The work is 3 Tasks (1 critical, 1 high and 1 medium), covering 3 Fixes."),
         "{narrative}"
     );
-    assert!(narrative.contains("one package upgrade that covers many advisories is one Fix"));
+    assert!(narrative.contains(&crate::xlsx_export::vocabulary::task_definition()));
     for text in [narrative.as_str(), report.cover.strip.as_str()] {
         assert!(
             !text.contains("clears") && !text.contains("closes"),
@@ -2624,7 +2630,7 @@ fn the_fix_sentences_use_one_verb_and_name_advisories() {
     }
     assert_eq!(
         report.scorecard.footnote,
-        "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers."
+        "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Tasks: one thing to do, however many places it covers."
     );
 }
 

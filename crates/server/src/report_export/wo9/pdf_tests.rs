@@ -218,7 +218,8 @@ fn the_compiled_pdf_prints_the_escalations_and_the_patterns() {
     for want in [
         "The most serious problems",
         "What to do: Bind the parameters with the driver.",
-        "The other fixes",
+        // The Tasks section replaced "The other fixes" (#690).
+        "of the Fix plan sheet. Each one is one ticket in",
     ] {
         assert!(
             flat.contains(want),

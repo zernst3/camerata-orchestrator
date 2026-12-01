@@ -14,6 +14,9 @@
 //! 4. `for_action = first + next + later`
 //! 5. `problems.total = critical + high + medium + low`
 //! 6. `fixes.to_do = fixes.by_severity.critical + high + medium + low`
+//! 7. `fixes.to_do = tasks.total - tasks.of_several_fixes + tasks.fixes_in_those`: every Fix to do
+//!    is in exactly one Task (#690)
+//! 8. `tasks.total = tasks.by_severity.critical + high + medium + low`
 //!
 //! A place of another rule that a ruled-out row carries and that no problem row already holds
 //! (`open_beside_ruled_out`) is a problem that needs a decision (fail closed): it has no row of
@@ -36,6 +39,9 @@ pub struct ReportCounts {
     pub rows: RowCounts,
     pub problems: ProblemCounts,
     pub fixes: FixCounts,
+    /// The Tasks: the things to do, each addressing one or more Fixes (#690).
+    #[serde(default)]
+    pub tasks: TaskCounts,
     pub other: OtherCounts,
     /// What was read in person, and the review budget.
     #[serde(default)]
@@ -139,6 +145,23 @@ pub struct FixCounts {
     pub accepted: usize,
 }
 
+/// Tasks (#690). A Task is one thing a developer needs to do: it covers one or more Fixes and is
+/// one ticket of `csv/tickets.csv`. Every Fix to do is in exactly one Task, so the Tasks never
+/// change a count of Fixes: `fixes.to_do = tasks.total - tasks.of_several_fixes +
+/// tasks.fixes_in_those`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCounts {
+    /// Every Task: the tickets, and the rows of the Tasks sheet.
+    pub total: usize,
+    /// The Tasks by severity, each once at the highest severity among its Fixes. This is what the
+    /// cover, the narrative and the Start here sheet state as the headline.
+    pub by_severity: SeverityCounts,
+    /// Tasks that cover several Fixes.
+    pub of_several_fixes: usize,
+    /// The Fixes those Tasks cover, together.
+    pub fixes_in_those: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OtherCounts {
     pub files_scanned: usize,
@@ -203,7 +226,7 @@ impl SeverityCounts {
 }
 
 impl ReportCounts {
-    /// The four identities, as the list of those that do not hold (empty when all hold).
+    /// The identities, as the list of those that do not hold (empty when all hold).
     pub fn identity_failures(&self) -> Vec<&'static str> {
         let (r, p) = (&self.rows, &self.problems);
         let mut out = Vec::new();
@@ -225,6 +248,16 @@ impl ReportCounts {
         }
         if self.fixes.by_severity.sum() != self.fixes.to_do {
             out.push("Fixes by severity do not add up to the Fixes to do");
+        }
+        let t = &self.tasks;
+        if t.total + t.fixes_in_those != self.fixes.to_do + t.of_several_fixes
+            || t.of_several_fixes > t.total
+            || t.fixes_in_those < 2 * t.of_several_fixes
+        {
+            out.push("the Fixes to do are not each in exactly one Task");
+        }
+        if t.by_severity.sum() != t.total {
+            out.push("Tasks by severity do not add up to the Tasks");
         }
         if p.total
             != p.by_severity.critical
@@ -373,10 +406,21 @@ pub(crate) fn counts_of(
         fixes.by_severity.add_rank(*rank);
     }
     fixes.accepted = view.fixes_accepted;
+    let several = || view.tasks.iter().map(|(n, _)| *n).filter(|n| *n > 1);
+    let mut tasks = TaskCounts {
+        total: view.tasks.len(),
+        of_several_fixes: several().count(),
+        fixes_in_those: several().sum(),
+        ..TaskCounts::default()
+    };
+    for (_, rank) in &view.tasks {
+        tasks.by_severity.add_rank(*rank);
+    }
     let counts = ReportCounts {
         rows,
         problems: p,
         fixes,
+        tasks,
         other,
         review: ReviewCounts {
             reviewed_in_person,

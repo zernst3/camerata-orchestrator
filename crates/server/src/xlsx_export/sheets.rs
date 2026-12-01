@@ -185,6 +185,11 @@ pub(super) struct Layout<'a> {
     pub convention_place_of_rule: HashMap<String, String>,
     /// Rules that hold rows which could not be completed.
     pub not_checked_rules: std::collections::HashSet<String>,
+    /// The Tasks of the plan, in the order of the first Fix of each (#690). Every Fix of `plan`
+    /// is in exactly one.
+    pub tasks: Vec<super::tasks::TaskFacts>,
+    /// Fix id to the position of its Task in `tasks`.
+    pub task_of_fix: std::collections::BTreeMap<String, usize>,
 }
 
 impl<'a> Layout<'a> {
@@ -219,6 +224,8 @@ impl<'a> Layout<'a> {
             .iter()
             .filter(|g| with_problems.contains(g.id.as_str()))
             .collect();
+        let tasks = super::tasks::tasks_of(&plan);
+        let task_of_fix = super::tasks::task_of_fix(&plan, &tasks);
         let fix_at: HashMap<String, (u32, usize)> = plan
             .iter()
             .enumerate()
@@ -305,6 +312,8 @@ impl<'a> Layout<'a> {
             open_advisories_of_fix,
             convention_place_of_rule,
             not_checked_rules,
+            tasks,
+            task_of_fix,
         }
     }
 }
@@ -964,6 +973,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_ORDER, 8.0),
             Col::plain(v::H_FIX, 40.0),
             Col::plain(v::H_FIX_ORDER, 10.0),
+            Col::plain(v::H_TASK, 40.0),
             Col::plain(v::H_WHAT_IS_WRONG, 60.0),
             Col::plain(v::H_WHY_BUSINESS, 50.0),
             Col::plain(v::H_WHY_TECHNICAL, 50.0),
@@ -982,10 +992,13 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_SAME_CHANGE_IN, 36.0),
             Col::plain(v::H_GO_TO_PLACES, 16.0),
             Col::technical(v::H_FIX_ID, 20.0),
+            Col::technical(v::H_TASK_ID, 20.0),
         ],
     );
     table.frozen_cols = 2;
     for (i, g) in lay.plan.iter().enumerate() {
+        // The Task of the Fix: a link to its row on the Tasks sheet.
+        let task = lay.task_of_fix.get(&g.id).map(|t| (*t, &lay.tasks[*t]));
         let reviewed: Vec<String> = g
             .review_levels
             .iter()
@@ -1052,9 +1065,104 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             .put(v::H_SAME_CHANGE_IN, Cell::wrap(g.siblings.join("\n")))
             .put(v::H_GO_TO_PLACES, go)
             .put(v::H_FIX_ID, Cell::text(&g.id));
+        if let Some((at, task)) = task {
+            cells
+                .put(v::H_TASK, Cell::link(v::TASKS, at as u32 + 1, &task.title))
+                .put(v::H_TASK_ID, Cell::text(&task.id));
+        }
         table.rows.push(cells.assemble(&table.cols));
     }
     if lay.plan.is_empty() {
+        table.empty_note = Some(if no_tree_note.is_empty() {
+            "Nothing needs fixing in this inspection.".to_string()
+        } else {
+            no_tree_note.to_string()
+        });
+    }
+    table
+}
+
+/// The Tasks sheet (#690): one row for each Task, in the order of the plan, with the Fixes it
+/// covers, how many they are and their highest severity. The ticket file has the same rows. This
+/// is where a Task opens to its Fixes: the Fix list names each, and the link goes to the first on
+/// the Fix plan, which opens each Fix to its problems and places.
+pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
+    let mut table = Table::new(
+        v::TASKS,
+        vec![
+            Col::plain(v::H_ORDER, 8.0),
+            Col::plain(v::H_TASK, 50.0),
+            Col::plain(v::H_FIX_ORDER, 10.0),
+            Col::plain(v::H_SEVERITY, 10.0),
+            Col::plain(v::H_FIXES, 8.0),
+            Col::plain(v::H_PLACES, 8.0),
+            Col::plain(v::H_REPO, 30.0),
+            Col::plain(v::H_AREA, 18.0),
+            Col::plain(v::H_WHAT_TO_DO, 60.0),
+            Col::plain(v::H_FIX_LIST, 70.0),
+            Col::plain(v::H_GO_TO_FIX, 16.0),
+            Col::technical(v::H_TASK_ID, 20.0),
+            Col::technical(v::H_FIX_IDS, 20.0),
+        ],
+    );
+    table.frozen_cols = 2;
+    for (i, task) in lay.tasks.iter().enumerate() {
+        let fixes: Vec<&FixFacts> = task.fixes.iter().map(|at| lay.plan[*at]).collect();
+        let several_repos = task.repos.len() > 1;
+        let go = match lay.fix_at.get(&fixes[0].id) {
+            Some((row, _)) => Cell::link(
+                v::FIX_PLAN,
+                *row,
+                crate::report_export::counts_prose::noun(fixes.len(), "Fix", "Fixes"),
+            ),
+            None => Cell::Empty,
+        };
+        let mut cells = RowCells::default();
+        cells
+            .put(v::H_ORDER, Cell::Num((i + 1) as f64))
+            .put(v::H_TASK, Cell::wrap(&task.title))
+            .put(v::H_FIX_ORDER, Cell::text(v::fix_class_label(task.class)))
+            .put(
+                v::H_SEVERITY,
+                Cell::Severity(task.severity.to_ascii_lowercase()),
+            )
+            .put(v::H_FIXES, Cell::Num(fixes.len() as f64))
+            .put(v::H_PLACES, Cell::Num(task.places as f64))
+            .put(v::H_REPO, Cell::wrap(task.repos.join("\n")))
+            .put(v::H_AREA, Cell::text(&task.area))
+            .put(v::H_WHAT_TO_DO, Cell::wrap(&task.what_to_do))
+            .put(
+                v::H_FIX_LIST,
+                Cell::wrap(site_list_cell(
+                    &fixes
+                        .iter()
+                        .map(|g| {
+                            let repo = if several_repos {
+                                super::tasks::repo_of(g)
+                            } else {
+                                String::new()
+                            };
+                            v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.open_site_total)
+                        })
+                        .collect::<Vec<_>>(),
+                )),
+            )
+            .put(v::H_GO_TO_FIX, go)
+            .put(v::H_TASK_ID, Cell::text(&task.id))
+            .put(
+                v::H_FIX_IDS,
+                // Every id, never cut: the release gate reads this cell against the tickets.
+                Cell::wrap(
+                    fixes
+                        .iter()
+                        .map(|g| g.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            );
+        table.rows.push(cells.assemble(&table.cols));
+    }
+    if lay.tasks.is_empty() {
         table.empty_note = Some(if no_tree_note.is_empty() {
             "Nothing needs fixing in this inspection.".to_string()
         } else {
@@ -1735,6 +1843,24 @@ fn dep_source_cells(dep: &DepRow) -> RowCells {
 
 // ── Glossary ────────────────────────────────────────────────────────────────────────────
 
+/// The first block of the Glossary sheet: the Key terms heading with its line, then each key
+/// term with its plain wording.
+pub(crate) fn key_term_rows() -> Vec<[String; 3]> {
+    let mut rows = vec![[
+        v::KEY_TERMS.to_string(),
+        v::KEY_TERMS_SHEET_INTRO.to_string(),
+        String::new(),
+    ]];
+    rows.extend(v::key_terms().into_iter().map(|(term, plain)| {
+        [
+            term.to_string(),
+            plain.to_string(),
+            v::KEY_TERMS.to_string(),
+        ]
+    }));
+    rows
+}
+
 pub(super) fn glossary_table(internal: bool) -> Table {
     let mut table = Table::new(
         v::GLOSSARY,
@@ -1749,6 +1875,11 @@ pub(super) fn glossary_table(internal: bool) -> Table {
     } else {
         &[]
     };
+    // The short glossary first: the key terms in plain words, under their heading. The same list
+    // is the PDF's Key terms page.
+    for row in key_term_rows() {
+        table.rows.push(row.into_iter().map(Cell::wrap).collect());
+    }
     for e in v::GLOSSARY_ENTRIES.iter().chain(internal_entries) {
         table.rows.push(vec![
             Cell::wrap(e.term),
@@ -1965,10 +2096,10 @@ pub(super) fn write_start_here(
     }
     r += 1;
 
-    // ── The headline: Fixes by severity (#626) ──
-    ws.write_text_with_format(r, 0, v::FIXES_BY_SEVERITY, &fmts.section_title)?;
+    // ── The headline: Tasks by severity (#690), then the Fixes they cover (#626) ──
+    ws.write_text_with_format(r, 0, v::TASKS_BY_SEVERITY, &fmts.section_title)?;
     r += 1;
-    for (c, h) in [v::H_FIX, "Critical", "High", "Medium", "Low", "Total"]
+    for (c, h) in ["", "Critical", "High", "Medium", "Low", "Total"]
         .iter()
         .enumerate()
     {
@@ -1976,12 +2107,22 @@ pub(super) fn write_start_here(
     }
     r += 1;
     {
-        let by = &facts.totals.fixes.by_severity;
-        ws.write_text_with_format(r, 0, v::FIXES_ROW, &fmts.bold)?;
+        let by = &facts.totals.tasks.by_severity;
+        ws.write_text_with_format(r, 0, v::TASKS_ROW, &fmts.bold)?;
         for (i, count) in [by.critical, by.high, by.medium, by.low].iter().enumerate() {
             ws.write_number_with_format(r, (i + 1) as u16, *count as f64, &fmts.bold)?;
         }
         ws.write_number_with_format(r, 5, by.sum() as f64, &fmts.bold)?;
+        r += 1;
+    }
+    {
+        let by = &facts.totals.fixes.by_severity;
+        // The Fixes the Tasks cover, a level down: not bold, so the Tasks row is the headline.
+        ws.write_text(r, 0, v::FIXES_ROW)?;
+        for (i, count) in [by.critical, by.high, by.medium, by.low].iter().enumerate() {
+            ws.write_number(r, (i + 1) as u16, *count as f64)?;
+        }
+        ws.write_number(r, 5, by.sum() as f64)?;
         r += 1;
         let apart = crate::report_export::counts_prose::fix_not_counted_phrase(facts.totals);
         if !apart.is_empty() {
@@ -1989,7 +2130,7 @@ pub(super) fn write_start_here(
             ws.write_text(r, 1, &apart)?;
             r += 1;
         }
-        ws.write_text(r, 0, v::FIXES_BY_SEVERITY_NOTE)?;
+        ws.write_text(r, 0, v::TASKS_BY_SEVERITY_NOTE)?;
         r += 2;
     }
 

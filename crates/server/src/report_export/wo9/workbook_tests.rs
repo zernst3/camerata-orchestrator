@@ -113,6 +113,8 @@ fn the_client_workbook_has_the_proposed_sheets_in_the_proposed_order() {
         [
             "Start here",
             "Glossary",
+            // The top level, before the Fixes it opens to (#690).
+            "Tasks",
             "Fix plan",
             "All problems",
             "Needs a decision",

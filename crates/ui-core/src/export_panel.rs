@@ -19,7 +19,8 @@ pub const NAMED_PDF_SECTIONS: [&str; 8] = [
     "Area scorecard",
     "Severity by effort matrix",
     "The most serious problems",
-    "The other fixes",
+    // The Tasks section: the word is the package's own (#690).
+    camerata_api_types::pkg_tasks_word!(),
     "What is healthy",
     "Dependencies",
     "How this was done and its limits",
@@ -128,8 +129,10 @@ pub fn help_body() -> String {
         format!(
             "{findings} holds every row that was not ruled out, for scripts and other tools. \
              {decisions} holds every decision record the report was reviewed with. {tickets} has \
-             one ticket for each fix, for a Jira, Linear or GitHub Issues importer. {manifest} \
-             lists the files with a checksum for each and {readme} says what each file is."
+             one ticket for each {task} (one thing a developer needs to do, covering one or more \
+             fixes), for a Jira, Linear or GitHub Issues importer. {manifest} lists the files \
+             with a checksum for each and {readme} says what each file is.",
+            task = camerata_api_types::pkg_task_word!(),
         ),
         "The export is refused while any row needs a decision. Decide those rows first. The \
          triage log is not part of this package: it is an internal file you download from the \

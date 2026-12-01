@@ -1,12 +1,17 @@
-//! `csv/tickets.csv`: one ticket per Fix (design 3B item 4, D16, item #1), a file a client can
-//! import into Jira, Linear or GitHub Issues. A Fix is one change, so one committed secret flagged
-//! by six rules is one ticket that lists every rule and its citation.
+//! `csv/tickets.csv`: one ticket per Task (#690; design 3B item 4, D16, item #1), a file a client
+//! can import into Jira, Linear or GitHub Issues. A Task is one thing a developer needs to do and
+//! covers one or more Fixes ([`super::tasks`]): the dependency upgrades of a repository are one
+//! ticket that lists every upgrade. A Task of one Fix is the ticket of that Fix: a Fix is one
+//! change, so one committed secret flagged by six rules is one ticket that lists every rule and
+//! its citation.
 //!
-//! Generic columns, one row per Fix with something left to fix. A false positive or an
-//! ignored place is on no ticket. The places a ticket names are listed inline up to
-//! [`INLINE_SITES`], then the cell points at the All problems sheet filter that lists the rest.
+//! Generic columns, one row per Task with something left to fix. A false positive or an
+//! ignored place is on no ticket. Every Fix of the Fix plan is on exactly one ticket, named in the
+//! Fix ids column. The places a ticket names are listed inline up to [`INLINE_SITES`], then the
+//! cell points at the All problems sheet filter that lists the rest.
 
 use super::subgroups::{plan_facts, FixFacts, RuleState};
+use super::tasks::{tasks_of, TaskFacts};
 use super::vocabulary as v;
 use crate::report_export::ReviewedReport;
 
@@ -18,14 +23,16 @@ pub const INLINE_SITES: usize = 50;
 
 /// The ticket file's columns, in order. Every column that names a concept takes its word from
 /// the vocabulary, so a ticket says "Places" for the count, as the workbook does, "Place list"
-/// for the places it names and "Fix id" for the Fix a ticket is.
-pub const TICKET_HEADERS: [&str; 8] = [
+/// for the places it names, "Task id" for the Task a ticket is and "Fix ids" for the Fixes the
+/// Task addresses.
+pub const TICKET_HEADERS: [&str; 9] = [
     "Title",
     "Description",
     "Priority",
     "Labels",
     "Estimate",
-    v::H_FIX_ID,
+    v::H_TASK_ID,
+    v::H_FIX_IDS,
     v::H_PLACES,
     v::H_PLACE_LIST,
 ];
@@ -69,7 +76,8 @@ fn label_part(text: &str) -> String {
     out
 }
 
-fn ticket_row(g: &FixFacts) -> [String; 8] {
+/// The ticket of a Task of one Fix: the Fix's own ticket.
+fn ticket_row(g: &FixFacts) -> [String; 9] {
     let title_tail = if g.cause.is_empty() {
         g.label.clone()
     } else {
@@ -189,7 +197,130 @@ fn ticket_row(g: &FixFacts) -> [String; 8] {
         labels.join(","),
         estimate_of(&g.effort, g.open_site_total),
         g.id.clone(),
+        g.id.clone(),
         g.open_site_total.to_string(),
+        sites,
+    ]
+}
+
+fn site_line(s: &super::subgroups::SiteFact) -> String {
+    if s.line > 0 {
+        format!("{}:{}", s.path, s.line)
+    } else {
+        s.path.clone()
+    }
+}
+
+/// The largest effort among `fixes`, or empty when none is estimated.
+fn largest_effort(fixes: &[&FixFacts]) -> String {
+    let rank = |e: &str| match e {
+        "high" => 3,
+        "medium" => 2,
+        "low" => 1,
+        _ => 0,
+    };
+    fixes
+        .iter()
+        .map(|g| g.effort.as_str())
+        .max_by_key(|e| rank(e))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The ticket of a Task of several Fixes: what to do once, then every Fix it covers with its
+/// rules, so nothing a Fix says is lost by putting it on a shared ticket.
+fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
+    let fixes: Vec<&FixFacts> = task.fixes.iter().map(|i| plan[*i]).collect();
+    let several_repos = task.repos.len() > 1;
+    let mut description = Vec::new();
+    if !task.what_to_do.is_empty() {
+        description.push(format!("{}: {}", v::H_WHAT_TO_DO, task.what_to_do));
+    }
+    let listed: Vec<String> = fixes
+        .iter()
+        .map(|g| {
+            let repo = if several_repos {
+                super::tasks::repo_of(g)
+            } else {
+                String::new()
+            };
+            format!(
+                "- {}, {}",
+                v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.open_site_total),
+                v::fix_class_label(g.class)
+            )
+        })
+        .collect();
+    description.push(format!("{}\n{}", v::task_covers_line(), listed.join("\n")));
+    // Every rule the ticket closes, once, with its citation.
+    let mut closes: Vec<String> = Vec::new();
+    for g in &fixes {
+        for r in &g.rules {
+            let mut line = format!("- {} ({})", r.title, r.rule_id);
+            if !r.citation.is_empty() {
+                line.push_str(&format!(", {}", r.citation));
+            }
+            if !closes.contains(&line) {
+                closes.push(line);
+            }
+        }
+    }
+    description.push(format!("{}\n{}", v::TICKET_CLOSES, closes.join("\n")));
+    if let [repo] = task.repos.as_slice() {
+        if !repo.is_empty() {
+            description.push(v::repository_line(repo));
+        }
+    }
+    description.push(v::task_places_line(task.places));
+    let mut labels = vec!["camerata".to_string()];
+    if let super::tasks::TaskKind::Lint { tool, .. } = &task.kind {
+        labels.push(label_part(tool));
+    }
+    for g in &fixes {
+        for area in g.category.split(", ") {
+            let category = label_part(area);
+            if !category.is_empty() && !labels.contains(&category) {
+                labels.push(category);
+            }
+        }
+    }
+    let all: Vec<String> = fixes
+        .iter()
+        .flat_map(|g| {
+            g.open.iter().map(move |s| {
+                if several_repos && !s.repo.is_empty() {
+                    format!("{}/{}", s.repo, site_line(s))
+                } else {
+                    site_line(s)
+                }
+            })
+        })
+        .collect();
+    let mut sites = all
+        .iter()
+        .take(INLINE_SITES)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if all.len() > INLINE_SITES {
+        sites.push_str(&format!(
+            "\n{}",
+            v::task_more_places(all.len() - INLINE_SITES)
+        ));
+    }
+    [
+        task.title.clone(),
+        description.join("\n\n"),
+        priority_of(&task.severity).to_string(),
+        labels.join(","),
+        estimate_of(&largest_effort(&fixes), task.places),
+        task.id.clone(),
+        fixes
+            .iter()
+            .map(|g| g.id.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        task.places.to_string(),
         sites,
     ]
 }
@@ -201,12 +332,26 @@ pub fn tickets_csv(
     chosen_options: &std::collections::HashMap<String, String>,
 ) -> anyhow::Result<Vec<u8>> {
     let (rows, deps) = super::partition_rows_for(reviewed, corpus, chosen_options, false);
-    // The tickets are the plan: the same Fixes, in the same order.
+    // The tickets are the Tasks of the plan: every Fix of the plan on exactly one ticket, in the
+    // order of the plan.
     let groups = plan_facts(reviewed, &rows, &deps, corpus);
+    let plan: Vec<&FixFacts> = groups.iter().collect();
     let mut writer = csv::WriterBuilder::new().from_writer(Vec::new());
     writer.write_record(TICKET_HEADERS)?;
-    for g in &groups {
-        writer.write_record(crate::csv_cell::safe_record(ticket_row(g)))?;
+    for task in tasks_of(&plan) {
+        let row = if task.is_several() {
+            task_ticket_row(&task, &plan)
+        } else {
+            // A Task of one Fix is that Fix's ticket, under the Task's own name and id when a
+            // rule named it (the dependency upgrades of a repository with one upgrade).
+            let mut row = ticket_row(plan[task.fixes[0]]);
+            if !matches!(task.kind, super::tasks::TaskKind::OneFix { .. }) {
+                row[0] = task.title.clone();
+            }
+            row[5] = task.id.clone();
+            row
+        };
+        writer.write_record(crate::csv_cell::safe_record(row))?;
     }
     Ok(writer.into_inner()?)
 }

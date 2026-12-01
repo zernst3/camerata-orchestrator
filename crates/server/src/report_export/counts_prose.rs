@@ -143,19 +143,22 @@ pub(crate) fn fix_not_counted_phrase(c: &ReportCounts) -> String {
     }
 }
 
-/// The sentences that state the headline in Fixes (#626): the Fixes to do by severity (those that
-/// wait for a decision included, as the Fix plan lists them), what a Fix is, and the Fixes that are
-/// not counted because nothing is left to do in them. With no Fix to do the last sentence says so
-/// on its own. Empty when there is no Fix.
+/// The sentences that state the headline in Tasks (#690; in Fixes before, #626): the Tasks by
+/// severity, the Fixes they cover (those that wait for a decision included, as the Fix plan lists
+/// them), what a Task is, and the Fixes that are not counted because nothing is left to do in
+/// them. With nothing to do the last sentence says so on its own. Empty when there is no Fix.
 pub(crate) fn fix_headline_sentence(c: &ReportCounts) -> String {
-    let by = &c.fixes.by_severity;
+    use crate::xlsx_export::vocabulary as v;
+    let by = &c.tasks.by_severity;
     let total = by.sum();
     let mut s = String::new();
     if total > 0 {
         s.push_str(&format!(
-            " The work is {} ({}). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
-            noun(total, "Fix", "Fixes"),
+            " The work is {} ({}), covering {}. {}",
+            v::tasks_count(total),
             fix_severity_phrase(by),
+            noun(c.fixes.to_do, "Fix", "Fixes"),
+            v::task_definition(),
         ));
     }
     let apart = fix_not_counted_phrase(c);
@@ -287,11 +290,12 @@ pub(crate) fn next_steps(
     )
 }
 
-/// The strip under the cover title: the Fixes to do by severity (they add up to the Fixes on the
-/// plan, #626), the Fixes accepted as risk and the dependency advisories. A Fix is one change, so a package upgrade that covers many
-/// advisories is one Fix here and its advisories are counted beside them.
+/// The strip under the cover title: the Tasks by severity (#690: the top level of the package,
+/// each Task once at its highest severity), the Fixes accepted as risk and the dependency
+/// advisories. The dependency upgrades of a repository are one Task here and their advisories are
+/// counted beside the Tasks.
 pub(crate) fn cover_strip(c: &ReportCounts) -> String {
-    let s = &c.fixes.by_severity;
+    let s = &c.tasks.by_severity;
     let accepted = if c.fixes.accepted > 0 {
         format!(
             " · {} with nothing left to do",
@@ -302,7 +306,7 @@ pub(crate) fn cover_strip(c: &ReportCounts) -> String {
     };
     format!(
         "{}: {} critical · {} high · {} medium · {} low{accepted} · {}",
-        noun(s.sum(), "Fix", "Fixes"),
+        crate::xlsx_export::vocabulary::tasks_count(s.sum()),
         n(s.critical),
         n(s.high),
         n(s.medium),
