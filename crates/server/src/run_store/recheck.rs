@@ -836,6 +836,9 @@ pub async fn recheck_saved_run(
         // operator's stop refuses it and ends its wait).
         let control = crate::operator_stop::current_run_control()
             .unwrap_or_else(|| std::sync::Arc::new(crate::operator_stop::RunControl::new()));
+        // A stop of the re-ask writes its failure report beside the run's ledger, and names the
+        // run even once the folder was let go (EM review round 2).
+        control.set_ledger_file(inputs.ledger_file.to_path_buf());
         // The control lets go of the run's folder when the re-ask is over, whichever way it ends.
         let _release = crate::operator_stop::ReleaseStoreOnDrop(control.clone());
         let journaled = llm

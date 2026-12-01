@@ -2149,6 +2149,36 @@ async fn a_recheck_lets_go_of_the_run_folder_when_it_is_done() {
     );
 }
 
+/// EM review round 2: an operator stop that lands after the recheck let go of its folder still
+/// names the run (for `--resume`) and writes its failure report beside the run's ledger.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_recheck_control_still_names_its_run_and_ledger_after_it_lets_go() {
+    let saved = saved_run(UNREADABLE).await;
+    let llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    let c = ctx(&saved);
+    let inputs = inputs(&saved, &c, ReaskFlag::Allow { max_parts: 5 }, false);
+    let control = Arc::new(crate::operator_stop::RunControl::new());
+    let done = crate::operator_stop::with_run_control(
+        control.clone(),
+        recheck_saved_run(&inputs, Some(&llm), &mut |_| {}),
+    )
+    .await
+    .expect("the one call settles it");
+    drop(done);
+    assert!(control.store().is_none(), "the folder was let go");
+    assert_eq!(
+        control.last_run_id().as_deref(),
+        Some(saved.run_id.as_str()),
+        "a stop after the recheck let go of its folder no longer names the run"
+    );
+    assert_eq!(
+        control.ledger_file().as_deref(),
+        Some(inputs.ledger_file),
+        "a stop of the recheck has no ledger to write its failure report beside"
+    );
+}
+
 // ── Finder rows that share the clone rule's id are never clone rows ─────────────────────────────
 
 /// The finder rows of the saved report, as saved.

@@ -87,6 +87,9 @@ pub struct RunControl {
     /// The run's folder, once it exists: the stop notes itself there, and names the run that
     /// `--resume` takes.
     store: Mutex<Option<Arc<crate::run_store::RunStore>>>,
+    /// The id of the run last attached, kept after its folder is let go: a stop that lands after
+    /// a piece of work released the folder (the recheck's re-ask) still names the run.
+    last_run_id: Mutex<Option<String>>,
     /// Batch submits on their way to the provider ([`Self::submit_started`]).
     submits_in_flight: std::sync::atomic::AtomicUsize,
     /// Batches the provider accepted after the stop began: canceled by the submit itself
@@ -289,6 +292,10 @@ impl RunControl {
 
     /// The run's folder, once it exists ([`crate::network_wait::run_model_seam`] attaches it).
     pub fn attach_store(&self, store: Arc<crate::run_store::RunStore>) {
+        *self
+            .last_run_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(store.run_id());
         *self.store_lock() = Some(store);
     }
 
@@ -306,6 +313,15 @@ impl RunControl {
     /// The run's saved id, once its folder exists.
     pub fn run_id(&self) -> Option<String> {
         self.store_lock().as_ref().map(|s| s.run_id())
+    }
+
+    /// The run this control last held, kept after its folder is let go
+    /// ([`Self::release_store`]): what `--resume` takes after a stop.
+    pub fn last_run_id(&self) -> Option<String> {
+        self.last_run_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Let go of the run's folder, so a resume in this same process can open it.

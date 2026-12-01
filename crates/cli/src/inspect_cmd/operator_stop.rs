@@ -138,7 +138,9 @@ where
                     }
                 }
             });
-            let run_id = control.run_id();
+            // The run last attached, even when its folder was already let go (a recheck's re-ask
+            // releases it as it ends).
+            let run_id = control.last_run_id();
             // The run's folder is let go, so a resume (even in this same process) can open it.
             control.release_store();
             let signal = *signal
