@@ -1370,13 +1370,8 @@ pub(crate) fn pdf_sections(
     let with_problems = super::sheets::fixes_with_problems(&rows, &deps);
     // The Tasks of the plan (#690): the same rules the tickets and the Tasks sheet read, over the
     // Fixes in plan order so a Task takes its place from its first Fix.
-    let plan_ordered = in_plan_order(
-        facts
-            .iter()
-            .filter(|g| with_problems.contains(&g.id))
-            .cloned()
-            .collect(),
-    );
+    // It is the one list of Fixes of the plan the tickets, the Tasks sheet and the counts read.
+    let plan_ordered = plan_facts(reviewed, &rows, &deps, corpus);
     let (tasks, mut task_of) = {
         let plan: Vec<&FixFacts> = plan_ordered.iter().collect();
         let tasks = super::tasks::tasks_of(&plan);

@@ -1434,8 +1434,11 @@ pub(crate) fn counting_view(
     }
     // The Tasks of the plan: the one rule ([`tasks::tasks_of`]) over the Fixes to do. Which Fixes
     // share a Task does not depend on their order.
-    let plan: Vec<&subgroups::FixFacts> =
-        all_fixes.iter().filter(|g| to_do.contains(&g.id)).collect();
+    // It reads the one list of Fixes of the plan ([`subgroups::plan_facts`]) the tickets, the
+    // Tasks sheet and inspection.json read, so every surface draws the same Tasks: a Fix whose
+    // worst rule group is fully accepted has another main rule in the other list.
+    let plan_list = subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus);
+    let plan: Vec<&subgroups::FixFacts> = plan_list.iter().collect();
     let task_facts: Vec<(usize, usize)> = tasks::tasks_of(&plan)
         .iter()
         .map(|t| {

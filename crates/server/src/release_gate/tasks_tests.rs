@@ -16,8 +16,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use super::consistency::counts_problems;
-use super::counts_tests::{edit_json, entries_of, messages, package_for, xlsx_name};
-use super::tests::scan_report;
+use super::counts_tests::{
+    edit_json, entries_of, messages, package_for, package_with_dispositions, xlsx_name,
+};
+use super::tests::{rewrite_xlsx_part, scan_report};
 use super::*;
 use crate::onboard::Finding;
 use crate::xlsx_export::vocabulary as v;
@@ -368,9 +370,19 @@ fn a_ticket_of_one_rule_names_every_repo_and_lists_each_fixs_own_text() {
         repos.contains("acme/api") && repos.contains("acme/web"),
         "{repos}"
     );
-    // The Estimate is a total over the Fixes, never the largest alone.
-    assert!(
-        ticket["Estimate"].contains("hours in total for"),
+    // Each Fix's own instruction is on the ticket, under that Fix.
+    for repo in ["acme/web", "acme/api"] {
+        assert!(
+            description.contains(&format!(
+                "Example from your code: Own instruction for {repo}."
+            )),
+            "{repo}: {description}"
+        );
+    }
+    // The Estimate is the true total: each Fix's per-place band times its places, summed. The web
+    // Fix is medium (8 to 16 hours) at 2 places and the api Fix low (2 to 4) at 1 place.
+    assert_eq!(
+        ticket["Estimate"], "18 to 36 hours in total for 3 places in 2 Fixes",
         "{}",
         ticket["Estimate"]
     );
@@ -378,16 +390,17 @@ fn a_ticket_of_one_rule_names_every_repo_and_lists_each_fixs_own_text() {
 
 #[test]
 fn the_estimate_of_several_fixes_is_their_total_and_says_what_is_not_estimated() {
-    // Low is 2 to 4 hours and medium 8 to 16: two Fixes are 10 to 20 in total.
+    // A Fix of 5 low places is 10 to 20 hours and a Fix of one medium place 8 to 16: the total is
+    // stated for the places and the Fixes it sums.
     assert_eq!(
-        v::task_estimate(Some((10, 20)), 2, 0),
-        "10 to 20 hours in total for 2 Fixes"
+        v::task_estimate(Some((18, 36)), 6, 2, 0),
+        "18 to 36 hours in total for 6 places in 2 Fixes"
     );
     assert_eq!(
-        v::task_estimate(Some((2, 4)), 1, 2),
-        "2 to 4 hours in total for 1 Fix; 2 more Fixes are not estimated this run"
+        v::task_estimate(Some((2, 4)), 1, 1, 2),
+        "2 to 4 hours in total for 1 place in 1 Fix; 2 more Fixes are not estimated this run"
     );
-    assert_eq!(v::task_estimate(None, 0, 3), "not estimated this run");
+    assert_eq!(v::task_estimate(None, 0, 0, 3), "not estimated this run");
 }
 
 #[test]
@@ -824,6 +837,217 @@ fn the_gate_refuses_a_pdf_roll_up_that_drops_a_task() {
         "{}",
         messages(&problems)
     );
+}
+
+// ── Round 3 ──────────────────────────────────────────────────────────────────────────────
+
+/// The entries of a package whose rows wait for a decision. The release gate refuses an unsure row
+/// nobody has decided, so these packages are zipped without it: the checks under test are the
+/// counts check's.
+fn ungated_entries_of(package: ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+    let report = package.report_json.clone();
+    let bytes = super::zip_package(&package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
+    (read_zip_entries(&bytes).unwrap(), report)
+}
+
+/// Every surface draws its Tasks from the one list of Fixes of the plan. The Fix of acme/web holds
+/// SYN-A-1 (high, its one place accepted) and SYN-B-1 (medium, open) at one place, and SYN-A-1 is
+/// also found in acme/api. Counting the accepted rule group, the web Fix's main rule would be
+/// SYN-A-1 and it would be one Task with the api Fix; the plan leaves the accepted group out, so its
+/// main rule is SYN-B-1 and the two Fixes are two Tasks. The tickets, the counts and the PDF must all
+/// say two, or the gate refuses the export.
+#[test]
+fn a_fix_with_an_accepted_rule_group_is_in_the_same_task_on_every_surface() {
+    let mut report = scan_report();
+    report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
+    report.findings = vec![
+        row("acme/web", "SYN-A-1", "src/a.rs", 5, "high"),
+        row("acme/web", "SYN-B-1", "src/a.rs", 5, "medium"),
+        row("acme/api", "SYN-A-1", "src/q.rs", 9, "medium"),
+    ];
+    let sealed = report.clone().seal();
+    let mut dispositions = std::collections::HashMap::new();
+    for f in sealed
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "SYN-A-1" && f.repo == "acme/web")
+    {
+        dispositions.insert(
+            crate::report_export::finding_key(f),
+            crate::report_export::DispositionWire {
+                state: "Ignored".to_string(),
+                reason: "we accept this one".to_string(),
+                ..Default::default()
+            },
+        );
+    }
+    let (entries, report) = entries_of(package_with_dispositions(report, &dispositions));
+    // Anti-vacuity: two Fixes to do.
+    assert_eq!(report.counts.fixes.to_do, 2);
+    let tasks = inspection(&entries)["tasks"].as_array().unwrap().clone();
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert!(tasks.iter().all(|t| t["kind"] == "one_fix"), "{tasks:?}");
+    // The tickets, the counts and the PDF section agree.
+    assert_eq!(tickets(&entries).len(), 2);
+    assert_eq!(report.counts.tasks.total, 2);
+    assert_eq!(report.counts.tasks.of_several_fixes, 0);
+    let lines: usize = report.tasks.groups.iter().map(|g| g.lines.len()).sum();
+    let rolled: usize = report.tasks.rollup.iter().map(|r| r.tasks).sum();
+    assert_eq!(lines + rolled, 2, "the PDF section holds both Tasks");
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+/// A Task that holds a Fix waiting for a decision never reads as work to start: its ticket says
+/// so first, with the reason, and its Fix order is Needs a decision on the Tasks sheet, never
+/// First.
+#[test]
+fn a_task_holding_a_fix_that_needs_a_decision_says_so_and_is_never_first() {
+    let mut report = scan_report();
+    report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
+    let mut held = row("acme/api", "SYN-A-1", "src/q.rs", 9, "low");
+    held.needs_review = true;
+    report.findings = vec![row("acme/web", "SYN-A-1", "src/a.rs", 5, "high"), held];
+    let (entries, report) = ungated_entries_of(package_for(report));
+    assert_eq!(
+        report.counts.tasks.total, 1,
+        "anti-vacuity: one Task of two Fixes"
+    );
+    assert_eq!(report.counts.problems.needs_decision, 1, "anti-vacuity");
+    let ticket = &tickets(&entries)[0];
+    assert!(
+        ticket["Description"].starts_with("Needs a decision before work starts"),
+        "the ticket opens with the decision line: {}",
+        ticket["Description"]
+    );
+    let grid = sheet(&entries, v::TASKS);
+    assert_eq!(
+        column(&grid, v::H_FIX_ORDER),
+        vec![v::FIX_CLASS_NEEDS_DECISION]
+    );
+    let line = &report.tasks.groups[0].lines[0];
+    assert_eq!(line.fix_order, v::FIX_CLASS_NEEDS_DECISION);
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+/// The Tasks sheet's Severity is checked against the Fixes of each Task, and a sheet with no
+/// Severity column is refused, never passed.
+#[test]
+fn the_gate_refuses_a_tasks_sheet_severity_that_is_not_its_fixes_or_is_missing() {
+    let (entries, report) = released();
+    let name = xlsx_name();
+    let tasks_sheet = |p: &super::report::Problem| {
+        p.file == name && p.location.starts_with(&format!("sheet \"{}\"", v::TASKS))
+    };
+    // Every High cell of the workbook reads Critical: the Tasks sheet is refused for it.
+    let mut forged = entries.clone();
+    forged.insert(
+        name.clone(),
+        rewrite_xlsx_part(&entries[&name], "xl/sharedStrings.xml", |xml| {
+            assert!(xml.contains("<t>High</t>"), "anti-vacuity");
+            xml.replace("<t>High</t>", "<t>Critical</t>")
+        }),
+    );
+    let problems = counts_problems(&forged, &report);
+    assert!(
+        problems
+            .iter()
+            .any(|p| tasks_sheet(p) && p.message.contains("its Fixes give \"high\"")),
+        "{}",
+        messages(&problems)
+    );
+    // The Severity header is gone from every sheet: the Tasks sheet cannot be checked, so it is
+    // refused.
+    let mut headless = entries.clone();
+    headless.insert(
+        name.clone(),
+        rewrite_xlsx_part(&entries[&name], "xl/sharedStrings.xml", |xml| {
+            let header = format!("<t>{}</t>", v::H_SEVERITY);
+            assert!(xml.contains(&header), "anti-vacuity");
+            xml.replace(&header, "<t>Gravity</t>")
+        }),
+    );
+    let problems = counts_problems(&headless, &report);
+    assert!(
+        problems
+            .iter()
+            .any(|p| tasks_sheet(p) && p.message.contains(v::H_SEVERITY)),
+        "{}",
+        messages(&problems)
+    );
+}
+
+/// Two Fixes of one Task, one of which needs a decision: each such Fix keeps its own lead line and
+/// reason, and the ticket opens with it.
+#[test]
+fn a_multi_fix_ticket_keeps_the_lead_line_and_the_reason_of_each_fix_that_needs_a_decision() {
+    let mut report = scan_report();
+    report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
+    let mut held = row("acme/api", "SYN-A-1", "src/q.rs", 9, "low");
+    held.needs_review = true;
+    report.findings = vec![row("acme/web", "SYN-A-1", "src/a.rs", 5, "high"), held];
+    let (entries, _) = ungated_entries_of(package_for(report));
+    let description = tickets(&entries)[0]["Description"].clone();
+    let lead = description.split("\n\n").next().unwrap();
+    assert!(
+        lead.starts_with("Needs a decision before work starts: ")
+            && lead.trim_end().ends_with(|c: char| c != ':' && c != ' '),
+        "the lead line carries a reason: {lead}"
+    );
+    // The lead line names the Fix that waits, one of the Task's two Fixes.
+    let ids = fix_ids(&inspection(&entries)["tasks"][0]);
+    assert_eq!(ids.len(), 2, "anti-vacuity: one Task of two Fixes");
+    assert_eq!(
+        ids.iter().filter(|id| lead.contains(id.as_str())).count(),
+        1,
+        "{lead}"
+    );
+}
+
+/// The PDF lists the most serious Tasks when the cap cuts: every critical before a high, kept in
+/// plan order, and the line that says how many are on the sheet counts the rest.
+#[test]
+fn the_pdf_cap_cuts_the_less_severe_tasks_first() {
+    use crate::report_export::{counts::ReportCounts, TaskLineJson, PDF_MAX_TASK_LINES};
+    let line = |n: usize, severity: &str| TaskLineJson {
+        task_id: format!("task-{n}"),
+        title: format!("Task {n}"),
+        severity: severity.to_string(),
+        area: "Security".to_string(),
+        fixes: 1,
+        repos: vec!["acme/web".to_string()],
+        covers: String::new(),
+        fix_order: "First".to_string(),
+    };
+    // A high Task first in plan order, then a critical one after the cap's worth of highs.
+    let mut lines: Vec<TaskLineJson> = (0..PDF_MAX_TASK_LINES).map(|n| line(n, "High")).collect();
+    lines.push(line(PDF_MAX_TASK_LINES, "Critical"));
+    let section = crate::report_export::tasks_section_of(lines, &ReportCounts::default());
+    let shown: Vec<&TaskLineJson> = section.groups.iter().flat_map(|g| &g.lines).collect();
+    assert_eq!(shown.len(), PDF_MAX_TASK_LINES);
+    assert!(
+        shown.iter().any(|l| l.severity == "Critical"),
+        "the critical Task is not cut"
+    );
+    assert_eq!(
+        shown[0].task_id, "task-0",
+        "the Tasks kept stay in plan order"
+    );
+    assert_eq!(
+        section.more_line,
+        v::more_in_sheet(1, v::TASKS),
+        "{}",
+        section.more_line
+    );
+}
+
+/// With no Task listed above it, the roll-up does not call its Tasks "other".
+#[test]
+fn the_roll_up_intro_says_other_only_when_tasks_are_listed_above_it() {
+    assert!(v::rollup_intro(3, 2).starts_with("3 other Tasks are medium or low"));
+    assert!(v::rollup_intro(3, 0).starts_with("3 Tasks are medium or low"));
+    assert!(v::rollup_intro(1, 0).starts_with("1 Task is medium or low"));
 }
 
 // ── Saved runs ───────────────────────────────────────────────────────────────────────────

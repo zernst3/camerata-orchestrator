@@ -1198,7 +1198,7 @@ pub struct AuditReportJson {
     /// "Your conventions": counts and short lines.
     pub conventions: ConventionsSummaryJson,
     /// One entry for each Fix: its summary, cause, fix once and a worked example. The workbook
-    /// and the tickets read it; the PDF prints [`Self::other_fixes`] and the escalations.
+    /// and the tickets read it; the PDF prints [`Self::tasks`] and the escalations.
     pub sub_group_patterns: Vec<PatternJson>,
     /// Said in the Patterns section when the report has findings and no review tree (so no
     /// pattern), empty otherwise.

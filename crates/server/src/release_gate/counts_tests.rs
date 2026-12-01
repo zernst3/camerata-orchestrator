@@ -24,7 +24,7 @@ pub(super) fn package_for(report: crate::onboard::ScanReport) -> ProductPackage 
 }
 
 /// A package whose reviewer dispositions are `dispositions` (keyed by finding key).
-fn package_with_dispositions(
+pub(super) fn package_with_dispositions(
     report: crate::onboard::ScanReport,
     dispositions: &HashMap<String, crate::report_export::DispositionWire>,
 ) -> ProductPackage {

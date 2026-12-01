@@ -263,7 +263,7 @@ pub(crate) struct TaskFacts {
     pub fixes: Vec<usize>,
     /// The highest severity among its Fixes, in title case: the severity the Task counts at.
     pub severity: String,
-    /// The earliest Fix order among its Fixes.
+    /// The earliest Fix order among its Fixes, or Needs a decision when any Fix of it does.
     pub class: FixClass,
     /// The places still to fix, over all its Fixes.
     pub places: usize,
@@ -277,6 +277,17 @@ impl TaskFacts {
     /// Whether the Task covers several Fixes.
     pub fn is_several(&self) -> bool {
         self.fixes.len() > 1
+    }
+}
+
+/// The class of a Task from the classes of its Fixes: the earliest Fix order, except that a Task
+/// holding a Fix that needs a decision is never First (or Next or Later): it reads as needing a
+/// decision, so it is never taken as work to start.
+fn merge_class(a: FixClass, b: FixClass) -> FixClass {
+    if a == FixClass::NeedsDecision || b == FixClass::NeedsDecision {
+        FixClass::NeedsDecision
+    } else {
+        a.min(b)
     }
 }
 
@@ -399,7 +410,7 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
             if severity_rank(&g.severity) < severity_rank(&task.severity) {
                 task.severity = g.severity.clone();
             }
-            task.class = task.class.min(g.class);
+            task.class = merge_class(task.class, g.class);
             task.places += g.open_site_total;
             if !task.repos.contains(&repo) {
                 task.repos.push(repo);

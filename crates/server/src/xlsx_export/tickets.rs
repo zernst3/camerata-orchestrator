@@ -76,6 +76,18 @@ fn label_part(text: &str) -> String {
     out
 }
 
+/// Why a Fix waits for a decision, in the words of the rules that wait; empty when none says.
+fn decision_why(g: &FixFacts) -> String {
+    let mut why: Vec<&str> = Vec::new();
+    for r in &g.rules {
+        if r.state == RuleState::Open && !r.waiting.is_empty() && !why.contains(&r.waiting.as_str())
+        {
+            why.push(&r.waiting);
+        }
+    }
+    why.join("; ")
+}
+
 /// The ticket of a Task of one Fix: the Fix's own ticket.
 fn ticket_row(g: &FixFacts) -> [String; 9] {
     let title_tail = if g.cause.is_empty() {
@@ -88,16 +100,7 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
     // A Fix that waits for a decision is on the plan, and its ticket says so first, so it does not
     // import into a tracker as ordinary work (#626).
     if g.class == crate::review_tree::FixClass::NeedsDecision {
-        let mut why: Vec<&str> = Vec::new();
-        for r in &g.rules {
-            if r.state == RuleState::Open
-                && !r.waiting.is_empty()
-                && !why.contains(&r.waiting.as_str())
-            {
-                why.push(&r.waiting);
-            }
-        }
-        description.push(v::needs_a_decision_line(&why.join("; ")));
+        description.push(v::needs_a_decision_line(&decision_why(g)));
     }
     // The reviewer's summary is not here: a ticket carries the two reasons written for the client.
     if !g.why_business.is_empty() {
@@ -211,19 +214,23 @@ fn site_line(s: &super::subgroups::SiteFact) -> String {
     }
 }
 
-/// The Estimate of a ticket of several Fixes: the total over its Fixes, one estimate for each Fix
-/// that has one. The largest alone would understate the work.
+/// The Estimate of a ticket of several Fixes: the true total. Each Fix that has an estimate counts
+/// its per-place band once for every place of it, and the total is stated for those places and
+/// Fixes, with the Fixes that have no estimate counted apart.
 fn total_estimate(fixes: &[&FixFacts]) -> String {
-    let (mut low, mut high, mut estimated) = (0, 0, 0);
+    let (mut low, mut high, mut estimated, mut places) = (0u32, 0u32, 0, 0);
     for g in fixes {
         if let (Some((lo, hi)), _) = crate::report_export::effort_hours_bounds(Some(&g.effort)) {
-            low += lo;
-            high += hi;
+            let n = g.open_site_total.max(1);
+            low += lo * n as u32;
+            high += hi * n as u32;
+            places += n;
             estimated += 1;
         }
     }
     v::task_estimate(
         (estimated > 0).then_some((low, high)),
+        places,
         estimated,
         fixes.len() - estimated,
     )
@@ -235,9 +242,22 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
     let fixes: Vec<&FixFacts> = task.fixes.iter().map(|i| plan[*i]).collect();
     let several_repos = task.repos.len() > 1;
     let mut description = Vec::new();
+    // A Fix that waits for a decision says so first, with its reason, as its own ticket would: the
+    // Task never imports into a tracker as work to start (#626).
+    for g in fixes
+        .iter()
+        .filter(|g| g.class == crate::review_tree::FixClass::NeedsDecision)
+    {
+        description.push(v::needs_a_decision_fix_line(
+            &g.label,
+            &g.id,
+            &decision_why(g),
+        ));
+    }
     if !task.what_to_do.is_empty() {
         description.push(format!("{}: {}", v::H_WHAT_TO_DO, task.what_to_do));
     }
+    let mut shown_why: std::collections::BTreeSet<(&str, String)> = Default::default();
     let listed: Vec<String> = fixes
         .iter()
         .map(|g| {
@@ -254,6 +274,19 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             // The Fix's own instruction, under the Fix: it is this Fix's, not the Task's.
             if !g.fix.is_empty() && g.fix != task.what_to_do {
                 line.push_str(&format!("\n  {}: {}", v::H_WHAT_TO_DO, g.fix));
+            }
+            // The example from the client's own code, as the Fix's own ticket gives it.
+            if !g.worked_example.is_empty() {
+                line.push_str(&format!("\n  Example from your code: {}", g.worked_example));
+            }
+            // Why it matters, as the Fix's own ticket says it, once for each distinct text.
+            for (head, text) in [
+                (v::H_WHY_BUSINESS, &g.why_business),
+                (v::H_WHY_TECHNICAL, &g.why_technical),
+            ] {
+                if !text.is_empty() && shown_why.insert((head, text.clone())) {
+                    line.push_str(&format!("\n  {head}: {text}"));
+                }
             }
             line
         })

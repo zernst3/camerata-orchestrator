@@ -4756,8 +4756,8 @@ pub fn product_export_readme(
          \x20 - Jira: map {title} to Summary, {description} to Description, {priority} to Priority\n\
          \x20   (Highest, High, Medium or Low), {labels} to Labels (split on commas) and {place_list} to\n\
          \x20   any text field. {estimate} is text, not a duration: for one fix it is the estimate\n\
-         \x20   for one place, and for a ticket of several fixes it is the total over its fixes,\n\
-         \x20   one estimate for each fix.\n\
+         \x20   for one place, and for a ticket of several fixes it is the total: each fix's\n\
+         \x20   estimate for one place times its places, added up.\n\
          \x20 - Linear: {title}, {description} and {labels} map to the fields of the same name.\n\
          \x20   {priority} maps as Highest to Urgent, High to High, Medium to Medium and Low to\n\
          \x20   Low.\n\

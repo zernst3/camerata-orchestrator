@@ -664,6 +664,17 @@ pub fn needs_a_decision_line(why: &str) -> String {
     format!("Needs a decision before work starts: {why}")
 }
 
+/// The lead line of a Fix that waits for a decision, on the ticket of a Task of several Fixes: the
+/// same words as [`needs_a_decision_line`], naming the Fix.
+pub fn needs_a_decision_fix_line(label: &str, fix_id: &str, why: &str) -> String {
+    let why = if why.is_empty() {
+        "a reviewer has not ruled on it yet"
+    } else {
+        why
+    };
+    needs_a_decision_line(&format!("{label} ({fix_id}): {why}"))
+}
+
 /// The same facts as a ticket line: "Covers: 2 places in one change." or "Covers: 2 advisories in
 /// 1 place (one package upgrade)."
 pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize) -> String {
@@ -781,16 +792,23 @@ pub fn same_rule_task_what_to_do(rule_title: &str, fixes: usize, repos: &[String
     )
 }
 
-/// The Estimate of a ticket of several Fixes: the total over its Fixes, one estimate for each
-/// Fix that has one, with the Fixes that have none counted apart. `None` hours when no Fix of it
-/// is estimated.
-pub fn task_estimate(hours: Option<(u32, u32)>, estimated: usize, not_estimated: usize) -> String {
+/// The Estimate of a ticket of several Fixes: the true total over its Fixes. Each Fix that has an
+/// estimate counts its per-place band once for every place of it, and the total is stated for those
+/// places and Fixes. The Fixes that have no estimate are counted apart, never folded in. `None`
+/// hours when no Fix of it is estimated.
+pub fn task_estimate(
+    hours: Option<(u32, u32)>,
+    places: usize,
+    estimated: usize,
+    not_estimated: usize,
+) -> String {
     use crate::report_export::counts_prose::noun;
     let Some((low, high)) = hours else {
         return "not estimated this run".to_string();
     };
     let mut text = format!(
-        "{low} to {high} hours in total for {}",
+        "{low} to {high} hours in total for {} in {}",
+        places_count(places),
         noun(estimated, "Fix", "Fixes")
     );
     if not_estimated > 0 {
@@ -880,12 +898,19 @@ pub fn rollup_area_line(area: &str, medium: usize, low: usize) -> String {
 }
 
 /// The sentence above the PDF's roll-up.
-pub fn rollup_intro(tasks: usize) -> String {
+///
+/// `listed` is how many Tasks are listed above it: with none, the rest are not "other" Tasks.
+pub fn rollup_intro(tasks: usize, listed: usize) -> String {
     use crate::report_export::counts_prose::noun;
+    let (one, many) = if listed > 0 {
+        ("other Task is", "other Tasks are")
+    } else {
+        ("Task is", "Tasks are")
+    };
     format!(
         "{} medium or low, counted here by repo and area. Each one is a row of the {TASKS} sheet \
          and a ticket.",
-        noun(tasks, "other Task is", "other Tasks are")
+        noun(tasks, one, many)
     )
 }
 
@@ -1335,10 +1360,10 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(10, "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."),
     e(
         DEVELOPMENT_ONLY,
-        "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is never lowered for a malware advisory or for a package that runs install scripts.",
+        "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is lowered only where the lockfile confirms the package runs no install script, which is an npm lockfile of version 2 or 3. A Yarn, Cargo, npm version 1 or pub lockfile cannot confirm it, so those advisories keep their full severity. It is never lowered for a malware advisory or an advisory known to be exploited. When no rating is published for the advisory, there is nothing to lower and it stays as it is.",
         "The Dependencies sheet",
     )
-    .key(11, "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, with the original still shown. It is never lowered for malware or for packages that run install scripts."),
+    .key(11, "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."),
     e(
         "Status",
         "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools.",
@@ -2382,9 +2407,11 @@ mod tests {
         }
         // The #692 ruling, each part of it.
         let dev = plain(DEVELOPMENT_ONLY);
-        assert!(dev.contains("lowered one level") && dev.contains("never below Low"));
-        assert!(dev.contains("original still shown"));
-        assert!(dev.contains("never lowered for malware") && dev.contains("install scripts"));
+        // The #692 ruling as it stands: lowered only where the lockfile confirms no install script.
+        assert!(dev.contains("Lowered one level") && dev.contains("never below Low"));
+        assert!(dev.contains("only if an npm lockfile confirms no install script runs"));
+        assert!(dev.contains("Never for malware or known-exploited advisories"));
+        assert!(dev.contains("No published rating, no change"));
         // One word for a repository across the key terms, and the plain one.
         for (term, text) in key_terms() {
             assert!(

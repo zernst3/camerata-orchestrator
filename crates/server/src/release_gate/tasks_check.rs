@@ -357,24 +357,30 @@ pub(super) fn problems(
     }
     if let Some(stem) = super::consistency::package_stem(entries) {
         let xlsx_name = camerata_api_types::package_paths::workbook_name(&stem);
-        if let Some(Ok(rows)) = entries
+        // A workbook that cannot be read, or has no Severity column on the Tasks sheet, cannot be
+        // checked, so it is refused and never passed.
+        match entries
             .get(&xlsx_name)
             .map(|xlsx| two_columns(xlsx, v::TASKS, v::H_TASK_ID, v::H_SEVERITY))
         {
-            for (id, said) in rows {
-                let expected = rank_of_task.get(id.as_str()).map(|r| SEVERITIES[*r]);
-                if Some(said.to_ascii_lowercase().as_str()) != expected {
-                    out.push(problem(
-                        &xlsx_name,
-                        &format!("sheet \"{}\", {id}", v::TASKS),
-                        format!(
-                            "the row's {} is {said:?} and its Fixes give {:?}",
-                            v::H_SEVERITY,
-                            expected.unwrap_or_default()
-                        ),
-                    ));
+            Some(Ok(rows)) => {
+                for (id, said) in rows {
+                    let expected = rank_of_task.get(id.as_str()).map(|r| SEVERITIES[*r]);
+                    if Some(said.to_ascii_lowercase().as_str()) != expected {
+                        out.push(problem(
+                            &xlsx_name,
+                            &format!("sheet \"{}\", {id}", v::TASKS),
+                            format!(
+                                "the row's {} is {said:?} and its Fixes give {:?}",
+                                v::H_SEVERITY,
+                                expected.unwrap_or_default()
+                            ),
+                        ));
+                    }
                 }
             }
+            Some(Err(e)) => out.push(problem(&xlsx_name, &format!("sheet \"{}\"", v::TASKS), e)),
+            None => {}
         }
     }
 
@@ -520,6 +526,23 @@ pub(super) fn problems(
             ),
         ));
     }
+    // The cap cuts by severity first: every critical Task is listed before a high one, and the
+    // line that says how many are on the sheet only gives the rest.
+    let listed_critical = lines
+        .iter()
+        .filter(|l| l.severity.eq_ignore_ascii_case("critical"))
+        .count();
+    if listed_critical != by.critical.min(PDF_MAX_TASK_LINES) {
+        out.push(problem(
+            "PDF data",
+            "tasks.groups",
+            format!(
+                "the section lists {listed_critical} critical {} and the counts give {} (the most serious are cut last)",
+                v::TASKS,
+                by.critical.min(PDF_MAX_TASK_LINES)
+            ),
+        ));
+    }
     // Each line is a ticket, at the severity and the order its Fixes give.
     let ranks = expected_fix_ranks(&live, &deps);
     let fixes_of_ticket: BTreeMap<&str, &Vec<String>> =
@@ -563,7 +586,14 @@ pub(super) fn problems(
                 ),
             ));
         }
-        let rank = fixes.iter().filter_map(|f| ranks.get(f)).min().copied();
+        // The earliest order of its Fixes, except that a Task holding a Fix that needs a decision
+        // reads as needing one (rank 3), never as First.
+        let fix_ranks: Vec<usize> = fixes.iter().filter_map(|f| ranks.get(f)).copied().collect();
+        let rank = if fix_ranks.contains(&3) {
+            Some(3)
+        } else {
+            fix_ranks.iter().min().copied()
+        };
         if rank.is_none() || word_rank(&line.fix_order) != rank {
             out.push(problem(
                 "PDF data",
@@ -623,7 +653,7 @@ pub(super) fn problems(
     let expected_intro = if section.rolled_up == 0 {
         String::new()
     } else {
-        v::rollup_intro(section.rolled_up)
+        v::rollup_intro(section.rolled_up, lines.len())
     };
     if section.rollup_intro != expected_intro {
         out.push(problem(

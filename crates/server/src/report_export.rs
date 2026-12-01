@@ -2596,14 +2596,26 @@ fn cut_segments(
 ///   at most [`PDF_MAX_TASK_LINES`] lines;
 /// * a roll-up of the medium and low Tasks, counted by repo and area. No such Task has a line:
 ///   each is a row of the Tasks sheet and a ticket.
-fn tasks_section_of(tasks: Vec<TaskLineJson>, counts: &ReportCounts) -> TasksJson {
+pub(crate) fn tasks_section_of(tasks: Vec<TaskLineJson>, counts: &ReportCounts) -> TasksJson {
     use crate::xlsx_export::vocabulary as v;
     let rank = |t: &TaskLineJson| counts::tier_rank(&t.severity.to_ascii_lowercase());
     let (listed, rest): (Vec<TaskLineJson>, Vec<TaskLineJson>) =
         tasks.into_iter().partition(|t| rank(t) <= 1);
     let total_lines = listed.len();
+    // Over the cap, the least severe are cut, never a critical Task before a high one. The Tasks
+    // kept stay in plan order.
+    let kept: std::collections::HashSet<usize> = {
+        let mut by_severity: Vec<usize> = (0..listed.len()).collect();
+        by_severity.sort_by_key(|i| (rank(&listed[*i]), *i));
+        by_severity.into_iter().take(PDF_MAX_TASK_LINES).collect()
+    };
     let mut groups: Vec<TaskGroupJson> = Vec::new();
-    for line in listed.into_iter().take(PDF_MAX_TASK_LINES) {
+    for line in listed
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| kept.contains(i))
+        .map(|(_, l)| l)
+    {
         match groups.iter_mut().find(|g| g.area == line.area) {
             Some(g) => g.lines.push(line),
             None => groups.push(TaskGroupJson {
@@ -2677,7 +2689,7 @@ fn tasks_section_of(tasks: Vec<TaskLineJson>, counts: &ReportCounts) -> TasksJso
         rollup_intro: if rolled_up == 0 {
             String::new()
         } else {
-            v::rollup_intro(rolled_up)
+            v::rollup_intro(rolled_up, shown)
         },
         rollup,
     }
