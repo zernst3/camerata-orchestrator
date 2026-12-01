@@ -52,6 +52,8 @@ pub mod fixtures;
 #[cfg(test)]
 mod layer2_ruff_tests;
 #[cfg(test)]
+mod notices_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod typst_tests;
