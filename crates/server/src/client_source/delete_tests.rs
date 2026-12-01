@@ -461,7 +461,7 @@ async fn after_a_delete_no_copy_of_the_clients_files_remains_under_the_state_fol
     let record = delete_ok(&fx).await;
 
     let listed = item(&record, PurgedKind::ScanMirror);
-    for mirror in mirrors.iter().chain([&unnamed]) {
+    for mirror in &mirrors {
         assert!(
             listed
                 .iter()
@@ -470,16 +470,24 @@ async fn after_a_delete_no_copy_of_the_clients_files_remains_under_the_state_fol
             mirror.display()
         );
     }
-    assert_eq!(listed.len(), 4, "{listed:?}");
-    let leftovers = item(&record, PurgedKind::MoveLeftover);
-    for path in [&removing_mirrors, &removing_run] {
-        assert!(
-            leftovers
-                .iter()
-                .any(|m| m.path == path.to_string_lossy() && m.outcome == PurgeOutcome::Removed),
-            "{} is not recorded as removed: {leftovers:?}",
-            path.display()
-        );
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    // Untraceable copies (the unnamed mirror, the move's old copies) are removed too, but the
+    // record the client may see holds a count only, never their folder names (PO ruling, #717).
+    assert!(!unnamed.exists(), "the unnamed mirror was not removed");
+    assert!(!removing_mirrors.exists() && !removing_run.exists());
+    let untraceable = item(&record, PurgedKind::UntraceableCopy);
+    assert_eq!(untraceable.len(), 1, "{untraceable:?}");
+    assert!(
+        untraceable[0]
+            .path
+            .starts_with("3 untraceable working copies"),
+        "{:?}",
+        untraceable[0]
+    );
+    assert_eq!(untraceable[0].outcome, PurgeOutcome::Removed);
+    let text = record.render_text();
+    for name in ["scan-2-2-0", "r-9"] {
+        assert!(!text.contains(name), "the record names {name}:\n{text}");
     }
     assert!(
         other_mirror.join("mirror/acme_app/src/main.rs").is_file(),
@@ -1283,4 +1291,95 @@ async fn no_other_projects_sentence_when_nobody_else_caches_the_repo() {
     let fx = fixture();
     let record = delete_ok(&fx).await;
     assert!(!has(&record, OTHER_PROJECTS), "{:?}", record.residuals);
+}
+
+/// PO ruling (#717, round 4): a purge never follows a link. A `scan-mirrors` folder that is a
+/// link, and a `.state-removing-*` copy of it that is a link, point at folders outside the state
+/// folders; nothing there is removed, and the refused one is recorded as not removed.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_mirrors_folder_is_never_followed_by_a_delete() {
+    let fx = fixture();
+    let in_use = fx.root.join("cli-state").join("camerata");
+    let old = fx.root.join("cli-state-old").join("camerata");
+    std::fs::create_dir_all(&in_use).unwrap();
+    std::fs::create_dir_all(&old).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_two = tempfile::tempdir().unwrap();
+    let kept = [
+        outside.path().join("scan-7-7-0"),
+        outside_two.path().join("scan-8-8-0"),
+    ];
+    leave_mirror(&fx.checkout, &kept[0]);
+    leave_mirror(&fx.checkout, &kept[1]);
+    let link = in_use.join("scan-mirrors");
+    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+    let removing = old.join(camerata_api_types::state_dir::removal_name("scan-mirrors"));
+    std::os::unix::fs::symlink(outside_two.path(), &removing).unwrap();
+
+    let record = delete_ok(&fx).await;
+
+    for kept in &kept {
+        assert!(
+            kept.join("mirror/acme_app/src/main.rs").is_file(),
+            "{} was removed through a link",
+            kept.display()
+        );
+    }
+    let listed = item(&record, PurgedKind::ScanMirror);
+    assert!(
+        listed.iter().any(|m| m.path == link.to_string_lossy()
+            && matches!(m.outcome, PurgeOutcome::Failed { .. })),
+        "the refused link is not recorded as failed: {listed:?}"
+    );
+}
+
+/// A link INSIDE a mirror that points outside: the mirror goes, the target stays.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_inside_a_mirror_is_removed_not_followed() {
+    let fx = fixture();
+    let in_use = fx.root.join("cli-state").join("camerata");
+    let run_root = in_use.join("scan-mirrors/scan-1-1-0");
+    leave_mirror(&fx.checkout, &run_root);
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("precious"), "not ours").unwrap();
+    std::os::unix::fs::symlink(outside.path(), run_root.join("mirror/acme_app/escape")).unwrap();
+
+    let record = delete_ok(&fx).await;
+
+    assert!(!run_root.exists(), "the mirror was not removed");
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("precious")).unwrap(),
+        "not ours"
+    );
+    assert!(item(&record, PurgedKind::ScanMirror)
+        .iter()
+        .any(|m| m.path == run_root.to_string_lossy() && m.outcome == PurgeOutcome::Removed));
+}
+
+/// A mirror whose scan is still running (its folder names a live process) is never removed; the
+/// record says it was skipped and why.
+#[tokio::test]
+async fn a_live_scans_mirror_is_skipped_by_a_delete() {
+    let fx = fixture();
+    let in_use = fx.root.join("cli-state").join("camerata");
+    let run_root = in_use.join(format!("scan-mirrors/scan-{}-1-0", std::process::id()));
+    leave_mirror(&fx.checkout, &run_root);
+
+    let record = delete_ok(&fx).await;
+
+    assert!(
+        run_root.join("mirror/acme_app/src/main.rs").is_file(),
+        "a live scan's mirror was removed"
+    );
+    let listed = item(&record, PurgedKind::ScanMirror);
+    let mine = listed
+        .iter()
+        .find(|m| m.path == run_root.to_string_lossy())
+        .unwrap_or_else(|| panic!("not listed: {listed:?}"));
+    assert!(
+        matches!(&mine.outcome, PurgeOutcome::Skipped { reason } if !reason.is_empty()),
+        "{mine:?}"
+    );
 }

@@ -148,6 +148,7 @@ impl ProjectDeletionRecord {
                 PurgeOutcome::AlreadyAbsent => "already absent".to_string(),
                 PurgeOutcome::Planned => "planned".to_string(),
                 PurgeOutcome::Failed { error } => format!("FAILED: {error}"),
+                PurgeOutcome::Skipped { reason } => format!("skipped: {reason}"),
             };
             out.push_str(&format!(
                 "  [{}] {} ({}) {}\n",

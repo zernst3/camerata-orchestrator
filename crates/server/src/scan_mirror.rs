@@ -400,28 +400,74 @@ pub(crate) const MIRRORS_DIR: &str = "scan-mirrors";
 /// The file in a mirror's run folder that holds the canonical path of the repository it copies.
 pub(crate) const SOURCE_FILE: &str = "source-path";
 
+/// One run folder found under a `scan-mirrors` folder by [`mirror_runs_of`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MirrorRun {
+    pub path: PathBuf,
+    /// Its [`SOURCE_FILE`] names a checkout; `false` for a mirror that names no repository (an
+    /// earlier version's, or one whose name was never written), which cannot be traced to a client.
+    pub named: bool,
+    /// Why the purge must not remove it (it is a link, or it resolves outside the state folder).
+    pub refused: Option<String>,
+}
+
 /// The run folders under `mirrors_dir` (a `scan-mirrors` folder) that hold a copy of one of
 /// `checkouts` (canonical paths): their [`SOURCE_FILE`] names the checkout or a folder inside it.
-/// A run folder with no readable [`SOURCE_FILE`] was made by an earlier version, whose owner is
-/// unknown; it can only hold client source, so it is listed too. Links are never followed.
-pub(crate) fn mirror_runs_of(mirrors_dir: &Path, checkouts: &[PathBuf]) -> Vec<PathBuf> {
+/// A run folder with no readable or an empty [`SOURCE_FILE`] was made by an earlier version (or
+/// cut short), whose owner is unknown; it can only hold client source, so it is listed too, as
+/// not `named`. Links are never followed: a `mirrors_dir` that is not a real folder yields one
+/// refused entry for itself, and a run folder whose real path is not inside `state_root` (the
+/// state folder the mirrors folder belongs to) is listed as refused.
+pub(crate) fn mirror_runs_of(
+    mirrors_dir: &Path,
+    checkouts: &[PathBuf],
+    state_root: &Path,
+) -> Vec<MirrorRun> {
+    match std::fs::symlink_metadata(mirrors_dir) {
+        Ok(md) if md.file_type().is_symlink() => {
+            return vec![MirrorRun {
+                path: mirrors_dir.to_path_buf(),
+                named: false,
+                refused: Some("a link, not a folder: not followed".to_string()),
+            }];
+        }
+        Ok(md) if md.is_dir() => {}
+        _ => return Vec::new(),
+    }
     let Ok(read) = std::fs::read_dir(mirrors_dir) else {
         return Vec::new();
     };
-    let mut out: Vec<PathBuf> = read
+    let real_state = state_root.canonicalize().ok();
+    let mut out: Vec<MirrorRun> = read
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with(RUN_PREFIX))
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
-        .filter(|run| match std::fs::read_to_string(run.join(SOURCE_FILE)) {
-            Ok(source) => {
-                let source = Path::new(source.trim_end_matches('\n'));
-                checkouts.iter().any(|c| source.starts_with(c))
-            }
-            Err(_) => true,
+        .filter_map(|run| {
+            let named = match std::fs::read_to_string(run.join(SOURCE_FILE)) {
+                Ok(source) if !source.trim().is_empty() => {
+                    let source = Path::new(source.trim_end_matches('\n'));
+                    if !checkouts.iter().any(|c| source.starts_with(c)) {
+                        return None;
+                    }
+                    true
+                }
+                _ => false,
+            };
+            let inside = match (run.canonicalize().ok(), &real_state) {
+                (Some(real), Some(state)) => real.starts_with(state),
+                _ => false,
+            };
+            let refused =
+                (!inside).then(|| "resolves outside the state folder: not removed".to_string());
+            Some(MirrorRun {
+                path: run,
+                named,
+                refused,
+            })
         })
         .collect();
-    out.sort();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
     out
 }
 
@@ -501,7 +547,7 @@ pub fn sweep_stale(runs_root: &Path, max_age: Duration) {
 
 /// True when the process that made run folder `name` (`scan-<pid>-...`) is still running, so its
 /// mirror is in use and must not be swept.
-fn owner_is_alive(name: &str) -> bool {
+pub(crate) fn owner_is_alive(name: &str) -> bool {
     let Some(pid) = name
         .strip_prefix(RUN_PREFIX)
         .and_then(|rest| rest.split('-').next())
@@ -1330,9 +1376,6 @@ mod tests {
         );
     }
 
-    /// (b) A mirror of a repo with outside-pointing links holds no link, none of the outside
-    /// content, no `.git`, and a process run in it sees none of that either.
-    #[cfg(unix)]
     /// Issue 717: each run folder names the repository it copies, so source deletion finds a
     /// mirror a killed scan left, and the name goes with the mirror.
     #[test]
@@ -1362,12 +1405,24 @@ mod tests {
             "/elsewhere\n",
         )
         .unwrap();
-        let found = mirror_runs_of(mirrors.path(), &[canonical]);
-        let names: Vec<String> = found
+        let found = mirror_runs_of(mirrors.path(), &[canonical], mirrors.path());
+        let names: Vec<(String, bool)> = found
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .map(|r| {
+                assert!(r.refused.is_none(), "{r:?}");
+                (
+                    r.path.file_name().unwrap().to_string_lossy().into_owned(),
+                    r.named,
+                )
+            })
             .collect();
-        assert_eq!(names, vec!["scan-1-1-0", "scan-2-2-0"]);
+        assert_eq!(
+            names,
+            vec![
+                ("scan-1-1-0".to_string(), true),
+                ("scan-2-2-0".to_string(), false)
+            ]
+        );
         m.remove_now().unwrap();
         assert!(
             !run_root.exists(),
@@ -1375,6 +1430,9 @@ mod tests {
         );
     }
 
+    /// (b) A mirror of a repo with outside-pointing links holds no link, none of the outside
+    /// content, no `.git`, and a process run in it sees none of that either.
+    #[cfg(unix)]
     #[test]
     fn a_mirror_has_no_link_no_git_and_nothing_from_outside() {
         let (_outside, repo) = fixture();

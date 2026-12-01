@@ -36,9 +36,11 @@ pub enum PurgedKind {
     /// A scan mirror: the scan's private copy of the repository's files, left by a scan that was
     /// killed (`scan-mirrors/scan-*/`, issue 717).
     ScanMirror,
-    /// An old copy the move of the state folder verified in the new folder and was removing when
-    /// it was interrupted (`.state-removing-*`, issue 342).
-    MoveLeftover,
+    /// Working copies that cannot be traced to a client: a scan mirror that names no repository,
+    /// and an old copy the move of the state folder was removing when it was interrupted
+    /// (`.state-removing-*`, issues 717 and 342). Removed with any client's deletion, and shown
+    /// in the record as one item holding a count; the folder names go only to the operator's log.
+    UntraceableCopy,
     ModelSessionFile,
     InMemory,
 }
@@ -55,7 +57,7 @@ impl PurgedKind {
             PurgedKind::CliSavedReport => "CLI saved report",
             PurgedKind::SavedRun => "saved run",
             PurgedKind::ScanMirror => "scan mirror",
-            PurgedKind::MoveLeftover => "old copy left by the state folder move",
+            PurgedKind::UntraceableCopy => "untraceable copies",
             PurgedKind::ModelSessionFile => "model session file",
             PurgedKind::InMemory => "in-memory copy",
         }
@@ -73,6 +75,10 @@ pub enum PurgeOutcome {
     AlreadyAbsent,
     Failed {
         error: String,
+    },
+    /// Left in place on purpose (a live scan's mirror); the reason says why. Not clear.
+    Skipped {
+        reason: String,
     },
 }
 
@@ -414,6 +420,7 @@ impl DeletionRecord {
                 PurgeOutcome::Removed => String::new(),
                 PurgeOutcome::AlreadyAbsent => " [already absent]".to_string(),
                 PurgeOutcome::Failed { error } => format!(" [NOT REMOVED: {error}]"),
+                PurgeOutcome::Skipped { reason } => format!(" [NOT REMOVED: {reason}]"),
             };
             out.push_str(&format!(
                 "  {:<20}{}  ({counts}){outcome}\n",

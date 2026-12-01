@@ -99,10 +99,17 @@ fn unguarded_spawns(text: &str) -> Vec<usize> {
         let end = (site + 1..lines.len())
             .find(|&j| sites.contains(&j) || starts_a_function(lines[j]))
             .unwrap_or(lines.len());
-        let span = lines[site..end]
+        // The span's code with the spaces taken out, so `.env(` and its name may sit on
+        // different lines. Only `.env(` counts: `.env_remove(` does not set the variable.
+        let flat: String = lines[site..end]
             .iter()
             .filter(|l| code(l))
-            .any(|l| l.contains(STATE) || l.contains("STATE_DIR_ENV"));
+            .flat_map(|l| l.chars().filter(|c| !c.is_whitespace()))
+            .collect();
+        let span = flat.match_indices(".env(").any(|(at, m)| {
+            let arg = flat[at + m.len()..].split(',').next().unwrap_or("");
+            arg.contains(STATE) || arg.contains("STATE_DIR_ENV")
+        });
         if !span {
             out.push(site + 1);
         }
@@ -170,11 +177,24 @@ fn the_scan_catches_a_second_spawn_in_a_file_that_already_has_one() {
 #[test]
 fn cargo_sets_its_temp_folder_variable_only_at_compile_time() {
     let at_run_time = std::env::var_os("CARGO_TARGET_TMPDIR");
-    eprintln!("CARGO_TARGET_TMPDIR at run time: {at_run_time:?}");
-    eprintln!(
-        "NEXTEST_RUN_ID at run time: {:?}",
-        std::env::var_os("NEXTEST_RUN_ID")
+    // Only a runner that passes its harness variables on (nextest) can have it at run time.
+    assert!(
+        at_run_time.is_none() || std::env::var_os("NEXTEST_RUN_ID").is_some(),
+        "CARGO_TARGET_TMPDIR is set at run time without a runner that passes it on: \
+         {at_run_time:?}"
     );
+}
+
+/// Removing the variable is not setting it: a spawn whose only mention is `env_remove` is caught.
+#[test]
+fn the_scan_does_not_accept_env_remove_as_setting_the_state_folder() {
+    let new = "Command::new";
+    let env = format!("env!(\"CARGO_BIN_EXE_{}\")", "camerata");
+    let removed = format!(
+        "fn one() {{\n    let a = {new}({env})\n        .env_remove(\"{STATE}\")\n        \
+         .output();\n}}\n"
+    );
+    assert_eq!(unguarded_spawns(&removed), vec![2]);
 }
 
 /// The old and new default folders for a home at `home`, as the resolver computes them.
@@ -211,7 +231,10 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
         } else {
             "NEXTEST_RUN_ID"
         };
-        // `diagnose bundle` resolves the runs folder first, then refuses the unknown run.
+        // `diagnose bundle` resolves the runs folder first, then refuses the unknown run. This
+        // spawn leaves the state variable unset ON PURPOSE: it tests the harness guard, and its
+        // home is a temp folder, so no real folder can be reached.
+        // not a Camerata binary
         let output = Command::new(env!("CARGO_BIN_EXE_camerata"))
             .current_dir(root.path())
             .args(["diagnose", "bundle", "--run", "no-such-run", "--out"])

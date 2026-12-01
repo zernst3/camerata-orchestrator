@@ -2075,7 +2075,8 @@ machine**. Findings, the review screen and every export stay; only the code goes
 **Deleting.** Open the Danger zone and press the button. Camerata first checks that the folder really
 is a clone of this repo (the same `owner/repo` as GitHub says) and shows the list of everything it will
 remove: the checkout, any worktrees, its scan caches, the command-line cache, any scan mirrors (the
-private copies of the code a scan that was stopped part way left behind) and the Claude Code
+private copies of the code a scan that was stopped part way left behind), the old copies a
+state folder move left behind (shown in the record as a count of untraceable working copies) and the Claude Code
 session files that hold the code it sent to the model. If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.

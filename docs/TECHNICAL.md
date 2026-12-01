@@ -5710,7 +5710,7 @@ Nothing moves while a run in either folder is live (the run store's lock probe o
 stays in use when the new one has no runs, otherwise the new one; one log line on stderr says why,
 and the move is tried again on the next start. A kill at any point leaves every run whole in one
 folder or the other; the next start clears the staging folder, finishes every removal whose entry is
-in the new folder, and finishes the move. Each entry is appended to `.state-migration.log` in the new
+in the new folder and finishes the move. Each entry is appended to `.state-migration.log` in the new
 folder as it lands (time and name, no content; a `returned` line when a failed step puts it back),
 and the scan screen shows how many runs moved in the last 7 days (`state_folder.runs_moved`), each
 run once. The move creates two lock
@@ -5750,7 +5750,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
-| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead. Each run folder names the repository it copies in `source-path`, and deleting a checkout's source deletes its mirrors in every state folder (issue 717) |
+| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead. Each run folder names the repository it copies in `source-path`, and deleting a checkout's source deletes its mirrors in every state folder (issue 717). The purge never follows a link (a linked `scan-mirrors` folder or any path resolving outside the state folder is recorded as failed), skips a mirror whose scan is alive (`Skipped`), and records mirrors that name no repository and every `.state-removing-*` as one `UntraceableCopy` item holding a count; their paths go to the log only. Resume does not read an existing mirror, so none needs protecting from a purge |
 | `.state-migration.lock`, `.state-migration.log`, `.state-migration-staging/` | the move from the cache folder: its lock, its record of moved entries and its staging folder (empty except during a copy) |
 | `.state-removing-*` (old folder only) | an old copy the move verified in the new folder and is removing; the next start finishes it |
 
