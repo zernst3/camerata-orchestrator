@@ -36,19 +36,23 @@
 //! # Tests
 //!
 //! A test never resolves the real folders of the machine it runs on: a cargo test binary, or a
-//! binary the test harness started (it inherits `NEXTEST_RUN_ID` or `CARGO_TARGET_TMPDIR`), gets
-//! a folder under the temp dir instead whenever either default folder is outside the temp dir.
-//! Nothing is moved then.
+//! binary started under nextest (it inherits `NEXTEST_RUN_ID`), gets a folder under the temp dir
+//! instead whenever either default folder is outside the temp dir. Nothing is moved then. Cargo
+//! sets `CARGO_TARGET_TMPDIR` only while it compiles an integration test, so under plain
+//! `cargo test` a spawned binary inherits no such variable; there the guard is the source scan in
+//! `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`, which requires
+//! `CAMERATA_STATE_DIR` on every spawn of a built binary in a workspace test.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 mod migrate;
 
-pub use migrate::{migrate, MigrationOutcome, MoveMethod};
+pub use migrate::{migrate, removal_leftovers, removal_name, MigrationOutcome, MoveMethod};
 
-/// Variables the test harness sets for every process it starts, inherited by any binary a test
-/// spawns: nextest's run id, and cargo's temp folder for integration tests.
+/// Variables a test harness may set for every process it starts, inherited by any binary a test
+/// spawns: nextest's run id, and cargo's temp folder for integration tests (present only under a
+/// runner that passes it on at run time; plain `cargo test` does not).
 const HARNESS_ENV: [&str; 2] = ["NEXTEST_RUN_ID", "CARGO_TARGET_TMPDIR"];
 
 /// Environment variable that replaces the platform base directory. See the module docs.
@@ -233,21 +237,30 @@ pub fn runs_moved_within(window_secs: u64) -> usize {
     }
 }
 
-/// The pure rule behind [`runs_moved_within`]: the moved run lines of `new`'s move log at or
-/// after `since` (unix seconds).
+/// The pure rule behind [`runs_moved_within`]: the runs of `new`'s move log whose last line is
+/// `moved`, at or after `since` (unix seconds). Each run counts once: a run put back by a failed
+/// step (`returned`) and moved again, or recorded again by a later start, is one run.
 pub fn runs_moved_since(new: &Path, since: u64) -> usize {
     let Ok(log) = std::fs::read_to_string(new.join(migrate::MOVE_LOG)) else {
         return 0;
     };
-    log.lines()
-        .filter_map(|line| {
-            let mut parts = line.splitn(3, '\t');
-            let at: u64 = parts.next()?.parse().ok()?;
-            (parts.next()? == "moved").then_some(())?;
-            migrate::run_id_of(parts.next()?)?;
-            Some(at)
-        })
-        .filter(|at| *at >= since)
+    let mut last: std::collections::BTreeMap<&str, (bool, u64)> = Default::default();
+    for line in log.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let (Some(at), Some(what), Some(entry)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(at), Some(run)) = (at.parse::<u64>(), migrate::run_id_of(entry)) else {
+            continue;
+        };
+        match what {
+            "moved" => last.insert(run, (true, at)),
+            "returned" => last.insert(run, (false, at)),
+            _ => None,
+        };
+    }
+    last.values()
+        .filter(|(moved, at)| *moved && *at >= since)
         .count()
 }
 

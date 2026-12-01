@@ -28,14 +28,20 @@
 //! 1. Rename each entry, runs last. A rename that fails puts back every entry renamed before it,
 //!    then the copy is tried.
 //! 2. Copy into a staging folder inside the new folder, verify every file byte for byte, rename
-//!    the staged entries into place (runs last), and only then remove the old copies.
+//!    the staged entries into place (runs last), sync them to disk, and only then remove the old
+//!    copies.
+//!
+//! An old copy is removed in two steps: it is first renamed inside the old folder to a removal
+//! name (`.state-removing-run.<id>` for a run, `.state-removing-top.<name>` for any other entry),
+//! then removed. A kill part way through the removal leaves only a removal name, which is never
+//! read as a run; the next start finishes removing it when its entry is in the new folder.
 //!
 //! Each run is renamed or placed whole, so a kill at any point leaves every run complete in one
 //! folder or the other (a placed run whose old copy was not yet removed is complete in both, and
 //! the next start removes the old copy after verifying it). A staging folder holds only copies
-//! and is cleared on the next start. Each moved entry is recorded with its time in
-//! `.state-migration.log` in the new folder, which the app reads for its notice of how many runs
-//! moved. Two processes starting together are serialized by a lock in the new folder; a process
+//! and is cleared on the next start. Each entry is recorded with its time in
+//! `.state-migration.log` in the new folder as it lands (and again if a failed step puts it
+//! back), which the app reads for its notice of how many runs moved. Two processes starting together are serialized by a lock in the new folder; a process
 //! that keeps the old folder holds a shared lock on it for its lifetime, so no later move pulls
 //! the folder out from under it. The locks are files: the move creates `.state-migration.lock`
 //! in the new folder and `.state-dir-in-use.lock` in the old one.
@@ -53,6 +59,8 @@ const IN_USE_LOCK: &str = ".state-dir-in-use.lock";
 pub(super) const STAGING: &str = ".state-migration-staging";
 /// One line per moved entry, `<unix seconds>\tmoved\t<entry>`, in the new folder.
 pub(super) const MOVE_LOG: &str = ".state-migration.log";
+/// The prefix of an old copy's removal name. See the module docs.
+pub(super) const REMOVING: &str = ".state-removing-";
 /// The disposable per-call files, left in the cache folder.
 const DISPOSABLE: &str = "tmp";
 pub(super) const RUNS: &str = "runs";
@@ -165,6 +173,41 @@ pub(super) fn run_id_of(entry: &str) -> Option<&str> {
         .and_then(|rest| rest.strip_prefix('/'))
 }
 
+/// The name, in the old folder, that the old copy of `entry` is renamed to before it is removed.
+pub fn removal_name(entry: &str) -> String {
+    match run_id_of(entry) {
+        Some(id) => format!("{REMOVING}run.{id}"),
+        None => format!("{REMOVING}top.{entry}"),
+    }
+}
+
+/// The entry a removal name stands for (`runs/<id>` or a top level name).
+fn entry_of_removal(name: &str) -> Option<String> {
+    let rest = name.strip_prefix(REMOVING)?;
+    if let Some(id) = rest.strip_prefix("run.") {
+        Some(format!("{RUNS}/{id}"))
+    } else {
+        rest.strip_prefix("top.").map(str::to_string)
+    }
+}
+
+/// Every old copy under `dir` that a move renamed for removal and has not finished removing, with
+/// the entry it stands for. Source deletion searches these too.
+pub fn removal_leftovers(dir: &Path) -> Vec<(PathBuf, String)> {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(PathBuf, String)> = read
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            entry_of_removal(&name).map(|entry| (e.path(), entry))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// The file operations a move can fail at, injected so tests reach every failure branch.
 pub(crate) trait Ops {
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
@@ -245,7 +288,7 @@ pub(super) fn settled(new: &Path, old: &Path) -> PathBuf {
 /// [`migrate_with`], also returning the shared lock on the old folder when it is kept, taken
 /// while the migration lock is still held so no other process can move the folder in between.
 fn migrate_holding(old: &Path, new: &Path, ops: &dyn Ops) -> (MigrationOutcome, Option<File>) {
-    if movable_entries(old).is_empty() {
+    if movable_entries(old).is_empty() && removal_leftovers(old).is_empty() {
         return (MigrationOutcome::NothingToMove, None);
     }
     if new.starts_with(old) || old.starts_with(new) {
@@ -267,7 +310,7 @@ fn migrate_holding(old: &Path, new: &Path, ops: &dyn Ops) -> (MigrationOutcome, 
     };
     // Another process may have moved everything while this one waited for the lock.
     let entries = movable_entries(old);
-    if entries.is_empty() {
+    if entries.is_empty() && removal_leftovers(old).is_empty() {
         return (MigrationOutcome::NothingToMove, None);
     }
     let outcome = {
@@ -282,7 +325,16 @@ fn migrate_holding(old: &Path, new: &Path, ops: &dyn Ops) -> (MigrationOutcome, 
             }
         };
         match in_use.try_lock() {
-            Ok(()) => move_entries(old, new, &entries, ops),
+            Ok(()) => {
+                finish_removals(old, new, ops);
+                if entries.is_empty() {
+                    MigrationOutcome::NothingToMove
+                } else {
+                    move_entries(old, new, &entries, ops)
+                }
+            }
+            // Only unfinished removals: they wait for a start that can lock the old folder.
+            Err(_) if entries.is_empty() => MigrationOutcome::NothingToMove,
             Err(std::fs::TryLockError::WouldBlock) => not_moved_outcome(
                 new,
                 "another Camerata process is still using the old folder".to_string(),
@@ -373,7 +425,7 @@ fn move_entries(old: &Path, new: &Path, entries: &[String], ops: &dyn Ops) -> Mi
     let method = if to_move.is_empty() {
         MoveMethod::Renamed
     } else {
-        match rename_all(old, new, &to_move, ops) {
+        match rename_all(old, new, &to_move, ops, Some(new)) {
             Ok(()) => MoveMethod::Renamed,
             Err(Undo::Stuck(reason)) => return not_moved_outcome(new, reason),
             Err(Undo::RolledBack(rename_failure)) => {
@@ -399,12 +451,16 @@ fn move_entries(old: &Path, new: &Path, entries: &[String], ops: &dyn Ops) -> Mi
         Vec::new()
     };
     let removable: Vec<String> = placed.iter().chain(copied.iter()).cloned().collect();
-    let leftovers = remove_old_copies(old, &removable, ops);
+    let leftovers = remove_old_copies(old, new, &removable, ops);
     // The old runs folder, once every run has left it.
     let _ = std::fs::remove_dir(old.join(RUNS));
+    // A placed entry landed in an earlier, interrupted start; it is recorded again now (the
+    // count reads each run once).
+    for name in &placed {
+        record(new, "moved", name);
+    }
     let mut moved: Vec<String> = placed.into_iter().chain(to_move).collect();
     moved.sort_by_key(|n| (run_id_of(n).is_some(), n.clone()));
-    record_moves(new, &moved);
     MigrationOutcome::Moved {
         method,
         entries: moved,
@@ -413,12 +469,10 @@ fn move_entries(old: &Path, new: &Path, entries: &[String], ops: &dyn Ops) -> Mi
     }
 }
 
-/// Append one line per moved entry to the move log in `new`. A failure to record loses only the
-/// notice, never a run, so it is not an error.
-fn record_moves(new: &Path, moved: &[String]) {
-    if moved.is_empty() {
-        return;
-    }
+/// Append one line, `<unix seconds>\t<what>\t<entry>`, to the move log in `new`: `moved` as an
+/// entry lands there, `returned` when a failed step puts it back. A failure to record loses only
+/// the notice, never a run, so it is not an error.
+fn record(new: &Path, what: &str, entry: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -430,11 +484,7 @@ fn record_moves(new: &Path, moved: &[String]) {
         options.mode(0o600);
     }
     if let Ok(mut log) = options.open(new.join(MOVE_LOG)) {
-        let lines: String = moved
-            .iter()
-            .map(|e| format!("{now}\tmoved\t{e}\n"))
-            .collect();
-        let _ = log.write_all(lines.as_bytes());
+        let _ = log.write_all(format!("{now}\t{what}\t{entry}\n").as_bytes());
     }
 }
 
@@ -446,22 +496,36 @@ enum Undo {
     Stuck(String),
 }
 
-/// Rename `entries` from `from` to `to` in order; on a failure, rename the done ones back.
-fn rename_all(from: &Path, to: &Path, entries: &[String], ops: &dyn Ops) -> Result<(), Undo> {
+/// Rename `entries` from `from` to `to` in order; on a failure, rename the done ones back. With
+/// `log`, each entry is recorded in that folder's move log as it lands and as it is put back.
+fn rename_all(
+    from: &Path,
+    to: &Path,
+    entries: &[String],
+    ops: &dyn Ops,
+    log: Option<&Path>,
+) -> Result<(), Undo> {
     for (i, name) in entries.iter().enumerate() {
-        if let Err(e) = ops.rename(&from.join(name), &to.join(name)) {
-            let failure = format!("{name}: {e}");
-            for done in entries[..i].iter().rev() {
-                if let Err(back) = ops.rename(&to.join(done), &from.join(done)) {
-                    return Err(Undo::Stuck(format!(
-                        "moving {failure} failed and {} could not be put back in {} ({back})",
-                        done,
-                        from.display()
-                    )));
-                }
+        let Err(e) = ops.rename(&from.join(name), &to.join(name)) else {
+            if let Some(log) = log {
+                record(log, "moved", name);
             }
-            return Err(Undo::RolledBack(failure));
+            continue;
+        };
+        let failure = format!("{name}: {e}");
+        for done in entries[..i].iter().rev() {
+            if let Err(back) = ops.rename(&to.join(done), &from.join(done)) {
+                return Err(Undo::Stuck(format!(
+                    "moving {failure} failed and {} could not be put back in {} ({back})",
+                    done,
+                    from.display()
+                )));
+            }
+            if let Some(log) = log {
+                record(log, "returned", done);
+            }
         }
+        return Err(Undo::RolledBack(failure));
     }
     Ok(())
 }
@@ -491,7 +555,7 @@ fn copy_verify_place(
         let _ = std::fs::remove_dir_all(&staging);
         return Err(Undo::RolledBack(e.to_string()));
     }
-    match rename_all(&staging, new, entries, ops) {
+    match rename_all(&staging, new, entries, ops, Some(new)) {
         Ok(()) => {
             let _ = std::fs::remove_dir_all(&staging);
             Ok(())
@@ -504,17 +568,63 @@ fn copy_verify_place(
     }
 }
 
-/// Remove the old copies of entries that are verified in place in the new folder. What cannot
-/// be removed is returned, for the log line. A link is removed as a link, never followed.
-fn remove_old_copies(old: &Path, entries: &[String], ops: &dyn Ops) -> Vec<String> {
+/// Remove the old copies of entries that are verified in place in the new folder: sync the new
+/// copy to disk, rename the old copy to its removal name, then remove it. What cannot be removed
+/// is returned, for the log line. A link is removed as a link, never followed.
+fn remove_old_copies(old: &Path, new: &Path, entries: &[String], ops: &dyn Ops) -> Vec<String> {
     let mut leftovers = Vec::new();
+    // The folders the new copies were renamed into, so the renames themselves are on disk.
+    let synced_folders = sync_folder(new).and_then(|()| match sync_folder(&new.join(RUNS)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    });
     for name in entries {
         let path = old.join(name);
-        if std::fs::symlink_metadata(&path).is_ok() && ops.remove(&path).is_err() {
+        if std::fs::symlink_metadata(&path).is_err() {
+            continue;
+        }
+        // A power cut must not lose both copies: the new one is on disk before the old one goes.
+        let removing = old.join(removal_name(name));
+        let synced = synced_folders.is_ok() && sync_tree(&new.join(name)).is_ok();
+        if !synced || ops.rename(&path, &removing).is_err() {
             leftovers.push(path.display().to_string());
+        } else if ops.remove(&removing).is_err() {
+            leftovers.push(removing.display().to_string());
         }
     }
     leftovers
+}
+
+/// Finish removing every old copy an interrupted start renamed for removal, when its entry is in
+/// the new folder (it was verified there before the rename). One whose entry is not there is
+/// left alone; source deletion still finds it.
+fn finish_removals(old: &Path, new: &Path, ops: &dyn Ops) {
+    for (path, entry) in removal_leftovers(old) {
+        if std::fs::symlink_metadata(new.join(&entry)).is_ok() {
+            let _ = ops.remove(&path);
+        }
+    }
+}
+
+/// Flush every file under `path` (and each folder, for its names) to disk. Links are not
+/// followed.
+fn sync_tree(path: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            sync_tree(&entry?.path())?;
+        }
+        return sync_folder(path);
+    }
+    File::open(path)?.sync_all()
+}
+
+/// Flush a folder's names to disk.
+fn sync_folder(path: &Path) -> std::io::Result<()> {
+    File::open(path)?.sync_all()
 }
 
 fn copy_tree(src: &Path, dst: &Path, ops: &dyn Ops) -> std::io::Result<()> {

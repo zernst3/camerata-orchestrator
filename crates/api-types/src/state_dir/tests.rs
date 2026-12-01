@@ -245,3 +245,24 @@ fn the_move_log_counts_the_runs_moved_since_a_time() {
     assert_eq!(runs_moved_since(&new, u64::MAX), 0);
     assert_eq!(runs_moved_since(&old, 0), 0);
 }
+
+/// The log gets a line as each entry lands and as a failed step puts one back, and a later start
+/// may record a placed run again. The count reads each run once, by its last line.
+#[test]
+fn the_move_log_counts_each_run_once_by_its_last_line() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join(migrate::MOVE_LOG),
+        "10\tmoved\truns/r-1\n\
+         11\treturned\truns/r-1\n\
+         12\tmoved\truns/r-1\n\
+         12\tmoved\truns/r-2\n\
+         13\tmoved\truns/r-2\n\
+         13\tmoved\truns/r-3\n\
+         14\treturned\truns/r-3\n\
+         14\tmoved\tweb-1.cache.json\n",
+    )
+    .unwrap();
+    assert_eq!(runs_moved_since(root.path(), 0), 2);
+    assert_eq!(runs_moved_since(root.path(), 13), 1);
+}

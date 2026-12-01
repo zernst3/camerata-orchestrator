@@ -12,14 +12,14 @@ use super::*;
 /// The real file operations, with failures switched on per test.
 #[derive(Default)]
 struct Faulty {
-    /// Fail every rename whose source is inside this folder (a different volume, say).
+    /// Fail every rename from inside this folder to outside it (a different volume, say).
     fail_rename_from: Option<PathBuf>,
     /// Fail the rename of exactly this source.
     fail_rename_of: Option<PathBuf>,
     /// Fail the copy of the Nth file (1 based).
     fail_copy_at: Option<usize>,
     copies: Cell<usize>,
-    /// Panic at the Nth rename or copy (1 based): the process is killed there. Nothing after it
+    /// Panic at the Nth rename, copy or removal of one file (1 based): the process is killed there. Nothing after it
     /// runs, as after a real kill (no clean up, no put back); the locks are released as the
     /// operating system releases them for a dead process.
     kill_at: Option<usize>,
@@ -42,7 +42,7 @@ impl Ops for Faulty {
         let blocked = self
             .fail_rename_from
             .as_ref()
-            .is_some_and(|d| from.starts_with(d))
+            .is_some_and(|d| from.starts_with(d) && !to.starts_with(d))
             || self.fail_rename_of.as_deref() == Some(from);
         if blocked {
             return Err(std::io::Error::other("injected rename failure"));
@@ -57,6 +57,24 @@ impl Ops for Faulty {
             return Err(std::io::Error::other("injected copy failure"));
         }
         std::fs::copy(from, to)
+    }
+    /// One file or link at a time, each a step, as a real removal goes: a kill part way leaves
+    /// part of the tree.
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        let meta = std::fs::symlink_metadata(path)?;
+        if meta.is_dir() {
+            let mut names: Vec<_> = std::fs::read_dir(path)?
+                .map(|e| e.map(|e| e.path()))
+                .collect::<Result<_, _>>()?;
+            names.sort();
+            for child in names {
+                self.remove(&child)?;
+            }
+            std::fs::remove_dir(path)
+        } else {
+            self.step();
+            std::fs::remove_file(path)
+        }
     }
 }
 
@@ -79,6 +97,7 @@ fn fixture() -> Fixture {
     let new = root.path().join("data").join("camerata");
     write(&old.join("runs/r-1/run.json"), r#"{"run_id":"r-1"}"#);
     write(&old.join("runs/r-1/calls/abc.json"), "[1,2,3]");
+    write(&old.join("runs/r-1/calls/def.json"), "[4,5,6]");
     write(&old.join("runs/r-2/run.json"), r#"{"run_id":"r-2"}"#);
     write(&old.join("web-0011aabb.cache.json"), "cache");
     write(&old.join("web-0011aabb.ledger.json"), "ledger");
@@ -129,9 +148,10 @@ fn snapshot(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     out
 }
 
-const MOVED: [&str; 6] = [
+const MOVED: [&str; 7] = [
     "runs/r-1/run.json",
     "runs/r-1/calls/abc.json",
+    "runs/r-1/calls/def.json",
     "runs/r-2/run.json",
     "web-0011aabb.cache.json",
     "web-0011aabb.ledger.json",
@@ -414,10 +434,14 @@ fn whole_in(root: &Path, files: &[(String, Vec<u8>)]) -> bool {
 }
 
 /// The PO's interrupted move: the process is killed at every step of the rename path and of the
-/// copy path in turn. After each kill every run is whole in one folder or the other (never a part
-/// of a run in the new folder), and the next start finishes the move. Before the fix a kill while
-/// the copies were placed left "already exists" on every later start, and a kill after placement
-/// left the old copies for good.
+/// copy path in turn, removal of each old file included. After each kill every run is whole in
+/// one folder or the other, never a part of a run under its own name in either folder (a part
+/// left in the old folder would read as a second, different copy of the run), every run that
+/// landed in the new folder is already in the move log, and the next start finishes the move and
+/// the removal. Before the round 1 fix a kill while the copies were placed left "already exists"
+/// on every later start, and a kill after placement left the old copies for good. Before the
+/// round 3 fix a kill while an old copy was being removed left a part of it in the old folder,
+/// reported for good as a run in both folders.
 #[test]
 fn a_kill_at_any_step_leaves_every_run_whole_and_the_next_start_finishes() {
     for copy_path in [false, true] {
@@ -446,15 +470,39 @@ fn a_kill_at_any_step_leaves_every_run_whole_and_the_next_start_finishes() {
                     "copy path {copy_path}, killed at step {kill_at}: part of {run} is in the \
                      new folder"
                 );
+                assert!(
+                    in_old || !fx.old.join("runs").join(run).exists(),
+                    "copy path {copy_path}, killed at step {kill_at}: part of {run} is in the \
+                     old folder"
+                );
             }
+            let landed = ["r-1", "r-2"]
+                .iter()
+                .filter(|run| whole_in(&fx.new, &run_files(&before, run)))
+                .count();
+            assert_eq!(
+                crate::state_dir::runs_moved_since(&fx.new, 0),
+                landed,
+                "copy path {copy_path}, killed at step {kill_at}: a run that landed is not in \
+                 the move log"
+            );
             let out = migrate(&fx.old, &fx.new);
-            // Moved, or nothing left to move when this round ran to the end without a kill.
+            // Moved, or nothing left to move (the round ran to the end, or was killed while the
+            // last old copies were being removed).
             assert!(
-                matches!(out, MigrationOutcome::Moved { .. })
-                    || (!killed && out == MigrationOutcome::NothingToMove),
+                matches!(
+                    out,
+                    MigrationOutcome::Moved { .. } | MigrationOutcome::NothingToMove
+                ),
                 "copy path {copy_path}, killed at step {kill_at}: the next start gave {out:?}"
             );
             assert_moved(&fx, &before);
+            assert_eq!(
+                removal_leftovers(&fx.old),
+                Vec::new(),
+                "copy path {copy_path}, killed at step {kill_at}: an old copy was not finished"
+            );
+            assert_eq!(crate::state_dir::runs_moved_since(&fx.new, 0), 2);
             if !killed {
                 break;
             }
