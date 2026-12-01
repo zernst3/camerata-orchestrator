@@ -1201,6 +1201,17 @@ impl AdmittedSink {
     }
 }
 
+/// What a walked path is, for [`WalkSink::classify_inner`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Walked {
+    /// A file on disk: read, listed or counted as its class says.
+    File,
+    /// A tracked path whose name is not UTF-8 text: never opened.
+    NameNotText,
+    /// A symbolic link: never opened, sized or followed.
+    Link,
+}
+
 /// Everything a walk collects, and the ONE place a walked file is classified. The three walk
 /// bodies (gitignore walk, `git ls-files` union, non-git DFS) each call [`WalkSink::classify`]
 /// for every file they reach, so a rule about which files are read lives here and nowhere else.
@@ -1286,22 +1297,13 @@ impl WalkSink {
     /// it. The project's exclusion list decides first, as it does for every file (GitHub #357): a
     /// link it names, under an excluded folder or of an excluded file type, marks its pattern
     /// matched and is never listed as a link. It is listed as excluded by agreement (with no size)
-    /// under the same file type rule as a file in [`Self::classify_inner`]: only when its name is
-    /// a type that is read or a type not inspected yet, so a `.png` link there is listed nowhere,
-    /// as a `.png` file there is. Noise paths are left out, as for any file. Every walk names a
-    /// link through here, the three walk bodies and the `git ls-files` union alike.
+    /// under the same file type rule as a file: only when its name is a type that is read or a
+    /// type not inspected yet, so a `.png` link there is listed nowhere, as a `.png` file there
+    /// is. Noise paths are left out, as for any file. It goes through [`Self::classify_inner`], the
+    /// one place that decides, as [`Walked::Link`]. Every walk names a link through here, the
+    /// three walk bodies and the `git ls-files` union alike.
     fn symlink(&mut self, rel: String) {
-        let hits = self.scope.matching(&rel);
-        self.matched_patterns.extend(hits.iter().copied());
-        if !hits.is_empty() {
-            if is_admissible_text(&rel) || is_not_inspected_type(&rel) {
-                self.excluded_by_agreement.push(rel);
-            }
-            return;
-        }
-        if !is_noise_path(&rel, &self.extra_dirs) {
-            self.symlinks.push(rel);
-        }
+        self.classify_inner(rel, std::path::Path::new(""), || None, Walked::Link);
     }
 
     /// Name a tracked path whose bytes are not UTF-8 (`rel` is its displayed form, invalid bytes
@@ -1310,27 +1312,31 @@ impl WalkSink {
     /// name: an agreed exclusion wins (and marks its pattern matched), noise and a type the
     /// inspection does not read are skipped like any other.
     fn not_utf8_name(&mut self, rel: String) {
-        self.classify_inner(rel, std::path::Path::new(""), || None, true);
+        self.classify_inner(rel, std::path::Path::new(""), || None, Walked::NameNotText);
     }
 
     /// Classify `rel` (at `full`): counted as excluded noise, listed as generated, or admitted
     /// for reading. `len` is asked for only when the file is admissible; `None` (a
     /// size that cannot be read, or an entry that is gone) skips it.
     fn classify(&mut self, rel: String, full: &std::path::Path, len: impl FnOnce() -> Option<u64>) {
-        self.classify_inner(rel, full, len, false);
+        self.classify_inner(rel, full, len, Walked::File);
     }
 
-    /// [`Self::classify`], and the one body behind it. `name_only` is a tracked path whose name is
-    /// not UTF-8 (`rel` is its displayed form): it gets every check a good path gets, but nothing
-    /// is opened, sized or read, and an admissible one is named as not read under
-    /// [`name_not_text_label`] instead of being admitted.
+    /// [`Self::classify`], and the one body behind it. `walked` says what `rel` is: a file, a
+    /// tracked path whose name is not UTF-8 ([`Walked::NameNotText`]: `rel` is its displayed form;
+    /// it gets every check a good path gets, but nothing is opened, sized or read, and an
+    /// admissible one is named as not read under [`name_not_text_label`] instead of being
+    /// admitted), or a symbolic link ([`Walked::Link`]: never opened, sized or followed; the
+    /// exclusion list and the file type rule decide as for a file, and otherwise it is listed as a
+    /// link unless it is a noise path).
     fn classify_inner(
         &mut self,
         rel: String,
         full: &std::path::Path,
         len: impl FnOnce() -> Option<u64>,
-        name_only: bool,
+        walked: Walked,
     ) {
+        let name_only = walked == Walked::NameNotText;
         // Belt-and-suspenders: noise denylist on top of gitignore (catches projects whose
         // build artefacts are not yet gitignored, or repos where target/ was committed).
         let noise = is_noise_path(&rel, &self.extra_dirs);
@@ -1348,6 +1354,12 @@ impl WalkSink {
                     self.admitted.sizes.insert(rel.clone(), len);
                 }
                 self.excluded_by_agreement.push(rel);
+            }
+            return;
+        }
+        if walked == Walked::Link {
+            if !noise {
+                self.symlinks.push(rel);
             }
             return;
         }
