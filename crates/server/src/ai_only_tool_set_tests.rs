@@ -60,7 +60,15 @@ fn ai_only_offline_with_no_typst() -> Fixture {
         // would be refused on it first, since it sorts before Typst).
         EnvGuard::remove("CAMERATA_DISABLE_DEP_AUDIT"),
         EnvGuard::remove(crate::scan_tools::DISABLE_SEMGREP_ENV_VAR),
-        EnvGuard::set(camerata_api_types::claude_cli::CLAUDE_PROGRAM_ENV, &claude),
+        // The stand-in comes first on PATH, where the version check and the transports look.
+        EnvGuard::set(
+            "PATH",
+            format!(
+                "{}:{}",
+                claude.parent().unwrap().display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        ),
         // Any network call a regression made would fail at once, offline.
         EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
         EnvGuard::set("HTTP_PROXY", "http://127.0.0.1:9"),
