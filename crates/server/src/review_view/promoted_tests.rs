@@ -245,7 +245,9 @@ fn the_export_heads_a_place_with_the_row_the_app_promotes() {
         key_of(&sealed, "SEC-C"),
     );
     let id = crate::report_export::site_id;
-    let cases: [(&str, Vec<Decision>, &str, Vec<(&str, String)>); 3] = [
+    // (what, the decisions, the head, each other row with the head it names in the package)
+    type Case<'a> = (&'a str, Vec<Decision>, &'a str, Vec<(&'a str, String)>);
+    let cases: [Case; 3] = [
         (
             "the carrier ignored by name",
             vec![ruled_out("d-1", &a, DecisionState::Ignored)],
