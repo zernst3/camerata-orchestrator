@@ -254,7 +254,12 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         .await
         .map_err(|e| format!("could not read {spec}: {e}"))?
         .map_err(|e| format!("could not read {spec}: {e}"))?;
-        let lines: usize = fact.files.iter().map(|(_, t)| t.lines().count()).sum();
+        // Counted lines (GitHub #336): the number `camerata count` states, never blank lines.
+        let lines: usize = fact
+            .files
+            .iter()
+            .map(|(_, t)| crate::onboard::count::counted_lines(t))
+            .sum();
         writeln!(
             out,
             "  {}: {} files admitted, {} lines, {} bytes",

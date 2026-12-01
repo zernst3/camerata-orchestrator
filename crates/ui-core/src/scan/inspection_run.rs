@@ -166,6 +166,8 @@ pub struct AgentEstimateText {
     pub calls: String,
     /// The one line that says the other stages are extra.
     pub extra: &'static str,
+    /// What the figure is priced on ([`AGENT_ESTIMATE_BASIS`]).
+    pub basis: &'static str,
     /// One line for each repository, only when there are several.
     pub repo_lines: Vec<String>,
 }
@@ -175,6 +177,21 @@ pub const AGENT_ESTIMATE_LABEL: &str = "Estimated cost of the finder stage";
 
 /// The line that keeps the figure honest: it is the finder stage only.
 pub const AGENT_ESTIMATE_EXTRA: &str = "Other stages are extra.";
+
+/// What the Agent finder's figure is priced on (GitHub #336).
+pub const AGENT_ESTIMATE_BASIS: &str =
+    "At API prices. The finder stage is not batched: each piece is a live conversation.";
+
+/// What the Engine finder's figure is priced on (GitHub #336), for the mode it is priced in
+/// ([`super::priced_mode`]): API prices with prompt caching, and the batch discount exactly when
+/// the mode is batch.
+pub fn engine_basis_line(priced_mode: &str) -> &'static str {
+    if priced_mode == "batch" {
+        "At API prices with prompt caching. The batch discount is applied: the scan is half price."
+    } else {
+        "At API prices with prompt caching. The run is real time, so the scan is full price."
+    }
+}
 
 /// What the estimate block shows for the Agent finder.
 #[derive(Debug, Clone, PartialEq)]
@@ -242,6 +259,7 @@ pub fn agent_estimate_view(
             plural(joints, "joints call", "joints calls")
         ),
         extra: AGENT_ESTIMATE_EXTRA,
+        basis: AGENT_ESTIMATE_BASIS,
         repo_lines,
     })
 }
@@ -336,6 +354,37 @@ mod tests {
         }
     }
 
+    /// GitHub #336: every estimate label shows its basis. API prices always, the batch discount
+    /// exactly when the run is priced as a batch, and never command line prices.
+    #[test]
+    fn each_estimate_says_it_is_at_api_prices_and_names_the_batch_discount_only_for_batch() {
+        let batch = engine_basis_line("batch");
+        assert!(batch.contains("API prices"), "{batch}");
+        assert!(batch.contains("prompt caching"), "{batch}");
+        assert!(batch.contains("batch discount"), "{batch}");
+        assert!(batch.contains("half price"), "{batch}");
+        for real_time in ["parallel", "sequential"] {
+            let line = engine_basis_line(real_time);
+            assert!(line.contains("API prices"), "{line}");
+            assert!(line.contains("prompt caching"), "{line}");
+            assert!(!line.contains("batch discount"), "{line}");
+            assert!(!line.contains("half price"), "{line}");
+        }
+        let AgentEstimateView::Figure(text) =
+            agent_estimate_view(&[figure("acme/api", 3, 1, 4.2)], &[], "Claude Opus 5.5")
+        else {
+            panic!("a figure was given");
+        };
+        assert!(text.basis.contains("API prices"), "{}", text.basis);
+        assert!(text.basis.contains("not batched"), "{}", text.basis);
+        for line in [batch, engine_basis_line("parallel"), text.basis] {
+            assert!(
+                !line.to_lowercase().contains("command line price"),
+                "{line}"
+            );
+        }
+    }
+
     #[test]
     fn several_repositories_add_up_and_each_unreadable_one_is_named() {
         let AgentEstimateView::Figure(text) = agent_estimate_view(
@@ -392,6 +441,9 @@ mod tests {
             AGENT_ESTIMATE_UNAVAILABLE.to_string(),
             AGENT_ESTIMATE_LABEL.to_string(),
             AGENT_ESTIMATE_EXTRA.to_string(),
+            AGENT_ESTIMATE_BASIS.to_string(),
+            engine_basis_line("batch").to_string(),
+            engine_basis_line("parallel").to_string(),
             DETERMINISTIC_ONLY_ESTIMATE.to_string(),
             engine_scope_line(true).to_string(),
             engine_scope_line(false).to_string(),

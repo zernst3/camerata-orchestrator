@@ -134,8 +134,8 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
             &[
                 "The figure is for the finder stage only. Group review, fix and duplicate check \
                  are extra and are not in it. It is an estimate, not a quote.",
-                "It is built from the size of each repository: its pieces and its lines of code, \
-                 at fixed rates taken from earlier runs. Those rates are not priced for the Finder \
+                "It is built from the size of each repository: its pieces and the lines in them, \
+                 blank lines included, at fixed rates taken from earlier runs. Those rates are not priced for the Finder \
                  model you pick and do not change with it, so a model that costs more or less \
                  than the one the rates came from makes the real cost differ. A repository cut into two or more pieces also gets one joints \
                  call, which looks across the pieces.",
@@ -146,14 +146,16 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
         ProjectFinder::Engine => {
             let backend_line = match backend {
                 ProjectBackend::Cli => {
-                    "It is priced for the CLI backend. Each call is a separate subprocess with \
-                     its own fresh prompt cache, so there is no cross-call caching discount to \
-                     expect. Switching to the API backend, with a key configured, usually costs \
-                     less for the same inspection."
+                    "It is at API prices with prompt caching, as on the API backend, never at \
+                     the CLI backend's own prices. The CLI backend cannot use the batch \
+                     discount, so the figure is the real time run's price. Switching to the API \
+                     backend, with a key configured, lets the default mode use the batch \
+                     discount."
                 }
                 _ => {
-                    "Prompt caching across batches keeps the input side down, so the real bill \
-                     can land below this figure."
+                    "It is at API prices. Prompt caching across batches keeps the input side \
+                     down, so the real bill can land below this figure. The default mode runs as \
+                     a batch, so the batch discount is in the figure."
                 }
             };
             topic(
@@ -280,5 +282,30 @@ mod tests {
         let api = estimate_topic(ProjectFinder::Engine, ProjectBackend::Api).body;
         assert!(cli.contains("CLI backend") && !api.contains("CLI backend"));
         assert!(api.contains("Prompt caching"));
+    }
+
+    /// GitHub #336: the Engine figure is at API prices on either backend, so the help never
+    /// says it is priced for the CLI backend or that the CLI backend gets no caching discount.
+    #[test]
+    fn the_engine_estimate_help_says_api_prices_on_either_backend() {
+        for backend in [ProjectBackend::Cli, ProjectBackend::Api] {
+            let est = estimate_topic(ProjectFinder::Engine, backend).body;
+            assert!(est.contains("at API prices"), "{backend:?}: {est}");
+            assert!(!est.contains("priced for the CLI backend"), "{est}");
+            assert!(!est.contains("no cross-call caching discount"), "{est}");
+        }
+        let cli = estimate_topic(ProjectFinder::Engine, ProjectBackend::Cli).body;
+        assert!(cli.contains("real time"), "{cli}");
+        let api = estimate_topic(ProjectFinder::Engine, ProjectBackend::Api).body;
+        assert!(api.contains("batch discount"), "{api}");
+    }
+
+    /// The Agent finder's figure is sized on the lines in its pieces, blank lines included (its
+    /// rate is not refit on counted lines yet), and the help says so instead of "lines of code".
+    #[test]
+    fn the_agent_estimate_help_says_which_lines_it_is_sized_on() {
+        let est = estimate_topic(ProjectFinder::Agent, ProjectBackend::Api).body;
+        assert!(!est.contains("lines of code"), "{est}");
+        assert!(est.contains("blank lines included"), "{est}");
     }
 }

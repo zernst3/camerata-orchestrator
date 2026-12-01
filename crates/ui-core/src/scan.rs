@@ -74,6 +74,19 @@ pub fn estimate_mode(mode: &str, backend: ProjectBackend) -> &str {
     }
 }
 
+/// The mode a SHOWN cost estimate is priced in (GitHub #336): the mode the engine really runs
+/// `mode` as on `backend`. [`estimate_mode`] first; then batch on the CLI backend, which cannot
+/// use Message Batches and runs the scan in real time (parallel), is priced as that real-time run.
+/// Every shown estimate is at API prices, so this mode is priced with the API backend's
+/// arithmetic ([`cockpit_run_estimate`]); the batch discount is in the figure exactly when this
+/// returns `batch`.
+pub fn priced_mode(mode: &str, backend: ProjectBackend) -> &str {
+    match (estimate_mode(mode, backend), backend) {
+        ("batch", ProjectBackend::Cli) => "parallel",
+        (other, _) => other,
+    }
+}
+
 /// How many findings one detail-regeneration call covers (rank 4, `terse_output`). The server's
 /// regeneration stage (`camerata_server::ai_audit::detail_regen`) takes its batch size from here,
 /// so the estimate and the stage cannot drift apart.
@@ -1204,7 +1217,9 @@ pub fn estimate_run_cost_by_repo(
 /// router: each repo counts as ONE routing group (the command line's pre-flight, which has the
 /// files, counts the real groups), and the clone judge (two small calls) is not priced. Both make
 /// the cockpit's figure a little under the command line's for the same run; the arithmetic is
-/// the same.
+/// the same. The figure is at API prices whatever the project's backend (GitHub #336): priced in
+/// [`priced_mode`] with the API backend's arithmetic, so a CLI backend project is shown what the
+/// same run costs on the API, never the CLI's own call overhead and cache writes.
 pub fn cockpit_run_estimate(
     repos: &[RunRepoInput],
     mode: &str,
@@ -1214,6 +1229,13 @@ pub fn cockpit_run_estimate(
     fix: Option<PricedModel<'_>>,
     flags: RunFlags,
 ) -> AuditEstimate {
+    // GitHub #336: a shown estimate is at API prices, with the batch discount and the prompt
+    // cache the engine really applies, never at the CLI backend's own prices.
+    let mode = priced_mode(mode, flags.backend);
+    let flags = RunFlags {
+        backend: ProjectBackend::Api,
+        ..flags
+    };
     estimate_run_cost_by_repo(
         repos,
         mode,
