@@ -46,12 +46,12 @@ reads, or any GET that resolves in a single round-trip with no AI model invocati
 3. `design.rs` — Mockup Generate `api_generate_mockup`
 4. `cockpit/live_run.rs` — escalation Ask chat `chat_uow_escalation`
 5. `routines.rs` — Draft operational prompt `draft_prompt`
-6. `cockpit/uow.rs` — clarification-replay author turn `post_author_message`
+6. `cockpit/uow/story_authoring.rs` — clarification-replay author turn `post_author_message`
 7. `cockpit/scan.rs` — Export deep report `fetch_deep_report`
-8. `cockpit/uow.rs` — governed DEV run start `start_dev_run` + `poll_run_to_done`
-9. `cockpit/uow.rs` — DEV run start (bug-fix reuse) `start_dev_run`
-10. `cockpit/uow.rs` — UPDATE-BRANCH run start `start_update_branch_run`
-11. `cockpit/uow.rs` — PR-RESOLVE run start `start_pr_resolve_run`
+8. `cockpit/uow/development_phase.rs` — governed DEV run start `start_dev_run` + `poll_run_to_done`
+9. `cockpit/uow/development_phase.rs` — DEV run start (bug-fix reuse) `start_dev_run`
+10. `cockpit/uow/pr_controls.rs` — UPDATE-BRANCH run start `start_update_branch_run`
+11. `cockpit/uow/pr_controls.rs` — PR-RESOLVE run start `start_pr_resolve_run`
 12. `cockpit/scan.rs` — async AUDIT job start `audit_job_start` + `poll_job`
 13. `routines.rs` — routine Run now `run_now`
 14. `routines.rs` — routine-escalation Ask chat (d043dc6, the one the sweep missed)
@@ -85,4 +85,4 @@ added to CI if the pattern recurs.
 - `crates/ui/src/cockpit/live_run.rs` — guard on escalation Ask
 - `crates/ui/src/routines.rs` — guards on draft-prompt, run-now, routine-escalation Ask
 - `crates/ui/src/cockpit/scan.rs` — guards on deep-report + audit job
-- `crates/ui/src/cockpit/uow.rs` — guards on 4 run-start sites
+- `crates/ui/src/cockpit/uow/` (`development_phase.rs`, `pr_controls.rs`) — guards on 4 run-start sites

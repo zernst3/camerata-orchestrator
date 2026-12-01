@@ -1559,7 +1559,11 @@ async fn rehearse(scale: Scale, faults: Faults) {
     let a_finished = a.incomplete_reasons.is_empty() && !a.outage_stopped() && !a.cost_capped();
     if let (Some(limit), false) = (faults.limit_usd, a_finished) {
         let b_began = Instant::now();
-        let b = rig.resume(&run_id, Some(limit)).await;
+        // `--max-cost-usd` counts the whole run, stored replies included (#567: the agent
+        // finder's stored pieces count too), so the resume's limit is what attempt A already
+        // counted plus `limit` for the work that remains.
+        let counted_after_a = a.actual_usage.as_ref().map_or(0.0, |u| u.cost_usd);
+        let b = rig.resume(&run_id, Some(counted_after_a + limit)).await;
         spend_after_b = spend.micro();
         eprintln!(
             "[rehearsal:{}] attempt B took {:.1}s: spend limit ${limit:.2} for the work that remains, \

@@ -357,7 +357,13 @@ async fn compute(
     let (_, reviewed) = crate::edits::routes::review_of(state, &project.id, &entry);
     // The work set leaves out rows awaiting a ruling, rows a rule raises to critical at export
     // included, so a corpus that did not read in full stops it rather than letting such a row in.
-    let corpus = match crate::routes::load_review_corpus_strict().await {
+    let corpus = match crate::routes::load_review_corpus_strict(
+        state,
+        &project.id,
+        entry.report.run_id.as_deref(),
+    )
+    .await
+    {
         Ok(corpus) => corpus,
         Err(message) => {
             return Err((

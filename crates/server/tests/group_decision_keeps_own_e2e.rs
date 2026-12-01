@@ -14,6 +14,29 @@ use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::{router, AppState};
 use tower::ServiceExt;
 
+/// The bundled rule library, kept as the rules the project's current inspection ran with: the
+/// decision routes and the release gate read an inspection's own rules (#560).
+fn keep_bundled_rules(state: &AppState, project: &str) {
+    static RULES: std::sync::OnceLock<camerata_rules::RuleSet> = std::sync::OnceLock::new();
+    let rules = RULES.get_or_init(|| {
+        std::thread::spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(camerata_rules::load_corpus_lenient(
+                    &camerata_rules::corpus_path(),
+                ))
+                .0
+        })
+        .join()
+        .unwrap()
+    });
+    assert!(state
+        .inspections()
+        .attach_rule_snapshot(project, rules)
+        .unwrap());
+}
+
 fn row(path: &str, line: usize) -> Finding {
     Finding {
         repo: "acme/app".to_string(),
@@ -89,6 +112,7 @@ async fn a_fix_decision_keeps_a_row_decided_alone_until_the_reviewer_applies_it(
             InspectionKind::Full,
         ))
         .unwrap();
+    keep_bundled_rules(&state, &project.id);
     let key_of = |path: &str| {
         entry
             .report
@@ -200,6 +224,7 @@ async fn the_tree_says_how_many_rows_kept_their_own_decision() {
             InspectionKind::Full,
         ))
         .unwrap();
+    keep_bundled_rules(&state, &project.id);
     let alone = entry
         .report
         .findings
@@ -299,6 +324,7 @@ impl World {
                 InspectionKind::Full,
             ))
             .unwrap();
+        keep_bundled_rules(&state, &project.id);
         let key = |path: &str| {
             entry
                 .report

@@ -267,6 +267,7 @@ fn new_run(repo: &tempfile::TempDir) -> Arc<crate::run_store::RunStore> {
     use crate::run_store::{ModelsRecord, NewRun, RunOrigin, RunStore};
     RunStore::create(NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "proj-1".to_string(),
         repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
         models: ModelsRecord {
@@ -293,6 +294,7 @@ fn new_run(repo: &tempfile::TempDir) -> Arc<crate::run_store::RunStore> {
         estimate_usd: None,
         include_alternatives: false,
         origin: RunOrigin::Cli,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap()

@@ -109,20 +109,22 @@ pub(super) fn place_classes(
 }
 
 /// THE predicate for "this row is a change still to make": no reviewer, baseline record or waiver
-/// accepted it, and the place it is at does not wait for a decision. A Fix is to do when any of its
-/// rows is (or it has a dependency advisory). The release gate mirrors it once, from the rows.
-pub(super) fn row_is_to_do(row: &FindingRow, place: crate::review_tree::PlaceClass) -> bool {
+/// accepted it. A place that waits for a decision is still a change to make (it is marked as
+/// needing a decision on the plan), so a Fix is to do when any of its rows is (or it has a
+/// dependency advisory). The release gate mirrors it once, from the rows.
+pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
     !matches!(
         row.disposition_kind,
         Some(Disposition::Ignored | Disposition::BaselineAccepted | Disposition::WaivedInline)
-    ) && place != crate::review_tree::PlaceClass::NeedsDecision
+    )
 }
 
 /// The Fixes that are fixes to do: those with a row to do ([`row_is_to_do`]) on All problems or an
-/// advisory on Dependencies. A Fix that holds only conventions, or only rules that could not be
-/// completed, is no fix; nor is one whose places are all accepted or all waiting for a decision.
-/// The Fix plan, the tickets, the PDF's top three and the counts all keep the Fixes in this set and
-/// no others, so a ticket is a plan row.
+/// advisory on Dependencies, including a Fix whose places wait for a decision (#626: the plan lists
+/// it, marked as needing a decision, and the headline counts it). A Fix that holds only
+/// conventions, or only rules that could not be completed, is no fix; nor is one whose places are
+/// all accepted. The Fix plan, the tickets, the PDF's top three and the counts all keep the Fixes
+/// in this set and no others, so a ticket is a plan row.
 pub(super) fn fixes_with_problems(
     rows: &[FindingRow],
     sorted_deps: &[DepRow],
@@ -130,10 +132,9 @@ pub(super) fn fixes_with_problems(
     let mut ids: std::collections::HashSet<String> = place_rows(rows)
         .into_iter()
         .flat_map(|p| {
-            let place = crate::review_tree::class_of_place(p.members.iter().map(|m| m.bucket));
             p.members
                 .into_iter()
-                .filter(move |r| row_is_to_do(r, place))
+                .filter(|r| row_is_to_do(r))
                 .map(|r| r.facts.fix_id.clone())
         })
         .filter(|id| !id.is_empty())
@@ -969,6 +970,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_WHAT_TO_DO, 60.0),
             Col::plain(v::H_EXAMPLE, 50.0),
             Col::plain(v::H_SEVERITY, 10.0),
+            Col::plain(v::H_COVERS, 30.0),
             Col::plain(v::H_EFFORT, 9.0),
             Col::plain(v::H_PLACES, 8.0),
             Col::plain(v::H_AREAS, 18.0),
@@ -1029,6 +1031,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                 v::H_SEVERITY,
                 Cell::Severity(g.severity.to_ascii_lowercase()),
             )
+            .put(v::H_COVERS, Cell::wrap(&g.covers))
             .put(v::H_EFFORT, Cell::text(&g.effort))
             .put(v::H_PLACES, Cell::Num(g.open_site_total as f64))
             .put(v::H_AREAS, Cell::text(&g.category))
@@ -1961,6 +1964,34 @@ pub(super) fn write_start_here(
         r += 1;
     }
     r += 1;
+
+    // ── The headline: Fixes by severity (#626) ──
+    ws.write_text_with_format(r, 0, v::FIXES_BY_SEVERITY, &fmts.section_title)?;
+    r += 1;
+    for (c, h) in [v::H_FIX, "Critical", "High", "Medium", "Low", "Total"]
+        .iter()
+        .enumerate()
+    {
+        ws.write_text_with_format(r, c as u16, *h, &fmts.header)?;
+    }
+    r += 1;
+    {
+        let by = &facts.totals.fixes.by_severity;
+        ws.write_text_with_format(r, 0, v::FIXES_ROW, &fmts.bold)?;
+        for (i, count) in [by.critical, by.high, by.medium, by.low].iter().enumerate() {
+            ws.write_number_with_format(r, (i + 1) as u16, *count as f64, &fmts.bold)?;
+        }
+        ws.write_number_with_format(r, 5, by.sum() as f64, &fmts.bold)?;
+        r += 1;
+        let apart = crate::report_export::counts_prose::fix_not_counted_phrase(facts.totals);
+        if !apart.is_empty() {
+            ws.write_text(r, 0, v::FIXES_NOT_COUNTED)?;
+            ws.write_text(r, 1, &apart)?;
+            r += 1;
+        }
+        ws.write_text(r, 0, v::FIXES_BY_SEVERITY_NOTE)?;
+        r += 2;
+    }
 
     // ── The scorecard ──
     ws.write_text_with_format(r, 0, "Scorecard", &fmts.section_title)?;

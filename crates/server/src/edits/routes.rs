@@ -708,7 +708,7 @@ pub(crate) async fn get_reviewed_report(
     };
     let (_, reviewed) = review_of(&state, &id, &latest);
     let report = reviewed.report();
-    let corpus = crate::routes::load_review_corpus().await;
+    let corpus = crate::routes::load_review_corpus(&state, &id).await;
     let held: Vec<String> = crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_ref())
         .awaiting_a_ruling
         .into_iter()
