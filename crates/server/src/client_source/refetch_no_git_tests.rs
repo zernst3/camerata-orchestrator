@@ -337,3 +337,44 @@ fn the_detached_checkout_never_overwrites_or_removes_work() {
         "mine too\n"
     );
 }
+
+/// The deletion guard reads the checkout's uncommitted work, stashes, unpushed commits and
+/// worktrees through the system git still (#587 follow-up). With no git, deleting a source must
+/// stay refused, and nothing may be removed: those reads fail soft, so the worktree check is
+/// what holds the line. A port of only some of them must not open the door.
+#[test]
+fn deleting_a_source_stays_refused_with_no_git_on_path() {
+    if delegated_to_empty_path_child(
+        "client_source::refetch_no_git_tests::deleting_a_source_stays_refused_with_no_git_on_path",
+    ) {
+        return;
+    }
+    assert_no_git_on_path();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let ids = acme_remote(&root.join("remote.git"));
+    let url = serve_smart_http(root.join("remote.git"), 200);
+    let (state, project_id, checkout) = state_over(&root, &url, &ids[2].to_string());
+    let rt = runtime();
+    rt.block_on(super::remote::clone_full_from(&url, REPO, &checkout, ""))
+        .unwrap();
+
+    let outcome = rt.block_on(super::delete::delete_source(
+        &state,
+        &project_id,
+        REPO,
+        &super::delete::DeleteRequest {
+            confirm: REPO.to_string(),
+            include_uncommitted: false,
+        },
+    ));
+    match outcome {
+        Err(refusal) => assert_eq!(refusal.code, "worktree_outside_refused", "{refusal:?}"),
+        Ok(_) => panic!("a deletion went ahead with no git"),
+    }
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("a.txt")).unwrap(),
+        "3\n",
+        "nothing was removed"
+    );
+}

@@ -1,9 +1,10 @@
 //! What Camerata still needs the system `git` for, and the pre-flight check that refuses
 //! plainly when a run would need it and it is not installed (#587).
 //!
-//! The owner's ruling: Camerata neither downloads git nor requires it. The re-fetch's network
-//! steps (`client_source::remote`) and the build-artifact janitor's reads
-//! (`camerata_checks::janitor`) run in-process through gitoxide. What gitoxide does not cover
+//! The owner's ruling: Camerata neither downloads git nor requires it. The re-fetch
+//! (`client_source::remote`, `refetch`, `git`), the build-artifact janitor's reads
+//! (`camerata_checks::janitor`) and the inspection's own reads of a git checkout (`onboard`, the
+//! PO's ruling of 2026-12-01) run in-process through gitoxide. What gitoxide does not cover
 //! is listed in [`STILL_NEEDS_SYSTEM_GIT`], and for those the V1 answer is to require the system
 //! git: the pre-flight checks for it before any model call and refuses in one plain line.
 //!
@@ -55,9 +56,10 @@ pub fn operations_for_remote(url: &str) -> Vec<SystemGitOperation> {
 }
 
 /// The operations an inspection of folders on this computer needs from the system git. An
-/// inspection reads the folders it is given and never fetches through `client_source::remote`,
-/// so this is empty today. An operation the inspection comes to need that still shells out to
-/// git joins here, and the pre-flight then requires git for it.
+/// inspection reads the folders it is given through gitoxide (the commit stamp, the tracked
+/// files, the history counts) and never fetches through `client_source::remote`, so this is
+/// empty. An operation the inspection comes to need that still shells out to git joins here,
+/// and every run start then refuses without git ([`crate::pinned_tools::ToolEnv::git_refusal`]).
 pub fn operations_for_inspection(
     _sources: &[(String, std::path::PathBuf)],
 ) -> Vec<SystemGitOperation> {
