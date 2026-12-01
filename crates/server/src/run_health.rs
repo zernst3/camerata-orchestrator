@@ -351,16 +351,19 @@ impl RunHealth {
     }
 
     fn trip(&self, class: FailureClass, detail: String) {
-        let mut trigger = self
-            .trigger
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if trigger.is_none() {
-            *trigger = Some(OutageTrigger {
-                class,
-                detail: camerata_llm::failure::scrub_message(&detail, 400),
-                at: crate::client_source::records::now_rfc3339(),
-            });
+        {
+            // Released before the hooks run: a hook reads the trigger ([`Self::stop_phrase`]).
+            let mut trigger = self
+                .trigger
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if trigger.is_none() {
+                *trigger = Some(OutageTrigger {
+                    class,
+                    detail: camerata_llm::failure::scrub_message(&detail, 400),
+                    at: crate::client_source::records::now_rfc3339(),
+                });
+            }
         }
         let first = !self.stopped.swap(true, Ordering::SeqCst);
         if first {

@@ -76,6 +76,9 @@ pub struct RunControl {
     stopped: AtomicBool,
     /// Set once the run's outage stop tripped ([`Self::note_outage_stop`]).
     outage: AtomicBool,
+    /// Why the run's health record stopped it, as a clause after "the run stopped because"
+    /// ([`Self::note_outage_stop_because`]); the provider not being reached when unset.
+    stop_phrase: Mutex<Option<&'static str>>,
     /// Live batches, by id, with the API that accepted each (to cancel it through).
     live: Mutex<Vec<(String, Arc<dyn BatchApi>)>>,
     /// The run's operator ledger file, once the run knows it: the stop's failure report goes
@@ -132,6 +135,17 @@ impl RunControl {
         self.wait.stop();
     }
 
+    /// [`Self::note_outage_stop`], naming why (the health record's own clause: a rate limit that
+    /// would not clear, a billing refusal, the provider not reached), so a part refused after it
+    /// says the right thing (EM review round 2).
+    pub fn note_outage_stop_because(&self, phrase: &'static str) {
+        *self
+            .stop_phrase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(phrase);
+        self.note_outage_stop();
+    }
+
     /// True once the run sends nothing more: the operator stopped it, or its outage stop tripped.
     pub fn refuses_sends(&self) -> bool {
         self.is_stopped() || self.outage.load(Ordering::SeqCst)
@@ -139,10 +153,16 @@ impl RunControl {
 
     /// The error a send gets once the run sends nothing more: class `OutageStop`, never tried.
     pub fn refusal(&self) -> anyhow::Error {
-        let text = if self.is_stopped() {
-            STOPPED_TEXT
-        } else {
-            OUTAGE_TEXT
+        let phrase = *self
+            .stop_phrase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let text = match (self.is_stopped(), phrase) {
+            (true, _) => STOPPED_TEXT.to_string(),
+            (false, Some(phrase)) => {
+                format!("the run stopped because {phrase}, so this part was not sent")
+            }
+            (false, None) => OUTAGE_TEXT.to_string(),
         };
         anyhow::Error::new(LlmCallFailure::new(FailureClass::OutageStop, text))
     }

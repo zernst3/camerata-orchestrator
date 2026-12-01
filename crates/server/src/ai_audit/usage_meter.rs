@@ -136,9 +136,15 @@ impl UsageMeter {
                 }));
             }
             let control = std::sync::Arc::downgrade(&control);
+            let health = std::sync::Arc::downgrade(&meter.health);
             meter.health.on_trip(Box::new(move || {
                 if let Some(control) = control.upgrade() {
-                    control.note_outage_stop();
+                    // The record's own reason (a rate limit, billing, the network), never always
+                    // "could not be reached".
+                    match health.upgrade() {
+                        Some(health) => control.note_outage_stop_because(health.stop_phrase()),
+                        None => control.note_outage_stop(),
+                    }
                 }
             }));
         }
