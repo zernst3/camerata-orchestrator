@@ -101,6 +101,15 @@ A report that no human reviewer has signed off carries a draft banner on every p
 
 The last page, after the signature block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
 
+### How code in a Fix prints
+
+The What to do text of a Fix can hold code. The PDF sets code in a fixed width font and keeps every character of it. The workbook, the CSV files and json/inspection.json print the same text with the code marks dropped, so the words and the code read the same on every surface.
+
+- A short name such as `NODE_ENV` prints as the name alone.
+- Code that holds its own backticks keeps them. A JavaScript tagged template such as sql`select id from posts limit 30` prints whole with both backticks. A shell command substitution such as echo `date` and a Markdown fence such as ```rust print with their backticks too.
+- When a text cannot be read one clear way, the whole text prints as written with every backtick in place. Nothing is dropped and the code can still be copied.
+- The PDF shortens a long What to do text but never cuts inside its code.
+
 ## What Coverage says about files that are not read
 
 Coverage names every file the inspection did not read and says what each class got. Generated files that declare themselves generated are searched for secrets and by the linters and not billed. Build output (`dist/`, `build/`, minified bundles), vendored code (a committed `node_modules/`) and lockfiles are never read, billed or counted; the secret checks search their contents by pattern with no model call, and Coverage states how many files of each class were searched and how many were not (a file over 20 MB, a file that is not text, or a file past the search limits of 256 MB in one run and 100,000 files per repository). Generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still be given to the architectural check as reference text, which is not billed or counted.
