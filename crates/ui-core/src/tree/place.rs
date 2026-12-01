@@ -156,6 +156,7 @@ pub fn place_plan(
         carried_elsewhere: 0,
         ruling_scope: None,
         decided_alone: Vec::new(),
+        by_name: None,
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {
@@ -229,10 +230,7 @@ pub fn place_plan(
 
 /// Whether a carried rule is rated High or Critical: a ruling on the whole place may not close it.
 fn is_high_or_critical(rule: &CarriedRuleView) -> bool {
-    matches!(
-        rule.severity.to_ascii_lowercase().as_str(),
-        "high" | "critical"
-    )
+    camerata_api_types::decisions::whole_place_blocked(&rule.severity)
 }
 
 /// The plan for a ruling at the place `carrier` heads, with what the ruling is about.
@@ -276,18 +274,45 @@ pub fn place_plan_ruling(
     };
     let mut plan = place_plan(carrier, state, &effective);
     plan.ruling_scope = Some(scope);
+    if scope == RulingScope::ThisRule {
+        rule_on_a_left_out_head_by_name(&mut plan, carrier);
+    }
     plan
 }
 
-/// Whether a ruling on the whole place may be made at a place whose carrier is rated `severity`.
-/// Owner ruling 2026-12-01 (#333): never when the carrier itself is High or Critical; each rule at
-/// that place is decided on its own. The one place this ruling lives in the app (the server's own
-/// is `decisions::routes::whole_place_blocked`).
+/// "Only this rule here" on a row a place decision leaves out (held, needing a decision of its
+/// own, or decided on the row itself; review round 2, item 5): the ruling is about exactly that
+/// row, so it is written on it by name, the ruling its hold needs. The plan then writes that row
+/// and nothing else. A merged row stays as it is: a merge is never overwritten.
+fn rule_on_a_left_out_head_by_name(plan: &mut BatchPlan, head: &SiteRow) {
+    let key = &head.site_key;
+    let left_out = plan.excluded_held.contains(key) || plan.decided_alone.contains(key);
+    if !left_out || !plan.keys.is_empty() {
+        return;
+    }
+    plan.excluded_held.retain(|k| k != key);
+    plan.decided_alone.retain(|k| k != key);
+    // The head is the first member the plan looked at, so its entry is the first one left out.
+    if let Some(at) = plan
+        .left_out
+        .iter()
+        .position(|(r, why)| r.rule_id == head.rule_id && !matches!(why, LeftOutWhy::Unticked))
+    {
+        let (rule, _) = plan.left_out.remove(at);
+        plan.written.push(rule);
+    }
+    plan.keys.push(key.clone());
+    plan.by_name = Some(key.clone());
+}
+
+/// Whether a ruling on the whole place may be made at a place whose head is rated `severity`.
+/// Owner ruling 2026-11-30 (#333): never when the row heading the place is High or Critical; each
+/// rule at that place is decided on its own. The head is the row the server's review view puts at
+/// the head of the place (the promoted row once the stored carrier is ruled out by name), the one
+/// the decision route checks and the package records. The ruling itself has one home,
+/// `camerata_api_types::decisions::whole_place_blocked`, which the server reads too.
 pub fn may_rule_whole_place(severity: &str) -> bool {
-    !matches!(
-        severity.trim().to_ascii_lowercase().as_str(),
-        "high" | "critical"
-    )
+    !camerata_api_types::decisions::whole_place_blocked(severity)
 }
 
 /// The one question a closing ruling at a place that carries other rules asks, or `None` when
@@ -418,6 +443,9 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
             list(&plan.written.iter().collect::<Vec<_>>())
         )
     };
+    if plan.by_name.is_some() {
+        s.push_str(" It is a ruling on that rule by name, the ruling its hold needs.");
+    }
     for (what, pick) in [
         ("held", 0usize),
         ("unticked", 1),
@@ -494,6 +522,8 @@ mod tests {
     use crate::tree::batch::plan_sentence;
     use crate::tree::tests::data;
     use camerata_api_types::review_view::{CarriedByView, DecisionView, HoldReason, Marker};
+
+    mod ruling;
 
     fn carried_rule(n: usize, severity: &str) -> CarriedRuleView {
         CarriedRuleView {

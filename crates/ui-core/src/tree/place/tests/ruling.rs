@@ -1,0 +1,115 @@
+//! #333 round 3: a ruling about one rule reaches the row it names, even when that row is held.
+
+use super::*;
+use crate::tree::batch::decision_request;
+use camerata_api_types::decisions::{RulingScope, Scope};
+
+/// A carrier the gate holds for a decision of its own (Critical or unsure) is left out of every
+/// place decision. "Only this rule here" is a ruling on exactly that rule, so it is written on the
+/// row by name (a site decision, the ruling the hold needs), not as a place record that would
+/// write nothing.
+#[test]
+fn only_this_rule_on_a_held_carrier_is_a_ruling_on_that_row_by_name() {
+    for hold in ["needs own decision", "held", "decided alone"] {
+        let mut c = carrier();
+        match hold {
+            "needs own decision" => c.needs_own_decision = true,
+            "held" => c.held = Some(HoldReason::EvidenceUnverified),
+            _ => c.decided_alone = true,
+        }
+        let (plan, choice) = place_ruling(&c, &DecisionState::FalsePositive, &BTreeSet::new());
+        assert!(choice.is_some(), "{hold}: the question is asked");
+        assert_eq!(plan.keys, vec!["key0".to_string()], "{hold}: {plan:?}");
+        let req = decision_request(&plan, "the input is a constant", "run-1");
+        assert!(req.is_ok(), "{hold}: the ruling writes something: {req:?}");
+        let req = req.unwrap();
+        assert_eq!(req.scope, Scope::Site, "{hold}: by name: {req:?}");
+        assert_eq!(req.key, "key0");
+        assert_eq!(req.ruling_scope, Some(RulingScope::ThisRule));
+        assert!(req.except.is_empty(), "{req:?}");
+        // The sentence names the rule it writes and says it is written by name.
+        let sentence = place_sentence(&plan);
+        assert!(
+            sentence.contains("This writes 1 rule record at this place: SEC-0"),
+            "{hold}: {sentence}"
+        );
+        assert!(sentence.contains("by name"), "{hold}: {sentence}");
+        // The other rules stay open, each as a problem of its own.
+        assert!(
+            sentence.contains("Still open, each as a problem of its own"),
+            "{hold}: {sentence}"
+        );
+    }
+}
+
+/// A carrier the gate does not hold keeps the place record, as before: the server's refusal of a
+/// place ruling over several rules and the gate's check of what it closed read it.
+#[test]
+fn only_this_rule_on_an_open_carrier_stays_a_place_record() {
+    let (plan, _) = place_ruling(&carrier(), &DecisionState::Ignored, &BTreeSet::new());
+    let req = decision_request(&plan, "accepted for now", "run-1").unwrap();
+    assert_eq!(req.scope, Scope::Node("place:abc".to_string()));
+    assert_eq!(req.ruling_scope, Some(RulingScope::ThisRule));
+    assert!(!place_sentence(&plan).contains("by name"));
+}
+
+/// A held carrier ruled on as the whole place is still left out: the whole-place ruling closes the
+/// rules it may close, and the carrier waits for its ruling by name.
+#[test]
+fn the_whole_place_answer_still_leaves_a_held_carrier_out() {
+    let mut c = carrier();
+    c.severity = "medium".to_string();
+    c.needs_own_decision = true;
+    c.carries.retain(|r| r.severity == "low");
+    let (mut plan, choice) = place_ruling(&c, &DecisionState::FalsePositive, &BTreeSet::new());
+    let mut choice = choice.expect("asked");
+    choice.pick(&mut plan, true);
+    assert_eq!(plan.keys, vec!["key3".to_string()], "{plan:?}");
+    let req = decision_request(&plan, "test fixture code", "run-1").unwrap();
+    assert_eq!(req.scope, Scope::Node("place:abc".to_string()));
+    assert_eq!(req.ruling_scope, Some(RulingScope::WholePlace));
+}
+
+/// Review round 2, item 2, in the app: after a closing ruling on a place the bar offers no
+/// "Apply to them too", whatever the record says kept its own decision. Any other group decision
+/// still offers it.
+#[test]
+fn no_apply_offer_follows_a_closing_place_ruling() {
+    use crate::tree::batch::offers_apply_after;
+    use camerata_api_types::decisions::Decision;
+    let record = |node: &str, state: DecisionState| Decision {
+        id: "dec-000001".to_string(),
+        key: node.to_string(),
+        state,
+        reason: "r".to_string(),
+        scope: Scope::Node(node.to_string()),
+        applies_to: vec!["key0".to_string()],
+        except: vec!["key1".to_string()],
+        inherited_from: None,
+        decided_by: "auditor".to_string(),
+        decided_at: "2026-12-01T09:00:00Z".to_string(),
+        run_id: "run-1".to_string(),
+        engine_version: "0.0.0".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        revoked_at: None,
+        ruling_scope: None,
+        kept_own: vec!["key1".to_string()],
+        replaces: None,
+    };
+    for state in [DecisionState::FalsePositive, DecisionState::Ignored] {
+        assert!(
+            !offers_apply_after(&record("place:abc", state.clone())),
+            "{state:?} on a place"
+        );
+        assert!(
+            offers_apply_after(&record("sub:SEC-1/0", state.clone())),
+            "{state:?} on a sub-group"
+        );
+    }
+    assert!(offers_apply_after(&record(
+        "place:abc",
+        DecisionState::Confirmed
+    )));
+}

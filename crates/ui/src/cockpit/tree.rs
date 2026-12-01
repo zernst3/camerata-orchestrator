@@ -1668,12 +1668,13 @@ pub(crate) fn TreeHost(
                         match commit_batch_recorded(&*api.writes, &plan, &reason, &run).await {
                             Ok(recorded) => {
                                 let decision_id = recorded.decision.id.clone();
-                                kept_offer.set((!recorded.decision.kept_own.is_empty()).then(
-                                    || KeptOffer {
-                                        decision_id: decision_id.clone(),
-                                        count: recorded.decision.kept_own.len(),
-                                    },
-                                ));
+                                let offer = camerata_ui_core::tree::batch::offers_apply_after(
+                                    &recorded.decision,
+                                );
+                                kept_offer.set(offer.then(|| KeptOffer {
+                                    decision_id: decision_id.clone(),
+                                    count: recorded.decision.kept_own.len(),
+                                }));
                                 undo.set(Some(TreeUndo::for_batch(
                                     &decision_id,
                                     plan.keys.len(),
