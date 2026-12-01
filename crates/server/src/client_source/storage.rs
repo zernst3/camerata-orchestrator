@@ -466,7 +466,9 @@ mod tests {
     fn known_locations_cover_the_data_dir_table_the_cli_cache_and_claude_sessions() {
         let roots = StorageRoots::sandboxed(Path::new("/sandbox"));
         let known = known_storage_locations(&roots);
-        assert_eq!(known.len(), DATA_DIR_ENTRIES.len() + 2);
+        // The data dir table, the three run state folders (in use, the other default folder and
+        // the move's staging folder, issue 342) and Claude Code's sessions.
+        assert_eq!(known.len(), DATA_DIR_ENTRIES.len() + 4);
         let treatment = |p: &str| {
             known
                 .iter()
@@ -485,10 +487,13 @@ mod tests {
             treatment("/sandbox/data/projects.json"),
             Some(Treatment::NoClientCode)
         );
-        assert_eq!(
-            treatment("/sandbox/cli-state/camerata"),
-            Some(Treatment::Purged)
-        );
+        for state in [
+            "/sandbox/cli-state/camerata",
+            "/sandbox/cli-state-old/camerata",
+            "/sandbox/cli-state/camerata/.state-migration-staging",
+        ] {
+            assert_eq!(treatment(state), Some(Treatment::Purged), "{state}");
+        }
     }
 }
 
