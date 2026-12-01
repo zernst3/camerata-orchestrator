@@ -331,6 +331,8 @@ pub(in crate::cockpit) fn agent_estimate_block(
                 expected_usd: a.expected_usd,
                 low_usd: a.low_usd,
                 high_usd: a.high_usd,
+                less_certain: a.less_certain,
+                default_prices: a.default_prices,
             }),
             (Some(why), _) => unreadable.push((z.repo.clone(), why.clone())),
             (None, None) => {

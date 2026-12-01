@@ -490,7 +490,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             let limits = super::PieceLimits::for_piece_reading(
                 piece.files.len(),
                 read_pages,
-                piece::estimate_usd(lines),
+                piece::estimate_usd(&shared.options.model, lines),
             );
             let runs =
                 match piece::converse(shared, index, &piece, &room, &not_served, &list, &limits)

@@ -168,6 +168,37 @@ fn reopen(store: Arc<RunStore>) -> Arc<RunStore> {
     RunStore::open(&id).unwrap()
 }
 
+/// A run saved before the Agent finder's rate was refit (#693) keeps the estimate it stored: the
+/// store never recomputes it from the current constants, so the saved run still loads and reads
+/// back the same figure.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_saved_before_a_refit_keeps_its_stored_estimate_and_still_loads() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = RunStore::create(NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
+        project_key: "proj-1".to_string(),
+        repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
+        models: models(),
+        ai_scan_key: key(),
+        args: serde_json::json!({"client": "x"}),
+        // A figure no formula over the current constants gives for this run.
+        estimate_usd: Some(13.10),
+        include_alternatives: true,
+        origin: RunOrigin::Cli,
+        restarted_from: None,
+        project_id: None,
+    })
+    .unwrap();
+    let id = store.run_id();
+    drop(store);
+    let reopened = RunStore::open(&id).unwrap();
+    assert_eq!(reopened.run_id(), id);
+    assert_eq!(read_record(&id).unwrap().estimate_usd, Some(13.10));
+}
+
 #[test]
 #[serial_test::serial(process_env)]
 fn the_plan_is_on_disk_with_every_part_pending_before_any_work() {

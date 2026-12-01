@@ -1,5 +1,5 @@
-//! The agent finder's pre-flight figures: the formula of design section 7 with its named
-//! constants, the range, and the pieces table.
+//! The agent finder's pre-flight figures: the token fit of design section 7 priced at the finder
+//! model's prices, the range and the pieces table.
 
 use super::*;
 
@@ -15,40 +15,143 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
 
+/// Made-up prices, dollars per million tokens: 4 in, 0.2 cache read, 5 cache write, 20 out.
+const PRICES: FinderTokenPrices = FinderTokenPrices {
+    input: 4e-6,
+    cache_read: 0.2e-6,
+    cache_write: 5e-6,
+    output: 20e-6,
+};
+
+/// A model with no fit of its own: the pooled fit at [`PRICES`].
+const POOLED: AgentFinderPricing<'static> = AgentFinderPricing {
+    model: Some("acme-model"),
+    prices: PRICES,
+};
+
+fn estimate(pieces: &[AgentFinderPieceSize]) -> AgentFinderEstimate {
+    estimate_agent_finder(pieces, &POOLED)
+}
+
+/// The tokens of `fit` for one piece of `lines` counted lines, priced by hand at [`PRICES`].
+fn by_hand(fit: &AgentFinderTokenFit, lines: f64) -> f64 {
+    let k = lines / 1_000.0;
+    let t = |per_line: f64, per_piece: f64| per_line * k + per_piece;
+    t(fit.per_1000_lines.input, fit.per_piece.input) * 4e-6
+        + t(fit.per_1000_lines.cache_read, fit.per_piece.cache_read) * 0.2e-6
+        + t(fit.per_1000_lines.cache_write, fit.per_piece.cache_write) * 5e-6
+        + t(fit.per_1000_lines.output, fit.per_piece.output) * 20e-6
+}
+
 #[test]
 fn two_pieces_price_two_fixed_parts_and_one_joints_call() {
-    let e = estimate_agent_finder(&[piece("acme", 10, 4_000), piece("acme", 12, 6_000)]);
+    let e = estimate(&[piece("acme", 10, 4_000), piece("acme", 12, 6_000)]);
     assert_eq!(e.pieces, 2);
     assert_eq!(e.joints_calls, 1);
-    let want = 10.0 * AGENT_FINDER_USD_PER_1000_LINES
-        + 2.0 * AGENT_FINDER_USD_PER_PIECE
+    let want = by_hand(&AGENT_FINDER_POOLED_FIT, 4_000.0)
+        + by_hand(&AGENT_FINDER_POOLED_FIT, 6_000.0)
         + AGENT_FINDER_USD_PER_JOINTS_CALL;
     assert!(close(e.expected_usd, want), "{} vs {want}", e.expected_usd);
-    // With the starting constants of design section 7 that is $13.10.
-    assert!(close(e.expected_usd, 13.10), "{}", e.expected_usd);
 }
 
 #[test]
 fn a_one_piece_repository_prices_no_joints_call() {
-    let e = estimate_agent_finder(&[piece("acme", 10, 2_000)]);
+    let e = estimate(&[piece("acme", 10, 2_000)]);
     assert_eq!(e.pieces, 1);
     assert_eq!(e.joints_calls, 0);
+    assert!(close(e.expected_usd, POOLED.piece_usd(2_000)));
     assert!(close(
         e.expected_usd,
-        2.0 * AGENT_FINDER_USD_PER_1000_LINES + AGENT_FINDER_USD_PER_PIECE
+        by_hand(&AGENT_FINDER_POOLED_FIT, 2_000.0)
+    ));
+}
+
+/// GitHub #715: a model with a fit of its own is priced on it, at its prices, and is not marked
+/// less certain.
+#[test]
+fn a_model_with_its_own_fit_is_priced_on_it() {
+    let (model, fit) = AGENT_FINDER_MODEL_FITS[0];
+    let own = AgentFinderPricing {
+        model: Some(model),
+        prices: PRICES,
+    };
+    let e = estimate_agent_finder(&[piece("acme", 10, 2_000)], &own);
+    assert!(close(e.expected_usd, by_hand(&fit, 2_000.0)));
+    assert!(!e.less_certain);
+    assert_ne!(fit, AGENT_FINDER_POOLED_FIT);
+    assert!((e.expected_usd - estimate(&[piece("acme", 10, 2_000)]).expected_usd).abs() > 1e-6);
+}
+
+/// A dated snapshot id finds its base model's fit, as it finds its base model's prices.
+#[test]
+fn a_dated_model_id_finds_its_models_fit() {
+    let (model, fit) = AGENT_FINDER_MODEL_FITS[0];
+    let dated = format!("{model}-20261001");
+    assert_eq!(agent_finder_model_fit(&dated), Some(&fit));
+    let own = AgentFinderPricing {
+        model: Some(&dated),
+        prices: PRICES,
+    };
+    assert!(!own.less_certain());
+}
+
+/// An unpriced model's line says whose prices were used.
+#[test]
+fn an_unpriced_model_line_names_the_prices_used() {
+    let line = inspection_run::agent_model_line("acme-unpriced", true, true);
+    assert!(
+        line.starts_with("Priced at the default Finder model's API prices"),
+        "{line}"
+    );
+    assert!(!line.contains("Priced for"), "{line}");
+}
+
+/// GitHub #715: a model below the bar, and a caller that names no model, get the pooled fit at
+/// the prices given, marked less certain.
+#[test]
+fn a_model_below_the_bar_and_no_model_use_the_pooled_fit_and_are_less_certain() {
+    let none = AgentFinderPricing {
+        model: None,
+        prices: PRICES,
+    };
+    for pricing in [POOLED, none] {
+        let e = estimate_agent_finder(&[piece("acme", 10, 2_000)], &pricing);
+        assert!(close(
+            e.expected_usd,
+            by_hand(&AGENT_FINDER_POOLED_FIT, 2_000.0)
+        ));
+        assert!(e.less_certain, "{pricing:?}");
+    }
+}
+
+/// GitHub #715: the constants are tokens, so a price change moves the figure with no refit.
+#[test]
+fn a_price_change_moves_the_figure_with_no_refit() {
+    let double = AgentFinderPricing {
+        model: POOLED.model,
+        prices: FinderTokenPrices {
+            input: PRICES.input * 2.0,
+            cache_read: PRICES.cache_read * 2.0,
+            cache_write: PRICES.cache_write * 2.0,
+            output: PRICES.output * 2.0,
+        },
+    };
+    assert!(close(
+        double.piece_usd(3_000),
+        2.0 * POOLED.piece_usd(3_000)
     ));
 }
 
 #[test]
 fn the_range_is_point_six_to_one_point_eight_times_the_expected_figure() {
-    let e = estimate_agent_finder(&[piece("acme", 10, 4_000), piece("acme", 12, 6_000)]);
+    let e = estimate(&[piece("acme", 10, 4_000), piece("acme", 12, 6_000)]);
     assert!(close(e.low_usd, e.expected_usd * 0.6));
     assert!(close(e.high_usd, e.expected_usd * 1.8));
 }
 
 #[test]
 fn the_rows_group_pieces_by_unit_and_add_files_and_lines() {
-    let e = estimate_agent_finder(&[
+    let e = estimate(&[
         piece("api", 3, 100),
         piece("web", 5, 200),
         piece("api", 4, 300),
@@ -74,7 +177,7 @@ fn the_rows_group_pieces_by_unit_and_add_files_and_lines() {
 
 #[test]
 fn no_pieces_cost_nothing() {
-    let e = estimate_agent_finder(&[]);
+    let e = estimate(&[]);
     assert_eq!(e.pieces, 0);
     assert!(close(e.expected_usd, 0.0));
     assert!(e.rows.is_empty());
@@ -82,19 +185,20 @@ fn no_pieces_cost_nothing() {
 
 #[test]
 fn repositories_add_and_each_keeps_its_own_joints_call() {
-    let a = estimate_agent_finder(&[piece("a", 1, 1_000), piece("a", 1, 1_000)]);
-    let b = estimate_agent_finder(&[piece("b", 1, 1_000)]);
+    let a = estimate(&[piece("a", 1, 1_000), piece("a", 1, 1_000)]);
+    let b = estimate(&[piece("b", 1, 1_000)]);
     let both = sum_agent_finder(&[a.clone(), b.clone()]);
     assert_eq!(both.pieces, 3);
     assert_eq!(both.joints_calls, 1);
     assert!(close(both.expected_usd, a.expected_usd + b.expected_usd));
     assert!(close(both.high_usd, a.high_usd + b.high_usd));
     assert_eq!(both.rows.len(), 2);
+    assert!(both.less_certain);
 }
 
 #[test]
 fn the_table_has_a_heading_and_a_line_for_each_unit() {
-    let e = estimate_agent_finder(&[piece("api", 3, 100), piece("web", 5, 200)]);
+    let e = estimate(&[piece("api", 3, 100), piece("web", 5, 200)]);
     let lines = agent_finder_table_lines(&e);
     assert_eq!(lines.len(), 3, "{lines:?}");
     for word in ["unit", "pieces", "files", "lines"] {
@@ -106,11 +210,10 @@ fn the_table_has_a_heading_and_a_line_for_each_unit() {
 
 #[test]
 fn the_repo_line_shows_the_estimate_figures_and_the_range() {
-    let e = estimate_agent_finder(&[piece("acme", 10, 4_000), piece("acme", 12, 6_000)]);
-    let line = agent_finder_repo_line("acme/api", e.pieces, e.expected_usd, e.low_usd, e.high_usd);
+    let line = agent_finder_repo_line("acme/api", 2, 15.50, 9.30, 27.90);
     assert_eq!(
         line,
-        "acme/api: finder stage about $13.10 (range $7.86 to $23.58), 2 piece(s)"
+        "acme/api: finder stage about $15.50 (range $9.30 to $27.90), 2 piece(s)"
     );
 }
 

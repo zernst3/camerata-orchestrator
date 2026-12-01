@@ -1643,20 +1643,159 @@ pub fn unreadable_repo_line(repo: &str, why: &str) -> String {
 
 // ── The agent finder's estimate (design section 7) ─────────────────────────────────────────────
 //
-// STARTING GUESSES taken from the raw runs, to be REFIT from the recorded fixture runs (which
-// keep every turn's tokens) before any larger run. They live here and nowhere else: the
-// command line estimate, the cockpit and the tests all read these names.
+// The estimate is a TOKEN fit priced at the finder model's API prices (GitHub #693, #715). For
+// each of the four kinds of token a piece uses (fresh input, cache reads, cache writes, output)
+// the fit holds tokens for each 1,000 counted lines and tokens for each piece. The fits are made on
+// the recorded fixture runs of the keyed fixtures that are not hold-outs; the data, the method,
+// the bar a model must clear for a fit of its own and every piece's error are in
+// `crates/server/tests/agent_finder_rate_fit.rs`, which fails when a constant here is no longer
+// the fit. A price change needs no refit: the prices come from the model registry at the time of
+// the estimate. The joints figure is a starting guess in dollars: the recorded runs keep no joints
+// usage, so the fitted figure excludes joints calls. These names live here and nowhere else: the
+// command line estimate, the per-piece spend ceiling, the cockpit and the tests all read them.
 
-/// Dollars for each 1,000 lines of code in a piece.
-pub const AGENT_FINDER_USD_PER_1000_LINES: f64 = 1.00;
-/// Dollars of fixed cost for each piece (the checklist, the context, the opening turns).
-pub const AGENT_FINDER_USD_PER_PIECE: f64 = 0.80;
+/// Tokens of the four kinds a finder piece uses. A fitted figure, so it is a whole number of
+/// tokens held as `f64`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FinderTokens {
+    /// Fresh input: input tokens neither read from nor written to the prompt cache.
+    pub input: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+    pub output: f64,
+}
+
+/// A token fit: the tokens of each kind for each 1,000 counted lines of a piece, and for each
+/// piece (the checklist, the context and the opening turns).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AgentFinderTokenFit {
+    pub per_1000_lines: FinderTokens,
+    pub per_piece: FinderTokens,
+}
+
+/// The pooled token fit: every recorded piece, whatever model ran it. A model with no fit of its
+/// own in [`AGENT_FINDER_MODEL_FITS`] is priced on this fit at its own prices, and its estimate
+/// says it is less certain.
+pub const AGENT_FINDER_POOLED_FIT: AgentFinderTokenFit = AgentFinderTokenFit {
+    per_1000_lines: FinderTokens {
+        input: 5.0,
+        cache_read: 382_146.0,
+        cache_write: 49_396.0,
+        output: 25_431.0,
+    },
+    per_piece: FinderTokens {
+        input: 13.0,
+        cache_read: 174_657.0,
+        cache_write: 110_884.0,
+        output: 51_554.0,
+    },
+};
+
+/// The models with enough recorded pieces of their own for a fit of their own (the bar is in the
+/// fit record), each with its token fit.
+pub const AGENT_FINDER_MODEL_FITS: [(&str, AgentFinderTokenFit); 1] = [(
+    "claude-fable-5-2",
+    AgentFinderTokenFit {
+        per_1000_lines: FinderTokens {
+            input: 3.0,
+            cache_read: 315_178.0,
+            cache_write: 44_884.0,
+            output: 24_400.0,
+        },
+        per_piece: FinderTokens {
+            input: 12.0,
+            cache_read: 172_695.0,
+            cache_write: 115_120.0,
+            output: 53_612.0,
+        },
+    },
+)];
+
 /// Dollars for each joints call (one for a repository that was cut into two or more pieces).
 pub const AGENT_FINDER_USD_PER_JOINTS_CALL: f64 = 1.50;
 /// The low end of the shown range, as a multiple of the expected figure.
 pub const AGENT_FINDER_LOW_FACTOR: f64 = 0.6;
 /// The high end of the shown range, as a multiple of the expected figure.
 pub const AGENT_FINDER_HIGH_FACTOR: f64 = 1.8;
+
+/// One model's API prices in US dollars per token, for the four kinds of token. Cache writes are
+/// at the API's five minute cache price (the finder's API loop writes its cache with it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FinderTokenPrices {
+    pub input: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+    pub output: f64,
+}
+
+impl FinderTokens {
+    /// What these tokens cost at `prices`.
+    pub fn usd(&self, prices: &FinderTokenPrices) -> f64 {
+        self.input * prices.input
+            + self.cache_read * prices.cache_read
+            + self.cache_write * prices.cache_write
+            + self.output * prices.output
+    }
+}
+
+/// `id` without a trailing `-YYYYMMDD` date, when it has one.
+fn undated(id: &str) -> Option<&str> {
+    let (base, suffix) = id.rsplit_once('-')?;
+    (suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
+/// The token fit of `model`, when it has one of its own.
+pub fn agent_finder_model_fit(model: &str) -> Option<&'static AgentFinderTokenFit> {
+    AGENT_FINDER_MODEL_FITS
+        .iter()
+        // A dated snapshot id has its base model's fit, as it has its base model's prices
+        // (`camerata_llm::model_registry::registry_entry_for`).
+        .find(|(id, _)| *id == model.trim() || Some(*id) == undated(model.trim()))
+        .map(|(_, fit)| fit)
+}
+
+/// What the agent finder's estimate is priced for: the finder model and its API prices. The server
+/// builds it from the model registry (`camerata_server::preflight::agent_finder_pricing`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AgentFinderPricing<'a> {
+    /// The finder model whose own token fit is used, when it has one. `None` (a caller that does
+    /// not know the model) uses the pooled fit.
+    pub model: Option<&'a str>,
+    /// The prices the tokens are priced at.
+    pub prices: FinderTokenPrices,
+}
+
+impl AgentFinderPricing<'_> {
+    /// The token fit this estimate uses, and whether it is the model's own.
+    pub fn fit(&self) -> (&'static AgentFinderTokenFit, bool) {
+        match self.model.and_then(agent_finder_model_fit) {
+            Some(fit) => (fit, true),
+            None => (&AGENT_FINDER_POOLED_FIT, false),
+        }
+    }
+
+    /// True when the model has too few recorded pieces for a fit of its own, so the figure is the
+    /// pooled fit at its prices and is less certain.
+    pub fn less_certain(&self) -> bool {
+        !self.fit().1
+    }
+
+    /// Dollars for each 1,000 counted lines in a piece.
+    pub fn usd_per_1000_lines(&self) -> f64 {
+        self.fit().0.per_1000_lines.usd(&self.prices)
+    }
+
+    /// Dollars of fixed cost for each piece.
+    pub fn usd_per_piece(&self) -> f64 {
+        self.fit().0.per_piece.usd(&self.prices)
+    }
+
+    /// The estimate of one piece of `lines` counted lines (no joints call): the figure the piece's
+    /// spend ceiling is four times.
+    pub fn piece_usd(&self, lines: usize) -> f64 {
+        self.usd_per_piece() + lines as f64 / 1_000.0 * self.usd_per_1000_lines()
+    }
+}
 
 /// One piece as the estimate needs it: its unit, how many files and how many lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1686,11 +1825,20 @@ pub struct AgentFinderEstimate {
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
+    /// The finder model has no token fit of its own ([`AgentFinderPricing::less_certain`]).
+    pub less_certain: bool,
+    /// The prices are the default finder model's because the registry has no prices for the
+    /// model that was asked for ([`AgentFinderPricing::model`] is `None`).
+    pub default_prices: bool,
 }
 
-/// The agent finder's estimate for the pieces of ONE repository: for each 1,000 lines, for each
-/// piece, and for the joints call a repository cut into two or more pieces needs.
-pub fn estimate_agent_finder(pieces: &[AgentFinderPieceSize]) -> AgentFinderEstimate {
+/// The agent finder's estimate for the pieces of ONE repository, priced by `pricing`: for each
+/// 1,000 counted lines, for each piece, and for the joints call a repository cut into two or more
+/// pieces needs.
+pub fn estimate_agent_finder(
+    pieces: &[AgentFinderPieceSize],
+    pricing: &AgentFinderPricing<'_>,
+) -> AgentFinderEstimate {
     let mut rows: Vec<AgentFinderUnitRow> = Vec::new();
     for p in pieces {
         match rows.iter_mut().find(|r| r.unit == p.unit) {
@@ -1709,8 +1857,8 @@ pub fn estimate_agent_finder(pieces: &[AgentFinderPieceSize]) -> AgentFinderEsti
     }
     let lines: usize = pieces.iter().map(|p| p.lines).sum();
     let joints_calls = usize::from(pieces.len() >= 2);
-    let expected_usd = lines as f64 / 1_000.0 * AGENT_FINDER_USD_PER_1000_LINES
-        + pieces.len() as f64 * AGENT_FINDER_USD_PER_PIECE
+    let expected_usd = lines as f64 / 1_000.0 * pricing.usd_per_1000_lines()
+        + pieces.len() as f64 * pricing.usd_per_piece()
         + joints_calls as f64 * AGENT_FINDER_USD_PER_JOINTS_CALL;
     AgentFinderEstimate {
         rows,
@@ -1719,6 +1867,8 @@ pub fn estimate_agent_finder(pieces: &[AgentFinderPieceSize]) -> AgentFinderEsti
         expected_usd,
         low_usd: expected_usd * AGENT_FINDER_LOW_FACTOR,
         high_usd: expected_usd * AGENT_FINDER_HIGH_FACTOR,
+        less_certain: pricing.less_certain(),
+        default_prices: pricing.model.is_none(),
     }
 }
 
@@ -1731,6 +1881,8 @@ pub fn sum_agent_finder(parts: &[AgentFinderEstimate]) -> AgentFinderEstimate {
         expected_usd: parts.iter().map(|p| p.expected_usd).sum(),
         low_usd: parts.iter().map(|p| p.low_usd).sum(),
         high_usd: parts.iter().map(|p| p.high_usd).sum(),
+        less_certain: parts.iter().any(|p| p.less_certain),
+        default_prices: parts.iter().any(|p| p.default_prices),
     }
 }
 

@@ -4905,9 +4905,30 @@ problems never reads as one cause. Then:
 
 ### Cost and the estimate
 
-The finder stage is priced by a formula of three terms: a figure for each 1,000 lines (every line,
-blank lines included: the one named exception to the counted line, section 6j), a figure for each piece and a figure for each joints call, with a low and a high multiple for the range
-(`AGENT_FINDER_*` in `crates/ui-core/src/scan.rs`). The constants are starting guesses. The cockpit
+The finder stage is priced from a token fit (#693, #715): for each of the four kinds of token a piece
+uses (fresh input, cache reads, cache writes, output), tokens for each 1,000 counted lines (the one
+counted line of section 6j) and tokens for each piece, priced at the configured finder model's API
+prices from the model registry (cache writes at the five minute price; a model with a long-prompt tier is priced at that tier, because a piece's prompt is above its threshold, so the estimate errs high for a piece too small to reach it), plus a dollar figure for each
+joints call, with a low and a high multiple for the range (`AGENT_FINDER_*` in
+`crates/ui-core/src/scan.rs`). Because the constants are tokens, a price change needs no refit.
+`AGENT_FINDER_POOLED_FIT` is fitted on every recorded piece; `AGENT_FINDER_MODEL_FITS` holds a fit of
+its own for each model whose pieces clear the bar (16 pieces from at least 2 fixtures, set from the
+data in the fit record). A model below the bar, a model the registry cannot price and a caller that
+names no model get the pooled fit (at the model's prices, or the default finder model's), and the
+estimate is marked `less_certain`: the app's model line and the command line pre-flight then say
+why ("few recorded inspections used it, so this estimate uses the shared figures priced at its rates"). A model the registry cannot price is named as priced at the default finder model's prices (`default_prices`). A dated snapshot id finds its base model's fit. `preflight::agent_finder_pricing` is the one place that picks the fit and the
+prices; the pre-flight, the app's priced size (`POST /api/onboard/preflight`, for the active
+project's Finder model) and the ceiling all price through it. The fits are made on counted lines,
+each piece weighted by its counted lines so that small forced pieces do not set the per-piece
+figure, on the recorded fixture runs of the keyed fixtures that are not hold-outs; the fit record
+(`crates/server/tests/agent_finder_rate_fit.rs`) holds the data, the bar, the weighting and the
+pieces per model, repeats the fit and fails when a constant is no longer the fit, so a refit is
+mechanical. The recorded runs keep one usage total for each piece conversation, so the fit is per
+piece, and it leaves joints calls out: the joints figure is still a starting guess. The per-piece
+spend ceiling (four times the estimate of its piece, at least a floor) prices the same fit for the
+run's finder model (`run/piece.rs` `estimate_usd`), so a refit moves the estimate and the ceiling
+together; the fit record also asserts that no recorded piece costs more than half its ceiling. A run saved before a refit keeps the `estimate_usd` it stored; it is not
+rewritten, and a saved run loads as before. The cockpit
 shows a line for each repo ("finder stage about ... (range ... to ...), N piece(s)"). The
 group review, the fix stage, the rule fit judge and the duplicate check are not in the figure. See section 6j for how
 the estimate, the limit and the cost checkpoint behave.
@@ -5741,12 +5762,12 @@ plan, which counted blank lines too before #336) all count through it. The same 
 `camerata count`, the plan and the report of a run with no model calls state the same counted lines on
 one fixture. The engine finder's estimate is sized in characters, not lines.
 
-**One named exception, decided on PR 681.** The agent finder's estimate (`preflight::agent_finder_pieces`,
-so the pieces, the rows, the dollars and the repository size the app prices) and its per-piece spend
-ceiling (`run/piece.rs` `lines_of`) are sized on every line, blank lines included. The fixed rate
-`AGENT_FINDER_USD_PER_1000_LINES` was set on that basis, so the estimate and the ceiling stay on one
-basis until the rate is refit on counted lines, and then move together (a follow-up issue). The e2e
-test pins that number too, so the exception cannot grow or move unnoticed.
+**No exception.** The agent finder's estimate (`preflight::agent_finder_pieces`, so the pieces, the
+rows, the dollars and the repository size the app prices) and its per-piece spend ceiling
+(`run/piece.rs` `lines_of`, also the plan's PIECES block) count through `counted_lines`, and the token
+fits (`AGENT_FINDER_POOLED_FIT`, `AGENT_FINDER_MODEL_FITS`) are fitted on counted lines (section 6e). The two cannot drift: a
+unit test compares the plan's lines with the estimate's on a file with blank lines, and the e2e test
+pins the same number as the count, the plan and the report.
 
 **The cost basis.** Every cost estimate the app shows is at API prices, with the batch discount and the
 prompt caching the engine really applies, never the CLI backend's own prices.
@@ -5790,8 +5811,8 @@ calibration, group review, fix and (when a clone rule is selected) clone judge m
 price the duplicate check or the rule fit judge (section 6p: its calls are known only once the finder has named its findings; a recheck's `--dry-run` prints them). A model with no list price leaves its stage out of the figure, and the
 figure says so (the group review model is named when that happens).
 
-**The agent finder's estimate** is the formula of section 6e (per 1,000 lines, blank lines included, per piece, per joints
-call, with a low and a high multiple). It is the finder stage alone: the group review, the fix stage
+**The agent finder's estimate** is the token fit of section 6e (tokens per 1,000 counted lines and per
+piece, priced for the finder model, plus a figure per joints call, with a low and a high multiple). It is the finder stage alone: the group review, the fix stage,
 the rule fit judge and the duplicate check are extra. The cockpit shows it as a line under the estimate for each repo.
 Help text differences (the code is stated throughout this file): the `--calibration-model` help says "project-less model floor" (`main.rs`) while the default is Opus 5.5; the `integrity-gate --ledger` help names the old repo path of the ledger (section 6i); the outage rule of three failures in a row that must span 120 seconds is in a code comment (`run_health.rs`), not in the CLI help.
 
