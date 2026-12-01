@@ -187,6 +187,11 @@ pub struct RuleFitBlock {
     pub model: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub effort: String,
+    /// Set when the app (cockpit) ran the inspection, so the hold for ids not judged names the
+    /// resume from the app instead of the command line's recheck, which refuses an app run
+    /// (#712). False for a run started from the command line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app_run: bool,
 }
 
 impl RuleFitBlock {
@@ -741,21 +746,51 @@ pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
 /// without the operator's own terms for rule fit: the rule candidate list is never in a package.
 pub const HOLD_REASON_WORDS: &str = "not compared with the rule library";
 
-/// Why a run with `ids` finder-named ids not judged is not complete, naming the way on. `None`
-/// when every id has a decision.
+/// Why a run started from the command line with `ids` finder-named ids not judged is not
+/// complete, naming the way on. `None` when every id has a decision. See [`hold_reason_for`].
 pub fn hold_reason(ids: usize) -> Option<String> {
+    hold_reason_for(ids, false)
+}
+
+/// Why a run with `ids` finder-named ids not judged is not complete, naming the way on that fits
+/// the kind of run (#712): a run started from the command line is rechecked with
+/// `camerata inspect --recheck-saved`, which refuses an app run, so an app run is resumed from the
+/// app, where "Run what remains" shows the estimate before anything runs. `None` when every id
+/// has a decision.
+pub fn hold_reason_for(ids: usize, app_run: bool) -> Option<String> {
     (ids > 0).then(|| {
         let (s, was, them) = if ids == 1 {
             ("", "was", "it")
         } else {
             ("s", "were", "them")
         };
+        let way = if app_run {
+            format!(
+                "resume this inspection from the app (Run what remains), which asks the judge \
+                 again for {them} and shows its estimate before it runs"
+            )
+        } else {
+            format!(
+                "run `camerata inspect --recheck-saved <RUN> --judge-rule-fits` to compare {them}"
+            )
+        };
         format!(
             "{ids} problem name{s} the finder made up {was} {HOLD_REASON_WORDS}, so the findings \
-             under {them} may belong to a library rule; run `camerata inspect --recheck-saved \
-             <RUN> --judge-rule-fits` to compare {them}"
+             under {them} may belong to a library rule; {way}"
         )
     })
+}
+
+/// Mark the report's rule fit block as the app's, so its hold names the resume (#712). Called by
+/// the app's scan job and resume after the judge has run; a block with nothing recorded stays
+/// empty.
+pub fn mark_app_run(report: &mut crate::onboard::ScanReport) {
+    if report.ledger.rule_fit().is_empty() {
+        return;
+    }
+    let mut block = report.ledger.rule_fit().clone();
+    block.app_run = true;
+    report.ledger.record_rule_fit(block);
 }
 
 /// Record every finder-named id of `report` that has no decision at all as not judged, with

@@ -1221,8 +1221,9 @@ impl ScanReport {
     /// had them judged ([`crate::rule_fit::hold_reason`] names the command).
     pub fn incomplete_reasons(&self) -> Vec<String> {
         let mut out = self.incomplete_reasons_besides_rule_fit();
-        out.extend(crate::rule_fit::hold_reason(
+        out.extend(crate::rule_fit::hold_reason_for(
             crate::rule_fit::not_judged_ids(self).len(),
+            self.ledger.rule_fit().app_run,
         ));
         out
     }

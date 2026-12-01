@@ -431,6 +431,195 @@ async fn a_cockpit_scan_with_a_failed_part_resumes_through_the_endpoint_and_the_
     );
 }
 
+/// The fake `claude` of [`FAKE_CLAUDE`] with the rule fit judge added: it answers "no listed rule
+/// fits" for every item, or an unreadable reply while the flag file named by `FAKE_JUDGE_DOWN`
+/// exists.
+fn fake_claude_with_judge() -> String {
+    // The finder names its problem with an id of its own making (an `AI-` name).
+    let named = FAKE_CLAUDE.replace(
+        "\"rule\": \"unchecked-input\"",
+        "\"rule\": \"AI-UNCHECKED-INPUT\"",
+    );
+    named.replace(
+        "elif \"ONE concrete, codebase-specific fix\" in system:",
+        r#"elif "You sort findings from a code audit" in system:
+    note("rule_fit")
+    judge_down = os.environ.get("FAKE_JUDGE_DOWN", "")
+    if judge_down and os.path.exists(judge_down):
+        out = "I cannot sort these."
+    else:
+        out = json.dumps({"items": [{"n": int(n), "rule": None, "reason": "no listed rule fits"}
+                                    for n in re.findall(r'^Item (\d+)$', prompt, re.M)]})
+elif "ONE concrete, codebase-specific fix" in system:"#,
+    )
+}
+
+/// #712: an app run held because the judge could not be asked names the resume (not the command
+/// line's recheck, which refuses an app run), the resume shows its estimate first, asks the judge
+/// again, and ends with the hold cleared and every id judged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_resumed_app_run_held_for_ids_not_judged_ends_with_the_hold_cleared_and_every_id_judged()
+{
+    if !camerata_test_env::python3_on_path_for("a_resumed_app_run_held_for_ids_not_judged") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    let state_dir = root.path().join("state");
+    let repo = root.path().join("repo");
+    for d in [&bin, &state_dir, &repo] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let claude = bin.join("claude");
+        std::fs::write(&claude, fake_claude_with_judge()).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::process::Command::new(&claude)
+            .env("CAMERATA_FAKE_WARM", "1")
+            .status();
+    }
+    stage_fixture(&repo);
+    let log = root.path().join("calls.log");
+    let judge_down = root.path().join("judge-down");
+    std::fs::write(&judge_down, "down").unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let _path = camerata_test_env::EnvGuard::set("PATH", &path);
+    let _state_dir = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &state_dir);
+    let _dep = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let _semgrep =
+        camerata_test_env::EnvGuard::set(crate::scan_tools::DISABLE_SEMGREP_ENV_VAR, "1");
+    let _log = camerata_test_env::EnvGuard::set("FAKE_LOG", &log);
+    let _down = camerata_test_env::EnvGuard::set("FAKE_JUDGE_DOWN", &judge_down);
+    let _efficiency = camerata_test_env::EnvGuard::set(
+        crate::efficiency::EFFICIENCY_ENV,
+        "terse_output=off,warm_schedule=off",
+    );
+
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("Resume", vec!["acme/one".to_string()])
+        .unwrap();
+    use_engine_finder(&state, &project.id);
+    state
+        .projects
+        .set_backend(&project.id, crate::project::ProjectBackend::Cli)
+        .unwrap();
+    state
+        .projects
+        .set_client_engagement(&project.id, false, false)
+        .unwrap();
+    state
+        .settings
+        .set_repo_path("acme/one", Some(repo.to_string_lossy().into_owned()));
+
+    // ── The scan: the judge cannot be asked, so its ids are not judged and the run is held ────
+    let job_id = start_audit_job(&state, audit_request(), AuditJobOptions::default()).await;
+    let job = finished(&state, &job_id).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+    let first = state.get_last_scan(&project.id).unwrap();
+    let run_id = first.run_id.clone().expect("the scan was saved as a run");
+    let not_judged = crate::rule_fit::not_judged_ids(&first);
+    assert!(
+        !not_judged.is_empty(),
+        "the finder's ids are not judged: {:?} {:?}",
+        first
+            .findings
+            .iter()
+            .map(|f| f.rule_id.clone())
+            .collect::<Vec<_>>(),
+        first.ledger.rule_fit()
+    );
+    let hold = first
+        .incomplete_reasons()
+        .into_iter()
+        .find(|r| r.contains(crate::rule_fit::HOLD_REASON_WORDS))
+        .expect("the ids not judged hold the run");
+    assert!(
+        hold.contains("resume this inspection from the app (Run what remains)")
+            && hold.contains("asks the judge again")
+            && hold.contains("estimate before it runs"),
+        "{hold}"
+    );
+    assert!(
+        !hold.contains("--recheck-saved"),
+        "the command line's recheck refuses an app run: {hold}"
+    );
+    let record = crate::run_store::read_record(&run_id).unwrap();
+    assert!(
+        record.incomplete_reasons.contains(&hold),
+        "{:?}",
+        record.incomplete_reasons
+    );
+
+    // ── The plan the app shows before the resume runs: what remains and what it costs ──────────
+    let plan = run_resume_plan(State(state.clone()), Path(run_id.clone()))
+        .await
+        .into_response();
+    let plan = body_json(plan).await;
+    assert!(plan["refusal"].is_null(), "{plan}");
+    assert!(plan["estimate"]["usd"].is_number(), "{plan}");
+
+    // ── The resume: the judge is back and is asked again ───────────────────────────────────
+    std::fs::remove_file(&judge_down).unwrap();
+    let judge_calls_before = stage_calls(&log)
+        .iter()
+        .filter(|s| *s == "rule_fit")
+        .count();
+    let resume = run_resume_start(
+        State(state.clone()),
+        Path(run_id.clone()),
+        Query(ResumeQuery::default()),
+    )
+    .await
+    .into_response();
+    assert_eq!(resume.status(), StatusCode::OK);
+    let resume_job = body_json(resume).await["job_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let job = finished(&state, &resume_job).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+    let second = state.get_last_scan(&project.id).unwrap();
+    assert!(
+        crate::rule_fit::not_judged_ids(&second).is_empty(),
+        "every id is judged"
+    );
+    let block = second.ledger.rule_fit();
+    for id in &not_judged {
+        assert!(
+            block.of(id).is_some_and(|d| d.is_settled()),
+            "{id}: {block:?}"
+        );
+    }
+    assert!(
+        second.incomplete_reasons().is_empty(),
+        "the hold is cleared: {:?}",
+        second.incomplete_reasons()
+    );
+    assert!(
+        stage_calls(&log)
+            .iter()
+            .filter(|s| *s == "rule_fit")
+            .count()
+            > judge_calls_before,
+        "the resume asked the judge again"
+    );
+    let record = crate::run_store::read_record(&run_id).unwrap();
+    assert_eq!(record.status, crate::run_store::RunStatus::Complete);
+    assert!(
+        record.incomplete_reasons.is_empty(),
+        "{:?}",
+        record.incomplete_reasons
+    );
+}
+
 /// The two endpoints on a run that does not exist: a plain 404 with the reason, no job.
 #[tokio::test]
 #[serial_test::serial(process_env)]

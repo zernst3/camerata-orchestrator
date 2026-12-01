@@ -789,6 +789,72 @@ async fn a_failed_judge_call_leaves_its_ids_not_judged_and_a_later_run_retries()
     assert!(report.incomplete_reasons().is_empty());
 }
 
+/// #712: the hold names the way on that fits the kind of run. A command line run is rechecked
+/// with `--recheck-saved`, which refuses an app run; an app run is resumed from the app, which asks
+/// the judge again and shows its estimate first.
+#[tokio::test]
+async fn the_hold_names_the_remedy_of_its_kind_of_run() {
+    let held = |app: bool| async move {
+        let mut report = report_of(judged_rows());
+        judge(&mut report, &Scripted::garbage(), &standard_library(), &[]).await;
+        if app {
+            mark_app_run(&mut report);
+        }
+        let reasons = report.incomplete_reasons();
+        reasons
+            .into_iter()
+            .find(|r| r.contains(HOLD_REASON_WORDS))
+            .expect("the ids not judged hold the run")
+    };
+    let cli = held(false).await;
+    assert!(
+        cli.contains("camerata inspect --recheck-saved <RUN> --judge-rule-fits"),
+        "{cli}"
+    );
+    assert!(!cli.contains("Run what remains"), "{cli}");
+    let app = held(true).await;
+    assert!(
+        app.contains("resume this inspection from the app (Run what remains)"),
+        "{app}"
+    );
+    assert!(app.contains("asks the judge again for them"), "{app}");
+    assert!(app.contains("shows its estimate before it runs"), "{app}");
+    assert!(
+        !app.contains("--recheck-saved") && !app.contains("camerata inspect"),
+        "{app}"
+    );
+    assert_eq!(
+        hold_reason(1),
+        hold_reason_for(1, false),
+        "the plain function is the command line's"
+    );
+}
+
+/// #712, at the stage: an app run with ids not judged is resumed (the stage asks again), and ends
+/// with the hold cleared and every id judged.
+#[tokio::test]
+async fn a_resumed_app_run_ends_with_the_hold_cleared_and_every_id_judged() {
+    let mut report = report_of(judged_rows());
+    judge(&mut report, &Scripted::garbage(), &standard_library(), &[]).await;
+    mark_app_run(&mut report);
+    assert_eq!(report.ledger.rule_fit().tally().2, 2);
+    assert!(report
+        .incomplete_reasons()
+        .iter()
+        .any(|r| r.contains("Run what remains")));
+    let llm = Scripted::fitting("ARCH-UNBOUNDED-QUERY-1");
+    judge(&mut report, &llm, &standard_library(), &[]).await;
+    mark_app_run(&mut report);
+    assert_eq!(llm.calls(), 1, "the resume asks the judge again");
+    assert!(not_judged_ids(&report).is_empty());
+    assert_eq!(report.ledger.rule_fit().tally().2, 0);
+    assert!(
+        report.incomplete_reasons().is_empty(),
+        "{:?}",
+        report.incomplete_reasons()
+    );
+}
+
 /// Only the ids a failed call left are asked again: an id with an answer is never re-asked.
 #[tokio::test]
 async fn a_retry_asks_only_about_the_ids_left_not_judged() {
