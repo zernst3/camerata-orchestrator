@@ -291,11 +291,11 @@ async fn checkout_detached(dest: &std::path::Path, sha: &str) -> Result<(), Stri
 ///   is overwritten (the clone was made into an empty folder a moment ago, so there is none);
 /// - only the files the current checkout tracks are removed, and a folder only once it is empty,
 ///   so an untracked file survives and keeps its folder;
-/// - the commit's files never overwrite an existing file: a collision fails the checkout;
+/// - the commit's files never land on a file or folder the clone does not track: that is
+///   refused before anything is removed;
 /// - an index path that is not a plain relative path is refused before anything is removed.
-fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> Result<(), String> {
+pub(super) fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> Result<(), String> {
     use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
-    use std::path::Component;
 
     let repo = gix::open(dest).map_err(|e| format!("couldn't open the clone: {e}"))?;
     let wanted = gix::ObjectId::from_hex(sha.as_bytes()).map_err(|e| e.to_string())?;
@@ -317,25 +317,30 @@ fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> Result<(), S
         .ok_or("the clone has no working tree")?
         .to_path_buf();
 
-    // Take the current checkout's files away.
+    // What the current checkout tracks, and what the commit will.
     let current = repo
         .open_index()
         .map_err(|e| format!("couldn't read the clone's index: {e}"))?;
-    let mut tracked: Vec<std::path::PathBuf> = Vec::new();
-    for entry in current.entries() {
-        let path = gix::path::from_bstr(entry.path(&current))
-            .map_err(|e| format!("the clone's index lists a path this system cannot use: {e}"))?
-            .into_owned();
-        if path.as_os_str().is_empty()
-            || !path.components().all(|c| matches!(c, Component::Normal(_)))
-        {
+    let tracked = plain_index_paths(&current, "the clone's index")?;
+    let mut index = repo
+        .index_from_tree(&tree)
+        .map_err(|e| format!("couldn't read the commit's tree: {e}"))?;
+    let incoming = plain_index_paths(&index, "the commit")?;
+
+    // Nothing is touched when one of the commit's files would land on something that is not
+    // tracked now (gitoxide writes over an existing file whenever the folder is not empty).
+    let tracked_now: std::collections::HashSet<&std::path::Path> =
+        tracked.iter().map(std::path::PathBuf::as_path).collect();
+    for path in &incoming {
+        if let Some(clash) = untracked_in_the_way(&workdir, path, &tracked_now) {
             return Err(format!(
-                "the clone's index lists a path that is not plain: {}",
-                path.display()
+                "{} is not tracked and the commit has a file there; nothing was changed",
+                clash.display()
             ));
         }
-        tracked.push(path);
     }
+
+    // Take the current checkout's files away.
     let mut folders = std::collections::BTreeSet::new();
     for path in &tracked {
         let full = workdir.join(path);
@@ -362,9 +367,6 @@ fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> Result<(), S
     }
 
     // Write the commit's files and its index.
-    let mut index = repo
-        .index_from_tree(&tree)
-        .map_err(|e| format!("couldn't read the commit's tree: {e}"))?;
     let mut options = repo
         .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)
         .map_err(|e| format!("couldn't read the checkout settings: {e}"))?;
@@ -413,6 +415,56 @@ fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> Result<(), S
     })
     .map_err(|e| format!("couldn't move HEAD to {sha}: {e}"))?;
     Ok(())
+}
+
+/// Every path `index` lists, each refused unless it is a plain relative path (no root, no `..`).
+fn plain_index_paths(
+    index: &gix::index::File,
+    what: &str,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    use std::path::Component;
+    let mut paths = Vec::new();
+    for entry in index.entries() {
+        let path = gix::path::from_bstr(entry.path(index))
+            .map_err(|e| format!("{what} lists a path this system cannot use: {e}"))?
+            .into_owned();
+        if path.as_os_str().is_empty()
+            || !path.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(format!(
+                "{what} lists a path that is not plain: {}",
+                path.display()
+            ));
+        }
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// What on disk is in the way of writing `path` under `workdir`, when it is not tracked now:
+/// `path` itself (a file or a folder), or a folder above it that is a file.
+fn untracked_in_the_way(
+    workdir: &std::path::Path,
+    path: &std::path::Path,
+    tracked_now: &std::collections::HashSet<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    let mut so_far = std::path::PathBuf::new();
+    let parts: Vec<_> = path.components().collect();
+    for (i, part) in parts.iter().enumerate() {
+        so_far.push(part);
+        let Ok(meta) = std::fs::symlink_metadata(workdir.join(&so_far)) else {
+            return None;
+        };
+        let last = i + 1 == parts.len();
+        if (last || !meta.is_dir()) && !tracked_now.contains(so_far.as_path()) {
+            return Some(so_far);
+        }
+        if !meta.is_dir() {
+            // A tracked file where the commit has a folder: it is removed first.
+            return None;
+        }
+    }
+    None
 }
 
 /// `GET /api/projects/:id/repos/:repo/source/remote` — the dialog's probe.

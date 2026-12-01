@@ -442,6 +442,88 @@ async fn an_intel_mac_is_refused_before_any_model_call_with_one_plain_line() {
     assert!(!fakes.tooling().exists(), "nothing was installed");
 }
 
+/// #587: a run that needs the system git, on a machine with none, is refused with the git line
+/// at its start, beside the machine check: before any model call and before anything is
+/// installed. The plan says a real run would refuse, in the same line. Camerata needs nothing
+/// from the system git today, so the need comes from the test's environment.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_run_that_needs_git_is_refused_without_it_before_any_model_call() {
+    use camerata_server::client_source::git_requirement::{check, SystemGitOperation};
+    let state = tempfile::tempdir().unwrap();
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let repo = tempfile::tempdir().unwrap();
+    stage_python_repo(repo.path());
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("inspect.zip");
+    let fakes = FakeTools::new();
+    let needs = [SystemGitOperation::CopyFromLocalFolder];
+    let no_git = fakes.env.clone().with_system_git_for_test("", &needs);
+    let line = check(&needs, false).unwrap_err();
+    for client in [true, false] {
+        let llm = Scripted::new(&no_git);
+        let result = run_inspect_pipeline_with(
+            args(repo.path(), &export, client),
+            true,
+            &camerata_server::credentials::MemoryCredentialStore::new(),
+            Seams {
+                resume: None,
+                llm: Some(&llm),
+                preflight_sink: &|_| {},
+                tools: Some(&no_git),
+            },
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|e| e.to_string()).as_deref(),
+            Some(line.as_str()),
+            "client={client}"
+        );
+        assert_eq!(
+            llm.calls.load(Ordering::SeqCst),
+            0,
+            "no model may be called"
+        );
+    }
+    let printed = Mutex::new(String::new());
+    let plan = run_plan_only_with_tools(
+        args(repo.path(), &export, false),
+        true,
+        &|text| printed.lock().unwrap().push_str(text),
+        &no_git,
+    )
+    .await;
+    assert_eq!(
+        plan.err().map(|e| e.to_string()).as_deref(),
+        Some(line.as_str()),
+        "a plan says a real run would refuse"
+    );
+    let printed = printed.into_inner().unwrap();
+    assert!(
+        printed.contains(&line),
+        "the plan prints the line: {printed}"
+    );
+    assert!(fakes.source.fetched().is_empty(), "nothing was downloaded");
+    assert!(!fakes.tooling().exists(), "nothing was installed");
+
+    // With git on the PATH the same need is met, and the plan goes on.
+    let bin = tempfile::tempdir().unwrap();
+    let git = bin.path().join("git");
+    std::fs::write(&git, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let with_git = fakes
+        .env
+        .clone()
+        .with_system_git_for_test(&bin.path().to_string_lossy(), &needs);
+    let plan =
+        run_plan_only_with_tools(args(repo.path(), &export, false), true, &|_| {}, &with_git).await;
+    assert!(plan.is_ok(), "{plan:?}");
+}
+
 /// A recheck with `--reask-failed-judge` may ask a model, so it is a paid run: on an Intel Mac it
 /// is refused before any model call, in the same one line as every other paid run.
 #[tokio::test]

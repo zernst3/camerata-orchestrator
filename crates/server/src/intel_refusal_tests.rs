@@ -1,6 +1,7 @@
 //! The owner's ruling on #587: Intel Macs are not supported. The app's two scan paths (the
 //! synchronous `onboard_audit` and the background audit job) refuse on one before any model call,
-//! in one plain line, and install nothing.
+//! in one plain line, and install nothing. Beside that check, the same two paths refuse a scan
+//! that needs the system git on a machine without it (#587), in the same way.
 
 use super::*;
 use camerata_test_env::EnvGuard;
@@ -14,6 +15,38 @@ struct Fixture {
 
 /// A project over `acme/one` (a committed git folder), served on an Intel Mac.
 fn on_an_intel_mac() -> Fixture {
+    over(|fakes| {
+        let pins = fakes.env.clone();
+        crate::pinned_tools::ToolEnv::for_machine(
+            "macos",
+            "x86_64",
+            fakes.tooling(),
+            fakes.source.clone(),
+        )
+        .with_pins(move |a| pins.pins(a))
+    })
+}
+
+/// The operations the test says the scan needs from the system git.
+const GIT_NEEDS: [crate::client_source::git_requirement::SystemGitOperation; 1] =
+    [crate::client_source::git_requirement::SystemGitOperation::CopyFromLocalFolder];
+
+/// A project over `acme/one` on a supported machine with no git on its PATH, for a scan the test
+/// says needs git.
+fn without_git() -> Fixture {
+    over(|fakes| fakes.env.clone().with_system_git_for_test("", &GIT_NEEDS))
+}
+
+/// The line a scan without git refuses with.
+fn git_line() -> String {
+    crate::client_source::git_requirement::check(&GIT_NEEDS, false).unwrap_err()
+}
+
+/// A project over `acme/one` (a committed git folder), served from the tool environment `tools`
+/// makes.
+fn over(
+    tools: impl FnOnce(&crate::pinned_tools::fixtures::FakeTools) -> crate::pinned_tools::ToolEnv,
+) -> Fixture {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
     std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -36,15 +69,8 @@ fn on_an_intel_mac() -> Fixture {
         EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
     ];
     let fakes = crate::pinned_tools::fixtures::FakeTools::new();
-    let pins = fakes.env.clone();
-    let intel = crate::pinned_tools::ToolEnv::for_machine(
-        "macos",
-        "x86_64",
-        fakes.tooling(),
-        fakes.source.clone(),
-    )
-    .with_pins(move |a| pins.pins(a));
-    let state = AppState::new(Arc::new(InMemoryStoryStore::new())).with_tool_env(intel);
+    let tool_env = tools(&fakes);
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new())).with_tool_env(tool_env);
     let project = state
         .projects
         .create("Intel", vec!["acme/one".to_string()])
@@ -119,6 +145,50 @@ async fn the_audit_job_refuses_an_intel_mac_in_one_line_before_any_model_call() 
         job.message.as_deref(),
         Some(crate::pinned_tools::platform::INTEL_MAC_REFUSAL)
     );
+    assert!(job.report.is_none(), "no report was made");
+    assert!(
+        fx.fakes.source.fetched().is_empty(),
+        "nothing was downloaded"
+    );
+    assert!(!fx.fakes.tooling().exists(), "nothing was installed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn the_synchronous_scan_refuses_without_the_git_it_needs_before_any_model_call() {
+    let fx = without_git();
+    let Json(report) = onboard_audit(State(fx.state.clone()), Json(audit_request())).await;
+    assert_eq!(
+        report.ai_error.as_deref(),
+        Some(git_line().as_str()),
+        "{:?}",
+        report.message
+    );
+    assert!(report.findings.is_empty(), "nothing was scanned");
+    assert!(report.actual_usage.is_none(), "no model was asked");
+    assert!(
+        fx.fakes.source.fetched().is_empty(),
+        "nothing was downloaded"
+    );
+    assert!(!fx.fakes.tooling().exists(), "nothing was installed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn the_audit_job_refuses_without_the_git_it_needs_before_any_model_call() {
+    let fx = without_git();
+    let id = start_audit_job(&fx.state, audit_request(), AuditJobOptions::default()).await;
+    let started = std::time::Instant::now();
+    let job = loop {
+        let job = fx.state.jobs.get(&id).expect("the job exists");
+        if job.status != "running" {
+            break job;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(120));
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert_eq!(job.message.as_deref(), Some(git_line().as_str()));
     assert!(job.report.is_none(), "no report was made");
     assert!(
         fx.fakes.source.fetched().is_empty(),

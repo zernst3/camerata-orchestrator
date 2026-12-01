@@ -296,3 +296,44 @@ fn the_checkout_probes_read_with_no_git_on_path() {
         Err(crate::workspace::OriginError::NoRemote)
     );
 }
+
+#[test]
+fn the_detached_checkout_never_overwrites_or_removes_work() {
+    use super::refetch::checkout_detached_blocking;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let ids = acme_remote(&tmp.path().join("remote.git"));
+    let url = serve_smart_http(tmp.path().join("remote.git"), 200);
+    let rt = runtime();
+    let clone = tmp.path().join("clone");
+    rt.block_on(super::remote::clone_full_from(&url, REPO, &clone, ""))
+        .unwrap();
+    let (first, last) = (ids[0].to_string(), ids[2].to_string());
+
+    // A changed tracked file: refused, and the change is kept.
+    std::fs::write(clone.join("a.txt"), "acme edit\n").unwrap();
+    let refused = checkout_detached_blocking(&clone, &first);
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(
+        std::fs::read_to_string(clone.join("a.txt")).unwrap(),
+        "acme edit\n"
+    );
+    std::fs::write(clone.join("a.txt"), "3\n").unwrap();
+
+    // An untracked file in a folder the commit does not have keeps its folder.
+    std::fs::write(clone.join("docs").join("acme-notes.txt"), "mine\n").unwrap();
+    assert_eq!(checkout_detached_blocking(&clone, &first), Ok(()));
+    assert!(!clone.join("docs").join("b.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(clone.join("docs").join("acme-notes.txt")).unwrap(),
+        "mine\n"
+    );
+
+    // An untracked file where the commit has one is never overwritten: the checkout fails.
+    std::fs::write(clone.join("docs").join("b.txt"), "mine too\n").unwrap();
+    let collided = checkout_detached_blocking(&clone, &last);
+    assert!(collided.is_err(), "{collided:?}");
+    assert_eq!(
+        std::fs::read_to_string(clone.join("docs").join("b.txt")).unwrap(),
+        "mine too\n"
+    );
+}

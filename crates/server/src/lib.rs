@@ -2746,6 +2746,15 @@ async fn onboard_audit(
         r.message = Some(line.to_string());
         return Json(r);
     }
+    // A scan that needs the system git, on a machine without it (#587): one plain line, before
+    // any model call.
+    if let Some(line) = tools.git_refusal(&sources) {
+        let mut r = crate::onboard::ScanReport::gated(&repos);
+        r.gated = false;
+        r.ai_error = Some(line.clone());
+        r.message = Some(line);
+        return Json(r);
+    }
     if run_deterministic {
         let required = crate::pinned_tools::required_tool_set(
             &sources,
@@ -3593,6 +3602,12 @@ pub(crate) async fn start_audit_job(
             // before any model call.
             if let Some(line) = tools.machine_refusal() {
                 body_jobs.fail(&body_jid, line.to_string());
+                return;
+            }
+            // A scan that needs the system git, on a machine without it (#587): fail the job
+            // in one plain line, before any model call.
+            if let Some(line) = tools.git_refusal(&sources) {
+                body_jobs.fail(&body_jid, line);
                 return;
             }
             if run_deterministic {

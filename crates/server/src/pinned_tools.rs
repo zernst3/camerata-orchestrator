@@ -104,6 +104,13 @@ pub struct ToolEnv {
     pins: Arc<dyn Fn(Artifact) -> &'static pins::ArtifactPins + Send + Sync>,
     /// Set by [`ToolEnv::for_machine`] for a machine Camerata does not run on.
     machine_refusal: Option<&'static str>,
+    /// Where this environment looks for the system git, as a PATH value: `None` is this
+    /// process's `PATH` (the product). A test passes an empty one.
+    git_path: Option<std::ffi::OsString>,
+    /// What a test says a run needs from the system git, on top of what the inspection itself
+    /// needs ([`crate::client_source::git_requirement::operations_for_inspection`]). Always empty
+    /// in the product.
+    extra_git_needs: Vec<crate::client_source::git_requirement::SystemGitOperation>,
 }
 
 impl std::fmt::Debug for ToolEnv {
@@ -127,6 +134,8 @@ impl ToolEnv {
             source,
             pins: Arc::new(pins::pins),
             machine_refusal: None,
+            git_path: None,
+            extra_git_needs: Vec::new(),
         }
     }
 
@@ -147,6 +156,34 @@ impl ToolEnv {
     /// does not. Checked before any model call.
     pub fn machine_refusal(&self) -> Option<&'static str> {
         self.machine_refusal
+    }
+
+    /// The one plain line a run over `sources` refuses with when it needs the system git and git
+    /// is not installed (#587). Checked beside [`Self::machine_refusal`], before any model call.
+    /// Camerata reads, clones and fetches through gitoxide, so an inspection needs nothing from
+    /// the system git today and this is `None`; an operation that comes to need it joins
+    /// [`crate::client_source::git_requirement::operations_for_inspection`] and is refused here.
+    pub fn git_refusal(&self, sources: &[(String, PathBuf)]) -> Option<String> {
+        use crate::client_source::git_requirement::{
+            check, git_on_path, operations_for_inspection,
+        };
+        let mut needed = operations_for_inspection(sources);
+        needed.extend(self.extra_git_needs.iter().copied());
+        let path = self.git_path.clone().or_else(|| std::env::var_os("PATH"));
+        check(&needed, git_on_path(path.as_deref())).err()
+    }
+
+    /// This environment on a machine whose PATH is `path`, for a run that needs `needs` from the
+    /// system git: how a test shows the git check refusing at a run's start (tests only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_system_git_for_test(
+        mut self,
+        path: &str,
+        needs: &[crate::client_source::git_requirement::SystemGitOperation],
+    ) -> Self {
+        self.git_path = Some(path.into());
+        self.extra_git_needs = needs.to_vec();
+        self
     }
 
     /// This environment over other pins (tests: pins over fake archives).
