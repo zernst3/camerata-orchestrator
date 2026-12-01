@@ -6800,7 +6800,8 @@ so the debounce test runs on a paused clock and cannot flake. The server's `star
 untrusted: soundness uses no unchecked addition (`usize::MAX` is tested).
 
 **Stacked group view** (work order B.2; pure logic in `camerata_ui_core::stack`, the Dioxus side in
-`crates/ui/src/cockpit/stack.rs`). The door is `PaneCommand::OpenStack` (`B`, scoped exactly like
+`crates/ui/src/cockpit/stack.rs`, split into `stack/cards.rs`, `view.rs` and `host.rs`).
+The door is `PaneCommand::OpenStack` (`B`, scoped exactly like
 `O`; the viewer's map maps it to nothing) plus a "Stack" button in the pane and a "Review all N
 stacked" button per group in `DeviationBulkBar`, both calling the Queue's one `open_stack`
 callback with the group's header line (`rule_group_label`, the value the table groups by), where
