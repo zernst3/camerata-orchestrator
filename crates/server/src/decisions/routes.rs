@@ -319,13 +319,11 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                         .and_then(|list| list.last())
                         .is_some_and(|d| d.state.is_closing())
                 };
-                head = tree.place(node_id).and_then(|p| {
-                    p.members
-                        .iter()
-                        .find(|m| !is_closed(m))
-                        .or(Some(&p.carrier))
-                        .cloned()
-                });
+                // The one meaning of the place's head (`PlaceNode::head`): the package records
+                // this same row as the ruling's carrier, and the gate checks it.
+                head = tree
+                    .place(node_id)
+                    .map(|p| p.head(&|m: &str| is_closed(m)).to_string());
                 with_held.except.extend(
                     members
                         .iter()
@@ -361,15 +359,11 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
     }
 }
 
-/// Whether a row rated `severity` stops a ruling on the whole place (#333): a ruling on the whole
-/// place never closes a rule rated High or Critical, the carrier included (owner ruling
-/// 2026-12-01: each rule at such a place is decided on its own). The one place the server holds
-/// this ruling; the app's is `ui_core::tree::place::may_rule_whole_place`.
+/// Whether a row rated `severity` stops a ruling on the whole place (#333):
+/// [`camerata_api_types::decisions::whole_place_blocked`], the one home of the ruling the app
+/// reads too.
 pub(crate) fn whole_place_blocked(severity: &str) -> bool {
-    matches!(
-        severity.trim().to_ascii_lowercase().as_str(),
-        "high" | "critical"
-    )
+    camerata_api_types::decisions::whole_place_blocked(severity)
 }
 
 /// The rows among `keys` whose severity, as the reviewer sees it (the reviewed report, edits and
@@ -426,14 +420,41 @@ fn place_ruling_refusal(
     // its own decision): the owner ruling is about the place it heads.
     let mut asked: Vec<&str> = written.to_vec();
     asked.extend(head);
-    (!whole_place_blockers(reviewed, &asked).is_empty()).then(|| {
+    let blockers = whole_place_blockers(reviewed, &asked);
+    (!blockers.is_empty()).then(|| {
+        // Owner ruling 2026-11-30: the refusal names the High or Critical rule.
+        let named: Vec<String> = asked
+            .iter()
+            .filter(|k| blockers.iter().any(|b| b == *k))
+            .filter_map(|k| reviewed.report().findings.iter().find(|f| f.site_key == *k))
+            .map(|f| format!("{} ({})", f.rule_id, severity_word(&f.severity)))
+            .collect::<Vec<_>>();
+        let mut named_once: Vec<String> = Vec::new();
+        for n in named {
+            if !named_once.contains(&n) {
+                named_once.push(n);
+            }
+        }
         refusal(
             StatusCode::CONFLICT,
             "whole_place_high_severity",
-            "A ruling on the whole place cannot close a rule rated High or Critical, the one that \
-             heads the place included. Decide each of those rules on its own.",
+            format!(
+                "A ruling on the whole place is never made over a rule rated High or Critical: \
+                 {} at this place. Decide each rule here on its own.",
+                named_once.join(", ")
+            ),
         )
     })
+}
+
+/// A severity as the reviewer reads it in a sentence (`High`).
+fn severity_word(severity: &str) -> String {
+    let s = severity.trim().to_ascii_lowercase();
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => s,
+    }
 }
 
 fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
@@ -621,6 +642,21 @@ pub(crate) async fn apply_to_kept(
     }) else {
         return store_refusal(&DecisionStoreError::NotFound(decision_id));
     };
+    // A closing ruling on a place is about the rules it names (#333): applied to a rule decided on
+    // its own it would close that rule under another rule's ruling, or close a High or Critical
+    // rule under a ruling on the whole place. `kept_own_applicable` offers none of them; a request
+    // for one is refused here, before anything is read or written.
+    if active
+        .iter()
+        .any(|d| d.id == decision_id && d.is_closing_place_ruling())
+    {
+        return refusal(
+            StatusCode::CONFLICT,
+            "closing_place_ruling",
+            "A false positive or an ignore at a place is about the rules it names, so it is never \
+             applied to a rule decided on its own. Decide that rule by name.",
+        );
+    }
     let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &latest);
     let corpus = match crate::routes::load_review_corpus_strict(
         &state,

@@ -318,16 +318,9 @@ impl<'a> ReviewComposer<'a> {
     /// The row that heads `place` now (#333): the stored carrier while it is open, else the first
     /// member, in the place's own order (best first), with no closing ruling: the ONE promoted
     /// row. When every member is closed the stored carrier heads it, as before.
+    /// [`PlaceNode::head`], the one meaning the route, the export and the gate read too.
     fn head_of(&self, place: &PlaceNode) -> String {
-        if !self.is_closed(&place.carrier) {
-            return place.carrier.clone();
-        }
-        place
-            .members
-            .iter()
-            .find(|m| !self.is_closed(m))
-            .unwrap_or(&place.carrier)
-            .clone()
+        place.head(&|m: &str| self.is_closed(m)).to_string()
     }
 
     /// The rows the head of `place` carries: every other member while the stored carrier heads it;

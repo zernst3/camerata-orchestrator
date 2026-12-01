@@ -1419,3 +1419,6 @@ async fn whole_place_is_refused_on_anything_but_a_place() {
     assert_eq!(value["code"], "whole_place_needs_a_place", "{value}");
     assert!(state.decisions.active(&pid).is_empty());
 }
+
+#[path = "place_head_tests.rs"]
+mod place_head_tests;
