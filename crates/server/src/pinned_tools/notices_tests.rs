@@ -1,5 +1,5 @@
 //! `docs/THIRD_PARTY_NOTICES.md` names every program and package Camerata downloads, at the
-//! version it downloads, with its licence and where it comes from (#587). Held to the pins, the
+//! version it downloads, with its license and where it comes from (#587). Held to the pins, the
 //! embedded eslint lockfile and the embedded semgrep requirements, so a bump that forgets the
 //! notices fails here.
 
@@ -18,7 +18,7 @@ fn row<'a>(text: &'a str, name: &str, version: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn every_pinned_tool_and_runtime_is_in_the_notices_with_its_licence_and_source() {
+fn every_pinned_tool_and_runtime_is_in_the_notices_with_its_license_and_source() {
     let text = notices();
     for artifact in ALL_ARTIFACTS {
         let p = pins::pins(artifact);
@@ -28,7 +28,7 @@ fn every_pinned_tool_and_runtime_is_in_the_notices_with_its_licence_and_source()
         assert_eq!(
             line.matches('|').count(),
             5,
-            "name, version, licence, source: {line}"
+            "name, version, license, source: {line}"
         );
     }
     let semgrep = row(&text, "semgrep", pins::SEMGREP_VERSION).expect("semgrep's row");
@@ -53,10 +53,10 @@ fn every_eslint_package_in_the_lockfile_is_in_the_notices() {
             continue;
         };
         let version = entry["version"].as_str().expect("a version");
-        let licence = entry["license"].as_str().expect("a licence");
+        let license = entry["license"].as_str().expect("a license");
         let line = row(&text, name, version)
             .unwrap_or_else(|| panic!("no notices row for {name} {version}"));
-        assert!(line.contains(licence), "{line}");
+        assert!(line.contains(license), "{line}");
         seen += 1;
     }
     assert!(
@@ -84,4 +84,32 @@ fn every_semgrep_requirement_is_in_the_notices() {
         seen += 1;
     }
     assert_eq!(seen, 68, "every hash-locked requirement");
+}
+
+/// The notices and the README's note on them are operator-facing, so they spell it the American
+/// way ("license"). A package's own metadata may still say otherwise inside its quoted license
+/// name; none does today.
+#[test]
+fn the_notices_and_the_readme_note_spell_license_the_american_way() {
+    let readme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+    let readme = std::fs::read_to_string(&readme_path).expect("the README");
+    let note = readme
+        .lines()
+        .find(|l| l.starts_with("**Tools Camerata downloads.**"))
+        .expect("the README's note on the downloaded tools");
+    // Spelled in two halves so a find-and-replace of the word cannot rewrite this needle.
+    let british_spelling = ["lic", "ence"].concat();
+    for (name, text) in [
+        ("docs/THIRD_PARTY_NOTICES.md", notices()),
+        ("README.md", note.to_string()),
+    ] {
+        let british: Vec<&str> = text
+            .lines()
+            .filter(|l| l.to_lowercase().contains(&british_spelling))
+            .collect();
+        assert!(
+            british.is_empty(),
+            "{name} spells it \"{british_spelling}\"; use \"license\": {british:?}"
+        );
+    }
 }
