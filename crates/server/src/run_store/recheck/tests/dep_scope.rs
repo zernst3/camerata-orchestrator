@@ -131,7 +131,7 @@ async fn a_saved_run_rechecks_into_the_development_only_severities_with_zero_cal
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_clone_with_no_lockfile_gives_a_transitive_package_unknown_scope() {
+async fn a_clone_with_no_lockfile_gives_unknown_scope_to_every_development_looking_package() {
     let saved = saved_run(NORMAL).await;
     plant(&saved, false);
     let llm = Counting::garbage();
@@ -142,8 +142,12 @@ async fn a_clone_with_no_lockfile_gives_a_transitive_package_unknown_scope() {
     let glob = row(&done.report, "glob@7.1.0", "GHSA-glob");
     assert_eq!(glob.captures["dep_scope"], "unknown");
     assert_eq!(glob.severity, "critical", "unknown keeps the full severity");
-    // A direct dependency is still read from the manifest.
+    // The manifest alone never proves a package is development-only.
     let jest = row(&done.report, "jest@29.0.0", "GHSA-jest");
-    assert_eq!(jest.captures["dep_scope"], "development");
-    assert_eq!(jest.severity, "medium");
+    assert_eq!(jest.captures["dep_scope"], "unknown");
+    assert_eq!(jest.severity, "high");
+    assert_eq!(
+        row(&done.report, "express@4.0.0", "GHSA-express").captures["dep_scope"],
+        "production"
+    );
 }

@@ -5,34 +5,45 @@
 //! package that ships. Each dependency row now records its SCOPE, and a development-only
 //! advisory is lowered ONE level:
 //!
-//! * **scope**: `production`, `development` or `unknown`, stored on the row (`dep_scope`). It is
-//!   read from the lockfile and the manifest beside it, inside the inspected folder only:
-//!   - npm (`package-lock.json`, `npm-shrinkwrap.json`): the entry's `dev` or `devOptional` flag
-//!     (version 2 and 3 `packages`, version 1 `dependencies`), then the `package.json`'s
-//!     `dependencies` against `devDependencies`;
+//! * **scope**: `production`, `development` or `unknown`, stored on the row (`dep_scope`). A package
+//!   is development only when the files PROVE it; anything else is unknown. Read from the
+//!   lockfile and the manifest beside it, inside the inspected folder only:
+//!   - npm (`package-lock.json`, `npm-shrinkwrap.json`): the entry's `dev` flag (version 2 and 3
+//!     `packages`, version 1 `dependencies`). A `devOptional` entry is also an optional
+//!     dependency of a production package, so it still installs without dev and is production.
+//!     A package the lockfile does not list is production when the manifest's `dependencies`
+//!     names it and unknown otherwise;
 //!   - Yarn classic (`yarn.lock`): the tree from the manifests (the root and its workspace
-//!     members): a package reached by a `dependencies` entry is production, one reached only
-//!     by `devDependencies` entries is development;
-//!   - Cargo (`Cargo.lock`): the tree from the workspace's `Cargo.toml` files: reached from a
-//!     `[dependencies]` or `[build-dependencies]` entry is production, only from
-//!     `[dev-dependencies]` is development;
-//!   - pub (`pubspec.lock`): the entry's `dependency` field (`direct main`, `direct dev`). A
-//!     transitive package is production when the lockfile has no `direct dev` entry at all
-//!     (nothing else could bring it in), and unknown otherwise: the lockfile holds no tree;
+//!     members). Production when any `dependencies` entry reaches it, development when only
+//!     `devDependencies` entries do, unknown when a workspace member could not be read or any
+//!     entry that reaches it is not declared;
+//!   - Cargo (`Cargo.lock`): the graph from each local package's own `Cargo.toml`. Every local
+//!     package of the lockfile must have its manifest read, and every dependency of it must be
+//!     named there (a rename and `workspace = true` are resolved); otherwise the whole lockfile
+//!     is unknown. Reached from `[dependencies]` or `[build-dependencies]` is production, only
+//!     from `[dev-dependencies]` is development;
+//!   - pub (`pubspec.lock`): `direct main` is production. `direct dev` reflects only the root
+//!     pubspec (the lockfile has no tree), so it is unknown. A transitive package is production
+//!     when the lockfile has no `direct dev` entry at all;
 //!   - any other lockfile, or a file that cannot be read: unknown.
 //! * **severity**: a development-only advisory is lowered one level, never below low. The
 //!   severity the advisory had is kept on the row (`dep_severity_original`) and stated beside the
-//!   new one by a recorded severity adjustment, which the PDF, the workbook and the JSON print.
-//!   Unknown scope keeps the full severity.
+//!   new one in the row's detail, which the PDF, the workbook and the JSON print. Unknown scope
+//!   keeps the full severity.
 //! * **never lowered**, even in a development-only package: an advisory for a malicious package
-//!   (an OSV `MAL-` id), a package that runs an install script (npm's `hasInstallScript`; the
-//!   other lockfiles hold no such flag), an advisory listed as known to be exploited, and a row
-//!   whose severity is only a placeholder because the source gave none.
+//!   (an OSV `MAL-` id), a package that runs an install script, an advisory listed as known to
+//!   be exploited, and a row whose severity is only a placeholder because the source gave none.
+//! * **install scripts are checked, or nothing is lowered**: a development-only advisory is
+//!   lowered only where the lockfile lets us confirm the package runs no install script. That is
+//!   an npm lockfile of version 2 or 3 (`hasInstallScript`) and pub (it has no install scripts).
+//!   An npm version 1 lockfile, Yarn and Cargo (`build.rs` is the equivalent and the lockfile
+//!   does not say) cannot confirm it, so the row keeps full severity and says why.
 //!
 //! The pass reads the inspected folder (a scan, or a recheck of a saved run) and nothing else: no
 //! model, no network. It is repeatable: the original severity is the base every time, so a second
 //! pass over the same rows changes nothing, and a row whose scope later reads production or
-//! unknown goes back to its original severity.
+//! unknown goes back to its original severity. A stored scope is used only when no lockfile or
+//! manifest can be read at all.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -50,6 +61,10 @@ pub const ORIGINAL_SEVERITY_CAPTURE: &str = "dep_severity_original";
 
 /// The row capture set to `true` when the package runs an install script.
 pub const INSTALL_SCRIPT_CAPTURE: &str = "dep_install_script";
+
+/// The row capture set to `true` when the lockfile can confirm whether the package runs an
+/// install script (so a development-only row may be lowered).
+pub const INSTALL_CHECKED_CAPTURE: &str = "dep_install_checked";
 
 /// The reason a lowered severity is stated with.
 const LOWERED_BECAUSE: &str = "development-only package";
@@ -80,12 +95,13 @@ impl Scope {
         }
     }
 
-    /// The scope of a package seen in several places: shipped when any place ships it.
+    /// The scope of a package seen in several places: shipped when any place ships it, and
+    /// development only when every place is known to be development (unknown beats development).
     fn merge(self, other: Scope) -> Scope {
         match (self, other) {
             (Scope::Production, _) | (_, Scope::Production) => Scope::Production,
-            (Scope::Development, _) | (_, Scope::Development) => Scope::Development,
-            _ => Scope::Unknown,
+            (Scope::Unknown, _) | (_, Scope::Unknown) => Scope::Unknown,
+            _ => Scope::Development,
         }
     }
 }
@@ -95,18 +111,22 @@ impl Scope {
 struct Facts {
     scope: Scope,
     install_script: bool,
+    /// Whether the lockfile can say if the package runs an install script.
+    install_checked: bool,
 }
 
 impl Facts {
     const UNKNOWN: Facts = Facts {
         scope: Scope::Unknown,
         install_script: false,
+        install_checked: false,
     };
 
     fn merge(self, other: Facts) -> Facts {
         Facts {
             scope: self.scope.merge(other.scope),
             install_script: self.install_script || other.install_script,
+            install_checked: self.install_checked && other.install_checked,
         }
     }
 }
@@ -116,8 +136,9 @@ impl Facts {
 struct Index {
     coords: BTreeMap<(String, String), Facts>,
     names: BTreeMap<String, Facts>,
-    /// The scope the manifest declares for a direct dependency, by name.
-    direct: BTreeMap<String, Scope>,
+    /// The direct dependencies the manifest ships (`dependencies`), by name. A name only in
+    /// `devDependencies` proves nothing about a version the lockfile does not list.
+    shipped: BTreeSet<String>,
 }
 
 impl Index {
@@ -138,27 +159,32 @@ impl Index {
         if let Some(f) = found {
             return *f;
         }
-        match self.direct.get(name) {
-            Some(scope) => Facts {
-                scope: *scope,
+        if self.shipped.contains(name) {
+            return Facts {
+                scope: Scope::Production,
                 install_script: false,
-            },
-            None => Facts::UNKNOWN,
+                install_checked: false,
+            };
         }
+        Facts::UNKNOWN
     }
 }
 
 // ── npm ──────────────────────────────────────────────────────────────────────────────────────
 
-fn npm_facts(entry: &serde_json::Value) -> Facts {
+/// `checked`: whether this lockfile version records install scripts (version 2 and 3 do).
+fn npm_facts(entry: &serde_json::Value, checked: bool) -> Facts {
     let flag = |k: &str| entry.get(k).and_then(|v| v.as_bool()) == Some(true);
     Facts {
-        scope: if flag("dev") || flag("devOptional") {
+        // `devOptional` is a dev dependency that is also an optional dependency of a production
+        // package: it installs without dev, so it is not development-only.
+        scope: if flag("dev") {
             Scope::Development
         } else {
             Scope::Production
         },
         install_script: flag("hasInstallScript"),
+        install_checked: checked,
     }
 }
 
@@ -166,7 +192,7 @@ fn npm_facts(entry: &serde_json::Value) -> Facts {
 fn npm_v1_walk(deps: &serde_json::Map<String, serde_json::Value>, index: &mut Index) {
     for (name, entry) in deps {
         if let Some(version) = entry.get("version").and_then(|v| v.as_str()) {
-            index.add(name, version, npm_facts(entry));
+            index.add(name, version, npm_facts(entry, false));
         }
         if let Some(inner) = entry.get("dependencies").and_then(|d| d.as_object()) {
             npm_v1_walk(inner, index);
@@ -213,14 +239,18 @@ fn npm_index(lock: Option<&str>, manifest: Option<&str>) -> Index {
                             .map_or(key.clone(), |(_, n)| n.to_string())
                     });
                 let version = entry.get("version").and_then(|n| n.as_str()).unwrap_or("");
-                index.add(&name, version, npm_facts(entry));
+                index.add(&name, version, npm_facts(entry, true));
             }
         } else if let Some(deps) = v.get("dependencies").and_then(|d| d.as_object()) {
             npm_v1_walk(deps, &mut index);
         }
     }
     if let Some(m) = manifest {
-        index.direct = manifest_scopes(m);
+        index.shipped = manifest_scopes(m)
+            .into_iter()
+            .filter(|(_, scope)| *scope == Scope::Production)
+            .map(|(name, _)| name)
+            .collect();
     }
     index
 }
@@ -228,8 +258,13 @@ fn npm_index(lock: Option<&str>, manifest: Option<&str>) -> Index {
 // ── Yarn classic ─────────────────────────────────────────────────────────────────────────────
 
 fn yarn_index(lock: &str, manifests: &[String], complete: bool) -> Option<Index> {
+    // A workspace member that was listed and not read could bring a package in through a
+    // production dependency: nothing is claimed.
+    if !complete {
+        return None;
+    }
     let reach = yarn_reach(lock, manifests, complete)?;
-    // Names the manifests declare for production, and for development only.
+    // What the manifests declare for each direct dependency name.
     let mut declared: BTreeMap<String, Scope> = BTreeMap::new();
     for m in manifests {
         for (name, scope) in manifest_scopes(m) {
@@ -238,20 +273,29 @@ fn yarn_index(lock: &str, manifests: &[String], complete: bool) -> Option<Index>
         }
     }
     let mut index = Index {
-        direct: declared.clone(),
+        shipped: declared
+            .iter()
+            .filter(|(_, s)| **s == Scope::Production)
+            .map(|(n, _)| n.clone())
+            .collect(),
         ..Index::default()
     };
     for ((name, version), parents) in reach.nodes() {
+        // Shipped when any direct dependency that reaches it ships; development only when every
+        // one of them is known to be development.
         let scope = parents
             .iter()
             .map(|p| declared.get(p).copied().unwrap_or(Scope::Unknown))
-            .fold(Scope::Unknown, Scope::merge);
+            .reduce(Scope::merge)
+            .unwrap_or(Scope::Unknown);
+        // Yarn classic records no install scripts.
         index.add(
             name,
             version,
             Facts {
                 scope,
                 install_script: false,
+                install_checked: false,
             },
         );
     }
@@ -260,48 +304,70 @@ fn yarn_index(lock: &str, manifests: &[String], complete: bool) -> Option<Index>
 
 // ── Cargo ────────────────────────────────────────────────────────────────────────────────────
 
-/// The crate names a `Cargo.toml` (and the workspace members it lists) declares for production
-/// and for development only. A renamed dependency counts under the crate's own name.
-fn cargo_declared(manifests: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut prod: BTreeSet<String> = BTreeSet::new();
-    let mut dev: BTreeSet<String> = BTreeSet::new();
-    for text in manifests {
-        let Ok(doc) = text.parse::<toml::Table>() else {
-            continue;
-        };
-        let mut sections: Vec<&toml::Table> = vec![&doc];
-        if let Some(targets) = doc.get("target").and_then(|t| t.as_table()) {
-            sections.extend(targets.values().filter_map(|t| t.as_table()));
-        }
-        for table in sections {
-            for (key, into_prod) in [
-                ("dependencies", true),
-                ("build-dependencies", true),
-                ("dev-dependencies", false),
-            ] {
-                let Some(deps) = table.get(key).and_then(|d| d.as_table()) else {
-                    continue;
+/// What one local package's `Cargo.toml` declares: the crate names of its production
+/// (`[dependencies]`, `[build-dependencies]`) and development-only (`[dev-dependencies]`)
+/// dependencies. A rename (`package = "x"`) counts under the crate's own name and so does a
+/// `workspace = true` entry (resolved through the workspace's `[workspace.dependencies]`).
+struct Declared {
+    prod: BTreeSet<String>,
+    dev: BTreeSet<String>,
+}
+
+/// The package name and declarations of one manifest. `None` for a manifest with no
+/// `[package]`, for a name that is not a plain string, and for a dependency whose crate cannot
+/// be resolved (a `workspace = true` entry the workspace does not define).
+fn cargo_declared(
+    doc: &toml::Table,
+    workspace_deps: &BTreeMap<String, String>,
+) -> Option<(String, Declared)> {
+    let name = doc.get("package")?.get("name")?.as_str()?.to_string();
+    let mut declared = Declared {
+        prod: BTreeSet::new(),
+        dev: BTreeSet::new(),
+    };
+    let mut sections: Vec<&toml::Table> = vec![doc];
+    if let Some(targets) = doc.get("target").and_then(|t| t.as_table()) {
+        sections.extend(targets.values().filter_map(|t| t.as_table()));
+    }
+    for table in sections {
+        for (key, into_prod) in [
+            ("dependencies", true),
+            ("build-dependencies", true),
+            ("dev-dependencies", false),
+        ] {
+            let Some(deps) = table.get(key).and_then(|d| d.as_table()) else {
+                continue;
+            };
+            for (dep, value) in deps {
+                let table = value.as_table();
+                let renamed = table
+                    .and_then(|t| t.get("package"))
+                    .and_then(|p| p.as_str())
+                    .map(str::to_string);
+                let inherits = table
+                    .and_then(|t| t.get("workspace"))
+                    .and_then(|w| w.as_bool())
+                    == Some(true);
+                let crate_name = match (renamed, inherits) {
+                    (Some(r), _) => r,
+                    (None, true) => workspace_deps.get(dep)?.clone(),
+                    (None, false) => dep.clone(),
                 };
-                for (name, value) in deps {
-                    let crate_name = value
-                        .as_table()
-                        .and_then(|t| t.get("package"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or(name);
-                    if into_prod {
-                        prod.insert(crate_name.to_string());
-                    } else {
-                        dev.insert(crate_name.to_string());
-                    }
+                if into_prod {
+                    declared.prod.insert(crate_name);
+                } else {
+                    declared.dev.insert(crate_name);
                 }
             }
         }
     }
-    (prod, dev)
+    Some((name, declared))
 }
 
 /// The `Cargo.toml` texts of the folder and of the workspace members it lists (a folder path or
-/// `folder/*`), read only inside the repository.
+/// `folder/*`), read only inside the repository. A member that cannot be read here is simply not
+/// in the list: the lockfile's local package it belongs to then has no manifest and the whole
+/// lockfile is unknown ([`cargo_index`]).
 fn cargo_manifests(dir: &Path, root_real: &Path) -> Vec<String> {
     let mut texts: Vec<String> = Vec::new();
     let Some(root) = read_inside(&dir.join("Cargo.toml"), root_real) else {
@@ -359,6 +425,9 @@ fn cargo_manifests(dir: &Path, root_real: &Path) -> Vec<String> {
     texts
 }
 
+/// The graph of `Cargo.lock`, rooted at each local package's own declarations. `None` (the whole
+/// lockfile unknown) when a local package of the lockfile has no manifest read here, or a
+/// dependency of one is not declared in its manifest.
 fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
     let doc = lock.parse::<toml::Table>().ok()?;
     let packages = doc.get("package")?.as_array()?;
@@ -370,7 +439,7 @@ fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
     }
     let nodes: Vec<Node> = packages
         .iter()
-        .filter_map(|p| {
+        .map(|p| {
             let p = p.as_table()?;
             Some(Node {
                 name: p.get("name")?.as_str()?.to_string(),
@@ -387,7 +456,37 @@ fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
                     .unwrap_or_default(),
             })
         })
+        .collect::<Option<Vec<_>>>()?;
+    // The workspace's shared dependency table: key -> crate name.
+    let parsed: Vec<toml::Table> = manifests
+        .iter()
+        .filter_map(|m| m.parse::<toml::Table>().ok())
         .collect();
+    let mut workspace_deps: BTreeMap<String, String> = BTreeMap::new();
+    for doc in &parsed {
+        if let Some(table) = doc
+            .get("workspace")
+            .and_then(|w| w.get("dependencies"))
+            .and_then(|d| d.as_table())
+        {
+            for (key, value) in table {
+                let crate_name = value
+                    .as_table()
+                    .and_then(|t| t.get("package"))
+                    .and_then(|p| p.as_str())
+                    .unwrap_or(key);
+                workspace_deps.insert(key.clone(), crate_name.to_string());
+            }
+        }
+    }
+    // A manifest that does not parse, or declares something unresolvable, is a manifest not read.
+    let mut by_package: BTreeMap<String, Declared> = BTreeMap::new();
+    for doc in &parsed {
+        if doc.contains_key("package") {
+            let (name, declared) = cargo_declared(doc, &workspace_deps)?;
+            by_package.insert(name, declared);
+        }
+    }
     let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, n) in nodes.iter().enumerate() {
         by_name.entry(n.name.as_str()).or_default().push(i);
@@ -413,19 +512,22 @@ fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
         .iter()
         .map(|n| n.deps.iter().flat_map(|d| resolve(d)).collect())
         .collect();
-    let (prod_names, dev_names) = cargo_declared(manifests);
     let mut prod_roots: Vec<usize> = Vec::new();
     let mut dev_roots: Vec<usize> = Vec::new();
     for (i, n) in nodes.iter().enumerate() {
         if !n.local {
             continue;
         }
+        // The local package's own manifest must have been read.
+        let declared = by_package.get(&n.name)?;
         for &d in &edges[i] {
             let name = nodes[d].name.as_str();
-            if prod_names.contains(name) {
+            if declared.prod.contains(name) {
                 prod_roots.push(d);
-            } else if dev_names.contains(name) {
+            } else if declared.dev.contains(name) {
                 dev_roots.push(d);
+            } else {
+                return None;
             }
         }
     }
@@ -450,23 +552,16 @@ fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
         } else {
             Scope::Unknown
         };
+        // A crate's `build.rs` is the install-script equivalent and the lockfile does not say.
         index.add(
             &n.name,
             &n.version,
             Facts {
                 scope,
                 install_script: false,
+                install_checked: false,
             },
         );
-    }
-    for name in &prod_names {
-        index.direct.insert(name.clone(), Scope::Production);
-    }
-    for name in &dev_names {
-        index
-            .direct
-            .entry(name.clone())
-            .or_insert(Scope::Development);
     }
     Some(index)
 }
@@ -515,16 +610,20 @@ fn pub_index(lock: &str) -> Index {
     for (name, version, dependency) in &entries {
         let scope = match dependency.as_str() {
             "direct main" => Scope::Production,
-            "direct dev" => Scope::Development,
+            // The lockfile holds no tree, so `direct dev` says only what the root pubspec
+            // declares: it proves nothing about a package another package also needs.
+            "direct dev" => Scope::Unknown,
             "transitive" if !has_dev => Scope::Production,
             _ => Scope::Unknown,
         };
         index.add(
             name,
             version,
+            // Pub has no install scripts.
             Facts {
                 scope,
                 install_script: false,
+                install_checked: true,
             },
         );
     }
@@ -618,6 +717,22 @@ const SCOPE_SENTENCES: [&str; 2] = [
 ];
 const LOWERED_SENTENCE_START: &str = "Severity lowered from ";
 
+/// Said of a development-only row that is NOT lowered only because the lockfile cannot confirm
+/// the package runs no install script. Plain words: the row's detail is client text.
+pub const NOT_LOWERED_SENTENCE: &str =
+    "Not lowered: this repo's lockfile doesn't record install scripts.";
+
+/// Drop the "Severity lowered from ..." sentence from a row's detail (a reviewer set the severity
+/// by hand, so the sentence would no longer be true).
+pub(crate) fn drop_lowered_sentence(f: &mut Finding) {
+    if let Some(at) = f.detail.find(LOWERED_SENTENCE_START) {
+        let tail = format!("{LOWERED_BECAUSE}.");
+        if let Some(rel) = f.detail[at..].find(&tail) {
+            cut(&mut f.detail, at, at + rel + tail.len());
+        }
+    }
+}
+
 /// Cut `[start, end)` out of `detail` along with the space that followed.
 fn cut(detail: &mut String, start: usize, end: usize) {
     let mut end = end;
@@ -633,18 +748,21 @@ fn cut(detail: &mut String, start: usize, end: usize) {
     };
 }
 
-fn write_scope_sentences(f: &mut Finding, scope: Scope, lowered: Option<(&str, &str)>) {
+fn write_scope_sentences(
+    f: &mut Finding,
+    scope: Scope,
+    lowered: Option<(&str, &str)>,
+    not_lowered: bool,
+) {
     for sentence in SCOPE_SENTENCES {
         if let Some(at) = f.detail.find(sentence) {
             cut(&mut f.detail, at, at + sentence.len());
         }
     }
-    if let Some(at) = f.detail.find(LOWERED_SENTENCE_START) {
-        let tail = format!("{LOWERED_BECAUSE}.");
-        if let Some(rel) = f.detail[at..].find(&tail) {
-            cut(&mut f.detail, at, at + rel + tail.len());
-        }
+    if let Some(at) = f.detail.find(NOT_LOWERED_SENTENCE) {
+        cut(&mut f.detail, at, at + NOT_LOWERED_SENTENCE.len());
     }
+    drop_lowered_sentence(f);
     let mut add: Vec<String> = Vec::new();
     match scope {
         Scope::Production => add.push(SCOPE_SENTENCES[0].to_string()),
@@ -655,6 +773,9 @@ fn write_scope_sentences(f: &mut Finding, scope: Scope, lowered: Option<(&str, &
         add.push(format!(
             "{LOWERED_SENTENCE_START}{from} to {to}: {LOWERED_BECAUSE}."
         ));
+    }
+    if not_lowered {
+        add.push(NOT_LOWERED_SENTENCE.to_string());
     }
     if add.is_empty() {
         return;
@@ -705,8 +826,7 @@ pub fn settle_dependency_scopes(
             .captures
             .get(SCOPE_CAPTURE)
             .and_then(|s| Scope::from_word(s));
-        let stored_install =
-            f.captures.get(INSTALL_SCRIPT_CAPTURE).map(String::as_str) == Some("true");
+        let flag = |f: &Finding, key: &str| f.captures.get(key).map(String::as_str) == Some("true");
         let fresh = coordinate(f).and_then(|(name, version)| {
             let index = indexes
                 .entry((f.repo.clone(), f.path.clone()))
@@ -718,31 +838,43 @@ pub fn settle_dependency_scopes(
                 });
             index.as_ref().map(|i| i.lookup(&name, &version))
         });
-        let scope = match (fresh.map(|x| x.scope), stored) {
-            (Some(Scope::Unknown) | None, Some(stored)) => stored,
-            (Some(read), _) => read,
-            (None, None) => Scope::Unknown,
+        // What was just read wins, unknown included: a row an earlier read lowered goes back to
+        // full severity when the files no longer prove it. The stored facts stand only when
+        // nothing could be read at all (no lockfile and no manifest in the folder).
+        let (scope, install_script, install_checked) = match fresh {
+            Some(x) => (x.scope, x.install_script, x.install_checked),
+            None => (
+                stored.unwrap_or(Scope::Unknown),
+                flag(f, INSTALL_SCRIPT_CAPTURE),
+                flag(f, INSTALL_CHECKED_CAPTURE),
+            ),
         };
-        let install_script = fresh.is_some_and(|x| x.install_script) || stored_install;
 
         f.captures
             .insert(SCOPE_CAPTURE.to_string(), scope.word().to_string());
-        if install_script {
-            f.captures
-                .insert(INSTALL_SCRIPT_CAPTURE.to_string(), "true".to_string());
-        } else {
-            f.captures.remove(INSTALL_SCRIPT_CAPTURE);
+        for (key, on) in [
+            (INSTALL_SCRIPT_CAPTURE, install_script),
+            (INSTALL_CHECKED_CAPTURE, install_checked),
+        ] {
+            if on {
+                f.captures.insert(key.to_string(), "true".to_string());
+            } else {
+                f.captures.remove(key);
+            }
         }
         let base = f
             .captures
             .get(ORIGINAL_SEVERITY_CAPTURE)
             .cloned()
             .unwrap_or_else(|| f.severity.clone());
-        let target = if scope == Scope::Development && !never_lowered(f, install_script) {
+        let development = scope == Scope::Development && !never_lowered(f, install_script);
+        let target = if development && install_checked {
             lowered_one_level(&base).to_string()
         } else {
             base.clone()
         };
+        // Said only of a row that would have been lowered but for the lockfile.
+        let not_lowered = development && !install_checked;
         if target == base {
             // Nothing to lower now; a row lowered by an earlier pass goes back.
             if f.captures.contains_key(ORIGINAL_SEVERITY_CAPTURE) {
@@ -759,7 +891,7 @@ pub fn settle_dependency_scopes(
             crate::severity_bounds::record_adjustment(f, lowered_sentence(&base, &target));
         }
         let lowered = (target != base).then_some((base.as_str(), target.as_str()));
-        write_scope_sentences(f, scope, lowered);
+        write_scope_sentences(f, scope, lowered, not_lowered);
     }
     if changed {
         report.attach_tree();

@@ -3031,18 +3031,26 @@ dependency advisories change when a saved inspection is regrouped, so regroup be
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
 inspection records each dependency's scope (production, development or unknown) and lowers a
-development-only advisory by one level, never below low. The severity it had is kept on the row and
-stated beside the new one ("Severity lowered from high to medium: development-only package") in the
-report, the workbook and the JSON, so nothing is hidden. Never lowered: an advisory for a malicious
-package (an id that starts with `MAL-`), a package that runs an install script (npm's
-`hasInstallScript`, since install scripts run in CI where secrets live), a known exploited
-advisory and an advisory with no published rating. An unknown scope keeps the full severity. Scope
-is read from the inspected folder: `package-lock.json` and `npm-shrinkwrap.json` (the `dev` and
-`devOptional` flags), classic `yarn.lock`, `Cargo.lock` with `Cargo.toml` and `pubspec.lock`;
-other lockfiles are unknown. `--recheck-saved` applies it to a saved inspection with no model call,
-and a clone with no lockfile gives a transitive package unknown scope. The severity feeds the High
-and Critical triage rules, the Task counts and the release gate's counts check, which all read the
-lowered severity.
+development-only advisory by one level, never below low. A package is development-only only when
+the lockfile and manifest prove it; anything else is unknown and keeps its full severity. The
+severity it had is kept on the row and stated beside the new one ("Severity lowered from high to
+medium: development-only package") in the report, the workbook and the JSON, so nothing is hidden.
+A row is lowered only when the lockfile confirms the package runs no install script (install
+scripts run in CI where secrets live). Only an npm lockfile of version 2 or 3 records them
+(`hasInstallScript`); for an npm version 1 lockfile, Yarn and Cargo (a crate's `build.rs` is the
+equivalent) the development-only row keeps its full severity and says "Not lowered: this repo's
+lockfile doesn't record install scripts." Never lowered: an advisory for a malicious package (an id
+that starts with `MAL-`), a package that runs an install script, a known exploited advisory and an
+advisory with no published rating. Scope is read from the inspected folder: `package-lock.json` and
+`npm-shrinkwrap.json` (the `dev` flag; `devOptional` is production, since it still installs without
+dev), classic `yarn.lock` (unknown when a workspace member could not be read), `Cargo.lock` with
+the `Cargo.toml` of every local package (unknown for the whole lockfile when one was not read or a
+dependency cannot be resolved) and `pubspec.lock` (`direct dev` is unknown: the lockfile has no
+tree). Other lockfiles are unknown. `--recheck-saved` applies it to a saved inspection with no
+model call; what the lockfile now reads wins over what an earlier read stored, and a clone with no
+lockfile gives a transitive package unknown scope. The severity feeds the High and Critical triage
+rules, the Task counts and the release gate's counts check, which all read the lowered severity.
+If a reviewer sets a row's severity by hand, the "Severity lowered" sentence is dropped.
 
 **Known exploited and exploit probability on dependency advisories.** Each vulnerable dependency is
 checked against two public feeds: the CISA Known Exploited Vulnerabilities (KEV) catalog and the
