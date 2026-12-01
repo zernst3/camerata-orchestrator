@@ -1292,8 +1292,14 @@ impl ScanReport {
             ));
         }
         if did_not_run > 0 || self.ledger.is_outage_stopped() || self.ledger.is_cost_capped() {
-            let cause = if self.ledger.is_outage_stopped() {
-                "the run stopped because the model provider could not be reached"
+            // The stop record's own cause (a rate limit, billing, the network), the same words
+            // the stop line prints (round 3 confirmation review).
+            let outage_cause = self
+                .ledger
+                .outage()
+                .map(|o| format!("the run stopped because {}", o.trigger.phrase()));
+            let cause = if let Some(outage_cause) = &outage_cause {
+                outage_cause.as_str()
             } else if self.ledger.is_cost_capped() {
                 match self.ledger.cost_cap() {
                     Some(c) if c.cost_unknown => {
@@ -1359,10 +1365,11 @@ impl ScanReport {
         if !reasons.is_empty() {
             return Some(reasons.join("; "));
         }
-        if self.ledger.is_outage_stopped() {
-            return Some(
-                "the run stopped because the model provider could not be reached".to_string(),
-            );
+        if let Some(outage) = self.ledger.outage() {
+            return Some(format!(
+                "the run stopped because {}",
+                outage.trigger.phrase()
+            ));
         }
         None
     }
@@ -4304,9 +4311,10 @@ fn fold_spend_records(
     if let Some(outage) = meter.outage_record() {
         all_failed_passes.extend(outage.failed_passes());
         notes.push(format!(
-            "INCOMPLETE: the run stopped because the model provider could not be reached; {} \
-             scan pass(es) and {} stage(s) were never sent (see the list of passes that did not \
-             run). Run it again when the provider is back.",
+            "INCOMPLETE: the run stopped because {}; {} scan pass(es) and {} stage(s) were never \
+             sent (see the list of passes that did not run). Run it again when the provider is \
+             back.",
+            outage.trigger.phrase(),
             outage.not_run_passes.len(),
             outage.not_run_stages.len()
         ));
