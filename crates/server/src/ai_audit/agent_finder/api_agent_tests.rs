@@ -3078,3 +3078,25 @@ async fn a_stop_wakes_the_finder_asleep_in_a_network_step() {
     );
     assert_eq!(wire.calls(), 4, "a request followed the stop");
 }
+
+/// EM review round 2, matching the run's seam (`failure::is_dropped_connection`): an HTTP answer
+/// is the provider answering, so a 5xx is never waited out on the long network wait. It gets its
+/// quick retries and then fails as before.
+#[tokio::test]
+async fn a_5xx_on_every_attempt_takes_the_quick_retries_and_never_the_long_network_wait() {
+    let wire = ScriptedWire::new(
+        (0..(4 + NETWORK_WAIT_STEPS.len()))
+            .map(|_| http(500, "api_error", "Internal server error", None))
+            .collect(),
+    );
+    let meter = Arc::new(UsageMeter::default());
+    let (agent, pauses) = metered(&wire, &meter);
+    let run = run_ok(&agent, &room(), &limits()).await;
+    assert!(matches!(run.stop, AgentStop::Failed(_)), "{:?}", run.stop);
+    let waits = waits_of(&pauses);
+    assert_eq!(
+        wire.calls(),
+        4,
+        "a 5xx was sent again on the long network wait: waits {waits:?}"
+    );
+}
