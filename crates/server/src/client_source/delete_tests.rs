@@ -342,6 +342,45 @@ async fn delete_purges_cli_cache_and_ledger_under_state_dir_by_path_key() {
     );
 }
 
+/// Issue 342: an interrupted or refused move of the run state leaves client excerpts in the
+/// other default folder or in the move's staging folder. Deletion finds and removes them there
+/// too, not only in the folder in use.
+#[tokio::test]
+async fn delete_purges_excerpts_left_in_the_old_state_folder_and_the_staging_folder() {
+    let fx = fixture();
+    // The sandbox's other state folders (`StorageRoots::sandboxed`), spelled out.
+    let old = fx.root.join("cli-state-old").join("camerata");
+    let staging = fx
+        .root
+        .join("cli-state")
+        .join("camerata")
+        .join(".state-migration-staging");
+    for dir in [&old, &staging] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let [old_cache, old_ledger, _] = repo_state_files_in(&old, &fx.checkout);
+    let [staged_cache, _, _] = repo_state_files_in(&staging, &fx.checkout);
+    for file in [&old_cache, &old_ledger, &staged_cache] {
+        std::fs::write(file, "{\"findings\":[{\"excerpt\":\"fn acme() {}\"}]}").unwrap();
+    }
+
+    let record = delete_ok(&fx).await;
+
+    for file in [&old_cache, &old_ledger, &staged_cache] {
+        assert!(!file.exists(), "{} was left behind", file.display());
+    }
+    let caches = item(&record, PurgedKind::CliScanCache);
+    for file in [&old_cache, &staged_cache] {
+        assert!(
+            caches
+                .iter()
+                .any(|c| c.path == file.to_string_lossy() && c.outcome == PurgeOutcome::Removed),
+            "{} is not recorded as removed: {caches:?}",
+            file.display()
+        );
+    }
+}
+
 /// A `camerata inspect` run over several repos keeps ONE cache and ONE ledger under a
 /// `project-<n>-<hash>` key (and, for an internal run with no run folder, its saved report), with
 /// a `.repos.json` beside them listing the canonical folders it covers. Deleting a source removes every project file whose list contains that checkout (and

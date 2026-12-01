@@ -45,6 +45,12 @@ pub struct StorageRoots {
     /// ([`crate::scan_cache::state_dir::dir`]). On a default install it is the same folder as
     /// `data_dir`.
     pub cli_state_dir: Option<PathBuf>,
+    /// The other folders that may hold run state: on a default install the other default folder
+    /// (the cache folder every earlier version used, or the app data folder while the move to it
+    /// waits) and the move's staging folder. A move that was interrupted, refused or left a run
+    /// in both folders leaves client excerpts there, so deletion searches them too
+    /// ([`crate::scan_cache::state_dir::search_dirs`]).
+    pub other_state_dirs: Vec<PathBuf>,
     /// Claude Code's `~/.claude/projects`.
     pub claude_projects_dir: Option<PathBuf>,
     /// The running executable's directory (never deletable: it may be the Camerata repo itself).
@@ -55,11 +61,13 @@ impl StorageRoots {
     /// The real locations on this machine. Production only; see the module docs.
     pub fn from_environment() -> Self {
         let home = dirs::home_dir();
+        let mut state_dirs = camerata_api_types::state_dir::search_dirs().into_iter();
         Self {
             claude_projects_dir: home.as_ref().map(|h| h.join(".claude").join("projects")),
             home,
             data_dir: crate::app_dirs::camerata_dir(),
-            cli_state_dir: Some(crate::scan_cache::state_dir::dir()),
+            cli_state_dir: state_dirs.next(),
+            other_state_dirs: state_dirs.collect(),
             exe_dir: std::env::current_exe()
                 .ok()
                 .and_then(|e| e.parent().map(Path::to_path_buf)),
@@ -75,8 +83,23 @@ impl StorageRoots {
             home: Some(home),
             data_dir: Some(root.join("data")),
             cli_state_dir: Some(root.join("cli-state").join("camerata")),
+            other_state_dirs: vec![
+                root.join("cli-state-old").join("camerata"),
+                root.join("cli-state")
+                    .join("camerata")
+                    .join(".state-migration-staging"),
+            ],
             exe_dir: Some(root.join("bin")),
         }
+    }
+
+    /// Every folder that may hold run state: the one in use first, then the others.
+    pub fn state_dirs(&self) -> Vec<PathBuf> {
+        self.cli_state_dir
+            .iter()
+            .chain(self.other_state_dirs.iter())
+            .cloned()
+            .collect()
     }
 }
 
@@ -158,9 +181,9 @@ pub fn known_storage_locations(roots: &StorageRoots) -> Vec<KnownLocation> {
             }));
         }
     }
-    if let Some(cli) = &roots.cli_state_dir {
+    for cli in roots.state_dirs() {
         out.push(KnownLocation {
-            path: cli.clone(),
+            path: cli,
             treatment: Treatment::Purged,
         });
     }
@@ -381,6 +404,10 @@ mod tests {
             &roots.exe_dir,
         ] {
             assert!(p.as_ref().unwrap().starts_with(root), "{p:?}");
+        }
+        assert_eq!(roots.other_state_dirs.len(), 2);
+        for p in &roots.other_state_dirs {
+            assert!(p.starts_with(root), "{p:?}");
         }
     }
 

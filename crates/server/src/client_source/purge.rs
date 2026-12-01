@@ -201,15 +201,23 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
         action: Action::ServerScanCache,
     });
 
+    // Every folder that may hold run state: the one in use, the other default folder and the
+    // move's staging folder (issue 342), so nothing an interrupted move left is missed.
+    let state_dirs = state.storage_roots.state_dirs();
+
     // The CLI's cache and ledger, keyed by the canonical checkout path (computed now, while the
     // checkout still exists).
-    if let Some(cli_dir) = &state.storage_roots.cli_state_dir {
+    for (i, cli_dir) in state_dirs.iter().enumerate() {
         let [cache, ledger, report] = repo_state_files_in(cli_dir, &checkout);
         for (kind, path) in [
             (PurgedKind::CliScanCache, cache),
             (PurgedKind::CliLedger, ledger),
             (PurgedKind::CliSavedReport, report),
         ] {
+            // The folder in use lists all three; another folder only what is there.
+            if i > 0 && std::fs::symlink_metadata(&path).is_err() {
+                continue;
+            }
             let totals = walk_totals(&path, &[]);
             steps.push(PurgeStep {
                 item: PurgedItem {
@@ -227,7 +235,7 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
     // A `camerata inspect` run over several repos keeps one cache and one ledger for the whole
     // set (`project-<n>-<hash>`), with a `.repos.json` listing the folders it covers. Any such
     // set that includes this checkout holds this repo's findings, so it goes too.
-    if let Some(cli_dir) = &state.storage_roots.cli_state_dir {
+    for cli_dir in &state_dirs {
         for path in project_files_covering(cli_dir, &checkout) {
             let name = path.to_string_lossy().into_owned();
             let kind = if name.ends_with(".cache.json") {
@@ -252,7 +260,7 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
     }
 
     // Saved runs (`runs/<id>/`): the model answers of every run that inspected this checkout.
-    if let Some(cli_dir) = &state.storage_roots.cli_state_dir {
+    for cli_dir in &state_dirs {
         for path in crate::run_store::runs_covering(&cli_dir.join("runs"), &checkout) {
             let totals = walk_totals(&path, &[]);
             steps.push(PurgeStep {
