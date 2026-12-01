@@ -12,6 +12,8 @@
 //! | server incremental-scan cache | `ScanCacheStore` | `remove_repo` (this repo's slice only) |
 //! | CLI scan cache and ledger | `repo_state_key(checkout)` in the CLI state dir | `remove_file` |
 //! | CLI cache, ledger and folder list of a multi-repo run | every `project-*.repos.json` that lists the checkout | `remove_file` |
+//! | scan mirrors (issue 717) | every `scan-mirrors/scan-*/` whose `source-path` names the checkout or a worktree (or names nothing: an earlier version's), in every state folder and in a `scan-mirrors` old copy waiting for removal | `remove_dir_all` |
+//! | old copies the state folder move was removing (issue 342) | every `.state-removing-*` in every state folder: each was verified in the new folder before it was renamed, and a part of one cannot be told apart by client, so all go | `remove_dir_all` / `remove_file` |
 //! | Claude Code session files | the ids recorded on the project's inspection entries | `remove_file` / `remove_dir_all` on `<claude dir>/*/<id>.jsonl` and `<id>/` |
 //! | in-memory copies | scan transcripts, finished jobs of the project | cleared |
 //!
@@ -24,6 +26,7 @@ use super::guard::GuardedTarget;
 use super::records::{PurgeOutcome, PurgedItem, PurgedKind};
 use super::storage::ensure_not_real_location_in_test;
 use crate::scan_cache::state_dir::{project_files_covering, repo_state_files_in};
+use crate::scan_mirror::{mirror_runs_of, MIRRORS_DIR};
 use crate::workspace;
 use crate::AppState;
 
@@ -266,6 +269,43 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
             steps.push(PurgeStep {
                 item: PurgedItem {
                     kind: PurgedKind::SavedRun,
+                    path: path.to_string_lossy().into_owned(),
+                    files: totals.0,
+                    bytes: totals.1,
+                    outcome: PurgeOutcome::Planned,
+                },
+                action: Action::File(path),
+            });
+        }
+    }
+
+    // Scan mirrors (issue 717): the private copies a killed scan left. Each run folder names the
+    // repository it copies; an old copy of `scan-mirrors/` waiting for removal is searched too.
+    // Then every old copy the state folder move was removing: each was verified in the new
+    // folder first, so removing it loses nothing, and a part of one cannot be told apart by client.
+    let owners: Vec<PathBuf> = std::iter::once(&checkout)
+        .chain(worktrees.iter())
+        .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()))
+        .collect();
+    for cli_dir in &state_dirs {
+        let leftovers = camerata_api_types::state_dir::removal_leftovers(cli_dir);
+        let mirror_dirs = std::iter::once(cli_dir.join(MIRRORS_DIR)).chain(
+            leftovers
+                .iter()
+                .filter(|(_, entry)| entry == MIRRORS_DIR)
+                .map(|(path, _)| path.clone()),
+        );
+        let found = mirror_dirs
+            .flat_map(|dir| mirror_runs_of(&dir, &owners))
+            .map(|path| (PurgedKind::ScanMirror, path));
+        let left = leftovers
+            .iter()
+            .map(|(path, _)| (PurgedKind::MoveLeftover, path.clone()));
+        for (kind, path) in found.collect::<Vec<_>>().into_iter().chain(left) {
+            let totals = walk_totals(&path, &[]);
+            steps.push(PurgeStep {
+                item: PurgedItem {
+                    kind,
                     path: path.to_string_lossy().into_owned(),
                     files: totals.0,
                     bytes: totals.1,

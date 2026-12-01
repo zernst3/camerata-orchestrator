@@ -381,6 +381,137 @@ async fn delete_purges_excerpts_left_in_the_old_state_folder_and_the_staging_fol
     }
 }
 
+/// Every file under `dir`, links not followed.
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => files_under(&path, out),
+            Ok(_) => out.push(path),
+            Err(_) => {}
+        }
+    }
+}
+
+/// Build a mirror of `real` at `run_root` as a scan does, then leave it behind as a scan killed
+/// part way does (no clean up runs).
+fn leave_mirror(real: &Path, run_root: &Path) {
+    let mirror = crate::scan_mirror::Mirror::build_blocking(
+        real,
+        &["src/main.rs".to_string(), "README.md".to_string()],
+        run_root,
+        "acme_app",
+        &|_| None,
+    )
+    .unwrap();
+    std::mem::forget(mirror);
+}
+
+/// Issue 717 (PO ruling: in V1): deleting a client's source deletes every scan mirror of it, in
+/// the state folder in use, the old folder, the staging folder and an old copy of
+/// `scan-mirrors/` the state folder move was removing, and the record lists each one. Then the
+/// sweep: no copy of any of the client's files remains anywhere under the state folders, so a
+/// folder added later cannot be missed the same way. Another repository's mirror stays.
+#[tokio::test]
+async fn after_a_delete_no_copy_of_the_clients_files_remains_under_the_state_folders() {
+    let fx = fixture();
+    let in_use = fx.root.join("cli-state").join("camerata");
+    let old = fx.root.join("cli-state-old").join("camerata");
+    let staging = in_use.join(".state-migration-staging");
+    let client: Vec<Vec<u8>> = ["src/main.rs", "README.md"]
+        .iter()
+        .map(|rel| std::fs::read(fx.checkout.join(rel)).unwrap())
+        .collect();
+
+    // Mirrors a killed scan left: in each state folder, and in an old copy of `scan-mirrors/`
+    // the move was removing.
+    let removing_mirrors = old.join(camerata_api_types::state_dir::removal_name("scan-mirrors"));
+    let mirrors = [
+        in_use.join("scan-mirrors/scan-1-1-0"),
+        staging.join("scan-mirrors/scan-4-4-0"),
+        removing_mirrors.join("scan-3-3-0"),
+    ];
+    for run_root in &mirrors {
+        leave_mirror(&fx.checkout, run_root);
+    }
+    // An earlier version's mirror names no source.
+    let unnamed = old.join("scan-mirrors/scan-2-2-0");
+    write_file(
+        &unnamed.join("mirror/acme_app"),
+        "src/main.rs",
+        &String::from_utf8(client[0].clone()).unwrap(),
+    );
+    // Part of an old run copy the move was removing when it was killed.
+    let removing_run = old.join(camerata_api_types::state_dir::removal_name("runs/r-9"));
+    write_file(
+        &removing_run,
+        "calls/a.json",
+        &format!("{{\"excerpt\":{:?}}}", String::from_utf8_lossy(&client[0])),
+    );
+    // Another repository's mirror: not this client's, so it stays.
+    let other = fx.root.join("work").join("other").join("lib");
+    write_file(&other, "src/main.rs", "pub fn other_lib() {}\n");
+    write_file(&other, "README.md", "# other lib, not the client\n");
+    let other_mirror = in_use.join("scan-mirrors/scan-5-5-0");
+    leave_mirror(&other, &other_mirror);
+
+    let record = delete_ok(&fx).await;
+
+    let listed = item(&record, PurgedKind::ScanMirror);
+    for mirror in mirrors.iter().chain([&unnamed]) {
+        assert!(
+            listed
+                .iter()
+                .any(|m| m.path == mirror.to_string_lossy() && m.outcome == PurgeOutcome::Removed),
+            "{} is not recorded as removed: {listed:?}",
+            mirror.display()
+        );
+    }
+    assert_eq!(listed.len(), 4, "{listed:?}");
+    let leftovers = item(&record, PurgedKind::MoveLeftover);
+    for path in [&removing_mirrors, &removing_run] {
+        assert!(
+            leftovers
+                .iter()
+                .any(|m| m.path == path.to_string_lossy() && m.outcome == PurgeOutcome::Removed),
+            "{} is not recorded as removed: {leftovers:?}",
+            path.display()
+        );
+    }
+    assert!(
+        other_mirror.join("mirror/acme_app/src/main.rs").is_file(),
+        "another repository's mirror was removed"
+    );
+
+    // The sweep: the whole of every state folder, file by file, against the client's files.
+    let mut files = Vec::new();
+    for root in [fx.root.join("cli-state"), fx.root.join("cli-state-old")] {
+        files_under(&root, &mut files);
+    }
+    let copies: Vec<String> = files
+        .iter()
+        .filter(|file| {
+            let bytes = std::fs::read(file).unwrap_or_default();
+            client.iter().any(|c| {
+                bytes == *c
+                    || (c.len() >= 16
+                        && (bytes.windows(c.len()).any(|w| w == c.as_slice())
+                            || String::from_utf8_lossy(&bytes)
+                                .contains(&format!("{:?}", String::from_utf8_lossy(c)))))
+            })
+        })
+        .map(|file| file.display().to_string())
+        .collect();
+    assert!(
+        copies.is_empty(),
+        "a copy of the client's files remains under the state folders:\n{}",
+        copies.join("\n")
+    );
+}
+
 /// A `camerata inspect` run over several repos keeps ONE cache and ONE ledger under a
 /// `project-<n>-<hash>` key (and, for an internal run with no run folder, its saved report), with
 /// a `.repos.json` beside them listing the canonical folders it covers. Deleting a source removes every project file whose list contains that checkout (and

@@ -33,6 +33,12 @@ pub enum PurgedKind {
     /// ledger (`<key>.report.json`).
     CliSavedReport,
     SavedRun,
+    /// A scan mirror: the scan's private copy of the repository's files, left by a scan that was
+    /// killed (`scan-mirrors/scan-*/`, issue 717).
+    ScanMirror,
+    /// An old copy the move of the state folder verified in the new folder and was removing when
+    /// it was interrupted (`.state-removing-*`, issue 342).
+    MoveLeftover,
     ModelSessionFile,
     InMemory,
 }
@@ -48,6 +54,8 @@ impl PurgedKind {
             PurgedKind::CliLedger => "CLI ledger",
             PurgedKind::CliSavedReport => "CLI saved report",
             PurgedKind::SavedRun => "saved run",
+            PurgedKind::ScanMirror => "scan mirror",
+            PurgedKind::MoveLeftover => "old copy left by the state folder move",
             PurgedKind::ModelSessionFile => "model session file",
             PurgedKind::InMemory => "in-memory copy",
         }

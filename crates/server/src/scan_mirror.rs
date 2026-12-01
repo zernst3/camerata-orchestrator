@@ -24,6 +24,10 @@
 //! the next build sweeps stale run folders. Removal only ever touches a folder under the run's
 //! own folder ([`remove_mirror_dir`] refuses anything else).
 //!
+//! Each run folder names the repository it copies in a `source-path` file ([`SOURCE_FILE`]),
+//! written before any file is copied, so deleting a client's source finds and removes the mirrors
+//! of that client's checkout ([`mirror_runs_of`]), wherever an interrupted scan left them.
+//!
 //! # Paths
 //!
 //! The layout is identical to the repository's, so a tool run with the mirror as its working
@@ -391,7 +395,35 @@ pub fn remove_mirror_dir(run_root: &Path, path: &Path) -> io::Result<()> {
 }
 
 /// Folder name, under the state dir, that holds every run's mirrors.
-const MIRRORS_DIR: &str = "scan-mirrors";
+pub(crate) const MIRRORS_DIR: &str = "scan-mirrors";
+
+/// The file in a mirror's run folder that holds the canonical path of the repository it copies.
+pub(crate) const SOURCE_FILE: &str = "source-path";
+
+/// The run folders under `mirrors_dir` (a `scan-mirrors` folder) that hold a copy of one of
+/// `checkouts` (canonical paths): their [`SOURCE_FILE`] names the checkout or a folder inside it.
+/// A run folder with no readable [`SOURCE_FILE`] was made by an earlier version, whose owner is
+/// unknown; it can only hold client source, so it is listed too. Links are never followed.
+pub(crate) fn mirror_runs_of(mirrors_dir: &Path, checkouts: &[PathBuf]) -> Vec<PathBuf> {
+    let Ok(read) = std::fs::read_dir(mirrors_dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = read
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(RUN_PREFIX))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .filter(|run| match std::fs::read_to_string(run.join(SOURCE_FILE)) {
+            Ok(source) => {
+                let source = Path::new(source.trim_end_matches('\n'));
+                checkouts.iter().any(|c| source.starts_with(c))
+            }
+            Err(_) => true,
+        })
+        .collect();
+    out.sort();
+    out
+}
 
 /// Where mirrors are made: `<state dir>/scan-mirrors`, the state dir being the one
 /// `CAMERATA_STATE_DIR` controls. A test process whose state dir is either REAL per-user default
@@ -462,6 +494,7 @@ pub fn sweep_stale(runs_root: &Path, max_age: Duration) {
         for sub in ["mirror", "mirror-target"] {
             let _ = remove_mirror_dir(&run_root, &run_root.join(sub));
         }
+        let _ = std::fs::remove_file(run_root.join(SOURCE_FILE));
         let _ = std::fs::remove_dir(&run_root);
     }
 }
@@ -722,6 +755,13 @@ impl Mirror {
                 });
             }
         }
+        // Which repository this is a copy of, before any of it is copied, so source deletion
+        // finds the mirror even if this process is killed part way.
+        let source = real.canonicalize().unwrap_or_else(|_| real.to_path_buf());
+        std::fs::write(
+            run_root.join(SOURCE_FILE),
+            format!("{}\n", source.to_string_lossy()),
+        )?;
         let mut mirror = mirror;
         mirror.copy_failed = stage(copier, real, &plan, &root)?;
         Ok(mirror)
@@ -743,6 +783,7 @@ impl Mirror {
         }
         remove_mirror_dir(&self.run_root, &self.root)?;
         remove_mirror_dir(&self.run_root, &self.target)?;
+        let _ = std::fs::remove_file(self.run_root.join(SOURCE_FILE));
         for dir in [
             self.run_root.join("mirror"),
             self.run_root.join("mirror-target"),
@@ -1264,7 +1305,7 @@ mod tests {
     }
 
     /// The pure rule: a test process on either default folder is redirected, an explicit seam is
-    /// honoured, and a non-test process uses the state dir. Made-up paths: nothing real is read.
+    /// honored, and a non-test process uses the state dir. Made-up paths: nothing real is read.
     #[test]
     fn a_test_process_on_either_default_folder_is_redirected() {
         let real = [
@@ -1292,6 +1333,48 @@ mod tests {
     /// (b) A mirror of a repo with outside-pointing links holds no link, none of the outside
     /// content, no `.git`, and a process run in it sees none of that either.
     #[cfg(unix)]
+    /// Issue 717: each run folder names the repository it copies, so source deletion finds a
+    /// mirror a killed scan left, and the name goes with the mirror.
+    #[test]
+    fn a_mirror_names_the_repository_it_copies_and_deletion_finds_only_its_own() {
+        let (_outside, repo) = fixture();
+        let mirrors = tempfile::tempdir().unwrap();
+        let run_root = mirrors.path().join("scan-1-1-0");
+        let mut m = Mirror::build_blocking(
+            repo.path(),
+            &staged_for(repo.path()),
+            &run_root,
+            "acme/web",
+            &plenty,
+        )
+        .expect("build");
+        let canonical = repo.path().canonicalize().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(m.run_root().join(SOURCE_FILE)).unwrap(),
+            format!("{}\n", canonical.display())
+        );
+        // An earlier version's run folder names nothing: its owner is unknown, so it is found.
+        std::fs::create_dir_all(mirrors.path().join("scan-2-2-0/mirror/acme_web")).unwrap();
+        // Another repository's.
+        std::fs::create_dir_all(mirrors.path().join("scan-3-3-0")).unwrap();
+        std::fs::write(
+            mirrors.path().join("scan-3-3-0").join(SOURCE_FILE),
+            "/elsewhere\n",
+        )
+        .unwrap();
+        let found = mirror_runs_of(mirrors.path(), &[canonical]);
+        let names: Vec<String> = found
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["scan-1-1-0", "scan-2-2-0"]);
+        m.remove_now().unwrap();
+        assert!(
+            !run_root.exists(),
+            "the run folder and its name file are removed"
+        );
+    }
+
     #[test]
     fn a_mirror_has_no_link_no_git_and_nothing_from_outside() {
         let (_outside, repo) = fixture();
