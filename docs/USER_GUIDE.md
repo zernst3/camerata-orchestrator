@@ -1119,13 +1119,21 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   rules. **Nothing is wrong at this place, for any rule** closes every rule at the place that is not
   rated High or Critical, and asks "Why is this code not a problem at all?". It is not offered when
   the row heading the place is itself rated High or Critical: the prompt says so, and each rule there
-  is decided on its own. The plan line names the rules a ruling about one rule leaves "Still open,
+  is decided on its own. The row heading the place is the one the screen shows at its head: once a
+  High row is ruled out by name, the promoted row heads the place, and a whole-place ruling made
+  from it is checked against it (the package records that row, and the release gate checks the same
+  one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
+  **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
+  says so. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
   rule already ruled out at the place keeps its ruling when you rule on the place again. The server
   refuses a closing place ruling over several rules that does not say it is about the whole place, a
-  whole-place ruling over a High or Critical rule or carrier, and a whole-place ruling made on
-  anything but a place; the release gate refuses a package whose records say otherwise. Confirm and
+  whole-place ruling over a High or Critical rule or at a place headed by one (the refusal names the
+  rule and its severity), and a whole-place ruling made on anything but a place; the release gate
+  refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
+  positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
+  own keeps its own decision (decide it by name to change it). Confirm and
   Tech debt are not closing and still cover every ticked rule.
 - **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
   there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's
@@ -1133,7 +1141,10 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   row. A rule ruled out at the place is carried by nothing. Rule the promoted row out by name in turn
   and the next one is promoted. In the exports a rule the ruled-out row only cited at its place
   becomes that one promoted row too, with the problem's headline, held for a decision, instead of one
-  empty row per rule. A whole-place record on a High or Critical row closes nothing it carries.
+  empty row per rule. A whole-place record on a High or Critical row closes nothing it carries. The
+  package agrees with the screen: a rule ruled out by name, a False positive or an Ignored, carries
+  nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
+  problems sheet.
 - **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
