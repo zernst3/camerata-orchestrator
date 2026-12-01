@@ -19,8 +19,8 @@ The words are the same in every file. Four of them are the levels of the package
 **How Tasks are drawn.** Four rules, applied to each fix in this order. Every fix lands in exactly one Task.
 
 1. **Dependency upgrades: one Task for each repository**, named "Upgrade dependencies in <repo>". Every package and advisory is listed beneath it, and the Task has the worst severity among them.
-2. **The same rule in several fixes: one Task**, named for the rule, whether the fixes are in one repository or in several. Each repository's fix is listed beneath it.
-3. **Tool-fixable lint: one Task for each repository and tool**, named "Apply the eslint configuration with auto-fix in <repo>". A fix is tool-fixable when a linter (eslint, ruff or clippy) found every place of it and nothing else did, and every rule it breaks is one that linter's own auto-fix rewrites. A linter's security checks are never tool-fixable.
+2. **Tool-fixable lint: one Task for each repository and tool**, named "Apply the eslint configuration with auto-fix in <repo>". A fix is tool-fixable when a linter (eslint, ruff or clippy) found every place of it and nothing else did, and every rule it breaks is one that linter's own auto-fix rewrites. A linter's security checks are never tool-fixable. A tool-fixable rule found in two repositories is two Tasks, one for each.
+3. **The same rule in several fixes: one Task**, named for the rule, whether the fixes are in one repository or in several, with no limit on how many. Each repository's fix is listed beneath it and the Task names every repository it touches. The Task's own text says what the rule asks, how many fixes that is and where they are. It never repeats the instruction of one of its fixes, because those fixes have different causes: each fix keeps its own text beneath the Task.
 4. **Anything else: one Task for each fix.**
 
 A Task counts once, at the highest severity among its fixes.
@@ -53,7 +53,7 @@ The files for tools keep their own field names (`severity`, `rule_id`, `site_id`
 
 ### The ticket file
 
-`csv/tickets.csv` has one row for each Task and the columns Title, Description, Priority, Labels, Estimate, Task id, Fix ids, Places and Place list. Places counts the places of the ticket. Place list names the first 50, then points to the All problems sheet. Task id names the ticket's row on the Tasks sheet. Fix ids lists the Fix id of each fix the Task covers, one to a line, and each is a value to filter the All problems sheet on. A ticket of one fix carries that fix's own text. A ticket of several fixes says what to do once, then lists each fix with its severity, its places and its fix order, and every rule the ticket closes. Its priority is the highest among its fixes. Priority is Highest, High, Medium or Low. Estimate is text, not a duration. A place ruled out or accepted as a risk is on no ticket. `README.txt` gives the column mapping for each of the three trackers.
+`csv/tickets.csv` has one row for each Task and the columns Title, Description, Priority, Labels, Estimate, Task id, Fix ids, Places and Place list. Places counts the places of the ticket. Place list names the first 50, then points to the All problems sheet. Task id names the ticket's row on the Tasks sheet. Fix ids lists the Fix id of each fix the Task covers, one to a line, and each is a value to filter the All problems sheet on. A ticket of one fix carries that fix's own text. A ticket of several fixes says what to do once, names every repository it touches, then lists each fix with its severity, its places, its fix order and that fix's own instruction, and every rule the ticket closes. Its priority is the highest among its fixes. Estimate, for a ticket of one fix, is the estimate for one place. For a ticket of several fixes it is the total over its fixes, one estimate for each fix, with the fixes that have no estimate counted apart. Priority is Highest, High, Medium or Low. Estimate is text, not a duration. A place ruled out or accepted as a risk is on no ticket. `README.txt` gives the column mapping for each of the three trackers.
 
 ## The workbook, sheet by sheet
 
@@ -101,7 +101,7 @@ The PDF is a summary. Its outline has sixteen sections, in this order:
 6. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean. These count problems (places); the cover counts Tasks.
 7. **Severity by effort matrix.** How many problems sit at each severity and effort.
 8. **The most serious problems.** The places reviewed in person, worst first, at most eight: what is wrong, where, what to do and the effort. A line points to the Fix plan sheet for the rest.
-9. **Tasks.** A sentence that ties the Tasks to the Fixes they cover, then one line for each critical or high Task, grouped by area, with its severity, the fixes and places it covers and its fix order (at most 150 lines, then a line pointing to the Tasks sheet), then the medium and low Tasks counted by repo and area. A Task whose fixes are in several repos is counted once, under "Several repos". Every Task is a row of the Tasks sheet and a ticket.
+9. **Tasks.** A sentence that ties the Tasks to the Fixes they cover, then one line for each critical or high Task, grouped by area, with its severity, the fixes and places it covers, every repo it touches and its fix order (at most 150 lines, then a line pointing to the Tasks sheet), then the medium and low Tasks counted by repo and area. A Task whose fixes are in several repos is counted once, under "Several repos". Every Task is a row of the Tasks sheet and a ticket.
 10. **Your conventions.** The conventions followed consistently and the departures from them.
 11. **What is healthy.** The rules that came back clean, at most 25.
 12. **Dependencies.** The most serious dependency advisories, at most five, with the rest on the Dependencies sheet.
@@ -143,7 +143,7 @@ A place below the line is not left unchecked. The engine checked it against the 
 
 ## What changed in the layout
 
-Tasks became the top level of the package. The ticket file has one ticket for each Task where it had one for each fix, and its Fix id column is now two columns, Task id and Fix ids. The workbook has a Tasks sheet before the Fix plan, the PDF's "The other fixes" section is the Tasks section and a Key terms page follows the executive summary. `json/inspection.json` has a `tasks` list and its `counts` object a `tasks` entry. Packages exported before this change no longer pass `camerata release-gate`, because the gate holds every one of these to the others.
+Tasks became the top level of the package. The ticket file has one ticket for each Task where it had one for each fix, and its Fix id column is now two columns, Task id and Fix ids. The workbook has a Tasks sheet before the Fix plan, the PDF's "The other fixes" section is the Tasks section and a Key terms page follows the executive summary. `json/inspection.json` has a `tasks` list and its `counts` object a `tasks` entry. The manifest states the new schema versions: `inspection/1.1` for `json/inspection.json` (the list and the counts were added) and `tickets/2.0` for `csv/tickets.csv` (its columns changed). The other files stay at 1.0. Packages exported before this change no longer pass `camerata release-gate`, because the gate holds every one of these to the others.
 
 The whole inspection moved from `findings.json` at the top level to `json/inspection.json`, and `decisions.json` moved to `json/decisions.json`. Every JSON file is now in `json/`, and only `manifest.json` and `README.txt` stay at the top level beside the PDF and the workbook. The manifest lists `json/inspection.json` with the schema version `inspection/1.0` (it was `findings/1.0`). Packages exported before this change no longer pass `camerata release-gate`, because the gate looks for the files at their new paths.
 
@@ -160,16 +160,16 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Term | Plain meaning |
 |---|---|
 | Task | One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each Task is one ticket. |
-| Fix | One change that clears a set of problems with the same cause in one repository. |
+| Fix | One change that clears a set of problems with the same cause in one repo. |
 | Problem | Something wrong that we found at one place in your code. |
 | Place | One file and line, or one whole file, where a problem was seen. |
 | Rule | One thing we looked for in your code. |
 | Severity | How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low. |
 | Fix order | When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time. |
-| Needs a decision | A reviewer must rule on the problem before you act on it. |
+| Needs a decision | A person who reviews the report must decide whether this is a real problem before you act on it. |
 | Ruled out | Looked at and found not to be a problem. The reason is written down. |
 | Dependency advisory | A dependency is a package your code uses. An advisory is a published warning about a weakness in one. |
-| Development-only | An advisory in a package used only to build or test your code, not to run it. It is rated one level lower, never below Low, unless it is malware or the package runs a script when it is installed. |
+| Development-only | An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, with the original still shown. It is never lowered for malware or for packages that run install scripts. |
 | Confidence | How sure the review is that a problem is real. |
 
 **Every term.**
@@ -226,7 +226,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Carried from an earlier inspection | A problem carried forward unchanged because only changed files were inspected again. The column holds the earlier commit. | The Carried from column |
 | Carried from | The commit of the earlier inspection a problem was carried forward from. Blank when it was found this time. | The technical columns of All problems |
 | Dependency advisory | A published vulnerability in a package you depend on. | The Dependencies sheet |
-| Development-only | An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level, never below Low. An advisory for malware, or in a package that runs a script when it is installed, is not lowered. | The Dependencies sheet |
+| Development-only | An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is never lowered for a malware advisory or for a package that runs install scripts. | The Dependencies sheet |
 | Status | The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools. | The technical columns of All problems |
 | Place id | A short code that names one place. It is the same in every file of this package. | The technical columns |
 | Fix id | A code that names one fix. It matches a row of the Fix plan. | The technical columns |

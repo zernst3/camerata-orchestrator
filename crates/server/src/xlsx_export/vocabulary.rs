@@ -754,6 +754,54 @@ pub fn lint_task_what_to_do(tool: &str, command: &str) -> String {
     )
 }
 
+/// What to do for a Task of one rule in several Fixes: the rule, how many Fixes and where, and
+/// where each Fix's own instruction is. The Fixes have different causes, so the Task never
+/// repeats the instruction of one of them.
+pub fn same_rule_task_what_to_do(rule_title: &str, fixes: usize, repos: &[String]) -> String {
+    use crate::report_export::counts_prose::noun;
+    let named: Vec<&str> = repos
+        .iter()
+        .map(String::as_str)
+        .filter(|r| !r.is_empty())
+        .collect();
+    let place = match named.as_slice() {
+        [] => String::new(),
+        [one] => format!(" in {one}"),
+        many => format!(
+            " in {} ({})",
+            noun(many.len(), "repo", "repos"),
+            many.join("; ")
+        ),
+    };
+    format!(
+        "Bring the code in line with this rule: {rule_title}. It is broken in {}{place}. Each Fix \
+         has its own cause and its own {H_WHAT_TO_DO} text, listed with the Fix and on the \
+         {FIX_PLAN} sheet.",
+        noun(fixes, "Fix", "Fixes")
+    )
+}
+
+/// The Estimate of a ticket of several Fixes: the total over its Fixes, one estimate for each
+/// Fix that has one, with the Fixes that have none counted apart. `None` hours when no Fix of it
+/// is estimated.
+pub fn task_estimate(hours: Option<(u32, u32)>, estimated: usize, not_estimated: usize) -> String {
+    use crate::report_export::counts_prose::noun;
+    let Some((low, high)) = hours else {
+        return "not estimated this run".to_string();
+    };
+    let mut text = format!(
+        "{low} to {high} hours in total for {}",
+        noun(estimated, "Fix", "Fixes")
+    );
+    if not_estimated > 0 {
+        text.push_str(&format!(
+            "; {} not estimated this run",
+            noun(not_estimated, "more Fix is", "more Fixes are")
+        ));
+    }
+    text
+}
+
 /// The line of a ticket that introduces the Fixes its Task covers.
 pub fn task_covers_line() -> String {
     format!("This {TASK} covers these Fixes:")
@@ -793,15 +841,25 @@ pub fn task_places_line(places: usize) -> String {
     )
 }
 
-/// What one Task covers, as its line in the PDF says it: "14 Fixes, 212 places", then "in 3 repos"
-/// when its Fixes are in several.
-pub fn task_covers(fixes: usize, places: usize, repos: usize) -> String {
+/// What one Task covers, as its line in the PDF says it: "14 Fixes, 212 places in acme/web", or
+/// "in 3 repos (acme/api; acme/web; acme/worker)" when its Fixes are in several. Every repo the
+/// Task touches is named.
+pub fn task_covers(fixes: usize, places: usize, repos: &[String]) -> String {
     use crate::report_export::counts_prose::noun;
     let base = format!("{}, {}", noun(fixes, "Fix", "Fixes"), places_count(places));
-    if repos > 1 {
-        format!("{base} in {}", noun(repos, "repo", "repos"))
-    } else {
-        base
+    let named: Vec<&str> = repos
+        .iter()
+        .map(String::as_str)
+        .filter(|r| !r.is_empty())
+        .collect();
+    match named.as_slice() {
+        [] => base,
+        [one] => format!("{base} in {one}"),
+        many => format!(
+            "{base} in {} ({})",
+            noun(many.len(), "repo", "repos"),
+            many.join("; ")
+        ),
     }
 }
 
@@ -981,7 +1039,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers.",
         "Fix plan; the Fixes row on Start here; the Fix column on All problems",
     )
-    .key(2, "One change that clears a set of problems with the same cause in one repository."),
+    .key(2, "One change that clears a set of problems with the same cause in one repo."),
     e(
         "Covers",
         "What a Fix covers: the places still to fix and, for a package upgrade, the advisories still to fix.",
@@ -1172,7 +1230,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do.",
         "The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan",
     )
-    .key(8, "A reviewer must rule on the problem before you act on it."),
+    .key(8, "A person who reviews the report must decide whether this is a real problem before you act on it."),
     e(
         "Ruled out",
         "Looked at and not a problem. The reason is on the Ruled out sheet.",
@@ -1277,10 +1335,10 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(10, "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."),
     e(
         DEVELOPMENT_ONLY,
-        "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level, never below Low. An advisory for malware, or in a package that runs a script when it is installed, is not lowered.",
+        "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is never lowered for a malware advisory or for a package that runs install scripts.",
         "The Dependencies sheet",
     )
-    .key(11, "An advisory in a package used only to build or test your code, not to run it. It is rated one level lower, never below Low, unless it is malware or the package runs a script when it is installed."),
+    .key(11, "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, with the original still shown. It is never lowered for malware or for packages that run install scripts."),
     e(
         "Status",
         "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools.",
@@ -2322,9 +2380,23 @@ mod tests {
         for word in [FIX_ORDER_FIRST, FIX_ORDER_NEXT, FIX_ORDER_LATER] {
             assert!(plain("Fix order").contains(word), "{word}");
         }
+        // The #692 ruling, each part of it.
         let dev = plain(DEVELOPMENT_ONLY);
-        assert!(dev.contains("one level lower") && dev.contains("never below Low"));
-        assert!(dev.contains("malware") && dev.contains("script"));
+        assert!(dev.contains("lowered one level") && dev.contains("never below Low"));
+        assert!(dev.contains("original still shown"));
+        assert!(dev.contains("never lowered for malware") && dev.contains("install scripts"));
+        // One word for a repository across the key terms, and the plain one.
+        for (term, text) in key_terms() {
+            assert!(
+                !text.contains("repositor") && !text.contains("codebase"),
+                "{term}: {text}"
+            );
+        }
+        assert!(plain("Fix").contains("one repo"));
+        // Needs a decision says who decides, in plain words.
+        assert!(
+            plain("Needs a decision").starts_with("A person who reviews the report must decide")
+        );
     }
 
     /// The docs block states the key terms first, from the same list.

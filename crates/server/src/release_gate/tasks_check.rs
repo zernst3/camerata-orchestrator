@@ -18,7 +18,9 @@
 //!    upgrade Fix of one repository and nothing else, a Task of one rule holds several Fixes that
 //!    all have rows of that rule, a Task of tool-fixable lint holds only rows that one tool found
 //!    in one repository, and a Task of one Fix has that Fix's id.
-//! 5. The PDF's Tasks section: its sentence is the one rebuilt from the counts, it lists the
+//! 5. A Task is as severe as its worst Fix, from the rows: the Severity of its row on the Tasks
+//!    sheet, the Priority of its ticket and the severity of its line in the PDF all say so.
+//! 6. The PDF's Tasks section: its sentence is the one rebuilt from the counts, it lists the
 //!    critical and high Tasks (each a ticket, at the severity and the order its Fixes give) and
 //!    its roll-up counts the medium and low Tasks, all of them.
 
@@ -49,6 +51,27 @@ fn ids_of(cell: &str) -> Vec<String> {
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_string)
+        .collect()
+}
+
+/// The severity names by rank, and the Priority a ticket prints for each.
+const SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low"];
+const PRIORITIES: [&str; 4] = ["Highest", "High", "Medium", "Low"];
+
+/// The Priority of each ticket, in the file's order.
+fn ticket_priorities(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
+    let headers = reader.headers().map_err(|e| e.to_string())?.clone();
+    let col = headers
+        .iter()
+        .position(|h| h == "Priority")
+        .ok_or_else(|| "the tickets file has no \"Priority\" column".to_string())?;
+    reader
+        .records()
+        .map(|r| {
+            r.map(|r| r.get(col).unwrap_or("").to_string())
+                .map_err(|e| e.to_string())
+        })
         .collect()
 }
 
@@ -291,6 +314,70 @@ pub(super) fn problems(
         }
     }
 
+    // 5. A Task is as severe as its worst Fix. The rank of a Fix is the gate's own reading of its
+    // rows still to change (0 critical to 3 low); a Task's is the worst among its Fixes.
+    let mut rank_of_fix: BTreeMap<String, usize> = BTreeMap::new();
+    for r in open_rows.iter().chain(open_deps.iter()) {
+        let rank = SEVERITIES
+            .iter()
+            .position(|s| *s == text(r, "severity").to_ascii_lowercase())
+            .unwrap_or(3);
+        let slot = rank_of_fix.entry(text(r, "fix_id")).or_insert(rank);
+        *slot = (*slot).min(rank);
+    }
+    let rank_of_task: BTreeMap<&str, usize> = tickets
+        .iter()
+        .map(|(id, fixes)| {
+            (
+                id.as_str(),
+                fixes
+                    .iter()
+                    .map(|f| rank_of_fix.get(f).copied().unwrap_or(3))
+                    .min()
+                    .unwrap_or(3),
+            )
+        })
+        .collect();
+    match ticket_priorities(csv) {
+        Ok(priorities) => {
+            for ((id, _), said) in tickets.iter().zip(&priorities) {
+                let expected = PRIORITIES[rank_of_task[id.as_str()]];
+                if said != expected {
+                    out.push(problem(
+                        TICKETS_CSV,
+                        &format!("ticket {id}"),
+                        format!(
+                            "the ticket's Priority is {said:?} and its Fixes give {expected:?}"
+                        ),
+                    ));
+                }
+            }
+        }
+        Err(e) => out.push(problem(TICKETS_CSV, "rows", e)),
+    }
+    if let Some(stem) = super::consistency::package_stem(entries) {
+        let xlsx_name = camerata_api_types::package_paths::workbook_name(&stem);
+        if let Some(Ok(rows)) = entries
+            .get(&xlsx_name)
+            .map(|xlsx| two_columns(xlsx, v::TASKS, v::H_TASK_ID, v::H_SEVERITY))
+        {
+            for (id, said) in rows {
+                let expected = rank_of_task.get(id.as_str()).map(|r| SEVERITIES[*r]);
+                if Some(said.to_ascii_lowercase().as_str()) != expected {
+                    out.push(problem(
+                        &xlsx_name,
+                        &format!("sheet \"{}\", {id}", v::TASKS),
+                        format!(
+                            "the row's {} is {said:?} and its Fixes give {:?}",
+                            v::H_SEVERITY,
+                            expected.unwrap_or_default()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
     // 4. A Task is what its kind says, from the rows.
     let dependency_fixes: BTreeMap<String, String> = open_deps
         .iter()
@@ -401,7 +488,7 @@ pub(super) fn problems(
         }
     }
 
-    // 5. The PDF's Tasks section.
+    // 6. The PDF's Tasks section.
     let section = &report.tasks;
     let expected_cover = if want.tasks.total == 0 {
         String::new()
@@ -447,15 +534,20 @@ pub(super) fn problems(
             ));
             continue;
         };
-        if !matches!(
-            line.severity.to_ascii_lowercase().as_str(),
-            "critical" | "high"
-        ) {
+        // The line states the severity the Task's Fixes give, and only a critical or high Task
+        // has a line.
+        let expected = rank_of_task
+            .get(line.task_id.as_str())
+            .map(|r| SEVERITIES[*r])
+            .unwrap_or_default();
+        if line.severity.to_ascii_lowercase() != expected
+            || !matches!(expected, "critical" | "high")
+        {
             out.push(problem(
                 "PDF data",
                 &at,
                 format!(
-                    "the line is {:?}; only critical and high are listed",
+                    "the line is {:?} and its Fixes give {expected:?}; only critical and high are listed",
                     line.severity
                 ),
             ));

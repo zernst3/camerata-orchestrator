@@ -211,20 +211,22 @@ fn site_line(s: &super::subgroups::SiteFact) -> String {
     }
 }
 
-/// The largest effort among `fixes`, or empty when none is estimated.
-fn largest_effort(fixes: &[&FixFacts]) -> String {
-    let rank = |e: &str| match e {
-        "high" => 3,
-        "medium" => 2,
-        "low" => 1,
-        _ => 0,
-    };
-    fixes
-        .iter()
-        .map(|g| g.effort.as_str())
-        .max_by_key(|e| rank(e))
-        .unwrap_or_default()
-        .to_string()
+/// The Estimate of a ticket of several Fixes: the total over its Fixes, one estimate for each Fix
+/// that has one. The largest alone would understate the work.
+fn total_estimate(fixes: &[&FixFacts]) -> String {
+    let (mut low, mut high, mut estimated) = (0, 0, 0);
+    for g in fixes {
+        if let (Some((lo, hi)), _) = crate::report_export::effort_hours_bounds(Some(&g.effort)) {
+            low += lo;
+            high += hi;
+            estimated += 1;
+        }
+    }
+    v::task_estimate(
+        (estimated > 0).then_some((low, high)),
+        estimated,
+        fixes.len() - estimated,
+    )
 }
 
 /// The ticket of a Task of several Fixes: what to do once, then every Fix it covers with its
@@ -244,11 +246,16 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             } else {
                 String::new()
             };
-            format!(
+            let mut line = format!(
                 "- {}, {}",
                 v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.open_site_total),
                 v::fix_class_label(g.class)
-            )
+            );
+            // The Fix's own instruction, under the Fix: it is this Fix's, not the Task's.
+            if !g.fix.is_empty() && g.fix != task.what_to_do {
+                line.push_str(&format!("\n  {}: {}", v::H_WHAT_TO_DO, g.fix));
+            }
+            line
         })
         .collect();
     description.push(format!("{}\n{}", v::task_covers_line(), listed.join("\n")));
@@ -266,10 +273,9 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
         }
     }
     description.push(format!("{}\n{}", v::TICKET_CLOSES, closes.join("\n")));
-    if let [repo] = task.repos.as_slice() {
-        if !repo.is_empty() {
-            description.push(v::repository_line(repo));
-        }
+    // Every repository the Task touches is named.
+    for repo in task.repos.iter().filter(|r| !r.is_empty()) {
+        description.push(v::repository_line(repo));
     }
     description.push(v::task_places_line(task.places));
     let mut labels = vec!["camerata".to_string()];
@@ -313,7 +319,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
         description.join("\n\n"),
         priority_of(&task.severity).to_string(),
         labels.join(","),
-        estimate_of(&largest_effort(&fixes), task.places),
+        total_estimate(&fixes),
         task.id.clone(),
         fixes
             .iter()

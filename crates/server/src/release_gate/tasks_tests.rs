@@ -66,8 +66,8 @@ fn advisory(repo: &str, lockfile: &str, package: &str, severity: &str) -> Findin
 /// Two repositories with something for every rule:
 ///
 /// * rule 1: two advisories in acme/web and one in acme/api;
-/// * rule 2: SYN-A-1 in both repositories (one Fix for each, #612);
-/// * rule 3: three eslint rules its auto-fix rewrites in acme/web, and one ruff rule in acme/api;
+/// * rule 2: three eslint rules its auto-fix rewrites in acme/web, and one ruff rule in acme/api;
+/// * rule 3: SYN-A-1 in both repositories (one Fix for each, #612);
 /// * rule 4: SYN-Z-1 in acme/api alone, and an eslint rule its auto-fix does not rewrite.
 fn every_rule_report() -> crate::onboard::ScanReport {
     let mut report = scan_report();
@@ -192,7 +192,7 @@ fn rule_1_the_dependency_upgrades_of_a_repository_are_one_task() {
 }
 
 #[test]
-fn rule_2_the_same_rule_in_several_repositories_is_one_task_with_each_fix_beneath_it() {
+fn rule_3_the_same_rule_in_several_repositories_is_one_task_with_each_fix_beneath_it() {
     let (entries, _) = released();
     let tasks = tasks_by_kind(&entries);
     let same = &tasks["same_rule"];
@@ -222,7 +222,7 @@ fn rule_2_the_same_rule_in_several_repositories_is_one_task_with_each_fix_beneat
 }
 
 #[test]
-fn rule_3_tool_fixable_lint_is_one_task_for_each_repository_and_tool() {
+fn rule_2_tool_fixable_lint_is_one_task_for_each_repository_and_tool() {
     let (entries, _) = released();
     let tasks = tasks_by_kind(&entries);
     let lint = &tasks["tool_fixable_lint"];
@@ -267,6 +267,170 @@ fn rule_4_anything_else_is_one_task_for_each_fix() {
     assert!(
         one.iter().any(|t| t["id"] == no_eval.as_str()),
         "a lint rule the tool does not rewrite by itself keeps its own Task"
+    );
+}
+
+/// The owner's ruling of 2026-11-30: tool-fixable lint is drawn before the same rule. `semi` is
+/// found by eslint in both repos, so it is two Tasks, one for each repo, and never one Task of
+/// the rule across the two.
+#[test]
+fn a_tool_fixable_lint_rule_in_two_repos_is_two_tasks() {
+    let mut report = scan_report();
+    report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
+    report.findings = vec![
+        lint("acme/web", "eslint", "semi", "src/a.js", 1),
+        lint("acme/api", "eslint", "semi", "src/a.js", 1),
+        lint("acme/api", "eslint", "quotes", "src/b.js", 2),
+    ];
+    let (entries, report) = entries_of(package_for(report));
+    let tasks = tasks_by_kind(&entries);
+    assert!(!tasks.contains_key("same_rule"), "{tasks:?}");
+    let lint_tasks = &tasks["tool_fixable_lint"];
+    let titles: BTreeSet<&str> = lint_tasks
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        BTreeSet::from([
+            "Apply the eslint configuration with auto-fix in acme/api",
+            "Apply the eslint configuration with auto-fix in acme/web"
+        ])
+    );
+    assert_eq!(report.counts.tasks.total, 2);
+    assert_eq!(report.counts.fixes.to_do, 3, "the Fix count is unchanged");
+    let problems = counts_problems(&entries, &report);
+    assert!(problems.is_empty(), "{}", messages(&problems));
+}
+
+/// A Task of one rule speaks for the rule, never with one Fix's instruction: its ticket says what
+/// the rule asks, how many Fixes and which repos, then lists each Fix with that Fix's own text.
+/// Its Estimate is the total over its Fixes.
+#[test]
+fn a_ticket_of_one_rule_names_every_repo_and_lists_each_fixs_own_text() {
+    let mut report = every_rule_report();
+    for f in report
+        .findings
+        .iter_mut()
+        .filter(|f| f.rule_id == "SYN-A-1")
+    {
+        f.fix_specific = Some(format!("Own instruction for {}.", f.repo));
+        f.effort = Some(
+            if f.repo == "acme/web" {
+                "medium"
+            } else {
+                "low"
+            }
+            .to_string(),
+        );
+    }
+    let (entries, _) = entries_of(package_for(report));
+    let same = tasks_by_kind(&entries)["same_rule"][0].clone();
+    let ticket = tickets(&entries)
+        .into_iter()
+        .find(|t| t[v::H_TASK_ID] == same["id"].as_str().unwrap())
+        .expect("the ticket of the rule's Task");
+    let description = &ticket["Description"];
+    let first = description.split("\n\n").next().unwrap();
+    assert!(
+        first.contains("Bring the code in line with this rule"),
+        "the Task's own wording is the rule's: {first}"
+    );
+    assert!(first.contains("2 Fixes"), "{first}");
+    assert!(
+        first.contains("acme/api") && first.contains("acme/web"),
+        "every repo is named: {first}"
+    );
+    assert!(
+        !first.contains("Own instruction"),
+        "one Fix's instruction is never the Task's: {first}"
+    );
+    for id in fix_ids(&same) {
+        assert!(description.contains(&id), "{id}: {description}");
+    }
+    assert!(
+        description.contains("Repository: acme/api")
+            && description.contains("Repository: acme/web"),
+        "{description}"
+    );
+    // The same wording is the Task's What to do on the Tasks sheet, and its repos are listed.
+    let grid = sheet(&entries, v::TASKS);
+    let at = column(&grid, v::H_TASK_ID)
+        .iter()
+        .position(|id| *id == same["id"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        &column(&grid, v::H_WHAT_TO_DO)[at],
+        first.trim_start_matches("What to do: ")
+    );
+    let repos = &column(&grid, v::H_REPO)[at];
+    assert!(
+        repos.contains("acme/api") && repos.contains("acme/web"),
+        "{repos}"
+    );
+    // The Estimate is a total over the Fixes, never the largest alone.
+    assert!(
+        ticket["Estimate"].contains("hours in total for"),
+        "{}",
+        ticket["Estimate"]
+    );
+}
+
+#[test]
+fn the_estimate_of_several_fixes_is_their_total_and_says_what_is_not_estimated() {
+    // Low is 2 to 4 hours and medium 8 to 16: two Fixes are 10 to 20 in total.
+    assert_eq!(
+        v::task_estimate(Some((10, 20)), 2, 0),
+        "10 to 20 hours in total for 2 Fixes"
+    );
+    assert_eq!(
+        v::task_estimate(Some((2, 4)), 1, 2),
+        "2 to 4 hours in total for 1 Fix; 2 more Fixes are not estimated this run"
+    );
+    assert_eq!(v::task_estimate(None, 0, 3), "not estimated this run");
+}
+
+#[test]
+fn the_pdf_line_of_a_task_names_every_repo_it_touches() {
+    let (_, report) = released();
+    let lines: Vec<_> = report.tasks.groups.iter().flat_map(|g| &g.lines).collect();
+    let same = lines
+        .iter()
+        .find(|l| l.repos.len() == 2)
+        .expect("the Task of the rule found in both repos is high, so it has a line");
+    assert!(
+        same.covers.contains("in 2 repos (acme/api; acme/web)"),
+        "{}",
+        same.covers
+    );
+    let upgrades = lines.iter().find(|l| l.repos.len() == 1).unwrap();
+    assert!(
+        upgrades.covers.ends_with("in acme/web"),
+        "{}",
+        upgrades.covers
+    );
+}
+
+/// The manifest's schema versions moved with the layout: the inspection file gained the tasks
+/// list (1.1) and the tickets file changed its columns (2.0).
+#[test]
+fn the_manifest_states_the_new_schema_versions() {
+    let (entries, _) = released();
+    let manifest: Value = serde_json::from_slice(&entries["manifest.json"]).unwrap();
+    let version = |path: &str| {
+        manifest["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == path)
+            .unwrap_or_else(|| panic!("no {path} in the manifest"))["schema_version"]
+            .clone()
+    };
+    assert_eq!(version(INSPECTION), "inspection/1.1");
+    assert_eq!(version(TICKETS), "tickets/2.0");
+    assert_eq!(
+        version(camerata_api_types::package_paths::ALL_FINDINGS_JSON),
+        "all-findings/1.0"
     );
 }
 
@@ -584,6 +748,39 @@ fn the_gate_refuses_a_task_stated_worse_or_better_than_its_fixes() {
 }
 
 #[test]
+fn the_gate_refuses_a_ticket_priority_that_is_not_its_fixes_severity() {
+    let (mut entries, report) = released();
+    edit_ticket(&mut entries, is_eslint_ticket, "Priority", |p| {
+        assert_eq!(p, "Low", "anti-vacuity");
+        "Highest".to_string()
+    });
+    let problems = counts_problems(&entries, &report);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.file == TICKETS && p.message.contains("Priority")),
+        "{}",
+        messages(&problems)
+    );
+}
+
+#[test]
+fn the_gate_refuses_a_pdf_task_line_stated_worse_than_its_fixes() {
+    let (entries, mut report) = released();
+    let line = &mut report.tasks.groups[0].lines[0];
+    assert_eq!(line.severity, "High", "anti-vacuity");
+    line.severity = "Critical".to_string();
+    let problems = counts_problems(&entries, &report);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.file == "PDF data" && p.message.contains("its Fixes give \"high\"")),
+        "{}",
+        messages(&problems)
+    );
+}
+
+#[test]
 fn the_gate_refuses_a_lint_task_that_holds_a_row_no_tool_found() {
     let (mut entries, report) = released();
     // The Fix of SYN-Z-1 is moved under the ruff Task, in the list, the tickets and the sheet
@@ -706,7 +903,12 @@ fn the_word_is_written_once_and_every_surface_is_built_from_it() {
         "release_gate/tasks_check.rs",
     ] {
         let text = std::fs::read_to_string(root.join(file)).unwrap();
-        for (n, line) in text.lines().enumerate() {
+        // The file's own tests may spell the word in what they assert; the code above them may not.
+        for (n, line) in text
+            .lines()
+            .enumerate()
+            .take_while(|(_, line)| !line.starts_with("#[cfg(test)]"))
+        {
             let code = line.split("//").next().unwrap_or_default();
             assert!(
                 !code.contains("\"Task") && !code.contains("Task\"") && !code.contains(" Task "),

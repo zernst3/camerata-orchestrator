@@ -548,3 +548,54 @@ fn a_fix_in_no_task_or_in_two_breaks_the_identity() {
         vec!["the Fixes to do are not each in exactly one Task"]
     );
 }
+
+/// #690: the PDF's Tasks section lists at most `PDF_MAX_TASK_LINES` critical or high Tasks and
+/// counts the rest in a line that points at the Tasks sheet. Medium and low Tasks are never
+/// listed: they are counted in the roll-up.
+#[test]
+fn the_tasks_section_caps_its_lines_and_counts_the_rest() {
+    use crate::xlsx_export::vocabulary as v;
+    let line = |i: usize, severity: &str| TaskLineJson {
+        task_id: format!("task-{i:04}"),
+        title: format!("Title {i}"),
+        severity: severity.to_string(),
+        area: format!("Area {}", i % 3),
+        fixes: 1,
+        repos: vec!["acme/web".to_string()],
+        covers: v::task_covers(1, 1, &["acme/web".to_string()]),
+        fix_order: v::FIX_ORDER_FIRST.to_string(),
+    };
+    let over = 7;
+    let mut tasks: Vec<TaskLineJson> = (0..PDF_MAX_TASK_LINES + over)
+        .map(|i| line(i, if i % 2 == 0 { "Critical" } else { "High" }))
+        .collect();
+    tasks.extend((0..5).map(|i| line(10_000 + i, if i < 2 { "Medium" } else { "Low" })));
+    let mut counts = ReportCounts::default();
+    counts.tasks.total = tasks.len();
+    counts.fixes.to_do = tasks.len();
+    let section = super::tasks_section_of(tasks, &counts);
+    let printed: usize = section.groups.iter().map(|g| g.lines.len()).sum();
+    assert_eq!(printed, PDF_MAX_TASK_LINES);
+    assert_eq!(section.shown, PDF_MAX_TASK_LINES);
+    assert_eq!(section.more_line, v::more_in_sheet(over, v::TASKS));
+    assert!(
+        section.more_line.starts_with("and 7 more in the "),
+        "{}",
+        section.more_line
+    );
+    // The first Tasks of the plan are the ones printed, in order.
+    assert_eq!(section.groups[0].lines[0].task_id, "task-0000");
+    // The medium and low Tasks are counted, never listed.
+    assert_eq!(section.rolled_up, 5);
+    assert_eq!(section.rollup.len(), 1);
+    let (medium, low): (usize, usize) = section.rollup[0]
+        .areas
+        .iter()
+        .fold((0, 0), |(m, l), a| (m + a.medium, l + a.low));
+    assert_eq!((medium, low), (2, 3));
+    // At the cap exactly, nothing is left to count.
+    let exact: Vec<TaskLineJson> = (0..PDF_MAX_TASK_LINES).map(|i| line(i, "High")).collect();
+    let section = super::tasks_section_of(exact, &counts);
+    assert_eq!(section.shown, PDF_MAX_TASK_LINES);
+    assert_eq!(section.more_line, "");
+}

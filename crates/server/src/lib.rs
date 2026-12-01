@@ -4755,7 +4755,9 @@ pub fn product_export_readme(
          \x20 the ticket addresses, one to a line. To import the file:\n\
          \x20 - Jira: map {title} to Summary, {description} to Description, {priority} to Priority\n\
          \x20   (Highest, High, Medium or Low), {labels} to Labels (split on commas) and {place_list} to\n\
-         \x20   any text field. {estimate} is text, not a duration.\n\
+         \x20   any text field. {estimate} is text, not a duration: for one fix it is the estimate\n\
+         \x20   for one place, and for a ticket of several fixes it is the total over its fixes,\n\
+         \x20   one estimate for each fix.\n\
          \x20 - Linear: {title}, {description} and {labels} map to the fields of the same name.\n\
          \x20   {priority} maps as Highest to Urgent, High to High, Medium to Medium and Low to\n\
          \x20   Low.\n\
@@ -5275,7 +5277,17 @@ fn manifest_file_facts(path: &str) -> (String, Option<String>) {
         || path == DECISIONS_JSON
     {
         let dataset = base.trim_end_matches(".csv").trim_end_matches(".json");
-        Some(format!("{dataset}/1.0"))
+        // #690: the inspection file gained the `tasks` list and `counts.tasks` (an addition,
+        // 1.1), and the tickets file is one row for each Task with Task id and Fix ids columns
+        // where it had Fix id (a breaking column change, 2.0).
+        let version = if path == INSPECTION_JSON {
+            "1.1"
+        } else if path == TICKETS_CSV {
+            "2.0"
+        } else {
+            "1.0"
+        };
+        Some(format!("{dataset}/{version}"))
     } else {
         None
     };

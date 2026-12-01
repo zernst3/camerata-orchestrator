@@ -1398,7 +1398,7 @@ pub(crate) fn pdf_sections(
                 area: t.area.clone(),
                 fixes: t.fixes.len(),
                 repos: t.repos.clone(),
-                covers: vocabulary::task_covers(t.fixes.len(), t.places, t.repos.len()),
+                covers: vocabulary::task_covers(t.fixes.len(), t.places, &t.repos),
                 fix_order: vocabulary::fix_class_label(t.class).to_string(),
             })
             .collect::<Vec<_>>();
