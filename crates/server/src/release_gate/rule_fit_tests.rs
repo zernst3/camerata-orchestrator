@@ -418,7 +418,8 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
     report.findings.extend([
         row(RULE, "src/list.rs", 61, "The list query returns every row"),
         Finding {
-            // The same area as the library rule, so the scorecard compares one area.
+            // The same area as the library rule, so the scorecard compares one area. The area
+            // the row does NOT share with its rule is pinned by the scorecard test below.
             category: crate::ai_audit::categorize_rule_id(RULE),
             ..row(MADE_UP, "src/list.rs", 40, "The orders query has no limit")
         },
@@ -630,4 +631,141 @@ fn a_fitted_row_with_an_absorbed_place_of_its_own_name_lists_the_made_up_id_once
         .expect("the fitted row")[col];
     assert_eq!(ids.matches(MADE_UP).count(), 1, "{ids}");
     assert!(ids.starts_with(RULE), "{ids}");
+}
+
+/// #696 round 4: the PDF scorecard counts a fitted rule in the rule's OWN area, not in the area
+/// of the made-up row. The fitted row is the only row of the rule, the rule is on the checklist,
+/// the row's category differs from the rule's area and a real corpus is passed. The area of the
+/// rule has one fewer clean rule than the same report with no rows, and the Rules checked sheet
+/// says the same: the rule found the place.
+#[test]
+fn the_pdf_scorecard_counts_a_fitted_rule_in_the_rules_own_area() {
+    use crate::report_export::{apply_overlay, category_for};
+    use crate::xlsx_export::vocabulary as v;
+    const RULE: &str = "ARCH-UNBOUNDED-QUERY-1";
+    const MADE_UP: &str = "AI-PAGINATION-ABSENT";
+    let mut corpus = camerata_rules::RuleSet::default();
+    corpus.push(camerata_rules::bare_rule(RULE, "api-layer"));
+    let area = category_for(RULE, Some(&corpus));
+    let mut report = scan_report();
+    report.provenance.audited_rule_ids = vec![RULE.to_string()];
+    let none = report.clone();
+    let fitted_row = Finding {
+        category: Some("performance".to_string()),
+        ..row(MADE_UP, "src/list.rs", 40, "The orders query has no limit")
+    };
+    assert_ne!(
+        crate::report_export::category_for_finding(&fitted_row, Some(&corpus)),
+        area,
+        "the row's own area differs from the rule's"
+    );
+    report.findings.push(fitted_row);
+    report.assign_site_keys();
+    let mut block = RuleFitBlock::default();
+    block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
+    crate::rule_fit::finish(&mut report, block);
+    let options = client_options();
+    let clean_in_area = |r: &ScanReport| {
+        let reviewed = apply_overlay(&r.clone().seal(), &[], &[], &[]);
+        let json = build_report_json(&reviewed, Some(&corpus), &options);
+        json.scorecard
+            .rows
+            .iter()
+            .find(|row| row.category == area)
+            .unwrap_or_else(|| panic!("no scorecard row for {area}"))
+            .clean_rules
+    };
+    assert_eq!(clean_in_area(&none), 1, "the rule is clean with no rows");
+    assert_eq!(
+        clean_in_area(&report),
+        0,
+        "the rule found a place, so its area has one fewer clean rule"
+    );
+    let reviewed = apply_overlay(&report.seal(), &[], &[], &[]);
+    let xlsx =
+        crate::xlsx_export::build_workbook(&reviewed, Some(&corpus), &options).expect("workbook");
+    let checked = xlsx_sheet_grid(&xlsx, v::RULES_CHECKED).unwrap();
+    let id_col = checked[0].iter().position(|h| h == v::H_RULE_ID).unwrap();
+    let result_col = checked[0].iter().position(|h| h == v::H_RESULT).unwrap();
+    let result = &checked
+        .iter()
+        .skip(1)
+        .find(|r| r[id_col] == RULE)
+        .expect("the rule is on Rules checked")[result_col];
+    assert!(result.starts_with("Found"), "{result}");
+}
+
+/// #696 round 4: the three things box names the counted rule for a fitted row, never the
+/// made-up id. The fitted row is the only row and is critical, so it is always in the box.
+#[test]
+fn the_three_things_place_of_a_fitted_row_ends_with_the_counted_rule() {
+    use crate::report_export::apply_overlay;
+    const RULE: &str = "ARCH-UNBOUNDED-QUERY-1";
+    const MADE_UP: &str = "AI-PAGINATION-ABSENT";
+    // A fitted row is the finder's own, so it reaches the box only when it is cited and has a
+    // fix: the corpus holds the finder's name with a source and a remediation.
+    let mut made_up = camerata_rules::bare_rule(MADE_UP, "api-layer");
+    made_up.sources = vec![camerata_rules::RuleSource {
+        url: "https://example.com/pagination".to_string(),
+        title: "Pagination guide".to_string(),
+        linter: None,
+        relevance: None,
+    }];
+    made_up.options = vec![camerata_rules::RuleOption {
+        id: "only".into(),
+        label: "Only".into(),
+        directive: "do it".into(),
+        why: "w".into(),
+        remediation: Some("Add a limit to the query.".to_string()),
+        finding_headline: None,
+        finding_detail: None,
+        escalation: None,
+        effort: None,
+        violates: false,
+    }];
+    made_up.default_option = Some("only".into());
+    let mut corpus = camerata_rules::RuleSet::default();
+    corpus.push(made_up);
+    let mut report = scan_report();
+    report.findings.push(Finding {
+        severity: "critical".to_string(),
+        ..row(MADE_UP, "src/list.rs", 40, "The orders query has no limit")
+    });
+    report.assign_site_keys();
+    let mut block = RuleFitBlock::default();
+    block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
+    crate::rule_fit::finish(&mut report, block);
+    let sealed = report.seal();
+    let fitted = sealed.findings.iter().find(|f| f.line == 40).unwrap();
+    // The reviewer confirms the place, so it is a real problem to do now.
+    let confirmed = camerata_api_types::decisions::Decision {
+        id: "dec-000001".to_string(),
+        key: fitted.site_key.clone(),
+        state: camerata_api_types::decisions::DecisionState::Confirmed,
+        reason: "a real problem".to_string(),
+        scope: camerata_api_types::decisions::Scope::Site,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: None,
+        decided_by: "REVIEWER".to_string(),
+        decided_at: "2026-12-01T10:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: "0.0.0-test".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
+        revoked_at: None,
+    };
+    let reviewed = apply_overlay(&sealed, &[confirmed], &[], &[]);
+    let json = build_report_json(&reviewed, Some(&corpus), &client_options());
+    let item = json
+        .three_things
+        .items
+        .iter()
+        .find(|i| i.line == 40)
+        .expect("the fitted row is in the box");
+    assert!(item.place.ends_with(&format!("({RULE})")), "{}", item.place);
+    assert!(!item.place.contains(MADE_UP), "{}", item.place);
 }

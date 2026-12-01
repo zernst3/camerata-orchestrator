@@ -1394,6 +1394,14 @@ pub fn build_report_json_with_counts(
             .entry(category_for_finding(f, corpus))
             .or_default()
             .insert(crate::rule_fit::grouping_rule_id(f).to_string());
+        // A row fitted to a library rule counts that rule in the rule's OWN area too, which is
+        // not the area of the finder's made-up name: the rule's clean count reads that area.
+        if let Some(lib) = crate::rule_fit::fitted_rule(f) {
+            matched_rule_ids_by_category
+                .entry(category_for(lib, corpus))
+                .or_default()
+                .insert(lib.to_string());
+        }
         for also_id in &f.also_matches {
             matched_rule_ids_by_category
                 .entry(category_for(also_id, corpus))
@@ -1990,7 +1998,7 @@ pub fn build_report_json_with_counts(
                 impact: fix
                     .map(|x| x.why_business.clone())
                     .filter(|t| !t.is_empty())
-                    .or_else(|| business_impact_for_rule(&f.rule_id).map(str::to_string)),
+                    .or_else(|| business_impact_for_rule(&f.counted_rule_id).map(str::to_string)),
             }
         })
         .collect();
