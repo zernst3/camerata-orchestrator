@@ -3667,8 +3667,10 @@ thing:
   `crates/server/templates/audit_report.typ`, with the pinned Typst 0.15.0 from the
   tooling folder by its absolute path and the child `PATH` (#587,
   `pinned_tools::typst_for_report`), provisioned on first use; never a `typst` on the
-  user's `PATH`. In a cargo test process with no pinned Typst installed the export runs
-  the test machine's own `typst`, because a test may not download. No model call is made in the export
+  user's `PATH`. Only a test build (`cfg(test)` or the `test-support` feature, which only
+  dev-dependencies enable) has a fallback: in a cargo test process with no pinned Typst
+  installed the in-process export runs the test machine's own `typst`, because a test may
+  not download. A product build does not contain that branch. No model call is made in the export
   path, so it is deterministic and reproducible. Styling follows the W27 brand guide
   (`docs/design/2026-10-27_pdf-brand-guide.md`): the colour, type and size tokens sit
   at the top of the template. The fonts (Inter for text, JetBrains Mono for code, SIL
@@ -4473,8 +4475,15 @@ Python check runs the pinned ruff through the provider the server's router regis
 (`register_ruff_for_layer2_checks`).
 
 Downloads are HTTPS only, from each artifact's official location only (`fetch::is_official_url`),
-capped at 256 MB. An install goes verify, stage, marker, rename, under a per-tool lock; a stale
-staging folder is swept. `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and
+capped at 256 MB. An install goes verify, stage, record, marker, rename, under a per-tool lock; a stale
+staging folder is swept. The record (`.camerata-files.sha256`) holds the SHA-256 of every file the pin
+lists, and `fetch::is_installed` requires each file to still match it (hashes are cached per process
+by path, size and modification time), so a corrupted install is reinstalled, or refused offline,
+never run. A run that finds another run holding a tool's lock prints "Waiting for another Camerata
+run to finish installing <tool>." once. The first-run harness's source
+(`OfficialReleaseSource::for_the_first_run_harness`) exists only in test builds. Every downloaded
+program and package is listed in `docs/THIRD_PARTY_NOTICES.md`, which
+`pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements. `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and
 a cargo test process can neither reach the official fetcher nor provision into the real tooling
 folder (`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve
 fake archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned

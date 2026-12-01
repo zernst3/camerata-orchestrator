@@ -539,6 +539,14 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      sent to a model."). Fix the network and start again.
    - **During a run:** if a tool has to be installed again mid-run (the folder was deleted) and that
      fails, the inspection stops. It is never reported as a coverage note.
+   - **A damaged install is installed again, never run.** Each install records the SHA-256 of the files
+     it runs, and a tool is used only while they still match. A changed or damaged file means the tool
+     is downloaded and checked again (offline, it is a refusal). A download or archive that is cut short
+     is refused with the tool's name, and nothing is installed.
+   - **Two runs at once:** a run that needs a tool another Camerata run is installing prints "Waiting for
+     another Camerata run to finish installing ruff." (with that tool's name) and waits up to 30 minutes.
+   - **Licences:** [`docs/THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every tool, runtime and
+     package Camerata downloads, with its version, licence and source.
    - **Another folder, or no downloads at all:** `CAMERATA_TOOLING_DIR=<folder>` puts the tooling folder
      somewhere else. `CAMERATA_OFFLINE=1` makes Camerata download nothing: a tool that is not already in the
      folder is a refusal ("ruff is not installed in ... and Camerata is offline (CAMERATA_OFFLINE=1), so
