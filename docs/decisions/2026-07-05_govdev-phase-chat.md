@@ -6,7 +6,7 @@
 
 ## Context
 
-The three-phase Governed-Development cockpit (`crates/ui/src/cockpit/uow.rs`) hosts two
+The three-phase Governed-Development cockpit (`crates/ui/src/cockpit/uow/`) hosts two
 per-phase agent chats:
 
 - **Investigation & Refinement** chat ("Agent chat (investigation scope)").

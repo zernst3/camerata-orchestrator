@@ -252,6 +252,8 @@ pub fn place_class_label(class: crate::review_tree::PlaceClass) -> &'static str 
 pub const H_ORDER: &str = "Order";
 pub const H_FIX_ORDER: &str = "Fix order";
 pub const H_FIX: &str = "Fix";
+/// The column that says what a Fix covers: [`fix_covers`].
+pub const H_COVERS: &str = "Covers";
 pub const H_WHAT_IS_WRONG: &str = "What is wrong";
 pub const H_WHY_BUSINESS: &str = "Why it matters to the business";
 pub const H_WHY_TECHNICAL: &str = "Why it matters technically";
@@ -267,6 +269,13 @@ pub const H_PLACES: &str = "Places";
 /// count of places is [`H_PLACES`], as everywhere else.
 pub const H_PLACE_LIST: &str = "Place list";
 pub const H_AREA: &str = "Area";
+/// Start here, the headline block: what is counted, and the label of its one row (#626).
+pub const FIXES_BY_SEVERITY: &str = "Fixes by severity";
+pub const FIXES_ROW: &str = "Fixes";
+/// The note under the Fixes row.
+pub const FIXES_BY_SEVERITY_NOTE: &str = "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area.";
+/// The Start here row that states the Fixes the headline leaves out, in words.
+pub const FIXES_NOT_COUNTED: &str = "Fixes with nothing left to do";
 pub const H_AREAS: &str = "Areas";
 pub const H_RULE: &str = "Rule";
 pub const H_RULES: &str = "Rules";
@@ -286,6 +295,10 @@ pub const H_STANDARD_CITED: &str = "Standard cited";
 pub const H_CODE_SEEN: &str = "Code seen";
 pub const H_FIX_TYPE: &str = "Fix type";
 pub const H_ALSO_FOUND_AT: &str = "Also found at";
+/// The Fix plan column that names the Fixes split from the same Fix: the same change in another
+/// repository (#612).
+pub const H_SAME_CHANGE_IN: &str = "Same change in";
+
 /// The Fix plan column that names the other fixes a fix shares a place with.
 pub const H_SHARES_PLACES_WITH: &str = "Shares places with";
 pub const H_SEVERITY_NOTE: &str = "Why the severity changed";
@@ -564,6 +577,48 @@ pub fn places_count(n: usize) -> String {
     format!("{n} {}", places_word(n))
 }
 
+/// What one Fix covers, in plain words (#626): "One package upgrade, covers 2,500 advisories in 9
+/// places" for a dependency Fix, "One change, covers 3 places" for any other. The counts are the
+/// ones still to fix, the same as the Places cell. The workbook's Fix plan and the PDF's Fix lines
+/// print it as it is; a Fix counts once in every headline however much it covers.
+pub fn fix_covers(is_dependency: bool, advisories: usize, places: usize) -> String {
+    use crate::report_export::counts_prose::noun;
+    let places = noun(places, "place", "places");
+    if is_dependency {
+        format!(
+            "One package upgrade, covers {} in {places}",
+            noun(advisories, "advisory", "advisories")
+        )
+    } else {
+        format!("One change, covers {places}")
+    }
+}
+
+/// The first line of the ticket of a Fix that waits for a decision.
+pub fn needs_a_decision_line(why: &str) -> String {
+    let why = if why.is_empty() {
+        "a reviewer has not ruled on it yet"
+    } else {
+        why
+    };
+    format!("Needs a decision before work starts: {why}")
+}
+
+/// The same facts as a ticket line: "Covers: 2 places in one change." or "Covers: 2 advisories in
+/// 1 place (one package upgrade)."
+pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize) -> String {
+    use crate::report_export::counts_prose::noun;
+    let places = noun(places, "place", "places");
+    if is_dependency {
+        format!(
+            "{H_COVERS}: {} in {places} (one package upgrade).",
+            noun(advisories, "advisory", "advisories")
+        )
+    } else {
+        format!("{H_COVERS}: {places} in one change.")
+    }
+}
+
 /// "problem" or "problems" for a count.
 pub fn problems_word(n: usize) -> &'static str {
     if n == 1 {
@@ -618,6 +673,16 @@ pub fn open_with_counts(decided: usize, total: usize, state: &str, open: usize) 
     )
 }
 
+/// What a Fix says of a Fix split from the same one: the same change, in another repository.
+pub fn same_change_in(fix_id: &str, repo: &str) -> String {
+    format!("{repo}: Fix {fix_id}")
+}
+
+/// What a Fix says of itself when it is one repository's part of a change found in several.
+pub fn repository_line(repo: &str) -> String {
+    format!("Repository: {repo}")
+}
+
 /// What a fix says of another it shares places with.
 pub fn shares_places_with(fix_id: &str, places: usize) -> String {
     format!("{places} {} with Fix {fix_id}", places_word(places))
@@ -653,8 +718,13 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     // The nouns of the package.
     e(
         "Fix",
-        "One cause and one change that clears a whole set of problems, wherever they appear.",
-        "Fix plan; the Fix column on All problems",
+        "One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers.",
+        "Fix plan; the Fixes row on Start here; the Fix column on All problems",
+    ),
+    e(
+        "Covers",
+        "What a Fix covers: the places still to fix and, for a package upgrade, the advisories still to fix.",
+        "Fix plan; the Fix lines of the PDF; the tickets file",
     ),
     e(
         "Rule group",
@@ -670,6 +740,11 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Mixed",
         "Shown as Mixed, see rules: the rules of a fix were decided differently, so the Rules column and the reviewer decisions say which way each went.",
         "The Decision so far column of Fix plan and All problems",
+    ),
+    e(
+        "Same change in",
+        "The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each.",
+        "Fix plan; the tickets file",
     ),
     e(
         "Shares places with",
@@ -708,7 +783,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Fix order",
-        "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones.",
+        "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only.",
         "Fix plan; All problems; Needs a decision",
     ),
     e(
@@ -724,6 +799,11 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Later",
         "Fix order: plan this fix after the Next ones. The low fixes.",
+        "Fix plan; All problems",
+    ),
+    e(
+        "Information only",
+        "A fix or a place with nothing to change now, only something to read. A fix that is information only is a Fix plan row and is counted with the fixes to do.",
         "Fix plan; All problems",
     ),
     e(
@@ -753,8 +833,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Needs a decision",
-        "A reviewer must rule on the problem before you act on it.",
-        "The Needs a decision sheet; the column of that name on All problems",
+        "A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do.",
+        "The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan",
     ),
     e(
         "Ruled out",

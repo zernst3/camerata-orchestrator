@@ -168,7 +168,7 @@ fn a_site_a_ruled_out_row_absorbed_for_another_rule_becomes_a_held_row() {
         json.matrix.held
     );
     assert_eq!(
-        json.cover.stats.high, 1,
+        json.counts.problems.by_severity.high, 1,
         "the severity counts include the unfolded row (the host's severity before the ruling)"
     );
     let row = unfolded(&reviewed, RULE_B);

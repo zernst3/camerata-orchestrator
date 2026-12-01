@@ -2024,11 +2024,13 @@ pub fn build_report_json_with_counts(
         })
         .collect();
     let stats = CoverStatsJson {
-        critical: counts.problems.by_severity.critical,
-        high: counts.problems.by_severity.high,
-        medium: counts.problems.by_severity.medium,
-        low: counts.problems.by_severity.low,
-        accepted: counts.problems.accepted,
+        // The Fixes by severity, not the rows (#626): one upgrade that clears 2,500 advisories is
+        // one critical.
+        critical: counts.fixes.by_severity.critical,
+        high: counts.fixes.by_severity.high,
+        medium: counts.fixes.by_severity.medium,
+        low: counts.fixes.by_severity.low,
+        accepted: counts.fixes.accepted,
         dependency_advisories: counts.rows.dependency,
     };
     // P6: hide the "Code volume" row entirely rather than ever render "0 characters"/"0
@@ -2067,6 +2069,12 @@ pub fn build_report_json_with_counts(
         camerata_version: report.provenance.camerata_version.clone(),
         engine_commit: crate::ENGINE_COMMIT.map(str::to_string),
         corpus_version: corpus.map(camerata_rules::corpus_version),
+        scanned_with: report.provenance.scanned_with.clone(),
+        inspected_with: report
+            .provenance
+            .scanned_with
+            .as_ref()
+            .and_then(crate::onboard::ScanBuild::pdf_sentence),
         // The SCAN time, not the wall clock at serialization — see `generated_at_label`.
         generated_at: generated_at_label(&report.provenance),
         client_name: clean_client_name(&opts.client_name),
@@ -2104,7 +2112,10 @@ pub fn build_report_json_with_counts(
         held_for_review: held_for_review_total,
         next_steps: counts_prose::next_steps(counts, multi_repo, review_state, opts.internal),
         deterministic_note: {
-            let base = deterministic_note_for(method_facts.finder);
+            let base = deterministic_note_for(method_facts.finder, {
+                let t = &report.ledger.input().skipped_totals.secret_only;
+                t.ran.then(|| t.any())
+            });
             let base = if pom_checked(report.ledger.audited_dependency_files()) {
                 format!("{base} {MAVEN_DECLARED_ONLY}")
             } else {
@@ -2222,7 +2233,7 @@ pub fn build_report_json_with_counts(
         three_things,
         scorecard: ScorecardJson {
             rows: scorecard_rows,
-            footnote: "A place with rules from several areas is counted in each; the cover counts each place once.".to_string(),
+            footnote: "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers.".to_string(),
         },
         matrix,
         priority_grid,
@@ -2602,6 +2613,7 @@ fn other_fixes_of(
             name: p.name.clone(),
             severity: p.severity.clone(),
             places: crate::xlsx_export::vocabulary::places_count(p.open_sites),
+            covers: p.covers.clone(),
             effort: p.effort.clone(),
             fix_order: p.sequence.clone(),
         };

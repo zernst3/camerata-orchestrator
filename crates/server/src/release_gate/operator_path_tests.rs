@@ -256,6 +256,7 @@ async fn the_product_export_route_refuses_a_report_that_names_the_workspace_fold
     report.findings[0].detail =
         "could not read /srv/ws-acme/work/acme/portal/src/db.rs".to_string();
     state.set_last_scan(project.id.clone(), report);
+    crate::export_rules::test_support::attach_bundled_rules(&state, &project.id);
 
     let response = crate::export_product(
         axum::extract::State(state),

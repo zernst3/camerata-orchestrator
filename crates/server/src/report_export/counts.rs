@@ -13,6 +13,7 @@
 //! 3. `rows.problem + problems.beside_ruled_out = problems.total + rows.folded`
 //! 4. `for_action = first + next + later`
 //! 5. `problems.total = critical + high + medium + low`
+//! 6. `fixes.to_do = fixes.by_severity.critical + high + medium + low`
 //!
 //! A place of another rule that a ruled-out row carries and that no problem row already holds
 //! (`open_beside_ruled_out`) is a problem that needs a decision (fail closed): it has no row of
@@ -125,6 +126,17 @@ pub struct FixCounts {
     pub total: usize,
     /// Fixes with at least one place or advisory still to change: the Fix plan rows.
     pub to_do: usize,
+    /// The Fixes to do (the Fix plan rows, `to_do`, including those that wait for a decision) by
+    /// the severity the plan prints for each: the worst of its places still to fix (#626). This is what the cover, the narrative and the
+    /// Start here sheet state as the headline: a package upgrade that covers 2,500 advisories is
+    /// one Fix, so one critical, not 2,500. A row in no Fix (a report with no review tree) is in
+    /// no Fix count, as it is on no plan row.
+    #[serde(default)]
+    pub by_severity: SeverityCounts,
+    /// Fixes with a problem and nothing left to do: every problem is accepted as risk or covered
+    /// by a baseline record or a waiver. They are not plan rows, so they are stated apart.
+    #[serde(default)]
+    pub accepted: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +165,16 @@ pub(crate) fn tier_of(severity: &str) -> &'static str {
     }
 }
 
+/// The rank of a severity tier, worst first: 0 critical, 1 high, 2 medium, 3 low.
+pub(crate) fn tier_rank(severity: &str) -> usize {
+    match tier_of(severity) {
+        "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        _ => 3,
+    }
+}
+
 impl SeverityCounts {
     /// One more problem of `severity` (anything but critical, high and medium is low).
     pub fn add(&mut self, severity: &str) {
@@ -160,6 +182,16 @@ impl SeverityCounts {
             "critical" => self.critical += 1,
             "high" => self.high += 1,
             "medium" => self.medium += 1,
+            _ => self.low += 1,
+        }
+    }
+
+    /// One more of the tier at `rank` (0 critical to 3 low).
+    pub fn add_rank(&mut self, rank: usize) {
+        match rank {
+            0 => self.critical += 1,
+            1 => self.high += 1,
+            2 => self.medium += 1,
             _ => self.low += 1,
         }
     }
@@ -190,6 +222,9 @@ impl ReportCounts {
         }
         if p.for_action != p.first + p.next + p.later {
             out.push("for action is not first + next + later");
+        }
+        if self.fixes.by_severity.sum() != self.fixes.to_do {
+            out.push("Fixes by severity do not add up to the Fixes to do");
         }
         if p.total
             != p.by_severity.critical
@@ -224,6 +259,7 @@ pub fn report_counts(
         FixCounts {
             total: fixes_total,
             to_do: fixes_to_do,
+            ..FixCounts::default()
         },
         OtherCounts {
             files_scanned: report.files_scanned,
@@ -332,6 +368,11 @@ pub(crate) fn counts_of(
         problem_rows.iter().map(|r| r.rule_id.as_str()).collect();
     other.rules_with_problems = distinct_rules.len();
 
+    let mut fixes = fixes;
+    for rank in &view.fix_severities_to_do {
+        fixes.by_severity.add_rank(*rank);
+    }
+    fixes.accepted = view.fixes_accepted;
     let counts = ReportCounts {
         rows,
         problems: p,

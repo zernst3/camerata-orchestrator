@@ -66,3 +66,27 @@ fn shell_held_count_names_the_lanes_and_draws_held_in_red() {
     assert!(html.contains("Undecided "), "the Queue's own strip words");
     assert!(html.contains("aria-selected=\"true\""), "one tab is active");
 }
+
+#[test]
+fn shell_strip_states_the_fixes_the_report_states() {
+    let ds = camerata_ui_core::test_support::review_fixtures::dataset_base();
+    assert_eq!(ds.shell.fixes.to_do, 3, "the fixture has Fixes");
+    let html = page("shell/held-count");
+    assert!(
+        html.contains("strip-fixes\">3 Fixes to do: 1 critical and 2 high<"),
+        "{html}"
+    );
+}
+
+#[test]
+fn the_fixes_text_is_plain_and_absent_when_no_fix_is_to_do() {
+    use camerata_api_types::review_view::FixHeadline;
+    use camerata_ui_core::tree::shell::fixes_text;
+    assert_eq!(fixes_text(&FixHeadline::default()), None);
+    let one = FixHeadline {
+        to_do: 1,
+        critical: 1,
+        ..FixHeadline::default()
+    };
+    assert_eq!(fixes_text(&one).as_deref(), Some("1 Fix to do: 1 critical"));
+}

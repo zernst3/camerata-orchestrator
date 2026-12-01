@@ -1385,6 +1385,12 @@ pub(crate) struct CountingView {
     pub open_beside_ruled_out: Vec<OpenSiteJson>,
     /// Fixes with a place still to change: the Fix plan rows and the tickets.
     pub fix_ids_to_do: std::collections::HashSet<String>,
+    /// The severity rank of each of those Fixes (0 critical to 3 low), by the one Fix severity
+    /// rule ([`subgroups::fix_severity_rank`]) the plan prints (#626).
+    pub fix_severities_to_do: Vec<usize>,
+    /// Fixes with problems and nothing left to do: every problem accepted as risk or covered by a
+    /// baseline record or a waiver.
+    pub fixes_accepted: usize,
 }
 
 /// The counting view of `reviewed`: ONE partition pass, shared with every other consumer's
@@ -1396,13 +1402,31 @@ pub(crate) fn counting_view(
     internal: bool,
 ) -> CountingView {
     let (all_rows, dep_rows) = partition_rows_for(reviewed, corpus, chosen_options, internal);
-    // The Fixes of the plan: those with a place still to change (not ruled out, not accepted).
-    // The Fix plan sheet and the ticket file are this same list.
-    let fix_ids_to_do: std::collections::HashSet<String> =
-        subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus)
-            .into_iter()
-            .map(|g| g.id)
-            .collect();
+    // The Fixes of the plan: those with a place still to change (not ruled out, not accepted),
+    // including those that wait for a decision. The Fix plan sheet and the ticket file are this
+    // same list. One fold of the Fixes serves the plan's set, its severities and the Fixes with
+    // nothing left to do.
+    let to_do = sheets::fixes_with_problems(&all_rows, &dep_rows);
+    let has_problem: std::collections::HashSet<String> = all_rows
+        .iter()
+        .filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings)
+        .map(|r| r.facts.fix_id.clone())
+        .chain(dep_rows.iter().map(|d| d.facts.fix_id.clone()))
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut fix_severities_to_do: Vec<usize> = Vec::new();
+    let mut fix_ids_to_do: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut fixes_accepted = 0;
+    for g in subgroups::fix_facts(reviewed, &all_rows, &dep_rows, corpus, true) {
+        if to_do.contains(&g.id) {
+            fix_severities_to_do.push(crate::report_export::counts::tier_rank(
+                &g.severity.to_ascii_lowercase(),
+            ));
+            fix_ids_to_do.insert(g.id);
+        } else if has_problem.contains(&g.id) {
+            fixes_accepted += 1;
+        }
+    }
     let rows = all_rows
         .iter()
         .map(|r| CountRow {
@@ -1429,6 +1453,8 @@ pub(crate) fn counting_view(
         rows,
         dependency_rows: dep_rows.len(),
         fix_ids_to_do,
+        fix_severities_to_do,
+        fixes_accepted,
     }
 }
 
@@ -2889,6 +2915,10 @@ pub fn build_findings_export(
                     .fixes()
                     .to_vec();
             // The places are the client's own paths, so they pass the same sanitising as the rows.
+            // The site keys of a split Fix are the reviewer's own handles, not a client's data.
+            for fx in fixes.iter_mut() {
+                fx.site_keys.clear();
+            }
             for place in fixes.iter_mut().flat_map(|f| f.places.iter_mut()) {
                 place.path = crate::report_export::strip_zero_width(&place.path).into_owned();
             }
@@ -3142,6 +3172,7 @@ mod tests {
                 started_at: "2026-07-23T00:00:00Z".to_string(),
                 finished_at: "2026-07-23T00:05:00Z".to_string(),
                 model_sessions: Vec::new(),
+                scanned_with: None,
             },
             recommendations: std::collections::HashMap::new(),
             failed_passes: Vec::new(),

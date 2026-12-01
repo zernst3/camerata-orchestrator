@@ -633,6 +633,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         group_primary: false,
         fix_id: String::new(),
         fix_rules: Vec::new(),
+        fix_siblings: Vec::new(),
         place_id: String::new(),
         carries: Vec::new(),
         carried_by: None,
@@ -687,6 +688,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         group_primary: false,
         fix_id: String::new(),
         fix_rules: Vec::new(),
+        fix_siblings: Vec::new(),
         place_id: String::new(),
         carries: Vec::new(),
         carried_by: None,
@@ -1801,6 +1803,15 @@ fn assemble(
             tech_debt,
             merged,
             held: held_rows.len(),
+        },
+        // Three Fixes to do (one critical, two high) and one accepted: what the report states.
+        fixes: camerata_api_types::review_view::FixHeadline {
+            to_do: 3,
+            critical: 1,
+            high: 2,
+            medium: 0,
+            low: 0,
+            accepted: 1,
         },
         budget,
         lanes: LaneCounts {

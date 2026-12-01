@@ -286,3 +286,24 @@ fn the_plan_link_of_a_mixed_fix_lands_on_the_first_advisory_still_to_fix() {
         other => panic!("the cell is not a link: {other:?}"),
     }
 }
+
+#[test]
+fn a_dependency_upgrade_found_in_two_repos_is_one_fix_in_each_after_the_regroup() {
+    // The regroup already makes one group for each (repo, action), so the split by repository
+    // (#612) finds a dependency Fix in one repository: two Fixes, none listing two repositories.
+    let mut other = advisory("lodash@4.17.0", "high", "G2");
+    other.repo = "other/repo".to_string();
+    let mut report = report_with(vec![advisory("lodash@4.17.0", "high", "G1"), other], vec![]);
+    report.repos.push("other/repo".to_string());
+    let (_, fixes) = dependency_fixes(report, &[]);
+    assert_eq!(
+        fixes.len(),
+        2,
+        "{:?}",
+        fixes.iter().map(|f| &f.repo).collect::<Vec<_>>()
+    );
+    for fx in &fixes {
+        let repos: std::collections::HashSet<_> = fx.open.iter().map(|s| s.repo.clone()).collect();
+        assert_eq!(repos.len(), 1, "no Fix lists two repositories");
+    }
+}

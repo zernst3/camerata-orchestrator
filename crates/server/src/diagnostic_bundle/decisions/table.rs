@@ -26,6 +26,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("project_id", Drop),
             ("project_key", Drop),
             ("nonce_seed", Drop),
+            // A run id, like `run_id`.
+            ("restarted_from", Drop),
         ],
     );
     // The build, rule library and clone judge a run started on, and its wall-clock segments.
@@ -37,6 +39,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("dirty", Bool),
             ("prompt_schema", Number),
             ("clone_prompt_schema", Number),
+            // A local folder (the operator's home path): never in a bundle.
+            ("built_from", Drop),
         ],
     );
     t.leaves(
@@ -190,6 +194,17 @@ pub(super) fn build_standard() -> DecisionTable {
             ("secret_oversize_not_text", Number),
         ],
     );
+    // Counts of build output, vendored code and lockfiles the secret search met and opened (#619).
+    t.leaves(
+        "ledger.input.skipped_totals.secret_only",
+        &[("ran", Bool), ("reference_files", Number)],
+    );
+    for class in ["generated", "vendored", "lockfile"] {
+        t.leaves(
+            &format!("ledger.input.skipped_totals.secret_only.{class}"),
+            &[("files", Number), ("searched", Number)],
+        );
+    }
     t.leaves(
         "ledger.input.file_cap_hits[]",
         &[("repo", Repo), ("not_scanned", Number), ("limit", Number)],
@@ -264,6 +279,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("stage", Enum(e::LEDGER_STAGE)),
             ("sub_groups_in", Number),
             ("fixes_out", Number),
+            ("split_extra", Number),
         ],
     );
     // (open) Pairs of fix and member ids: the design keeps only the counts, so dropped (the
