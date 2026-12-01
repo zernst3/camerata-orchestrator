@@ -429,3 +429,68 @@ async fn after_a_stop_polls_and_fetches_are_read_but_no_batch_is_submitted() {
         );
     }
 }
+
+/// The command line's stop goes through [`run_until_stopped`]: the run keeps being polled while
+/// the stop cancels, so a submit that was on its way when the signal came lands, and the batch the
+/// provider accepted is canceled and named in the stop report (EM review round 2). The run's
+/// releaser stands for the provider answering the submit after the stop began.
+async fn stopped_during_a_submit(provider: Arc<HeldSubmit>) -> StopReport {
+    let control = Arc::new(RunControl::new());
+    let base = Box::leak(Box::new(BatchSeam::new(provider.clone())));
+    let seam = crate::network_wait::wrap(base, control.clone());
+    let api = api_of(seam.as_ref());
+    let run = async {
+        let release_after_the_stop = async {
+            while !control.is_stopped() {
+                tokio::task::yield_now().await;
+            }
+            provider.release.notify_one();
+        };
+        let (submitted, ()) = tokio::join!(api.submit(Vec::new()), release_after_the_stop);
+        submitted
+    };
+    let signal = async {
+        provider.entered.notified().await;
+    };
+    match run_until_stopped(&control, run, signal).await {
+        Ended::Stopped(report) => report,
+        Ended::Finished(out) => panic!("the run finished before the stop: {out:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_batch_accepted_while_the_command_line_stop_runs_is_canceled_and_reported() {
+    let provider = Arc::new(HeldSubmit {
+        inner: Provider::default(),
+        release: tokio::sync::Notify::new(),
+        entered: tokio::sync::Notify::new(),
+    });
+    let report = stopped_during_a_submit(provider.clone()).await;
+    assert_eq!(
+        *provider.inner.cancels.lock().unwrap(),
+        vec!["msgbatch_acme_0".to_string()],
+        "the batch accepted during the stop was canceled at the provider"
+    );
+    assert_eq!(report.canceled, vec!["msgbatch_acme_0".to_string()]);
+    assert!(report.not_canceled.is_empty(), "{report:?}");
+}
+
+#[tokio::test]
+async fn a_batch_accepted_while_the_command_line_stop_runs_and_not_canceled_is_listed_by_id() {
+    let provider = Arc::new(HeldSubmit {
+        inner: Provider {
+            refuse_cancel: vec!["msgbatch_acme_0".to_string()],
+            ..Provider::default()
+        },
+        release: tokio::sync::Notify::new(),
+        entered: tokio::sync::Notify::new(),
+    });
+    let report = stopped_during_a_submit(provider).await;
+    assert_eq!(report.not_canceled.len(), 1, "{report:?}");
+    assert_eq!(report.not_canceled[0].batch_id, "msgbatch_acme_0");
+    assert!(
+        report.not_canceled[0].error.contains("HTTP 500"),
+        "{:?}",
+        report.not_canceled[0]
+    );
+}

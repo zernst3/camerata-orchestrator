@@ -37,6 +37,12 @@ use crate::failure::{FailureClass, LlmCallFailure};
 /// window (owner's binding answer, 2026-11-30) to write the failure report and the run record.
 pub const CANCEL_TIMEOUT: Duration = Duration::from_secs(7);
 
+/// How long [`run_until_stopped`] keeps polling a stopped run while a batch submit is still on
+/// its way: long enough for the provider to answer it and for the batch it accepted to be
+/// canceled, short enough to fit the command line's 10 second exit window beside the stop's own
+/// cancels (they run side by side).
+pub const STOP_DRAIN: Duration = CANCEL_TIMEOUT;
+
 /// What a refused send says, once the run was stopped.
 pub const STOPPED_TEXT: &str = "the operator stopped this inspection before this part was sent";
 
@@ -78,6 +84,20 @@ pub struct RunControl {
     /// The run's folder, once it exists: the stop notes itself there, and names the run that
     /// `--resume` takes.
     store: Mutex<Option<Arc<crate::run_store::RunStore>>>,
+    /// Batch submits on their way to the provider ([`Self::submit_started`]).
+    submits_in_flight: std::sync::atomic::AtomicUsize,
+    /// Batches the provider accepted after the stop began: canceled by the submit itself
+    /// (`Ok`), or not (`Err`, why). [`run_until_stopped`] adds them to the stop's report.
+    late: Mutex<Vec<(String, Result<(), String>)>>,
+}
+
+/// Counts one batch submit in flight while it lives ([`RunControl::submit_started`]).
+pub struct SubmitInFlight<'a>(&'a RunControl);
+
+impl Drop for SubmitInFlight<'_> {
+    fn drop(&mut self) {
+        self.0.submits_in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl std::fmt::Debug for RunControl {
@@ -137,6 +157,76 @@ impl RunControl {
         self.live
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A batch submit leaves for the provider; it counts as in flight until the guard drops (the
+    /// submit answered, and a batch accepted after a stop was canceled or not).
+    pub fn submit_started(&self) -> SubmitInFlight<'_> {
+        self.submits_in_flight.fetch_add(1, Ordering::SeqCst);
+        SubmitInFlight(self)
+    }
+
+    /// Batch submits on their way to the provider right now.
+    pub fn submits_in_flight(&self) -> usize {
+        self.submits_in_flight.load(Ordering::SeqCst)
+    }
+
+    /// The provider accepted `batch_id` after the stop began, and the submit asked it to cancel
+    /// the batch: `Ok` when it did, `Err` (why) when not. The stop's report lists it either way.
+    pub fn note_late_cancel(&self, batch_id: &str, outcome: Result<(), String>) {
+        if outcome.is_ok() {
+            self.note_batch_finished(batch_id);
+        }
+        self.late
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((batch_id.to_string(), outcome));
+    }
+
+    /// Fold what happened after the stop's own cancels into `report`: each batch accepted late,
+    /// canceled or not, and each batch still live (accepted, its cancel not done when the run was
+    /// dropped). A submit still on its way is named too: the provider may yet accept it.
+    fn settle_late(&self, report: &mut StopReport) {
+        let late: Vec<(String, Result<(), String>)> = std::mem::take(
+            &mut *self
+                .late
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for (id, outcome) in late {
+            match outcome {
+                Ok(()) => report.canceled.push(id),
+                Err(error) => report.not_canceled.push(UncanceledBatch {
+                    batch_id: id,
+                    error,
+                }),
+            }
+        }
+        for id in self.live_batches() {
+            if !report.not_canceled.iter().any(|b| b.batch_id == id) {
+                report.not_canceled.push(UncanceledBatch {
+                    batch_id: id,
+                    error: "accepted as the run stopped; its cancel had not finished when the run \
+                            exited"
+                        .to_string(),
+                });
+            }
+        }
+        let pending = self.submits_in_flight();
+        if pending > 0 {
+            report.not_canceled.push(UncanceledBatch {
+                batch_id: "(not known yet)".to_string(),
+                error: format!(
+                    "{pending} batch submit(s) were still on their way when the run exited; the \
+                     provider may still accept them, so check the console"
+                ),
+            });
+        }
+        report.canceled.sort();
+        report.canceled.dedup();
+        report
+            .not_canceled
+            .sort_by(|a, b| a.batch_id.cmp(&b.batch_id));
     }
 
     /// The provider accepted `batch_id` through `api`.
@@ -273,9 +363,13 @@ pub enum Ended<T> {
 }
 
 /// Drive `run` until it finishes or `stop` resolves (the operator's signal), whichever comes
-/// first. On a stop, [`RunControl::stop`] runs BEFORE `run` is dropped: dispatch is refused and
-/// every live batch is canceled while the run is held still, then the run is dropped where it
-/// stood. Everything it finished is already in the run folder.
+/// first. On a stop, [`RunControl::stop`] refuses every new send and cancels every live batch,
+/// and the run is KEPT POLLED alongside it (EM review round 2): a batch submit that was on its way
+/// when the signal came gets its answer, and the batch the provider accepted is canceled by the
+/// submit itself. While such a submit is still on its way the run is polled a little longer, at
+/// most [`STOP_DRAIN`] from the signal. Then the run is dropped where it stood; everything it
+/// finished is already in the run folder. The report names every batch accepted late, canceled
+/// or not, and any submit still on its way.
 pub async fn run_until_stopped<T>(
     control: &RunControl,
     run: impl std::future::Future<Output = T>,
@@ -285,9 +379,28 @@ pub async fn run_until_stopped<T>(
     tokio::pin!(stop);
     tokio::select! {
         biased;
-        out = &mut run => Ended::Finished(out),
-        () = &mut stop => Ended::Stopped(control.stop().await),
+        out = &mut run => return Ended::Finished(out),
+        () = &mut stop => {}
     }
+    let deadline = tokio::time::Instant::now() + STOP_DRAIN;
+    let mut run_done = false;
+    let stopping = control.stop();
+    tokio::pin!(stopping);
+    let mut report = loop {
+        tokio::select! {
+            report = &mut stopping => break report,
+            _ = &mut run, if !run_done => run_done = true,
+        }
+    };
+    while !run_done && control.submits_in_flight() > 0 {
+        tokio::select! {
+            _ = &mut run => run_done = true,
+            () = tokio::time::sleep_until(deadline) => break,
+            () = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+    }
+    control.settle_late(&mut report);
+    Ended::Stopped(report)
 }
 
 tokio::task_local! {

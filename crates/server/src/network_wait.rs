@@ -267,6 +267,9 @@ impl BatchApi for WaitingBatchApi {
         // failure after the request went out (a timeout after sending, a dropped reply) may be
         // a batch the provider accepted: sending again could bill a second batch nobody tracks,
         // so it comes back at once.
+        // Counted as in flight until it is settled, so the command line's stop keeps the run
+        // polled until a batch accepted as the run stopped is canceled (`run_until_stopped`).
+        let _in_flight = self.control.submit_started();
         let maybe_sent = std::sync::atomic::AtomicBool::new(false);
         let id = self
             .control
@@ -287,14 +290,29 @@ impl BatchApi for WaitingBatchApi {
         self.control.note_batch_submitted(&id, self.inner.clone());
         // A stop that began while the submit was on its way cancels this batch too.
         if self.control.is_stopped() {
-            if let Err(e) = self.inner.cancel_batch(&id).await {
-                eprintln!(
-                    "[camerata-server] batch {id} was accepted as the run stopped and could not \
-                     be canceled ({e:#}); cancel it in the Anthropic console"
-                );
-            } else {
-                self.control.note_batch_finished(&id);
-            }
+            let outcome = match tokio::time::timeout(
+                crate::operator_stop::CANCEL_TIMEOUT,
+                self.inner.cancel_batch(&id),
+            )
+            .await
+            {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => {
+                    eprintln!(
+                        "[camerata-server] batch {id} was accepted as the run stopped and could \
+                         not be canceled ({e:#}); cancel it in the Anthropic console"
+                    );
+                    Err(crate::failure::scrub_message(
+                        &crate::ai_audit::disclosable_error(&format!("{e:#}")),
+                        crate::failure::MAX_RECORD_MESSAGE_CHARS,
+                    ))
+                }
+                Err(_elapsed) => Err(format!(
+                    "the provider did not answer the cancel within {} seconds",
+                    crate::operator_stop::CANCEL_TIMEOUT.as_secs()
+                )),
+            };
+            self.control.note_late_cancel(&id, outcome);
         }
         Ok(id)
     }
