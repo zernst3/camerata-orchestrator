@@ -589,3 +589,79 @@ fn each_stage_counts_its_calls_by_mode() {
     let back: StageTelemetry = serde_json::from_value(older).unwrap();
     assert!(back.stages[0].usage.modes.is_empty());
 }
+
+/// #661: every call is counted under the effort its body carried. A stage's fixed effort reaches
+/// a model that takes one; the conformer's default reaches a model that defaults lower; an older
+/// model, the CLI and OpenRouter carry none and are counted at the model's own default.
+#[test]
+fn each_stage_counts_its_calls_by_the_effort_they_were_sent_at() {
+    let on = |model: &str, backend: &str| {
+        let mut r = resp(10, 1, 0, 0, None);
+        r.model = model.to_string();
+        r.backend = backend.to_string();
+        r
+    };
+    let meter = StageMeter::default();
+    meter.record(Stage::ScanPass, &on("claude-opus-5-5", "api/batch"));
+    meter.record(Stage::ScanPass, &on("claude-opus-5-5", "api"));
+    meter.record(Stage::Calibration, &on("claude-opus-5-5", "api"));
+    meter.record(Stage::Calibration, &on("claude-opus-5-5", "cli"));
+    meter.record(Stage::FixGeneration, &on("claude-haiku-5-5", "api/batch"));
+    meter.record(Stage::CloneJudge, &on("claude-opus-5-5", "api"));
+    meter.record(Stage::CloneJudge, &on("claude-haiku-4-5-20251001", "api"));
+    meter.record(Stage::Finder, &on("claude-opus-5-5", "anthropic/api/agentic"));
+    meter.record(Stage::Finder, &on("acme/acme-model", "openrouter/api/agentic"));
+    let t = meter.snapshot(0);
+    let efforts = |stage: Stage| {
+        t.stages
+            .iter()
+            .find(|s| s.stage == stage)
+            .map(|s| s.usage.efforts.clone())
+            .unwrap_or_default()
+    };
+    let map = |pairs: &[(&str, u64)]| -> BTreeMap<String, u64> {
+        pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+    };
+    assert_eq!(efforts(Stage::ScanPass), map(&[("high", 2)]));
+    assert_eq!(
+        efforts(Stage::Calibration),
+        map(&[("default", 1), ("medium", 1)])
+    );
+    assert_eq!(efforts(Stage::FixGeneration), map(&[("low", 1)]));
+    assert_eq!(
+        efforts(Stage::CloneJudge),
+        map(&[("default", 1), ("high", 1)])
+    );
+    assert_eq!(efforts(Stage::Finder), map(&[("default", 1), ("high", 1)]));
+    let total = serde_json::to_value(t.total()).unwrap();
+    assert_eq!(total["efforts"]["high"], 4, "the total sums the efforts");
+
+    let mut older = serde_json::to_value(&t).unwrap();
+    older["stages"][0]["usage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("efforts");
+    let back: StageTelemetry = serde_json::from_value(older).unwrap();
+    assert!(back.stages[0].usage.efforts.is_empty());
+}
+
+/// The effort a call is counted at is the stage's fixed effort as the wire sends it, for every
+/// stage: one rule, no per-call choice.
+#[test]
+fn the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it() {
+    for stage in Stage::ALL {
+        for model in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001"] {
+            for backend in ["api", "api/batch"] {
+                let want = crate::llm::sent_effort(model, crate::ai_audit::stage_effort(stage))
+                    .unwrap_or_else(|| EFFORT_DEFAULT.to_string());
+                assert_eq!(
+                    effort_key_of(stage, model, backend),
+                    want,
+                    "{stage:?} {model} {backend}"
+                );
+            }
+            assert_eq!(effort_key_of(stage, model, "cli"), EFFORT_DEFAULT);
+            assert_eq!(effort_key_of(stage, model, "openrouter/api"), EFFORT_DEFAULT);
+        }
+    }
+}

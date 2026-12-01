@@ -5,12 +5,14 @@
 //! or settings, so a re-export of a saved run years later still names what actually ran.
 //!
 //! The per-call record is [`crate::stage_telemetry::StageUsage::models`] (the API backend's
-//! served model, or the CLI backend's requested one) and [`crate::stage_telemetry::StageUsage::
-//! modes`] (batch or live). That telemetry is operator-only and carries cost figures, so it is
+//! served model, or the CLI backend's requested one), [`crate::stage_telemetry::StageUsage::
+//! modes`] (batch or live) and [`crate::stage_telemetry::StageUsage::efforts`] (the reasoning
+//! effort the call was sent at, #661). That telemetry is operator-only and carries cost figures, so it is
 //! never read by an exporter. This module is the client-facing copy of the part a client may
-//! read: per stage, the model ids and the modes, and nothing else. The pipeline writes it on the
-//! scan ledger at the same points it writes the telemetry ([`RecordedStageModels::from_telemetry`]
-//! and [`RecordedStageModels::absorb`]), and the export reads only this.
+//! read: per stage, the model ids, the modes and the efforts, and nothing else. The pipeline
+//! writes it on the scan ledger at the same points it writes the telemetry
+//! ([`RecordedStageModels::from_telemetry`] and [`RecordedStageModels::absorb`]), and the export
+//! reads only this.
 //!
 //! A ledger written before this record existed has `None`; the export then falls back to the
 //! single-model fields of [`crate::onboard::ScanProvenance`] and says "not recorded" for every
@@ -33,6 +35,11 @@ pub struct StageModelRecord {
     /// not record modes.
     #[serde(default)]
     pub modes: BTreeMap<String, u64>,
+    /// Calls per reasoning effort, keyed as [`crate::stage_telemetry::StageUsage::efforts`] keys
+    /// them (`default` for a call that set none). Empty for a record written before the effort
+    /// was recorded (#661): the report then says nothing about the stage's effort.
+    #[serde(default)]
+    pub efforts: BTreeMap<String, u64>,
 }
 
 /// Every model stage a run made at least one call in, in pipeline order ([`Stage::ALL`]). An
@@ -64,6 +71,7 @@ impl RecordedStageModels {
                 stage: s.stage,
                 models: s.usage.models.clone(),
                 modes: s.usage.modes.clone(),
+                efforts: s.usage.efforts.clone(),
             })
             .collect();
         let fix_ran = stages.iter().any(|s| s.stage == Stage::FixGeneration);
@@ -109,9 +117,10 @@ impl RecordedStageModels {
     }
 
     /// Add `calls` calls of `stage` on the model keyed `model` (named as
-    /// [`crate::stage_telemetry::model_key_of`] names it) in `mode`: a call counted outside the
-    /// stage meter, such as a recheck's re-asked part. Adds to what the stage already holds.
-    pub fn add_calls(&mut self, stage: Stage, model: &str, mode: &str, calls: u64) {
+    /// [`crate::stage_telemetry::model_key_of`] names it) in `mode` at `effort` (keyed as
+    /// [`crate::stage_telemetry::effort_key_of`] keys it): a call counted outside the stage
+    /// meter, such as a recheck's re-asked part. Adds to what the stage already holds.
+    pub fn add_calls(&mut self, stage: Stage, model: &str, mode: &str, effort: &str, calls: u64) {
         if calls == 0 {
             return;
         }
@@ -120,6 +129,7 @@ impl RecordedStageModels {
                 stage,
                 models: BTreeMap::new(),
                 modes: BTreeMap::new(),
+                efforts: BTreeMap::new(),
             });
             self.stages
                 .sort_by_key(|s| Stage::ALL.iter().position(|a| *a == s.stage));
@@ -127,6 +137,7 @@ impl RecordedStageModels {
         if let Some(record) = self.stages.iter_mut().find(|s| s.stage == stage) {
             *record.models.entry(model.to_string()).or_default() += calls;
             *record.modes.entry(mode.to_string()).or_default() += calls;
+            *record.efforts.entry(effort.to_string()).or_default() += calls;
         }
     }
 
@@ -145,6 +156,9 @@ impl RecordedStageModels {
             }
             for (mode, calls) in &later.modes {
                 record.add_mode_calls(later.stage, mode, *calls);
+            }
+            for (effort, calls) in &later.efforts {
+                record.add_effort_calls(later.stage, effort, *calls);
             }
         }
         if let Some(n) = fresh.standard_fix_fallbacks {
@@ -171,6 +185,7 @@ impl RecordedStageModels {
                         stage,
                         models: BTreeMap::new(),
                         modes: BTreeMap::new(),
+                        efforts: BTreeMap::new(),
                     },
                 );
                 at
@@ -195,6 +210,16 @@ impl RecordedStageModels {
                 .stage_entry(stage)
                 .modes
                 .entry(mode.to_string())
+                .or_default() += calls;
+        }
+    }
+
+    fn add_effort_calls(&mut self, stage: Stage, effort: &str, calls: u64) {
+        if calls > 0 {
+            *self
+                .stage_entry(stage)
+                .efforts
+                .entry(effort.to_string())
                 .or_default() += calls;
         }
     }

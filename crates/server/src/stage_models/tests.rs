@@ -46,11 +46,14 @@ fn the_record_copies_each_stage_s_models_and_modes_and_the_fix_fallbacks() {
                 stage: Stage::ScanPass,
                 models: map(&[("acme-scan", 2)]),
                 modes: map(&[("batch", 1), ("live", 1)]),
+                // A model the catalog does not know is sent no effort.
+                efforts: map(&[("default", 2)]),
             },
             StageModelRecord {
                 stage: Stage::FixGeneration,
                 models: map(&[("acme-fix (requested)", 1)]),
                 modes: map(&[("live", 1)]),
+                efforts: map(&[("default", 1)]),
             },
         ]
     );
@@ -125,8 +128,8 @@ fn calls_added_outside_the_meter_add_to_the_stage() {
     meter.record(Stage::CloneJudge, &call("acme-judge", "api"));
     meter.record(Stage::CloneJudge, &call("acme-judge", "api"));
     let mut record = RecordedStageModels::from_telemetry(&meter.snapshot(0));
-    record.add_calls(Stage::CloneJudge, "acme-judge", "live", 1);
-    record.add_calls(Stage::Calibration, "acme-cal (requested)", "live", 2);
+    record.add_calls(Stage::CloneJudge, "acme-judge", "live", "default", 1);
+    record.add_calls(Stage::Calibration, "acme-cal (requested)", "live", "default", 2);
     assert_eq!(
         record.stage(Stage::CloneJudge).unwrap().models,
         map(&[("acme-judge", 3)])
@@ -206,4 +209,74 @@ fn later_calls_on_a_saved_run_add_to_its_stages() {
     let idle =
         RecordedStageModels::with_later_calls(Some(&saved), &StageMeter::default().snapshot(0));
     assert_eq!(idle, saved);
+}
+
+/// #661: the record keeps each stage's efforts beside its models, through a save, and a call
+/// counted outside the meter or by later work adds its effort too. A record saved before the
+/// effort was recorded loads with none.
+#[test]
+fn the_record_keeps_each_stage_s_effort_beside_its_model() {
+    let meter = StageMeter::default();
+    meter.record(Stage::ScanPass, &call("claude-opus-5-5", "api/batch"));
+    meter.record(Stage::Calibration, &call("claude-opus-5-5", "api"));
+    meter.record(Stage::CloneJudge, &call("claude-opus-5-5", "cli"));
+    let mut record = RecordedStageModels::from_telemetry(&meter.snapshot(0));
+    assert_eq!(
+        record.stage(Stage::ScanPass).unwrap().efforts,
+        map(&[("high", 1)])
+    );
+    assert_eq!(
+        record.stage(Stage::Calibration).unwrap().efforts,
+        map(&[("medium", 1)])
+    );
+    assert_eq!(
+        record.stage(Stage::CloneJudge).unwrap().efforts,
+        map(&[("default", 1)])
+    );
+
+    record.add_calls(Stage::CloneJudge, "claude-opus-5-5", "live", "high", 2);
+    assert_eq!(
+        record.stage(Stage::CloneJudge).unwrap().efforts,
+        map(&[("default", 1), ("high", 2)])
+    );
+
+    let later = StageMeter::default();
+    later.record(Stage::Alternatives, &call("claude-opus-5-5", "api"));
+    later.record(Stage::Calibration, &call("claude-opus-5-5", "api"));
+    let record = RecordedStageModels::with_later_calls(Some(&record), &later.snapshot(0));
+    assert_eq!(
+        record.stage(Stage::Alternatives).unwrap().efforts,
+        map(&[("medium", 1)])
+    );
+    assert_eq!(
+        record.stage(Stage::Calibration).unwrap().efforts,
+        map(&[("medium", 2)])
+    );
+
+    let saved = serde_json::to_value(&record).unwrap();
+    let back: RecordedStageModels = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(back, record);
+    let mut older = saved;
+    for stage in older["stages"].as_array_mut().unwrap() {
+        stage.as_object_mut().unwrap().remove("efforts");
+    }
+    let older: RecordedStageModels = serde_json::from_value(older).unwrap();
+    assert!(older.stages.iter().all(|s| s.efforts.is_empty()));
+    assert_eq!(older.stages.len(), record.stages.len());
+}
+
+/// A later stage that replaces its own record ([`RecordedStageModels::absorb`]) brings its
+/// efforts with it.
+#[test]
+fn an_absorbed_stage_brings_its_efforts() {
+    let scan = StageMeter::default();
+    scan.record(Stage::ScanPass, &call("claude-opus-5-5", "api"));
+    let mut record = RecordedStageModels::from_telemetry(&scan.snapshot(0));
+    let review = StageMeter::default();
+    review.record(Stage::GroupReview, &call("claude-opus-5-5", "api"));
+    record.absorb(&review.snapshot(0));
+    assert_eq!(
+        record.stage(Stage::GroupReview).unwrap().efforts,
+        map(&[("medium", 1)])
+    );
 }

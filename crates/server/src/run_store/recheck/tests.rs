@@ -1505,6 +1505,39 @@ async fn a_re_asked_clone_check_part_on_an_older_run_is_listed_with_its_model() 
     );
 }
 
+/// #661: the re-asked call adds its effort to the clone check beside its model, keyed as the
+/// stage meter keys it, and the client list names it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_re_asked_clone_check_part_adds_its_effort_to_the_runs_model_stages() {
+    use crate::stage_telemetry::{effort_key_of, Stage};
+    let saved = saved_run(UNREADABLE).await;
+    let run_model = read_record(&saved.run_id)
+        .unwrap()
+        .pin
+        .unwrap()
+        .clone_judge_model;
+    with_model_stage_record(&saved, &run_model);
+    let mut llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    llm.backend = "api";
+    recheck(&saved, ReaskFlag::Allow { max_parts: 5 }, &llm)
+        .await
+        .map(|done| {
+            let record = done.report.ledger.model_stages().expect("the record is kept");
+            let clone = record.stage(Stage::CloneJudge).expect("the clone check");
+            let effort = effort_key_of(Stage::CloneJudge, &run_model, "api");
+            assert!(!effort.is_empty(), "an effort key is never empty");
+            assert_eq!(
+                clone.efforts.get(&effort).copied(),
+                Some(3),
+                "{clone:?}"
+            );
+            let line = clone_check_line(&done.report).expect("listed");
+            assert!(line.contains(" reasoning effort, live."), "{line}");
+        })
+        .expect("the recheck completes");
+}
+
 // ── A clone check part judged in part, batch by batch (#594) ─────────────────────────────────
 
 /// The family id a candidate's rows carry (`captures["family"]`).

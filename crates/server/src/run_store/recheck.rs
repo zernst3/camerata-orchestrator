@@ -1294,7 +1294,7 @@ pub fn run_integrity_checks(report: &mut ScanReport) {
 /// the run's model stage record (#584), so the client report names the model they ran on.
 fn add_spend(report: &mut ScanReport, spent: &[redo::SpentCall]) {
     use crate::stage_telemetry::{
-        mode_key_of, model_key_of, Stage, StageRecord, StageTelemetry, StageUsage,
+        effort_key_of, mode_key_of, model_key_of, Stage, StageRecord, StageTelemetry, StageUsage,
     };
     if spent.is_empty() {
         return;
@@ -1335,6 +1335,10 @@ fn add_spend(report: &mut ScanReport, spent: &[redo::SpentCall]) {
             .modes
             .entry(mode_key_of(&call.backend).to_string())
             .or_insert(0) += 1;
+        *stage
+            .efforts
+            .entry(effort_key_of(Stage::CloneJudge, &call.model, &call.backend))
+            .or_insert(0) += 1;
     }
     report.actual_usage = Some(usage);
     let mut telemetry: StageTelemetry =
@@ -1359,6 +1363,9 @@ fn add_spend(report: &mut ScanReport, spent: &[redo::SpentCall]) {
             for (m, n) in &stage.modes {
                 *u.modes.entry(m.clone()).or_insert(0) += n;
             }
+            for (e, n) in &stage.efforts {
+                *u.efforts.entry(e.clone()).or_insert(0) += n;
+            }
         }
         None => telemetry.stages.push(StageRecord {
             stage: Stage::CloneJudge,
@@ -1378,6 +1385,7 @@ fn add_spend(report: &mut ScanReport, spent: &[redo::SpentCall]) {
             Stage::CloneJudge,
             &model_key_of(&call.model, &call.backend),
             mode_key_of(&call.backend),
+            &effort_key_of(Stage::CloneJudge, &call.model, &call.backend),
             1,
         );
     }

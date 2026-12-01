@@ -125,6 +125,13 @@ pub struct StageUsage {
     /// the client report tells "mode not recorded" from a stage that ran live.
     #[serde(default)]
     pub modes: BTreeMap<String, u64>,
+    /// Calls per reasoning effort (#661): the `output_config.effort` the call's body carried
+    /// (`low`, `medium`, `high`, ...), or [`EFFORT_DEFAULT`] when it carried none and the model
+    /// ran at its own default (see [`effort_key_of`]). Sums to `calls`. Empty for a record
+    /// written before this existed, which is how the client report tells "effort not recorded"
+    /// from a stage that ran at the model's default.
+    #[serde(default)]
+    pub efforts: BTreeMap<String, u64>,
     /// Sum of the calls' `elapsed_ms`: the time the stage's calls were in flight, added up. With
     /// calls running in parallel this exceeds the stage's wall-clock span (see
     /// `first_call_unix_ms` / `last_call_unix_ms`). A call with no timing (a record replayed from
@@ -204,6 +211,30 @@ pub fn mode_key_of(backend: &str) -> &'static str {
     }
 }
 
+/// The key a call is counted under in [`StageUsage::efforts`] when its body carried no
+/// `output_config.effort`: the model ran at its own default effort.
+pub const EFFORT_DEFAULT: &str = "default";
+
+/// The key a call of `stage` on `model`, served by `backend`, is counted under in
+/// [`StageUsage::efforts`]: the effort its body carried. An inspection stage asks for a fixed
+/// effort ([`crate::ai_audit::stage_effort`], never chosen per call), and the Anthropic wire
+/// sends it, or the model's own default, by one rule ([`crate::llm::sent_effort`]); the agentic
+/// finder's wire sends no request effort, only that default. Every other backend (the CLI, which
+/// takes no effort from the request, and OpenRouter) sends none: [`EFFORT_DEFAULT`].
+pub fn effort_key_of(stage: Stage, model: &str, backend: &str) -> String {
+    let sent = match backend {
+        "api" | BATCH_BACKEND => {
+            crate::llm::sent_effort(model, crate::ai_audit::stage_effort(stage))
+        }
+        AGENTIC_BACKEND => crate::llm::sent_effort(model, None),
+        _ => None,
+    };
+    sent.unwrap_or_else(|| EFFORT_DEFAULT.to_string())
+}
+
+/// The backend name the agentic finder's Anthropic turns carry (`api_agent_driver`'s wire).
+const AGENTIC_BACKEND: &str = "anthropic/api/agentic";
+
 /// The backend name a Message Batches row carries (`camerata_llm`'s batch parser).
 const BATCH_BACKEND: &str = "api/batch";
 /// [`StageUsage::modes`] key of a Message Batches call.
@@ -233,7 +264,7 @@ impl StageUsage {
         self.cost_reported_calls == self.calls
     }
 
-    fn fold(&mut self, r: &LlmResponse, ended_unix_ms: u64) {
+    fn fold(&mut self, r: &LlmResponse, ended_unix_ms: u64, effort: String) {
         self.calls += 1;
         self.input_tokens += r.input_tokens.unwrap_or(0);
         self.output_tokens += r.output_tokens.unwrap_or(0);
@@ -245,6 +276,7 @@ impl StageUsage {
         }
         *self.models.entry(model_key(r)).or_default() += 1;
         *self.modes.entry(mode_key(r).to_string()).or_default() += 1;
+        *self.efforts.entry(effort).or_default() += 1;
         if let Some(ms) = r.elapsed_ms {
             self.busy_ms = self.busy_ms.saturating_add(ms);
             let started = ended_unix_ms.saturating_sub(ms);
@@ -284,6 +316,9 @@ impl StageUsage {
         }
         for (mode, calls) in &other.modes {
             *self.modes.entry(mode.clone()).or_default() += calls;
+        }
+        for (effort, calls) in &other.efforts {
+            *self.efforts.entry(effort.clone()).or_default() += calls;
         }
         self.busy_ms = self.busy_ms.saturating_add(other.busy_ms);
         self.wasted_busy_ms = self.wasted_busy_ms.saturating_add(other.wasted_busy_ms);
@@ -655,7 +690,8 @@ impl StageMeter {
 
     /// [`Self::record`] with the call's end time given (Unix ms), so a test can state it.
     pub fn record_at(&self, stage: Stage, r: &LlmResponse, ended_unix_ms: u64) {
-        self.with_stage(stage, |u| u.fold(r, ended_unix_ms));
+        let effort = effort_key_of(stage, &r.model, &r.backend);
+        self.with_stage(stage, |u| u.fold(r, ended_unix_ms, effort));
     }
 
     /// A call of `stage` failed after `elapsed_ms` with no reply to bill: adds the wait to
