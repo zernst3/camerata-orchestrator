@@ -1303,6 +1303,13 @@ impl AppState {
         self
     }
 
+    /// Why Camerata does not run on this machine (an Intel Mac: the owner's ruling on #587), from
+    /// this state's tool environment or, when it has none, this machine. Every app route that
+    /// asks a model checks it first.
+    pub fn machine_refusal(&self) -> Option<&'static str> {
+        crate::pinned_tools::platform::run_machine_refusal(self.tool_env.as_ref())
+    }
+
     /// The scan tool environment this state's scans use.
     pub fn scan_tool_env(&self) -> Result<crate::pinned_tools::ToolEnv, String> {
         match &self.tool_env {

@@ -162,6 +162,7 @@ async fn run_with_backend(cap: Option<f64>, fail_run: usize, backend: ProjectBac
                 run_no.store(n, Ordering::SeqCst);
                 start_log.lock().unwrap().push(format!("run {n}"));
             },
+            tools: None,
         },
     )
     .await;
@@ -341,10 +342,61 @@ async fn a_real_cli_run_checks_the_claude_code_version_before_any_model_call() {
             llm: None,
             preflight_sink: &|_| {},
             on_run_start: &|n| panic!("run {n} started before the version check refused"),
+            tools: None,
         },
     )
     .await;
     let err = result.expect_err("an unreadable Claude Code must refuse the run");
     assert!(err.contains("could not be read"), "{err}");
     assert!(err.contains("claude-fable-5-2"), "{err}");
+}
+
+/// Intel Macs are not supported (the owner's ruling on #587): the command spends twice, so on an
+/// Intel Mac it is refused in the one plain line every paid run uses, before the estimate and
+/// before any model call.
+#[tokio::test]
+async fn an_intel_mac_is_refused_in_one_line_before_the_estimate_and_any_model_call() {
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let tooling = tempfile::tempdir().unwrap();
+    let intel = camerata_server::pinned_tools::ToolEnv::for_machine(
+        "macos",
+        "x86_64",
+        tooling.path().join("tooling"),
+        Arc::new(camerata_server::pinned_tools::OfflineSource),
+    );
+    let calls_per_run = Arc::new(Mutex::new([0usize; 3]));
+    let llm = Drifting {
+        run: Arc::new(AtomicUsize::new(0)),
+        calls_per_run: calls_per_run.clone(),
+        log: Arc::new(Mutex::new(Vec::new())),
+        fail_run: 0,
+    };
+    let result = run_repeatability_with(
+        RepeatabilityArgs {
+            repo: repo.path().to_path_buf(),
+            backend: ProjectBackend::Api,
+            model: None,
+            calibration_model: None,
+            max_cost_usd: Some(100.0),
+            client_engagement: false,
+            efficiency: vec![],
+            format: OutputFormat::Text,
+        },
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        Seams {
+            llm: Some(&llm),
+            preflight_sink: &|text| panic!("the estimate was printed before the refusal: {text}"),
+            on_run_start: &|n| panic!("run {n} started on an Intel Mac"),
+            tools: Some(&intel),
+        },
+    )
+    .await;
+    let err = result.err().expect("an Intel Mac is refused");
+    assert_eq!(
+        err,
+        camerata_server::pinned_tools::platform::INTEL_MAC_REFUSAL
+    );
+    assert_eq!(*calls_per_run.lock().unwrap(), [0, 0, 0], "no model call");
 }

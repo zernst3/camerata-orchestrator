@@ -70,3 +70,13 @@ pub const INTEL_MAC_REFUSAL: &str =
 pub fn machine_refusal(os: &str, arch: &str) -> Option<&'static str> {
     (os == "macos" && arch == "x86_64").then_some(INTEL_MAC_REFUSAL)
 }
+
+/// The one line a paid run refuses with on a machine Camerata does not run on, from the run's
+/// tool environment or, when it has none (the product), this machine. The one check every paid
+/// entry point (the command line and the app) calls before its first model call.
+pub fn run_machine_refusal(tools: Option<&super::ToolEnv>) -> Option<&'static str> {
+    match tools {
+        Some(tools) => tools.machine_refusal(),
+        None => machine_refusal(std::env::consts::OS, std::env::consts::ARCH),
+    }
+}
