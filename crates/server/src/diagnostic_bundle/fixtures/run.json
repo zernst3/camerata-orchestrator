@@ -66,7 +66,8 @@
       "clone_prompt_schema": 3
     },
     "corpus_version": "9a8b7c6d5e4f",
-    "clone_judge_model": "model-judge-1"
+    "clone_judge_model": "model-judge-1",
+    "rule_fit_model": "model-review-1"
   },
   "segments": [
     {"started_unix_ms": 1795601700000, "finished_unix_ms": 1795603500000, "elapsed_ms": 1800000},

@@ -12,19 +12,34 @@ Three kinds of reader use it, each with a different file:
 - **The client's engineers** work from the workbook and the files for tools. The workbook holds every problem once, the fixes in the order to do them and the reason for each. The CSV and JSON files and the ticket file hold the same rows for scripts and issue trackers.
 - **The architect who reviewed the report** reads the reviewer sheets at the end of the workbook, which show how problems were grouped and what each reviewer decision was.
 
-The words are the same in every file: a **fix** is one cause and one change that clears a set of problems, a **place** is one file and line where a problem was seen, a **problem** is what was found at a place and a **rule** is one thing the inspection looked for. The glossary at the end of this page defines every term, and the workbook carries the same glossary.
+The words are the same in every file. Four of them are the levels of the package, smallest to largest: a **place** is one file and line where a problem was seen, a **problem** is what was found at a place, a **fix** is one cause and one change that clears a set of problems in one repository and a **Task** is one thing a developer needs to do, covering one or more fixes. A **rule** is one thing the inspection looked for. The glossary at the end of this page defines every term, starting with a short list of key terms in plain language, and the workbook carries the same glossary.
+
+**The top level is Tasks.** The PDF, the Start here sheet and the ticket file speak in Tasks, so a reader is not handed every fix at once. The workbook holds everything beneath them: each Task opens to its fixes, each fix to its problems and each problem to its places. Nothing is hidden or dropped, and the number of fixes does not change.
+
+**How Tasks are drawn.** Four rules, applied to each fix in this order. Every fix lands in exactly one Task.
+
+1. **Dependency upgrades: one Task for each repository**, named "Upgrade dependencies in <repo>". Every package and advisory is listed beneath it, and the Task has the worst severity among them.
+2. **Tool-fixable lint: one Task for each repository and tool**, named "Apply the eslint configuration with auto-fix in <repo>". A fix is tool-fixable when a linter (eslint, ruff or clippy) found every place of it and nothing else did, and every rule it breaks is one that linter's own auto-fix rewrites. A linter's security checks are never tool-fixable. A tool-fixable rule found in two repositories is two Tasks, one for each.
+3. **The same rule in several fixes: one Task**, named for the rule, whether the fixes are in one repository or in several, with no limit on how many. Each repository's fix is listed beneath it and the Task names every repository it touches. The Task's own text says what the rule asks, how many fixes that is and where they are. It never repeats the instruction of one of its fixes, because those fixes have different causes: each fix keeps its own text beneath the Task.
+4. **Anything else: one Task for each fix.**
+
+A Task counts once, at the highest severity among its fixes.
 
 **Dependency advisories group by upgrade.** A dependency advisory fix is one upgrade, not one lockfile. When a package is a direct dependency, the fix is to upgrade that package to the highest fixed version among its advisories, and it lists every advisory that upgrade closes. When a package comes in through another package, the fix is to upgrade the package that brings it in. The lockfile does not say which release of that package carries the fix, so the fix states the lowest fixed version of the package that has the advisory and suggests an override as the alternative. When no package of yours reaches it, the fix is an override. An advisory with no fixed version yet has its own fix, named for the package. When the dependency files could not be read as a tree, the fix says to upgrade the package itself.
+
+**A problem the finder named itself can sit in a library rule's group.** When the finder sees a problem that none of the rules on the checklist covers, it gives the problem a short name of its own. Before the report is made, each such problem is compared with the whole rule library, and when a library rule genuinely describes it, the problem is grouped with that rule: it sits in that rule's rule groups on How problems were grouped and counts in that rule's fix on Fix plan, so the same kind of problem is one fix and not several. It is named and counted under that rule in the counts and in these lists: the Rule and Rules columns show the library rule, its fix on Fix plan, the Task that holds that fix on Tasks and its ticket list that rule once, "N of M rules" counts it as that rule, the count of rules with problems counts it there too and the PDF scorecard (in the rule's own area), its three things this week (the place and the impact sentence) and its what's healthy list use the same rule. The All source rows and Ruled out sheets still show the finder's own name. The finder's own name stays on the problem as detail, in its Rule ids column ("filed by the finder as" that name), and in the fitted_rule_id field of the files for tools, where rule_id keeps the finder's name. Otherwise the problem is unchanged: its own wording, severity and decision, and it is still marked as found by the model. When the rule it is grouped with is one of the rules we checked, Rules checked shows that rule with what it found, never Clean. A problem that no library rule describes stays in a group of its own, exactly as found. Two such problems are never put together because their names look alike. Nothing in the package says which problems were compared or why one was grouped: that record is the operator's. A package is made for a client only once every problem the finder named itself has been compared with the library.
+
+**How dependency severity is set.** An advisory's severity comes from its published rating. The inspection also records whether the package ships to production or is only used to build, test or lint the product (production, development or unknown), read from the dependency files in your repository. A package counts as development-only only when those files prove it; anything else is unknown. An advisory in a development-only package is lowered one level, never below low, because it rarely reaches your users. The severity it had is kept and printed beside the new one, for example "Severity lowered from high to medium: development-only package", in the report, the workbook and the JSON. An advisory is lowered only when we can confirm the package runs no install script, because install scripts run in your build pipeline, where secrets live. Only an npm lockfile of version 2 or 3 records install scripts. For an npm version 1 lockfile, Yarn, Cargo and pub we cannot confirm it, so a development-only advisory there keeps its full severity and the row says "Not lowered: this repo's lockfile doesn't record install scripts." A production or unknown package carries no such line. These are never lowered, even in a development-only package: an advisory for a package published to attack its users (an advisory id that starts with MAL-), a package that runs an install script, an advisory listed as known to be exploited and an advisory whose rating the source did not publish. When the scope cannot be told (a lockfile format that is not read, a missing lockfile or a file we cannot fully read), the advisory keeps its full severity. Scope is read from `package-lock.json` and `npm-shrinkwrap.json` (the `dev` flag; a package that is also an optional dependency of a production package is production), classic `yarn.lock`, `Cargo.lock` with the `Cargo.toml` of every local package and `pubspec.lock` (where only a direct main dependency, or a package no development dependency could bring in, is read as production).
 
 ## Every file in the package
 
 | File | What it holds | For |
 |---|---|---|
-| `<stem>.pdf` | The summary report: cover, executive summary, the three things to do first, the scorecard by area, the most serious problems, one line for every other fix, conventions, what is healthy, dependencies, next steps and the method with its limits | Leadership |
-| `<stem>-findings.xlsx` | The workbook: every problem, every fix, every rule checked and everything not checked. Sheets are listed below | Engineers, then the architect |
-| `json/inspection.json` | Every row that was not ruled out, of every kind: the rows behind All problems, Your conventions and Not checked together, before All problems shows each problem once. Wrapped with provenance, summary counts, coverage, the grouping tree and the fixes. A project of several repos adds a `patterns_across_services` key. An `open_beside_ruled_out` key is a backstop and is absent from a normal export: a place of another rule that a ruled-out row carried becomes a row of its own, held for a decision, and the release gate refuses a package whose key lists anything | Scripts, CI and other tools |
+| `<stem>.pdf` | The summary report: cover, executive summary, key terms, the three things to do first, the scorecard by area, the most serious problems, the Tasks (the critical and high ones one by one, the rest counted), conventions, what is healthy, dependencies, next steps and the method with its limits | Leadership |
+| `<stem>-findings.xlsx` | The workbook: every Task, every fix, every problem, every rule checked and everything not checked. Sheets are listed below | Engineers, then the architect |
+| `json/inspection.json` | Every row that was not ruled out, of every kind: the rows behind All problems, Your conventions and Not checked together, before All problems shows each problem once. Wrapped with provenance, summary counts, coverage, the grouping tree, the fixes and the Tasks (a `tasks` list: each Task with its id, its name, the rule that drew it and the ids of the fixes it covers). A project of several repos adds a `patterns_across_services` key. An `open_beside_ruled_out` key is a backstop and is absent from a normal export: a place of another rule that a ruled-out row carried becomes a row of its own, held for a decision, and the release gate refuses a package whose key lists anything | Scripts, CI and other tools |
 | `json/decisions.json` | Every decision record the report was reviewed with. The workbook's Reviewer decisions sheet lists the same records, without the two fields below. A record that rules a problem out or ignores it says what it was about in `ruling_scope`: `this_rule` (only the rule it names, so the other rules at the place stay open) or `whole_place` (nothing is wrong at the place, for any rule). A ruling on a place also names, in `carrier`, the row that headed the place when the ruling was made: the row the inspection put at the head of the place, or, once that row was ruled out by name, the next open rule there (the row the review showed at the head). Both are absent on every other record and on a record written before they existed | Tools; the architect |
-| `csv/tickets.csv` | One ticket for each fix that still has places to change, ready to import into Jira, Linear or GitHub Issues | Engineers and project managers |
+| `csv/tickets.csv` | One ticket for each Task, ready to import into Jira, Linear or GitHub Issues. Every fix that still has places to change is on exactly one ticket | Engineers and project managers |
 | `csv/all-findings.csv` and `json/all-findings.json` | The same rows as `json/inspection.json`, as a flat table | Tools |
 | `csv/deviations.csv` and `json/deviations.json` | The same rows as the Departures sheet | Tools |
 | `csv/conventions.csv` and `json/conventions.json` | The same rows as the Your conventions sheet | Tools |
@@ -42,7 +57,7 @@ The files for tools keep their own field names (`severity`, `rule_id`, `site_id`
 
 ### The ticket file
 
-`csv/tickets.csv` has the columns Title, Description, Priority, Labels, Estimate, Fix id, Places and Place list. Places counts the places of the ticket. Place list names the first 50, then points to the All problems sheet. Fix id is the Fix id of that sheet, so it is the value to filter the workbook on. Priority is Highest, High, Medium or Low. Estimate is text, not a duration. A place ruled out or accepted as a risk is on no ticket. `README.txt` gives the column mapping for each of the three trackers.
+`csv/tickets.csv` has one row for each Task and the columns Title, Description, Priority, Labels, Estimate, Task id, Fix ids, Places and Place list. Places counts the places of the ticket. Place list names the first 50, then points to the All problems sheet. Task id names the ticket's row on the Tasks sheet. Fix ids lists the Fix id of each fix the Task covers, one to a line, and each is a value to filter the All problems sheet on. A ticket of one fix carries that fix's own text. A ticket of several fixes opens, for each fix that waits for a decision, with a line that says so and gives the reason, then says what to do once, names every repository it touches, lists each fix with its severity, its places, its fix order, that fix's own instruction and why it matters, and every rule the ticket closes. A Task that holds a fix waiting for a decision is never First: its fix order reads Needs a decision. Its priority is the highest among its fixes. Estimate, for a ticket of one fix, is the estimate for one place. For a ticket of several fixes it is the true total: each fix's estimate for one place times its places, added up and stated for the places and fixes it covers ("18 to 36 hours in total for 3 places in 2 Fixes"), with the fixes that have no estimate counted apart. Priority is Highest, High, Medium or Low. Estimate is text, not a duration. A place ruled out or accepted as a risk is on no ticket. `README.txt` gives the column mapping for each of the three trackers.
 
 ## The workbook, sheet by sheet
 
@@ -50,52 +65,54 @@ The sheets are in reading order and in four colour groups. Every table has its h
 
 **Start (dark tabs)**
 
-1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the Fixes by severity (the headline, equal to the rows of the Fix plan, with a "Fixes with nothing left to do" row for those Fixes; a Fix that waits for a decision is a plan row and is counted), the scorecard by area and the facts of the inspection.
-2. **Glossary.** What every word and column in the workbook means.
+1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the Tasks by severity (the headline: each Task once, at its highest severity), the Fixes by severity under it (equal to the rows of the Fix plan, with a "Fixes with nothing left to do" row for those Fixes; a Fix that waits for a decision is a plan row and is counted), the scorecard by area and the facts of the inspection.
+2. **Glossary.** What every word and column in the workbook means. The first rows, under "Key terms", are the few words to know first, in plain language. Every term follows below them.
 
 **What to fix (red tabs)**
 
-3. **Fix plan.** One row per fix, in the order to do them, with what is wrong, why it matters, what to do and an example written for the client's own code. A fix whose places wait for a decision is a row too, marked Needs a decision in the Fix order column, and so is a fix that is information only; both are counted with the fixes to do. A fix whose problems are all accepted is not a row.
-4. **All problems.** Every problem once, at the place it was seen, with every rule it breaks, what to do there and the code seen. Sorted by fix order so the places of one fix sit together.
-5. **Needs a decision.** The problems a reviewer must rule on before the client acts, each with why it is waiting.
-6. **Your conventions.** What the code already does consistently, and where it has no single habit.
-7. **Departures.** Where the code departs from a convention it mostly follows.
-8. **Dependencies.** Known vulnerabilities in the packages the code depends on, with the version that fixes each.
+3. **Tasks.** One row per Task, in the order to do them: its name, its fix order and severity, how many fixes and places it covers, its repos, what to do and the list of its fixes, with a link to the first on the Fix plan. The ticket file has the same rows.
+4. **Fix plan.** One row per fix, in the order to do them, with what is wrong, why it matters, what to do and an example written for the client's own code. The Task column names the Task the fix belongs to and links to it. A fix whose places wait for a decision is a row too, marked Needs a decision in the Fix order column, and so is a fix that is information only; both are counted with the fixes to do. A fix whose problems are all accepted is not a row.
+5. **All problems.** Every problem once, at the place it was seen, with every rule it breaks, what to do there and the code seen. Sorted by fix order so the places of one fix sit together.
+6. **Needs a decision.** The problems a reviewer must rule on before the client acts, each with why it is waiting.
+7. **Your conventions.** What the code already does consistently, and where it has no single habit.
+8. **Departures.** Where the code departs from a convention it mostly follows.
+9. **Dependencies.** Known vulnerabilities in the packages the code depends on, with the version that fixes each.
 
 **What we checked (gray tabs)**
 
-9. **Rules checked.** Every rule that ran and what it found, clean rules included.
-10. **Patterns across services.** Only in a project of several repos: how each service follows each rule. An observation with no severity, in no count.
-11. **Ruled out.** What was looked at and is not a problem, with the reason.
-12. **Not checked.** The rules that did not run or could not finish, the files that were not read and the dependency manifests that could not be checked, so nothing is dropped silently.
+10. **Rules checked.** Every rule that ran and what it found, clean rules included.
+11. **Patterns across services.** Only in a project of several repos: how each service follows each rule. An observation with no severity, in no count.
+12. **Ruled out.** What was looked at and is not a problem, with the reason.
+13. **Not checked.** The rules that did not run or could not finish, the files that were not read and the dependency manifests that could not be checked, so nothing is dropped silently.
 
 **For reviewers (light tabs)**
 
-13. **All source rows.** The raw record: every row the engine produced, including the source rows behind a merged problem. It is the one sheet where a problem can be listed more than once.
-14. **Reviewer decisions.** Every decision a reviewer recorded.
-15. **How problems were grouped.** How problems were gathered into areas, rules, rule groups and fixes, with the counts at each step.
+14. **All source rows.** The raw record: every row the engine produced, including the source rows behind a merged problem. It is the one sheet where a problem can be listed more than once.
+15. **Reviewer decisions.** Every decision a reviewer recorded.
+16. **How problems were grouped.** How problems were gathered into areas, rules, rule groups and fixes, with the counts at each step.
 
 Every other sheet shows a problem once.
 
 ## The PDF, section by section
 
-The PDF is a summary. Its outline has fifteen sections, in this order:
+The PDF is a summary. Its outline has sixteen sections, in this order:
 
-1. **Cover.** Client, repos, commit, date and the Fixes on the Fix plan by severity, at the severity the plan prints for each: one package upgrade that covers 2,500 advisories is one critical Fix, not 2,500 criticals. A Fix with nothing left to do (every problem accepted as risk or covered by a waiver or a baseline record) is stated apart, a Fix that waits for a decision is counted at its severity, and the dependency advisories are counted beside the Fixes.
+1. **Cover.** Client, repos, commit, date and the Tasks by severity, each once at the highest severity among its fixes: the dependency upgrades of a repository are one Task, not one for each advisory. A Fix with nothing left to do (every problem accepted as risk or covered by a waiver or a baseline record) is stated apart, a Fix that waits for a decision counts in its Task at its severity, and the dependency advisories are counted beside the Tasks.
 2. **Contents.** A clickable outline.
-3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only, and how many Fixes they make up by severity. A last sentence states in words the Fixes with nothing left to do, those whose problems are all accepted as risk or covered by a waiver or a baseline record: "Not counted above: ..." or, when no Fix is left to do, "No Fix is left to do: ...". A Fix that waits for a decision is counted, at its severity, and the Fix plan marks it Needs a decision.
-4. **If you only do three things this week.** One entry for each of the first fixes.
-5. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean. These count problems (places); the cover counts Fixes.
-6. **Severity by effort matrix.** How many problems sit at each severity and effort.
-7. **The most serious problems.** The places reviewed in person, worst first, at most eight: what is wrong, where, what to do and the effort. A line points to the Fix plan sheet for the rest.
-8. **The other fixes.** One line for each remaining fix, grouped by area, with its places, severity, effort and fix order. At most 60 lines, then a line pointing to the Fix plan sheet.
-9. **Your conventions.** The conventions followed consistently and the departures from them.
-10. **What is healthy.** The rules that came back clean, at most 25.
-11. **Dependencies.** The most serious dependency advisories, at most five, with the rest on the Dependencies sheet.
-12. **Next steps.**
-13. **Where the details are.** Which sheet answers which question, using the exact tab names.
-14. **How this was done and its limits.** The method and what it cannot show.
-15. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
+3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only, and how many Tasks they make up by severity, with the number of Fixes those Tasks cover. A last sentence states in words the Fixes with nothing left to do, those whose problems are all accepted as risk or covered by a waiver or a baseline record: "Not counted above: ..." or, when no Fix is left to do, "No Fix is left to do: ...". A Fix that waits for a decision is counted, at its severity, and the Fix plan marks it Needs a decision.
+4. **Key terms.** One page: the few words to know first, in plain language, for a reader who may not be a developer. The same list heads the workbook's Glossary sheet.
+5. **If you only do three things this week.** One entry for each of the first fixes.
+6. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean. These count problems (places); the cover counts Tasks.
+7. **Severity by effort matrix.** How many problems sit at each severity and effort.
+8. **The most serious problems.** The places reviewed in person, worst first, at most eight: what is wrong, where, what to do and the effort. A line points to the Fix plan sheet for the rest.
+9. **Tasks.** A sentence that ties the Tasks to the Fixes they cover, then one line for each critical or high Task, grouped by area, with its severity, the fixes and places it covers, every repo it touches and its fix order (at most 150 lines; past that the least severe are left out first, never a critical Task before a high one, and a line points to the Tasks sheet), then the medium and low Tasks counted by repo and area (called "other" Tasks only when some are listed above). A Task whose fixes are in several repos is counted once, under "Several repos". Every Task is a row of the Tasks sheet and a ticket.
+10. **Your conventions.** The conventions followed consistently and the departures from them.
+11. **What is healthy.** The rules that came back clean, at most 25.
+12. **Dependencies.** The most serious dependency advisories, at most five, with the rest on the Dependencies sheet.
+13. **Next steps.**
+14. **Where the details are.** Which sheet answers which question, using the exact tab names.
+15. **How this was done and its limits.** The method and what it cannot show.
+16. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
 
 A report that no human reviewer has signed off carries a draft banner on every page.
 
@@ -114,6 +131,10 @@ The What to do text of a Fix can hold code. The PDF sets code in a fixed width f
 
 Coverage names every file the inspection did not read and says what each class got. Generated files that declare themselves generated are searched for secrets and by the linters and not billed. Build output (`dist/`, `build/`, minified bundles), vendored code (a committed `node_modules/`) and lockfiles are never read, billed or counted; the secret checks search their contents by pattern with no model call, and Coverage states how many files of each class were searched and how many were not (a file over 20 MB, a file that is not text, or a file past the search limits of 256 MB in one run and 100,000 files per repository). Generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still be given to the architectural check as reference text, which is not billed or counted.
 
+## What a counted line is
+
+A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the estimate, the quote, the report and the site use its number.
+
 ## How the escalation line works
 
 The inspection finds more problems than a person can read one by one. A group reviewer first reads each rule's problems together and sorts them into rule groups, one for each shared cause. Rule groups whose places are the same, or sit inside one another, are one fix. The reviewer then ranks the places that most need a person's eyes. A budget decides how many of those places the architect reads in person. By default it is one place for every 1,000 counted lines of code, with a minimum of 20. The places above that line are the escalated places. A critical place whose reason is one of the severe kinds (unauthenticated reach, a secret exposed, data loss, cross-tenant access, authorization bypass, injection, unverified evidence) is escalated even past the budget. A high place passes the budget too when its reason is a secret exposed, data loss, cross-tenant access, authorization bypass or injection. Each one is read in person, and the workbook marks it "Reviewed in person".
@@ -130,6 +151,8 @@ A place below the line is not left unchecked. The engine checked it against the 
 
 ## What changed in the layout
 
+Tasks became the top level of the package. The ticket file has one ticket for each Task where it had one for each fix, and its Fix id column is now two columns, Task id and Fix ids. The workbook has a Tasks sheet before the Fix plan, the PDF's "The other fixes" section is the Tasks section and a Key terms page follows the executive summary. `json/inspection.json` has a `tasks` list and its `counts` object a `tasks` entry. The manifest states the new schema versions: `inspection/1.1` for `json/inspection.json` (the list and the counts were added) and `tickets/2.0` for `csv/tickets.csv` (its columns changed). The other files stay at 1.0. Packages exported before this change no longer pass `camerata release-gate`, because the gate holds every one of these to the others.
+
 The whole inspection moved from `findings.json` at the top level to `json/inspection.json`, and `decisions.json` moved to `json/decisions.json`. Every JSON file is now in `json/`, and only `manifest.json` and `README.txt` stay at the top level beside the PDF and the workbook. The manifest lists `json/inspection.json` with the schema version `inspection/1.0` (it was `findings/1.0`). Packages exported before this change no longer pass `camerata release-gate`, because the gate looks for the files at their new paths.
 
 ## Glossary
@@ -140,6 +163,25 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 
 <!-- glossary:start -->
 
+**Key terms.** The few words to know first, in plain language. The Glossary sheet of the workbook defines every term and every column.
+
+| Term | Plain meaning |
+|---|---|
+| Task | One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each Task is one ticket. |
+| Fix | One change that clears a set of problems with the same cause in one repo. |
+| Problem | Something wrong that we found at one place in your code. |
+| Place | One file and line, or one whole file, where a problem was seen. |
+| Rule | One thing we looked for in your code. |
+| Severity | How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low. |
+| Fix order | When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time. |
+| Needs a decision | A person who reviews the report must decide whether this is a real problem before you act on it. |
+| Ruled out | Looked at and found not to be a problem. The reason is written down. |
+| Dependency advisory | A dependency is a package your code uses. An advisory is a published warning about a weakness in one. |
+| Development-only | An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change. |
+| Confidence | How sure the review is that a problem is real. |
+
+**Every term.**
+
 | Term | Plain meaning | Where you meet it |
 |---|---|---|
 | Fix | One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers. | Fix plan; the Fixes row on Start here; the Fix column on All problems |
@@ -148,6 +190,12 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Open | A fix or a place with at least one rule no reviewer has ruled on yet. The count says how many rules are decided. | The Decision so far column of Fix plan and All problems |
 | Mixed | Shown as Mixed, see rules: the rules of a fix were decided differently, so the Rules column and the reviewer decisions say which way each went. | The Decision so far column of Fix plan and All problems |
 | Same change in | The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each. | Fix plan; the tickets file |
+| Task | One thing a developer needs to do. It covers one or more Fixes, sometimes in several repositories. Counted once, at its highest severity. A Task is one ticket in csv/tickets.csv. | The Tasks sheet; the Tasks row on Start here; the Task column of Fix plan; the tickets file; the PDF |
+| Tasks | One row for each Task, with the Fixes it covers, how many they are and their highest severity. The tickets file has the same rows. | The What to fix tabs |
+| Task id | A code that names one Task. It matches a row of the Tasks sheet and one ticket. A Task of one Fix has the Fix id of that Fix. | The technical columns; the tickets file |
+| Fix ids | The Fix id of every Fix a Task covers, one to a line. | The technical columns of Tasks; the tickets file |
+| Fix list | The Fixes a Task covers, one to a line, each with its severity and its places. | Tasks |
+| Fixes | How many Fixes a Task covers. | Tasks; the Fixes row on Start here |
 | Shares places with | The other fixes that list the same place without one containing the other, with how many places they share. | Fix plan |
 | Place | One file and line, or one whole file, where a problem was seen. | File and Line columns; every Places count |
 | Problem | What was found at a place. A problem lists every rule it breaks. | All problems; the Problem column |
@@ -186,6 +234,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Carried from an earlier inspection | A problem carried forward unchanged because only changed files were inspected again. The column holds the earlier commit. | The Carried from column |
 | Carried from | The commit of the earlier inspection a problem was carried forward from. Blank when it was found this time. | The technical columns of All problems |
 | Dependency advisory | A published vulnerability in a package you depend on. | The Dependencies sheet |
+| Development-only | An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is lowered only where the lockfile confirms the package runs no install script, which is an npm lockfile of version 2 or 3. A Yarn, Cargo, npm version 1 or pub lockfile cannot confirm it, so those advisories keep their full severity. It is never lowered for a malware advisory or an advisory known to be exploited. When no rating is published for the advisory, there is nothing to lower and it stays as it is. | The Dependencies sheet |
 | Status | The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools. | The technical columns of All problems |
 | Place id | A short code that names one place. It is the same in every file of this package. | The technical columns |
 | Fix id | A code that names one fix. It matches a row of the Fix plan. | The technical columns |
@@ -236,7 +285,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | How we checked | Whether a rule is Deterministic, Model-reviewed or a Tool. | Rules checked |
 | Alternative applied | For a rule with several accepted ways to do a thing, the way we judged your code against. | Rules checked |
 | Evidence for it | The file and line that showed which alternative your code uses. | Rules checked |
-| Go to fix | A link to the fix for the rule's problems, or to the problems when no fix covers them. | Rules checked |
+| Go to fix | A link to a row of the Fix plan: the fix for a rule's problems (or the problems when no fix covers them), or the first fix of a Task. | Rules checked; Tasks |
 | Ruled out by | Who ruled the problem out: the Reviewer or the Engine. | Ruled out |
 | Reason | Why, in words. | Ruled out; Reviewer decisions |
 | Kind of gap | What sort of thing was not checked. | Not checked |

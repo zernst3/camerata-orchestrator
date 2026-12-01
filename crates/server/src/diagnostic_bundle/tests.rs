@@ -854,6 +854,8 @@ fn every_enum_list_names_real_serde_variants() {
     check::<crate::stage_telemetry::Stage>(enums::STAGE);
     check::<camerata_llm::failure::FailureClass>(enums::FAILURE_CLASS);
     check::<crate::possible_duplicate::check::Verdict>(enums::VERDICT);
+    check::<crate::rule_fit::FitOutcome>(enums::FIT_OUTCOME);
+    check::<crate::rule_fit::FitBy>(enums::FIT_BY);
     check::<camerata_api_types::project::ProjectBackend>(enums::BACKEND);
 }
 

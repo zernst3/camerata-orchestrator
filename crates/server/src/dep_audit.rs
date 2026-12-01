@@ -51,6 +51,11 @@ use crate::tool_provisioning;
 
 mod manifests;
 
+/// The sentence a dependency row carries when the advisory source published no usable rating
+/// (its severity is a placeholder). A dependency row with this sentence is never lowered for a
+/// development-only package: there is no real rating to lower ([`crate::dep_scope`]).
+pub(crate) const SEVERITY_UNKNOWN_NOTE: &str = ". Severity unknown, held for review: the advisory source published no usable rating, so medium is shown as a placeholder";
+
 pub(crate) use manifests::is_dependency_file;
 
 /// Whether the dependency audit opens a file of this name as a package manifest.
@@ -393,10 +398,7 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
                     format!("{advisory_id}{aliases_str}: {title} (affects {coord}){fixed_clause}")
                 };
                 if !severity_known {
-                    detail.push_str(
-                        ". Severity unknown, held for review: the advisory source published no \
-                         usable rating, so medium is shown as a placeholder",
-                    );
+                    detail.push_str(SEVERITY_UNKNOWN_NOTE);
                 }
 
                 // W33: carry OSV's patched version (when any) so `ownership::ownership_of`

@@ -826,6 +826,7 @@ pub(crate) fn finding_ref(
     FindingRefJson {
         fix_id: String::new(),
         rule_id: f.rule_id.clone(),
+        counted_rule_id: crate::rule_fit::grouping_rule_id(f).to_string(),
         repo: f.repo.clone(),
         path: f.path.clone(),
         line: f.line,

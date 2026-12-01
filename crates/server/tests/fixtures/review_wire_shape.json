@@ -673,6 +673,7 @@
       "finder_model": "string",
       "fix": "string",
       "group_review": "string",
+      "rule_fit": "string",
       "scan": "string"
     }
   },

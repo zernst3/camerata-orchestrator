@@ -224,7 +224,8 @@ pub fn other_build_refusal(saved: Option<&EnginePin>, now: &BuildId) -> Option<S
     ))
 }
 
-/// The identity saved with a run: the build, the rule library and the clone judge model.
+/// The identity saved with a run: the build, the rule library, the clone judge model and the rule
+/// fit model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnginePin {
     pub build: BuildId,
@@ -233,6 +234,11 @@ pub struct EnginePin {
     pub corpus_version: String,
     /// The clone judge's resolved model id, kept for the life of the run.
     pub clone_judge_model: String,
+    /// The rule fit judge's resolved model id (#616), kept for the life of the run: a resume or
+    /// a recheck asks on it, whatever the project or the command line names now. Empty for a run
+    /// saved before rule fit existed, which then uses the model named when it is rechecked.
+    #[serde(default)]
+    pub rule_fit_model: String,
 }
 
 impl EnginePin {
@@ -247,7 +253,38 @@ impl EnginePin {
                 .map(camerata_rules::corpus_version)
                 .unwrap_or_default(),
             clone_judge_model: controls.clone_judge_model_for(),
+            rule_fit_model: controls.rule_fit_model_for(),
         }
+    }
+
+    /// A resume or a recheck keeps the rule fit model the inspection started on (#616), like the
+    /// clone judge's. Returns a note when the pick had to be put back. A run pinned before rule
+    /// fit existed holds nothing.
+    pub fn hold_rule_fit_model(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let saved = self.rule_fit_model.trim();
+        if saved.is_empty() {
+            return None;
+        }
+        let asked = controls.review.rule_fit_model.trim().to_string();
+        if asked == saved {
+            return None;
+        }
+        controls.review.rule_fit_model = saved.to_string();
+        // A run that named no model resolves to the default; holding the same model is no news.
+        if asked.is_empty() && crate::rule_fit::judge::resolve_rule_fit_model(None) == saved {
+            return None;
+        }
+        Some(if asked.is_empty() {
+            format!("The rule fit judge stays on {saved}, the model this inspection started with.")
+        } else {
+            format!(
+                "The rule fit judge stays on {saved}, the model this inspection started with \
+                 (not {asked})."
+            )
+        })
     }
 
     /// A resume keeps the clone judge model the inspection started on, whatever the project or the

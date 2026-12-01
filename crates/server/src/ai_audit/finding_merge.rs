@@ -1025,6 +1025,10 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::report_export::unfold::UNFOLDED_FROM_CAPTURE,
     // The convention model's departure rows name the option of the place they stand for.
     crate::conventions::CONVENTION_PLACE_CAPTURE,
+    // #616: the library rule a finder-named id fits, and why. Two rows under one library rule
+    // are not thereby one cause.
+    crate::rule_fit::RULE_FIT_CAPTURE,
+    crate::rule_fit::RULE_FIT_REASON_CAPTURE,
 ];
 
 /// The captures that name an object: every capture except the bookkeeping keys.

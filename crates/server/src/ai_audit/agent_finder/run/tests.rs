@@ -240,6 +240,7 @@ mod checkpoint;
 mod contract;
 mod convention_model;
 mod conventions;
+mod counted_basis;
 mod coverage;
 mod downstream;
 mod injection_backstop;

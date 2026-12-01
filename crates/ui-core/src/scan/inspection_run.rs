@@ -150,6 +150,12 @@ pub struct AgentRepoFigure {
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
+    /// The Finder model has too few recorded runs for a fit of its own, so the figure is less
+    /// certain (`camerata_ui_core::scan::AgentFinderEstimate::less_certain`).
+    pub less_certain: bool,
+    /// The registry has no prices for the Finder model, so the figure uses the default finder
+    /// model's prices.
+    pub default_prices: bool,
 }
 
 /// The Agent finder's estimate as the screen shows it.
@@ -159,13 +165,15 @@ pub struct AgentEstimateText {
     pub label: &'static str,
     /// "about $4.20".
     pub value: String,
-    /// "Not priced for Claude Opus 5.5: the rates are fixed and do not change with the Finder
-    /// model." The figure is not priced from the chosen model, so the screen says so.
+    /// "Priced for Claude Opus 5.5 at its API prices." ([`agent_model_line`]), with the sentence
+    /// that the figure is less certain when few recorded runs used that model.
     pub model_line: String,
     /// "3 pieces, 1 joints call".
     pub calls: String,
     /// The one line that says the other stages are extra.
     pub extra: &'static str,
+    /// What the figure is priced on ([`AGENT_ESTIMATE_BASIS`]).
+    pub basis: &'static str,
     /// One line for each repository, only when there are several.
     pub repo_lines: Vec<String>,
 }
@@ -175,6 +183,21 @@ pub const AGENT_ESTIMATE_LABEL: &str = "Estimated cost of the finder stage";
 
 /// The line that keeps the figure honest: it is the finder stage only.
 pub const AGENT_ESTIMATE_EXTRA: &str = "Other stages are extra.";
+
+/// What the Agent finder's figure is priced on (GitHub #336).
+pub const AGENT_ESTIMATE_BASIS: &str =
+    "At API prices. The finder stage is not batched: each piece is a live conversation.";
+
+/// What the Engine finder's figure is priced on (GitHub #336), for the mode it is priced in
+/// ([`super::priced_mode`]): API prices with prompt caching, and the batch discount exactly when
+/// the mode is batch.
+pub fn engine_basis_line(priced_mode: &str) -> &'static str {
+    if priced_mode == "batch" {
+        "At API prices with prompt caching. The batch discount is applied: the scan is half price."
+    } else {
+        "At API prices with prompt caching. The run is real time, so the scan is full price."
+    }
+}
 
 /// What the estimate block shows for the Agent finder.
 #[derive(Debug, Clone, PartialEq)]
@@ -235,24 +258,42 @@ pub fn agent_estimate_view(
         } else {
             format!("about {}", money(expected))
         },
-        model_line: agent_model_line(finder_model),
+        model_line: agent_model_line(
+            finder_model,
+            figures.iter().any(|f| f.less_certain),
+            figures.iter().any(|f| f.default_prices),
+        ),
         calls: format!(
             "{}, {}",
             plural(pieces, "piece", "pieces"),
             plural(joints, "joints call", "joints calls")
         ),
         extra: AGENT_ESTIMATE_EXTRA,
+        basis: AGENT_ESTIMATE_BASIS,
         repo_lines,
     })
 }
 
-/// The inline line that says the figure is not priced for the model the project uses: the rates
-/// are fixed starting guesses taken from earlier runs, and no model price enters them.
-pub fn agent_model_line(finder_model: &str) -> String {
-    format!(
-        "Not priced for {finder_model}: the rates are fixed and do not change with the Finder model."
-    )
+/// The inline line that names the model the figure is priced for (GitHub #693, #715): the token
+/// use fitted on recorded runs, priced at that model's API prices. When few recorded runs used the
+/// model (`less_certain`), the figure rests on the runs of every model and the line says it is less
+/// certain.
+pub fn agent_model_line(finder_model: &str, less_certain: bool, default_prices: bool) -> String {
+    let base = if default_prices {
+        format!("Priced at the default Finder model's API prices (no prices are known for {finder_model}).")
+    } else {
+        format!("Priced for {finder_model} at its API prices.")
+    };
+    if less_certain {
+        format!("{base} {AGENT_ESTIMATE_LESS_CERTAIN}")
+    } else {
+        base
+    }
 }
+
+/// The sentence the Agent finder's estimate adds when few recorded runs used the Finder model.
+pub const AGENT_ESTIMATE_LESS_CERTAIN: &str =
+    "Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates.";
 
 /// The Engine finder's scope line under its estimate: what the figure is priced over.
 pub fn engine_scope_line(incremental: bool) -> &'static str {
@@ -275,6 +316,8 @@ mod tests {
             expected_usd: usd,
             low_usd: usd * 0.6,
             high_usd: usd * 1.8,
+            less_certain: false,
+            default_prices: false,
         }
     }
 
@@ -320,11 +363,10 @@ mod tests {
         };
         assert_eq!(text.label, "Estimated cost of the finder stage");
         assert_eq!(text.value, "about $4.20");
-        // The figure is not priced from the chosen model, and the screen says so by name. No
-        // range is shown: a 0.6 to 1.8 spread cannot hold for a model at another price.
+        // The figure is priced for the chosen model, and the screen names it. No range is shown.
         assert_eq!(
             text.model_line,
-            "Not priced for Claude Opus 5.5: the rates are fixed and do not change with the Finder model."
+            "Priced for Claude Opus 5.5 at its API prices."
         );
         assert!(!text.model_line.contains("most likely"));
         assert_eq!(text.calls, "3 pieces, 1 joints call");
@@ -333,6 +375,56 @@ mod tests {
         let all = format!("{} {} {}", text.value, text.calls, text.extra);
         for engine_word in ["token", "pass", "rule"] {
             assert!(!all.contains(engine_word), "{engine_word}: {all}");
+        }
+    }
+
+    /// GitHub #715: a Finder model with too few recorded runs of its own is priced on the runs of
+    /// every model, and the line says in plain words that the figure is less certain.
+    #[test]
+    fn the_agent_estimate_says_when_its_figure_is_less_certain_for_the_model() {
+        let mut less = figure("acme/api", 3, 1, 4.2);
+        less.less_certain = true;
+        let AgentEstimateView::Figure(text) = agent_estimate_view(
+            &[figure("acme/web", 1, 0, 1.0), less],
+            &[],
+            "Claude Opus 5.5",
+        ) else {
+            panic!("a figure was given");
+        };
+        assert_eq!(
+            text.model_line,
+            "Priced for Claude Opus 5.5 at its API prices. Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates."
+        );
+    }
+
+    /// GitHub #336: every estimate label shows its basis. API prices always, the batch discount
+    /// exactly when the run is priced as a batch, and never command line prices.
+    #[test]
+    fn each_estimate_says_it_is_at_api_prices_and_names_the_batch_discount_only_for_batch() {
+        let batch = engine_basis_line("batch");
+        assert!(batch.contains("API prices"), "{batch}");
+        assert!(batch.contains("prompt caching"), "{batch}");
+        assert!(batch.contains("batch discount"), "{batch}");
+        assert!(batch.contains("half price"), "{batch}");
+        for real_time in ["parallel", "sequential"] {
+            let line = engine_basis_line(real_time);
+            assert!(line.contains("API prices"), "{line}");
+            assert!(line.contains("prompt caching"), "{line}");
+            assert!(!line.contains("batch discount"), "{line}");
+            assert!(!line.contains("half price"), "{line}");
+        }
+        let AgentEstimateView::Figure(text) =
+            agent_estimate_view(&[figure("acme/api", 3, 1, 4.2)], &[], "Claude Opus 5.5")
+        else {
+            panic!("a figure was given");
+        };
+        assert!(text.basis.contains("API prices"), "{}", text.basis);
+        assert!(text.basis.contains("not batched"), "{}", text.basis);
+        for line in [batch, engine_basis_line("parallel"), text.basis] {
+            assert!(
+                !line.to_lowercase().contains("command line price"),
+                "{line}"
+            );
         }
     }
 
@@ -392,6 +484,9 @@ mod tests {
             AGENT_ESTIMATE_UNAVAILABLE.to_string(),
             AGENT_ESTIMATE_LABEL.to_string(),
             AGENT_ESTIMATE_EXTRA.to_string(),
+            AGENT_ESTIMATE_BASIS.to_string(),
+            engine_basis_line("batch").to_string(),
+            engine_basis_line("parallel").to_string(),
             DETERMINISTIC_ONLY_ESTIMATE.to_string(),
             engine_scope_line(true).to_string(),
             engine_scope_line(false).to_string(),

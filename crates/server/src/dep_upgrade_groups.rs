@@ -45,7 +45,7 @@ use crate::review_tree::TextSource;
 pub const UPGRADE_CAPTURE: &str = "dep_upgrade";
 
 /// The largest lockfile read.
-const MAX_LOCKFILE_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_LOCKFILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The most packages a Fix text names before it counts the rest.
 const NAMED_PACKAGES: usize = 5;
@@ -130,15 +130,20 @@ fn version_key(v: &str) -> (u64, u64, u64, String) {
 /// it cannot list (no permission, outside the repository, a read error), a listed member it
 /// does not follow (a link) and a listed member with no readable or no parsable `package.json`.
 #[derive(Debug)]
-struct Reach {
+pub(crate) struct Reach {
     map: BTreeMap<(String, String), BTreeSet<String>>,
-    complete: bool,
+    pub(crate) complete: bool,
 }
 
 impl Reach {
+    /// Every installed `(package, version)` with the direct dependencies that reach it.
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = (&(String, String), &BTreeSet<String>)> {
+        self.map.iter()
+    }
+
     /// The direct dependencies that reach `package` at `version`. With no version (`name@`) the
     /// package is looked up at every installed version, so it is classed as `name@version` is.
-    fn parents_of(&self, package: &str, version: &str) -> Option<BTreeSet<String>> {
+    pub(crate) fn parents_of(&self, package: &str, version: &str) -> Option<BTreeSet<String>> {
         if version.is_empty() {
             let all: BTreeSet<String> = self
                 .map
@@ -305,7 +310,7 @@ fn yarn_pair(line: &str) -> Option<(String, String)> {
 }
 
 /// The tree of a classic (v1) `yarn.lock`. A Yarn 2 and later file is not read.
-fn yarn_reach(lock: &str, manifests: &[String], complete: bool) -> Option<Reach> {
+pub(crate) fn yarn_reach(lock: &str, manifests: &[String], complete: bool) -> Option<Reach> {
     if lock.contains("__metadata:") {
         return None;
     }
@@ -409,7 +414,7 @@ fn read_reach(repo_root: &Path, lock_rel: &str) -> Option<Reach> {
 
 /// The text of the file at `path`, only when it is a regular file whose real path (links
 /// resolved) is inside `root_real`.
-fn read_inside(path: &Path, root_real: &Path) -> Option<String> {
+pub(crate) fn read_inside(path: &Path, root_real: &Path) -> Option<String> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() || meta.len() > MAX_LOCKFILE_BYTES {
         return None;
@@ -425,7 +430,11 @@ fn read_inside(path: &Path, root_real: &Path) -> Option<String> {
 /// `packages` array. A pattern is resolved when it is a folder path or ends in `/*` (the folders
 /// directly under a folder); any other glob is left alone and the answer is "not complete".
 /// Members are read with the same stay-inside-the-repository limit as the lockfile.
-fn workspace_manifests(dir: &Path, root_real: &Path, root_manifest: &str) -> (Vec<String>, bool) {
+pub(crate) fn workspace_manifests(
+    dir: &Path,
+    root_real: &Path,
+    root_manifest: &str,
+) -> (Vec<String>, bool) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(root_manifest) else {
         return (Vec::new(), true);
     };

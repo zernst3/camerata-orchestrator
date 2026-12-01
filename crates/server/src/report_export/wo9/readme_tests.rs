@@ -51,7 +51,9 @@ fn the_ticket_columns_use_the_vocabulary_terms() {
             "Priority",
             "Labels",
             "Estimate",
-            v::H_FIX_ID,
+            // A ticket is one Task and names the Fixes it covers (#690).
+            v::H_TASK_ID,
+            v::H_FIX_IDS,
             v::H_PLACES,
             v::H_PLACE_LIST,
         ]

@@ -66,9 +66,14 @@ pub(crate) struct SiteFact {
     pub decided: String,
     /// Why the row waits for a reviewer, empty when it does not.
     pub waiting: String,
-    /// The rule that flagged the row, its title and the standard it cites. A sub-group can hold
-    /// rows of several rules, and a Fix lists every one.
+    /// The rule that flagged the row. Part of the place key, so it is the row's own even when the
+    /// row was fitted to a library rule.
     pub rule_id: String,
+    /// The rule the row is named by and counts under in its Fix ([`FindingRow::counted_rule_id`]):
+    /// the library rule a finder-named row was fitted to (#696), else [`Self::rule_id`]. The
+    /// title, `rule_known` and `citation` are this rule's. A sub-group can hold rows of several
+    /// rules, and a Fix lists every one.
+    pub counted_rule_id: String,
     pub rule_title: String,
     /// Whether the corpus has the rule; one it lacks is named by id beside its plain name.
     pub rule_known: bool,
@@ -79,6 +84,9 @@ pub(crate) struct SiteFact {
     /// The class of the place by the one place rule: every row at the place, whatever the rule or
     /// the Fix, decides it.
     pub class: PlaceClass,
+    /// The outside tool that found the row (`eslint`), empty for a row no outside tool found. The
+    /// Task rule reads it ([`super::tasks`]).
+    pub tool: String,
 }
 
 impl SiteFact {
@@ -339,11 +347,13 @@ fn subgroup_facts_with(
                     decided: String::new(),
                     waiting: String::new(),
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                    counted_rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
                     rule_title: "Known vulnerable dependency".to_string(),
                     rule_known: true,
                     citation: String::new(),
                     also_rules: Vec::new(),
                     class: dependency_class(&d.severity),
+                    tool: String::new(),
                 };
                 let by_place_and_headline = |a: &SiteFact, b: &SiteFact| {
                     (&a.repo, &a.path, &a.headline).cmp(&(&b.repo, &b.path, &b.headline))
@@ -448,9 +458,10 @@ fn subgroup_facts_with(
                     String::new()
                 },
                 rule_id: r.rule_id.clone(),
-                rule_title: own_name(&r.rule_id, corpus).0,
-                rule_known: own_name(&r.rule_id, corpus).1,
-                citation: r.citation_label.clone(),
+                counted_rule_id: r.counted_rule_id().to_string(),
+                rule_title: own_name(r.counted_rule_id(), corpus).0,
+                rule_known: own_name(r.counted_rule_id(), corpus).1,
+                citation: counted_citation(r, corpus),
                 also_rules: also_rules_of(r, corpus),
                 class: {
                     let (repo, path, line, rule) = crate::review_tree::place_key(
@@ -466,6 +477,11 @@ fn subgroup_facts_with(
                         // Fail closed: a row whose place is unknown is not settled.
                         .unwrap_or(PlaceClass::NeedsDecision)
                 },
+                tool: r
+                    .provenance
+                    .strip_prefix("Preview: ")
+                    .unwrap_or_default()
+                    .to_string(),
             };
             let by_place = |a: &SiteFact, b: &SiteFact| {
                 (&a.repo, &a.path, a.line, &a.site_id).cmp(&(&b.repo, &b.path, b.line, &b.site_id))
@@ -482,9 +498,9 @@ fn subgroup_facts_with(
                 summary: summary.text,
                 why_business: why_business.text,
                 why_technical: why_technical.text,
-                rule_id: primary.rule_id.clone(),
-                rule_title: own_name(&primary.rule_id, corpus).0,
-                citation: primary.citation_label.clone(),
+                rule_id: primary.counted_rule_id().to_string(),
+                rule_title: own_name(primary.counted_rule_id(), corpus).0,
+                citation: counted_citation(primary, corpus),
                 category: primary.category.clone(),
                 class: class_of_fix(
                     if sites.is_empty() {
@@ -520,6 +536,16 @@ fn own_name(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> (String,
     }
 }
 
+/// The standard a row's counted rule cites, as the workbook prints it: the row's own citation,
+/// or for a row fitted to a library rule (#696) that rule's.
+fn counted_citation(row: &FindingRow, corpus: Option<&camerata_rules::RuleSet>) -> String {
+    if row.fitted_from().is_some() {
+        crate::report_export::resolve_citation(row.counted_rule_id(), None, corpus).label
+    } else {
+        row.citation_label.clone()
+    }
+}
+
 /// The rules other than the row's own that flagged its place: the sources collapsed into it and
 /// the sites absorbed into it, each once, with title and citation.
 fn also_rules_of(
@@ -534,7 +560,8 @@ fn also_rules_of(
         .chain(row.also_locations.iter().map(|l| l.rule_id.as_str()))
         .chain(row.also_match_ids.iter().map(String::as_str))
     {
-        if !id.is_empty() && id != row.rule_id && !ids.contains(&id) {
+        if !id.is_empty() && id != row.rule_id && id != row.counted_rule_id() && !ids.contains(&id)
+        {
             ids.push(id);
         }
     }
@@ -667,6 +694,10 @@ pub(crate) struct FixFacts {
     pub covers: String,
     /// The advisories of an upgrade still to fix (zero for any other Fix).
     pub covers_advisories: usize,
+    /// Who found the rows still to fix, once each and sorted: the name of an outside tool, or the
+    /// empty string for a row no outside tool found. Read from every row, before the rows at one
+    /// place are folded, so a place a tool and a model both flagged names both.
+    pub found_by: Vec<String>,
 }
 
 fn effort_rank(effort: &str) -> u8 {
@@ -855,8 +886,10 @@ fn fold_fix(
     for (order, m) in members.iter().enumerate() {
         let in_open = !m.open.is_empty();
         for site in basis(m) {
+            // A row fitted to a library rule is that rule's in the Fix (#696): one rule, counted
+            // once, never the finder's own name beside it.
             let acc = accs
-                .entry(site.rule_id.clone())
+                .entry(site.counted_rule_id.clone())
                 .or_insert_with(|| blank(&site.rule_title, site.rule_known, &site.citation, order));
             note(acc, &site, multi_repo, in_open);
             // A rule collapsed into the row is a rule of the Fix at the row's place.
@@ -1017,6 +1050,12 @@ fn fold_fix(
         siblings: Vec::new(),
         covers: vocabulary::fix_covers(is_dependency, covers_advisories, covers_places),
         covers_advisories,
+        found_by: members
+            .iter()
+            .flat_map(|m| m.open.iter().map(|s| s.tool.clone()))
+            .collect::<std::collections::BTreeSet<String>>()
+            .into_iter()
+            .collect(),
         open: open_all,
     }
 }
@@ -1226,8 +1265,10 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
         let mut rules: Vec<String> = Vec::new();
         let mut decisions: Vec<String> = Vec::new();
         for r in &at {
-            if !rules.contains(&r.rule_id) {
-                rules.push(r.rule_id.clone());
+            // A row fitted to a library rule is named by that rule (#696).
+            let rule = r.counted_rule_id().to_string();
+            if !rules.contains(&rule) {
+                rules.push(rule);
             }
             // The place's decision, without the fix order a row recommends (that is the Fix's):
             // "Open", "Confirmed by the reviewer", "Needs a decision".
@@ -1288,6 +1329,8 @@ pub(crate) struct PdfSections {
     pub escalated: Vec<crate::report_export::EscalatedSiteJson>,
     /// One pattern for each Fix.
     pub patterns: Vec<crate::report_export::PatternJson>,
+    /// The Tasks, in the order of the first Fix of each in the plan (#690).
+    pub tasks: Vec<crate::report_export::TaskLineJson>,
     /// The facts of each Fix by id, for the top three.
     pub fixes: std::collections::HashMap<String, PdfFixFacts>,
     /// "Your conventions".
@@ -1347,10 +1390,43 @@ pub(crate) fn pdf_sections(
     // A Fix that holds only conventions, or only rules that could not be completed, is no fix: it
     // is not on the Fix plan sheet and has no line in the PDF.
     let with_problems = super::sheets::fixes_with_problems(&rows, &deps);
+    // The Tasks of the plan (#690): the same rules the tickets and the Tasks sheet read, over the
+    // Fixes in plan order so a Task takes its place from its first Fix.
+    // It is the one list of Fixes of the plan the tickets, the Tasks sheet and the counts read.
+    let plan_ordered = plan_facts(reviewed, &rows, &deps, corpus);
+    let (tasks, mut task_of) = {
+        let plan: Vec<&FixFacts> = plan_ordered.iter().collect();
+        let tasks = super::tasks::tasks_of(&plan);
+        let task_of: std::collections::HashMap<String, String> = tasks
+            .iter()
+            .flat_map(|t| {
+                t.fixes
+                    .iter()
+                    .map(|i| (plan[*i].id.clone(), t.id.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let lines = tasks
+            .iter()
+            .map(|t| crate::report_export::TaskLineJson {
+                task_id: t.id.clone(),
+                title: t.title.clone(),
+                severity: t.severity.clone(),
+                area: t.area.clone(),
+                fixes: t.fixes.len(),
+                repos: t.repos.clone(),
+                covers: vocabulary::task_covers(t.fixes.len(), t.places, &t.repos),
+                fix_order: vocabulary::fix_class_label(t.class).to_string(),
+            })
+            .collect::<Vec<_>>();
+        (lines, task_of)
+    };
     let patterns = facts
         .into_iter()
         .filter(|g| with_problems.contains(&g.id))
         .map(|g| crate::report_export::PatternJson {
+            task_id: task_of.remove(&g.id).unwrap_or_default(),
+            repo: super::tasks::repo_of(&g),
             pointer: format!(
                 "{} {}, see the All problems sheet, filter Fix id = {}",
                 g.live_sites,
@@ -1396,6 +1472,7 @@ pub(crate) fn pdf_sections(
         })
         .collect();
     PdfSections {
+        tasks,
         escalated,
         patterns,
         fixes: by_id,

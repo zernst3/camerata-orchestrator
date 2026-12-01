@@ -268,6 +268,11 @@ pub const STAGE2_DEFAULT_MODEL: &str = "claude-opus-5-5";
 /// write-ups is small and bounded, so it is Sonnet 5.5.
 pub const DUP_CHECK_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
+/// The model the rule fit judge runs on when no rule fit model is set by the `--rule-fit-model`
+/// flag or the project setting. It decides whether a finding the finder named itself is what one
+/// library rule describes: a bounded question over a short list, so it is Sonnet 5.5.
+pub const RULE_FIT_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+
 /// True when `model` is a first-party Anthropic API model id (`claude-sonnet-5`,
 /// `claude-haiku-4-5-20251001`). False for every OpenRouter id (`vendor/model`,
 /// `vendor/model:free`) and for an empty id. The one rule: the server's client lock and the
@@ -358,6 +363,11 @@ pub struct ReviewSettings {
     /// by the environment. A project written before the setting existed loads it empty.
     #[serde(default)]
     pub clone_judge_model: String,
+    /// The rule fit judge's model (#616). Empty means not set: the run uses
+    /// [`RULE_FIT_DEFAULT_MODEL`]. Set only here or by the `--rule-fit-model` flag, never by the
+    /// environment. A project written before the setting existed loads it empty.
+    #[serde(default)]
+    pub rule_fit_model: String,
     /// How many rows the Engine Check draws per run (design A2b). 0 turns the lane off. A project
     /// written before the setting existed loads with [`DEFAULT_SAMPLE_SIZE_PER_RUN`].
     #[serde(default = "default_sample_size_per_run")]
@@ -400,6 +410,8 @@ struct StoredReviewSettings {
     finder_model: String,
     #[serde(default)]
     clone_judge_model: String,
+    #[serde(default)]
+    rule_fit_model: String,
     #[serde(default = "default_sample_size_per_run")]
     sample_size_per_run: usize,
     #[serde(default)]
@@ -423,6 +435,7 @@ impl From<StoredReviewSettings> for ReviewSettings {
             dup_check_model: stored.dup_check_model,
             finder_model: stored.finder_model,
             clone_judge_model: stored.clone_judge_model,
+            rule_fit_model: stored.rule_fit_model,
             sample_size_per_run: stored.sample_size_per_run,
             finder,
             finder_moved_to_agent,
@@ -529,6 +542,7 @@ impl Default for ReviewSettings {
             dup_check_model: String::new(),
             finder_model: String::new(),
             clone_judge_model: String::new(),
+            rule_fit_model: String::new(),
             sample_size_per_run: default_sample_size_per_run(),
             finder: ProjectFinder::default(),
             finder_moved_to_agent: false,

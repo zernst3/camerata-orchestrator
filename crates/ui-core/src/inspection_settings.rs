@@ -15,7 +15,8 @@
 use camerata_api_types::project::{
     is_anthropic_model_id, model_display_name, ProjectBackend, ProjectFinder, ReviewSettings,
     StepModels, CLONE_JUDGE_DEFAULT_MODEL, DEFAULT_MODEL, DUP_CHECK_DEFAULT_MODEL,
-    FINDER_DEFAULT_MODEL, FIX_STAGE_HAIKU_MODEL, STAGE1_DEFAULT_MODEL, STAGE2_DEFAULT_MODEL,
+    FINDER_DEFAULT_MODEL, FIX_STAGE_HAIKU_MODEL, RULE_FIT_DEFAULT_MODEL, STAGE1_DEFAULT_MODEL,
+    STAGE2_DEFAULT_MODEL,
 };
 
 use crate::models::{chat_model_groups, ModelOption, ModelsResp};
@@ -41,6 +42,8 @@ pub enum Stage {
     GroupReview,
     /// The fix stage's model.
     Fix,
+    /// The rule fit judge's model (#616).
+    RuleFit,
     /// The possible-duplicate check's model.
     DuplicateCheck,
     /// The clone judge's model.
@@ -49,13 +52,14 @@ pub enum Stage {
 
 impl Stage {
     /// Every row in the order the screen shows them.
-    pub const ALL: [Stage; 8] = [
+    pub const ALL: [Stage; 9] = [
         Stage::Finder,
         Stage::FinderModel,
         Stage::Scan,
         Stage::Calibration,
         Stage::GroupReview,
         Stage::Fix,
+        Stage::RuleFit,
         Stage::DuplicateCheck,
         Stage::CloneJudge,
     ];
@@ -69,6 +73,7 @@ impl Stage {
             Stage::Calibration => "calibration",
             Stage::GroupReview => "group_review",
             Stage::Fix => "fix",
+            Stage::RuleFit => "rule_fit",
             Stage::DuplicateCheck => "duplicate_check",
             Stage::CloneJudge => "clone_judge",
         }
@@ -83,6 +88,7 @@ impl Stage {
             Stage::Calibration => "Calibration model",
             Stage::GroupReview => "Group review model",
             Stage::Fix => "Fix model",
+            Stage::RuleFit => "Rule fit model",
             Stage::DuplicateCheck => "Duplicate check model",
             Stage::CloneJudge => "Clone judge model",
         }
@@ -96,6 +102,7 @@ impl Stage {
             Stage::FinderModel => Some(FINDER_DEFAULT_MODEL),
             Stage::GroupReview => Some(STAGE2_DEFAULT_MODEL),
             Stage::Fix => Some(FIX_STAGE_HAIKU_MODEL),
+            Stage::RuleFit => Some(RULE_FIT_DEFAULT_MODEL),
             Stage::DuplicateCheck => Some(DUP_CHECK_DEFAULT_MODEL),
             Stage::CloneJudge => Some(CLONE_JUDGE_DEFAULT_MODEL),
             Stage::Finder | Stage::Scan | Stage::Calibration => None,
@@ -128,6 +135,10 @@ impl Stage {
                  Haiku fix switch is off.",
                 model_display_name(FIX_STAGE_HAIKU_MODEL)
             ),
+            Stage::RuleFit => {
+                "Asks whether a finding the finder named itself is what a library rule describes."
+                    .to_string()
+            }
             Stage::DuplicateCheck => "Asks whether two write-ups are the same problem.".to_string(),
             Stage::CloneJudge => "Used only when a clone rule is selected.".to_string(),
         }
@@ -165,6 +176,7 @@ pub struct InspectionValues {
     pub calibration: String,
     pub group_review: String,
     pub fix: String,
+    pub rule_fit: String,
     pub duplicate_check: String,
     pub clone_judge: String,
     pub backend: ProjectBackend,
@@ -186,6 +198,7 @@ impl InspectionValues {
             calibration: step_models.calibration.clone(),
             group_review: review.group_review_model.clone(),
             fix: step_models.fix.clone(),
+            rule_fit: review.rule_fit_model.clone(),
             duplicate_check: review.dup_check_model.clone(),
             clone_judge: review.clone_judge_model.clone(),
             backend,
@@ -202,6 +215,7 @@ impl InspectionValues {
             Stage::Calibration => &self.calibration,
             Stage::GroupReview => &self.group_review,
             Stage::Fix => &self.fix,
+            Stage::RuleFit => &self.rule_fit,
             Stage::DuplicateCheck => &self.duplicate_check,
             Stage::CloneJudge => &self.clone_judge,
         }
