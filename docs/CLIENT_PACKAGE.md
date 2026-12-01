@@ -33,7 +33,7 @@ The words are the same in every file: a **fix** is one cause and one change that
 | `csv/false-positives.csv` and `json/false-positives.json` | The same rows as the Ruled out sheet | Tools |
 | `csv/coverage.csv` and `json/coverage.json` | The same rows as the Rules checked sheet | Tools |
 | `csv/rules-applied.csv` and `json/rules-applied.json` | For each rule with several accepted ways to do a thing, the way the inspection judged the code against, with the evidence | Tools |
-| `manifest.json` | At the top level, because it describes the whole ZIP: the list of the files in the ZIP, each with its purpose, its schema version and a checksum, and the facts of the inspection: the commit of each repo, the engine version, the rule library version and the models used | Anyone checking that the package is whole and unchanged |
+| `manifest.json` | At the top level, because it describes the whole ZIP: the list of the files in the ZIP, each with its purpose, its schema version and a checksum, and the facts of the inspection: the commit of each repo, the build the inspection was made with (`scanned_with`) and the build that made the package (`package_built_with`), the engine version, the rule library version and the models used | Anyone checking that the package is whole and unchanged |
 | `README.txt` | What each file is and how to import the tickets | Whoever opens the ZIP first |
 
 `<stem>` is `camerata-inspection-<repo>-<short commit>`, so the file names the repo and the commit it describes. A project of several repos is named `camerata-inspection-<project>-<N>-repos`.
@@ -50,12 +50,12 @@ The sheets are in reading order and in four colour groups. Every table has its h
 
 **Start (dark tabs)**
 
-1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the scorecard by area and the facts of the inspection, among them every model stage of the run and the model it ran on (the same list as the PDF's How this was done).
+1. **Start here.** The title, who it was prepared for and by, a linked list of every sheet with its row count, the Fixes by severity (the headline, equal to the rows of the Fix plan, with a "Fixes with nothing left to do" row for those Fixes; a Fix that waits for a decision is a plan row and is counted), the scorecard by area and the facts of the inspection, among them every model stage of the run and the model it ran on (the same list as the PDF's How this was done).
 2. **Glossary.** What every word and column in the workbook means.
 
 **What to fix (red tabs)**
 
-3. **Fix plan.** One row per fix, in the order to do them, with what is wrong, why it matters, what to do and an example written for the client's own code.
+3. **Fix plan.** One row per fix, in the order to do them, with what is wrong, why it matters, what to do and an example written for the client's own code. A fix whose places wait for a decision is a row too, marked Needs a decision in the Fix order column, and so is a fix that is information only; both are counted with the fixes to do. A fix whose problems are all accepted is not a row.
 4. **All problems.** Every problem once, at the place it was seen, with every rule it breaks, what to do there and the code seen. Sorted by fix order so the places of one fix sit together.
 5. **Needs a decision.** The problems a reviewer must rule on before the client acts, each with why it is waiting.
 6. **Your conventions.** What the code already does consistently, and where it has no single habit.
@@ -81,11 +81,11 @@ Every other sheet shows a problem once.
 
 The PDF is a summary. Its outline has fifteen sections, in this order:
 
-1. **Cover.** Client, repos, commit, date and the counts of problems by severity.
+1. **Cover.** Client, repos, commit, date and the Fixes on the Fix plan by severity, at the severity the plan prints for each: one package upgrade that covers 2,500 advisories is one critical Fix, not 2,500 criticals. A Fix with nothing left to do (every problem accepted as risk or covered by a waiver or a baseline record) is stated apart, a Fix that waits for a decision is counted at its severity, and the dependency advisories are counted beside the Fixes.
 2. **Contents.** A clickable outline.
-3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only.
+3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only, and how many Fixes they make up by severity. A last sentence states in words the Fixes with nothing left to do, those whose problems are all accepted as risk or covered by a waiver or a baseline record: "Not counted above: ..." or, when no Fix is left to do, "No Fix is left to do: ...". A Fix that waits for a decision is counted, at its severity, and the Fix plan marks it Needs a decision.
 4. **If you only do three things this week.** One entry for each of the first fixes.
-5. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean.
+5. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean. These count problems (places); the cover counts Fixes.
 6. **Severity by effort matrix.** How many problems sit at each severity and effort.
 7. **The most serious problems.** The places reviewed in person, worst first, at most eight: what is wrong, where, what to do and the effort. A line points to the Fix plan sheet for the rest.
 8. **The other fixes.** One line for each remaining fix, grouped by area, with its places, severity, effort and fix order. At most 60 lines, then a line pointing to the Fix plan sheet.
@@ -98,6 +98,8 @@ The PDF is a summary. Its outline has fifteen sections, in this order:
 15. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
 
 A report that no human reviewer has signed off carries a draft banner on every page.
+
+The last page, after the signature block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
 
 ### How code in a Fix prints
 
@@ -140,7 +142,8 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 
 | Term | Plain meaning | Where you meet it |
 |---|---|---|
-| Fix | One cause and one change that clears a whole set of problems in one repository. | Fix plan; the Fix column on All problems |
+| Fix | One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers. | Fix plan; the Fixes row on Start here; the Fix column on All problems |
+| Covers | What a Fix covers: the places still to fix and, for a package upgrade, the advisories still to fix. | Fix plan; the Fix lines of the PDF; the tickets file |
 | Rule group | The places of one rule that share one cause. A fix is made of one or more rule groups. | How problems were grouped |
 | Open | A fix or a place with at least one rule no reviewer has ruled on yet. The count says how many rules are decided. | The Decision so far column of Fix plan and All problems |
 | Mixed | Shown as Mixed, see rules: the rules of a fix were decided differently, so the Rules column and the reviewer decisions say which way each went. | The Decision so far column of Fix plan and All problems |
@@ -152,16 +155,17 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Rule | One thing we looked for. | Rules checked; the Rule and Rules columns |
 | Also matches | A rule that another problem at the same place also breaks. The problem that heads the place lists it, and each such rule keeps its own severity, kind and decision. | All problems; the Rules column; the also_matches field of json/inspection.json |
 | Rule id | The short code that names a rule. Tools read it, and you can quote it when you ask us about a rule. | The technical columns at the right of every table |
-| Fix order | When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. | Fix plan; All problems; Needs a decision |
+| Fix order | When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only. | Fix plan; All problems; Needs a decision |
 | First | Fix order: do this fix before the others. Every critical and high fix, and the medium fixes that are quick. | Fix plan; All problems |
 | Next | Fix order: do this fix after the First ones. The rest of the medium fixes. | Fix plan; All problems |
 | Later | Fix order: plan this fix after the Next ones. The low fixes. | Fix plan; All problems |
+| Information only | A fix or a place with nothing to change now, only something to read. A fix that is information only is a Fix plan row and is counted with the fixes to do. | Fix plan; All problems |
 | Severity | How bad the problem is if it is left alone: Critical, High, Medium or Low. Info marks an observation that is not a defect, such as a convention noted. | Every table of problems; the scorecard on Start here |
 | Info | A severity for an observation that is not a defect, such as a convention noted. It counts in the Low column of the scorecard. | The Severity column; the scorecard on Start here |
 | Effort | A rough size of the change for one place: low, medium or high. | Fix plan; All problems |
 | Estimated hours | The range of hours the effort stands for, for one place. | All problems |
 | Confidence | How sure the review is that the problem is real: High, Low or Disputed. Low has three causes. One is that the review marked the problem unsure. Another is that no published standard backs it. The third is that it reads as a convention to consider. Only the first means the review was unsure, and only those problems are always read in person. Disputed means the review judged it probably not a real problem. A Low problem waits on Needs a decision. | All problems; Needs a decision |
-| Needs a decision | A reviewer must rule on the problem before you act on it. | The Needs a decision sheet; the column of that name on All problems |
+| Needs a decision | A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do. | The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan |
 | Ruled out | Looked at and not a problem. The reason is on the Ruled out sheet. | The Ruled out sheet |
 | Convention | A habit your code already follows consistently. | Your conventions; Departures |
 | Departure | A place where your code departs from a convention it mostly follows. | The Departures sheet |

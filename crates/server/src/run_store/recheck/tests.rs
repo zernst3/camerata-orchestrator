@@ -1103,6 +1103,61 @@ fn a_ledger_file_that_is_not_the_reports_ledger_is_refused() {
     assert!(why.contains("does not match"), "{why}");
 }
 
+/// A run saved by a build older than a ledger field (here `input.skipped_totals.secret_only`,
+/// added by #619) has the field in neither its report's ledger nor its ledger file. The two are
+/// still the same ledger, so the run loads: this build's defaults never count as a mismatch.
+#[test]
+fn a_run_saved_before_a_ledger_field_existed_still_loads() {
+    let sealed = report_of(&[finding("SEC-X-1", "a.ts", 1)]).seal();
+    let dir = tempfile::tempdir().unwrap();
+    let strip = |ledger: &mut serde_json::Value| {
+        let totals = ledger["input"]["skipped_totals"].as_object_mut().unwrap();
+        assert!(
+            totals.remove("secret_only").is_some(),
+            "this build writes it"
+        );
+    };
+    let mut report = serde_json::to_value(&sealed).unwrap();
+    strip(&mut report["ledger"]);
+    std::fs::write(
+        dir.path().join(REPORT_FILE),
+        serde_json::to_vec(&report).unwrap(),
+    )
+    .unwrap();
+    let mut file = serde_json::to_value(&sealed.ledger).unwrap();
+    strip(&mut file);
+    let ledger = dir.path().join("l.json");
+    std::fs::write(&ledger, serde_json::to_vec(&file).unwrap()).unwrap();
+    load_saved_report(dir.path(), &ledger).expect("an older run's matching ledgers load");
+}
+
+/// The two ledgers are compared as written: a field this build does not know is still compared,
+/// so a ledger file that differs only there is refused and the field is named.
+#[test]
+fn a_ledger_file_that_differs_only_in_a_field_this_build_does_not_know_is_refused() {
+    let sealed = report_of(&[finding("SEC-X-1", "a.ts", 1)]).seal();
+    let dir = tempfile::tempdir().unwrap();
+    let mut report = serde_json::to_value(&sealed).unwrap();
+    report["ledger"]["a_later_field"] = serde_json::json!(1);
+    std::fs::write(
+        dir.path().join(REPORT_FILE),
+        serde_json::to_vec(&report).unwrap(),
+    )
+    .unwrap();
+    let mut file = serde_json::to_value(&sealed.ledger).unwrap();
+    file["a_later_field"] = serde_json::json!(2);
+    let ledger = dir.path().join("l.json");
+    std::fs::write(&ledger, serde_json::to_vec(&file).unwrap()).unwrap();
+    let Err(RecheckError::Refused(why)) = load_saved_report(dir.path(), &ledger) else {
+        panic!("expected a refusal");
+    };
+    assert!(why.contains("differing: a_later_field"), "{why}");
+    // The same unknown field with the same value on both sides is the same ledger.
+    file["a_later_field"] = serde_json::json!(1);
+    std::fs::write(&ledger, serde_json::to_vec(&file).unwrap()).unwrap();
+    load_saved_report(dir.path(), &ledger).expect("matching ledgers load");
+}
+
 /// The first build saves its ledger file BEFORE it seals, and the seal rebuilds the review tree
 /// (which records the fix merge and the place merge in the report's ledger). A run written in
 /// that order has a ledger file without those two blocks as the seal left them, and it must load.

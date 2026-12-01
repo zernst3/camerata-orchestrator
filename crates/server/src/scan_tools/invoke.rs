@@ -1,0 +1,721 @@
+use super::*;
+
+/// The [`CoverageNote::tool`] of the note that tells the report a step executed the client's own
+/// code with the operator's opt-in. Deliberately not a tool name: a note keyed by the tool's own
+/// name reads as that tool having failed (see `reconcile_external_tool_ledger`).
+pub const CLIENT_TOOLING_NOTE_TOOL: &str = "client-tooling";
+
+/// The phrase every client-tooling skip note carries, so the report can tell a step withheld on
+/// purpose from a tool that failed ([`is_client_tooling_skip`]).
+const CLIENT_TOOLING_SKIPPED: &str =
+    "this inspection does not execute repository code without an explicit opt-in";
+
+/// The client-facing text of a client-tooling skip note for `command`.
+pub(crate) fn client_tooling_skipped_message(command: &str, rules: usize) -> String {
+    format!(
+        "{command} was not run: it compiles the code, which runs this repository's own build \
+         scripts and procedural macros, and {CLIENT_TOOLING_SKIPPED}. The {rules} selected \
+         rule(s) it previews were not checked by it in this inspection."
+    )
+}
+
+/// True when `note` records a step skipped by the client-tooling lock (not a tool failure).
+pub fn is_client_tooling_skip(note: &CoverageNote) -> bool {
+    note.message.contains(CLIENT_TOOLING_SKIPPED)
+}
+
+/// Why a tool did not produce a result when it was never actually run: withheld by policy, not
+/// installed or not provisionable, or handed no rule to evaluate. A run error that is NOT this
+/// type (a crash, a non-zero exit with no result document, output nobody can read) means the
+/// tool was invoked and failed. See [`tool_invoked_and_failed`].
+#[derive(Debug)]
+struct ToolNotRun(String);
+
+impl std::fmt::Display for ToolNotRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ToolNotRun {}
+
+pub(super) fn tool_not_run(message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(ToolNotRun(message.into()))
+}
+
+/// True when `error` came from a tool that was INVOKED and then failed, as opposed to one that
+/// was not run (see [`ToolNotRun`]). A program that cannot be started because it is not on the
+/// machine (`NotFound`) was never run, so it is the absence case.
+pub(crate) fn tool_invoked_and_failed(error: &anyhow::Error) -> bool {
+    if error.downcast_ref::<ToolNotRun>().is_some() {
+        return false;
+    }
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_none_or(|io| io.kind() != std::io::ErrorKind::NotFound)
+}
+
+/// The coverage note for `tool` skipped in a client engagement with no opt-in.
+pub(super) fn client_tooling_skipped_note(tool: ScanTool, rules: usize) -> CoverageNote {
+    CoverageNote {
+        tool_failed: false,
+        repo: None,
+        tool: tool.name().to_string(),
+        message: client_tooling_skipped_message(tool_command(tool), rules),
+    }
+}
+
+/// The coverage note for `tool` run in a client engagement because the operator opted in.
+pub(super) fn client_tooling_ran_note(tool: ScanTool) -> CoverageNote {
+    CoverageNote {
+        tool_failed: false,
+        repo: None,
+        tool: CLIENT_TOOLING_NOTE_TOOL.to_string(),
+        message: format!(
+            "{} ran with the operator's opt-in to run this repository's own tooling: compiling \
+             the code executed the repository's build scripts and procedural macros.",
+            tool_command(tool)
+        ),
+    }
+}
+
+/// The command a reader recognises for `tool`.
+fn tool_command(tool: ScanTool) -> &'static str {
+    match tool {
+        ScanTool::Clippy => "cargo clippy",
+        ScanTool::Ruff => "ruff",
+        ScanTool::Eslint => "eslint",
+        ScanTool::Semgrep => "semgrep",
+    }
+}
+
+/// The `cargo clippy` argument vector: the selected lints as warnings, and every lint capped at
+/// `warn` so the repository's own `#![deny(warnings)]` or `[lints]` deny settings cannot turn a
+/// lint into a build error. Without the cap such a repository would fail the run and every
+/// finding would be lost, while every lint still reports as a warning with it.
+pub(super) fn clippy_args(selectors: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "clippy".into(),
+        "--message-format=json".into(),
+        "--quiet".into(),
+        "--".into(),
+        "--cap-lints".into(),
+        "warn".into(),
+    ];
+    for sel in selectors {
+        // Selectors from the corpus are bare lint names (`unwrap_used`);
+        // clippy wants the `clippy::` namespace.
+        let lint = if sel.contains("::") {
+            sel.clone()
+        } else {
+            format!("clippy::{sel}")
+        };
+        args.push("-W".into());
+        args.push(lint);
+    }
+    args
+}
+
+/// `cargo clippy` builds the package in its working directory, so a repository with no
+/// `Cargo.toml` there cannot be built at all. That is a tool that could not run, a disclosed limit,
+/// not a build that failed (which locks a client export until resumed).
+pub(super) fn clippy_without_manifest(dir: &Path) -> Option<anyhow::Error> {
+    if dir.join("Cargo.toml").is_file() {
+        return None;
+    }
+    Some(tool_not_run(
+        "cargo clippy could not run: this repository has no Cargo.toml at its root to build",
+    ))
+}
+
+/// How a `cargo clippy` run ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ClippyBuild {
+    /// The build finished: its messages are a result.
+    Finished,
+    /// The build did not finish for a reason that belongs to the repository (a missing library, a
+    /// private registry, a path dependency outside it): a tool that could not run, with the reason
+    /// named. The parser alone would report such a run as clean.
+    NotFinished(String),
+    /// cargo was killed by a signal (out of memory, an operator's kill): it has no exit code. A
+    /// failed part, because running it again can succeed.
+    Killed,
+}
+
+/// Classify the end of a `cargo clippy` run from its messages, whether it exited with status 0 and
+/// its exit code (`None` for a process a signal ended).
+pub fn clippy_build_state(ndjson: &str, exit_ok: bool, exit_code: Option<i32>) -> ClippyBuild {
+    if !exit_ok {
+        return match exit_code {
+            None => ClippyBuild::Killed,
+            Some(_) => ClippyBuild::NotFinished("cargo exited with an error".to_string()),
+        };
+    }
+    let finished_failed = ndjson.lines().any(|raw| {
+        serde_json::from_str::<serde_json::Value>(raw.trim()).is_ok_and(|v| {
+            v.get("reason").and_then(|r| r.as_str()) == Some("build-finished")
+                && v.get("success").and_then(|s| s.as_bool()) == Some(false)
+        })
+    });
+    if finished_failed {
+        ClippyBuild::NotFinished("cargo reported that the build did not succeed".to_string())
+    } else {
+        ClippyBuild::Finished
+    }
+}
+
+/// The outcome for a clippy run whose build did not finish: a tool that could not run, with the
+/// reason named, never a clean run and never a failed part. The causes are deterministic for the
+/// repository, so re-running cannot clear them: the rules stay not run, a disclosed limit of the
+/// scope. cargo's own stderr is NOT in this message (it can carry a home folder or a private
+/// registry address, and this text reaches the client export); it goes to the operator log.
+pub(super) fn clippy_not_finished(why: &str, stderr: &str) -> anyhow::Error {
+    tracing::warn!(
+        "cargo clippy did not finish ({why}); stderr: {}",
+        stderr.trim()
+    );
+    tool_not_run(format!(
+        "clippy did not finish building this repository ({why}), so it checked none of the \
+         rules it was asked to preview."
+    ))
+}
+
+/// The failure for a clippy run killed before it finished. Counted as invoked and failed.
+pub(super) fn clippy_killed() -> anyhow::Error {
+    anyhow::anyhow!(
+        "clippy was stopped before it finished building this repository (cargo was killed, for \
+         example for lack of memory), so it checked none of the rules it was asked to preview"
+    )
+}
+
+// ─── tool invocation (I/O) ───────────────────────────────────────────────────
+
+/// Run a program in `dir`, capturing stdout SEPARATELY (the parsers need clean
+/// JSON, not stdout+stderr interleaved). A spawn failure (binary not on PATH)
+/// returns `Err` so the caller can emit a graceful note. A non-zero exit is NOT
+/// an error — linters exit non-zero when they find issues, which is the normal
+/// "there are findings" signal.
+///
+/// # Why stderr is RETURNED, not dropped (W6 / C11)
+///
+/// This used to discard stderr entirely. That is how the eslint preview could
+/// fail wholesale on every repo for months while the only diagnostic anyone ever
+/// saw was `EOF while parsing a value at line 1 column 0` — a `serde_json` error
+/// about an EMPTY stdout, which says nothing about WHY the tool produced nothing.
+/// The actual explanation (`There was a problem loading formatter: …`) was written
+/// to stderr and thrown away one stack frame below the code that reported the
+/// useless error. A tool that exits without usable output is exactly the moment
+/// its stderr becomes the only evidence that exists, so the third element of the
+/// returned tuple carries it to whoever builds the failure message
+/// (see [`tool_output_error`]).
+///
+/// When `on_progress` is `Some`, stdout is READ LINE BY LINE and the callback is
+/// fired on every line received. This keeps `last_activity_ms` fresh while a tool
+/// like `cargo clippy` compiles a big repo (the rivet fix): the compile phase
+/// streams many output lines even before any lint result appears, so the job never
+/// appears stalled mid-compile. Output is accumulated into a single `String` and
+/// returned exactly as before, so all callers and parsers are unchanged.
+///
+/// When `on_progress` is `None` the function falls back to `.output().await`
+/// (buffered, no heartbeat) — identical to the previous behaviour. This is the
+/// path taken by the no-job synchronous callers.
+/// The `ruff check` command line for a scan of the directory it runs in.
+///
+/// `--no-cache`: ruff otherwise writes `.ruff_cache/` INTO the directory it runs in, and that
+/// directory is the client's checkout. The client never opted in, and it is one more copy of
+/// their tree's fingerprints on disk after "delete source" (the same class of defect as the old
+/// in-repo scan cache; docs/design/2026-10-24_delete-and-refetch-client-source.md, D1).
+///
+/// `--isolated`: ruff otherwise reads the client's own `pyproject.toml` / `ruff.toml`, which can
+/// change what the preview checks and which files it skips. Camerata's rule selection is the only
+/// configuration it should see.
+pub(super) fn ruff_args(select: &str) -> Vec<String> {
+    [
+        "check",
+        "--isolated",
+        "--no-respect-gitignore",
+        "--no-cache",
+        "--output-format",
+        "json",
+        "--select",
+        select,
+        ".",
+    ]
+    .iter()
+    .map(|a| (*a).to_string())
+    .collect()
+}
+
+/// The `semgrep` command line for a scan of the directory it runs in, against the bundled
+/// offline ruleset at `rules_dir`.
+///
+/// `--metrics=off`: semgrep's default sends anonymous usage metrics (rule ids and hashes, no
+/// code) to its vendor, which a client engagement must not do (D2).
+pub(super) fn semgrep_args(rules_dir: &str) -> Vec<String> {
+    [
+        "--sarif",
+        "--metrics=off",
+        "--no-git-ignore",
+        "--config",
+        rules_dir,
+        "--quiet",
+        ".",
+    ]
+    .iter()
+    .map(|a| (*a).to_string())
+    .collect()
+}
+
+/// The one place a scan tool process is built: working directory, arguments and the fixed
+/// child environment. Every tool run goes through here so no call path can skip the semgrep
+/// environment (no vendor version check, see [`camerata_core::semgrep_env`]).
+#[cfg(test)]
+pub(super) fn tool_process(dir: &Path, program: &str, args: &[&str]) -> tokio::process::Command {
+    tool_process_env(dir, program, args, &[])
+}
+
+/// [`tool_process`] plus extra environment variables for this one tool (for example
+/// `CARGO_TARGET_DIR` for `cargo clippy` on a mirror).
+pub(super) fn tool_process_env(
+    dir: &Path,
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &Path)],
+) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args).current_dir(dir).kill_on_drop(true);
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
+    // On a scan mirror, git never looks above it for a parent repository's settings.
+    if let Some(ceiling) = crate::scan_mirror::git_ceiling_for(dir) {
+        cmd.env("GIT_CEILING_DIRECTORIES", ceiling);
+    }
+    camerata_core::apply_semgrep_env(cmd.as_std_mut());
+    cmd
+}
+
+pub(super) async fn run_capture_stdout(
+    dir: &Path,
+    program: &str,
+    args: &[&str],
+    on_progress: Option<&HeartbeatFn>,
+) -> std::io::Result<(String, bool, String)> {
+    run_capture_stdout_env(dir, program, args, &[], on_progress).await
+}
+
+pub(super) async fn run_capture_stdout_env(
+    dir: &Path,
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &Path)],
+    on_progress: Option<&HeartbeatFn>,
+) -> std::io::Result<(String, bool, String)> {
+    let (stdout, status, stderr) =
+        run_capture_status_env(dir, program, args, envs, on_progress).await?;
+    Ok((stdout, status.success(), stderr))
+}
+
+/// [`run_capture_stdout_env`] returning the whole exit status, so a caller can tell a process
+/// that exited with a code from one that was killed by a signal (which has no code).
+pub(super) async fn run_capture_status_env(
+    dir: &Path,
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &Path)],
+    on_progress: Option<&HeartbeatFn>,
+) -> std::io::Result<(String, std::process::ExitStatus, String)> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+
+    match on_progress {
+        None => {
+            // Fast path: no heartbeat needed. Buffer everything.
+            let out = tool_process_env(dir, program, args, envs).output().await?;
+            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+            let stderr =
+                crate::scan_mirror::scrub_mirror_path(&String::from_utf8_lossy(&out.stderr), dir);
+            Ok((stdout, out.status, stderr))
+        }
+        Some(cb) => {
+            // Streaming path: read stdout line-by-line, firing the heartbeat on
+            // every line.  Stderr is captured separately (piped, read to the end
+            // AFTER stdout closes) so it doesn't interleave with the JSON stdout
+            // the parsers expect but is still available as failure evidence.
+            let mut child = tool_process_env(dir, program, args, envs)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()?;
+
+            let stdout = child.stdout.take().expect("stdout is piped");
+            let mut err_pipe = child.stderr.take();
+            let mut lines = BufReader::new(stdout).lines();
+            let mut accumulated = String::new();
+
+            while let Ok(Some(line)) = lines.next_line().await {
+                cb();
+                accumulated.push_str(&line);
+                accumulated.push('\n');
+            }
+
+            // Read stderr to EOF rather than dropping the pipe. Best-effort: a
+            // read failure must never turn a successful tool run into an error,
+            // so it degrades to an empty string.
+            let mut stderr = String::new();
+            if let Some(pipe) = err_pipe.as_mut() {
+                let _ = pipe.read_to_string(&mut stderr).await;
+            }
+
+            let status = child.wait().await?;
+            // The message is cut to a short excerpt later, so the private copy's folder is
+            // removed from it now, before it can be cut in the middle.
+            let stderr = crate::scan_mirror::scrub_mirror_path(&stderr, dir);
+            Ok((accumulated, status, stderr))
+        }
+    }
+}
+
+/// The error a tool run produces when its output could not be turned into
+/// findings — built so the message names the EVIDENCE rather than only the
+/// symptom (W6 / C11; see [`run_capture_stdout`]'s doc comment for the failure
+/// this exists to make legible).
+///
+/// Three cases, in the order they matter to whoever reads the resulting
+/// `CoverageNote`:
+///
+/// 1. **Empty stdout.** The tool produced nothing at all, which is never a valid
+///    "clean" result for a tool invoked with a JSON output format — every JSON
+///    formatter emits at least `[]`. The parse error (`EOF while parsing a value
+///    at line 1 column 0`) is a tautology here, so it is replaced with the plain
+///    statement plus the first lines of stderr, which is where the real cause
+///    lives.
+/// 2. **Non-empty stdout that would not parse.** Report the parse error AND the
+///    stderr tail: a tool can write a warning banner to stderr and still emit
+///    truncated JSON.
+/// 3. **Parsed fine.** Not an error; this function is never called.
+///
+/// `stderr` is truncated to [`STDERR_EVIDENCE_LIMIT`] bytes. The string is operator-facing: it
+/// goes to the operator's views and the ledger. It never reaches a client file, because the client
+/// form of a failed tool is fixed wording (`report_export::tool_coverage_disclosures`), which
+/// never reads the note's message.
+pub(super) fn tool_output_error(
+    tool: ScanTool,
+    stdout: &str,
+    stderr: &str,
+    parse_error: Option<&anyhow::Error>,
+) -> anyhow::Error {
+    let evidence = stderr.trim();
+    let evidence: String = if evidence.is_empty() {
+        "(the tool wrote nothing to stderr either)".to_string()
+    } else {
+        evidence.chars().take(STDERR_EVIDENCE_LIMIT).collect()
+    };
+    if stdout.trim().is_empty() {
+        anyhow::anyhow!(
+            "{} produced NO output at all (exit without a result document, which a JSON \
+             output format never does on a successful run). Tool stderr: {evidence}",
+            tool.name(),
+        )
+    } else {
+        match parse_error {
+            Some(e) => anyhow::anyhow!(
+                "could not parse {} output ({e}). Tool stderr: {evidence}",
+                tool.name(),
+            ),
+            None => anyhow::anyhow!(
+                "could not parse {} output. Tool stderr: {evidence}",
+                tool.name(),
+            ),
+        }
+    }
+}
+
+/// Byte cap on the stderr excerpt embedded in a [`CoverageNote`] by
+/// [`tool_output_error`]. Enough for a node/python stack-trace header (which is
+/// where the cause is), short enough that a note stays readable.
+const STDERR_EVIDENCE_LIMIT: usize = 600;
+
+/// When set (to any non-empty value), the `Semgrep` arm of [`run_one_tool`] fails
+/// IMMEDIATELY with a `CoverageNote`-producing error, skipping provisioning and every
+/// network/process call — mirrors `crate::dep_audit::DISABLE_ENV_VAR`'s test-isolation
+/// rationale, scoped to Semgrep specifically. Lets a test exercise the REAL "the
+/// commodity taint pass could not run this scan" degradation path deterministically,
+/// without depending on whether `semgrep` happens to be installed or network access is
+/// available to `pip install` it.
+///
+/// Never set this variable in production code paths.
+pub const DISABLE_SEMGREP_ENV_VAR: &str = "CAMERATA_DISABLE_SEMGREP";
+
+/// Run a SINGLE tool over the repo with a Camerata-supplied config that enables
+/// exactly `rules`, and parse the result into preview findings. Returns `Err`
+/// (which the caller turns into a note) when the tool cannot be spawned or its
+/// output cannot be parsed — never a false clean.
+///
+/// When `on_progress` is `Some`, two liveness signals fire for the duration of
+/// this tool's execution:
+///
+/// 1. **Output-line signal** — `run_capture_stdout` fires the callback on every
+///    stdout line received (fast for linters that stream JSON results).
+///
+/// 2. **Build-dir mtime probe** — a background `tokio::spawn` task polls
+///    `dir/target/` every 15s and fires the callback when the mtime advances.
+///    This covers `cargo clippy` cold-compiling a big repo (rocksdb/native deps,
+///    8+ min) that writes to `target/` continuously but emits no stdout lines
+///    until compilation finishes. The probe is aborted when the tool exits.
+///
+/// Both signals call the same `on_progress` callback, which the caller wires to
+/// `JobStore::touch_activity`. The combined effect: even a completely quiet compile
+/// keeps `last_activity_ms` updated, so the stall-detection idle counter stays low
+/// and the UI banner never false-fires for a legitimately busy tool.
+/// Returns `(findings, partial_gaps)`. `partial_gaps` is non-empty when the tool
+/// RAN but could not cover part of what was selected — today: an eslint rule whose
+/// plugin package is absent from the provisioned workspace, and an eslint run that
+/// could not parse any file it read. These are disclosed as [`CoverageNote`]s by
+/// the caller exactly like a whole-tool failure, because the alternative (dropping
+/// them) is the silencing shape W6 exists to close: a rule that was selected,
+/// withheld, and never mentioned reads as "checked and clean".
+pub(super) async fn run_one_tool<'r>(
+    repo: &str,
+    dir: &Path,
+    tool: ScanTool,
+    rules: &[&SelectedRule],
+    lookup: &(dyn Fn(&str) -> Option<&'r Rule> + Send + Sync),
+    on_progress: Option<HeartbeatFn>,
+) -> anyhow::Result<(Vec<Finding>, Vec<CoverageNote>)> {
+    // Start the build-dir mtime probe for the duration of this tool run.
+    // Targets the `target/` subdirectory of the repo root (cargo's default output
+    // dir). The probe is best-effort: if `target/` doesn't exist (non-Rust repo),
+    // newest_mtime returns None and the probe just skips its ticks silently.
+    let _mtime_probe = on_progress.as_ref().map(|cb| {
+        let target_dir: PathBuf =
+            crate::scan_mirror::cargo_target_dir_for(dir).unwrap_or_else(|| dir.join("target"));
+        spawn_mtime_probe(target_dir, cb.clone(), MTIME_PROBE_INTERVAL)
+    });
+    // Collect the per-rule selector tokens from each rule's linter source.
+    let selectors: Vec<String> = rules
+        .iter()
+        .filter_map(|sr| lookup(&sr.id))
+        .flat_map(|rule| {
+            rule.sources
+                .iter()
+                .filter_map(|s| s.linter.as_deref())
+                .filter_map(selector_for_linter)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    match tool {
+        ScanTool::Semgrep => {
+            // Test isolation (see `DISABLE_SEMGREP_ENV_VAR`'s doc comment): fail exactly as
+            // a genuinely unavailable tool would (a `CoverageNote`, never a silent empty-
+            // but-"ran" result) without touching provisioning or the network.
+            if std::env::var(DISABLE_SEMGREP_ENV_VAR)
+                .map(|v| !v.is_empty())
+                .unwrap_or(false)
+            {
+                return Err(tool_not_run(format!(
+                    "semgrep disabled via {DISABLE_SEMGREP_ENV_VAR} (test isolation)"
+                )));
+            }
+            // Semgrep selects by config PACK, not individual ids.  Camerata
+            // auto-provisions semgrep into a stable venv so the user never
+            // needs to install it manually.  The preview runs against the
+            // bundled offline ruleset (no network call to the semgrep registry).
+            let tooling_dir = tool_provisioning::tooling_dir().ok_or_else(|| {
+                tool_not_run("could not resolve Camerata data dir for tool provisioning")
+            })?;
+            let semgrep_bin = tool_provisioning::ensure_semgrep(&tooling_dir)
+                .await
+                .map_err(|e| tool_not_run(format!("semgrep provisioning: {e}")))?;
+            let rules_dir = tool_provisioning::bundled_semgrep_rules_dir();
+            let rules_str = rules_dir.to_string_lossy().into_owned();
+            let bin_str = semgrep_bin.to_string_lossy().into_owned();
+            let args = semgrep_args(&rules_str);
+            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let (stdout, _ok, stderr) =
+                run_capture_stdout(dir, &bin_str, &arg_refs, on_progress.as_ref()).await?;
+            match parse_sarif(repo, ScanTool::Semgrep, &stdout) {
+                Ok(fs) => Ok((fs, Vec::new())),
+                Err(e) => Err(tool_output_error(
+                    ScanTool::Semgrep,
+                    &stdout,
+                    &stderr,
+                    Some(&e),
+                )),
+            }
+        }
+        ScanTool::Ruff => {
+            if selectors.is_empty() {
+                return Err(tool_not_run(
+                    "no ruff rule codes derived from the selection",
+                ));
+            }
+            let select = selectors.join(",");
+            let args = ruff_args(&select);
+            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let (stdout, _ok, stderr) =
+                run_capture_stdout(dir, "ruff", &arg_refs, on_progress.as_ref()).await?;
+            match parse_ruff_json(repo, &stdout) {
+                Ok(fs) => Ok((fs, Vec::new())),
+                Err(e) => Err(tool_output_error(
+                    ScanTool::Ruff,
+                    &stdout,
+                    &stderr,
+                    Some(&e),
+                )),
+            }
+        }
+        ScanTool::Clippy => {
+            // Camerata-supplied config: warn on exactly the selected lints via
+            // RUSTFLAGS-style `-W clippy::<lint>` passed after `--`. Output as JSON.
+            if let Some(not_run) = clippy_without_manifest(dir) {
+                return Err(not_run);
+            }
+            let args = clippy_args(&selectors);
+            let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            // On a scan mirror, cargo builds into the run's own folder (removed with the
+            // mirror), never into a `target/` beside the checkout.
+            let target = crate::scan_mirror::cargo_target_dir_for(dir);
+            let envs: Vec<(&str, &Path)> = target
+                .iter()
+                .map(|t| ("CARGO_TARGET_DIR", t.as_path()))
+                .collect();
+            let (stdout, status, stderr) =
+                run_capture_status_env(dir, "cargo", &arg_refs, &envs, on_progress.as_ref())
+                    .await?;
+            match clippy_build_state(&stdout, status.success(), status.code()) {
+                ClippyBuild::Finished => {}
+                ClippyBuild::NotFinished(why) => return Err(clippy_not_finished(&why, &stderr)),
+                ClippyBuild::Killed => return Err(clippy_killed()),
+            }
+            match parse_clippy_json(repo, &stdout) {
+                Ok(fs) => Ok((fs, Vec::new())),
+                Err(e) => Err(tool_output_error(
+                    ScanTool::Clippy,
+                    &stdout,
+                    &stderr,
+                    Some(&e),
+                )),
+            }
+        }
+        ScanTool::Eslint => {
+            if selectors.is_empty() {
+                return Err(tool_not_run(
+                    "no eslint rule ids derived from the selection",
+                ));
+            }
+            // Camerata auto-provisions eslint into a stable node_modules
+            // workspace so the user never needs to install it manually. We use
+            // the bundled flat config as the base and override individual rules
+            // to "error" via `--rule`, with an explicit `--config` pointing at
+            // the bundled flat config (eslint v9 flat-config style).
+            //
+            // `--format json` is eslint's BUILT-IN formatter, deliberately not an
+            // npm formatter package: eslint resolves a non-built-in formatter name
+            // relative to its own cwd, which here is the SCANNED REPO, so the
+            // previous `--format @microsoft/eslint-formatter-sarif` could never
+            // resolve and aborted every run with an empty stdout. See
+            // [`parse_eslint_json`]'s doc comment for the full C11 post-mortem.
+            let tooling_dir = tool_provisioning::tooling_dir().ok_or_else(|| {
+                tool_not_run("could not resolve Camerata data dir for tool provisioning")
+            })?;
+            tool_provisioning::ensure_eslint(&tooling_dir)
+                .await
+                .map_err(|e| tool_not_run(format!("eslint provisioning: {e}")))?;
+            // Resolve the `eslint` symlink ONCE to the concrete generation directory and run
+            // from those paths, so a re-provision swapping the link mid-run cannot affect us.
+            let run_paths = tool_provisioning::eslint_run_paths(&tooling_dir)
+                .await
+                .map_err(|e| tool_not_run(format!("eslint workspace: {e}")))?;
+            let workspace = run_paths.workspace;
+            let bin_str = run_paths.bin.to_string_lossy().into_owned();
+            let config_str = run_paths.config.to_string_lossy().into_owned();
+
+            // Withhold any selector whose plugin package is absent — handing one
+            // to `--rule` is fatal to the WHOLE invocation, not just that rule.
+            // Each withheld selector becomes its own disclosed gap.
+            let (runnable, unresolvable) = partition_eslint_selectors(&selectors, &workspace);
+            let mut gaps: Vec<CoverageNote> = unresolvable
+                .iter()
+                .map(|(sel, pkg)| CoverageNote {
+                    tool_failed: false,
+                    repo: None,
+                    tool: ScanTool::Eslint.name().to_string(),
+                    message: format!(
+                        "Could not preview the eslint rule `{sel}`: its plugin package \
+                         `{pkg}` is not installed in Camerata's eslint workspace, so eslint \
+                         cannot resolve the rule. Every OTHER selected eslint rule was still \
+                         previewed. It enforces once wired into CI."
+                    ),
+                })
+                .collect();
+            if runnable.is_empty() {
+                return Err(tool_not_run(format!(
+                    "none of the {} selected eslint rule(s) could be resolved: every one needs \
+                     a plugin package that is not installed in Camerata's eslint workspace",
+                    selectors.len(),
+                )));
+            }
+
+            // eslint follows a link to a file, so name every link in the repository as an ignore
+            // pattern: a link that points outside the repository is never opened.
+            let links = symlinks_under(dir);
+            if links.len() > ESLINT_LINK_IGNORE_LIMIT {
+                return Err(tool_not_run(format!(
+                    "the repository holds {} symbolic links (limit {ESLINT_LINK_IGNORE_LIMIT}); \
+                     eslint is not run because it would follow them",
+                    links.len()
+                )));
+            }
+            let args = eslint_args_ignoring_links(&config_str, &runnable, &links);
+            let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            let (stdout, _ok, stderr) =
+                run_capture_stdout(dir, &bin_str, &arg_refs, on_progress.as_ref()).await?;
+            match parse_eslint_json(repo, &stdout) {
+                Ok((fs, shape)) => {
+                    // "Read every file and could not parse a single one" is a
+                    // zero-coverage run wearing a clean run's clothes — exit 0,
+                    // valid JSON, no findings. Never leave it undisclosed.
+                    if shape.read_nothing() {
+                        gaps.push(CoverageNote {
+                            tool_failed: false,
+                            repo: None,
+                            tool: ScanTool::Eslint.name().to_string(),
+                            message: format!(
+                                "eslint could not PARSE any of the {} file(s) it read, so none \
+                                 of the {} selected rule(s) was actually evaluated — a parser \
+                                 for this repo's sources is missing from Camerata's eslint \
+                                 workspace. These rules enforce once wired into CI.",
+                                shape.files_reported,
+                                runnable.len(),
+                            ),
+                        });
+                    }
+                    Ok((keep_selected_eslint_findings(fs, &runnable), gaps))
+                }
+                Err(e) => Err(tool_output_error(
+                    ScanTool::Eslint,
+                    &stdout,
+                    &stderr,
+                    Some(&e),
+                )),
+            }
+        }
+    }
+    // Apply the repo-scope filter uniformly across ALL tools (clippy, ruff,
+    // eslint, semgrep).  This drops findings whose path resolves outside the
+    // scanned repo — e.g. Rust stdlib paths like `/rustc/<hash>/…`, Cargo build
+    // output under `target/`, generated files, and bundled dist directories.
+    // The filter is pure and applied here once rather than per-parser so new
+    // tool arms inherit it automatically.
+    .map(|(mut findings, gaps)| {
+        findings.retain(|f| is_in_repo_scope(dir, &f.path));
+        // W21: normalise in the SAME uniform pass, for the reason the comment above gives for
+        // filtering here — a new tool arm inherits it automatically instead of each parser
+        // having to remember. Order matters: filter first, so `is_in_repo_scope` still sees
+        // the absolute path it needs to judge whether the file is even inside the repo.
+        for f in &mut findings {
+            f.path = repo_relative_path(dir, &f.path);
+        }
+        (findings, gaps)
+    })
+}
