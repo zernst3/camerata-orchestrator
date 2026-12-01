@@ -6,7 +6,7 @@
 //! ignored place is on no ticket. The places a ticket names are listed inline up to
 //! [`INLINE_SITES`], then the cell points at the All problems sheet filter that lists the rest.
 
-use super::subgroups::{plan_facts, FixFacts};
+use super::subgroups::{plan_facts, FixFacts, RuleState};
 use super::vocabulary as v;
 use crate::report_export::ReviewedReport;
 
@@ -77,6 +77,20 @@ fn ticket_row(g: &FixFacts) -> [String; 8] {
     };
     let title = format!("{}: {title_tail}", g.rule_title);
     let mut description = Vec::new();
+    // A Fix that waits for a decision is on the plan, and its ticket says so first, so it does not
+    // import into a tracker as ordinary work (#626).
+    if g.class == crate::review_tree::FixClass::NeedsDecision {
+        let mut why: Vec<&str> = Vec::new();
+        for r in &g.rules {
+            if r.state == RuleState::Open
+                && !r.waiting.is_empty()
+                && !why.contains(&r.waiting.as_str())
+            {
+                why.push(&r.waiting);
+            }
+        }
+        description.push(v::needs_a_decision_line(&why.join("; ")));
+    }
     // The reviewer's summary is not here: a ticket carries the two reasons written for the client.
     if !g.why_business.is_empty() {
         description.push(format!("{}: {}", v::H_WHY_BUSINESS, g.why_business));
@@ -120,6 +134,11 @@ fn ticket_row(g: &FixFacts) -> [String; 8] {
             g.siblings.join("; ")
         ));
     }
+    description.push(v::ticket_covers_line(
+        g.is_dependency,
+        g.covers_advisories,
+        g.open_site_total,
+    ));
     description.push(format!(
         "{} {}, listed as rows below and on the {} sheet (filter {} = {}).",
         g.open_site_total,

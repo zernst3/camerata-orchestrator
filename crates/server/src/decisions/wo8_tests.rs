@@ -239,10 +239,9 @@ async fn a_no_on_a_thrown_out_finding_restores_and_holds_it() {
     report.discarded = vec![discard_shaped_row()];
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &pid,
-            report,
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(&pid, report, InspectionKind::Full),
         ))
         .unwrap();
     let thrown_key = entry.report.discarded[0].site_key.clone();
@@ -356,16 +355,19 @@ async fn hold_set_is_the_only_hold_list() {
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &pid,
-            report_of(vec![
-                plain.clone(),
-                unverified.clone(),
-                junk.clone(),
-                merged.clone(),
-                restored.clone(),
-            ]),
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(
+                &pid,
+                report_of(vec![
+                    plain.clone(),
+                    unverified.clone(),
+                    junk.clone(),
+                    merged.clone(),
+                    restored.clone(),
+                ]),
+                InspectionKind::Full,
+            ),
         ))
         .unwrap();
     let key_of = |path: &str| {
@@ -618,10 +620,13 @@ async fn confirmed_by_client_is_false_until_the_client_ack_route_is_called() {
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &pid,
-            report_of(vec![row("SEC-1", "src/a.rs", 10, "let a = secret_a();")]),
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(
+                &pid,
+                report_of(vec![row("SEC-1", "src/a.rs", 10, "let a = secret_a();")]),
+                InspectionKind::Full,
+            ),
         ))
         .unwrap();
     let key = entry.report.findings[0].site_key.clone();
@@ -773,10 +778,13 @@ async fn the_needed_me_route_answers_the_updated_record_and_refuses_what_it_cann
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &pid,
-            report_of(vec![row("SEC-1", "src/a.rs", 10, "let a = secret_a();")]),
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(
+                &pid,
+                report_of(vec![row("SEC-1", "src/a.rs", 10, "let a = secret_a();")]),
+                InspectionKind::Full,
+            ),
         ))
         .unwrap();
     let key = entry.report.findings[0].site_key.clone();
@@ -947,10 +955,13 @@ async fn a_rule_group_decision_covers_critical_and_unsure_rows_and_leaves_the_re
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &pid,
-            report_of(fix_decision_rows()),
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(
+                &pid,
+                report_of(fix_decision_rows()),
+                InspectionKind::Full,
+            ),
         ))
         .unwrap();
     let key_of = |path: &str| {
@@ -1012,10 +1023,13 @@ async fn a_rule_decision_still_leaves_critical_and_unsure_rows_out() {
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &pid,
-            report_of(fix_decision_rows()),
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(
+                &pid,
+                report_of(fix_decision_rows()),
+                InspectionKind::Full,
+            ),
         ))
         .unwrap();
     let rule = entry

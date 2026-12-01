@@ -357,6 +357,11 @@ impl Stack {
             let dir = data_dir.join("camerata/inspections");
             for entry in std::fs::read_dir(&dir).expect("the inspections folder") {
                 let path = entry.expect("an entry").path();
+                // The store also keeps folders here (rule-snapshots/, #560); only the saved
+                // inspection files carry a commit to clear.
+                if path.is_dir() {
+                    continue;
+                }
                 let mut json: Value =
                     serde_json::from_str(&std::fs::read_to_string(&path).expect("readable"))
                         .expect("json");

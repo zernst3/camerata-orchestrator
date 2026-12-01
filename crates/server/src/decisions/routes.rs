@@ -261,7 +261,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
             // The rule corpus the review screens and the gate read, so a row critical only at
             // export is left out of the group decision as the gate would hold it.
-            let corpus = match crate::routes::load_review_corpus_strict().await {
+            let corpus = match crate::routes::load_review_corpus_strict(
+                state,
+                id,
+                latest.report.run_id.as_deref(),
+            )
+            .await
+            {
                 Ok(corpus) => corpus,
                 Err(message) => {
                     return refusal(
@@ -555,7 +561,13 @@ pub(crate) async fn apply_to_kept(
         return store_refusal(&DecisionStoreError::NotFound(decision_id));
     };
     let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &latest);
-    let corpus = match crate::routes::load_review_corpus_strict().await {
+    let corpus = match crate::routes::load_review_corpus_strict(
+        &state,
+        &id,
+        latest.report.run_id.as_deref(),
+    )
+    .await
+    {
         Ok(corpus) => corpus,
         Err(message) => {
             return refusal(

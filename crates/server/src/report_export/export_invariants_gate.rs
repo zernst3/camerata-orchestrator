@@ -203,6 +203,7 @@ fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -> ScanRepor
             started_at: "2026-10-02T00:00:00Z".to_string(),
             finished_at: "2026-10-02T00:05:00Z".to_string(),
             model_sessions: Vec::new(),
+            scanned_with: None,
         },
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
@@ -944,7 +945,9 @@ async fn a_rule_absorbed_only_via_also_matches_counts_as_matched() {
 #[tokio::test]
 async fn cover_and_scorecard_severity_totals_match_the_rendered_row_set() {
     let fx = build_fixture().await;
-    let stats = &fx.json.cover.stats;
+    // The problems by severity count places, one for each rendered row here; the cover counts
+    // Fixes (#626) and is held to the Fix plan elsewhere.
+    let stats = &fx.json.counts.problems.by_severity;
     let cover_total = stats.critical + stats.high + stats.medium + stats.low;
 
     let scorecard_total: usize = fx
@@ -1258,10 +1261,8 @@ async fn rows_in_json_equal_rendered_blocks_across_curated_and_held_for_review()
         fx.json.curated_findings, fx.json.held_for_review_findings
     );
 
-    let cover_total = fx.json.cover.stats.critical
-        + fx.json.cover.stats.high
-        + fx.json.cover.stats.medium
-        + fx.json.cover.stats.low;
+    let by = &fx.json.counts.problems.by_severity;
+    let cover_total = by.critical + by.high + by.medium + by.low;
     assert_eq!(
         rendered_blocks, cover_total,
         "the cover severity strip must tally exactly as many rows as actually got a \
@@ -2124,10 +2125,8 @@ async fn req_d2_candidates_reviewed_cover_totals_and_hedge_counts_reconcile_agai
     // The cover's severity strip must tally exactly the same total as candidates_reviewed
     // (same identity `rows_in_json_equal_rendered_blocks_across_curated_and_held_for_review`
     // asserts for the standing fixture above — restated here against THIS sealed set).
-    let cover_total = json.cover.stats.critical
-        + json.cover.stats.high
-        + json.cover.stats.medium
-        + json.cover.stats.low;
+    let by = &json.counts.problems.by_severity;
+    let cover_total = by.critical + by.high + by.medium + by.low;
     assert_eq!(
         cover_total, total_rows,
         "the cover severity strip must reconcile against the sealed row count exactly: \

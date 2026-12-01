@@ -101,6 +101,7 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
         ),
         is_are(c.rows.dependency),
     ));
+    s.push_str(&fix_headline_sentence(c));
     if !state.is_draft() && c.rows.ruled_out > 0 {
         let one = c.rows.ruled_out == 1;
         s.push_str(&format!(
@@ -110,6 +111,60 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
             if one { "it is" } else { "each is" },
             crate::xlsx_export::vocabulary::RULED_OUT,
         ));
+    }
+    s
+}
+
+/// The Fixes by severity as a phrase: `1 critical, 3 high and 2 medium`. Empty when there is no
+/// Fix.
+pub(crate) fn fix_severity_phrase(by: &super::counts::SeverityCounts) -> String {
+    let items: Vec<String> = [
+        ("critical", by.critical),
+        ("high", by.high),
+        ("medium", by.medium),
+        ("low", by.low),
+    ]
+    .iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(sev, count)| format!("{} {sev}", n(*count)))
+    .collect();
+    join_and(&items)
+}
+
+/// The Fixes the headline leaves out, in plain words: `1 Fix whose problems are all accepted as
+/// risk or covered by a waiver or a baseline record`. Empty when there are none.
+pub(crate) fn fix_not_counted_phrase(c: &ReportCounts) -> String {
+    match c.fixes.accepted {
+        0 => String::new(),
+        n_fixes => format!(
+            "{} whose problems are all accepted as risk or covered by a waiver or a baseline record",
+            noun(n_fixes, "Fix", "Fixes")
+        ),
+    }
+}
+
+/// The sentences that state the headline in Fixes (#626): the Fixes to do by severity (those that
+/// wait for a decision included, as the Fix plan lists them), what a Fix is, and the Fixes that are
+/// not counted because nothing is left to do in them. With no Fix to do the last sentence says so
+/// on its own. Empty when there is no Fix.
+pub(crate) fn fix_headline_sentence(c: &ReportCounts) -> String {
+    let by = &c.fixes.by_severity;
+    let total = by.sum();
+    let mut s = String::new();
+    if total > 0 {
+        s.push_str(&format!(
+            " The work is {} ({}). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
+            noun(total, "Fix", "Fixes"),
+            fix_severity_phrase(by),
+        ));
+    }
+    let apart = fix_not_counted_phrase(c);
+    if !apart.is_empty() {
+        if total > 0 {
+            s.push_str(&format!(" Not counted above: {apart}."));
+        } else {
+            s.push_str(&format!(" No Fix is left to do: {apart}."));
+        }
     }
     s
 }
@@ -232,17 +287,26 @@ pub(crate) fn next_steps(
     )
 }
 
-/// The strip under the cover title: the problems by severity (they add up to the problems), the
-/// accepted ones and the dependency advisories.
+/// The strip under the cover title: the Fixes to do by severity (they add up to the Fixes on the
+/// plan, #626), the Fixes accepted as risk and the dependency advisories. A Fix is one change, so a package upgrade that covers many
+/// advisories is one Fix here and its advisories are counted beside them.
 pub(crate) fn cover_strip(c: &ReportCounts) -> String {
-    let (p, s) = (&c.problems, &c.problems.by_severity);
+    let s = &c.fixes.by_severity;
+    let accepted = if c.fixes.accepted > 0 {
+        format!(
+            " · {} with nothing left to do",
+            noun(c.fixes.accepted, "Fix", "Fixes")
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{} critical · {} high · {} medium · {} low · {} accepted risk · {}",
+        "{}: {} critical · {} high · {} medium · {} low{accepted} · {}",
+        noun(s.sum(), "Fix", "Fixes"),
         n(s.critical),
         n(s.high),
         n(s.medium),
         n(s.low),
-        n(p.accepted),
         noun(
             c.rows.dependency,
             "dependency advisory",
