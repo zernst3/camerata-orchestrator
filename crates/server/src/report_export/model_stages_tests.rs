@@ -12,7 +12,7 @@ use crate::report_export::{build_report_json, ReportOptions, ReviewedReport};
 use crate::stage_models::RecordedStageModels;
 use crate::stage_telemetry::{FixOutcome, Stage, StageMeter};
 
-fn call(model: &str, backend: &str) -> LlmResponse {
+pub(super) fn call(model: &str, backend: &str) -> LlmResponse {
     LlmResponse {
         reported_model: None,
         cli_cost_usd: None,
@@ -63,7 +63,7 @@ pub(super) fn run_with_mixed_stages() -> ScanReport {
     report
 }
 
-fn pdf_data(report: &ScanReport) -> crate::report_export::AuditReportJson {
+pub(super) fn pdf_data(report: &ScanReport) -> crate::report_export::AuditReportJson {
     let sealed = report.clone().seal();
     build_report_json(
         &ReviewedReport::unreviewed(&sealed, &HashMap::new()),
@@ -72,11 +72,11 @@ fn pdf_data(report: &ScanReport) -> crate::report_export::AuditReportJson {
     )
 }
 
-fn lines(stages: &ModelStagesJson) -> Vec<String> {
+pub(super) fn lines(stages: &ModelStagesJson) -> Vec<String> {
     stages.stages.iter().map(|s| s.line.clone()).collect()
 }
 
-fn workbook(report: &ScanReport) -> Vec<u8> {
+pub(super) fn workbook(report: &ScanReport) -> Vec<u8> {
     let sealed = report.clone().seal();
     crate::xlsx_export::build_workbook(
         &ReviewedReport::unreviewed(&sealed, &HashMap::new()),
@@ -153,7 +153,7 @@ fn start_here_rows(bytes: &[u8]) -> Vec<(String, String)> {
 }
 
 /// The (label, detail) rows the workbook prints for the model stages.
-fn workbook_stage_rows(bytes: &[u8]) -> Vec<(String, String)> {
+pub(super) fn workbook_stage_rows(bytes: &[u8]) -> Vec<(String, String)> {
     let rows = start_here_rows(bytes);
     let Some(at) = rows
         .iter()
@@ -419,7 +419,7 @@ pub(super) fn older_run_json() -> serde_json::Value {
     value
 }
 
-fn older_run() -> ScanReport {
+pub(super) fn older_run() -> ScanReport {
     serde_json::from_value(older_run_json()).expect("an older report.json still loads")
 }
 

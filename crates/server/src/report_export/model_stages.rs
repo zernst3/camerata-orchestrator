@@ -9,13 +9,17 @@
 //!
 //! A stage that made no model call is left off. A stage the record shows ran but whose model it
 //! did not save says "model not recorded"; no stage is ever given a default model name.
+//!
+//! Each stage names the reasoning effort its calls were sent at next to its model (#661): an
+//! inspection keeps a fixed effort per stage, recorded per call by the stage meter. A run that did
+//! not record the effort of every call of a stage says nothing about that stage's effort.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 
 use crate::stage_models::RecordedStageModels;
-use crate::stage_telemetry::{Stage, MODE_BATCH, MODE_LIVE};
+use crate::stage_telemetry::{Stage, EFFORT_DEFAULT, MODE_BATCH, MODE_LIVE};
 
 /// One model stage as the client report prints it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -32,6 +36,12 @@ pub struct ModelStageJson {
     /// ` (requested)`: the CLI says which model was asked for, not which one answered. Empty when
     /// not recorded.
     pub models: Vec<String>,
+    /// The reasoning efforts the stage's calls ran at (#661), lowest first: `low`, `medium`,
+    /// `high`, `xhigh`, `max`, then `default` for calls that set none and ran at the model's own
+    /// default. Empty when the run did not record the effort of every call of the stage: the
+    /// report then says nothing about it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
     /// `batch`, `live` or `batch and live`. `None` when the record does not say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<&'static str>,
@@ -39,7 +49,8 @@ pub struct ModelStageJson {
     /// written for the codebase. `None` for every other stage, and when not recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub standard_fix_fallbacks: Option<u64>,
-    /// What the workbook prints beside the label: the models, the mode and the fallbacks.
+    /// What the workbook prints beside the label: the models, the effort, the mode and the
+    /// fallbacks.
     pub detail: String,
     /// The whole line the PDF prints: `label: detail.`
     pub line: String,
@@ -187,7 +198,11 @@ fn from_record(record: &RecordedStageModels, multi_repo: bool) -> Vec<ModelStage
         }
         let mut models: BTreeMap<&str, u64> = BTreeMap::new();
         let mut modes: BTreeMap<&str, u64> = BTreeMap::new();
+        let mut efforts: BTreeMap<&str, u64> = BTreeMap::new();
         for r in &records {
+            for (effort, calls) in &r.efforts {
+                *efforts.entry(effort.as_str()).or_default() += calls;
+            }
             // A response that did not say which model answered has an empty id: it names no
             // model, and is never printed as an empty name.
             for (model, calls) in r.models.iter().filter(|(m, _)| !m.trim().is_empty()) {
@@ -208,6 +223,14 @@ fn from_record(record: &RecordedStageModels, multi_repo: bool) -> Vec<ModelStage
         } else {
             None
         };
+        // The effort is named only when every call of the stage recorded one: a part copied from
+        // telemetry that predates the effort count, or calls added to it later, leave it unsaid
+        // rather than half said.
+        let efforts = if records.iter().all(|r| effort_complete(r)) {
+            effort_keys(&efforts)
+        } else {
+            Vec::new()
+        };
         let fallbacks = if stage == ClientStage::FixText {
             record.standard_fix_fallbacks
         } else {
@@ -217,6 +240,7 @@ fn from_record(record: &RecordedStageModels, multi_repo: bool) -> Vec<ModelStage
             stage,
             multi_repo,
             models.keys().map(|m| (*m).to_string()).collect(),
+            efforts,
             mode,
             fallbacks,
         ));
@@ -297,7 +321,15 @@ fn from_older_run(
             ClientStage::FindingDetail | ClientStage::Alternatives => None,
         };
         match entry {
-            Some(Some(model)) => stages.push(used(stage, multi_repo, vec![model], None, None)),
+            // An older run kept no effort: nothing is said about it.
+            Some(Some(model)) => stages.push(used(
+                stage,
+                multi_repo,
+                vec![model],
+                Vec::new(),
+                None,
+                None,
+            )),
             Some(None) => stages.push(not_recorded(stage, multi_repo)),
             None => {}
         }
@@ -341,6 +373,64 @@ fn mode_words(modes: &BTreeMap<&str, u64>) -> Option<&'static str> {
     }
 }
 
+/// Whether `record` holds the effort of every one of its calls: its effort counts add up to its
+/// call count. A record copied from telemetry written before the effort was recorded holds none.
+fn effort_complete(record: &crate::stage_models::StageModelRecord) -> bool {
+    let calls: u64 = record.models.values().sum();
+    let with_effort: u64 = record.efforts.values().sum();
+    calls > 0 && with_effort == calls
+}
+
+/// The reasoning efforts a stage's calls ran at, lowest first, an effort the list does not know
+/// next, and the model's own default ([`EFFORT_DEFAULT`]) last.
+fn effort_keys(efforts: &BTreeMap<&str, u64>) -> Vec<String> {
+    let mut keys: Vec<&str> = efforts
+        .iter()
+        .filter(|(e, n)| **n > 0 && !e.trim().is_empty())
+        .map(|(e, _)| *e)
+        .collect();
+    // The known levels in order, then an unknown level, then the model's default.
+    let levels = EFFORT_WORDS.len() - 1;
+    keys.sort_by_key(|e| {
+        if *e == EFFORT_DEFAULT {
+            levels + 1
+        } else {
+            EFFORT_WORDS[..levels]
+                .iter()
+                .position(|(key, _)| key == e)
+                .unwrap_or(levels)
+        }
+    });
+    keys.into_iter().map(str::to_string).collect()
+}
+
+/// Each effort key in the report's words, lowest first. `default`: the call set no effort and
+/// the model ran at its own default.
+const EFFORT_WORDS: [(&str, &str); 6] = [
+    ("low", "low"),
+    ("medium", "medium"),
+    ("high", "high"),
+    ("xhigh", "extra high"),
+    ("max", "maximum"),
+    (EFFORT_DEFAULT, "default"),
+];
+
+/// `high reasoning effort`, `low, high and default reasoning effort`: what the list prints for a
+/// stage's efforts. "Reasoning effort", because the client package's "Effort" is the size of a
+/// change.
+fn effort_words(efforts: &[String]) -> String {
+    let words: Vec<String> = efforts
+        .iter()
+        .map(|e| {
+            EFFORT_WORDS
+                .iter()
+                .find(|(key, _)| key == e)
+                .map_or_else(|| e.clone(), |(_, word)| (*word).to_string())
+        })
+        .collect();
+    format!("{} reasoning effort", plain_list(&words))
+}
+
 /// `a`, `a and b`, `a, b and c`: a list with no serial comma.
 fn plain_list(items: &[String]) -> String {
     match items {
@@ -354,10 +444,15 @@ fn used(
     stage: ClientStage,
     multi_repo: bool,
     models: Vec<String>,
+    efforts: Vec<String>,
     mode: Option<&'static str>,
     standard_fix_fallbacks: Option<u64>,
 ) -> ModelStageJson {
     let mut detail = plain_list(&models);
+    if !efforts.is_empty() {
+        detail.push_str(", ");
+        detail.push_str(&effort_words(&efforts));
+    }
     if let Some(mode) = mode {
         detail.push_str(", ");
         detail.push_str(mode);
@@ -374,6 +469,7 @@ fn used(
         multi_repo,
         "used",
         models,
+        efforts,
         mode,
         standard_fix_fallbacks,
         detail,
@@ -385,6 +481,7 @@ fn not_recorded(stage: ClientStage, multi_repo: bool) -> ModelStageJson {
         stage,
         multi_repo,
         "not_recorded",
+        Vec::new(),
         Vec::new(),
         None,
         None,
@@ -398,6 +495,7 @@ fn entry(
     multi_repo: bool,
     status: &'static str,
     models: Vec<String>,
+    efforts: Vec<String>,
     mode: Option<&'static str>,
     standard_fix_fallbacks: Option<u64>,
     detail: String,
@@ -409,6 +507,7 @@ fn entry(
         label,
         status,
         models,
+        efforts,
         mode,
         standard_fix_fallbacks,
         detail,
@@ -418,6 +517,10 @@ fn entry(
 #[cfg(test)]
 #[path = "model_stages_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "model_stages_effort_tests.rs"]
+mod effort_tests;
 
 #[cfg(test)]
 #[path = "model_stages_export_surfaces.rs"]
