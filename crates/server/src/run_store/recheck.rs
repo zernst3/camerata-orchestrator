@@ -101,6 +101,10 @@ pub struct RecheckInputs<'a> {
     /// Where the run's ledger was saved (`args.state_paths()`).
     pub ledger_file: &'a Path,
     pub reask: ReaskFlag,
+    /// `--judge-rule-fits` (#616): the rule fit judge may be asked about the finder-named ids
+    /// that have no recorded decision. Off (the default), the recheck applies the engine's own
+    /// match and the decisions the run already records, and asks nothing.
+    pub judge_rule_fits: bool,
 }
 
 /// A recheck that reached its end: the report to export and the open run to finish.
@@ -262,10 +266,24 @@ fn partition_failures(report: &ScanReport) -> Failures {
 
 /// The reasons the run would still be incomplete if every integrity failure and every clone check
 /// part were put right: what this command cannot change.
-fn reasons_left(report: &ScanReport, failures: &Failures) -> Vec<String> {
+///
+/// `undecided` is how many finder-named ids neither the engine's match nor a recorded decision
+/// settles: recorded not judged, or with no decision at all (a run saved before rule fit
+/// existed). With `judge_rule_fits` they are work this recheck does, so they are not counted;
+/// without it they hold the run, and the reason names the flag.
+fn reasons_left(
+    report: &ScanReport,
+    failures: &Failures,
+    judge_rule_fits: bool,
+    undecided: usize,
+) -> Vec<String> {
     let mut probe = report.clone();
     probe.failed_passes = failures.others.clone();
-    probe.incomplete_reasons()
+    let mut out = probe.incomplete_reasons_besides_rule_fit();
+    if !judge_rule_fits {
+        out.extend(crate::rule_fit::hold_reason(undecided));
+    }
+    out
 }
 
 fn saved_rows_of<'a>(
@@ -398,7 +416,25 @@ async fn prepare(
              rechecks runs started from the command line"
         ));
     }
-    if record.status == RunStatus::Complete {
+    // The finder-named ids neither the engine's match nor a recorded decision settles (#616).
+    let undecided_ids = |report: &ScanReport| {
+        crate::rule_fit::settle_by_engine(
+            &report.findings,
+            &mut report.ledger.rule_fit().clone(),
+            inputs.corpus,
+            inputs.selected,
+            Some(&report.ledger),
+        )
+        .len()
+    };
+    // A complete run is finished, with one exception (#616): finder-named ids nobody has judged
+    // (a run completed before rule fit existed) are work `--judge-rule-fits` can still do.
+    let ids_left_to_judge =
+        |report: &ScanReport| inputs.judge_rule_fits && undecided_ids(report) > 0;
+    if record.status == RunStatus::Complete
+        && !load_saved_report(&runs_dir().join(run_id), inputs.ledger_file)
+            .is_ok_and(|report| ids_left_to_judge(&report))
+    {
         return Err(RecheckError::AlreadyComplete(format!(
             "run {run_id} is already complete: every part is done and the export was written, so \
              there is nothing to recheck"
@@ -435,10 +471,14 @@ async fn prepare(
     // A held run (every part done, only the client release gate refused) has a report with nothing
     // unfinished, and is rechecked all the same: the final checks and the export run again on this
     // build, so a later fix to them reaches the saved run with no model call.
+    // Finder-named ids nothing has settled are work too (#616): with `--judge-rule-fits` the
+    // judge is asked; without it the recheck records them not judged, so the run says it is held.
+    let undecided = undecided_ids(&report);
     if report.incomplete_reasons().is_empty()
         && record.incomplete_reasons.is_empty()
         && !record.export_held()
         && !record.export_part_failed_alone()
+        && undecided == 0
     {
         return Err(RecheckError::AlreadyComplete(format!(
             "the saved report of run {run_id} has nothing left unfinished, so there is nothing \
@@ -448,15 +488,29 @@ async fn prepare(
 
     // What this command cannot change is named now, before anything is read or asked: a client
     // export would be refused for it at the end.
-    let failures = partition_failures(&report);
-    let left = reasons_left(&report, &failures);
+    let mut failures = partition_failures(&report);
+    // A failed rule fit judge call (#616) is a part this recheck redoes when it may ask the judge.
+    if inputs.judge_rule_fits {
+        failures
+            .others
+            .retain(|f| !crate::rule_fit::judge::is_failed_pass(f));
+    }
+    let left = reasons_left(&report, &failures, inputs.judge_rule_fits, undecided);
     if inputs.client_engagement && !left.is_empty() {
+        // Finder-named ids not judged are the one reason left that this same command finishes
+        // with `--judge-rule-fits`; the refusal says so rather than that nothing can.
+        let only_the_hold =
+            !inputs.judge_rule_fits && reasons_left(&report, &failures, true, undecided).is_empty();
         return refused(format!(
             "this recheck redoes the final checks and a clone check part whose reply could not \
              be read, and the run has more that stays unfinished, so a client export would be \
-             refused: {}. This command cannot finish this run. Nothing was asked and no \
-             export was written.",
-            left.join("; ")
+             refused: {}. {}Nothing was asked and no export was written.",
+            left.join("; "),
+            if only_the_hold {
+                ""
+            } else {
+                "This command cannot finish this run. "
+            }
         ));
     }
 
@@ -1060,8 +1114,73 @@ pub async fn recheck_saved_run(
     }
     lines.extend(secret_lines(&secret, true));
     add_spend(&mut report, &spent);
+    // ── Rule fit (#616): the engine's match and the recorded decisions always; the judge only
+    // with `--judge-rule-fits`, and then only for the ids with no recorded decision ────────────
+    let fit = match (inputs.judge_rule_fits, llm) {
+        (true, Some(model)) => {
+            let journaled = super::journal::wrap(model, store.clone());
+            // The judge is asked on the model the run pinned at its start; a run pinned before
+            // rule fit existed has none and uses the model named now.
+            let mut fit_controls = inputs.controls.clone();
+            if let Some(note) = saved_pin.hold_rule_fit_model(&mut fit_controls) {
+                lines.push(note);
+            }
+            // A run pinned before rule fit existed has no model pinned: the first recheck that
+            // asks the judge pins the model it asked on, so every later recheck uses the same.
+            if saved_pin.rule_fit_model.trim().is_empty() {
+                if let Err(e) = store.pin_rule_fit_model(&fit_controls.rule_fit_model_for()) {
+                    return Err(abandon(
+                        &store,
+                        &report,
+                        format!("the rule fit model could not be pinned on the run: {e}"),
+                    ));
+                }
+            }
+            crate::prompt_frame::with_seed(
+                Some(decode_seed(&record.nonce_seed)),
+                crate::rule_fit::judge::fit_invented_rules(
+                    &mut report,
+                    journaled.as_ref(),
+                    &fit_controls,
+                    inputs.corpus,
+                    inputs.selected,
+                    true,
+                    false,
+                    None,
+                    None,
+                ),
+            )
+            .await
+        }
+        (asked, _) => {
+            let left = crate::rule_fit::fit_without_judge(
+                &mut report,
+                inputs.corpus,
+                inputs.selected,
+                if asked {
+                    "no model was available to ask"
+                } else {
+                    "the judge was not asked: this recheck ran without --judge-rule-fits"
+                },
+            );
+            let summary = crate::rule_fit::judge::FitSummary::of(&report, 0, None);
+            if !left.is_empty() {
+                lines.push(format!(
+                    "rule fit: {} finder-named id(s) have no decision; `--judge-rule-fits` asks \
+                     the judge about them in {} call(s)",
+                    left.len(),
+                    crate::rule_fit::expected_calls(left.len())
+                ));
+            }
+            summary
+        }
+    };
+    lines.push(fit.line());
     // The scan settles tool causes after its last row-adding stage, over the whole report.
     crate::settle_tool_causes(&mut report, inputs.corpus);
+    // A development-only advisory is lowered from the clone's manifests and lockfiles, with no
+    // model call (#692).
+    crate::dep_scope::settle_dependency_scopes(&mut report, inputs.sources);
     crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, inputs.sources);
     run_integrity_checks(&mut report);
 
@@ -1105,6 +1224,23 @@ pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, Rechec
     }
     if parts.is_empty() {
         out.push_str("no failed clone check part: only the final checks would run again\n");
+    }
+    // Rule fit (#616): what the engine would settle and how many calls the judge would take.
+    {
+        let mut block = report.ledger.rule_fit().clone();
+        let to_judge = crate::rule_fit::settle_by_engine(
+            &report.findings,
+            &mut block,
+            inputs.corpus,
+            inputs.selected,
+            Some(&report.ledger),
+        );
+        out.push_str(&crate::rule_fit::judge::plan_line(to_judge.len(), &block));
+        out.push_str(if inputs.judge_rule_fits {
+            " (--judge-rule-fits is on: the real recheck sends them)\n"
+        } else {
+            " (the real recheck sends none without --judge-rule-fits)\n"
+        });
     }
     for part in &parts {
         let plan = &part.plan;

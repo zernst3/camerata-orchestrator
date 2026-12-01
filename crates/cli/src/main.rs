@@ -189,6 +189,12 @@ enum Command {
         /// Sonnet 5.5. Set only here or in a project's settings, never by the environment.
         #[arg(long = "dup-check-model")]
         dup_check_model: Option<String>,
+        /// Model for the rule fit judge, which asks, for each finding name the finder made up,
+        /// whether one library rule genuinely describes those findings. Unset: the built-in
+        /// default, Sonnet 5.5. Set only here or in a project's settings, never by the
+        /// environment.
+        #[arg(long = "rule-fit-model")]
+        rule_fit_model: Option<String>,
         /// How many escalations the group reviewer may put in the architect's queue per 1,000
         /// counted lines of code. Default 1.0. A few more may go past it (the severe reasons at
         /// critical severity, and unverified evidence); the rest stay below the line, visible.
@@ -347,6 +353,16 @@ enum Command {
             requires = "recheck_saved"
         )]
         reask_failed_judge: Option<usize>,
+        /// With `--recheck-saved`: ask the rule fit judge about the findings the finder named
+        /// itself that have no recorded decision yet, ten names a call, on the rule fit model
+        /// (`--rule-fit-model` as the run saved it, else Sonnet 5.5). A fit moves those findings
+        /// under the library rule, with the reason recorded; no fit leaves them as found and
+        /// lists the name as a rule candidate (`camerata run rule-candidates`). `--dry-run`
+        /// prints how many calls it would take and sends none. Without this flag the recheck
+        /// applies the engine's own match and the decisions already recorded, and asks nothing.
+        /// A name with a recorded fit or no fit is never asked again.
+        #[arg(long = "judge-rule-fits", requires = "recheck_saved")]
+        judge_rule_fits: bool,
         /// With `--recheck-saved`: print what the recheck would do, then stop. Makes no model
         /// call, reads no credential and writes nothing (no run, report, ledger or export). Prints
         /// counts only: per failed clone check part the clone rows, candidates and other rows of
@@ -549,6 +565,19 @@ enum RunAction {
         #[arg(long, value_name = "PROJECT-ID")]
         project: Option<String>,
     },
+    /// Print a saved run's rule candidates (#616): the findings the finder named itself that no
+    /// library rule fits, each with its name, how many findings carry it, their repositories, one
+    /// line from the findings and whether it was judged. Below them, the names that were fitted
+    /// to a library rule, with the reason. Operator-only: the list is never part of a client
+    /// package. Reads the run's saved report and changes nothing.
+    RuleCandidates {
+        /// The run's id, as `camerata inspect` printed it.
+        #[arg(long, value_name = "ID")]
+        run: String,
+        /// Print the list as JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -732,6 +761,26 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Command::Run {
+            action: Some(RunAction::RuleCandidates { run, json }),
+            ..
+        } => match camerata_server::rule_fit::candidates_of_saved_run(&run) {
+            Ok(list) => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&list).unwrap_or_default()
+                    );
+                } else {
+                    print!("{}", list.render());
+                }
+                Ok(())
+            }
+            Err(refusal) => {
+                eprintln!("camerata run rule-candidates: {refusal}");
+                std::process::exit(1);
+            }
+        },
+        Command::Run {
             run_id: Some(run_id),
             action: None,
         } => {
@@ -791,6 +840,7 @@ async fn main() -> anyhow::Result<()> {
             clone_judge_model,
             group_review_model,
             dup_check_model,
+            rule_fit_model,
             escalation_rate,
             escalation_floor,
             full,
@@ -810,11 +860,19 @@ async fn main() -> anyhow::Result<()> {
             rerun_deterministic,
             recheck_saved,
             reask_failed_judge,
+            judge_rule_fits,
             dry_run,
             plan_only,
         } => {
             if let (Some(run), true) = (&recheck_saved, dry_run) {
-                return match inspect_cmd::plan_saved_inspect(run, &repo, reask_failed_judge).await {
+                return match inspect_cmd::plan_saved_inspect(
+                    run,
+                    &repo,
+                    reask_failed_judge,
+                    judge_rule_fits,
+                )
+                .await
+                {
                     Ok(text) => {
                         print!("{text}");
                         Ok(())
@@ -830,6 +888,7 @@ async fn main() -> anyhow::Result<()> {
                         export,
                         max_cost_usd,
                         reask_failed_judge,
+                        judge_rule_fits,
                     )
                     .await,
                 );
@@ -859,6 +918,7 @@ async fn main() -> anyhow::Result<()> {
                 clone_judge_model,
                 group_review_model,
                 dup_check_model,
+                rule_fit_model,
                 escalation_rate,
                 escalation_floor,
                 full,
@@ -1459,6 +1519,74 @@ mod cli_parse_tests {
         );
     }
 
+    /// #616: the rule candidate list of a saved run, and the recheck's judge flag and model.
+    #[test]
+    fn run_rule_candidates_and_the_judge_flag_parse() {
+        let cli =
+            Cli::try_parse_from(["camerata", "run", "rule-candidates", "--run", "run-acme-1"]);
+        assert!(cli.is_ok(), "{:?}", cli.err());
+        let shown = format!("{:?}", cli.unwrap().command);
+        assert!(
+            shown.contains("RuleCandidates")
+                && shown.contains("\"run-acme-1\"")
+                && shown.contains("json: false"),
+            "{shown}"
+        );
+        assert!(
+            Cli::try_parse_from(["camerata", "run", "rule-candidates"]).is_err(),
+            "the run is required"
+        );
+        let recheck = [
+            "camerata",
+            "inspect",
+            "--recheck-saved",
+            "run-acme-1",
+            "--repo",
+            "/tmp/r",
+            "--judge-rule-fits",
+            "--dry-run",
+        ];
+        match Cli::try_parse_from(recheck).expect("must parse").command {
+            Command::Inspect {
+                judge_rule_fits,
+                dry_run,
+                ..
+            } => assert!(judge_rule_fits && dry_run),
+            other => panic!("expected Command::Inspect: {other:?}"),
+        }
+        // The judge flag belongs to a recheck only.
+        assert!(Cli::try_parse_from([
+            "camerata",
+            "inspect",
+            "--repo",
+            "/tmp/r",
+            "--export",
+            "/tmp/o.zip",
+            "--client",
+            "Example Client Ltd",
+            "--judge-rule-fits",
+        ])
+        .is_err());
+        let with_model = [
+            "camerata",
+            "inspect",
+            "--repo",
+            "/tmp/r",
+            "--export",
+            "/tmp/o.zip",
+            "--client",
+            "Example Client Ltd",
+            "--rule-fit-model",
+            "claude-opus-5-5",
+        ];
+        match Cli::try_parse_from(with_model).expect("must parse").command {
+            Command::Inspect { rule_fit_model, .. } => {
+                assert_eq!(rule_fit_model.as_deref(), Some("claude-opus-5-5"));
+            }
+            other => panic!("expected Command::Inspect: {other:?}"),
+        }
+    }
+
     #[test]
     fn run_snapshot_rules_takes_the_run_and_the_folder() {
         let cli = Cli::try_parse_from([
@@ -1769,6 +1897,7 @@ mod cli_parse_tests {
                 clone_judge_model,
                 group_review_model,
                 dup_check_model,
+                rule_fit_model,
                 escalation_rate,
                 escalation_floor,
                 full,
@@ -1788,6 +1917,7 @@ mod cli_parse_tests {
                 rerun_deterministic,
                 recheck_saved,
                 reask_failed_judge,
+                judge_rule_fits,
                 dry_run,
                 plan_only,
             } => {
@@ -1811,6 +1941,10 @@ mod cli_parse_tests {
                 assert!(
                     dup_check_model.is_none(),
                     "the default duplicate check model unless asked for"
+                );
+                assert!(
+                    rule_fit_model.is_none() && !judge_rule_fits,
+                    "the default rule fit model, and no judge on a recheck, unless asked for"
                 );
                 assert!(escalation_rate.is_none() && escalation_floor.is_none());
                 assert_eq!(client.as_deref(), Some("Example Client Ltd"));

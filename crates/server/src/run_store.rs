@@ -749,9 +749,20 @@ pub const REPORT_FILE: &str = "report.json";
 
 /// Write the sealed `report` as JSON to `path` (a temporary file in the same folder, then a
 /// rename), readable by its owner only. It reads back as a [`crate::onboard::ScanReport`].
+///
+/// The rule candidate list (#616, [`crate::rule_fit::CANDIDATES_FILE`]) is written beside it, the
+/// same way, from the same report: the operator's list of the finder-named ids no library rule
+/// fits. It is derived from the report, so a failure to write it is not a failure to save.
 pub fn write_report(path: &Path, report: &crate::onboard::SealedReport) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(report).map_err(std::io::Error::other)?;
-    write_atomic(path, &bytes)
+    write_atomic(path, &bytes)?;
+    if let Some(dir) = path.parent() {
+        let list = crate::rule_fit::RuleCandidateList::of(report);
+        if let Ok(text) = serde_json::to_vec_pretty(&list) {
+            let _ = write_atomic(&dir.join(crate::rule_fit::CANDIDATES_FILE), &text);
+        }
+    }
+    Ok(())
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -1520,6 +1531,32 @@ impl RunStore {
         controls: &mut crate::cost_cap::RunControls,
     ) -> Result<Option<String>, String> {
         self.record().models.hold_finder_model(controls)
+    }
+
+    /// Pin the rule fit model on a run whose pin has none (a run started before rule fit existed
+    /// that a recheck has now had judged), so every later recheck asks on the same model. A run
+    /// that already pins one, or has no pin, is left as it is.
+    pub fn pin_rule_fit_model(&self, model: &str) -> Result<(), RunStoreError> {
+        {
+            let mut state = self.lock_state();
+            match state.record.pin.as_mut() {
+                Some(pin) if pin.rule_fit_model.trim().is_empty() && !model.trim().is_empty() => {
+                    pin.rule_fit_model = model.trim().to_string();
+                }
+                _ => return Ok(()),
+            }
+        }
+        self.persist()
+    }
+
+    /// [`engine_pin::EnginePin::hold_rule_fit_model`] for this run.
+    pub fn hold_rule_fit_model(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record()
+            .pin
+            .and_then(|pin| pin.hold_rule_fit_model(controls))
     }
 
     /// [`engine_pin::EnginePin::hold_clone_judge_model`] for this run. A run saved without a pin

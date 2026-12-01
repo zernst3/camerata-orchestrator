@@ -359,7 +359,14 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
 /// are not in it. `build` is unchanged for the engine finder. `force_pieces` is the internal
 /// `--finder-force-pieces` value. `inspect_cmd.rs` prints this text whenever the run's finder is
 /// the agent finder (the default), and `build` otherwise.
-pub fn build_agent_finder(inputs: &PreflightInputs<'_>, force_pieces: Option<usize>) -> Preflight {
+///
+/// `finder_model` is the model the run's finder uses (`agent_finder::finder_model_for`); the
+/// figure is priced for it (`preflight::agent_finder_pricing`).
+pub fn build_agent_finder(
+    inputs: &PreflightInputs<'_>,
+    force_pieces: Option<usize>,
+    finder_model: &str,
+) -> Preflight {
     use camerata_ui_core::scan::{
         agent_finder_table_lines, sum_agent_finder, AGENT_FINDER_HIGH_FACTOR,
         AGENT_FINDER_LOW_FACTOR,
@@ -378,10 +385,9 @@ pub fn build_agent_finder(inputs: &PreflightInputs<'_>, force_pieces: Option<usi
         .repos
         .iter()
         .map(|r| {
-            let e = r
-                .read_error
-                .is_none()
-                .then(|| crate::preflight::agent_finder_estimate(r, force_pieces));
+            let e = r.read_error.is_none().then(|| {
+                crate::preflight::agent_finder_estimate(r, force_pieces, Some(finder_model))
+            });
             (r, e)
         })
         .collect();
@@ -393,11 +399,24 @@ pub fn build_agent_finder(inputs: &PreflightInputs<'_>, force_pieces: Option<usi
         total.expected_usd, total.low_usd, total.high_usd
     )
     .ok();
+    let pricing = crate::preflight::agent_finder_pricing(Some(finder_model));
     writeln!(
         out,
-        "  the range is {AGENT_FINDER_LOW_FACTOR} to {AGENT_FINDER_HIGH_FACTOR} times the figure. The figures are a starting guess and are refit from recorded runs"
+        "  the range is {AGENT_FINDER_LOW_FACTOR} to {AGENT_FINDER_HIGH_FACTOR} times the figure. {}, from the tokens recorded runs used",
+        if pricing.model.is_none() {
+            format!("It is priced at the default finder model's API prices (no prices are known for {finder_model})")
+        } else {
+            format!("It is priced for {finder_model} at its API prices")
+        }
     )
     .ok();
+    if pricing.less_certain() {
+        writeln!(
+            out,
+            "  less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates"
+        )
+        .ok();
+    }
     writeln!(out, "  pieces:").ok();
     for line in agent_finder_table_lines(&total) {
         writeln!(out, "    {line}").ok();
@@ -478,10 +497,11 @@ pub fn build_agent_finder(inputs: &PreflightInputs<'_>, force_pieces: Option<usi
 pub fn agent_finder_checkpoint_plan(
     repos: &[RepoScanFacts],
     force_pieces: Option<usize>,
+    finder_model: &str,
 ) -> Option<crate::cost_checkpoint::CheckpointPlan> {
     let parts: Vec<_> = repos
         .iter()
-        .map(|r| crate::preflight::agent_finder_estimate(r, force_pieces))
+        .map(|r| crate::preflight::agent_finder_estimate(r, force_pieces, Some(finder_model)))
         .collect();
     let total = camerata_ui_core::scan::sum_agent_finder(&parts);
     if total.pieces == 0 {
@@ -908,12 +928,15 @@ mod tests {
     fn the_agent_text_prices_two_pieces_by_the_formula_and_shows_the_table() {
         // About 400,000 bytes: two pieces at the 240,000 byte target.
         let repos = [code_repo("acme/api", 8, 3_000)];
-        let p = build_agent_finder(&inputs(&repos, None), None);
+        let p = build_agent_finder(&inputs(&repos, None), None, FINDER);
         let pieces = crate::preflight::agent_finder_pieces(&repos[0], None);
         eprintln!("{}", p.text);
         assert_eq!(pieces.len(), 2, "{}", p.text);
         let lines: usize = pieces.iter().map(|(_, n)| n).sum();
-        let want = lines as f64 / 1000.0 * 1.0 + 2.0 * 0.8 + 1.5;
+        let pricing = crate::preflight::agent_finder_pricing(Some(FINDER));
+        let want = lines as f64 / 1000.0 * pricing.usd_per_1000_lines()
+            + 2.0 * pricing.usd_per_piece()
+            + camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL;
         assert!(
             (p.estimate_usd.unwrap() - want).abs() < 1e-9,
             "{} vs {want}",
@@ -948,15 +971,63 @@ mod tests {
         );
     }
 
+    /// A repo whose files carry blank lines and whitespace-only lines, as real code does.
+    fn spaced_repo(name: &str) -> RepoScanFacts {
+        // Per file: 3 counted lines, 2 blank and 1 whitespace-only line, so 6 lines in all.
+        let text = "let a = 1;\n\n  \nlet b = 2;\n\nlet c = 3;\n";
+        let files: Vec<(String, String)> = (0..4)
+            .map(|i| (format!("src/m{i:03}/f.rs"), text.to_string()))
+            .collect();
+        RepoScanFacts {
+            code_chars: files.iter().map(|(_, t)| t.len()).sum(),
+            files,
+            ..code_repo(name, 0, 0)
+        }
+    }
+
+    /// The estimate and the per-piece spend ceiling size a piece on the same counted lines (a
+    /// non-blank line, `onboard::count::counted_lines`), blank lines left out of both.
+    #[test]
+    fn the_estimate_and_the_ceiling_size_every_piece_on_counted_lines() {
+        let repo = spaced_repo("acme/api");
+        let table = crate::preflight::agent_finder_pieces(&repo, None);
+        let estimate_lines: usize = table.iter().map(|(_, n)| n).sum();
+        assert_eq!(
+            estimate_lines,
+            4 * 3,
+            "the estimate's lines are counted lines"
+        );
+        let selected = [crate::scan_routing::AuditRule::new("ARCH-ONE-1", "do it")];
+        let mut corpus = camerata_rules::RuleSet::default();
+        corpus.push(camerata_rules::bare_rule("ARCH-ONE-1", "universal"));
+        let figures = crate::ai_audit::agent_finder::run::piece_figures(
+            &repo.repo,
+            &repo.files,
+            &selected,
+            &corpus,
+            None,
+            false,
+            "claude-opus-5-5",
+        );
+        assert_eq!(figures.len(), table.len());
+        for (fig, (piece, n)) in figures.iter().zip(&table) {
+            assert_eq!(fig.unit, piece.unit);
+            assert_eq!(
+                fig.lines, *n,
+                "the ceiling's lines for a piece are never more than the estimate's"
+            );
+        }
+    }
+
     #[test]
     fn a_one_piece_repository_prices_no_joints_call() {
         let repos = [code_repo("acme/api", 2, 100)];
-        let p = build_agent_finder(&inputs(&repos, None), None);
+        let p = build_agent_finder(&inputs(&repos, None), None, FINDER);
         let lines: usize = crate::preflight::agent_finder_pieces(&repos[0], None)
             .iter()
             .map(|(_, n)| n)
             .sum();
-        let want = lines as f64 / 1000.0 + 0.8;
+        let want = crate::preflight::agent_finder_pricing(Some(FINDER)).piece_usd(lines);
         assert!((p.estimate_usd.unwrap() - want).abs() < 1e-9, "{}", p.text);
         assert!(p.text.contains("0 joints call"), "{}", p.text);
     }
@@ -994,7 +1065,7 @@ mod tests {
         let mut gone = code_repo("acme/gone", 1, 10);
         gone.read_error = Some("no such folder".into());
         let repos = [code_repo("acme/api", 2, 100), gone];
-        let p = build_agent_finder(&inputs(&repos, None), None);
+        let p = build_agent_finder(&inputs(&repos, None), None, FINDER);
         assert!(
             p.text
                 .contains("acme/gone: could not be read (no such folder)"),
@@ -1006,14 +1077,53 @@ mod tests {
     #[test]
     fn the_cockpit_wire_carries_the_same_figures_as_the_command_line() {
         let repos = [code_repo("acme/api", 8, 3_000)];
-        let wire = crate::preflight::repo_sizes(&["acme/api".to_string()], &repos, &[]);
+        let wire =
+            crate::preflight::repo_sizes(&["acme/api".to_string()], &repos, &[], Some(FINDER));
         let figures = wire[0]
             .agent_finder
             .clone()
             .expect("figures for a readable repo");
-        let p = build_agent_finder(&inputs(&repos, None), None);
+        let p = build_agent_finder(&inputs(&repos, None), None, FINDER);
         assert!((figures.expected_usd - p.estimate_usd.unwrap()).abs() < 1e-9);
         assert_eq!(figures.pieces, 2);
         assert!((figures.low_usd - figures.expected_usd * 0.6).abs() < 1e-9);
+        assert!(
+            figures.less_certain,
+            "the default finder model has no fit of its own"
+        );
+    }
+
+    /// The default finder model, which the command line prices the agent finder for when no
+    /// `--finder-model` is given.
+    const FINDER: &str = crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL;
+
+    /// GitHub #693, #715: the command line names the model the figure is priced for and, for a
+    /// model with no token fit of its own, says the figure is less certain. A model with its own
+    /// fit prints no such line, and the two models' figures differ.
+    #[test]
+    fn the_agent_text_names_the_finder_model_and_says_when_it_is_less_certain() {
+        let repos = [code_repo("acme/api", 8, 3_000)];
+        let pooled = build_agent_finder(&inputs(&repos, None), None, FINDER);
+        assert!(
+            pooled
+                .text
+                .contains(&format!("priced for {FINDER} at its API prices")),
+            "{}",
+            pooled.text
+        );
+        assert!(
+            pooled.text.contains(
+                "less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates"
+            ),
+            "{}",
+            pooled.text
+        );
+        let (own_model, _) = camerata_ui_core::scan::AGENT_FINDER_MODEL_FITS[0];
+        let own = build_agent_finder(&inputs(&repos, None), None, own_model);
+        assert!(!own.text.contains("less certain"), "{}", own.text);
+        assert!(
+            (own.estimate_usd.unwrap() - pooled.estimate_usd.unwrap()).abs() > 0.01,
+            "each model is priced at its own prices"
+        );
     }
 }

@@ -58,8 +58,8 @@ pub struct EscalationsJson {
 
 /// The most entries the PDF's "The most serious problems" section prints.
 pub const PDF_MAX_SERIOUS_PROBLEMS: usize = 8;
-/// The most lines the PDF's "The other fixes" section prints.
-pub const PDF_MAX_OTHER_FIXES: usize = 60;
+/// The most lines the PDF's Tasks section prints: one for each critical or high Task.
+pub const PDF_MAX_TASK_LINES: usize = 150;
 /// The most rules the PDF's "What is healthy" section lists.
 pub const PDF_MAX_HEALTHY_RULES: usize = 25;
 /// The most skipped files the PDF names; the Not checked sheet holds the rest.
@@ -114,47 +114,87 @@ pub struct PatternJson {
     pub sequence: String,
     /// "N sites, see Sites sheet, filter Group = <id>": the PDF names no individual site here.
     pub pointer: String,
+    /// The repository the Fix is in (a Fix is in one repository).
+    #[serde(default)]
+    pub repo: String,
+    /// The id of the Task the Fix belongs to (#690).
+    #[serde(default)]
+    pub task_id: String,
 }
 
-/// One line of "The other fixes": a Fix that is not one of the most serious problems.
+/// One Task as the PDF lists it (#690): one thing a developer needs to do.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct OtherFixLineJson {
-    /// The Fix's id, so the release gate can recount its order from the rows.
-    pub fix_id: String,
-    /// The Fix's name.
-    pub name: String,
+pub struct TaskLineJson {
+    /// The Task's id: its row on the Tasks sheet and its ticket.
+    pub task_id: String,
+    /// The Task's name.
+    pub title: String,
+    /// The highest severity among its Fixes: the severity the Task counts at.
     pub severity: String,
-    /// "3 places".
-    pub places: String,
-    /// What the Fix covers in plain words: "One package upgrade, covers 2,500 advisories in 9
-    /// places".
-    #[serde(default)]
+    /// The area of its first Fix.
+    pub area: String,
+    /// How many Fixes it covers.
+    pub fixes: usize,
+    /// The repositories of its Fixes.
+    pub repos: Vec<String>,
+    /// "14 Fixes, 212 places in 3 repos".
     pub covers: String,
-    /// The effort band in words; empty when it is not estimated.
-    pub effort: String,
-    /// First, Next or Later; for a Fix with no place for action, its class (Needs a decision or
-    /// Information only).
+    /// First, Next or Later, the earliest among its Fixes; when none of them has a place for
+    /// action, the class (Needs a decision or Information only).
     pub fix_order: String,
 }
 
-/// The Fixes of one area, in the order to do them.
+/// The Tasks of one area, in the order to do them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct OtherFixGroupJson {
+pub struct TaskGroupJson {
     pub area: String,
-    pub lines: Vec<OtherFixLineJson>,
+    pub lines: Vec<TaskLineJson>,
 }
 
-/// "The other fixes": one line for each Fix that is not one of the most serious problems, grouped
-/// by area. At most [`PDF_MAX_OTHER_FIXES`] lines; the rest are counted.
+/// The Tasks below high of one area of one repo, counted (#690).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct OtherFixesJson {
-    pub groups: Vec<OtherFixGroupJson>,
+pub struct RollupAreaJson {
+    pub area: String,
+    pub medium: usize,
+    pub low: usize,
+    /// "Security: 5 medium, 7 low".
+    pub line: String,
+}
+
+/// The Tasks below high of one repo, counted by area (#690). A Task whose Fixes are in several
+/// repos is counted once, under "Several repos".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RollupRepoJson {
+    pub repo: String,
+    /// The Tasks counted for the repo: the sum of its areas.
+    pub tasks: usize,
+    pub areas: Vec<RollupAreaJson>,
+}
+
+/// The PDF's Tasks section (#690), the top level of the package: what a Task is and how the Tasks
+/// tie to the Fixes, a line for each critical or high Task grouped by area (at most
+/// [`PDF_MAX_TASK_LINES`]; the rest are counted) and a roll-up of the medium and low Tasks by
+/// repo and area. Every Task is a row of the Tasks sheet and a ticket, and the workbook opens it
+/// to its Fixes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct TasksJson {
+    /// "The 9 Tasks cover the 14 Fixes of the Fix plan sheet. Each one is one ticket in
+    /// csv/tickets.csv." Empty when nothing is to do.
+    pub cover_line: String,
     /// The sentence above the lines.
     pub intro: String,
+    /// The critical and high Tasks, by area.
+    pub groups: Vec<TaskGroupJson>,
     /// How many lines are printed.
     pub shown: usize,
-    /// "and 132 more in the Fix plan sheet" when the cap leaves some out; empty otherwise.
+    /// "and 132 more in the Tasks sheet" when the cap leaves some out; empty otherwise.
     pub more_line: String,
+    /// The Tasks that are medium or low: counted in the roll-up, never listed.
+    pub rolled_up: usize,
+    /// The sentence above the roll-up; empty when nothing is rolled up.
+    pub rollup_intro: String,
+    /// The roll-up: one entry for each repo, its areas in the order the plan first names them.
+    pub rollup: Vec<RollupRepoJson>,
 }
 
 /// "Your conventions": counts and short lines, never a row for each convention.

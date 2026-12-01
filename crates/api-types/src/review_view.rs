@@ -1072,6 +1072,9 @@ pub struct StageModelsView {
     /// The agent finder's model. Empty: not set, the run uses its built-in default.
     #[serde(default)]
     pub finder_model: String,
+    /// The rule fit judge's model. Empty: not set.
+    #[serde(default)]
+    pub rule_fit: String,
     /// The possible-duplicate check's model. Empty: not set.
     #[serde(default)]
     pub duplicate_check: String,

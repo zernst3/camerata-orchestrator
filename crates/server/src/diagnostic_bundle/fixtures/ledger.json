@@ -359,5 +359,21 @@
       }
     ],
     "not_run": "the duplicate check ran"
+  },
+  "rule_fit": {
+    "decisions": [
+      {
+        "invented_id": "AI-ACME-CHARGE-UNCHECKED",
+        "outcome": "fit",
+        "rule_id": "SEC-INPUT-VALIDATION-1",
+        "reason": "the findings are what the rule is about",
+        "by": "model",
+        "model": "model-review-1",
+        "effort": "medium"
+      }
+    ],
+    "calls": 1,
+    "model": "model-review-1",
+    "effort": "medium"
   }
 }

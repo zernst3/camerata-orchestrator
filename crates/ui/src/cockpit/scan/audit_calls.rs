@@ -661,6 +661,12 @@ pub(in crate::cockpit) struct AgentFinderSizeView {
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
+    /// The Finder model has too few recorded runs for a token fit of its own (GitHub #715).
+    #[serde(default)]
+    pub less_certain: bool,
+    /// The registry has no prices for the Finder model, so the default model's prices were used.
+    #[serde(default)]
+    pub default_prices: bool,
 }
 
 /// Ask the server how big each repo is as the scan will read it. The scan chunks and calibrates
