@@ -1893,7 +1893,8 @@ const FIX_PARITY: &str = "one fix per row";
 ///   names a Fix of its `fixes` list;
 /// * every member of every Fix is a rule group of the package's own tree;
 /// * the tickets and the Fix plan sheet list the same Fixes, each once, and each is a Fix of the
-///   `fixes` list: one ticket for each plan row, one plan row for each Fix with a place to fix.
+///   `fixes` list: every plan row is on exactly one ticket (a ticket is one Task and names the
+///   Fixes it covers, #690), and there is one plan row for each Fix with a place to fix.
 pub fn fix_archive_problems(entries: &Entries) -> Vec<Problem> {
     use crate::xlsx_export::vocabulary as v;
     let mut problems = Vec::new();
@@ -2205,18 +2206,30 @@ pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
     problems
 }
 
-/// The Fix id of every ticket of `tickets.csv`.
+/// The Fix id of every Fix the tickets of `tickets.csv` name. A ticket is one Task and lists the
+/// Fix ids it covers one to a line (#690), so a Fix on two tickets is here twice.
 fn ticket_fix_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
     let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
     let headers = reader.headers().map_err(|e| e.to_string())?.clone();
     let col = headers
         .iter()
-        .position(|h| h == crate::xlsx_export::vocabulary::H_FIX_ID)
-        .ok_or_else(|| "the tickets file has no Fix id column".to_string())?;
+        .position(|h| h == crate::xlsx_export::vocabulary::H_FIX_IDS)
+        .ok_or_else(|| "the tickets file has no Fix ids column".to_string())?;
     let mut out = Vec::new();
     for record in reader.records() {
         let record = record.map_err(|e| e.to_string())?;
-        out.push(record.get(col).unwrap_or("").to_string());
+        let ids: Vec<&str> = record
+            .get(col)
+            .unwrap_or("")
+            .lines()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .collect();
+        if ids.is_empty() {
+            // A ticket that names no Fix is kept as an empty id, so the caller refuses it.
+            out.push(String::new());
+        }
+        out.extend(ids.into_iter().map(str::to_string));
     }
     Ok(out)
 }

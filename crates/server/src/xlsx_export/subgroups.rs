@@ -79,6 +79,9 @@ pub(crate) struct SiteFact {
     /// The class of the place by the one place rule: every row at the place, whatever the rule or
     /// the Fix, decides it.
     pub class: PlaceClass,
+    /// The outside tool that found the row (`eslint`), empty for a row no outside tool found. The
+    /// Task rule reads it ([`super::tasks`]).
+    pub tool: String,
 }
 
 impl SiteFact {
@@ -344,6 +347,7 @@ fn subgroup_facts_with(
                     citation: String::new(),
                     also_rules: Vec::new(),
                     class: dependency_class(&d.severity),
+                    tool: String::new(),
                 };
                 let by_place_and_headline = |a: &SiteFact, b: &SiteFact| {
                     (&a.repo, &a.path, &a.headline).cmp(&(&b.repo, &b.path, &b.headline))
@@ -466,6 +470,11 @@ fn subgroup_facts_with(
                         // Fail closed: a row whose place is unknown is not settled.
                         .unwrap_or(PlaceClass::NeedsDecision)
                 },
+                tool: r
+                    .provenance
+                    .strip_prefix("Preview: ")
+                    .unwrap_or_default()
+                    .to_string(),
             };
             let by_place = |a: &SiteFact, b: &SiteFact| {
                 (&a.repo, &a.path, a.line, &a.site_id).cmp(&(&b.repo, &b.path, b.line, &b.site_id))
@@ -667,6 +676,10 @@ pub(crate) struct FixFacts {
     pub covers: String,
     /// The advisories of an upgrade still to fix (zero for any other Fix).
     pub covers_advisories: usize,
+    /// Who found the rows still to fix, once each and sorted: the name of an outside tool, or the
+    /// empty string for a row no outside tool found. Read from every row, before the rows at one
+    /// place are folded, so a place a tool and a model both flagged names both.
+    pub found_by: Vec<String>,
 }
 
 fn effort_rank(effort: &str) -> u8 {
@@ -1017,6 +1030,12 @@ fn fold_fix(
         siblings: Vec::new(),
         covers: vocabulary::fix_covers(is_dependency, covers_advisories, covers_places),
         covers_advisories,
+        found_by: members
+            .iter()
+            .flat_map(|m| m.open.iter().map(|s| s.tool.clone()))
+            .collect::<std::collections::BTreeSet<String>>()
+            .into_iter()
+            .collect(),
         open: open_all,
     }
 }
@@ -1288,6 +1307,8 @@ pub(crate) struct PdfSections {
     pub escalated: Vec<crate::report_export::EscalatedSiteJson>,
     /// One pattern for each Fix.
     pub patterns: Vec<crate::report_export::PatternJson>,
+    /// The Tasks, in the order of the first Fix of each in the plan (#690).
+    pub tasks: Vec<crate::report_export::TaskLineJson>,
     /// The facts of each Fix by id, for the top three.
     pub fixes: std::collections::HashMap<String, PdfFixFacts>,
     /// "Your conventions".
@@ -1347,10 +1368,43 @@ pub(crate) fn pdf_sections(
     // A Fix that holds only conventions, or only rules that could not be completed, is no fix: it
     // is not on the Fix plan sheet and has no line in the PDF.
     let with_problems = super::sheets::fixes_with_problems(&rows, &deps);
+    // The Tasks of the plan (#690): the same rules the tickets and the Tasks sheet read, over the
+    // Fixes in plan order so a Task takes its place from its first Fix.
+    // It is the one list of Fixes of the plan the tickets, the Tasks sheet and the counts read.
+    let plan_ordered = plan_facts(reviewed, &rows, &deps, corpus);
+    let (tasks, mut task_of) = {
+        let plan: Vec<&FixFacts> = plan_ordered.iter().collect();
+        let tasks = super::tasks::tasks_of(&plan);
+        let task_of: std::collections::HashMap<String, String> = tasks
+            .iter()
+            .flat_map(|t| {
+                t.fixes
+                    .iter()
+                    .map(|i| (plan[*i].id.clone(), t.id.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let lines = tasks
+            .iter()
+            .map(|t| crate::report_export::TaskLineJson {
+                task_id: t.id.clone(),
+                title: t.title.clone(),
+                severity: t.severity.clone(),
+                area: t.area.clone(),
+                fixes: t.fixes.len(),
+                repos: t.repos.clone(),
+                covers: vocabulary::task_covers(t.fixes.len(), t.places, &t.repos),
+                fix_order: vocabulary::fix_class_label(t.class).to_string(),
+            })
+            .collect::<Vec<_>>();
+        (lines, task_of)
+    };
     let patterns = facts
         .into_iter()
         .filter(|g| with_problems.contains(&g.id))
         .map(|g| crate::report_export::PatternJson {
+            task_id: task_of.remove(&g.id).unwrap_or_default(),
+            repo: super::tasks::repo_of(&g),
             pointer: format!(
                 "{} {}, see the All problems sheet, filter Fix id = {}",
                 g.live_sites,
@@ -1396,6 +1450,7 @@ pub(crate) fn pdf_sections(
         })
         .collect();
     PdfSections {
+        tasks,
         escalated,
         patterns,
         fixes: by_id,

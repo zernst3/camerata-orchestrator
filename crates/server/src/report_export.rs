@@ -1416,6 +1416,7 @@ pub fn build_report_json_with_counts(
     let crate::xlsx_export::PdfSections {
         escalated: escalated_items,
         patterns: sub_group_patterns,
+        tasks: task_lines,
         fixes: fix_facts,
         conventions,
         problem_counts,
@@ -2024,12 +2025,12 @@ pub fn build_report_json_with_counts(
         })
         .collect();
     let stats = CoverStatsJson {
-        // The Fixes by severity, not the rows (#626): one upgrade that clears 2,500 advisories is
-        // one critical.
-        critical: counts.fixes.by_severity.critical,
-        high: counts.fixes.by_severity.high,
-        medium: counts.fixes.by_severity.medium,
-        low: counts.fixes.by_severity.low,
+        // The Tasks by severity (#690), not the Fixes and not the rows: the dependency upgrades
+        // of a repository are one Task, at the worst severity among them.
+        critical: counts.tasks.by_severity.critical,
+        high: counts.tasks.by_severity.high,
+        medium: counts.tasks.by_severity.medium,
+        low: counts.tasks.by_severity.low,
         accepted: counts.fixes.accepted,
         dependency_advisories: counts.rows.dependency,
     };
@@ -2197,7 +2198,7 @@ pub fn build_report_json_with_counts(
     } else {
         String::new()
     };
-    let other_fixes = other_fixes_of(&sub_group_patterns, &escalated_items, escalation_cap);
+    let tasks = tasks_section_of(task_lines, counts);
 
     AuditReportJson {
         counts: counts.clone(),
@@ -2221,7 +2222,7 @@ pub fn build_report_json_with_counts(
             ),
             review_line: crate::xlsx_export::vocabulary::review_line(&counts.review),
         },
-        other_fixes,
+        tasks,
         conventions,
         sub_group_patterns,
         sub_group_patterns_note: crate::xlsx_export::no_tree_note(reviewed).to_string(),
@@ -2233,7 +2234,7 @@ pub fn build_report_json_with_counts(
         three_things,
         scorecard: ScorecardJson {
             rows: scorecard_rows,
-            footnote: "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers.".to_string(),
+            footnote: crate::xlsx_export::vocabulary::scorecard_footnote(),
         },
         matrix,
         priority_grid,
@@ -2589,61 +2590,108 @@ fn cut_segments(
     out
 }
 
-/// "The other fixes": a line for each Fix that is not one of the entries "The most serious
-/// problems" prints, grouped by area in the order the areas first appear, at most
-/// [`PDF_MAX_OTHER_FIXES`] lines. The Fixes are in plan order (First, then Next, then Later).
-fn other_fixes_of(
-    patterns: &[PatternJson],
-    escalated: &[EscalatedSiteJson],
-    escalation_cap: usize,
-) -> OtherFixesJson {
-    let printed: std::collections::HashSet<&str> = escalated
-        .iter()
-        .take(escalation_cap)
-        .map(|e| e.fix_id.as_str())
-        .collect();
-    let remaining: Vec<&PatternJson> = patterns
-        .iter()
-        .filter(|p| p.open_sites > 0 && !printed.contains(p.group.as_str()))
-        .collect();
-    let mut groups: Vec<OtherFixGroupJson> = Vec::new();
-    for p in remaining.iter().take(PDF_MAX_OTHER_FIXES) {
-        let line = OtherFixLineJson {
-            fix_id: p.group.clone(),
-            name: p.name.clone(),
-            severity: p.severity.clone(),
-            places: crate::xlsx_export::vocabulary::places_count(p.open_sites),
-            covers: p.covers.clone(),
-            effort: p.effort.clone(),
-            fix_order: p.sequence.clone(),
-        };
-        match groups.iter_mut().find(|g| g.area == p.area) {
+/// The PDF's Tasks section (#690), from the Tasks in plan order:
+///
+/// * a line for each critical or high Task, grouped by area in the order the areas first appear,
+///   at most [`PDF_MAX_TASK_LINES`] lines;
+/// * a roll-up of the medium and low Tasks, counted by repo and area. No such Task has a line:
+///   each is a row of the Tasks sheet and a ticket.
+pub(crate) fn tasks_section_of(tasks: Vec<TaskLineJson>, counts: &ReportCounts) -> TasksJson {
+    use crate::xlsx_export::vocabulary as v;
+    let rank = |t: &TaskLineJson| counts::tier_rank(&t.severity.to_ascii_lowercase());
+    let (listed, rest): (Vec<TaskLineJson>, Vec<TaskLineJson>) =
+        tasks.into_iter().partition(|t| rank(t) <= 1);
+    let total_lines = listed.len();
+    // Over the cap, the least severe are cut, never a critical Task before a high one. The Tasks
+    // kept stay in plan order.
+    let kept: std::collections::HashSet<usize> = {
+        let mut by_severity: Vec<usize> = (0..listed.len()).collect();
+        by_severity.sort_by_key(|i| (rank(&listed[*i]), *i));
+        by_severity.into_iter().take(PDF_MAX_TASK_LINES).collect()
+    };
+    let mut groups: Vec<TaskGroupJson> = Vec::new();
+    for line in listed
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| kept.contains(i))
+        .map(|(_, l)| l)
+    {
+        match groups.iter_mut().find(|g| g.area == line.area) {
             Some(g) => g.lines.push(line),
-            None => groups.push(OtherFixGroupJson {
-                area: p.area.clone(),
+            None => groups.push(TaskGroupJson {
+                area: line.area.clone(),
                 lines: vec![line],
             }),
         }
     }
-    let shown = remaining.len().min(PDF_MAX_OTHER_FIXES);
-    let more_line = if remaining.len() > shown {
-        crate::xlsx_export::vocabulary::more_in_sheet(
-            remaining.len() - shown,
-            crate::xlsx_export::vocabulary::FIX_PLAN,
-        )
+    let shown = total_lines.min(PDF_MAX_TASK_LINES);
+    let more_line = if total_lines > shown {
+        v::more_in_sheet(total_lines - shown, v::TASKS)
     } else {
         String::new()
     };
-    OtherFixesJson {
+
+    let mut rollup: Vec<RollupRepoJson> = Vec::new();
+    let rolled_up = rest.len();
+    for t in &rest {
+        // A Task counts once: under its repo, or apart when its Fixes are in several.
+        let repo = match t.repos.as_slice() {
+            [one] => one.as_str(),
+            _ => v::ROLLUP_SEVERAL_REPOS,
+        };
+        let at = match rollup.iter().position(|r| r.repo == repo) {
+            Some(at) => at,
+            None => {
+                rollup.push(RollupRepoJson {
+                    repo: repo.to_string(),
+                    ..RollupRepoJson::default()
+                });
+                rollup.len() - 1
+            }
+        };
+        let entry = &mut rollup[at];
+        entry.tasks += 1;
+        let at = match entry.areas.iter().position(|a| a.area == t.area) {
+            Some(at) => at,
+            None => {
+                entry.areas.push(RollupAreaJson {
+                    area: t.area.clone(),
+                    ..RollupAreaJson::default()
+                });
+                entry.areas.len() - 1
+            }
+        };
+        if rank(t) == 2 {
+            entry.areas[at].medium += 1;
+        } else {
+            entry.areas[at].low += 1;
+        }
+    }
+    // The repos by name, the Tasks of several repos last.
+    rollup.sort_by(|a, b| {
+        (a.repo == v::ROLLUP_SEVERAL_REPOS, &a.repo)
+            .cmp(&(b.repo == v::ROLLUP_SEVERAL_REPOS, &b.repo))
+    });
+    for area in rollup.iter_mut().flat_map(|r| r.areas.iter_mut()) {
+        area.line = v::rollup_area_line(&area.area, area.medium, area.low);
+    }
+    TasksJson {
+        cover_line: if counts.tasks.total == 0 {
+            String::new()
+        } else {
+            v::tasks_cover_fixes(counts.tasks.total, counts.fixes.to_do)
+        },
+        intro: v::task_lines_intro(),
         groups,
-        intro: format!(
-            "One line for each other fix, grouped by area and in the order to do them. Each fix's \
-             text and places are on the {} and {} sheets.",
-            crate::xlsx_export::vocabulary::FIX_PLAN,
-            crate::xlsx_export::vocabulary::ALL_PROBLEMS
-        ),
         shown,
         more_line,
+        rolled_up,
+        rollup_intro: if rolled_up == 0 {
+            String::new()
+        } else {
+            v::rollup_intro(rolled_up, shown)
+        },
+        rollup,
     }
 }
 

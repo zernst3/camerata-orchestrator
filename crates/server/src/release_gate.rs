@@ -35,6 +35,7 @@ mod operator_paths;
 mod report;
 mod secrets;
 pub mod split_rules;
+mod tasks_check;
 mod text_style;
 pub mod tool_claim;
 pub mod unsynced;
@@ -937,6 +938,9 @@ pub(crate) fn test_internal_incomplete_package() -> ProductPackage {
 
 #[cfg(test)]
 mod counts_tests;
+
+#[cfg(test)]
+mod tasks_tests;
 
 #[cfg(test)]
 mod patterns_tests;

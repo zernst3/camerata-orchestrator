@@ -1115,6 +1115,18 @@ pub struct PdfWordsJson {
     /// The sentence that opens "Where the details are".
     pub details_intro: String,
     pub patterns_across_services: String,
+    /// The key terms, in reading order, with their plain wording: the page after the executive
+    /// summary. The same list heads the workbook's Glossary sheet.
+    pub key_terms: Vec<KeyTermJson>,
+    /// The line under the heading of that page.
+    pub key_terms_intro: String,
+}
+
+/// One key term of the short glossary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyTermJson {
+    pub term: String,
+    pub meaning: String,
 }
 
 impl PdfWordsJson {
@@ -1143,6 +1155,14 @@ impl PdfWordsJson {
                 v::START_HERE
             ),
             patterns_across_services: v::PATTERNS_ACROSS_SERVICES.to_string(),
+            key_terms: v::key_terms()
+                .into_iter()
+                .map(|(term, meaning)| KeyTermJson {
+                    term: term.to_string(),
+                    meaning: meaning.to_string(),
+                })
+                .collect(),
+            key_terms_intro: v::KEY_TERMS_INTRO.to_string(),
             failed_passes_cap: PDF_MAX_FAILED_PASS_NOTES,
             failed_passes_more: format!("more, listed on the {} sheet", v::NOT_CHECKED),
             skipped_files_cap: PDF_MAX_SKIPPED_FILES,
@@ -1173,12 +1193,12 @@ pub struct AuditReportJson {
     pub words: PdfWordsJson,
     /// The places the group reviewer escalated, with their decisions.
     pub escalations: EscalationsJson,
-    /// "The other fixes": one line for each Fix that is not one of the most serious problems.
-    pub other_fixes: OtherFixesJson,
+    /// The Tasks section (#690): the critical and high Tasks one by one, the rest rolled up.
+    pub tasks: TasksJson,
     /// "Your conventions": counts and short lines.
     pub conventions: ConventionsSummaryJson,
     /// One entry for each Fix: its summary, cause, fix once and a worked example. The workbook
-    /// and the tickets read it; the PDF prints [`Self::other_fixes`] and the escalations.
+    /// and the tickets read it; the PDF prints [`Self::tasks`] and the escalations.
     pub sub_group_patterns: Vec<PatternJson>,
     /// Said in the Patterns section when the report has findings and no review tree (so no
     /// pattern), empty otherwise.
