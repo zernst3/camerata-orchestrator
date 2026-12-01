@@ -133,7 +133,7 @@ async fn the_start_warning_and_preflight_never_say_not_read_of_a_versions_file()
     let facts =
         camerata_server::preflight::gather_scan_facts(&sources, &[], None, &ScanScope::none())
             .await;
-    let rows = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[]);
+    let rows = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[], None);
     let row = serde_json::to_value(&rows[0]).unwrap();
     assert_eq!(
         row["not_inspected_versions_only_paths"],

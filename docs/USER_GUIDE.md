@@ -1493,9 +1493,11 @@ left out, so a repository has one size everywhere in the app), and it is an esti
 not a quote. The app shows its basis under the
 figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
 figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
-figures; the group review and the fix stage are extra. The estimate uses fixed per-line and per-piece
-figures fitted to recorded runs, so it does not change with the Finder model picked; a model that
-costs more or less than the ones in those runs makes the real cost differ from it. The finder stage is not
+figures; the group review and the fix stage are extra. The estimate is priced for the Finder model
+picked: recorded runs show how many tokens a piece uses for each 1,000 counted lines and for the piece
+itself, and those tokens are priced at that model's API prices, so the figure changes with the model.
+When few recorded runs used the model, the figure uses the runs of every model and says it is less
+certain ("Few recorded runs used this model, so the figure is less certain."). The finder stage is not
 batched: every piece is a live conversation, so `--batch` does not apply to it (the command line
 says so).
 

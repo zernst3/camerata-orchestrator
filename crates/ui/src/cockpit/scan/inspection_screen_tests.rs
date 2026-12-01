@@ -256,7 +256,8 @@ pub(super) async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, Shar
             "repo": "me/api", "files": 10, "code_chars": 4000,
             "agent_finder": {
                 "pieces": 3, "lines": 900, "joints_calls": 1,
-                "expected_usd": 4.2, "low_usd": 2.52, "high_usd": 7.56
+                "expected_usd": 4.2, "low_usd": 2.52, "high_usd": 7.56,
+                "less_certain": true
             }
         }])),
         Sizes::Failed => ResponseTemplate::new(500),
@@ -471,10 +472,14 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
         "{estimate}"
     );
     assert!(estimate.contains("about $4.20"), "{estimate}");
-    // The figure is not priced from the Finder model, and the screen names the model it is not
-    // priced for. No range is shown.
+    // The figure is priced for the Finder model, and the screen names it. The server marked the
+    // figure less certain for that model (GitHub #715), and the screen says so. No range is shown.
     assert!(
-        estimate.contains("Not priced for Claude Opus 5.5"),
+        estimate.contains("Priced for Claude Opus 5.5 at its API prices."),
+        "{estimate}"
+    );
+    assert!(
+        estimate.contains("Few recorded runs used this model, so the figure is less certain."),
         "{estimate}"
     );
     assert!(!estimate.contains("most likely"), "{estimate}");
@@ -962,7 +967,7 @@ const AGENT_HELP: [(&str, &str, &str); 5] = [
     (
         "estimate",
         "About The cost estimate",
-        "at fixed rates taken from earlier runs",
+        "Earlier runs show how much model work a piece of that size takes",
     ),
 ];
 

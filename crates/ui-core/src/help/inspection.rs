@@ -135,10 +135,12 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
                 "The figure is for the finder stage only. Group review, fix and duplicate check \
                  are extra and are not in it. It is an estimate, not a quote.",
                 "It is built from the size of each repository: its pieces and the counted lines in \
-                 them (the lines the inspection reads, blank lines left out), at fixed rates fitted to earlier runs. Those rates are not priced for the Finder \
-                 model you pick and do not change with it, so a model that costs more or less \
-                 than the one the rates came from makes the real cost differ. A repository cut into two or more pieces also gets one joints \
-                 call, which looks across the pieces.",
+                 them (the lines the inspection reads, blank lines left out). Earlier runs show how much model work a piece of that size \
+                 takes. The figure prices that work at the API prices of the Finder model you \
+                 pick, so it changes with the model. When few earlier runs used that model, the \
+                 figure rests on the runs of every model and the screen says it is less certain. \
+                 A repository cut into two or more pieces also \
+                 gets one joints call, which looks across the pieces.",
                 "When the sizes cannot be read, the screen says the estimate is not available \
                  instead of showing a figure it cannot stand behind.",
             ],
@@ -257,11 +259,13 @@ mod tests {
             "{est}"
         );
         assert!(!est.contains("tokens") && !est.contains("passes"), "{est}");
-        // The estimate does not price the picked model, and the text says so.
+        // The estimate prices the picked model, and says when it is less certain (#693, #715).
         assert!(
-            est.contains("not priced for the Finder model you pick"),
+            est.contains("API prices of the Finder model you pick, so it changes with the model"),
             "{est}"
         );
+        assert!(est.contains("less certain"), "{est}");
+        assert!(!est.contains("not priced for"), "{est}");
     }
 
     #[test]

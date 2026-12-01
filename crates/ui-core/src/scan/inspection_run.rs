@@ -150,6 +150,9 @@ pub struct AgentRepoFigure {
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
+    /// The Finder model has too few recorded runs for a fit of its own, so the figure is less
+    /// certain (`camerata_ui_core::scan::AgentFinderEstimate::less_certain`).
+    pub less_certain: bool,
 }
 
 /// The Agent finder's estimate as the screen shows it.
@@ -159,8 +162,8 @@ pub struct AgentEstimateText {
     pub label: &'static str,
     /// "about $4.20".
     pub value: String,
-    /// "Not priced for Claude Opus 5.5: the rates are fixed and do not change with the Finder
-    /// model." The figure is not priced from the chosen model, so the screen says so.
+    /// "Priced for Claude Opus 5.5 at its API prices." ([`agent_model_line`]), with the sentence
+    /// that the figure is less certain when few recorded runs used that model.
     pub model_line: String,
     /// "3 pieces, 1 joints call".
     pub calls: String,
@@ -252,7 +255,7 @@ pub fn agent_estimate_view(
         } else {
             format!("about {}", money(expected))
         },
-        model_line: agent_model_line(finder_model),
+        model_line: agent_model_line(finder_model, figures.iter().any(|f| f.less_certain)),
         calls: format!(
             "{}, {}",
             plural(pieces, "piece", "pieces"),
@@ -264,13 +267,21 @@ pub fn agent_estimate_view(
     })
 }
 
-/// The inline line that says the figure is not priced for the model the project uses: the rates
-/// are fixed starting guesses taken from earlier runs, and no model price enters them.
-pub fn agent_model_line(finder_model: &str) -> String {
-    format!(
-        "Not priced for {finder_model}: the rates are fixed and do not change with the Finder model."
-    )
+/// The inline line that names the model the figure is priced for (GitHub #693, #715): the token
+/// use fitted on recorded runs, priced at that model's API prices. When few recorded runs used the
+/// model (`less_certain`), the figure rests on the runs of every model and the line says it is less
+/// certain.
+pub fn agent_model_line(finder_model: &str, less_certain: bool) -> String {
+    if less_certain {
+        format!("Priced for {finder_model} at its API prices. {AGENT_ESTIMATE_LESS_CERTAIN}")
+    } else {
+        format!("Priced for {finder_model} at its API prices.")
+    }
 }
+
+/// The sentence the Agent finder's estimate adds when few recorded runs used the Finder model.
+pub const AGENT_ESTIMATE_LESS_CERTAIN: &str =
+    "Few recorded runs used this model, so the figure is less certain.";
 
 /// The Engine finder's scope line under its estimate: what the figure is priced over.
 pub fn engine_scope_line(incremental: bool) -> &'static str {
@@ -293,6 +304,7 @@ mod tests {
             expected_usd: usd,
             low_usd: usd * 0.6,
             high_usd: usd * 1.8,
+            less_certain: false,
         }
     }
 
@@ -338,11 +350,10 @@ mod tests {
         };
         assert_eq!(text.label, "Estimated cost of the finder stage");
         assert_eq!(text.value, "about $4.20");
-        // The figure is not priced from the chosen model, and the screen says so by name. No
-        // range is shown: a 0.6 to 1.8 spread cannot hold for a model at another price.
+        // The figure is priced for the chosen model, and the screen names it. No range is shown.
         assert_eq!(
             text.model_line,
-            "Not priced for Claude Opus 5.5: the rates are fixed and do not change with the Finder model."
+            "Priced for Claude Opus 5.5 at its API prices."
         );
         assert!(!text.model_line.contains("most likely"));
         assert_eq!(text.calls, "3 pieces, 1 joints call");
@@ -352,6 +363,25 @@ mod tests {
         for engine_word in ["token", "pass", "rule"] {
             assert!(!all.contains(engine_word), "{engine_word}: {all}");
         }
+    }
+
+    /// GitHub #715: a Finder model with too few recorded runs of its own is priced on the runs of
+    /// every model, and the line says in plain words that the figure is less certain.
+    #[test]
+    fn the_agent_estimate_says_when_its_figure_is_less_certain_for_the_model() {
+        let mut less = figure("acme/api", 3, 1, 4.2);
+        less.less_certain = true;
+        let AgentEstimateView::Figure(text) = agent_estimate_view(
+            &[figure("acme/web", 1, 0, 1.0), less],
+            &[],
+            "Claude Opus 5.5",
+        ) else {
+            panic!("a figure was given");
+        };
+        assert_eq!(
+            text.model_line,
+            "Priced for Claude Opus 5.5 at its API prices. Few recorded runs used this model, so the figure is less certain."
+        );
     }
 
     /// GitHub #336: every estimate label shows its basis. API prices always, the batch discount

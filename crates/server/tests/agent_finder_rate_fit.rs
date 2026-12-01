@@ -1,43 +1,60 @@
 #![allow(clippy::unwrap_used)]
-//! THE FIT RECORD for the Agent finder's estimate rate (GitHub #693). Re-run it to refit.
+//! THE FIT RECORD for the Agent finder's estimate (GitHub #693, #715). Re-run it to refit.
 //!
-//! The estimate prices a piece as `AGENT_FINDER_USD_PER_PIECE + counted lines / 1,000 *
-//! AGENT_FINDER_USD_PER_1000_LINES` (`camerata_ui_core::scan`), and the piece's spend ceiling is
-//! four times that figure (at least $3). This test holds the data both constants were fitted on,
-//! reprices it, refits it and fails when a constant no longer equals the fit, so the next refit is
-//! mechanical: change the table or the price table, read the printed fit
+//! The estimate is a TOKEN fit priced at the finder model's API prices
+//! (`camerata_ui_core::scan`, [`AGENT_FINDER_POOLED_FIT`] and [`AGENT_FINDER_MODEL_FITS`]). For each
+//! of the four kinds of token a piece uses (fresh input, cache reads, cache writes, output) a fit
+//! holds tokens for each 1,000 counted lines and tokens for each piece. The estimate of a piece is
+//! those tokens priced at the model registry's prices for the configured finder model, and the
+//! piece's spend ceiling is four times that figure (at least $3). A price change needs no refit.
+//! This test holds the data the fits were made on, refits it and fails when a constant no longer
+//! equals the fit, so the next refit is mechanical: change the table, read the printed fit
 //! (`cargo test -p camerata-server --test agent_finder_rate_fit -- --nocapture`), then set the
-//! two constants to the printed values.
+//! constants to the printed values.
 //!
 //! Method.
-//! - Data: every recorded Agent finder piece of the keyed fixtures that are NOT hold-outs
-//!   (faktura, hearth, supabase-portal-fixture), from the fixture runs on the command line
-//!   backend. Those runs keep one usage total per piece conversation, not one per turn; a piece's
-//!   tokens do not depend on the backend, and the estimate is priced per piece, so the total is
-//!   the right grain. Joints calls are NOT in the table (their usage is not in the checkpoints),
-//!   so the fit and `AGENT_FINDER_USD_PER_JOINTS_CALL` stay apart: the fitted estimate
-//!   excludes joints calls, and the joints constant is unchanged.
+//! - Data: every recorded Agent finder piece of the keyed fixtures that are NOT hold-outs, from
+//!   the fixture runs on the command line backend, read from each run's finder checkpoint. Those
+//!   runs keep one usage total per piece conversation, not one per turn; the estimate is priced per
+//!   piece, so the total is the right grain.
+//! - Fixtures used: faktura, hearth and supabase-portal-fixture ([`FIT_FIXTURES`]).
+//! - Hold-outs left out: never fitted, never opened. The list is the union of the fixture
+//!   registry's hold-outs and the sweep script's ([`HOLD_OUTS`]: tutorly, lumen, membersclub and
+//!   every ho-* fixture), kept as one list in the registry (`_fixtures.json`, `role: holdout`).
+//! - Pieces per model: claude-fable-5-2 42 (three fixtures), claude-opus-5-5 4 (three fixtures),
+//!   claude-sonnet-5-5 1 (one fixture). [`the_pieces_per_model_are_as_recorded`] holds these.
+//! - Joints calls are NOT in the table, so the fitted estimate excludes them; the joints figure
+//!   (`AGENT_FINDER_USD_PER_JOINTS_CALL`) is a separate starting guess.
 //! - Lines: counted lines (`onboard::count::counted_lines`) of the files the piece's room held,
 //!   which are the model-facing files the estimate counts.
-//! - Price: each piece's tokens are repriced at API list prices from the model registry for the
-//!   model the piece actually used (fresh input, cache reads and cache writes priced apart, the
-//!   API's default 5 minute cache), through `camerata_llm::llm::usage_cost_usd`. The finder is
-//!   not batched, so no batch discount applies.
-//! - Fit: `cost = rate * counted lines / 1000 + per_piece`, least squares on RELATIVE error
-//!   (each piece weighted by 1 / cost squared), over both numbers, rounded to the cent. The
-//!   fixed per-piece figure moved with the fit: held at its starting value, the rate would have
-//!   to absorb a per-piece cost the data shows is much larger.
-//! - Hold-outs: never fitted, never opened. The list is the union of the fixture registry's
-//!   hold-outs and the sweep script's, kept as one list in the registry
-//!   (`_fixtures.json`, `role: holdout`); the same names are pinned in [`HOLD_OUTS`] below.
-//! - The pieces ran on three models (see the table). The estimate takes no model, so the rate is
-//!   one blend; the printed per-model rows show how far each model sits from it.
+//! - Fit: for each token kind, `tokens = a * counted lines / 1000 + b`, weighted least squares,
+//!   rounded to whole tokens.
+//! - Weighting: each piece is weighted by its counted lines, so every counted line counts once.
+//!   A fixture run forced into four small pieces then weighs what its one whole-repository run
+//!   weighs, instead of four times as much: the small forced pieces cannot set the per-piece
+//!   figure on their own, and the pieces closest in size to the pieces a real repository is cut
+//!   into count most. Fitting the per-piece term on whole-repository runs alone was the other
+//!   choice; it leaves three distinct piece sizes to fit two terms on, so the per-line term rests
+//!   on three points.
+//! - The bar for a fit of a model's own: [`BAR_PIECES`] pieces from at least [`BAR_FIXTURES`]
+//!   fixtures. The starting bar was 8 pieces; the data raised it.
+//!   [`the_bar_holds_on_the_data`] draws subsets of the best-recorded model's pieces and fits each:
+//!   at 8 pieces too many subsets put a piece at the cut's target size more than 1.5 times away
+//!   from the fit on all of them; at 16 at least 95 in 100 land within 1.5 times. A model below
+//!   the bar is priced on the pooled fit (every model's pieces) at its own prices, and its
+//!   estimate says it is less certain.
+//! - Price: a piece's actual cost is its tokens at the API list prices of the model it used (cache
+//!   writes at the API's five minute price), through `camerata_llm::llm::usage_cost_usd`. Its
+//!   estimate is the fit of that model (its own, or the pooled one) at the same prices, through
+//!   `camerata_server::preflight::agent_finder_pricing`, the function the pre-flight, the app and
+//!   the ceiling price through. The finder is not batched, so no batch discount applies.
 
 use camerata_llm::llm::{usage_cost_usd, CacheTtl, CallUsage, PriceBasis};
 use camerata_server::ai_audit::agent_finder::PieceLimits;
+use camerata_server::preflight::agent_finder_pricing;
 use camerata_ui_core::scan::{
-    estimate_agent_finder, AgentFinderPieceSize, AGENT_FINDER_HIGH_FACTOR, AGENT_FINDER_LOW_FACTOR,
-    AGENT_FINDER_USD_PER_1000_LINES, AGENT_FINDER_USD_PER_PIECE,
+    AgentFinderTokenFit, FinderTokens, AGENT_FINDER_HIGH_FACTOR, AGENT_FINDER_LOW_FACTOR,
+    AGENT_FINDER_MODEL_FITS, AGENT_FINDER_POOLED_FIT,
 };
 
 /// The one hold-out list: the fixture registry's hold-outs (tutorly, lumen) and the sweep
@@ -55,6 +72,15 @@ const HOLD_OUTS: [&str; 8] = [
 
 /// The fixtures the fit is allowed to use.
 const FIT_FIXTURES: [&str; 3] = ["faktura", "hearth", "supabase-portal-fixture"];
+
+/// A model gets a token fit of its own with at least this many recorded pieces...
+const BAR_PIECES: usize = 16;
+/// ...from at least this many fixtures.
+const BAR_FIXTURES: usize = 2;
+
+/// The piece size the bar is checked at: the piece cut's target (`pieces::TARGET_BYTES`,
+/// 240,000 bytes) at about 40 bytes a line.
+const REFERENCE_LINES: usize = 6_000;
 
 /// One recorded piece: its fixture, the run it came from, its place in that run, the model that
 /// ran it, its usage as `[input (cache reads and writes included), output, cache read, cache
@@ -465,6 +491,17 @@ const PIECES: [Piece; 47] = [
     ),
 ];
 
+/// The four token kinds of a piece: fresh input, cache read, cache write, output.
+fn kinds(p: &Piece) -> [f64; 4] {
+    let [input, output, cache_read, cache_write] = p.tokens;
+    [
+        input.saturating_sub(cache_read).saturating_sub(cache_write) as f64,
+        cache_read as f64,
+        cache_write as f64,
+        output as f64,
+    ]
+}
+
 /// What the piece would cost at API list prices for the model it used.
 fn api_usd(p: &Piece) -> f64 {
     let [input, output, cache_read, cache_creation] = p.tokens;
@@ -485,34 +522,104 @@ fn api_usd(p: &Piece) -> f64 {
     .unwrap_or_else(|| panic!("{} has no list price", p.model))
 }
 
-/// Least squares on relative error: minimise the sum of ((rate * x + per_piece) / y - 1) squared.
-fn fit() -> (f64, f64) {
+/// Weighted least squares of `y = a * x + b`, `x` the counted lines in thousands, each piece
+/// weighted by its counted lines. `None` when the pieces have only one size.
+fn line_weighted(rows: &[&Piece], y: impl Fn(&Piece) -> f64) -> Option<(f64, f64)> {
     let (mut sw, mut sx, mut sxx, mut sy, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    for p in &PIECES {
-        let (x, y) = (p.counted as f64 / 1000.0, api_usd(p));
-        let w = 1.0 / (y * y);
+    for p in rows {
+        let (w, x, y) = (p.counted as f64, p.counted as f64 / 1000.0, y(p));
         sw += w;
         sx += w * x;
         sxx += w * x * x;
         sy += w * y;
         sxy += w * x * y;
     }
-    let rate = (sw * sxy - sx * sy) / (sw * sxx - sx * sx);
-    let per_piece = (sy - rate * sx) / sw;
-    (rate, per_piece)
+    let det = sw * sxx - sx * sx;
+    if det.abs() < 1e-9 * sw * sxx {
+        return None;
+    }
+    let a = (sw * sxy - sx * sy) / det;
+    Some((a, (sy - a * sx) / sw))
 }
 
-fn cents(v: f64) -> f64 {
-    (v * 100.0).round() / 100.0
+/// The token fit of `rows`, unrounded.
+fn fit(rows: &[&Piece]) -> Option<AgentFinderTokenFit> {
+    let mut per_line = [0.0; 4];
+    let mut per_piece = [0.0; 4];
+    for k in 0..4 {
+        let (a, b) = line_weighted(rows, |p| kinds(p)[k])?;
+        per_line[k] = a;
+        per_piece[k] = b;
+    }
+    let tokens = |t: [f64; 4]| FinderTokens {
+        input: t[0],
+        cache_read: t[1],
+        cache_write: t[2],
+        output: t[3],
+    };
+    Some(AgentFinderTokenFit {
+        per_1000_lines: tokens(per_line),
+        per_piece: tokens(per_piece),
+    })
 }
 
-fn estimate(counted: usize) -> f64 {
-    estimate_agent_finder(&[AgentFinderPieceSize {
-        unit: "acme".into(),
-        files: 1,
-        lines: counted,
-    }])
-    .expected_usd
+fn rounded(f: &AgentFinderTokenFit) -> AgentFinderTokenFit {
+    let r = |t: &FinderTokens| FinderTokens {
+        input: t.input.round(),
+        cache_read: t.cache_read.round(),
+        cache_write: t.cache_write.round(),
+        output: t.output.round(),
+    };
+    AgentFinderTokenFit {
+        per_1000_lines: r(&f.per_1000_lines),
+        per_piece: r(&f.per_piece),
+    }
+}
+
+fn all() -> Vec<&'static Piece> {
+    PIECES.iter().collect()
+}
+
+fn of_model(model: &str) -> Vec<&'static Piece> {
+    PIECES.iter().filter(|p| p.model == model).collect()
+}
+
+fn fixtures_of(rows: &[&Piece]) -> usize {
+    let mut f: Vec<&str> = rows.iter().map(|p| p.fixture).collect();
+    f.sort_unstable();
+    f.dedup();
+    f.len()
+}
+
+fn models() -> Vec<&'static str> {
+    let mut m: Vec<&str> = PIECES.iter().map(|p| p.model).collect();
+    m.sort_unstable();
+    m.dedup();
+    m
+}
+
+fn clears_the_bar(rows: &[&Piece]) -> bool {
+    rows.len() >= BAR_PIECES && fixtures_of(rows) >= BAR_FIXTURES
+}
+
+/// The estimate of one recorded piece: the fit of its model at its model's prices, as the
+/// pre-flight, the app and the ceiling price it.
+fn estimate(p: &Piece) -> f64 {
+    agent_finder_pricing(Some(p.model)).piece_usd(p.counted)
+}
+
+fn print_fit(name: &str, f: &AgentFinderTokenFit) {
+    let t = |t: &FinderTokens| {
+        format!(
+            "input {:.0}, cache read {:.0}, cache write {:.0}, output {:.0}",
+            t.input, t.cache_read, t.cache_write, t.output
+        )
+    };
+    println!(
+        "FIT {name}: per 1,000 counted lines {}",
+        t(&f.per_1000_lines)
+    );
+    println!("FIT {name}: per piece {}", t(&f.per_piece));
 }
 
 #[test]
@@ -538,34 +645,139 @@ fn no_hold_out_fixture_is_in_the_fit() {
     }
 }
 
+/// The pieces per model the module documentation lists.
 #[test]
-fn the_constants_are_the_fit() {
-    let (rate, per_piece) = fit();
-    println!("FIT: rate {rate:.4} per 1,000 counted lines, {per_piece:.4} per piece");
+fn the_pieces_per_model_are_as_recorded() {
+    let counts: Vec<(&str, usize, usize)> = models()
+        .into_iter()
+        .map(|m| (m, of_model(m).len(), fixtures_of(&of_model(m))))
+        .collect();
     assert_eq!(
-        cents(rate),
-        AGENT_FINDER_USD_PER_1000_LINES,
-        "refit: set AGENT_FINDER_USD_PER_1000_LINES to {:.2}",
-        cents(rate)
-    );
-    assert_eq!(
-        cents(per_piece),
-        AGENT_FINDER_USD_PER_PIECE,
-        "refit: set AGENT_FINDER_USD_PER_PIECE to {:.2}",
-        cents(per_piece)
+        counts,
+        [
+            ("claude-fable-5-2", 42, 3),
+            ("claude-opus-5-5", 4, 3),
+            ("claude-sonnet-5-5", 1, 1),
+        ]
     );
 }
 
-/// The record: every piece's estimate against its repriced actual, and the same by model and by
+/// The pooled fit is the fit of every piece; a model has a fit of its own exactly when its pieces
+/// clear the bar, and that fit is the fit of its pieces.
+#[test]
+fn the_constants_are_the_fit() {
+    let pooled = rounded(&fit(&all()).unwrap());
+    print_fit("pooled", &pooled);
+    assert_eq!(
+        pooled, AGENT_FINDER_POOLED_FIT,
+        "refit: set AGENT_FINDER_POOLED_FIT to the printed pooled fit"
+    );
+    for m in models() {
+        let rows = of_model(m);
+        let listed = AGENT_FINDER_MODEL_FITS.iter().find(|(id, _)| *id == m);
+        if clears_the_bar(&rows) {
+            let own = rounded(&fit(&rows).unwrap());
+            print_fit(m, &own);
+            assert_eq!(
+                listed.map(|(_, f)| *f),
+                Some(own),
+                "refit: set {m}'s entry in AGENT_FINDER_MODEL_FITS to the printed fit"
+            );
+        } else {
+            println!(
+                "{m}: {} pieces from {} fixtures, below the bar; priced on the pooled fit",
+                rows.len(),
+                fixtures_of(&rows)
+            );
+            assert!(
+                listed.is_none(),
+                "{m} is below the bar and has a fit of its own"
+            );
+        }
+    }
+    for (id, _) in AGENT_FINDER_MODEL_FITS {
+        assert!(models().contains(&id), "{id} has no recorded piece");
+    }
+}
+
+/// splitmix64: a fixed, seeded draw, so the bar check is the same on every run.
+struct Draw(u64);
+
+impl Draw {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Of `trials` subsets of `n` of `rows` (from at least [`BAR_FIXTURES`] fixtures), the share whose
+/// fit prices a [`REFERENCE_LINES`] piece within 1.5 times of the fit on all of `rows`.
+fn share_within(rows: &[&Piece], n: usize, trials: usize) -> f64 {
+    let pricing = agent_finder_pricing(Some(rows[0].model));
+    let usd = |f: &AgentFinderTokenFit| {
+        let k = REFERENCE_LINES as f64 / 1000.0;
+        f.per_1000_lines.usd(&pricing.prices) * k + f.per_piece.usd(&pricing.prices)
+    };
+    let full = usd(&fit(rows).unwrap());
+    let mut draw = Draw(693);
+    let (mut inside, mut counted) = (0usize, 0usize);
+    while counted < trials {
+        let mut pool: Vec<&Piece> = rows.to_vec();
+        for i in 0..n {
+            let j = i + draw.below(pool.len() - i);
+            pool.swap(i, j);
+        }
+        let subset = &pool[..n];
+        if fixtures_of(subset) < BAR_FIXTURES {
+            continue;
+        }
+        let Some(f) = fit(subset) else { continue };
+        counted += 1;
+        let ratio = usd(&f) / full;
+        inside += usize::from((1.0 / 1.5..=1.5).contains(&ratio));
+    }
+    inside as f64 / trials as f64
+}
+
+/// The bar is set by the data: on the best-recorded model's pieces, subsets of [`BAR_PIECES`]
+/// pieces almost always fit within 1.5 times of the fit on all of them; subsets of 8, the starting
+/// bar, do not.
+#[test]
+fn the_bar_holds_on_the_data() {
+    let best = models()
+        .into_iter()
+        .max_by_key(|m| of_model(m).len())
+        .unwrap();
+    let rows = of_model(best);
+    let at_bar = share_within(&rows, BAR_PIECES, 2_000);
+    let at_eight = share_within(&rows, 8, 2_000);
+    println!(
+        "{best}: {:.0}% of {BAR_PIECES}-piece subsets and {:.0}% of 8-piece subsets within 1.5 times",
+        at_bar * 100.0,
+        at_eight * 100.0
+    );
+    assert!(at_bar >= 0.95, "{at_bar}");
+    assert!(
+        at_eight < 0.95,
+        "{at_eight}: the starting bar would have held"
+    );
+}
+
+/// The record: every piece's estimate against its repriced actual, then the same by model and by
 /// run. Printed with `--nocapture`; the asserts are the ones that must always hold.
 #[test]
 fn the_fit_record_lists_every_piece_and_its_error() {
-    let mut inside = 0;
+    let range = AGENT_FINDER_LOW_FACTOR..=AGENT_FINDER_HIGH_FACTOR;
     for p in &PIECES {
-        let (actual, est) = (api_usd(p), estimate(p.counted));
+        let (actual, est) = (api_usd(p), estimate(p));
         let ratio = est / actual;
-        let ok = (AGENT_FINDER_LOW_FACTOR..=AGENT_FINDER_HIGH_FACTOR).contains(&ratio);
-        inside += usize::from(ok);
         println!(
             "{:<24} {:<14} #{} {:<18} {:>5} lines  actual {:>6.2}  estimate {:>6.2}  est/actual {:.2}{}",
             p.fixture,
@@ -576,23 +788,28 @@ fn the_fit_record_lists_every_piece_and_its_error() {
             actual,
             est,
             ratio,
-            if ok { "" } else { "  OUTSIDE 0.6 to 1.8" }
+            if range.contains(&ratio) { "" } else { "  OUTSIDE 0.6 to 1.8" }
+        );
+        assert!(
+            range.contains(&ratio),
+            "{} {} #{}: est/actual {ratio:.2}",
+            p.fixture,
+            p.run,
+            p.index
         );
     }
-    println!("{inside} of {} pieces inside 0.6 to 1.8", PIECES.len());
-    for model in ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"] {
-        let rows: Vec<&Piece> = PIECES.iter().filter(|p| p.model == model).collect();
-        if rows.is_empty() {
-            continue;
-        }
-        let ratios: Vec<f64> = rows
-            .iter()
-            .map(|p| estimate(p.counted) / api_usd(p))
-            .collect();
-        let mean = ratios.iter().sum::<f64>() / ratios.len() as f64;
+    for m in models() {
+        let rows = of_model(m);
+        let ratios: Vec<f64> = rows.iter().map(|p| estimate(p) / api_usd(p)).collect();
         println!(
-            "{model}: {} pieces, mean est/actual {mean:.2}, min {:.2}, max {:.2}",
+            "{m}: {} pieces from {} fixtures, {} fit, est/actual min {:.2}, max {:.2}",
             rows.len(),
+            fixtures_of(&rows),
+            if clears_the_bar(&rows) {
+                "own"
+            } else {
+                "pooled"
+            },
             ratios.iter().cloned().fold(f64::MAX, f64::min),
             ratios.iter().cloned().fold(f64::MIN, f64::max)
         );
@@ -606,25 +823,22 @@ fn the_fit_record_lists_every_piece_and_its_error() {
             .filter(|p| p.fixture == fixture && p.run == run)
             .collect();
         let actual: f64 = pieces.iter().map(|p| api_usd(p)).sum();
-        let est: f64 = pieces.iter().map(|p| estimate(p.counted)).sum();
+        let est: f64 = pieces.iter().map(|p| estimate(p)).sum();
         println!(
             "run {fixture} {run}: {} piece(s), actual {actual:.2}, estimate {est:.2}, est/actual {:.2}",
             pieces.len(),
             est / actual
         );
+        assert!(range.contains(&(est / actual)), "run {fixture} {run}");
     }
-    assert!(
-        inside * 2 > PIECES.len(),
-        "most pieces sit inside the shown range"
-    );
 }
 
 /// The spend ceiling must never stop a real piece: no recorded piece costs more than half its
-/// ceiling (four times its estimate, at least $3).
+/// ceiling (four times its estimate at its model's prices, at least $3).
 #[test]
 fn no_recorded_piece_costs_more_than_half_its_ceiling() {
     for p in &PIECES {
-        let ceiling = PieceLimits::for_piece(1, estimate(p.counted)).ceiling_usd;
+        let ceiling = PieceLimits::for_piece(1, estimate(p)).ceiling_usd;
         let actual = api_usd(p);
         assert!(
             actual <= ceiling / 2.0,

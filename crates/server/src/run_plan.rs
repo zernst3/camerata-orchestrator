@@ -326,8 +326,9 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         consensus: controls.consensus,
     };
     let agent = controls.finder == FinderChoice::Agent;
+    let finder_model = crate::ai_audit::agent_finder::finder_model_for(&controls);
     let pf = if agent {
-        wording::build_agent_finder(&pf_inputs, controls.finder_force_pieces)
+        wording::build_agent_finder(&pf_inputs, controls.finder_force_pieces, &finder_model)
     } else {
         wording::build(&pf_inputs)
     };
@@ -341,7 +342,6 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             .map(str::to_string),
     );
     if agent {
-        let finder_model = crate::ai_audit::agent_finder::finder_model_for(&controls);
         let empty = camerata_rules::RuleSet::default();
         writeln!(out, "\n== PIECES (the rooms a real run would build) ==").ok();
         for fact in &facts {
@@ -394,9 +394,11 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             .ok();
             if agent {
                 // The real run's own plan, from the function the real run builds it with.
-                if let Some(plan) =
-                    wording::agent_finder_checkpoint_plan(&facts, controls.finder_force_pieces)
-                {
+                if let Some(plan) = wording::agent_finder_checkpoint_plan(
+                    &facts,
+                    controls.finder_force_pieces,
+                    &finder_model,
+                ) {
                     controls.checkpoint.plan = Some(plan);
                 }
                 let paused: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));

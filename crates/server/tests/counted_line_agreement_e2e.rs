@@ -164,19 +164,19 @@ async fn the_count_the_plan_and_the_report_state_the_same_counted_lines() {
         .map(|(_, n)| n)
         .sum();
     assert_eq!(piece_lines, COUNTED, "the pieces the estimate prices");
-    let estimate = camerata_server::preflight::agent_finder_estimate(&facts[0], None);
+    let estimate = camerata_server::preflight::agent_finder_estimate(&facts[0], None, None);
     let estimate_lines: usize = estimate.rows.iter().map(|r| r.lines).sum();
     assert_eq!(estimate_lines, COUNTED, "the estimate's lines");
-    let want_usd = COUNTED as f64 / 1000.0
-        * camerata_ui_core::scan::AGENT_FINDER_USD_PER_1000_LINES
-        + estimate.pieces as f64 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_PIECE
+    let pricing = camerata_server::preflight::agent_finder_pricing(None);
+    let want_usd = COUNTED as f64 / 1000.0 * pricing.usd_per_1000_lines()
+        + estimate.pieces as f64 * pricing.usd_per_piece()
         + estimate.joints_calls as f64 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL;
     assert!(
         (estimate.expected_usd - want_usd).abs() < 1e-9,
         "{} vs {want_usd}",
         estimate.expected_usd
     );
-    let sizes = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[]);
+    let sizes = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[], None);
     assert_eq!(
         sizes[0].agent_finder.as_ref().map(|a| a.lines),
         Some(COUNTED),

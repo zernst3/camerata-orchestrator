@@ -1374,10 +1374,16 @@ async fn run_inspect_pipeline_as(
             terse_output: controls.efficiency.terse_output,
             consensus: controls.consensus,
         };
-        // The agent finder is priced by its own formula, never by the engine's scan passes.
+        // The agent finder is priced by its own formula, never by the engine's scan passes, for
+        // the model its finder runs.
+        let finder_model = camerata_server::ai_audit::agent_finder::finder_model_for(&controls);
         let pf = if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent
         {
-            preflight::build_agent_finder(&preflight_inputs, controls.finder_force_pieces)
+            preflight::build_agent_finder(
+                &preflight_inputs,
+                controls.finder_force_pieces,
+                &finder_model,
+            )
         } else {
             preflight::build(&preflight_inputs)
         };
@@ -1386,9 +1392,11 @@ async fn run_inspect_pipeline_as(
         // The cost checkpoint's pre-flight figures for the agent finder (`--plan-only` builds the
         // same plan with the same function).
         if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            if let Some(plan) =
-                preflight::agent_finder_checkpoint_plan(&facts, controls.finder_force_pieces)
-            {
+            if let Some(plan) = preflight::agent_finder_checkpoint_plan(
+                &facts,
+                controls.finder_force_pieces,
+                &finder_model,
+            ) {
                 controls.checkpoint.plan = Some(plan);
             }
         }

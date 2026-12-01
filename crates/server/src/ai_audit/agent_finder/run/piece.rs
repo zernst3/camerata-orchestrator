@@ -162,12 +162,12 @@ pub(super) fn read_pages_of(files: &[(String, String)], paths: &[String]) -> usi
 }
 
 /// The estimate a piece's spend ceiling is four times (design section 7): the pre-flight's own
-/// figure for one piece, so the two cannot drift apart. It reads the constants of
-/// `camerata_ui_core::scan` (the rate for each 1,000 counted lines and the fixed figure for the
-/// piece), and `lines` is the piece's counted lines ([`lines_of`]).
-pub(super) fn estimate_usd(lines: usize) -> f64 {
-    camerata_ui_core::scan::AGENT_FINDER_USD_PER_PIECE
-        + lines as f64 / 1_000.0 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_1000_LINES
+/// figure for one piece, so the two cannot drift apart. It reads the token fit of
+/// `camerata_ui_core::scan` priced for the finder `model`
+/// (`crate::preflight::agent_finder_pricing`), and `lines` is the piece's counted lines
+/// ([`lines_of`]).
+pub(super) fn estimate_usd(model: &str, lines: usize) -> f64 {
+    crate::preflight::agent_finder_pricing(Some(model)).piece_usd(lines)
 }
 
 fn is_known_output(file: &str) -> bool {

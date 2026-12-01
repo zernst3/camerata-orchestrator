@@ -181,7 +181,7 @@ async fn the_pre_start_check_lists_both_files_with_the_reason() {
     let facts =
         camerata_server::preflight::gather_scan_facts(&sources, &[], None, &ScanScope::none())
             .await;
-    let rows = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[]);
+    let rows = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[], None);
     let row = serde_json::to_value(&rows[0]).unwrap();
     assert_eq!(
         row["not_inspected_paths"],
