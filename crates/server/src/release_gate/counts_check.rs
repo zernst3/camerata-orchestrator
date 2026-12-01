@@ -1138,17 +1138,22 @@ fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> 
         .collect()
 }
 
-/// Check 7: in every place with more than one problem row, all rows but the head carry
-/// `carried_by` naming the head's `site_id`.
+/// Check 7: in every place with more than one open problem row, all rows but the head carry
+/// `carried_by` naming the head's `site_id`. A row the reviewer ignored is under a closing ruling,
+/// like a false positive: it neither carries nor is carried (#333), so it is not one of them.
 fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
     let Ok(live) = array_of(entries, ALL_FINDINGS_JSON) else {
         // The recount has already refused a package it cannot read.
         return Vec::new();
     };
     let mut at: BTreeMap<(String, String, String, String), Vec<&Value>> = BTreeMap::new();
-    for r in live.iter().filter(|r| {
-        crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
-    }) {
+    for r in live
+        .iter()
+        .filter(|r| {
+            crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
+        })
+        .filter(|r| text(r, "disposition_kind") != "Ignored")
+    {
         at.entry(place_key_of(r)).or_default().push(r);
     }
     let mut out = Vec::new();

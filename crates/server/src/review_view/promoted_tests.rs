@@ -232,3 +232,75 @@ fn the_apps_queue_fixture_is_the_servers_real_answer() {
          with UPDATE_PROMOTED_QUEUE=1"
     );
 }
+
+/// Review round 2, item 3: the package heads a place with the same row the app does. A closing
+/// ruling (False positive OR Ignored) takes a row off the place in the export too, so an Ignored
+/// carrier ruled out by name no longer heads it: the promoted row does, and carries what is open.
+#[test]
+fn the_export_heads_a_place_with_the_row_the_app_promotes() {
+    let sealed = place();
+    let (a, b, c) = (
+        key_of(&sealed, "SEC-A"),
+        key_of(&sealed, "SEC-B"),
+        key_of(&sealed, "SEC-C"),
+    );
+    let id = crate::report_export::site_id;
+    let cases: [(&str, Vec<Decision>, &str, Vec<(&str, String)>); 3] = [
+        (
+            "the carrier ignored by name",
+            vec![ruled_out("d-1", &a, DecisionState::Ignored)],
+            b.as_str(),
+            vec![(a.as_str(), String::new()), (c.as_str(), id(&b))],
+        ),
+        (
+            "the carrier a false positive",
+            vec![ruled_out("d-1", &a, DecisionState::FalsePositive)],
+            b.as_str(),
+            vec![(a.as_str(), String::new()), (c.as_str(), id(&b))],
+        ),
+        (
+            "the carrier ignored, then the promoted row",
+            vec![
+                ruled_out("d-1", &a, DecisionState::Ignored),
+                ruled_out("d-2", &b, DecisionState::Ignored),
+            ],
+            c.as_str(),
+            vec![(a.as_str(), String::new()), (b.as_str(), String::new())],
+        ),
+    ];
+    for (what, decisions, head, carried_by) in cases {
+        let r = reviewed(&sealed, &decisions);
+        // The app's head.
+        let queue = compose(&r, &Stores::default(), |v| v.queue(true, 0, 100));
+        let app_head = queue
+            .escalated
+            .iter()
+            .chain(&queue.below)
+            .find(|q| q.site.path == "src/a.rs")
+            .map(|q| q.site.site_key.clone())
+            .unwrap();
+        assert_eq!(app_head, head, "{what}: the app's head");
+        // The export's.
+        let facts = crate::report_export::RowFactsIndex::new(&r);
+        let row = |key: &str| {
+            r.report()
+                .findings
+                .iter()
+                .find(|f| f.site_key == key)
+                .unwrap()
+        };
+        assert_eq!(
+            facts.facts(row(head)).carried_by,
+            "",
+            "{what}: the head is carried by nothing"
+        );
+        for (key, by) in carried_by {
+            assert_eq!(
+                facts.facts(row(key)).carried_by,
+                by,
+                "{what}: {} in the package",
+                row(key).rule_id
+            );
+        }
+    }
+}
