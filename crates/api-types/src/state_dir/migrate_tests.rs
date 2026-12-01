@@ -164,6 +164,29 @@ fn runs_and_bookkeeping_move_by_rename() {
     assert_moved(&fx, &before);
 }
 
+/// Per-run files added after the first release (the rule snapshot, the report, the prior manifest
+/// and the batch files) live inside a run folder, so the run moves with them and they arrive
+/// byte for byte.
+#[test]
+fn files_added_to_a_run_later_move_with_it() {
+    let fx = fixture();
+    let later = [
+        "runs/r-1/rules/0011aabb.json",
+        "runs/r-1/report.json",
+        "runs/r-1/prior_manifest.json",
+        "runs/r-1/batches/k-1.json",
+    ];
+    for rel in later {
+        write(&fx.old.join(rel), rel);
+    }
+    let out = migrate(&fx.old, &fx.new);
+    assert!(matches!(out, MigrationOutcome::Moved { .. }), "{out:?}");
+    for rel in later {
+        assert_eq!(std::fs::read_to_string(fx.new.join(rel)).unwrap(), rel);
+        assert!(!fx.old.join(rel).exists(), "{rel} left the old folder");
+    }
+}
+
 /// Two volumes (a rename that cannot cross them): copy, verify, then remove the old copy.
 #[test]
 fn a_rename_that_fails_falls_back_to_copy_then_verify() {

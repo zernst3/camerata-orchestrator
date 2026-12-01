@@ -90,6 +90,19 @@ cargo run -p camerata-ui
 ```
 The desktop app opens with its embedded server; the topbar shows the live connection status.
 
+### Where saved runs are kept
+
+Saved runs live in the app data folder, `~/Library/Application Support/camerata` on macOS and
+`$XDG_DATA_HOME/camerata` (or `~/.local/share/camerata`) on other systems. macOS may empty its cache
+folder when the disk fills, so runs are no longer kept there. When you set `CAMERATA_STATE_DIR`
+(see below), that folder is used instead and nothing moves.
+
+The first start after an update moves everything an earlier version kept in the cache folder
+(`~/Library/Caches/camerata`) into the app data folder: saved runs, scan caches, ledgers and
+project lists. Your runs still appear under **Resume**. The move waits while a run is in use, and
+if it cannot finish, the old folder stays in use and is left as it was. The per call prompt files
+in the cache folder are temporary and are not moved.
+
 ### Run an inspection in its own folders
 
 Each client inspection can keep its projects and its saved runs in a folder of its own, apart from
