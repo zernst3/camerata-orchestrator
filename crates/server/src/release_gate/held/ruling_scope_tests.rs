@@ -124,10 +124,10 @@ fn without_a_named_carrier_two_closed_high_rules_are_refused() {
 
 #[test]
 fn the_rulings_the_design_allows_pass() {
-    // The whole place over a carried Medium rule; the carrier itself may be High.
+    // The whole place at a Medium carrier over a carried Low rule.
     let fps = json!([
-        row("site-a", "SEC-1", "high"),
-        row("site-b", "SEC-2", "medium")
+        row("site-a", "SEC-1", "medium"),
+        row("site-b", "SEC-2", "low")
     ]);
     let whole = entries(
         json!([]),
@@ -160,4 +160,24 @@ fn the_rulings_the_design_allows_pass() {
         place_ruling("confirmed", "", &["site-a", "site-b"]),
     );
     assert!(ruling_problems(&confirm).is_empty());
+}
+
+/// Owner ruling 2026-12-01: no ruling on the whole place when the carrier itself is rated High or
+/// Critical, whatever it carries.
+#[test]
+fn a_whole_place_ruling_at_a_high_or_critical_carrier_is_refused() {
+    for carrier in ["high", "critical"] {
+        let fps = json!([
+            row("site-a", "SEC-1", carrier),
+            row("site-b", "SEC-2", "low")
+        ]);
+        let e = entries(
+            json!([]),
+            fps,
+            place_ruling("ignored", "whole_place", &["site-a", "site-b"]),
+        );
+        let problems = ruling_problems(&e);
+        assert_eq!(problems.len(), 1, "{carrier}: {problems:?}");
+        assert!(problems[0].contains("site-a"), "{problems:?}");
+    }
 }

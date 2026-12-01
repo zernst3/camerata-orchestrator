@@ -97,6 +97,9 @@ pub(crate) enum TreePrompt {
         plan: BatchPlan,
         reason: String,
         error: Option<String>,
+        /// A closing ruling on a place that carries other rules asks what is being ruled out
+        /// (#333); `None` for every other batch.
+        ruling: Option<camerata_ui_core::tree::place::RulingChoice>,
     },
     /// The sites could not be read, so there is no plan.
     PlanFailed { node: String, message: String },
@@ -199,6 +202,7 @@ pub(crate) fn TreeScreen(
     #[props(default)] on_prompt_text: Callback<String>,
     #[props(default)] on_prompt_commit: Callback<()>,
     #[props(default)] on_prompt_cancel: Callback<()>,
+    #[props(default)] on_prompt_scope: Callback<bool>,
     #[props(default)] on_undo: Callback<()>,
     /// Apply the group decision with this id to the rows that kept their own decision.
     #[props(default)]
@@ -382,6 +386,7 @@ pub(crate) fn TreeScreen(
                                         on_text: Callback::default(),
                                         on_commit: on_prompt_commit,
                                         on_cancel: on_prompt_cancel,
+                                        on_scope: on_prompt_scope,
                                     }
                                 }
                             }
@@ -1026,6 +1031,9 @@ fn TreePromptView(
     on_text: Callback<String>,
     on_commit: Callback<()>,
     on_cancel: Callback<()>,
+    /// An answer to "What are you ruling out?": `true` is the whole place.
+    #[props(default)]
+    on_scope: Callback<bool>,
 ) -> Element {
     match prompt {
         TreePrompt::Planning { read, total, .. } => rsx! {
@@ -1051,12 +1059,19 @@ fn TreePromptView(
             plan,
             reason,
             error,
+            ruling,
             ..
         } => {
-            let heading = batch_heading(state, &plan, &node_label);
+            let heading = match &ruling {
+                Some(r) if r.whole_place => r.question.whole_place_reason_label.clone(),
+                _ => batch_heading(state, &plan, &node_label),
+            };
             let sentence = plan_sentence(&plan);
             rsx! {
                 div { class: "queue-reason-prompt",
+                    if let Some(r) = ruling {
+                        super::queue::RulingQuestionView { choice: r, on_scope }
+                    }
                     label { class: "rule-modal-label", "{heading}" }
                     p { class: "batch-sentence", "{sentence}" }
                     ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
@@ -1583,6 +1598,7 @@ pub(crate) fn TreeHost(
                         plan,
                         reason: String::new(),
                         error: None,
+                        ruling: None,
                     })),
                     Err(message) => prompt.set(Some(TreePrompt::PlanFailed { node, message })),
                 }
@@ -1606,7 +1622,9 @@ pub(crate) fn TreeHost(
         let Some(decision) = decision_state_for(st) else {
             return false;
         };
-        let plan = camerata_ui_core::tree::place::place_plan(
+        // A closing ruling is about one rule unless the reviewer says otherwise, as in the queue:
+        // the carried rules start unticked and the prompt asks the one question (#333).
+        let (plan, ruling) = camerata_ui_core::tree::place::place_ruling(
             &row,
             &decision,
             &state.peek().place_unticked,
@@ -1617,6 +1635,7 @@ pub(crate) fn TreeHost(
             plan,
             reason: String::new(),
             error: None,
+            ruling,
         }));
         true
     });
@@ -1640,6 +1659,7 @@ pub(crate) fn TreeHost(
                     state: st,
                     plan,
                     reason,
+                    ruling,
                     ..
                 }) => {
                     let api = api.clone();
@@ -1670,6 +1690,7 @@ pub(crate) fn TreeHost(
                                 plan,
                                 reason,
                                 error: Some(message),
+                                ruling,
                             })),
                         }
                     });
@@ -2038,6 +2059,16 @@ pub(crate) fn TreeHost(
                 }
             },
             on_prompt_commit: move |()| commit.call(()),
+            on_prompt_scope: move |whole_place: bool| {
+                if let Some(TreePrompt::Batch {
+                    plan,
+                    ruling: Some(r),
+                    ..
+                }) = prompt.write().as_mut()
+                {
+                    r.pick(plan, whole_place);
+                }
+            },
             on_prompt_cancel: move |()| {
                 prompt.set(None);
                 super::viewer::focus_element(TREE_REGION_ID);
@@ -2151,5 +2182,7 @@ pub(crate) async fn locate_site(
     }
 }
 
+#[cfg(test)]
+mod ruling_tests;
 #[cfg(test)]
 mod tests;

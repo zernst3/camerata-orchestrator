@@ -220,6 +220,18 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             );
         }
     }
+    // A ruling on the whole place is made on a place (#333): said of a site, a rule, an area or a
+    // Fix it means nothing, so it is refused rather than stored.
+    if req.ruling_scope == Some(camerata_api_types::decisions::RulingScope::WholePlace)
+        && !matches!(&req.scope, Scope::Node(n) if n.starts_with(crate::review_tree::PLACE_PREFIX))
+    {
+        return refusal(
+            StatusCode::CONFLICT,
+            "whole_place_needs_a_place",
+            "A ruling on the whole place is made on the place itself, from the row that heads \
+             it. Rule this one out by name instead.",
+        );
+    }
     let when = now();
     let ctx = DecisionCtx {
         run_id: &latest.id,
@@ -292,8 +304,45 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 .filter(|m| keep.kept_own.contains(m.as_str()))
                 .cloned()
                 .collect();
+            // A closing ruling on a place leaves alone the rules already ruled out there (#333):
+            // after the carrier is ruled out by name, the promoted row's own ruling is about its
+            // own rule, and the one ruled out before keeps its ruling.
+            // The row heading the place now: the first member, best first, with no closing ruling
+            // (the promoted row once the carrier is ruled out by name), as the review view picks it.
+            let mut head: Option<String> = None;
+            if node_id.starts_with(crate::review_tree::PLACE_PREFIX) && req.state.is_closing() {
+                let active = state.decisions.active(id);
+                let closed = camerata_api_types::decisions::live_by_key(&active);
+                let is_closed = |m: &str| {
+                    closed
+                        .get(m)
+                        .and_then(|list| list.last())
+                        .is_some_and(|d| d.state.is_closing())
+                };
+                head = tree.place(node_id).and_then(|p| {
+                    p.members
+                        .iter()
+                        .find(|m| !is_closed(m))
+                        .or(Some(&p.carrier))
+                        .cloned()
+                });
+                with_held.except.extend(
+                    members
+                        .iter()
+                        .filter(|m| !with_held.except.contains(m))
+                        .filter(|m| is_closed(m))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
+            }
+            // What the decision writes: the members not left out and not kept as decided alone.
+            let written: Vec<&str> = members
+                .iter()
+                .filter(|m| !with_held.except.contains(m) && !kept_own.contains(m))
+                .map(String::as_str)
+                .collect();
             if let Some(refused) =
-                place_ruling_refusal(&latest, tree, node_id, &members, &with_held)
+                place_ruling_refusal(&reviewed, node_id, head.as_deref(), &written, &with_held)
             {
                 return refused;
             }
@@ -312,34 +361,57 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
     }
 }
 
+/// Whether a row rated `severity` stops a ruling on the whole place (#333): a ruling on the whole
+/// place never closes a rule rated High or Critical, the carrier included (owner ruling
+/// 2026-12-01: each rule at such a place is decided on its own). The one place the server holds
+/// this ruling; the app's is `ui_core::tree::place::may_rule_whole_place`.
+pub(crate) fn whole_place_blocked(severity: &str) -> bool {
+    matches!(
+        severity.trim().to_ascii_lowercase().as_str(),
+        "high" | "critical"
+    )
+}
+
+/// The rows among `keys` whose severity, as the reviewer sees it (the reviewed report, edits and
+/// bounds applied, the severity the app shows and the gate reads), stops a ruling on the whole
+/// place.
+pub(crate) fn whole_place_blockers(
+    reviewed: &crate::report_export::ReviewedReport,
+    keys: &[&str],
+) -> Vec<String> {
+    reviewed
+        .report()
+        .findings
+        .iter()
+        .filter(|f| keys.contains(&f.site_key.as_str()) && whole_place_blocked(&f.severity))
+        .map(|f| f.site_key.clone())
+        .collect()
+}
+
 /// A closing ruling at a place closes exactly the rule it names, unless the reviewer chose, on
-/// purpose, to say nothing is wrong at the place for any rule (`whole_place`). Refused here:
+/// purpose, to say nothing is wrong at the place for any rule (`whole_place`). Refused here, over
+/// what the decision would WRITE (`written`: not left out, not kept as decided alone):
 ///
 /// * a closing place ruling that would write records for more than one rule and is not
 ///   `whole_place` (the old one-click ruling that carried every ticked rule away);
-/// * a `whole_place` ruling that would close a carried rule rated High or Critical, which needs a
-///   ruling by name, as a held row does.
+/// * a `whole_place` ruling at a place whose head (`head`, the carrier or the promoted row) is
+///   rated High or Critical, or that would close another rule so rated ([`whole_place_blocked`]).
 ///
 /// Confirm and tech debt are not closing and keep covering every ticked rule.
 fn place_ruling_refusal(
-    latest: &crate::inspections::InspectionEntry,
-    tree: &crate::review_tree::ReviewTree,
+    reviewed: &crate::report_export::ReviewedReport,
     node_id: &str,
-    members: &[String],
+    head: Option<&str>,
+    written: &[&str],
     req: &NewDecisionReq,
 ) -> Option<Response> {
     use camerata_api_types::decisions::RulingScope;
     if !node_id.starts_with(crate::review_tree::PLACE_PREFIX) || !req.state.is_closing() {
         return None;
     }
-    let left_out: std::collections::HashSet<&str> = req.except.iter().map(String::as_str).collect();
-    let covered: Vec<&String> = members
-        .iter()
-        .filter(|m| !left_out.contains(m.as_str()))
-        .collect();
     let scope = req.ruling_scope.unwrap_or(RulingScope::ThisRule);
     if scope != RulingScope::WholePlace {
-        if covered.len() > 1 {
+        if written.len() > 1 {
             return Some(refusal(
                 StatusCode::CONFLICT,
                 "whole_place_required",
@@ -350,27 +422,16 @@ fn place_ruling_refusal(
         }
         return None;
     }
-    let carrier = tree.place(node_id).map(|p| p.carrier.as_str());
-    let high = covered.iter().any(|key| {
-        Some(key.as_str()) != carrier
-            && latest
-                .report
-                .findings
-                .iter()
-                .find(|f| f.site_key == **key)
-                .is_some_and(|f| {
-                    matches!(
-                        f.severity.to_ascii_lowercase().as_str(),
-                        "high" | "critical"
-                    )
-                })
-    });
-    high.then(|| {
+    // The head is checked even when the ruling does not write it (a Critical carrier is held for
+    // its own decision): the owner ruling is about the place it heads.
+    let mut asked: Vec<&str> = written.to_vec();
+    asked.extend(head);
+    (!whole_place_blockers(reviewed, &asked).is_empty()).then(|| {
         refusal(
             StatusCode::CONFLICT,
             "whole_place_high_severity",
-            "A ruling on the whole place cannot close another rule rated High or Critical. Rule \
-             each of those out by name, or leave them out of this ruling.",
+            "A ruling on the whole place cannot close a rule rated High or Critical, the one that \
+             heads the place included. Decide each of those rules on its own.",
         )
     })
 }

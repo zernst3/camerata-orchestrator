@@ -6253,28 +6253,42 @@ about in `Decision::ruling_scope` (`RulingScope::ThisRule` or `WholePlace`, `api
 The store writes `this_rule` when a closing request names none and no scope for any other state
 (`decisions.rs::stored_scope`). A record with no scope is a legacy record and is read as before.
 
-- **Server** (`decisions/routes.rs::place_ruling_refusal`): a closing place decision that would write
-  records for more than one rule and is not `whole_place` is refused (`409 whole_place_required`); a
-  `whole_place` decision that would close a carried rule rated High or Critical is refused
-  (`409 whole_place_high_severity`). Held rows are left out before the check, as for any batch.
+- **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
+  whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
+  member whose live record already closes it (a rule ruled out by name keeps its ruling). Over what
+  the decision WRITES (not left out, not kept as decided alone), `place_ruling_refusal` refuses a
+  ruling that is not `whole_place` and writes more than one rule (`409 whole_place_required`), and a
+  `whole_place` ruling when the place's head (the first member with no closing ruling) or any written
+  row is rated High or Critical (`409 whole_place_high_severity`; owner ruling 2026-12-01). The one
+  predicate is `whole_place_blocked`, and `whole_place_blockers` reads the severity from the reviewed
+  report (edits applied), the severity the app shows and the gate reads.
+- **Review view** (`review_view.rs::head_of`, `carried_now`): a place is headed by its stored carrier
+  while that is open, else by the first member, in the place's order, with no closing ruling: the
+  ONE promoted row. Once promoted, the head carries only the open members and a closed one is carried
+  by nothing. The queue row, the carrier's `carries` and the carried rows' `carried_by` all read it,
+  so the queue, the tree's sites and the site detail agree. `review_view/promoted_tests.rs` pins the
+  queue's answer in `tests/fixtures/promoted_place_queue.json` (rewrite with
+  `UPDATE_PROMOTED_QUEUE=1`), the file the app's queue test (`cockpit/queue/ruling_tests.rs`) drives.
 - **Exports** (`report_export/unfold.rs`, read by the overlay): a `this_rule` host promotes ONE row for
   the rules it cited at its own place: the next rule by `primary_rank`, with the host's headline,
   detail, snippet and severity, the remaining rules as Also matches, held (`needs_review`). Ruling the
   promoted row out by name promotes the next (the unfold loops over the rows it added). A
-  `whole_place` host promotes nothing at its place. Places at other lines (`also_locations`) and
-  folded sources at other lines unfold in every mode; in the two scoped modes they take the host's
-  headline when they recorded none. A legacy record unfolds one row per rule as before.
+  `whole_place` host promotes nothing at its place, unless the host is rated High or Critical: then
+  the record is read as `this_rule`. Places at other lines (`also_locations`) and folded sources at
+  other lines unfold in every mode; in the two scoped modes they take the host's headline when they
+  recorded none. A legacy record unfolds one row per rule as before.
 - **Package** (`report_export/decisions_file.rs`): each closing record prints `ruling_scope`, and a
-  closing place record prints `carrier`, the site id of the row that heads the place.
+  closing place record prints `carrier`, the site id of the row that heads the place. The workbook's
+  Reviewer decisions sheet does not print them yet.
 - **Gate** (`release_gate/held/ruling_scope.rs`, run with the merge check): a live `this_rule` place
   record that covers more than one row, and a `whole_place` place record that covers a High or
-  Critical row other than its `carrier` (two or more such rows when it names no carrier), are
-  problems. Severities are read from `json/inspection.json` and `json/false-positives.json`.
-- **App** (`ui-core/src/tree/place.rs`): `place_plan_ruling` makes the plan of each answer to "What
-  are you ruling out?" (a ruling about one rule leaves every carried rule out; a whole-place ruling
-  leaves out the High and Critical ones whatever the ticks), and `promote_after_ruling` rewrites a
-  page of rows so the place of a ruled-out carrier is headed by its promoted row. The queue applies it
-  to every page it reads (`cockpit/queue.rs::read_queue`).
+  Critical row or names such a `carrier`, are problems. Severities are read from
+  `json/inspection.json` and `json/false-positives.json`.
+- **App** (`ui-core/src/tree/place.rs`): `place_ruling` makes the plan and the question of a closing
+  decision on a place (`RulingChoice`, shared by the queue and the tree prompts and drawn by
+  `cockpit/queue.rs::RulingQuestionView`). A ruling about one rule leaves every carried rule out; a
+  whole-place ruling leaves out the High and Critical ones whatever the ticks, and is not offered when
+  the carrier is High or Critical (`may_rule_whole_place`, the app's one home of the owner ruling).
 
 ### Site key (`crates/api-types/src/site_key.rs`)
 

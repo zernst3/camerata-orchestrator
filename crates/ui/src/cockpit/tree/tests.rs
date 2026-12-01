@@ -723,6 +723,7 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
             plan,
             reason: String::new(),
             error: None,
+            ruling: None,
         }),
         PaneFocus::ReasonPrompt,
     );

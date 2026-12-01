@@ -58,6 +58,8 @@ mod tree;
 #[cfg(test)]
 mod needs_own_tests;
 #[cfg(test)]
+mod promoted_tests;
+#[cfg(test)]
 mod severity_bounds_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -305,6 +307,41 @@ impl<'a> ReviewComposer<'a> {
     fn place_of(&self, key: &str) -> Option<&'a PlaceNode> {
         let tree = self.tree?;
         self.place_at.get(key).map(|i| &tree.places[*i])
+    }
+
+    /// Whether the decision on a site now takes it off the client's action list (False positive
+    /// or Ignored).
+    fn is_closed(&self, key: &str) -> bool {
+        self.decision_of(key).is_some_and(|d| d.state.is_closing())
+    }
+
+    /// The row that heads `place` now (#333): the stored carrier while it is open, else the first
+    /// member, in the place's own order (best first), with no closing ruling: the ONE promoted
+    /// row. When every member is closed the stored carrier heads it, as before.
+    fn head_of(&self, place: &PlaceNode) -> String {
+        if !self.is_closed(&place.carrier) {
+            return place.carrier.clone();
+        }
+        place
+            .members
+            .iter()
+            .find(|m| !self.is_closed(m))
+            .unwrap_or(&place.carrier)
+            .clone()
+    }
+
+    /// The rows the head of `place` carries: every other member while the stored carrier heads it;
+    /// once a promoted row heads it, only the open ones (a rule ruled out by name is carried by
+    /// nothing).
+    fn carried_now(&self, place: &PlaceNode) -> Vec<String> {
+        let head = self.head_of(place);
+        let promoted = head != place.carrier;
+        place
+            .members
+            .iter()
+            .filter(|m| **m != head && !(promoted && self.is_closed(m)))
+            .cloned()
+            .collect()
     }
 
     /// The escalation line as it stands under the project's current settings.

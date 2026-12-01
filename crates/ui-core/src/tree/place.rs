@@ -227,82 +227,6 @@ pub fn place_plan(
     plan
 }
 
-/// Whether a decision takes its row off the client's action list (False positive, Ignored).
-fn closes(decision: Option<&camerata_api_types::review_view::DecisionView>) -> bool {
-    decision.is_some_and(|d| d.state.is_closing())
-}
-
-/// After a closing ruling on the row that heads a place (#333), the rules left open at the place
-/// show as ONE promoted row: the first carried rule (in the place's own order, best first) with no
-/// closing ruling of its own heads the place, carries the other open rules as "Also matches", and
-/// they point at it. The ruled-out row carries nothing any more. Rules a ruling closed (a whole
-/// place ruling writes a record on each) are not carried by anything. Pure: it rewrites the
-/// `carries` and `carried_by` of the rows given, so every lane that draws them agrees. A row of the
-/// place that is not among `rows` (another page) is simply not rewritten.
-pub fn promote_after_ruling(rows: &mut [&mut SiteRow]) {
-    // (carrier key, promoted rule, the rules it carries) for each ruled-out carrier.
-    let mut promotions: Vec<(String, Option<CarriedRuleView>, Vec<CarriedRuleView>)> = Vec::new();
-    for row in rows.iter() {
-        if row.carries.is_empty() || !closes(row.decision.as_ref()) {
-            continue;
-        }
-        let open: Vec<&CarriedRuleView> = row
-            .carries
-            .iter()
-            .filter(|c| !closes(c.decision.as_ref()))
-            .collect();
-        let Some((first, rest)) = open.split_first() else {
-            promotions.push((row.site_key.clone(), None, Vec::new()));
-            continue;
-        };
-        promotions.push((
-            row.site_key.clone(),
-            Some((*first).clone()),
-            rest.iter().map(|c| (*c).clone()).collect(),
-        ));
-    }
-    for (carrier, promoted, carried) in promotions {
-        let promoted_key = promoted
-            .as_ref()
-            .map(|p| p.site_key.clone())
-            .unwrap_or_default();
-        let pointer = promoted.as_ref().map(|p| {
-            let shown = rows.iter().find(|r| r.site_key == p.site_key);
-            camerata_api_types::review_view::CarriedByView {
-                site_key: p.site_key.clone(),
-                node_id: p.node_id.clone(),
-                rule_id: p.rule_id.clone(),
-                path: shown.map(|r| r.path.clone()).unwrap_or_default(),
-                line: shown.map_or(0, |r| r.line),
-                decided: p.decision.is_some(),
-            }
-        });
-        for row in rows.iter_mut() {
-            if row.site_key == carrier {
-                row.carries.clear();
-            } else if !promoted_key.is_empty() && row.site_key == promoted_key {
-                row.carried_by = None;
-                row.carries = carried.clone();
-            } else if carried.iter().any(|c| c.site_key == row.site_key) {
-                row.carried_by = pointer.clone().map(|mut by| {
-                    if by.path.is_empty() {
-                        by.path = row.path.clone();
-                        by.line = row.line;
-                    }
-                    by
-                });
-            } else if row
-                .carried_by
-                .as_ref()
-                .is_some_and(|by| by.site_key == carrier)
-            {
-                // A rule the ruling closed too: nothing carries it now.
-                row.carried_by = None;
-            }
-        }
-    }
-}
-
 /// Whether a carried rule is rated High or Critical: a ruling on the whole place may not close it.
 fn is_high_or_critical(rule: &CarriedRuleView) -> bool {
     matches!(
@@ -355,6 +279,17 @@ pub fn place_plan_ruling(
     plan
 }
 
+/// Whether a ruling on the whole place may be made at a place whose carrier is rated `severity`.
+/// Owner ruling 2026-12-01 (#333): never when the carrier itself is High or Critical; each rule at
+/// that place is decided on its own. The one place this ruling lives in the app (the server's own
+/// is `decisions::routes::whole_place_blocked`).
+pub fn may_rule_whole_place(severity: &str) -> bool {
+    !matches!(
+        severity.trim().to_ascii_lowercase().as_str(),
+        "high" | "critical"
+    )
+}
+
 /// The one question a closing ruling at a place that carries other rules asks, or `None` when
 /// there is nothing to ask (a state that does not close, or a row that carries no rule).
 pub fn ruling_question(carrier: &SiteRow, state: &DecisionState) -> Option<RulingQuestion> {
@@ -362,6 +297,13 @@ pub fn ruling_question(carrier: &SiteRow, state: &DecisionState) -> Option<Rulin
         return None;
     }
     let others = carrier.carries.len();
+    let offered = may_rule_whole_place(&carrier.severity);
+    let closable = 1 + carrier
+        .carries
+        .iter()
+        .filter(|c| !is_high_or_critical(c))
+        .count();
+    let kept = closable < others + 1;
     Some(RulingQuestion {
         heading: "What are you ruling out?".to_string(),
         this_rule: format!(
@@ -369,10 +311,24 @@ pub fn ruling_question(carrier: &SiteRow, state: &DecisionState) -> Option<Rulin
             carrier.rule_id,
             if others == 1 { "rule" } else { "rules" }
         ),
-        whole_place: format!(
-            "Nothing is wrong at this place, for any rule. This closes all {} rules.",
-            others + 1
-        ),
+        whole_place: offered.then(|| {
+            if kept {
+                format!(
+                    "Nothing is wrong at this place, for any rule. This closes {closable} rules \
+                     here; a rule rated High or Critical stays open for its own ruling."
+                )
+            } else {
+                format!("Nothing is wrong at this place, for any rule. This closes all {closable} rules.")
+            }
+        }),
+        not_offered: (!offered).then(|| {
+            format!(
+                "A ruling on the whole place is not offered: {} is rated {}. Decide each rule \
+                 here on its own.",
+                carrier.rule_id,
+                carrier.severity.trim()
+            )
+        }),
         whole_place_reason_label: "Why is this code not a problem at all?".to_string(),
     })
 }
@@ -382,9 +338,57 @@ pub fn ruling_question(carrier: &SiteRow, state: &DecisionState) -> Option<Rulin
 pub struct RulingQuestion {
     pub heading: String,
     pub this_rule: String,
-    pub whole_place: String,
+    /// The second answer, or `None` when it is not offered (a High or Critical carrier).
+    pub whole_place: Option<String>,
+    /// Why the second answer is not offered, when it is not.
+    pub not_offered: Option<String>,
     /// The reason label once the second choice is picked.
     pub whole_place_reason_label: String,
+}
+
+/// The question a closing ruling at a place asks, and the plan of the answer not picked now. The
+/// prompt's plan is always the plan of the answer picked. Shared by every lane that decides a
+/// place (the queue and the tree), so they ask the same question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RulingChoice {
+    pub question: RulingQuestion,
+    /// The plan of the answer that is not picked; `None` when there is no other answer.
+    pub other_plan: Option<BatchPlan>,
+    /// `true`: "nothing is wrong at this place, for any rule" is picked.
+    pub whole_place: bool,
+}
+
+impl RulingChoice {
+    /// Pick an answer: `plan` switches to that answer's plan. An answer that is not offered is
+    /// ignored.
+    pub fn pick(&mut self, plan: &mut BatchPlan, whole_place: bool) {
+        if self.whole_place == whole_place {
+            return;
+        }
+        if let Some(other) = self.other_plan.as_mut() {
+            std::mem::swap(plan, other);
+            self.whole_place = whole_place;
+        }
+    }
+}
+
+/// The plan a decision `state` at the place `carrier` heads starts with, and the ruling question
+/// when the state closes: "only this rule here" is picked first.
+pub fn place_ruling(
+    carrier: &SiteRow,
+    state: &DecisionState,
+    unticked: &BTreeSet<String>,
+) -> (BatchPlan, Option<RulingChoice>) {
+    let plan = place_plan_ruling(carrier, state, unticked, false);
+    let choice = ruling_question(carrier, state).map(|question| RulingChoice {
+        other_plan: question
+            .whole_place
+            .is_some()
+            .then(|| place_plan_ruling(carrier, state, unticked, true)),
+        question,
+        whole_place: false,
+    });
+    (plan, choice)
 }
 
 fn rule_text(r: &PlanRule) -> String {
@@ -786,56 +790,57 @@ mod tests {
         );
     }
 
-    /// #333: once the carrier is ruled out by name, the next open rule heads the place and carries
-    /// the rest; a rule the ruling closed is carried by nothing.
+    /// Owner ruling 2026-12-01 (#333): no ruling on the whole place when the carrier itself is
+    /// rated High or Critical; each rule there is decided on its own. Otherwise both answers are
+    /// offered, and the whole-place answer counts only the rules it may close.
     #[test]
-    fn a_ruled_out_carrier_hands_the_place_to_one_promoted_row() {
-        let mut head = carrier();
-        head.decision = Some(decided(DecisionState::FalsePositive));
-        head.carries[2].decision = Some(decided(DecisionState::Ignored));
-        let by = camerata_api_types::review_view::CarriedByView {
-            site_key: "key0".to_string(),
-            node_id: "sub:SEC-0/0".to_string(),
-            rule_id: "SEC-0".to_string(),
-            path: head.path.clone(),
-            line: head.line,
-            decided: true,
-        };
-        let row_for = |i: usize, decision: Option<DecisionView>| {
-            let mut r = head.clone();
-            r.site_key = format!("key{i}");
-            r.rule_id = format!("SEC-{i}");
-            r.carries = Vec::new();
-            r.carried_by = Some(by.clone());
-            r.decision = decision;
-            r
-        };
-        let (mut one, mut two, mut three) = (
-            row_for(1, None),
-            row_for(2, None),
-            row_for(3, Some(decided(DecisionState::Ignored))),
-        );
-        let mut rows = vec![&mut head, &mut one, &mut two, &mut three];
-        promote_after_ruling(&mut rows);
-        assert!(head.carries.is_empty(), "the ruled-out row carries nothing");
-        assert!(one.carried_by.is_none(), "the promoted row heads the place");
-        let carried: Vec<&str> = one.carries.iter().map(|c| c.site_key.as_str()).collect();
+    fn the_whole_place_answer_is_offered_only_below_high_and_counts_what_it_closes() {
+        let mut row = carrier();
+        for sev in ["critical", "High"] {
+            row.severity = sev.to_string();
+            let (plan, choice) =
+                place_ruling(&row, &DecisionState::FalsePositive, &BTreeSet::new());
+            let choice = choice.expect("the question is still asked");
+            assert!(choice.question.whole_place.is_none(), "{sev}: not offered");
+            assert!(choice.other_plan.is_none(), "{sev}: no plan to switch to");
+            assert!(
+                choice
+                    .question
+                    .not_offered
+                    .as_deref()
+                    .is_some_and(|n| n.contains("SEC-0") && n.contains("on its own")),
+                "{sev}: {:?}",
+                choice.question.not_offered
+            );
+            assert_eq!(
+                plan.ruling_scope,
+                Some(camerata_api_types::decisions::RulingScope::ThisRule)
+            );
+            assert_eq!(plan.keys, ["key0"]);
+        }
+        row.severity = "medium".to_string();
+        let (plan, choice) = place_ruling(&row, &DecisionState::Ignored, &BTreeSet::new());
+        let mut choice = choice.unwrap();
+        assert!(choice.question.not_offered.is_none());
+        // Three carried rules, one rated High: the whole place closes the carrier and two.
         assert_eq!(
-            carried,
-            ["key2"],
-            "it carries the open rule, not the closed one"
+            choice.question.whole_place.as_deref(),
+            Some("Nothing is wrong at this place, for any rule. This closes 3 rules here; a rule rated High or Critical stays open for its own ruling.")
         );
+        let mut plan = plan;
+        choice.pick(&mut plan, true);
         assert_eq!(
-            two.carried_by.as_ref().map(|b| b.site_key.as_str()),
-            Some("key1")
+            plan.ruling_scope,
+            Some(camerata_api_types::decisions::RulingScope::WholePlace)
         );
+        assert_eq!(plan.keys, ["key0", "key2", "key3"]);
+        choice.pick(&mut plan, false);
+        assert_eq!(plan.keys, ["key0"]);
+        // A state that closes nothing asks nothing.
         assert!(
-            three.carried_by.is_none(),
-            "a closed rule is carried by nothing"
-        );
-        assert_eq!(
-            also_match_chip(&one).map(|c| c.label).as_deref(),
-            Some("+1 also match")
+            place_ruling(&row, &DecisionState::Confirmed, &BTreeSet::new())
+                .1
+                .is_none()
         );
     }
 }

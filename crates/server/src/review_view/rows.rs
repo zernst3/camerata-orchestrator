@@ -267,11 +267,11 @@ impl<'a> ReviewComposer<'a> {
 
     /// The rules the row at `key` carries, when it heads a place.
     fn carried_rule_views(&self, key: &str) -> Vec<CarriedRuleView> {
-        let Some(place) = self.place_of(key).filter(|p| p.carrier == key) else {
+        let Some(place) = self.place_of(key).filter(|p| self.head_of(p) == key) else {
             return Vec::new();
         };
-        place
-            .carried()
+        self.carried_now(place)
+            .iter()
             .filter_map(|k| self.row(k))
             .map(|f| {
                 let candidate = self.candidate(&f.site_key);
@@ -298,8 +298,11 @@ impl<'a> ReviewComposer<'a> {
 
     /// The row that carries the row at `key`, when another row at its place does.
     fn carried_by_view(&self, key: &str) -> Option<CarriedByView> {
-        let place = self.place_of(key).filter(|p| p.carrier != key)?;
-        let carrier = self.row(&place.carrier)?;
+        let place = self.place_of(key)?;
+        if !self.carried_now(place).iter().any(|k| k == key) {
+            return None;
+        }
+        let carrier = self.row(&self.head_of(place))?;
         Some(CarriedByView {
             site_key: carrier.site_key.clone(),
             node_id: carrier.group_path.get(2).cloned().unwrap_or_default(),
