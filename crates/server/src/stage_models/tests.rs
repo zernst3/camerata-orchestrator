@@ -129,7 +129,13 @@ fn calls_added_outside_the_meter_add_to_the_stage() {
     meter.record(Stage::CloneJudge, &call("acme-judge", "api"));
     let mut record = RecordedStageModels::from_telemetry(&meter.snapshot(0));
     record.add_calls(Stage::CloneJudge, "acme-judge", "live", "default", 1);
-    record.add_calls(Stage::Calibration, "acme-cal (requested)", "live", "default", 2);
+    record.add_calls(
+        Stage::Calibration,
+        "acme-cal (requested)",
+        "live",
+        "default",
+        2,
+    );
     assert_eq!(
         record.stage(Stage::CloneJudge).unwrap().models,
         map(&[("acme-judge", 3)])

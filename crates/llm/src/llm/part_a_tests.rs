@@ -1367,6 +1367,9 @@ fn the_sent_effort_is_the_effort_the_wire_body_carries() {
         sent_effort("claude-opus-5-5", Some("medium")).as_deref(),
         Some("medium")
     );
-    assert_eq!(sent_effort("claude-opus-5-5", None).as_deref(), Some("high"));
+    assert_eq!(
+        sent_effort("claude-opus-5-5", None).as_deref(),
+        Some("high")
+    );
     assert_eq!(sent_effort("claude-haiku-4-5-20251001", Some("high")), None);
 }

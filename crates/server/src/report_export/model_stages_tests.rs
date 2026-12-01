@@ -187,12 +187,12 @@ fn a_run_whose_stages_used_different_models_prints_each_one_in_the_pdf_data() {
     assert_eq!(
         lines(&json.cover.model_stages),
         vec![
-            "Finder: acme-scan-model, batch and live.",
-            "Group review: acme-review-model, live.",
-            "Duplicate check: acme-small-model, batch.",
-            "Clone check: acme-small-model, live.",
-            "Fix text: acme-fix-model, batch. 2 findings use the rule's standard fix.",
-            "Calibration: acme-cal-model (requested), live.",
+            "Finder: acme-scan-model, default reasoning effort, batch and live.",
+            "Group review: acme-review-model, default reasoning effort, live.",
+            "Duplicate check: acme-small-model, default reasoning effort, batch.",
+            "Clone check: acme-small-model, default reasoning effort, live.",
+            "Fix text: acme-fix-model, default reasoning effort, batch. 2 findings use the rule's standard fix.",
+            "Calibration: acme-cal-model (requested), default reasoning effort, live.",
         ]
     );
     assert_eq!(json.cover.model_stages.note, None);
@@ -202,15 +202,15 @@ fn a_run_whose_stages_used_different_models_prints_each_one_in_the_pdf_data() {
 fn a_run_whose_stages_used_different_models_prints_each_one_in_the_workbook() {
     let rows = workbook_stage_rows(&workbook(&run_with_mixed_stages()));
     let want: Vec<(String, String)> = [
-        ("Finder", "acme-scan-model, batch and live"),
-        ("Group review", "acme-review-model, live"),
-        ("Duplicate check", "acme-small-model, batch"),
-        ("Clone check", "acme-small-model, live"),
+        ("Finder", "acme-scan-model, default reasoning effort, batch and live"),
+        ("Group review", "acme-review-model, default reasoning effort, live"),
+        ("Duplicate check", "acme-small-model, default reasoning effort, batch"),
+        ("Clone check", "acme-small-model, default reasoning effort, live"),
         (
             "Fix text",
-            "acme-fix-model, batch. 2 findings use the rule's standard fix",
+            "acme-fix-model, default reasoning effort, batch. 2 findings use the rule's standard fix",
         ),
-        ("Calibration", "acme-cal-model (requested), live"),
+        ("Calibration", "acme-cal-model (requested), default reasoning effort, live"),
     ]
     .iter()
     .map(|(a, b)| (a.to_string(), b.to_string()))
@@ -250,7 +250,7 @@ fn a_non_default_model_on_one_stage_is_shown_not_the_default() {
     assert!(
         rows.contains(&(
             "Fix text".to_string(),
-            "acme-tuned-fix-model, live".to_string()
+            "acme-tuned-fix-model, default reasoning effort, live".to_string()
         )),
         "{rows:?}"
     );
@@ -312,7 +312,7 @@ fn a_stage_on_three_models_lists_them_without_a_serial_comma() {
         .record_model_stages(RecordedStageModels::from_telemetry(&meter.snapshot(0)));
     assert_eq!(
         lines(&model_stages(&report)),
-        vec!["Group review: acme-a, acme-b and acme-c, live."]
+        vec!["Group review: acme-a, acme-b and acme-c, default reasoning effort, live."]
     );
 }
 
@@ -322,7 +322,7 @@ fn the_cross_repository_checks_are_named_on_a_project_of_several_repos() {
     report.repos = vec!["acme/api".to_string(), "acme/web".to_string()];
     assert_eq!(
         lines(&model_stages(&report))[0],
-        "Finder and the checks across repositories: acme-scan-model, batch and live."
+        "Finder and the checks across repositories: acme-scan-model, default reasoning effort, batch and live."
     );
 }
 
@@ -531,7 +531,7 @@ fn calibration_configured_but_never_called_is_not_listed() {
         .record_model_stages(RecordedStageModels::from_telemetry(&meter.snapshot(0)));
     assert_eq!(
         lines(&model_stages(&report)),
-        vec!["Finder: acme-scan-model, live."]
+        vec!["Finder: acme-scan-model, default reasoning effort, live."]
     );
 }
 
@@ -603,7 +603,7 @@ fn an_older_run_names_a_stage_a_newer_build_ran_later() {
         vec![
             "Finder: acme-old-scan-model.",
             "Group review: acme-old-review-model.",
-            "Duplicate check: acme-dup-model, live.",
+            "Duplicate check: acme-dup-model, default reasoning effort, live.",
             "Fix text: model not recorded.",
             "Calibration: acme-old-cal-model.",
         ]
@@ -632,7 +632,7 @@ fn a_batch_stage_that_warmed_its_cache_live_reads_batch() {
     };
     assert_eq!(
         stages_of(true),
-        vec!["Group review: acme-review-model, batch."]
+        vec!["Group review: acme-review-model, default reasoning effort, batch."]
     );
     assert_eq!(stages_of(false), stages_of(true));
 }
@@ -644,7 +644,7 @@ fn a_client_stage_of_a_batch_and_a_live_stage_reads_batch_and_live() {
     let json = pdf_data(&run_with_mixed_stages());
     assert_eq!(
         json.cover.model_stages.stages[0].line,
-        "Finder: acme-scan-model, batch and live."
+        "Finder: acme-scan-model, default reasoning effort, batch and live."
     );
 }
 
@@ -666,7 +666,7 @@ fn an_empty_model_id_is_never_printed() {
         lines(&stages),
         vec![
             "Finder: model not recorded.",
-            "Calibration: acme-cal-model, live.",
+            "Calibration: acme-cal-model, default reasoning effort, live.",
         ]
     );
     assert_eq!(stages.stages[0].status, "not_recorded");

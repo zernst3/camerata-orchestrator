@@ -44,7 +44,14 @@
         },
         "fixes": {
           "total": 1,
-          "to_do": 1
+          "to_do": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "accepted": 0
         },
         "other": {
           "files_scanned": 10,
@@ -145,6 +152,7 @@
                 "name": "No shared cause found",
                 "severity": "High",
                 "places": "1 place",
+                "covers": "One change, covers 1 place",
                 "effort": "",
                 "fix_order": "First"
               }
@@ -167,6 +175,7 @@
         {
           "group": "ec3a42e3e5d0",
           "is_dependency": false,
+          "covers": "One change, covers 1 place",
           "rule_id": "SEC-1",
           "rule_title": "Sec",
           "area": "Other",
@@ -232,6 +241,8 @@
         "camerata_version": "0.0.0-test",
         "engine_commit": "<commit>",
         "corpus_version": null,
+        "scanned_with": null,
+        "inspected_with": null,
         "generated_at": "<time>",
         "client_name": "",
         "project_title": "",
@@ -245,7 +256,7 @@
           "accepted": 0,
           "dependency_advisories": 0
         },
-        "strip": "0 critical · 1 high · 0 medium · 0 low · 0 accepted risk · 0 dependency advisories",
+        "strip": "1 Fix: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
         "incremental_note": null
       },
       "brand_mark": false,
@@ -254,7 +265,7 @@
         "handling_note": "This report is confidential. Please do not forward it without the written consent of <prepared by>."
       },
       "executive_summary": {
-        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately.",
+        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Fix (1 high). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
         "is_override": false,
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -311,7 +322,7 @@
             "clean_rules": 0
           }
         ],
-        "footnote": "A place with rules from several areas is counted in each; the cover counts each place once."
+        "footnote": "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers."
       },
       "disclaimer": "This report is an advisory architectural and security assessment based on static analysis of the repository state identified on the cover page. It is not a certification, warranty or guarantee of security. Findings reflect evidence present in the inspected code at scan time and may not represent the live production system. All remediation should be validated by the client's engineering team against the live environment. The preparing reviewer accepts no liability for actions taken on the basis of this report.",
       "priority_grid": {
@@ -429,6 +440,8 @@
         "camerata_version": "0.0.0-test",
         "engine_commit": "<commit>",
         "corpus_version": null,
+        "scanned_with": null,
+        "inspected_with": null,
         "generated_at": "<time>",
         "client_name": "",
         "project_title": "",
@@ -442,11 +455,11 @@
           "accepted": 0,
           "dependency_advisories": 0
         },
-        "strip": "0 critical · 1 high · 0 medium · 0 low · 0 accepted risk · 0 dependency advisories",
+        "strip": "1 Fix: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
         "incremental_note": null
       },
       "summary": {
-        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately.",
+        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Fix (1 high). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
         "is_override": false,
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -502,7 +515,14 @@
         },
         "fixes": {
           "total": 1,
-          "to_do": 1
+          "to_do": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "accepted": 0
         },
         "other": {
           "files_scanned": 10,
@@ -716,7 +736,7 @@
             ],
             [
               "C",
-              "136"
+              "138"
             ]
           ],
           [
@@ -903,6 +923,70 @@
             [
               "C",
               "4"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fixes by severity"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix"
+            ],
+            [
+              "B",
+              "Critical"
+            ],
+            [
+              "C",
+              "High"
+            ],
+            [
+              "D",
+              "Medium"
+            ],
+            [
+              "E",
+              "Low"
+            ],
+            [
+              "F",
+              "Total"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fixes"
+            ],
+            [
+              "B",
+              "0"
+            ],
+            [
+              "C",
+              "1"
+            ],
+            [
+              "D",
+              "0"
+            ],
+            [
+              "E",
+              "0"
+            ],
+            [
+              "F",
+              "1"
+            ]
+          ],
+          [
+            [
+              "A",
+              "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
             ]
           ],
           [
@@ -1105,11 +1189,25 @@
             ],
             [
               "B",
-              "One cause and one change that clears a whole set of problems in one repository."
+              "One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers."
             ],
             [
               "C",
-              "Fix plan; the Fix column on All problems"
+              "Fix plan; the Fixes row on Start here; the Fix column on All problems"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Covers"
+            ],
+            [
+              "B",
+              "What a Fix covers: the places still to fix and, for a package upgrade, the advisories still to fix."
+            ],
+            [
+              "C",
+              "Fix plan; the Fix lines of the PDF; the tickets file"
             ]
           ],
           [
@@ -1273,7 +1371,7 @@
             ],
             [
               "B",
-              "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones."
+              "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only."
             ],
             [
               "C",
@@ -1316,6 +1414,20 @@
             [
               "B",
               "Fix order: plan this fix after the Next ones. The low fixes."
+            ],
+            [
+              "C",
+              "Fix plan; All problems"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Information only"
+            ],
+            [
+              "B",
+              "A fix or a place with nothing to change now, only something to read. A fix that is information only is a Fix plan row and is counted with the fixes to do."
             ],
             [
               "C",
@@ -1399,11 +1511,11 @@
             ],
             [
               "B",
-              "A reviewer must rule on the problem before you act on it."
+              "A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do."
             ],
             [
               "C",
-              "The Needs a decision sheet; the column of that name on All problems"
+              "The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan"
             ]
           ],
           [
@@ -3046,50 +3158,54 @@
             ],
             [
               "J",
-              "Effort"
+              "Covers"
             ],
             [
               "K",
-              "Places"
+              "Effort"
             ],
             [
               "L",
-              "Areas"
+              "Places"
             ],
             [
               "M",
-              "Rules"
+              "Areas"
             ],
             [
               "N",
-              "Folders"
+              "Rules"
             ],
             [
               "O",
-              "Reviewed by"
+              "Folders"
             ],
             [
               "P",
-              "Decision so far"
+              "Reviewed by"
             ],
             [
               "Q",
-              "Shares places with"
+              "Decision so far"
             ],
             [
               "R",
-              "Same change in"
+              "Shares places with"
             ],
             [
               "S",
-              "Go to places"
+              "Same change in"
             ],
             [
               "T",
-              "Back to Start here"
+              "Go to places"
             ],
             [
               "U",
+              "Back to Start here"
+            ],
+            [
+              "V",
               "Fix id"
             ]
           ],
@@ -3115,35 +3231,39 @@
               "High"
             ],
             [
-              "K",
-              "1"
+              "J",
+              "One change, covers 1 place"
             ],
             [
               "L",
-              "Other"
+              "1"
             ],
             [
               "M",
-              "Sec (SEC-1)"
+              "Other"
             ],
             [
               "N",
-              "src (1)"
+              "Sec (SEC-1)"
             ],
             [
               "O",
-              "1 engine verified"
+              "src (1)"
             ],
             [
               "P",
+              "1 engine verified"
+            ],
+            [
+              "Q",
               "Open"
             ],
             [
-              "S",
+              "T",
               "1 place"
             ],
             [
-              "U",
+              "V",
               "ec3a42e3e5d0"
             ]
           ]
@@ -4561,7 +4681,14 @@
         },
         "fixes": {
           "total": 1,
-          "to_do": 1
+          "to_do": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "accepted": 0
         },
         "other": {
           "files_scanned": 10,
@@ -4662,6 +4789,7 @@
                 "name": "No shared cause found",
                 "severity": "High",
                 "places": "1 place",
+                "covers": "One change, covers 1 place",
                 "effort": "",
                 "fix_order": "First"
               }
@@ -4684,6 +4812,7 @@
         {
           "group": "ec3a42e3e5d0",
           "is_dependency": false,
+          "covers": "One change, covers 1 place",
           "rule_id": "SEC-1",
           "rule_title": "Sec",
           "area": "Other",
@@ -4749,6 +4878,8 @@
         "camerata_version": "0.0.0-test",
         "engine_commit": "<commit>",
         "corpus_version": null,
+        "scanned_with": null,
+        "inspected_with": null,
         "generated_at": "<time>",
         "client_name": "",
         "project_title": "",
@@ -4762,7 +4893,7 @@
           "accepted": 0,
           "dependency_advisories": 0
         },
-        "strip": "0 critical · 1 high · 0 medium · 0 low · 0 accepted risk · 0 dependency advisories",
+        "strip": "1 Fix: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
         "incremental_note": null
       },
       "brand_mark": false,
@@ -4771,7 +4902,7 @@
         "handling_note": "This report is confidential. Please do not forward it without the written consent of <prepared by>."
       },
       "executive_summary": {
-        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately.",
+        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Fix (1 high). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
         "is_override": false,
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -4828,7 +4959,7 @@
             "clean_rules": 0
           }
         ],
-        "footnote": "A place with rules from several areas is counted in each; the cover counts each place once."
+        "footnote": "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers."
       },
       "disclaimer": "This report is an advisory architectural and security assessment based on static analysis of the repository state identified on the cover page. It is not a certification, warranty or guarantee of security. Findings reflect evidence present in the inspected code at scan time and may not represent the live production system. All remediation should be validated by the client's engineering team against the live environment. The preparing reviewer accepts no liability for actions taken on the basis of this report.",
       "priority_grid": {
@@ -4946,6 +5077,8 @@
         "camerata_version": "0.0.0-test",
         "engine_commit": "<commit>",
         "corpus_version": null,
+        "scanned_with": null,
+        "inspected_with": null,
         "generated_at": "<time>",
         "client_name": "",
         "project_title": "",
@@ -4959,11 +5092,11 @@
           "accepted": 0,
           "dependency_advisories": 0
         },
-        "strip": "0 critical · 1 high · 0 medium · 0 low · 0 accepted risk · 0 dependency advisories",
+        "strip": "1 Fix: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
         "incremental_note": null
       },
       "summary": {
-        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately.",
+        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Fix (1 high). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
         "is_override": false,
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -5019,7 +5152,14 @@
         },
         "fixes": {
           "total": 1,
-          "to_do": 1
+          "to_do": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "accepted": 0
         },
         "other": {
           "files_scanned": 10,
@@ -5233,7 +5373,7 @@
             ],
             [
               "C",
-              "136"
+              "138"
             ]
           ],
           [
@@ -5420,6 +5560,70 @@
             [
               "C",
               "4"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fixes by severity"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix"
+            ],
+            [
+              "B",
+              "Critical"
+            ],
+            [
+              "C",
+              "High"
+            ],
+            [
+              "D",
+              "Medium"
+            ],
+            [
+              "E",
+              "Low"
+            ],
+            [
+              "F",
+              "Total"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fixes"
+            ],
+            [
+              "B",
+              "0"
+            ],
+            [
+              "C",
+              "1"
+            ],
+            [
+              "D",
+              "0"
+            ],
+            [
+              "E",
+              "0"
+            ],
+            [
+              "F",
+              "1"
+            ]
+          ],
+          [
+            [
+              "A",
+              "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
             ]
           ],
           [
@@ -5622,11 +5826,25 @@
             ],
             [
               "B",
-              "One cause and one change that clears a whole set of problems in one repository."
+              "One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers."
             ],
             [
               "C",
-              "Fix plan; the Fix column on All problems"
+              "Fix plan; the Fixes row on Start here; the Fix column on All problems"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Covers"
+            ],
+            [
+              "B",
+              "What a Fix covers: the places still to fix and, for a package upgrade, the advisories still to fix."
+            ],
+            [
+              "C",
+              "Fix plan; the Fix lines of the PDF; the tickets file"
             ]
           ],
           [
@@ -5790,7 +6008,7 @@
             ],
             [
               "B",
-              "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones."
+              "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only."
             ],
             [
               "C",
@@ -5833,6 +6051,20 @@
             [
               "B",
               "Fix order: plan this fix after the Next ones. The low fixes."
+            ],
+            [
+              "C",
+              "Fix plan; All problems"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Information only"
+            ],
+            [
+              "B",
+              "A fix or a place with nothing to change now, only something to read. A fix that is information only is a Fix plan row and is counted with the fixes to do."
             ],
             [
               "C",
@@ -5916,11 +6148,11 @@
             ],
             [
               "B",
-              "A reviewer must rule on the problem before you act on it."
+              "A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do."
             ],
             [
               "C",
-              "The Needs a decision sheet; the column of that name on All problems"
+              "The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan"
             ]
           ],
           [
@@ -7563,50 +7795,54 @@
             ],
             [
               "J",
-              "Effort"
+              "Covers"
             ],
             [
               "K",
-              "Places"
+              "Effort"
             ],
             [
               "L",
-              "Areas"
+              "Places"
             ],
             [
               "M",
-              "Rules"
+              "Areas"
             ],
             [
               "N",
-              "Folders"
+              "Rules"
             ],
             [
               "O",
-              "Reviewed by"
+              "Folders"
             ],
             [
               "P",
-              "Decision so far"
+              "Reviewed by"
             ],
             [
               "Q",
-              "Shares places with"
+              "Decision so far"
             ],
             [
               "R",
-              "Same change in"
+              "Shares places with"
             ],
             [
               "S",
-              "Go to places"
+              "Same change in"
             ],
             [
               "T",
-              "Back to Start here"
+              "Go to places"
             ],
             [
               "U",
+              "Back to Start here"
+            ],
+            [
+              "V",
               "Fix id"
             ]
           ],
@@ -7628,35 +7864,39 @@
               "High"
             ],
             [
-              "K",
-              "1"
+              "J",
+              "One change, covers 1 place"
             ],
             [
               "L",
-              "Other"
+              "1"
             ],
             [
               "M",
-              "Sec (SEC-1)"
+              "Other"
             ],
             [
               "N",
-              "src (1)"
+              "Sec (SEC-1)"
             ],
             [
               "O",
-              "1 engine verified"
+              "src (1)"
             ],
             [
               "P",
+              "1 engine verified"
+            ],
+            [
+              "Q",
               "Open"
             ],
             [
-              "S",
+              "T",
               "1 place"
             ],
             [
-              "U",
+              "V",
               "ec3a42e3e5d0"
             ]
           ]

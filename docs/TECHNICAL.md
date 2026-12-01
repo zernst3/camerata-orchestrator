@@ -2754,8 +2754,9 @@ current defaults.
   names a client stage's efforts (`ModelStageJson.efforts`, lowest first, `default` last; printed
   as "high reasoning effort", "low and default reasoning effort") only when every call of each of
   its pipeline stages recorded one (`effort_complete`); otherwise it says nothing about effort,
-  never a guess. "Reasoning effort", because the client package's "Effort" is the size of a change;
-  the Glossary has both. Tests: `report_export/model_stages_effort_tests.rs`,
+  never a guess. "Reasoning effort", because the client package's "Effort" is the size of a change.
+  It has no Glossary entry yet: a new entry would be a second difference in a re-exported saved
+  run, which #584 rules out (`model_stages_before_after_tests.rs`). Tests: `report_export/model_stages_effort_tests.rs`,
   `stage_telemetry/tests.rs` (`each_stage_counts_its_calls_by_the_effort_they_were_sent_at`,
   `the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it`), `stage_models/tests.rs`,
   `run_store/recheck/tests.rs` and `camerata_llm`'s

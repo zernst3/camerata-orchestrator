@@ -830,11 +830,6 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "All problems",
     ),
     e(
-        "Reasoning effort",
-        "How much a model was set to think before it answered, at one stage of the inspection: low, medium or high, or the model's own default. Each stage has a fixed setting. It is not the Effort of a change.",
-        "Start here; json/inspection.json",
-    ),
-    e(
         "Confidence",
         "How sure the review is that the problem is real: High, Low or Disputed. Low has three causes. One is that the review marked the problem unsure. Another is that no published standard backs it. The third is that it reads as a convention to consider. Only the first means the review was unsure, and only those problems are always read in person. Disputed means the review judged it probably not a real problem. A Low problem waits on Needs a decision.",
         "All problems; Needs a decision",
@@ -1670,11 +1665,6 @@ pub const CONCEPTS: &[Concept] = &[
         &["informational"],
     ),
     k("the size of the change", "Effort", &[]),
-    k(
-        "how much a model was set to think at a stage",
-        "Reasoning effort",
-        &[],
-    ),
     k("how sure the review is", "Confidence", &[]),
     k("a habit the code follows consistently", "Convention", &[]),
     k(

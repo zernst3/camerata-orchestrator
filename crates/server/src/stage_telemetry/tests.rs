@@ -609,8 +609,14 @@ fn each_stage_counts_its_calls_by_the_effort_they_were_sent_at() {
     meter.record(Stage::FixGeneration, &on("claude-haiku-5-5", "api/batch"));
     meter.record(Stage::CloneJudge, &on("claude-opus-5-5", "api"));
     meter.record(Stage::CloneJudge, &on("claude-haiku-4-5-20251001", "api"));
-    meter.record(Stage::Finder, &on("claude-opus-5-5", "anthropic/api/agentic"));
-    meter.record(Stage::Finder, &on("acme/acme-model", "openrouter/api/agentic"));
+    meter.record(
+        Stage::Finder,
+        &on("claude-opus-5-5", "anthropic/api/agentic"),
+    );
+    meter.record(
+        Stage::Finder,
+        &on("acme/acme-model", "openrouter/api/agentic"),
+    );
     let t = meter.snapshot(0);
     let efforts = |stage: Stage| {
         t.stages
@@ -650,7 +656,11 @@ fn each_stage_counts_its_calls_by_the_effort_they_were_sent_at() {
 #[test]
 fn the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it() {
     for stage in Stage::ALL {
-        for model in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001"] {
+        for model in [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-4-5-20251001",
+        ] {
             for backend in ["api", "api/batch"] {
                 let want = crate::llm::sent_effort(model, crate::ai_audit::stage_effort(stage))
                     .unwrap_or_else(|| EFFORT_DEFAULT.to_string());
@@ -661,7 +671,10 @@ fn the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it() {
                 );
             }
             assert_eq!(effort_key_of(stage, model, "cli"), EFFORT_DEFAULT);
-            assert_eq!(effort_key_of(stage, model, "openrouter/api"), EFFORT_DEFAULT);
+            assert_eq!(
+                effort_key_of(stage, model, "openrouter/api"),
+                EFFORT_DEFAULT
+            );
         }
     }
 }

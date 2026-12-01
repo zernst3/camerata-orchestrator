@@ -322,14 +322,9 @@ fn from_older_run(
         };
         match entry {
             // An older run kept no effort: nothing is said about it.
-            Some(Some(model)) => stages.push(used(
-                stage,
-                multi_repo,
-                vec![model],
-                Vec::new(),
-                None,
-                None,
-            )),
+            Some(Some(model)) => {
+                stages.push(used(stage, multi_repo, vec![model], Vec::new(), None, None))
+            }
             Some(None) => stages.push(not_recorded(stage, multi_repo)),
             None => {}
         }

@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::super::tests::{finding, report_with};
-use super::tests::{call, lines, older_run, pdf_data, run_with_mixed_stages, workbook, workbook_stage_rows};
+use super::tests::{
+    call, lines, older_run, pdf_data, run_with_mixed_stages, workbook, workbook_stage_rows,
+};
 use super::*;
 use crate::onboard::ScanReport;
 use crate::report_export::{build_report_json, ReportOptions, ReviewedReport};
@@ -17,9 +19,15 @@ use crate::stage_telemetry::{FixOutcome, Stage, StageMeter};
 fn run_on_catalog_models() -> ScanReport {
     let meter = StageMeter::default();
     meter.record(Stage::ScanPass, &call("claude-opus-5-5", "api/batch"));
-    meter.record(Stage::Finder, &call("claude-opus-5-5", "anthropic/api/agentic"));
+    meter.record(
+        Stage::Finder,
+        &call("claude-opus-5-5", "anthropic/api/agentic"),
+    );
     meter.record(Stage::GroupReview, &call("claude-opus-5-5", "api"));
-    meter.record(Stage::DuplicateCheck, &call("claude-haiku-5-5", "api/batch"));
+    meter.record(
+        Stage::DuplicateCheck,
+        &call("claude-haiku-5-5", "api/batch"),
+    );
     meter.record(Stage::CloneJudge, &call("claude-haiku-5-5", "api"));
     meter.record(Stage::FixGeneration, &call("claude-haiku-5-5", "api/batch"));
     meter.record_fix_outcome(FixOutcome {
@@ -87,10 +95,22 @@ fn each_stage_names_its_effort_next_to_its_model_in_the_pdf_data() {
 fn each_stage_names_its_effort_next_to_its_model_in_the_workbook() {
     let rows = workbook_stage_rows(&workbook(&run_on_catalog_models()));
     let want: Vec<(String, String)> = [
-        ("Finder", "claude-opus-5-5, high reasoning effort, batch and live"),
-        ("Group review", "claude-opus-5-5, medium reasoning effort, live"),
-        ("Duplicate check", "claude-haiku-5-5, high reasoning effort, batch"),
-        ("Clone check", "claude-haiku-5-5, high reasoning effort, live"),
+        (
+            "Finder",
+            "claude-opus-5-5, high reasoning effort, batch and live",
+        ),
+        (
+            "Group review",
+            "claude-opus-5-5, medium reasoning effort, live",
+        ),
+        (
+            "Duplicate check",
+            "claude-haiku-5-5, high reasoning effort, batch",
+        ),
+        (
+            "Clone check",
+            "claude-haiku-5-5, high reasoning effort, live",
+        ),
         (
             "Fix text",
             "claude-haiku-5-5, low reasoning effort, batch. 1 finding uses the rule's standard fix",
@@ -201,7 +221,12 @@ fn a_stage_without_the_effort_of_every_call_says_nothing_about_effort() {
             &[("high", 2)],
         ),
         // The finder's agent turns, recorded before the effort was.
-        stage(Stage::Finder, &[("acme-scan-model", 1)], &[("live", 1)], &[]),
+        stage(
+            Stage::Finder,
+            &[("acme-scan-model", 1)],
+            &[("live", 1)],
+            &[],
+        ),
         stage(
             Stage::GroupReview,
             &[("acme-review-model", 1)],
@@ -255,13 +280,22 @@ fn the_effort_words_pass_the_client_text_rules() {
         &[("live", 4)],
         &[("low", 1), ("medium", 1), ("high", 1), ("default", 1)],
     )]);
-    for report in [run_on_catalog_models(), multi, several, run_with_mixed_stages()] {
+    for report in [
+        run_on_catalog_models(),
+        multi,
+        several,
+        run_with_mixed_stages(),
+    ] {
         let stages = model_stages(&report);
         texts.extend(stages.stages.iter().map(|s| s.line.clone()));
         texts.extend(stages.stages.iter().map(|s| s.detail.clone()));
     }
     assert!(
-        texts.iter().filter(|t| t.contains(" reasoning effort")).count() > 10,
+        texts
+            .iter()
+            .filter(|t| t.contains(" reasoning effort"))
+            .count()
+            > 10,
         "{texts:?}"
     );
     for text in &texts {

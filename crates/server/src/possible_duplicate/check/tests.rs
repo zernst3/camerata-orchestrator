@@ -790,7 +790,7 @@ async fn the_duplicate_check_of_an_older_run_names_its_model_in_the_client_repor
     let listed = crate::report_export::model_stages(&r);
     let lines: Vec<&str> = listed.stages.iter().map(|s| s.line.as_str()).collect();
     assert!(
-        lines.contains(&"Duplicate check: acme-dup-model, live."),
+        lines.contains(&"Duplicate check: acme-dup-model, default reasoning effort, live."),
         "{lines:?}"
     );
     assert!(lines.contains(&"Finder: acme-old-scan-model."), "{lines:?}");

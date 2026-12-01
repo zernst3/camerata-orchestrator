@@ -1451,9 +1451,23 @@ async fn a_re_asked_clone_check_part_is_added_to_the_runs_model_stages() {
             .is_some(),
         "the other stages are kept"
     );
+    // The two calls the run saved went out on the API at the stage's effort; the re-asked one
+    // came back from a test double that is not the API, so it set none (#661).
+    let seeded = crate::stage_telemetry::effort_key_of(
+        crate::stage_telemetry::Stage::CloneJudge,
+        &run_model,
+        "api",
+    );
+    let effort = if seeded == "default" {
+        "default".to_string()
+    } else {
+        format!("{seeded} and default")
+    };
     assert_eq!(
         clone_check_line(&done.report),
-        Some(format!("Clone check: {run_model}, live."))
+        Some(format!(
+            "Clone check: {run_model}, {effort} reasoning effort, live."
+        ))
     );
 }
 
@@ -1488,7 +1502,9 @@ async fn a_re_asked_clone_check_part_on_an_older_run_is_listed_with_its_model() 
     );
     assert_eq!(
         clone_check_line(&done.report),
-        Some(format!("Clone check: {key}, live."))
+        Some(format!(
+            "Clone check: {key}, default reasoning effort, live."
+        ))
     );
     // The operator telemetry names the call the same way.
     let telemetry = done.report.ledger.stage_telemetry().expect("telemetry");
@@ -1523,15 +1539,15 @@ async fn a_re_asked_clone_check_part_adds_its_effort_to_the_runs_model_stages() 
     recheck(&saved, ReaskFlag::Allow { max_parts: 5 }, &llm)
         .await
         .map(|done| {
-            let record = done.report.ledger.model_stages().expect("the record is kept");
+            let record = done
+                .report
+                .ledger
+                .model_stages()
+                .expect("the record is kept");
             let clone = record.stage(Stage::CloneJudge).expect("the clone check");
             let effort = effort_key_of(Stage::CloneJudge, &run_model, "api");
             assert!(!effort.is_empty(), "an effort key is never empty");
-            assert_eq!(
-                clone.efforts.get(&effort).copied(),
-                Some(3),
-                "{clone:?}"
-            );
+            assert_eq!(clone.efforts.get(&effort).copied(), Some(3), "{clone:?}");
             let line = clone_check_line(&done.report).expect("listed");
             assert!(line.contains(" reasoning effort, live."), "{line}");
         })
