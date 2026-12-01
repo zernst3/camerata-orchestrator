@@ -700,36 +700,29 @@ fn the_pdf_scorecard_counts_a_fitted_rule_in_the_rules_own_area() {
 #[test]
 fn the_three_things_place_of_a_fitted_row_ends_with_the_counted_rule() {
     use crate::report_export::apply_overlay;
-    const RULE: &str = "ARCH-UNBOUNDED-QUERY-1";
-    const MADE_UP: &str = "AI-PAGINATION-ABSENT";
-    // A fitted row is the finder's own, so it reaches the box only when it is cited and has a
-    // fix: the corpus holds the finder's name with a source and a remediation.
-    let mut made_up = camerata_rules::bare_rule(MADE_UP, "api-layer");
-    made_up.sources = vec![camerata_rules::RuleSource {
-        url: "https://example.com/pagination".to_string(),
-        title: "Pagination guide".to_string(),
+    const RULE: &str = "SEC-NO-OPEN-REDIRECT-1";
+    const MADE_UP: &str = "AI-NEXT-PARAM-TARGET";
+    const DETAIL: &str = "The next parameter is redirected to without validation, an open redirect";
+    // Library rules never have an AI- id, so the corpus holds only the library rule. A fitted
+    // row reaches the box when its class is cited: the made-up id and detail classify as an open
+    // redirect, and the corpus holds that class's grounding rule with a source.
+    assert_eq!(
+        crate::report_export::classify_ai_finding(MADE_UP, None, DETAIL),
+        Some(crate::report_export::AiFindingClass::OpenRedirect)
+    );
+    let mut library_rule = camerata_rules::bare_rule(RULE, "security");
+    library_rule.sources = vec![camerata_rules::RuleSource {
+        url: "https://example.com/open-redirect".to_string(),
+        title: "Open redirect guide".to_string(),
         linter: None,
         relevance: None,
     }];
-    made_up.options = vec![camerata_rules::RuleOption {
-        id: "only".into(),
-        label: "Only".into(),
-        directive: "do it".into(),
-        why: "w".into(),
-        remediation: Some("Add a limit to the query.".to_string()),
-        finding_headline: None,
-        finding_detail: None,
-        escalation: None,
-        effort: None,
-        violates: false,
-    }];
-    made_up.default_option = Some("only".into());
     let mut corpus = camerata_rules::RuleSet::default();
-    corpus.push(made_up);
+    corpus.push(library_rule);
     let mut report = scan_report();
     report.findings.push(Finding {
         severity: "critical".to_string(),
-        ..row(MADE_UP, "src/list.rs", 40, "The orders query has no limit")
+        ..row(MADE_UP, "src/list.rs", 40, DETAIL)
     });
     report.assign_site_keys();
     let mut block = RuleFitBlock::default();
