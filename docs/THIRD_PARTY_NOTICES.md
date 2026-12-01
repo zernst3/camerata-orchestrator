@@ -1,16 +1,16 @@
 # Third-party notices
 
-Camerata does not ship the programs and packages below. It downloads each one on first use, from the source named in its row, into its own tooling folder (see `docs/USER_GUIDE.md`, "Camerata installs every scan tool itself"), and runs it there as a separate program. Each download keeps the licence files its release carries. `lzma-rs` and the gitoxide crates in the last section are the exception: they are Rust libraries compiled into Camerata.
+Camerata does not ship the programs and packages below. It downloads each one on first use, from the source named in its row, into its own tooling folder (see `docs/USER_GUIDE.md`, "Camerata installs every scan tool itself"), and runs it there as a separate program. Each download keeps the license files its release carries. `lzma-rs` and the gitoxide crates in the last section are the exception: they are Rust libraries compiled into Camerata.
 
-The licence of each package is the one its own release metadata declares (`package-lock.json` for npm packages; the package index's metadata for Python packages, as written there, or the project's LICENSE file where the metadata names none). The table is checked against the pins, the lockfile and the requirements by `crates/server/src/pinned_tools/notices_tests.rs`, so a version bump that forgets this file fails the build.
+The license of each package is the one its own release metadata declares (`package-lock.json` for npm packages; the package index's metadata for Python packages, as written there, or the project's LICENSE file where the metadata names none). The table is checked against the pins, the lockfile and the requirements by `crates/server/src/pinned_tools/notices_tests.rs`, so a version bump that forgets this file fails the build.
 
 ## Tools and runtimes
 
-| Name | Version | Licence | Source |
+| Name | Version | License | Source |
 |---|---|---|---|
 | ruff | 0.17.5 | MIT | https://github.com/astral-sh/ruff/releases/download/0.17.5/ |
-| node | v24.22.3 | MIT (Node.js; its bundled npm is Artistic-2.0, and the third-party licences are in the release's LICENSE file) | https://nodejs.org/dist/v24.22.3/ |
-| python | 3.12.16+20261110 | PSF-2.0 (CPython), with the licences of its bundled components; the python-build-standalone build scripts are MPL-2.0 | https://github.com/astral-sh/python-build-standalone/releases/download/20261110/ |
+| node | v24.22.3 | MIT (Node.js; its bundled npm is Artistic-2.0, and the third-party licenses are in the release's LICENSE file) | https://nodejs.org/dist/v24.22.3/ |
+| python | 3.12.16+20261110 | PSF-2.0 (CPython), with the licenses of its bundled components; the python-build-standalone build scripts are MPL-2.0 | https://github.com/astral-sh/python-build-standalone/releases/download/20261110/ |
 | osv-scanner | v1.9.2 | Apache-2.0 | https://github.com/google/osv-scanner/releases/download/v1.9.2/ |
 | typst | 0.15.0 | Apache-2.0 (its `LICENSE` and `NOTICE` are installed beside the binary) | https://github.com/typst/typst/releases/download/v0.15.0/ |
 | lzma-rs | 0.3.0 | MIT (compiled into Camerata; unpacks the Typst archive) | https://crates.io/crates/lzma-rs/0.3.0 |
@@ -19,7 +19,7 @@ The licence of each package is the one its own release metadata declares (`packa
 
 Installed by pip from the Python package index with `--require-hashes`, from `crates/server/assets/semgrep/requirements.txt`. semgrep runs unmodified, as a separate program. `pywin32` is listed in the requirements for Windows only and is never installed on the platforms Camerata supports.
 
-| Name | Version | Licence | Source |
+| Name | Version | License | Source |
 |---|---|---|---|
 | annotated-types | 0.8.0 | MIT | https://pypi.org/project/annotated-types/0.8.0/ |
 | anyio | 4.16.0 | MIT | https://pypi.org/project/anyio/4.16.0/ |
@@ -94,7 +94,7 @@ Installed by pip from the Python package index with `--require-hashes`, from `cr
 
 Installed by npm (`npm ci --ignore-scripts`) from the npm registry, from the lockfile built into Camerata (`crates/server/assets/eslint/package-lock.json`); npm checks every package's integrity hash.
 
-| Name | Version | Licence | Source |
+| Name | Version | License | Source |
 |---|---|---|---|
 | @eslint-community/eslint-utils | 4.10.1 | MIT | https://registry.npmjs.org/@eslint-community/eslint-utils/-/eslint-utils-4.10.1.tgz |
 | @eslint-community/regexpp | 4.12.2 | MIT | https://registry.npmjs.org/@eslint-community/regexpp/-/regexpp-4.12.2.tgz |
@@ -215,10 +215,10 @@ choice. The full texts are in each crate's published source (`LICENSE-MIT` and `
 Camerata uses gitoxide so that the user's machine needs no git; see
 [`TECHNICAL.md`](TECHNICAL.md#git-handling-without-a-system-git-587).
 
-Every crate gitoxide added to `Cargo.lock`, by licence. Each one passes the licence allow list in
-`deny.toml` (an `OR` licence passes when one of its options is on the list).
+Every crate gitoxide added to `Cargo.lock`, by license. Each one passes the license allow list in
+`deny.toml` (an `OR` license passes when one of its options is on the list).
 
-| Licence | Crates |
+| License | Crates |
 |---|---|
 | MIT OR Apache-2.0 | `gix` 0.91.0 and its 55 MIT OR Apache-2.0 `gix-*` crates (actor, attributes, bitmap, chunk, command, commitgraph, config, config-value, credentials, date, diff, dir, discover, encoding, error, filter, fs, glob, hash, hashtable, ignore, index, lock, macros, negotiate, note, object, odb, pack, packetline, parallel, path, pathspec, prompt, protocol, quote, ref, refspec, revision, revwalk, sec, shallow, status, submodule, tempfile, trace, transport, traverse, url, utils, validate, worktree, worktree-state, worktree-stream, zlib), `reqwest` 0.13.5, `rustls-platform-verifier` 0.7.1, `rustls-platform-verifier-android` 0.2.0, `sha1dc` 0.1.5, `arc-swap`, `crossbeam`, `defmt` (embedded targets only, never compiled here), `hashbrown` 0.14 and 0.16, `io-close`, `lock_api` 0.5, `parking_lot` 0.13, `parking_lot_core` 0.10, `syn` 3 (a proc macro of `gix-macros`), `system-configuration`, `windows-registry` |
 | MIT | `clru`, `dashmap`, `dua-core`, `faster-hex`, `nonempty`, `prodash`, `redox_syscall` 0.9 |

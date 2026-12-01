@@ -153,6 +153,37 @@ async fn the_audit_job_refuses_an_intel_mac_in_one_line_before_any_model_call() 
     assert!(!fx.fakes.tooling().exists(), "nothing was installed");
 }
 
+/// The rerun with the operator's chosen options asks a model too, so on an Intel Mac it is
+/// refused first, in the same one line, before the corpus or the source is read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn the_rerun_with_chosen_options_refuses_an_intel_mac_in_one_line_before_any_model_call() {
+    let fx = on_an_intel_mac();
+    let project = fx.state.projects.list().pop().expect("the project");
+    let req: RescanAlternativesReq = serde_json::from_value(serde_json::json!({
+        // Not a real rule: even a regressed refusal stops at the override check, before any
+        // model call.
+        "overrides": [{"rule_id": "ACME-NOT-A-RULE-1", "chosen_option_id": "acme-option"}],
+    }))
+    .unwrap();
+    let Json(body) = rescan_alternatives_handler(
+        State(fx.state.clone()),
+        axum::extract::Path(project.id.clone()),
+        Json(req),
+    )
+    .await;
+    assert_eq!(body["ok"], serde_json::json!(false), "{body}");
+    assert_eq!(
+        body["message"].as_str(),
+        Some(crate::pinned_tools::platform::INTEL_MAC_REFUSAL),
+        "{body}"
+    );
+    assert!(
+        fx.fakes.source.fetched().is_empty(),
+        "nothing was downloaded"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn the_synchronous_scan_refuses_without_the_git_it_needs_before_any_model_call() {

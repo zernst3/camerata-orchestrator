@@ -1013,13 +1013,7 @@ pub struct Seams<'a> {
 pub fn machine_refusal(
     tools: Option<&camerata_server::pinned_tools::ToolEnv>,
 ) -> Option<&'static str> {
-    match tools {
-        Some(tools) => tools.machine_refusal(),
-        None => camerata_server::pinned_tools::platform::machine_refusal(
-            std::env::consts::OS,
-            std::env::consts::ARCH,
-        ),
-    }
+    camerata_server::pinned_tools::platform::run_machine_refusal(tools)
 }
 
 /// The tool list's heading in the pre-start output and in `--plan-only`.

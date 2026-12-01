@@ -241,6 +241,30 @@ pub fn required_tool_set(
     required.without_disabled()
 }
 
+/// The tool set of one app run, from whether its deterministic pass runs.
+///
+/// With the deterministic pass on, it is [`required_tool_set`] (the scan tools and the
+/// dependency audit). With only the AI review on, no scan tool runs, but the run still writes its
+/// PDF report, so Typst is still required: provisioned before the first model call, as the
+/// command line does, so a paid run never finishes and then fails its PDF (offline, or after a
+/// failed download).
+pub fn required_tool_set_for_run(
+    sources: &[(String, PathBuf)],
+    preview_rules: &[crate::onboard::SelectedRule],
+    corpus: Option<&camerata_rules::RuleSet>,
+    scope: &crate::onboard::scope::ScanScope,
+    run_deterministic: bool,
+) -> RequiredTools {
+    if run_deterministic {
+        return required_tool_set(sources, preview_rules, corpus, scope, true);
+    }
+    RequiredTools {
+        scan_tools: BTreeSet::new(),
+        dep_audit: false,
+        report_pdf: !sources.is_empty(),
+    }
+}
+
 /// Every component `required` needs, each with the tools it is for, in a stable order.
 fn components(required: &RequiredTools) -> BTreeMap<Component, Vec<&'static str>> {
     let mut out: BTreeMap<Component, Vec<&'static str>> = BTreeMap::new();
