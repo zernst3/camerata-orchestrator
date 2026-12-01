@@ -1853,7 +1853,7 @@ async fn the_finders_own_client_reads_a_reply_that_comes_after_the_old_limit() {
 
 #[test]
 fn only_the_finder_uses_the_thirty_minute_client_and_the_agent_driver_keeps_its_own() {
-    let source = include_str!("../../api_agent_driver.rs");
+    let source = include_str!("../../api_agent_driver/anthropic_wire.rs");
     let body_of = |start: &str| -> String {
         source
             .split(start)

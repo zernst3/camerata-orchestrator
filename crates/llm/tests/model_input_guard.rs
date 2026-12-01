@@ -108,7 +108,7 @@ const SITES: &[Site] = &[
     },
     // The agentic API loop speaks to the provider directly (it sends tool schemas).
     Site {
-        file: "crates/server/src/api_agent_driver.rs",
+        file: "crates/server/src/api_agent_driver/anthropic_wire.rs",
         builders: &[
             ("build_anthropic_request_body", "redact_conversation("),
             ("build_openrouter_agent_body", "redact_conversation("),
