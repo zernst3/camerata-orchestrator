@@ -61,6 +61,8 @@ mod read_tests;
 #[cfg(test)]
 mod readiness_tests;
 #[cfg(test)]
+mod refetch_no_git_tests;
+#[cfg(test)]
 mod refetch_tests;
 #[cfg(test)]
 mod rescan_tests;

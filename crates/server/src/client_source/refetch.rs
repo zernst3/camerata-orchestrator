@@ -235,15 +235,9 @@ pub async fn refetch_source_with_headroom(
             let have = git::commit_exists(&dest, sha).await
                 || fetch_commit_from(&dest, &url, sha, &repo, &token).await;
             if have {
-                let out = workspace::git(Some(&dest), &["checkout", "--detach", "-q", sha])
-                    .await
-                    .map_err(|e| Refusal::conflict("network", format!("couldn't run git: {e}")))?;
-                if !out.status.success() {
-                    return Err(Refusal::conflict(
-                        "network",
-                        format!("git checkout failed: {}", workspace::stderr_of(&out)),
-                    ));
-                }
+                checkout_detached(&dest, sha).await.map_err(|why| {
+                    Refusal::conflict("network", format!("checkout failed: {why}"))
+                })?;
                 format!("commit:{sha}")
             } else {
                 // The clone stays at the latest source; say plainly that the commit is gone.
@@ -280,6 +274,145 @@ pub async fn refetch_source_with_headroom(
         renamed_to: renamed,
         commit_not_on_remote,
     })
+}
+
+/// Check out the commit `sha` detached in the clone `dest` this re-fetch just made (what `git
+/// checkout --detach` did), in process through gitoxide, so no system git is needed (#587).
+async fn checkout_detached(dest: &std::path::Path, sha: &str) -> Result<(), String> {
+    let (dest, sha) = (dest.to_path_buf(), sha.to_string());
+    tokio::task::spawn_blocking(move || checkout_detached_blocking(&dest, &sha))
+        .await
+        .map_err(|e| format!("the checkout stopped: {e}"))?
+}
+
+/// The checkout itself. It is for a fresh clone only, and guards what it cannot see:
+///
+/// - a working tree with any change to a tracked file is refused, so nothing the operator wrote
+///   is overwritten (the clone was made into an empty folder a moment ago, so there is none);
+/// - only the files the current checkout tracks are removed, and a folder only once it is empty,
+///   so an untracked file survives and keeps its folder;
+/// - the commit's files never overwrite an existing file: a collision fails the checkout;
+/// - an index path that is not a plain relative path is refused before anything is removed.
+fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> Result<(), String> {
+    use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+    use std::path::Component;
+
+    let repo = gix::open(dest).map_err(|e| format!("couldn't open the clone: {e}"))?;
+    let wanted = gix::ObjectId::from_hex(sha.as_bytes()).map_err(|e| e.to_string())?;
+    let commit = git::commit_of(&repo, wanted)
+        .ok_or_else(|| format!("{sha} is not a commit in the clone"))?;
+    let tree = repo
+        .find_commit(commit)
+        .and_then(|c| c.tree_id())
+        .map_err(|e| format!("couldn't read the commit {sha}: {e}"))?
+        .detach();
+    if repo
+        .is_dirty()
+        .map_err(|e| format!("couldn't read the clone's status: {e}"))?
+    {
+        return Err("the clone has changes, so the commit was not checked out over them".into());
+    }
+    let workdir = repo
+        .workdir()
+        .ok_or("the clone has no working tree")?
+        .to_path_buf();
+
+    // Take the current checkout's files away.
+    let current = repo
+        .open_index()
+        .map_err(|e| format!("couldn't read the clone's index: {e}"))?;
+    let mut tracked: Vec<std::path::PathBuf> = Vec::new();
+    for entry in current.entries() {
+        let path = gix::path::from_bstr(entry.path(&current))
+            .map_err(|e| format!("the clone's index lists a path this system cannot use: {e}"))?
+            .into_owned();
+        if path.as_os_str().is_empty()
+            || !path.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(format!(
+                "the clone's index lists a path that is not plain: {}",
+                path.display()
+            ));
+        }
+        tracked.push(path);
+    }
+    let mut folders = std::collections::BTreeSet::new();
+    for path in &tracked {
+        let full = workdir.join(path);
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) if meta.is_dir() => folders.insert(path.clone()),
+            Ok(_) => {
+                std::fs::remove_file(&full)
+                    .map_err(|e| format!("couldn't remove {}: {e}", path.display()))?;
+                false
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(format!("couldn't read {}: {e}", path.display())),
+        };
+        folders.extend(
+            path.ancestors()
+                .skip(1)
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf),
+        );
+    }
+    // Deepest first (a folder sorts before everything under it); one that is not empty stays.
+    for folder in folders.iter().rev() {
+        let _ = std::fs::remove_dir(workdir.join(folder));
+    }
+
+    // Write the commit's files and its index.
+    let mut index = repo
+        .index_from_tree(&tree)
+        .map_err(|e| format!("couldn't read the commit's tree: {e}"))?;
+    let mut options = repo
+        .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)
+        .map_err(|e| format!("couldn't read the checkout settings: {e}"))?;
+    options.destination_is_initially_empty = false;
+    options.overwrite_existing = false;
+    let objects = repo
+        .objects
+        .clone()
+        .into_arc()
+        .map_err(|e| format!("couldn't read the clone's objects: {e}"))?;
+    let outcome = gix::worktree::state::checkout(
+        &mut index,
+        &workdir,
+        objects,
+        &gix::progress::Discard,
+        &gix::progress::Discard,
+        &std::sync::atomic::AtomicBool::new(false),
+        options,
+    )
+    .map_err(|e| format!("couldn't write the commit's files: {e}"))?;
+    if !outcome.collisions.is_empty() || !outcome.errors.is_empty() {
+        return Err(format!(
+            "{} of the commit's files could not be written",
+            outcome.collisions.len() + outcome.errors.len()
+        ));
+    }
+    index
+        .write(Default::default(), Default::default())
+        .map_err(|e| format!("couldn't write the clone's index: {e}"))?;
+
+    // HEAD, detached at the commit.
+    repo.edit_reference(RefEdit {
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: false,
+                message: format!("checkout: moving to {commit}").into(),
+            },
+            expected: PreviousValue::Any,
+            new: gix::refs::Target::Object(commit),
+        },
+        name: "HEAD"
+            .try_into()
+            .map_err(|e| format!("couldn't name HEAD: {e}"))?,
+        deref: false,
+    })
+    .map_err(|e| format!("couldn't move HEAD to {sha}: {e}"))?;
+    Ok(())
 }
 
 /// `GET /api/projects/:id/repos/:repo/source/remote` — the dialog's probe.
