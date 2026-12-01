@@ -178,7 +178,18 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
     write(&dir, "README.md", "# acme dropped\n");
     run(&dir, &["commit", "-q", "-am", "dropped"]);
     run(&dir, &["switch", "-q", "main"]);
-    run(&dir, &["merge", "-q", "-s", "ours", "-m", "keep main", "acme-dropped"]);
+    run(
+        &dir,
+        &[
+            "merge",
+            "-q",
+            "-s",
+            "ours",
+            "-m",
+            "keep main",
+            "acme-dropped",
+        ],
+    );
     run(&dir, &["branch", "-q", "-D", "acme-dropped"]);
     run(&dir, &["update-index", "--chmod=+x", "run.sh"]);
     run(&dir, &["commit", "-q", "-m", "five"]);
