@@ -13,19 +13,37 @@ use std::path::PathBuf;
 /// The marker the child process is started with, so the test knows it is the child.
 const EMPTY_PATH_CHILD: &str = "CAMERATA_TEST_EMPTY_PATH_CHILD";
 
-/// In the parent: run the test `name` again in a child whose `PATH` is empty and require that it
+/// In the parent: run the test `name` again in a child whose `PATH` is empty (and whose home holds
+/// no git configuration, so there is no git identity either) and require that it
 /// ran exactly that one test and passed. Returns `true` in the parent (the caller returns) and
 /// `false` in the child (the caller tests).
 pub(crate) fn delegated_to_empty_path_child(name: &str) -> bool {
     if std::env::var_os(EMPTY_PATH_CHILD).is_some() {
         return false;
     }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    // A machine with no git has no git configuration either: no identity, no global or system
+    // config. The child gets an empty home and none of the variables that would supply one.
+    let home = tempfile::TempDir::new().unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
         .args([name, "--exact", "--test-threads=1", "--nocapture"])
         .env("PATH", "")
-        .env(EMPTY_PATH_CHILD, "1")
-        .output()
-        .unwrap();
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(EMPTY_PATH_CHILD, "1");
+    for (key, _) in std::env::vars_os() {
+        let key_text = key.to_string_lossy();
+        if key_text.starts_with("GIT_CONFIG")
+            || key_text.starts_with("GIT_AUTHOR_")
+            || key_text.starts_with("GIT_COMMITTER_")
+            || key_text == "EMAIL"
+        {
+            child.env_remove(&key);
+        }
+    }
+    child.env("GIT_CONFIG_NOSYSTEM", "1");
+    let out = child.output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(

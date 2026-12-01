@@ -397,8 +397,19 @@ pub(super) fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> R
         .write(Default::default(), Default::default())
         .map_err(|e| format!("couldn't write the clone's index: {e}"))?;
 
-    // HEAD, detached at the commit.
-    repo.edit_reference(RefEdit {
+    // HEAD, detached at the commit. The reflog line needs a committer; a machine with no git
+    // has no git identity, so Camerata names itself when the configuration names nobody.
+    let fallback = gix::actor::Signature {
+        name: "Camerata".into(),
+        email: "camerata@localhost".into(),
+        time: gix::date::Time::now_local_or_utc(),
+    };
+    let mut time = gix::date::parse::TimeBuf::default();
+    let committer = match repo.committer() {
+        Some(Ok(configured)) => configured,
+        _ => fallback.to_ref(&mut time),
+    };
+    let edit = RefEdit {
         change: Change::Update {
             log: LogChange {
                 mode: RefLog::AndReference,
@@ -412,8 +423,9 @@ pub(super) fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> R
             .try_into()
             .map_err(|e| format!("couldn't name HEAD: {e}"))?,
         deref: false,
-    })
-    .map_err(|e| format!("couldn't move HEAD to {sha}: {e}"))?;
+    };
+    repo.edit_references_as([edit], Some(committer))
+        .map_err(|e| format!("couldn't move HEAD to {sha}: {e:?}"))?;
     Ok(())
 }
 
