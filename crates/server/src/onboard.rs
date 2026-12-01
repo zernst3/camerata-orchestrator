@@ -1300,6 +1300,27 @@ impl ScanReport {
         out
     }
 
+    /// The operator note for one of the scan's deterministic merges (the preview checks, the
+    /// runtime pass, the dependency audit) when it must not run on this report; `None` when it
+    /// may. After an outage stop nothing later runs (#582 lists "the merges"): a merge would add
+    /// rows to an inspection that is exported to nobody, and the dependency audit and the runtime
+    /// pass reach out to the network. A resume runs them over the whole inspection. Every caller
+    /// (the command line, the app's job, the synchronous endpoint) asks this one function.
+    pub fn scan_merges_refusal(&self, what: &str) -> Option<String> {
+        let outage = self.ledger.outage()?;
+        Some(format!(
+            "{what}: not run, because the run stopped ({}); a resume runs it",
+            outage.trigger.phrase()
+        ))
+    }
+
+    /// Record `note` once among the run notes.
+    pub fn note_once(&mut self, note: String) {
+        if !self.ledger.runner_notes().contains(&note) {
+            self.ledger.record_runner_notes(vec![note]);
+        }
+    }
+
     /// Why a stage that reads across repos (the group reviewer, the possible-duplicate check) must
     /// not start on this report, in plain words for the operator; `None` when it may.
     ///

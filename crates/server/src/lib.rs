@@ -2798,7 +2798,7 @@ async fn onboard_audit(
             crate::runtime_audit::run_runtime_audit(&mut report, &sources, &scan_scope).await;
             let dep_audit_rows_in = report.findings.len();
             let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
-            for (spec, dir) in &sources {
+            for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
                 let spec = spec.as_str();
                 let repo_scope = scan_scope.for_repo(spec);
                 let run = crate::dep_audit::run_dep_audit_listed(spec, dir, &repo_scope);
@@ -3622,7 +3622,7 @@ pub(crate) async fn start_audit_job(
                 .await;
                 let dep_audit_rows_in = report.findings.len();
                 let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
-                for (spec, dir) in &sources {
+                for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
                     let spec = spec.as_str();
                     let repo_scope = scan_scope.for_repo(spec);
                     let run =

@@ -2494,3 +2494,94 @@ fn an_excluded_package_json_beside_an_admitted_lockfile_is_not_read() {
         found.declarations
     );
 }
+
+// ─── after an outage stop (#582: "the merges") ───────────────────────────────
+
+fn outage_stopped_report() -> ScanReport {
+    let mut report = empty_report();
+    report
+        .ledger
+        .record_outage(crate::run_health::OutageRecord {
+            trigger: crate::run_health::OutageTrigger {
+                class: crate::cost_cap::FailureClass::Transport,
+                detail: "3 model calls in a row could not reach the provider".to_string(),
+                at: "2026-12-01T10:00:00Z".to_string(),
+            },
+            not_run_passes: Vec::new(),
+            not_run_stages: Vec::new(),
+            repos_not_finished: Vec::new(),
+        });
+    report
+}
+
+/// EM review round 2: once the outage stop fired, the runtime pass is not run (nothing after the
+/// stop is, #582); a resume runs it over the whole inspection.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn after_an_outage_stop_the_runtime_pass_does_not_run() {
+    let _env = camerata_test_env::EnvGuard::set(crate::dep_audit::DISABLE_ENV_VAR, "1");
+    let dir = repo(&[("Dockerfile", "FROM node:16\n")]);
+    let mut report = outage_stopped_report();
+    run_runtime_audit(
+        &mut report,
+        &[("acme/app".to_string(), dir.path().to_path_buf())],
+        &crate::onboard::scope::ScanScope::none(),
+    )
+    .await;
+    assert!(
+        report.provenance.vulnerability_data.is_none(),
+        "the runtime pass ran after the outage stop: {:?}",
+        report.provenance.vulnerability_data
+    );
+    assert!(report.findings.is_empty());
+    assert!(
+        report
+            .ledger
+            .runner_notes()
+            .iter()
+            .any(|n| n.contains("not run") && n.contains("could not be reached")),
+        "the skipped pass is noted for the operator: {:?}",
+        report.ledger.runner_notes()
+    );
+}
+
+/// The preview pass is not run after an outage stop either, and says so once.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn after_an_outage_stop_the_preview_pass_does_not_run() {
+    let dir = repo(&[("src/main.rs", "fn main() {}\n")]);
+    let mut report = outage_stopped_report();
+    let sources = [("acme/app".to_string(), dir.path().to_path_buf())];
+    crate::merge_scan_preview(
+        &mut report,
+        &sources,
+        &[],
+        None,
+        None,
+        crate::client_lock::ClientTooling::INTERNAL,
+        &crate::onboard::scope::ScanScope::none(),
+    )
+    .await;
+    crate::merge_scan_preview(
+        &mut report,
+        &sources,
+        &[],
+        None,
+        None,
+        crate::client_lock::ClientTooling::INTERNAL,
+        &crate::onboard::scope::ScanScope::none(),
+    )
+    .await;
+    let notes: Vec<&String> = report
+        .ledger
+        .runner_notes()
+        .iter()
+        .filter(|n| n.contains("preview"))
+        .collect();
+    assert_eq!(
+        notes.len(),
+        1,
+        "the preview pass after the outage stop is noted once: {:?}",
+        report.ledger.runner_notes()
+    );
+}

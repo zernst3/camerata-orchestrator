@@ -872,6 +872,11 @@ pub async fn run_runtime_audit(
     sources: &[(String, PathBuf)],
     scope: &crate::onboard::scope::ScanScope,
 ) {
+    // After an outage stop the pass does not run (#582); a resume runs it.
+    if let Some(note) = report.scan_merges_refusal("runtime end of life check") {
+        report.note_once(note);
+        return;
+    }
     let rows_in = report.findings.len();
     let disabled = std::env::var(crate::dep_audit::DISABLE_ENV_VAR)
         .map(|v| !v.is_empty())

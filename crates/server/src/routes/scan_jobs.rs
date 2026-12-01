@@ -868,6 +868,10 @@ pub async fn merge_scan_preview(
     // `rows_out`/the ledger stage are recorded at the very end of this function, alongside
     // `reconcile_external_tool_ledger` (the other end-of-pass reconciliation this function
     // already does).
+    if let Some(note) = report.scan_merges_refusal("preview checks") {
+        report.note_once(note);
+        return;
+    }
     let rows_in = report.findings.len();
     if !preview_rules.is_empty() {
         if let Some(set) = corpus {
