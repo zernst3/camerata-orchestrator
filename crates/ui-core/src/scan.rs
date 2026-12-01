@@ -1638,14 +1638,18 @@ pub fn unreadable_repo_line(repo: &str, why: &str) -> String {
 
 // ── The agent finder's estimate (design section 7) ─────────────────────────────────────────────
 //
-// STARTING GUESSES taken from the raw runs, to be REFIT from the recorded fixture runs (which
-// keep every turn's tokens) before any larger run. They live here and nowhere else: the
-// command line estimate, the cockpit and the tests all read these names.
+// The first two figures are FITTED, on counted lines, to the recorded fixture runs of the keyed
+// fixtures that are not hold-outs, repriced at API prices (one usage total for each piece). The
+// data, the method and every piece's error are in `crates/server/tests/agent_finder_rate_fit.rs`,
+// which fails when either figure is no longer the fit, so a refit repeats it mechanically. The
+// joints figure is a starting guess: the recorded runs keep no joints usage. They live here and
+// nowhere else: the command line estimate, the per-piece spend ceiling, the cockpit and the tests
+// all read these names.
 
-/// Dollars for each 1,000 lines of code in a piece.
-pub const AGENT_FINDER_USD_PER_1000_LINES: f64 = 1.00;
+/// Dollars for each 1,000 counted lines in a piece.
+pub const AGENT_FINDER_USD_PER_1000_LINES: f64 = 0.94;
 /// Dollars of fixed cost for each piece (the checklist, the context, the opening turns).
-pub const AGENT_FINDER_USD_PER_PIECE: f64 = 0.80;
+pub const AGENT_FINDER_USD_PER_PIECE: f64 = 2.30;
 /// Dollars for each joints call (one for a repository that was cut into two or more pieces).
 pub const AGENT_FINDER_USD_PER_JOINTS_CALL: f64 = 1.50;
 /// The low end of the shown range, as a multiple of the expected figure.

@@ -146,7 +146,7 @@ pub(super) fn lines_of(files: &[(String, String)], paths: &[String]) -> usize {
     files
         .iter()
         .filter(|(p, _)| wanted.contains(p.as_str()))
-        .map(|(_, t)| t.lines().count())
+        .map(|(_, t)| crate::onboard::count::counted_lines(t))
         .sum()
 }
 
@@ -161,10 +161,13 @@ pub(super) fn read_pages_of(files: &[(String, String)], paths: &[String]) -> usi
         .sum()
 }
 
-/// The estimate a piece's spend ceiling is four times (design section 7): about $1.00 for each
-/// 1,000 lines plus $0.80 for the piece.
+/// The estimate a piece's spend ceiling is four times (design section 7): the pre-flight's own
+/// figure for one piece, so the two cannot drift apart. It reads the constants of
+/// `camerata_ui_core::scan` (the rate for each 1,000 counted lines and the fixed figure for the
+/// piece), and `lines` is the piece's counted lines ([`lines_of`]).
 pub(super) fn estimate_usd(lines: usize) -> f64 {
-    0.8 + lines as f64 / 1000.0
+    camerata_ui_core::scan::AGENT_FINDER_USD_PER_PIECE
+        + lines as f64 / 1_000.0 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_1000_LINES
 }
 
 fn is_known_output(file: &str) -> bool {

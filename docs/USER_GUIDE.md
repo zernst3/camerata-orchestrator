@@ -1488,13 +1488,14 @@ as the engine finder does.
 
 With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
 `acme/api: finder stage about $4.20 (range $2.52 to $7.56), 3 piece(s)`. It is built from the number
-of pieces and the lines in them (every line, blank lines included: unlike `camerata count`, whose
-counted lines leave blank lines out, until the finder rate is refit on counted lines), and it is a
-**starting guess** with a range, not a quote. The app shows its basis under the
+of pieces and the counted lines in them (the same lines `camerata count` reports: blank lines are
+left out, so a repository has one size everywhere in the app), and it is an estimate with a range,
+not a quote. The app shows its basis under the
 figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
 figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
 figures; the group review and the fix stage are extra. The estimate uses fixed per-line and per-piece
-figures, so it does not change with the Finder model picked. The finder stage is not
+figures fitted to recorded runs, so it does not change with the Finder model picked; a model that
+costs more or less than the ones in those runs makes the real cost differ from it. The finder stage is not
 batched: every piece is a live conversation, so `--batch` does not apply to it (the command line
 says so).
 

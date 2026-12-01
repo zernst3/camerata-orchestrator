@@ -24,8 +24,8 @@ fn two_pieces_price_two_fixed_parts_and_one_joints_call() {
         + 2.0 * AGENT_FINDER_USD_PER_PIECE
         + AGENT_FINDER_USD_PER_JOINTS_CALL;
     assert!(close(e.expected_usd, want), "{} vs {want}", e.expected_usd);
-    // With the starting constants of design section 7 that is $13.10.
-    assert!(close(e.expected_usd, 13.10), "{}", e.expected_usd);
+    // With the fitted constants (10 * 0.94 + 2 * 2.30 + 1.50) that is $15.50.
+    assert!(close(e.expected_usd, 15.50), "{}", e.expected_usd);
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn the_repo_line_shows_the_estimate_figures_and_the_range() {
     let line = agent_finder_repo_line("acme/api", e.pieces, e.expected_usd, e.low_usd, e.high_usd);
     assert_eq!(
         line,
-        "acme/api: finder stage about $13.10 (range $7.86 to $23.58), 2 piece(s)"
+        "acme/api: finder stage about $15.50 (range $9.30 to $27.90), 2 piece(s)"
     );
 }
 

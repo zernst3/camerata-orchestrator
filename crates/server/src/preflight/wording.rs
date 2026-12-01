@@ -913,7 +913,9 @@ mod tests {
         eprintln!("{}", p.text);
         assert_eq!(pieces.len(), 2, "{}", p.text);
         let lines: usize = pieces.iter().map(|(_, n)| n).sum();
-        let want = lines as f64 / 1000.0 * 1.0 + 2.0 * 0.8 + 1.5;
+        let want = lines as f64 / 1000.0 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_1000_LINES
+            + 2.0 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_PIECE
+            + camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL;
         assert!(
             (p.estimate_usd.unwrap() - want).abs() < 1e-9,
             "{} vs {want}",
@@ -948,6 +950,54 @@ mod tests {
         );
     }
 
+    /// A repo whose files carry blank lines and whitespace-only lines, as real code does.
+    fn spaced_repo(name: &str) -> RepoScanFacts {
+        // Per file: 3 counted lines, 2 blank and 1 whitespace-only line, so 6 lines in all.
+        let text = "let a = 1;\n\n  \nlet b = 2;\n\nlet c = 3;\n";
+        let files: Vec<(String, String)> = (0..4)
+            .map(|i| (format!("src/m{i:03}/f.rs"), text.to_string()))
+            .collect();
+        RepoScanFacts {
+            code_chars: files.iter().map(|(_, t)| t.len()).sum(),
+            files,
+            ..code_repo(name, 0, 0)
+        }
+    }
+
+    /// The estimate and the per-piece spend ceiling size a piece on the same counted lines (a
+    /// non-blank line, `onboard::count::counted_lines`), blank lines left out of both.
+    #[test]
+    fn the_estimate_and_the_ceiling_size_every_piece_on_counted_lines() {
+        let repo = spaced_repo("acme/api");
+        let table = crate::preflight::agent_finder_pieces(&repo, None);
+        let estimate_lines: usize = table.iter().map(|(_, n)| n).sum();
+        assert_eq!(
+            estimate_lines,
+            4 * 3,
+            "the estimate's lines are counted lines"
+        );
+        let selected = [crate::scan_routing::AuditRule::new("ARCH-ONE-1", "do it")];
+        let mut corpus = camerata_rules::RuleSet::default();
+        corpus.push(camerata_rules::bare_rule("ARCH-ONE-1", "universal"));
+        let figures = crate::ai_audit::agent_finder::run::piece_figures(
+            &repo.repo,
+            &repo.files,
+            &selected,
+            &corpus,
+            None,
+            false,
+            "claude-opus-5-5",
+        );
+        assert_eq!(figures.len(), table.len());
+        for (fig, (piece, n)) in figures.iter().zip(&table) {
+            assert_eq!(fig.unit, piece.unit);
+            assert_eq!(
+                fig.lines, *n,
+                "the ceiling's lines for a piece are never more than the estimate's"
+            );
+        }
+    }
+
     #[test]
     fn a_one_piece_repository_prices_no_joints_call() {
         let repos = [code_repo("acme/api", 2, 100)];
@@ -956,7 +1006,8 @@ mod tests {
             .iter()
             .map(|(_, n)| n)
             .sum();
-        let want = lines as f64 / 1000.0 + 0.8;
+        let want = lines as f64 / 1000.0 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_1000_LINES
+            + camerata_ui_core::scan::AGENT_FINDER_USD_PER_PIECE;
         assert!((p.estimate_usd.unwrap() - want).abs() < 1e-9, "{}", p.text);
         assert!(p.text.contains("0 joints call"), "{}", p.text);
     }
