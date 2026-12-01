@@ -1259,6 +1259,95 @@ fn merged_rows(chain: &[(String, usize, BatchFile)]) -> Option<Vec<StoredRow>> {
     Some(merged)
 }
 
+/// `chain` with every stored answer an older build left for its rows linked onto it (#583 review
+/// round 2). Before this build the stage sent a canceled or expired row again in the same process,
+/// as a batch of its own stored under its own hash and linked to nothing, so a run folder it wrote
+/// can hold both the row and its later reply. This build resends such a row on a resume
+/// ([`StoredRow::needs_resend`]); without this the resume would pay for it twice, and a store-only
+/// rerun or recheck (which sends nothing) would miss the reply the folder holds.
+///
+/// A stored batch is adopted only when it is provably a batch of these very requests: it was
+/// fetched, nothing links to it, every one of its custom ids is among `items`, and the hash of
+/// those items in its order is its key (the same content, not only the same ids). It must answer
+/// at least one row the chain would send again. It is linked as the chain's follow-up, so a fetch
+/// of the chain reads its rows ([`merged_rows`]) and it has one owner from then on.
+fn adopt_earlier_answers(
+    dir: &Path,
+    mut chain: Vec<(String, usize, BatchFile)>,
+    key: &str,
+    n: usize,
+    items: &[BatchItem],
+) -> Vec<(String, usize, BatchFile)> {
+    // Bounded: each pass links one more stored file or stops.
+    for _ in 0..1_000 {
+        let Some((tail_key, tail_n, tail)) = chain.last() else {
+            return chain;
+        };
+        // A tail still running is handed back as it is; nothing is adopted ahead of it.
+        if tail.rows.is_none() && tail.gone.is_none() {
+            return chain;
+        }
+        let Some(merged) = merged_rows(&chain) else {
+            return chain;
+        };
+        let resend: std::collections::HashSet<&str> = merged
+            .iter()
+            .filter(|r| r.needs_resend())
+            .map(|r| r.custom_id.as_str())
+            .collect();
+        if resend.is_empty() {
+            return chain;
+        }
+        let linked = follow_targets(dir);
+        let in_chain = |k: &str, i: usize| chain.iter().any(|(ck, ci, _)| ck == k && *ci == i);
+        let found = std::fs::read_dir(dir.join("batches"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|e| read_json::<BatchFile>(&e.path()))
+            .filter(|f| {
+                f.rows.is_some()
+                    && !in_chain(&f.key, f.n)
+                    && !linked.contains(&(f.key.clone(), f.n))
+                    && answers_some(f, &resend)
+                    && is_batch_of(f, items)
+            })
+            .min_by(|a, b| (&a.submitted_at, &a.key, a.n).cmp(&(&b.submitted_at, &b.key, b.n)));
+        let Some(found) = found else {
+            return chain;
+        };
+        let mut relinked = tail.clone();
+        relinked.follow = Some((found.key.clone(), found.n));
+        let Ok(bytes) = serde_json::to_vec(&relinked) else {
+            return chain;
+        };
+        if write_atomic(&batch_path(dir, tail_key, *tail_n), &bytes).is_err() {
+            return chain;
+        }
+        chain = batch_chain(dir, key, n);
+    }
+    chain
+}
+
+/// Whether `file` holds a paid answer (a reply, or a refusal that was billed) for one of `resend`:
+/// what sending the row again would pay for twice.
+fn answers_some(file: &BatchFile, resend: &std::collections::HashSet<&str>) -> bool {
+    file.rows.iter().flatten().any(|r| {
+        resend.contains(r.custom_id.as_str()) && (r.response.is_some() || r.billed.is_some())
+    })
+}
+
+/// Whether `file` is a batch of requests from `items`: each of its custom ids is one of them, and
+/// those items, in its order, hash to its key.
+fn is_batch_of(file: &BatchFile, items: &[BatchItem]) -> bool {
+    let picked: Option<Vec<BatchItem>> = file
+        .custom_ids
+        .iter()
+        .map(|c| items.iter().find(|i| &i.custom_id == c).cloned())
+        .collect();
+    picked.is_some_and(|p| !p.is_empty() && hash_items(&p) == file.key)
+}
+
 fn hash_items(items: &[BatchItem]) -> String {
     let mut h = Sha256::new();
     h.update(serde_json::to_vec(items).unwrap_or_default());
@@ -1375,7 +1464,7 @@ impl BatchApi for JournalBatchApi {
             this
         };
         let dir = self.store.dir().to_path_buf();
-        let chain = batch_chain(&dir, &key, n);
+        let chain = adopt_earlier_answers(&dir, batch_chain(&dir, &key, n), &key, n, &items);
         if let Some((tail_key, tail_n, tail)) = chain.last() {
             if tail.rows.is_none() && tail.gone.is_none() {
                 // Submitted before and not fetched (the batch itself, or the one sent for its

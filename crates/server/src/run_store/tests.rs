@@ -1191,6 +1191,9 @@ mod batches {
         refused: std::sync::Mutex<Vec<String>>,
         /// Items the next fetched batch leaves out (taken off the list as it is used).
         omitted: std::sync::Mutex<Vec<String>>,
+        /// Items whose next fetched row is `canceled` (the batch was canceled before they ran;
+        /// nothing billed), taken off the list as it is used.
+        canceled_once: std::sync::Mutex<Vec<String>>,
         fetches: AtomicUsize,
         realtime: Option<Scripted>,
         /// Batch ids the provider no longer has: every poll and fetch answers 404.
@@ -1289,6 +1292,18 @@ mod batches {
                         };
                     }
                     {
+                        let mut once = self.canceled_once.lock().unwrap();
+                        if let Some(at) = once.iter().position(|c| *c == custom_id) {
+                            once.remove(at);
+                            return BatchResultRow {
+                                response: None,
+                                error: Some("canceled".to_string()),
+                                billed: None,
+                                custom_id,
+                            };
+                        }
+                    }
+                    {
                         let mut once = self.transient_fail.lock().unwrap();
                         if let Some(at) = once.iter().position(|c| *c == custom_id) {
                             once.remove(at);
@@ -1327,6 +1342,10 @@ mod batches {
 
     /// #356: a batch that expired or is gone before it was fetched, and resend chains.
     mod gone_batch;
+
+    /// #583 review round 2: a run folder an older build wrote, which resent a canceled or expired
+    /// row in the same process.
+    mod older_build_resend;
 
     fn named(cid: &str) -> BatchItem {
         let mut i = item();
