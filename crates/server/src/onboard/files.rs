@@ -1649,27 +1649,36 @@ fn read_local_repo_files_gitignore(
     Ok(sink.finish())
 }
 
-/// The full set of git-TRACKED file paths under `root` (relative, forward-slashed), via
-/// `git ls-files -z` (NUL-separated so paths with spaces/unicode parse unambiguously, and so
-/// a path itself can never be mistaken for the separator). Returns `None` on any failure (no
-/// `git` binary on PATH, non-zero exit, ...) — the caller treats that as "no union available,"
-/// never a hard error: the primary gitignore-aware walk already ran and still stands on its own.
-/// Each path is decoded on its own: one that is not UTF-8 is returned apart, in its displayed
-/// form, and never costs the other paths.
-fn git_tracked_files(root: &std::path::Path) -> Option<TrackedPaths> {
-    let output = std::process::Command::new("git")
-        .args(crate::workspace::GIT_NO_REPO_COMMANDS)
-        .args(["ls-files", "-z"])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+/// The full set of git-TRACKED file paths under `root` (relative to it, forward-slashed), as
+/// `git ls-files -z` lists them, read from the repository's index in process through gitoxide
+/// (no system git is needed: #587). `root` may be a folder inside the repository: only the paths
+/// under it are listed. Returns `None` when `root` is in no repository with a working tree, or
+/// its index cannot be read: the caller treats that as "no union available," never a hard error:
+/// the primary gitignore-aware walk already ran and still stands on its own. Each path is decoded
+/// on its own: one that is not UTF-8 is returned apart, in its displayed form, and never costs
+/// the other paths.
+pub(super) fn git_tracked_files(root: &std::path::Path) -> Option<TrackedPaths> {
+    let repo = crate::client_source::git::open_trusted(root).ok()?;
+    let workdir = repo.workdir()?.canonicalize().ok()?;
+    let prefix = root.canonicalize().ok()?;
+    let prefix = prefix.strip_prefix(&workdir).ok()?;
+    let mut prefix = prefix.to_string_lossy().replace('\\', "/").into_bytes();
+    if !prefix.is_empty() {
+        prefix.push(b'/');
     }
-    // Split on NUL first and decode each path on its own: one path that is not UTF-8 must not
-    // make every other tracked file unusable.
+    let index = repo.index_or_empty().ok()?;
     let mut paths = TrackedPaths::default();
-    for raw in output.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+    let mut last: Option<&[u8]> = None;
+    for entry in index.entries() {
+        let raw: &[u8] = entry.path(&index);
+        // An entry in conflict is listed once per stage; ls-files names the path once.
+        if last == Some(raw) {
+            continue;
+        }
+        last = Some(raw);
+        let Some(raw) = raw.strip_prefix(prefix.as_slice()) else {
+            continue;
+        };
         match std::str::from_utf8(raw) {
             Ok(s) => paths.text.push(s.replace('\\', "/")),
             Err(_) => paths.not_utf8.push(display_non_utf8_path(raw)),
@@ -1696,9 +1705,9 @@ fn display_non_utf8_path(raw: &[u8]) -> String {
 /// What `git ls-files -z` listed: the paths that decode, and the paths that do not (shown as
 /// [`display_non_utf8_path`] gives them).
 #[derive(Default)]
-struct TrackedPaths {
-    text: Vec<String>,
-    not_utf8: Vec<String>,
+pub(super) struct TrackedPaths {
+    pub(super) text: Vec<String>,
+    pub(super) not_utf8: Vec<String>,
 }
 
 /// Noise-denylist walk (fallback for non-git directories). Iterative DFS so a deep tree

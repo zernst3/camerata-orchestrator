@@ -37,6 +37,9 @@ pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
 
+#[cfg(test)]
+mod git_reads_tests;
+
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
 pub use architectural::{arch_violation_to_finding, audit_architectural, ARCH_PREVIEW_TOOL};
 pub use audit::{audit_content, audit_files};
@@ -4292,71 +4295,167 @@ thread_local! {
     static HISTORY_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// `git rev-list --all --count -- <path>`, run in `repo_root`. `None` on any failure (no
-/// `.git` in `repo_root`, no `git` on PATH, non-zero exit, non-UTF8/unparseable output) — the
-/// caller treats that as "unknown," never a hard error.
+/// `git rev-list --all --count -- <path>`, read in `repo_root` in process through gitoxide (no
+/// system git is needed: #587). `None` when `repo_root` is in no repository, or its history
+/// cannot be read; the caller treats that as "unknown," never a hard error.
 async fn commits_touching_path(repo_root: &std::path::Path, path: &str) -> Option<usize> {
     #[cfg(test)]
     HISTORY_QUERIES.with(|c| c.set(c.get() + 1));
-    let output = tokio::process::Command::new("git")
-        .args(crate::workspace::GIT_NO_REPO_COMMANDS)
-        .args(["rev-list", "--all", "--count", "--", path])
-        .current_dir(repo_root)
-        .kill_on_drop(true)
-        .output()
+    let (root, path) = (repo_root.to_path_buf(), path.to_string());
+    tokio::task::spawn_blocking(move || commits_touching_path_blocking(&root, &path))
         .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
+        .ok()
+        .flatten()
+}
+
+/// The count itself, with git's default history simplification: from every ref and `HEAD`,
+/// a commit counts when `path` differs from each of its parents (a root commit, when it has
+/// `path`). A merge that keeps one parent's `path` unchanged follows only that parent, as git
+/// does, so a side branch whose change was dropped by the merge is not counted.
+fn commits_touching_path_blocking(repo_root: &std::path::Path, path: &str) -> Option<usize> {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    let repo = crate::client_source::git::open_trusted(repo_root).ok()?;
+    // The path is relative to `repo_root`, which may be a folder inside the repository.
+    let prefix = match repo.workdir() {
+        Some(workdir) => {
+            let root = repo_root.canonicalize().ok()?;
+            let workdir = workdir.canonicalize().ok()?;
+            root.strip_prefix(&workdir).ok()?.to_path_buf()
+        }
+        None => std::path::PathBuf::new(),
+    };
+    let full = prefix.join(path);
+    let full = full.to_string_lossy().replace('\\', "/");
+
+    let mut tips: Vec<gix::ObjectId> = Vec::new();
+    if let Ok(head) = repo.head_id() {
+        tips.push(head.detach());
     }
-    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
+    for reference in repo.references().ok()?.all().ok()? {
+        let Ok(mut reference) = reference else {
+            continue;
+        };
+        if let Ok(id) = reference.peel_to_id() {
+            if let Some(commit) = crate::client_source::git::commit_of(&repo, id.detach()) {
+                tips.push(commit);
+            }
+        }
+    }
+
+    // What `path` is in a commit's tree: its object and mode, or nothing.
+    let mut at: HashMap<gix::ObjectId, Option<(gix::ObjectId, u16)>> = HashMap::new();
+    let mut entry_in = |id: gix::ObjectId| -> Option<Option<(gix::ObjectId, u16)>> {
+        if let Some(found) = at.get(&id) {
+            return Some(*found);
+        }
+        let tree = repo.find_commit(id).ok()?.tree().ok()?;
+        let found = tree
+            .lookup_entry_by_path(&full)
+            .ok()?
+            .map(|e| (e.object_id(), e.mode().value()));
+        at.insert(id, found);
+        Some(found)
+    };
+
+    let mut seen: HashSet<gix::ObjectId> = HashSet::new();
+    let mut queue: VecDeque<gix::ObjectId> = tips.into();
+    let mut count = 0usize;
+    while let Some(id) = queue.pop_front() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let mine = entry_in(id)?;
+        let parents: Vec<gix::ObjectId> = repo
+            .find_commit(id)
+            .ok()?
+            .parent_ids()
+            .map(gix::Id::detach)
+            .collect();
+        if parents.is_empty() {
+            count += usize::from(mine.is_some());
+            continue;
+        }
+        let mut same_as = None;
+        for parent in &parents {
+            if entry_in(*parent)? == mine {
+                same_as = Some(*parent);
+                break;
+            }
+        }
+        match same_as {
+            Some(parent) => queue.push_back(parent),
+            None => {
+                count += 1;
+                queue.extend(parents);
+            }
+        }
+    }
+    Some(count)
 }
 
 /// Capture ONE source dir's git identity for the `ScanProvenance` stamp: full commit SHA
-/// (`git rev-parse HEAD`), current branch (`git rev-parse --abbrev-ref HEAD`), and a dirty
-/// flag (`git status --porcelain`). Mirrors `workspace::checkout_status`'s git-shelling
-/// pattern. Fail-soft: a non-git dir or a `git` invocation failure yields `None` fields
-/// rather than blocking the scan — a dirty or ref-less tree is disclosed, never blocking.
+/// (as `git rev-parse HEAD`), current branch (as `git rev-parse --abbrev-ref HEAD`: `HEAD` when
+/// detached) and a dirty flag (as `git status --porcelain`: any change, or any file that is
+/// neither tracked nor ignored). Read in process through gitoxide, so no system git is needed
+/// (#587); a dirty-flag read runs no command the repository's configuration names (no
+/// `core.fsmonitor`). Fail-soft: a non-git dir or an unreadable repository yields `None` fields
+/// rather than blocking the scan: a dirty or ref-less tree is disclosed, never blocking.
 async fn capture_audited_ref(spec: &str, dir: &std::path::Path) -> AuditedRef {
-    async fn run(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
-        let mut cmd = tokio::process::Command::new("git");
-        cmd.args(crate::workspace::GIT_NO_REPO_COMMANDS)
-            .args(args)
-            .current_dir(dir)
-            .kill_on_drop(true);
-        cmd.output().await.ok()
-    }
-    let sha = run(dir, &["rev-parse", "HEAD"])
+    let (spec, dir) = (spec.to_string(), dir.to_path_buf());
+    let fallback = AuditedRef {
+        repo: spec.clone(),
+        sha: None,
+        branch: None,
+        dirty: false,
+        origin_url: None,
+        default_branch: None,
+    };
+    tokio::task::spawn_blocking(move || audited_ref_blocking(&spec, &dir))
         .await
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty());
-    let branch = run(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty());
-    let dirty = run(dir, &["status", "--porcelain"])
-        .await
-        .map(|o| !o.stdout.is_empty())
-        .unwrap_or(false);
+        .unwrap_or(fallback)
+}
+
+fn audited_ref_blocking(spec: &str, dir: &std::path::Path) -> AuditedRef {
+    let repo = crate::client_source::git::open_trusted(dir).ok();
+    let sha = repo
+        .as_ref()
+        .and_then(|r| r.head_id().ok())
+        .map(|id| id.to_string());
+    let branch = repo.as_ref().and_then(|r| {
+        let head = r.head().ok()?;
+        if head.is_unborn() {
+            return None;
+        }
+        Some(match head.referent_name() {
+            Some(name) => name.shorten().to_string(),
+            None => "HEAD".to_string(),
+        })
+    });
+    let dirty = repo.as_ref().is_some_and(|r| {
+        r.status(gix::progress::Discard)
+            .and_then(|status| status.into_iter(None))
+            .is_ok_and(|mut items| matches!(items.next(), Some(Ok(_))))
+    });
     // The origin URL goes into the deletion record and the delivered provenance, so credentials a
     // hand-made clone may carry in it are scrubbed here, at the one capture point.
-    let origin_url = run(dir, &["config", "--get", "remote.origin.url"])
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| crate::workspace::scrub_remote_url(&String::from_utf8_lossy(&o.stdout)))
+    let origin_url = crate::client_source::git::origin_url_blocking(dir)
+        .ok()
+        .flatten()
+        .map(|url| crate::workspace::scrub_remote_url(&url))
         .filter(|s| !s.is_empty());
     // `origin/main` -> `main`. Absent when the clone has no `refs/remotes/origin/HEAD`.
-    let default_branch = run(
-        dir,
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-    )
-    .await
-    .filter(|o| o.status.success())
-    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    .and_then(|s| s.strip_prefix("origin/").map(str::to_string))
-    .filter(|s| !s.is_empty());
+    let default_branch = repo.as_ref().and_then(|r| {
+        let reference = r.find_reference("refs/remotes/origin/HEAD").ok()?;
+        match reference.target() {
+            gix::refs::TargetRef::Symbolic(name) => name
+                .shorten()
+                .to_string()
+                .strip_prefix("origin/")
+                .map(str::to_string)
+                .filter(|s| !s.is_empty()),
+            gix::refs::TargetRef::Object(_) => None,
+        }
+    });
     AuditedRef {
         repo: spec.to_string(),
         sha,
