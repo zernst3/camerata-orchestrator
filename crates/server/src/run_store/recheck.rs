@@ -184,7 +184,7 @@ pub fn load_saved_report(run_dir: &Path, ledger_file: &Path) -> Result<ScanRepor
     })?;
     let ledger_v: serde_json::Value =
         serde_json::from_slice(&ledger_bytes).map_err(|e| unreadable("ledger", ledger_file, &e))?;
-    serde_json::from_value::<crate::scan_ledger::ScanLedger>(ledger_v.clone())
+    let ledger_typed = serde_json::from_value::<crate::scan_ledger::ScanLedger>(ledger_v.clone())
         .map_err(|e| unreadable("ledger", ledger_file, &e))?;
     let missing = |field: &str| {
         RecheckError::Refused(format!(
@@ -209,7 +209,10 @@ pub fn load_saved_report(run_dir: &Path, ledger_file: &Path) -> Result<ScanRepor
         return Err(missing("convention records"));
     }
     let embedded = without_sealed_later(serde_json::to_value(&report.ledger).unwrap_or_default());
-    let on_file = without_sealed_later(ledger_v);
+    // Both sides go through this build's ledger type, so a field added after the run was saved
+    // reads as the same default on both and is never a mismatch (#619 added
+    // `input.skipped_totals.secret_only`, and every run saved before it was refused).
+    let on_file = without_sealed_later(serde_json::to_value(&ledger_typed).unwrap_or_default());
     if embedded != on_file {
         let differs: Vec<&str> = embedded
             .as_object()
