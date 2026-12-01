@@ -232,6 +232,77 @@ pub fn verify_checksum(
 /// Name of the file a complete install writes LAST, holding the pin it was verified against.
 pub const INSTALL_MARKER: &str = ".camerata-pin";
 
+/// Name of the file holding the SHA-256 of every file the pin lists, as installed. An install is
+/// used only while each of those files still hashes to its recorded value
+/// ([`installed_files_verified`]): a corrupted install is reinstalled, never run.
+pub const INSTALLED_HASHES: &str = ".camerata-files.sha256";
+
+/// The text of [`INSTALLED_HASHES`] for the files `pin` lists under `dir`: one
+/// `<sha256>  <path>` line each, in the pin's order.
+pub(crate) fn installed_hashes_text(dir: &Path, pin: &PlatformPin) -> std::io::Result<String> {
+    let mut out = String::new();
+    for f in pin.files {
+        let bytes = std::fs::read(dir.join(f))?;
+        out.push_str(&format!("{}  {f}\n", sha256_hex(&bytes)));
+    }
+    Ok(out)
+}
+
+/// Files already verified in this process, by path, with the size, modification time and hash
+/// they were verified at. The threat it answers is cost, not trust: the child `PATH` asks whether
+/// Node.js and CPython are installed before every tool run, and hashing a 100 MB runtime each time
+/// would cost seconds a run. A file whose size or modification time changed is hashed again.
+type VerifiedCache = std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, String)>;
+
+fn verified_cache() -> &'static std::sync::Mutex<VerifiedCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<VerifiedCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// True when every file `pin` lists under `dir` hashes to the value [`INSTALLED_HASHES`]
+/// recorded at install time. A missing record, a missing line, a missing file or a different hash
+/// is `false`. Reads the disk only.
+pub fn installed_files_verified(dir: &Path, pin: &PlatformPin) -> bool {
+    let Ok(record) = std::fs::read_to_string(dir.join(INSTALLED_HASHES)) else {
+        return false;
+    };
+    let recorded: std::collections::HashMap<&str, &str> = record
+        .lines()
+        .filter_map(|l| l.split_once("  "))
+        .map(|(hash, path)| (path, hash))
+        .collect();
+    pin.files.iter().all(|f| {
+        let Some(expected) = recorded.get(f) else {
+            return false;
+        };
+        let path = dir.join(f);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return false;
+        };
+        let Ok(modified) = meta.modified() else {
+            return false;
+        };
+        let key = (meta.len(), modified, (*expected).to_string());
+        let cache = verified_cache();
+        if cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&path)
+            .is_some_and(|seen| *seen == key)
+        {
+            return true;
+        }
+        let ok = std::fs::read(&path).is_ok_and(|bytes| sha256_hex(&bytes) == *expected);
+        if ok {
+            cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(path, key);
+        }
+        ok
+    })
+}
+
 /// The marker text for `pin`: name, version and checksum, so an install made from another pin
 /// (an older release, or another platform's file) never reads as this one.
 pub(crate) fn marker_text(artifact: &ArtifactPins, pin: &PlatformPin) -> String {
@@ -255,8 +326,9 @@ pub fn install_dir(tooling: &Path, artifact: &ArtifactPins) -> PathBuf {
 }
 
 /// True when `artifact` is installed for `platform` from exactly its pin: the marker names the
-/// pin and every file the pin lists is present. Reads the disk only; starts no process, so the
-/// tool list can be computed without side effects.
+/// pin, and every file the pin lists is present and still hashes to what was installed
+/// ([`installed_files_verified`]). Reads the disk only; starts no process, so the tool list can
+/// be computed without side effects.
 pub fn is_installed(tooling: &Path, artifact: &ArtifactPins, platform: Platform) -> bool {
     let Some(pin) = artifact.for_platform(platform) else {
         return false;
@@ -265,7 +337,7 @@ pub fn is_installed(tooling: &Path, artifact: &ArtifactPins, platform: Platform)
     let marker_ok = std::fs::read_to_string(dir.join(INSTALL_MARKER))
         .map(|m| m == marker_text(artifact, pin))
         .unwrap_or(false);
-    marker_ok && pin.files.iter().all(|f| dir.join(f).is_file())
+    marker_ok && installed_files_verified(&dir, pin)
 }
 
 /// The entry point of an installed artifact (its first listed file).
@@ -393,6 +465,16 @@ async fn build_install(
             });
         }
     }
+    let hashes = {
+        let staging = staging.to_path_buf();
+        tokio::task::spawn_blocking(move || installed_hashes_text(&staging, pin))
+            .await
+            .map_err(|e| ProvisionError::InstallFailed {
+                tool: artifact.name,
+                detail: format!("hashing task failed: {e}"),
+            })??
+    };
+    tokio::fs::write(staging.join(INSTALLED_HASHES), hashes).await?;
     tokio::fs::write(staging.join(INSTALL_MARKER), marker_text(artifact, pin)).await?;
     Ok(())
 }

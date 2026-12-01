@@ -522,17 +522,10 @@ fn a_run_killed_during_the_export_resumes_without_a_single_model_call() {
 
     let w = world(&root, "killed-in-export");
     // The binary runs the pinned Typst in its tooling folder, never one on PATH (#587): the fake
-    // takes the seeded pinned Typst's place.
-    let pinned_typst = camerata_server::pinned_tools::fetch::entry_point(
+    // takes the seeded pinned Typst's place, with its hash recorded so the install still verifies.
+    camerata_server::pinned_tools::fixtures::replace_installed_program(
         &w.tooling,
-        camerata_server::pinned_tools::pins::pins(camerata_server::pinned_tools::Artifact::Typst),
-        camerata_server::pinned_tools::Platform::current().unwrap(),
-    )
-    .unwrap();
-    std::fs::remove_file(&pinned_typst).unwrap();
-    write_script(
-        pinned_typst.parent().unwrap(),
-        pinned_typst.file_name().unwrap().to_str().unwrap(),
+        camerata_server::pinned_tools::Artifact::Typst,
         FAKE_TYPST,
     );
     let mark = root.path().join("export-began");

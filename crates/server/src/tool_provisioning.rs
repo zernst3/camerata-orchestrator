@@ -235,17 +235,47 @@ pub(crate) async fn acquire_provision_lock(
     tool: &'static str,
     timeout: Duration,
 ) -> Result<ProvisionLock, ProvisionError> {
+    acquire_provision_lock_with_notice(tooling, tool, timeout, &print_lock_wait_notice).await
+}
+
+/// The line a run prints when another Camerata run holds `tool`'s install lock, so a wait of up
+/// to [`PROVISION_LOCK_TIMEOUT`] is never silent.
+pub(crate) fn lock_wait_notice(tool: &str) -> String {
+    format!("Waiting for another Camerata run to finish installing {tool}.")
+}
+
+/// The product's notice: one line on stderr (the command line) and in the server's log (the app).
+fn print_lock_wait_notice(line: &str) {
+    eprintln!("{line}");
+    tracing::info!("{line}");
+}
+
+/// [`acquire_provision_lock`] with the waiting line handed to `notice`, once, when the lock is
+/// held by another process at the first try. An uncontended lock says nothing.
+pub(crate) async fn acquire_provision_lock_with_notice(
+    tooling: &Path,
+    tool: &'static str,
+    timeout: Duration,
+    notice: &(dyn Fn(&str) + Sync),
+) -> Result<ProvisionLock, ProvisionError> {
     use fs2::FileExt;
 
     tokio::fs::create_dir_all(tooling).await?;
     let path = tooling.join(format!(".{tool}.lock"));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)?;
+    match file.try_lock_exclusive() {
+        Ok(()) => return Ok(ProvisionLock { _file: file }),
+        Err(e) if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            notice(&lock_wait_notice(tool));
+        }
+        Err(e) => return Err(ProvisionError::Io(e)),
+    }
     tokio::task::spawn_blocking(move || {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&path)?;
         let deadline = std::time::Instant::now() + timeout;
         loop {
             match file.try_lock_exclusive() {

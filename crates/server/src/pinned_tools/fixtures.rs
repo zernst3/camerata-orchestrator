@@ -353,6 +353,12 @@ impl FakeTools {
         self.source.serve(url, tampered);
     }
 
+    /// Serve the first half of `artifact`'s file: a download cut short. It fails the checksum.
+    pub fn truncate(&self, artifact: Artifact) {
+        let (url, bytes) = &self.archives[&artifact];
+        self.source.serve(url, bytes[..bytes.len() / 2].to_vec());
+    }
+
     /// The tooling folder.
     pub fn tooling(&self) -> &Path {
         &self.env.tooling
@@ -448,6 +454,11 @@ pub async fn seed_fakes_under_the_real_pins(tooling: &Path) {
             }
         }
         std::fs::write(
+            dir.join(super::fetch::INSTALLED_HASHES),
+            super::fetch::installed_hashes_text(&dir, pin).expect("hash the seeded files"),
+        )
+        .expect("the hash record");
+        std::fs::write(
             dir.join(super::fetch::INSTALL_MARKER),
             super::fetch::marker_text(real, pin),
         )
@@ -497,4 +508,28 @@ pub async fn seed_real_typst_from_archive(tooling: &Path, archive: Vec<u8>) -> P
         "fetched at the pin's URL"
     );
     typst
+}
+
+/// Replace the program `artifact` installs in a seeded `tooling` folder with `body` (a test's own
+/// stand-in), and record its new hash so the install still verifies. Only a test does this on
+/// purpose; in the product a file that no longer hashes to its record is reinstalled.
+pub fn replace_installed_program(tooling: &Path, artifact: Artifact, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let real = pins::pins(artifact);
+    let platform = Platform::current().unwrap_or(Platform::LinuxX64);
+    let pin = real
+        .for_platform(platform)
+        .expect("the real pins cover every platform");
+    let dir = super::fetch::install_dir(tooling, real);
+    let entry = dir.join(pin.files[0]);
+    let _ = std::fs::remove_file(&entry);
+    std::fs::write(&entry, body).expect("write the stand-in");
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755))
+        .expect("make the stand-in executable");
+    std::fs::write(
+        dir.join(super::fetch::INSTALLED_HASHES),
+        super::fetch::installed_hashes_text(&dir, pin).expect("hash the stand-in"),
+    )
+    .expect("the hash record");
+    entry
 }
