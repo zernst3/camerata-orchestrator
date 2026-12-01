@@ -210,7 +210,7 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
 
     // Every folder that may hold run state: the one in use, the other default folder and the
     // move's staging folder (issue 342), so nothing an interrupted move left is missed.
-    let state_dirs = state.storage_roots.state_dirs();
+    let state_dirs = checked_state_dirs(state.storage_roots.state_dirs(), &mut steps);
 
     // The CLI's cache and ledger, keyed by the canonical checkout path (computed now, while the
     // checkout still exists).
@@ -414,6 +414,39 @@ fn file_step(kind: PurgedKind, path: PathBuf, root: &Path) -> PurgeStep {
     }
 }
 
+/// The state folders the purge may read and remove under. The first (the one in use) is always
+/// kept. Another folder that is a link, or that sits inside the first by name (the move's staging
+/// folder) but resolves outside it, is its own root: every later check would compare against the
+/// link's target and pass. It is dropped and recorded as a refused step, so nothing under it is
+/// removed and the record says so.
+fn checked_state_dirs(dirs: Vec<PathBuf>, steps: &mut Vec<PurgeStep>) -> Vec<PathBuf> {
+    let first = dirs.first().cloned();
+    let real_first = first.as_ref().and_then(|f| f.canonicalize().ok());
+    let mut kept = Vec::with_capacity(dirs.len());
+    for (i, dir) in dirs.into_iter().enumerate() {
+        if i > 0 {
+            let is_link = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink());
+            let inside_by_name = first.as_ref().is_some_and(|f| dir.starts_with(f));
+            let escapes = inside_by_name
+                && match (dir.canonicalize().ok(), &real_first) {
+                    (Some(real), Some(root)) => !real.starts_with(root),
+                    _ => false,
+                };
+            if is_link || escapes {
+                let why = if is_link {
+                    "a link, not a folder: not followed"
+                } else {
+                    "resolves outside the state folder: not removed"
+                };
+                steps.push(refused_step(PurgedKind::ScanMirror, dir, why.to_string()));
+                continue;
+            }
+        }
+        kept.push(dir);
+    }
+    kept
+}
+
 fn refused_step(kind: PurgedKind, path: PathBuf, why: String) -> PurgeStep {
     PurgeStep {
         item: PurgedItem {
@@ -582,11 +615,22 @@ fn collapse_untraceable(items: Vec<PurgedItem>) -> Vec<PurgedItem> {
         )
     } else {
         let left = copies.iter().filter(|i| !i.outcome.is_clear()).count();
-        (
-            format!("{count} untraceable working copies, {left} not removed"),
+        // Only live scans left: skipped on purpose, not a failure.
+        let only_live = copies
+            .iter()
+            .all(|i| i.outcome.is_clear() || matches!(i.outcome, PurgeOutcome::Skipped { .. }));
+        let outcome = if only_live {
+            PurgeOutcome::Skipped {
+                reason: "the scan that made a copy is still running".to_string(),
+            }
+        } else {
             PurgeOutcome::Failed {
                 error: "see the operator's log".to_string(),
-            },
+            }
+        };
+        (
+            format!("{count} untraceable working copies, {left} not removed"),
+            outcome,
         )
     };
     rest.push(PurgedItem {

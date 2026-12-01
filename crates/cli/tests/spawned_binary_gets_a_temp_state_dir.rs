@@ -17,8 +17,13 @@ use std::process::Command;
 
 const STATE: &str = "CAMERATA_STATE_DIR";
 
-/// A line that spawns something other than a Camerata binary says so with this comment.
+/// A line that spawns something other than a Camerata binary says so with this comment. It is
+/// ignored on a spawn whose program is a built binary (see [`refers_to_a_built_binary`]).
 const NOT_OURS: &str = "not a Camerata binary";
+
+/// A spawn of a Camerata binary that leaves the state folder unset ON PURPOSE says so with this
+/// comment, and is accepted only with an `env_remove` of the state variable on the same command.
+const UNSET_ON_PURPOSE: &str = "deliberately unsets the state folder";
 
 /// `assert_cmd`'s spawn of a built binary, split so this file's own source does not hold it.
 const CARGO_BIN: &str = concat!("Command::", "cargo_bin(");
@@ -90,7 +95,10 @@ fn unguarded_spawns(text: &str) -> Vec<usize> {
         };
         let program = line[at + "Command::new(".len()..].trim_start();
         let literal = program.starts_with('"') || program.starts_with("\\\"");
-        let marked = line.contains(NOT_OURS) || (i > 0 && lines[i - 1].contains(NOT_OURS));
+        let near = |marker: &str| line.contains(marker) || (i > 0 && lines[i - 1].contains(marker));
+        // The not-ours marker never hides a built binary; the deliberate-unset marker is checked
+        // against the span below.
+        let marked = near(NOT_OURS) && !refers_to_a_built_binary(line);
         !literal && !marked
     };
     let sites: Vec<usize> = (0..lines.len()).filter(|&i| spawn(i)).collect();
@@ -100,7 +108,8 @@ fn unguarded_spawns(text: &str) -> Vec<usize> {
             .find(|&j| sites.contains(&j) || starts_a_function(lines[j]))
             .unwrap_or(lines.len());
         // The span's code with the spaces taken out, so `.env(` and its name may sit on
-        // different lines. Only `.env(` counts: `.env_remove(` does not set the variable.
+        // different lines. Only `.env(` sets the variable; `.env_remove(` counts only together
+        // with [`UNSET_ON_PURPOSE`].
         let flat: String = lines[site..end]
             .iter()
             .filter(|l| code(l))
@@ -110,7 +119,14 @@ fn unguarded_spawns(text: &str) -> Vec<usize> {
             let arg = flat[at + m.len()..].split(',').next().unwrap_or("");
             arg.contains(STATE) || arg.contains("STATE_DIR_ENV")
         });
-        if !span {
+        let removed = flat.match_indices(".env_remove(").any(|(at, m)| {
+            let arg = flat[at + m.len()..].split(')').next().unwrap_or("");
+            arg.contains(STATE)
+        });
+        let deliberate = (lines[site].contains(UNSET_ON_PURPOSE)
+            || (site > 0 && lines[site - 1].contains(UNSET_ON_PURPOSE)))
+            && removed;
+        if !span && !deliberate {
             out.push(site + 1);
         }
     }
@@ -139,7 +155,8 @@ fn every_spawn_of_a_built_binary_sets_a_state_folder() {
         offenders.is_empty(),
         "these spawns may start a built binary without `{STATE}` on the same command, so it \
          would resolve (and move) the real state folders of the machine running the tests. Set \
-         it, or mark a spawn of another program with `// {NOT_OURS}`:\n{}",
+         it, mark a spawn of another program with `// {NOT_OURS}`, or one that unsets it on purpose \
+         with `// {UNSET_ON_PURPOSE}` and an `env_remove`:\n{}",
         offenders.join("\n")
     );
 }
@@ -197,6 +214,39 @@ fn the_scan_does_not_accept_env_remove_as_setting_the_state_folder() {
     assert_eq!(unguarded_spawns(&removed), vec![2]);
 }
 
+/// Round 5: the "not a Camerata binary" marker is only for a program that is not one. On a spawn
+/// of a built binary it is ignored, so it cannot hide a real spawn. The deliberate-unset marker is
+/// accepted only together with an `env_remove` of the state variable on that same command.
+#[test]
+fn the_markers_cannot_hide_a_real_spawn_of_a_built_binary() {
+    let new = "Command::new";
+    let env = format!("env!(\"CARGO_BIN_EXE_{}\")", "camerata");
+    let unset = UNSET_ON_PURPOSE;
+    // The old marker on a built binary: refused (line 3 is the spawn).
+    let old = format!("fn one() {{\n    // {NOT_OURS}\n    let a = {new}({env}).output();\n}}\n");
+    assert_eq!(unguarded_spawns(&old), vec![3]);
+    let same_line = format!("fn one() {{\n    let a = {new}({env}).output(); // {NOT_OURS}\n}}\n");
+    assert_eq!(unguarded_spawns(&same_line), vec![2]);
+    // The new marker without the removal: refused.
+    let bare = format!("fn two() {{\n    // {unset}\n    let a = {new}({env}).output();\n}}\n");
+    assert_eq!(unguarded_spawns(&bare), vec![3]);
+    // The new marker with the removal on the same command: accepted.
+    let ok = format!(
+        "fn three() {{\n    // {unset}\n    let a = {new}({env})\n        \
+         .env_remove(\"{STATE}\")\n        .output();\n}}\n"
+    );
+    assert_eq!(unguarded_spawns(&ok), Vec::<usize>::new());
+    // The removal of another variable does not count.
+    let other = format!(
+        "fn four() {{\n    // {unset}\n    let a = {new}({env})\n        \
+         .env_remove(\"HOME\")\n        .output();\n}}\n"
+    );
+    assert_eq!(unguarded_spawns(&other), vec![3]);
+    // A program that is not a built binary still takes the old marker.
+    let chrome = format!("fn five() {{\n    // {NOT_OURS}\n    {new}(chrome);\n}}\n");
+    assert_eq!(unguarded_spawns(&chrome), Vec::<usize>::new());
+}
+
 /// The old and new default folders for a home at `home`, as the resolver computes them.
 fn defaults(home: &Path) -> (PathBuf, PathBuf) {
     let old = camerata_api_types::state_dir::cache_dir_for(
@@ -234,7 +284,7 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
         // `diagnose bundle` resolves the runs folder first, then refuses the unknown run. This
         // spawn leaves the state variable unset ON PURPOSE: it tests the harness guard, and its
         // home is a temp folder, so no real folder can be reached.
-        // not a Camerata binary
+        // deliberately unsets the state folder
         let output = Command::new(env!("CARGO_BIN_EXE_camerata"))
             .current_dir(root.path())
             .args(["diagnose", "bundle", "--run", "no-such-run", "--out"])

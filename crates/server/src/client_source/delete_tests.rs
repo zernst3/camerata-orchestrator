@@ -1334,6 +1334,75 @@ async fn a_linked_mirrors_folder_is_never_followed_by_a_delete() {
     );
 }
 
+/// Round 5: the staging folder is a root of its own, so a link there must not become the "state
+/// folder" its contents are checked against. A linked staging folder pointing at a folder outside
+/// the state folder loses nothing: no cache file, no unnamed mirror, no leftover is removed.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_staging_folder_is_never_followed_by_a_delete() {
+    let fx = fixture();
+    let in_use = fx.root.join("cli-state").join("camerata");
+    std::fs::create_dir_all(&in_use).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let [cache, _, _] = repo_state_files_in(outside.path(), &fx.checkout);
+    std::fs::write(&cache, "{}").unwrap();
+    let unnamed = outside.path().join("scan-mirrors/scan-9-9-0");
+    write_file(
+        &unnamed.join("mirror/acme_app"),
+        "src/main.rs",
+        "fn x() {}\n",
+    );
+    let leftover = outside
+        .path()
+        .join(camerata_api_types::state_dir::removal_name("runs"));
+    write_file(&leftover, "r-1/run.json", "{}");
+    let staging = in_use.join(".state-migration-staging");
+    std::os::unix::fs::symlink(outside.path(), &staging).unwrap();
+
+    let record = delete_ok(&fx).await;
+
+    assert!(cache.is_file(), "a cache file was removed through the link");
+    assert!(
+        unnamed.is_dir(),
+        "an unnamed mirror was removed through the link"
+    );
+    assert!(leftover.is_dir(), "a leftover was removed through the link");
+    assert!(
+        record
+            .items
+            .iter()
+            .any(|m| m.path == staging.to_string_lossy()
+                && matches!(m.outcome, PurgeOutcome::Failed { .. })),
+        "the linked staging folder is not recorded as failed: {:?}",
+        record.items
+    );
+}
+
+/// Round 5: a live mirror that names no repository ends in the count item as skipped (with its
+/// reason), not failed: the copy was left on purpose.
+#[tokio::test]
+async fn a_live_unnamed_mirror_is_recorded_as_skipped_not_failed() {
+    let fx = fixture();
+    let in_use = fx.root.join("cli-state").join("camerata");
+    let run_root = in_use.join(format!("scan-mirrors/scan-{}-2-0", std::process::id()));
+    write_file(
+        &run_root.join("mirror/acme_app"),
+        "src/main.rs",
+        "fn x() {}\n",
+    );
+
+    let record = delete_ok(&fx).await;
+
+    assert!(run_root.join("mirror/acme_app/src/main.rs").is_file());
+    let listed = item(&record, PurgedKind::UntraceableCopy);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert!(
+        matches!(&listed[0].outcome, PurgeOutcome::Skipped { reason } if !reason.is_empty()),
+        "{:?}",
+        listed[0]
+    );
+}
+
 /// A link INSIDE a mirror that points outside: the mirror goes, the target stays.
 #[cfg(unix)]
 #[tokio::test]
