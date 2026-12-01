@@ -6308,7 +6308,7 @@ the route and released by the gate, with `carrier` naming B on the second record
   ruling that is not `whole_place` and writes more than one rule (`409 whole_place_required`), and a
   `whole_place` ruling when the place's head or any written row is rated High or Critical (`409
   whole_place_high_severity`, owner ruling 2026-11-30; the message names each such rule with its
-  severity, `SEC-1 (High)`, and says to decide each rule on its own). The one predicate is
+  severity as in `SEC-1 (High)` and says to decide each rule on its own). The one predicate is
   `camerata_api_types::decisions::whole_place_blocked`, and `whole_place_blockers` reads the severity
   from the reviewed report (edits applied), the severity the app shows and the gate reads.
 - **Apply to kept**: a closing place ruling is never applied to a row decided on its own (it would
@@ -6345,8 +6345,8 @@ the route and released by the gate, with `carrier` naming B on the second record
   `cockpit/queue.rs::RulingQuestionView`). A ruling about one rule leaves every carried rule out; a
   whole-place ruling leaves out the High and Critical ones whatever the ticks, and is not offered when
   the head is High or Critical (`may_rule_whole_place`, over `whole_place_blocked`). "Only this rule
-  here" on a head a place decision leaves out (held, needing a decision of its own, or decided on the
-  row itself) is written on that row by name (`BatchPlan::by_name`: a site decision, the ruling its
+  here" on a head a place decision leaves out (one that is held, needs a decision of its own or was
+  decided on the row itself) is written on that row by name (`BatchPlan::by_name`: a site decision, the ruling its
   hold needs), not as a place record that would write nothing.
 
 ### Site key (`crates/api-types/src/site_key.rs`)

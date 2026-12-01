@@ -1130,7 +1130,7 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   rule already ruled out at the place keeps its ruling when you rule on the place again. The server
   refuses a closing place ruling over several rules that does not say it is about the whole place, a
   whole-place ruling over a High or Critical rule or at a place headed by one (the refusal names the
-  rule and its severity), and a whole-place ruling made on anything but a place; the release gate
+  rule and its severity) and a whole-place ruling made on anything but a place; the release gate
   refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
   positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
   own keeps its own decision (decide it by name to change it). Confirm and
