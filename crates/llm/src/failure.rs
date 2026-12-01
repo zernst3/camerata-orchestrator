@@ -134,6 +134,16 @@ pub struct AttemptRecord {
     /// request. Read by kind (`reqwest::Error::is_connect`), never from the message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_sent: bool,
+    /// True when the attempt was a stream that went silent with nothing usable delivered. The
+    /// request reached the provider and may be billed, so the long network wait never sends it
+    /// again (#582). Read by kind, never from the message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stalled: bool,
+    /// True when the request was sent and its reply did not come in time (a timeout after the
+    /// connection was made). It may be billed, so the long network wait never sends it again
+    /// (#582). Read by kind (`reqwest::Error::is_timeout` on a connected request).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply_timeout: bool,
 }
 
 /// The longest message an attempt record keeps.
@@ -537,6 +547,29 @@ pub fn classify_error(e: &anyhow::Error) -> FailureClass {
             }
         }
     }
+}
+
+/// True when `e` is a dropped connection: the last attempt failed to connect or lost its
+/// connection, with no HTTP answer, and it was neither a stream that stalled nor a reply that
+/// timed out after sending (both reached the provider and may be billed). The one test the long
+/// network wait asks before it sends a request again (#582, EM review round 2). Read by kind:
+/// the typed failure's last attempt record, else a `reqwest` error in the chain; an error with
+/// neither (a CLI backend failure, an untyped reset) is read as a dropped connection.
+pub fn is_dropped_connection(e: &anyhow::Error) -> bool {
+    if let Some(last) = call_failure_of(e).and_then(|f| f.attempts.last()) {
+        return last.http_status.is_none() && !last.stalled && !last.reply_timeout;
+    }
+    for c in e.chain() {
+        if let Some(r) = c.downcast_ref::<reqwest::Error>() {
+            if r.is_connect() {
+                return true;
+            }
+            if r.is_timeout() || r.status().is_some() {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// How long the failed call inside `e` took, when it is a typed transport failure that was timed.

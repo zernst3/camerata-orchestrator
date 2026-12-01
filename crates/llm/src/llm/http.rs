@@ -148,7 +148,13 @@ async fn stream_attempt(
     .await;
     let resp = match sent {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => return StreamAttempt::Connect(e.to_string(), e.is_connect()),
+        Ok(Err(e)) => {
+            return StreamAttempt::Connect(
+                e.to_string(),
+                e.is_connect(),
+                e.is_timeout() && !e.is_connect(),
+            )
+        }
         Err(_) => {
             return StreamAttempt::Stalled(format!(
                 "the reply stream went silent for {}s before any answer (set \

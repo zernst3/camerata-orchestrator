@@ -4497,11 +4497,16 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   failure (the model answered and the answer was unusable) is never sent again unchanged. Each
   stage changes the request in its own rounds instead.
 * Above the transport's quick retries sits the long network wait (`crates/llm/src/network_wait.rs`,
-  owner's binding answer 2026-11-30): a call that still fails with a `transport` failure is sent
-  again, the same request, after 30 seconds, then 1, 2, 4 and 8 minutes (`NETWORK_WAIT_STEPS`,
+  owner's binding answer 2026-11-30): a call whose last attempt was a dropped connection (a failed
+  connect or a lost connection with no HTTP answer, `failure::is_dropped_connection`, read from the
+  attempt record by kind) is sent again, the same request, after 30 seconds, then 1, 2, 4 and 8 minutes (`NETWORK_WAIT_STEPS`,
   `NETWORK_WAIT_TOTAL` = 930 seconds, about 15 minutes). A short drop therefore costs minutes and the
-  run carries on by itself with the result of an uninterrupted run. An `auth_or_billing` failure
-  never waits and ends every other call's wait. The wait sits on the run's model seam
+  run carries on by itself with the result of an uninterrupted run. A stalled stream
+  (`AttemptRecord::stalled`) and a reply that timed out after sending (`reply_timeout`) reached the
+  provider and may be billed, so they are never sent again by this wait (the transport retries a
+  stall once); a 5xx answer is the provider answering, so it does not wait either. Each comes back
+  at once and counts toward the outage streak. An `auth_or_billing` failure never waits and ends
+  every other call's wait. The wait sits on the run's model seam
   (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
   check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
   (`agent_finder/api_agent.rs`).

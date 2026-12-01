@@ -1718,11 +1718,13 @@ while the scan runs (the Bombe toggle is in Settings, §17).
 **7. If a part fails: run to completion.** A client deliverable never carries a failed portion.
 Every inspection is saved part by part; failed or unrun parts are retried, not skipped. The rules:
 
-- **A short network drop costs minutes, not the run.** When a call cannot reach the AI service, it
-  waits for the network and sends the same request again: after 30 seconds, then 1, 2, 4 and 8
+- **A short network drop costs minutes, not the run.** When a call cannot connect to the AI service
+  or loses its connection, it waits for the network and sends the same request again: after 30 seconds, then 1, 2, 4 and 8
   minutes, about 15 minutes in all, after the service's own quick retries. When the network is back the run goes on by itself and
   ends with the same result as a run that was never interrupted. A login or billing failure never
-  waits: waiting does not fix a key or a balance.
+  waits: waiting does not fix a key or a balance. A reply that went silent or timed out after the
+  request was sent is not sent again by this wait (the service may already be billing it), and an
+  error answer from the service (a 5xx) does not wait either: each counts toward the outage stop.
 - A part that fails after its retries makes the **run incomplete**. A run that hit an outage (about
   15 minutes with no answer from the AI service while no other call got through, three failed calls
   in a row or a login or billing failure) stops at once and keeps its parts for later: a call that is

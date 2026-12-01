@@ -5,11 +5,15 @@
 //! minutes outlasts them, and before this wait every call in flight then failed, the outage stop
 //! fired, and the run ended with the remaining repos unread.
 //!
-//! [`NetworkWait::run`] sits above those retries. When a call still fails with a transport-class
-//! error (a dropped connection, a timeout, a 5xx), it waits [`NETWORK_WAIT_STEPS`] (30 seconds,
+//! [`NetworkWait::run`] sits above those retries. When a call still fails with a dropped
+//! connection (a failed connect or a lost connection, no HTTP answer:
+//! [`crate::failure::is_dropped_connection`]), it waits [`NETWORK_WAIT_STEPS`] (30 seconds,
 //! then 1, 2, 4 and 8 minutes, [`NETWORK_WAIT_TOTAL`] in all, about 15 minutes) and sends the SAME
 //! request again each time. Owner's binding answer, 2026-11-30.
 //!
+//! * Only a dropped connection waits. A stalled stream and a reply that timed out reached the
+//!   provider and may be billed (the transport retries a stall once, no more), and a 5xx is the
+//!   provider answering: each comes back at once and counts toward the outage streak.
 //! * Only [`FailureClass::Transport`] waits. An auth or billing failure never waits (waiting does
 //!   not fix a key or a balance), and it stops every other call's wait at its next step: one auth
 //!   failure ends the run at once, so a waiting call must not send again after it.
@@ -170,6 +174,11 @@ impl NetworkWait {
                     return Err(e);
                 }
                 _ => return Err(e),
+            }
+            // Only a dropped connection waits: a stalled stream or a reply that timed out may
+            // be billed, and an HTTP answer is the provider answering (EM review round 2).
+            if !crate::failure::is_dropped_connection(&e) {
+                return Err(e);
             }
             if self.is_stopped() || !may_retry() {
                 return Err(e);
@@ -459,6 +468,86 @@ mod tests {
             "a quick retry sent the request again after the stop"
         );
         assert!(waits.is_empty(), "a stopped run waited: {waits:?}");
+    }
+
+    /// A transport failure whose last attempt is `last`.
+    fn transport_after(last: crate::failure::AttemptRecord) -> anyhow::Error {
+        let mut f = LlmCallFailure::new(FailureClass::Transport, "Anthropic API request failed");
+        f.attempts = vec![last];
+        anyhow::Error::new(f)
+    }
+
+    /// Sends and waits for a call that always fails with `make()`.
+    async fn sends_and_waits(make: fn() -> anyhow::Error) -> (u64, Vec<Duration>) {
+        let wait = NetworkWait::new();
+        let sends = AtomicU64::new(0);
+        let (out, waits) = with_recorder(wait.run(
+            || {
+                sends.fetch_add(1, Ordering::SeqCst);
+                async move { Err::<(), _>(make()) }
+            },
+            &|| true,
+        ))
+        .await;
+        assert!(out.is_err());
+        (sends.load(Ordering::SeqCst), waits)
+    }
+
+    /// Only a dropped connection waits for the network (EM review round 2): a stalled stream and
+    /// a reply that timed out reached the provider and may be billed, and the transport already
+    /// retried a stall once, so neither is sent again here; an HTTP answer (a 5xx) is the
+    /// provider answering, not the network being gone.
+    #[tokio::test]
+    async fn a_stall_a_reply_timeout_and_an_http_answer_are_never_waited_out() {
+        let _g = SERIAL.lock().await;
+        let cases: [(&str, fn() -> anyhow::Error); 3] = [
+            ("a stalled stream", || {
+                transport_after(crate::failure::AttemptRecord {
+                    stalled: true,
+                    ..crate::failure::AttemptRecord::default()
+                })
+            }),
+            ("a reply timeout", || {
+                transport_after(crate::failure::AttemptRecord {
+                    reply_timeout: true,
+                    ..crate::failure::AttemptRecord::default()
+                })
+            }),
+            ("an HTTP 503", || {
+                transport_after(crate::failure::AttemptRecord {
+                    http_status: Some(503),
+                    ..crate::failure::AttemptRecord::default()
+                })
+            }),
+        ];
+        for (what, make) in cases {
+            let (sends, waits) = sends_and_waits(make).await;
+            assert_eq!(sends, 1, "{what} was sent again by the network wait");
+            assert!(waits.is_empty(), "{what} waited for the network: {waits:?}");
+        }
+    }
+
+    /// A refused connection and a dropped one still wait and send the same request again.
+    #[tokio::test]
+    async fn a_failed_connect_and_a_dropped_connection_still_wait() {
+        let _g = SERIAL.lock().await;
+        let cases: [(&str, fn() -> anyhow::Error); 3] = [
+            ("a refused connection", || {
+                transport_after(crate::failure::AttemptRecord {
+                    not_sent: true,
+                    ..crate::failure::AttemptRecord::default()
+                })
+            }),
+            ("a dropped connection", || {
+                transport_after(crate::failure::AttemptRecord::default())
+            }),
+            ("an untyped connection reset", transport),
+        ];
+        for (what, make) in cases {
+            let (sends, waits) = sends_and_waits(make).await;
+            assert_eq!(sends, 6, "{what}: the first send and one after each wait");
+            assert_eq!(waits, NETWORK_WAIT_STEPS.to_vec(), "{what}");
+        }
     }
 
     #[tokio::test]

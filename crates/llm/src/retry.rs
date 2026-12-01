@@ -392,7 +392,12 @@ where
                 Ok(resp) if (200..300).contains(&resp.status) => Step::Done(resp),
                 Ok(resp) => non_success_step(resp, record),
                 Err(e) => {
-                    let SendFailure { message, not_sent } = e.into();
+                    let SendFailure {
+                        message,
+                        not_sent,
+                        reply_timeout,
+                    } = e.into();
+                    record.reply_timeout = reply_timeout;
                     record.message = crate::failure::scrub_message(
                         &message,
                         crate::failure::MAX_RECORD_MESSAGE_CHARS,
@@ -466,6 +471,8 @@ type SendFuture = Pin<Box<dyn Future<Output = Result<RawResponse, SendFailure>> 
 pub(crate) struct SendFailure {
     pub message: String,
     pub not_sent: bool,
+    /// The request was sent and its reply timed out (by kind).
+    pub reply_timeout: bool,
 }
 
 impl From<String> for SendFailure {
@@ -473,6 +480,7 @@ impl From<String> for SendFailure {
         Self {
             message,
             not_sent: false,
+            reply_timeout: false,
         }
     }
 }
@@ -507,6 +515,8 @@ where
                     // By kind: a connect failure (refused, DNS, connect timeout) never sent the
                     // request. Any other send error may have.
                     not_sent: e.is_connect(),
+                    // A timeout on a request that connected: sent, and its reply never came.
+                    reply_timeout: e.is_timeout() && !e.is_connect(),
                 }),
             }
         })
@@ -549,9 +559,10 @@ pub(crate) enum StreamAttempt<T> {
     Interrupted(String),
     /// The provider sent an `error` event with no usable text delivered: its type and message.
     Provider { error_type: String, message: String },
-    /// The request failed before any answer; `true` when it failed before a connection was
-    /// made (connect, DNS), so the provider never saw it.
-    Connect(String, bool),
+    /// The request failed before any answer: its message, `true` when it failed before a
+    /// connection was made (connect, DNS), so the provider never saw it, and `true` when it was
+    /// sent and its reply timed out.
+    Connect(String, bool, bool),
 }
 
 /// What a streamed call came to once its retries ran out or it succeeded.
@@ -597,10 +608,14 @@ where
             match sent.await {
                 StreamAttempt::Done(value) => Step::Done(value),
                 StreamAttempt::Status(resp) => non_success_step(resp, record),
-                StreamAttempt::Stalled(m) => transport(RetryReason::StreamStall, m, record),
+                StreamAttempt::Stalled(m) => {
+                    record.stalled = true;
+                    transport(RetryReason::StreamStall, m, record)
+                }
                 StreamAttempt::Interrupted(m) => transport(RetryReason::Network, m, record),
-                StreamAttempt::Connect(m, not_sent) => {
+                StreamAttempt::Connect(m, not_sent, reply_timeout) => {
                     record.not_sent = not_sent;
+                    record.reply_timeout = reply_timeout;
                     transport(RetryReason::Network, m, record)
                 }
                 StreamAttempt::Provider {
@@ -1309,6 +1324,7 @@ mod tests {
                         Err::<RawResponse, _>(SendFailure {
                             message: "error sending request".to_string(),
                             not_sent,
+                            reply_timeout: false,
                         })
                     }
                 },
