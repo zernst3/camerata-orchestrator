@@ -393,7 +393,9 @@ async fn an_intel_mac_is_refused_in_one_line_before_the_estimate_and_any_model_c
         },
     )
     .await;
-    let err = result.err().expect("an Intel Mac is refused");
+    let Err(err) = result else {
+        panic!("an Intel Mac is refused");
+    };
     assert_eq!(
         err,
         camerata_server::pinned_tools::platform::INTEL_MAC_REFUSAL
