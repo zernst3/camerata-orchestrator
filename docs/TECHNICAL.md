@@ -4522,8 +4522,11 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   code of its own.
 * Once the run is incomplete or stopped, no run-wide stage starts
   (`ScanReport::cross_repo_stage_refusal`): the group reviewer and the possible-duplicate check
-  refuse unless every repository's finder and fix text are complete, and an `--internal` export of
-  a stopped run is built only from what finished, with no model call. On a resume, a group review
+  refuse unless every repository's finder and fix text are complete. After an outage stop no
+  export is written at all, `--internal` included (issue #582, EM review round 2): the pipeline
+  saves the run as incomplete before the export phase and returns an outcome with nothing exported
+  (`export_zip_bytes` 0, the summary says "nothing exported"), exit 6; a client run is refused as
+  before. On a resume, a group review
   batch an earlier process submitted over a partial repo set is never absorbed, and every item
   fetched from a stale batch is metered on the ledger and against `--max-cost-usd`, matched or not
   (`stage_batch.rs`, `group_review.rs`).

@@ -685,6 +685,23 @@ async fn a_long_drop_stops_the_run_and_a_resume_reviews_every_repo_once(from: St
     a_long_drop_case(from, test, false).await;
 }
 
+/// The end of a run the outage stop ended (#582): nothing is exported, internal or not (EM review
+/// round 2), it exits 6 with the outage named, and it is saved for `--resume`. Its run id.
+fn stopped_without_export(result: Result<InspectOutcome, InspectError>, export: &Path) -> String {
+    assert!(
+        !export.exists(),
+        "an export was written after the outage stop"
+    );
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(e) => panic!("the stopped internal run ended with an error: {e}"),
+    };
+    assert!(outcome.outage_stopped(), "{:?}", outcome.incomplete_reasons);
+    assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
+    assert_eq!(outcome.export_zip_bytes, 0, "nothing was exported");
+    outcome.run_id.clone().expect("the run was saved")
+}
+
 async fn a_long_drop_case(from: Stage, test: &str, clones: bool) {
     if !typst(test) {
         return;
@@ -702,12 +719,7 @@ async fn a_long_drop_case(from: Stage, test: &str, clones: bool) {
         }),
     );
     let export = ws.export("stopped.zip");
-    let outcome = ws
-        .run(&down, &export)
-        .await
-        .expect("an internal export is written");
-    assert!(outcome.outage_stopped(), "{:?}", outcome.incomplete_reasons);
-    assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
+    let run_id = stopped_without_export(ws.run(&down, &export).await, &export);
     assert!(down.calls_of(from) > 0, "the drop reached the stage");
     assert_eq!(
         down.after_stop(),
@@ -729,15 +741,8 @@ async fn a_long_drop_case(from: Stage, test: &str, clones: bool) {
         0,
         "the possible-duplicate check was called after the outage stop"
     );
-    // The internal export is written from what finished, and says so.
-    assert!(export.exists());
-    let manifest: serde_json::Value =
-        serde_json::from_str(&zip_entry(&export, "manifest.json")).unwrap();
-    assert_eq!(manifest["inspection"]["run_incomplete"], true);
-
     // Saved, with the stop reason in run.json (owner's binding answer, 2026-11-30): the exit code
     // is the plain incomplete one, so run.json is where a script reads why.
-    let run_id = outcome.run_id.clone().expect("the run was saved");
     let record = camerata_server::run_store::read_record(&run_id).expect("run.json");
     assert_eq!(
         record.status,
@@ -804,12 +809,13 @@ async fn a_long_drop_during_the_fix_stage_stops_the_run_before_the_group_review(
     .await;
 }
 
-/// Owner and PO ruling: after a stop, an `--internal` run writes its export marked incomplete,
-/// built ONLY from what already finished; the export step starts no model-calling stage.
+/// Issue #582: once the outage stop fires, no later stage runs, the export included (EM review
+/// round 2: no ruling allows an `--internal` export after a stop). The run is saved, nothing is
+/// exported, internal or not, the command exits 6 and `--resume` finishes it.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn after_an_outage_stop_the_internal_export_makes_no_model_call() {
-    if !typst("after_an_outage_stop_the_internal_export") {
+async fn after_an_outage_stop_no_export_is_written_not_even_an_internal_one() {
+    if !typst("after_an_outage_stop_no_export_is_written") {
         return;
     }
     let clock = ClockGuard::install();
@@ -823,11 +829,13 @@ async fn after_an_outage_stop_the_internal_export_makes_no_model_call() {
         }),
     );
     let export = ws.export("internal.zip");
-    let outcome = ws
-        .run(&llm, &export)
-        .await
-        .expect("an internal export is written");
-    assert!(outcome.outage_stopped());
+    let run_id = stopped_without_export(ws.run(&llm, &export).await, &export);
+    let record = camerata_server::run_store::read_record(&run_id).expect("run.json");
+    assert_eq!(
+        record.status,
+        camerata_server::run_store::RunStatus::Incomplete,
+        "saved for --resume"
+    );
     let answered_before_stop = llm
         .calls
         .lock()
@@ -845,8 +853,6 @@ async fn after_an_outage_stop_the_internal_export_makes_no_model_call() {
         "a model request of some kind reached the provider after the outage stop"
     );
     assert!(answered_before_stop > 0);
-    assert!(export.exists());
-    assert!(zip_entry(&export, "README.txt").contains("INTERNAL INCOMPLETE"));
 }
 
 #[tokio::test]
@@ -894,12 +900,7 @@ async fn an_auth_failure_stops_the_run_without_waiting_for_the_network() {
         }),
     );
     let export = ws.export("auth.zip");
-    let outcome = ws
-        .run(&llm, &export)
-        .await
-        .expect("an internal export is written");
-    assert!(outcome.outage_stopped());
-    assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
+    stopped_without_export(ws.run(&llm, &export).await, &export);
     assert_eq!(clock.now(), 0, "an auth failure waited for the network");
     assert_eq!(llm.calls_of(Stage::GroupReview), 0);
 }
@@ -929,11 +930,7 @@ async fn a_long_drop_in_batch_mode_stops_the_run_and_submits_no_batch_after_the_
     let mut args = ws.args(&export);
     args.batch = true;
     args.realtime = false;
-    let outcome = ws
-        .run_on(&seam, args, control.clone())
-        .await
-        .expect("an internal export is written");
-    assert!(outcome.outage_stopped(), "{:?}", outcome.incomplete_reasons);
+    stopped_without_export(ws.run_on(&seam, args, control.clone()).await, &export);
     assert!(
         !provider.batches.lock().unwrap().is_empty(),
         "the run used the batch path before the drop"

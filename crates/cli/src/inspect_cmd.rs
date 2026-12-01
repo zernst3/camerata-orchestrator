@@ -1919,6 +1919,45 @@ async fn run_inspect_pipeline_as(
             ledger_summary
         };
 
+    // ── After an outage stop, nothing is exported (#582) ─────────────────────────────────
+    // Issue #582: once the outage stop fires, no later stage runs, the export included, and no
+    // ruling allows an `--internal` one (EM review round 2). The run is saved as incomplete with
+    // the stop reason, nothing is written, and the outcome says so: an outage-stopped outcome
+    // never has an export (`InspectOutcome::export_zip_bytes` is 0). It exits 6 and `--resume`
+    // finishes it. A client run is refused below as before (exit 6, nothing written).
+    if report.ledger.is_outage_stopped() && !args.client_engagement {
+        let run_notes = finish_run(
+            store.as_ref(),
+            &report,
+            false,
+            ExportRefusal::Other(
+                "the run stopped because the model provider could not be reached, so nothing \
+                 was exported"
+                    .to_string(),
+            ),
+        );
+        return Ok(InspectOutcome {
+            export_path: args.export,
+            export_zip_bytes: 0,
+            backend: args.backend,
+            batch,
+            actual_usage: report.actual_usage.clone(),
+            findings_count: report.findings.len(),
+            ledger_summary,
+            ledger_path: ledger_file,
+            release_gate: "release gate: not run (nothing was exported)".to_string(),
+            stage_telemetry: report.ledger.stage_telemetry().cloned(),
+            preflight: preflight_text,
+            efficiency: controls.efficiency,
+            cost_cap: report.ledger.cost_cap().cloned(),
+            outage: report.ledger.outage().cloned(),
+            incomplete_reasons: report.incomplete_reasons(),
+            failure_lines,
+            run_id,
+            run_notes,
+        });
+    }
+
     // ── Phase 5: export — the exact `export_product` HTTP handler's assembly ───────────
     // The rules the package carries are the run's own snapshot, read back from the run's folder
     // and verified against its pin exactly as any later export reads them (#560), never the
@@ -2825,10 +2864,18 @@ pub fn format_outcome_report(outcome: &InspectOutcome) -> String {
         .map(|note| format!("run note: {note}\n"))
         .collect();
     format!(
-        "camerata inspect: wrote {} ({} bytes) — backend: {backend_label}, findings: {}\n\
+        "camerata inspect: {} — backend: {backend_label}, findings: {}\n\
          {}\nintegrity ledger: {}\n{}\nefficiency measures: {}\n{cap}{notes}\n{}{telemetry}",
-        outcome.export_path.display(),
-        outcome.export_zip_bytes,
+        // An outage-stopped run exports nothing (#582).
+        if outcome.outage_stopped() {
+            "nothing exported (the run stopped; resume it to finish)".to_string()
+        } else {
+            format!(
+                "wrote {} ({} bytes)",
+                outcome.export_path.display(),
+                outcome.export_zip_bytes
+            )
+        },
         outcome.findings_count,
         outcome.release_gate,
         outcome.ledger_path.display(),
@@ -2842,8 +2889,8 @@ pub fn format_outcome_report(outcome: &InspectOutcome) -> String {
 fn render_outage(outage: &camerata_server::run_health::OutageRecord) -> String {
     format!(
         "RUN STOPPED: {} ({}). This inspection is INCOMPLETE: {} scan pass(es) and {} stage(s) \
-         were never sent (listed under FAILED PASSES as NOT RUN). Run it again when the provider \
-         is reachable.\n",
+         were never sent (listed under FAILED PASSES as NOT RUN), and nothing was exported. Resume \
+         it when the provider is reachable.\n",
         outage.trigger.detail,
         outage.trigger.class.as_str(),
         outage.not_run_passes.len(),

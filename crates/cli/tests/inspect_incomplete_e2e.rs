@@ -3,11 +3,12 @@
 //! spend). Zach, 2026-10-28: "We can't ship a product to anyone that didn't fully run end-to-end
 //! properly."
 //!
-//! * A client run whose model cannot be reached stops (exit 5), writes NO zip, and says why.
+//! * A run whose model cannot be reached stops (exit 6), writes NO zip, client or `--internal`
+//!   (#582: no stage after the stop, the export included), and says why.
 //! * A client run with a part that failed after its retries and its second try is refused
 //!   (exit 6), writes NO zip.
-//! * The same runs with `--internal` write the export marked INTERNAL INCOMPLETE, and the
-//!   release gate refuses that zip.
+//! * The same failed-part run with `--internal` writes the export marked INTERNAL INCOMPLETE, and
+//!   the release gate refuses that zip.
 
 use std::io::Read;
 use std::path::Path;
@@ -194,7 +195,7 @@ fn zip_entry(path: &Path, name: &str) -> String {
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_client_run_whose_provider_is_unreachable_stops_with_exit_5_and_writes_no_zip() {
+async fn a_client_run_whose_provider_is_unreachable_stops_with_exit_6_and_writes_no_zip() {
     if !typst_available("a_client_run_whose_provider_is_unreachable") {
         return;
     }
@@ -226,10 +227,14 @@ async fn a_client_run_with_a_failed_part_is_refused_with_exit_6_and_writes_no_zi
     assert!(!export.exists(), "no zip is written for a client");
 }
 
+/// An `--internal` run whose provider cannot be reached stops like a client run: no export is
+/// written after the outage stop (#582, EM review round 2), and the operator's failure report is
+/// still beside the ledger, never in a zip.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn the_internal_export_of_an_unreachable_run_is_written_marked_and_gate_refused() {
-    if !typst_available("the_internal_export_of_an_unreachable_run") {
+async fn an_internal_run_whose_provider_is_unreachable_writes_no_zip_and_keeps_its_failure_report()
+{
+    if !typst_available("an_internal_run_whose_provider_is_unreachable") {
         return;
     }
     let state = tempfile::tempdir().unwrap();
@@ -238,12 +243,15 @@ async fn the_internal_export_of_an_unreachable_run_is_written_marked_and_gate_re
     // The scripted provider fails instantly: the 120 s outage span is covered in `run_health`.
     let _span = camerata_server::run_health::OutageSpanGuard::set(std::time::Duration::ZERO);
     let (result, export, _out, _repo) = run(Mode::Unreachable, false).await;
-    let outcome = result.expect("an internal export is written");
+    assert!(
+        !export.exists(),
+        "an export was written after the outage stop"
+    );
+    let outcome = result.expect("the stopped internal run ends with its outcome");
     assert!(outcome.outage_stopped());
     assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
-    assert!(export.exists());
-    // The operator's failure report: structured stderr lines, a file next to the ledger, and
-    // nothing of it inside the zip.
+    assert_eq!(outcome.export_zip_bytes, 0, "nothing was exported");
+    // The operator's failure report: structured stderr lines and a file next to the ledger.
     assert!(!outcome.failure_lines.is_empty());
     assert!(outcome.ledger_summary.contains("failure report:"));
     let report_json = outcome
@@ -251,6 +259,28 @@ async fn the_internal_export_of_an_unreachable_run_is_written_marked_and_gate_re
         .to_string_lossy()
         .replace(".ledger.json", ".failures.json");
     assert!(Path::new(&report_json).exists(), "{report_json}");
+}
+
+/// A run with a failed part (not a stop) still writes its `--internal` export, marked INTERNAL
+/// INCOMPLETE, and the release gate refuses that zip.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_internal_export_of_a_run_with_a_failed_part_is_written_marked_and_gate_refused() {
+    if !typst_available("the_internal_export_of_a_run_with_a_failed_part") {
+        return;
+    }
+    let state = tempfile::tempdir().unwrap();
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let (result, export, _out, _repo) = run(Mode::Malformed, false).await;
+    let outcome = result.expect("an internal export is written");
+    assert!(!outcome.outage_stopped());
+    assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
+    assert!(export.exists());
+    // The operator's failure report: structured stderr lines, a file next to the ledger, and
+    // nothing of it inside the zip.
+    assert!(!outcome.failure_lines.is_empty());
+    assert!(outcome.ledger_summary.contains("failure report:"));
     let names =
         camerata_server::release_gate::read_zip_entries(&std::fs::read(&export).unwrap()).unwrap();
     assert!(names.keys().all(|k| !k.contains("failures")), "{names:?}");

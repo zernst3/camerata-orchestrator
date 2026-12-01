@@ -408,7 +408,8 @@ pub struct RunIncomplete {
     pub message: String,
     /// Why the run is incomplete (see [`crate::onboard::ScanReport::incomplete_reasons`]).
     pub reasons: Vec<String>,
-    /// True when an outage stop is among the reasons (the CLI exits 5 rather than 6).
+    /// True when an outage stop is among the reasons (the CLI exits 6 either way; the stop reason
+    /// is in run.json).
     pub outage: bool,
     /// True when the spend limit stopped the run (the CLI exits 4 rather than 6, so a script that
     /// raises the limit and runs again keeps working).

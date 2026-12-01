@@ -108,6 +108,9 @@ fn an_outage_stop_exits_with_the_incomplete_code_and_says_so_in_the_report() {
     let report = format_outcome_report(&o);
     assert!(report.contains("RUN STOPPED"), "{report}");
     assert!(report.contains("INCOMPLETE"), "{report}");
+    // An outage-stopped run exports nothing (#582): the summary never says it wrote a zip.
+    assert!(report.contains("nothing exported"), "{report}");
+    assert!(!report.contains("wrote x.zip"), "{report}");
 }
 
 /// Owner's binding answer (2026-11-30, #582): the outage stop is a plain "incomplete, resume me"
