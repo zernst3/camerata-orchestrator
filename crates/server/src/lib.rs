@@ -2873,7 +2873,8 @@ async fn onboard_audit(
                 Some(state.usage_ledger.clone()),
             );
             // Rule fit (#616), before the group reviewer so a fitted finding is read with its
-            // library rule's group. A failure of it is a note, never a failed part.
+            // library rule's group. A failed judge call is a failed part, and an id left not
+            // judged holds the run until a recheck has had it judged.
             crate::rule_fit::judge::fit_invented_rules(
                 &mut report,
                 &llm,
@@ -3714,7 +3715,8 @@ pub(crate) async fn start_audit_job(
                     run_store.as_ref().map(|s| s.checkpoint_dir()),
                     crate::prompt_frame::with_seed(token_seed, async {
                         // Rule fit (#616), before the group reviewer so a fitted finding is
-                        // read with its library rule's group. A failure is a note.
+                        // read with its library rule's group. A failed judge call is a failed
+                        // part, and an id left not judged holds the run.
                         crate::rule_fit::judge::fit_invented_rules(
                             &mut report,
                             model_seam,

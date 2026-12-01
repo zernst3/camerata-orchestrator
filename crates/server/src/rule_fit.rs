@@ -45,13 +45,16 @@
 //! engine's own match never lands on a checklist rule: the finder had that rule in front of it,
 //! and a name alone does not overrule that.
 //!
-//! # A failed judge call holds the run
+//! # A not judged id holds the run
 //!
-//! An id a judge call failed for is not judged, and the run is incomplete, like any other failed
-//! part (PO ruling on #695): [`judge::FAILED_PASS_NAME`] is on the report's failed parts until a
-//! recheck with `--judge-rule-fits` has asked again and every such id has an answer. An id that
-//! was never asked about (a recheck without the flag, a run saved before rule fit existed) is not
-//! a failed part.
+//! While any finder-named id of a report is recorded not judged, the run is incomplete (PO
+//! ruling on #695): [`not_judged_ids`] feeds [`crate::onboard::ScanReport::incomplete_reasons`],
+//! so the run's status, the report and every export say so, a client export is refused, and the
+//! reason names the way on ([`hold_reason`]: a recheck with `--judge-rule-fits`). It makes no
+//! difference why the id was not judged: a failed call, a recheck without the flag, a rerun with
+//! no stored reply, or a run saved before rule fit existed ([`mark_undecided`] records those
+//! when the run is imported). A failed call is also a failed part of its own
+//! ([`judge::FAILED_PASS_NAME`]), so the failure report carries its attempts.
 
 pub mod judge;
 
@@ -237,6 +240,35 @@ fn subject_words(words: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Polarity words that forbid something (`NO-RAW-SQL`).
+const FORBID_WORDS: &[&str] = &["NO", "NOT", "NEVER", "AVOID", "DONT"];
+/// Polarity words that require something (`REQUIRE-RLS`, `USE-TRANSACTIONS`).
+const REQUIRE_WORDS: &[&str] = &["REQUIRE", "REQUIRED", "MUST", "ALWAYS", "USE"];
+
+/// The polarity words of an id, sorted.
+fn polarity_of(words: &[String]) -> BTreeSet<String> {
+    words
+        .iter()
+        .filter(|w| POLARITY_WORDS.contains(&w.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// Whether an invented id's polarity words can mean the same as a library id's. A made-up id
+/// names the problem and a library id states the rule, so three shapes agree: the same words on
+/// both sides; no polarity word on the invented id against a rule that only forbids (`RAW-SQL`
+/// under `NO-RAW-SQL`); and `MISSING` alone against a rule that only requires (`MISSING-RLS`
+/// under `REQUIRE-RLS`). Anything else can be the opposite meaning (`MISSING-X` is not `NO-X`)
+/// and is never matched by name: the judge reads the findings.
+fn polarity_agrees(invented: &BTreeSet<String>, library: &BTreeSet<String>) -> bool {
+    let all_in = |set: &BTreeSet<String>, words: &[&str]| {
+        !set.is_empty() && set.iter().all(|w| words.contains(&w.as_str()))
+    };
+    invented == library
+        || (invented.is_empty() && all_in(library, FORBID_WORDS))
+        || (invented.len() == 1 && invented.contains("MISSING") && all_in(library, REQUIRE_WORDS))
+}
+
 /// The subject words of an invented id, its `AI` mark left off.
 fn invented_subject(invented_id: &str) -> Vec<String> {
     let mut words = id_words(invented_id);
@@ -389,16 +421,19 @@ fn allowed_rules<'a>(id: &InventedId, corpus: &'a RuleSet) -> Vec<&'a camerata_r
 /// The rule, exactly:
 ///
 /// 1. Take the words of both ids (split at `-`, numbers dropped, the `AI` mark dropped) and leave
-///    out the polarity words ([`POLARITY_WORDS`]).
+///    out the polarity words ([`POLARITY_WORDS`]). The polarity words left out must be able to
+///    mean the same on both sides ([`polarity_agrees`]): `MISSING-X-Y` never matches `NO-X-Y`.
 /// 2. The invented id's words must equal, in order, either all the words of the library id or all
 ///    but its first word. The first word may be left out only for a rule that is not a stack's own
 ///    (`SEC-` and `ARCH-` may be left out; `RUST-` and `SUPABASE-` may not: [`stack_domains`]).
 /// 3. At least [`MIN_MATCH_WORDS`] words must match.
-/// 4. The rule must be one the id may be fitted to ([`allowed_rules`]), must NOT be on the
-///    checklist of a repository holding the rows (the finder had that rule in front of it and
-///    used its own name, and a name alone does not overrule that: only the judge, who reads the
-///    findings, may fit a checklist rule), and its category must not disagree with the rows'
-///    calibration category ([`category_agrees`]; a side with no category is not held to this).
+/// 4. The rule must be one the id may be fitted to ([`allowed_rules`]), must NOT be a rule a
+///    repository holding the rows was checked for (on its checklist, or run there whatever was
+///    selected, as the floor rules are: `checked`, read from the rule ledger). The inspection
+///    had that rule in front of it and the finding was filed under its own name, and a name
+///    alone does not overrule that: only the judge, who reads the findings, may fit such a rule.
+///    Its category must not disagree with the rows' calibration category ([`category_agrees`]; a
+///    side with no category is not held to this).
 /// 5. Exactly one library rule may match. Two is no match.
 ///
 /// Anything looser (a shared topic, a subset of words, a similar title) is left to the judge.
@@ -406,17 +441,33 @@ pub fn engine_fit(
     id: &InventedId,
     corpus: &RuleSet,
     selected: &[SelectedRule],
+    checked: Option<&crate::scan_ledger::ScanLedger>,
 ) -> Option<(String, String)> {
     let want = invented_subject(&id.id);
     if want.len() < MIN_MATCH_WORDS {
         return None;
     }
+    let mut invented_words = id_words(&id.id);
+    if invented_words.first().is_some_and(|w| w == "AI") {
+        invented_words.remove(0);
+    }
+    let invented_polarity = polarity_of(&invented_words);
     let stacks = stack_domains(corpus);
     let on_checklist = checklist_of(id, selected);
+    // A rule the repository was checked for whatever was selected (the rule ledger has it).
+    let ran_there = |rule_id: &str| {
+        checked.is_some_and(|ledger| {
+            id.repos
+                .iter()
+                .any(|repo| ledger.rule_in_repo(rule_id, repo).is_some())
+        })
+    };
     let matches: Vec<&camerata_rules::Rule> = allowed_rules(id, corpus)
         .into_iter()
         .filter(|r| !on_checklist.contains(&r.id_str().to_ascii_uppercase()))
+        .filter(|r| !ran_there(r.id_str()))
         .filter(|r| category_agrees(id, r))
+        .filter(|r| polarity_agrees(&invented_polarity, &polarity_of(&id_words(r.id_str()))))
         .filter(|r| {
             let words = id_words(r.id_str());
             if subject_words(&words) == want {
@@ -502,6 +553,7 @@ pub fn settle_by_engine(
     block: &mut RuleFitBlock,
     corpus: Option<&RuleSet>,
     selected: &[SelectedRule],
+    checked: Option<&crate::scan_ledger::ScanLedger>,
 ) -> Vec<JudgeItem> {
     let Some(corpus) = corpus else {
         return Vec::new();
@@ -511,7 +563,7 @@ pub fn settle_by_engine(
         if block.of(&id.id).is_some_and(RuleFitDecision::is_settled) {
             continue;
         }
-        if let Some((rule_id, reason)) = engine_fit(&id, corpus, selected) {
+        if let Some((rule_id, reason)) = engine_fit(&id, corpus, selected, checked) {
             block.set(RuleFitDecision {
                 invented_id: id.id.clone(),
                 outcome: FitOutcome::Fit,
@@ -605,7 +657,13 @@ pub fn fit_without_judge(
     why_not_asked: &str,
 ) -> Vec<JudgeItem> {
     let mut block = report.ledger.rule_fit().clone();
-    let items = settle_by_engine(&report.findings, &mut block, corpus, selected);
+    let items = settle_by_engine(
+        &report.findings,
+        &mut block,
+        corpus,
+        selected,
+        Some(&report.ledger),
+    );
     mark_not_judged(&mut block, &items, why_not_asked);
     // Nothing left to ask: a failed part an earlier judge call left is settled.
     if items.is_empty() && corpus.is_some() {
@@ -649,6 +707,73 @@ pub(crate) fn finish(report: &mut crate::onboard::ScanReport, block: RuleFitBloc
     if moved && report.tree.is_some() {
         report.attach_tree();
     }
+}
+
+/// The finder-named ids of `report` that are recorded not judged, sorted: the ids whose rows are
+/// still in the report and whose decision on the ledger is not a fit or a no fit.
+pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
+    let block = report.ledger.rule_fit();
+    if block.decisions.iter().all(RuleFitDecision::is_settled) {
+        return Vec::new();
+    }
+    let present: BTreeSet<&str> = report
+        .findings
+        .iter()
+        .filter(|f| is_invented_id(&f.rule_id))
+        .map(|f| f.rule_id.as_str())
+        .collect();
+    block
+        .decisions
+        .iter()
+        .filter(|d| !d.is_settled() && present.contains(d.invented_id.as_str()))
+        .map(|d| d.invented_id.clone())
+        .collect()
+}
+
+/// The words every "not judged" hold carries, so a reader of the reasons can tell it apart. The
+/// hold is on every package of the run (an internal one names it on its cover), so it is worded
+/// without the operator's own terms for rule fit: the rule candidate list is never in a package.
+pub const HOLD_REASON_WORDS: &str = "not compared with the rule library";
+
+/// Why a run with `ids` finder-named ids not judged is not complete, naming the way on. `None`
+/// when every id has a decision.
+pub fn hold_reason(ids: usize) -> Option<String> {
+    (ids > 0).then(|| {
+        let (s, was, them) = if ids == 1 {
+            ("", "was", "it")
+        } else {
+            ("s", "were", "them")
+        };
+        format!(
+            "{ids} problem name{s} the finder made up {was} {HOLD_REASON_WORDS}, so the findings \
+             under {them} may belong to a library rule; run `camerata inspect --recheck-saved \
+             <RUN> --judge-rule-fits` to compare {them}"
+        )
+    })
+}
+
+/// Record every finder-named id of `report` that has no decision at all as not judged, with
+/// `why`. A report saved before rule fit existed has none; this makes what is undecided a fact on
+/// the report, so nothing reads it as judged. Returns how many ids were marked.
+pub fn mark_undecided(report: &mut crate::onboard::ScanReport, why: &str) -> usize {
+    let mut block = report.ledger.rule_fit().clone();
+    let mut marked = 0;
+    let ids: BTreeSet<String> = report
+        .findings
+        .iter()
+        .filter(|f| is_invented_id(&f.rule_id))
+        .map(|f| f.rule_id.clone())
+        .collect();
+    for id in ids {
+        if block.of(&id).is_none() {
+            block.set(not_judged(&id, why));
+            marked += 1;
+        }
+    }
+    if marked > 0 {
+        report.ledger.record_rule_fit(block);
+    }
+    marked
 }
 
 /// How many judge calls `ids` invented ids take: one for every [`judge::IDS_PER_CALL`].

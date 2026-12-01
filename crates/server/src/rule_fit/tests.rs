@@ -234,10 +234,10 @@ fn the_engine_match_is_exact_words_only() {
     let corpus = standard_library();
     let fit = |id: &str| {
         let rows = [row(id, "src/a.rs", 1, "A finding")];
-        engine_fit(&invented_ids(&rows)[0], &corpus, &[]).map(|(rule, _)| rule)
+        engine_fit(&invented_ids(&rows)[0], &corpus, &[], None).map(|(rule, _)| rule)
     };
-    // Polarity words are ignored on both sides, and the first word of a rule that is not a
-    // stack's own may be left out.
+    // Polarity words that mean the same are ignored on both sides, and the first word of a rule
+    // that is not a stack's own may be left out.
     assert_eq!(
         fit("AI-NO-RAW-SQL-CONCAT").as_deref(),
         Some("SEC-NO-RAW-SQL-CONCAT-1")
@@ -247,9 +247,11 @@ fn the_engine_match_is_exact_words_only() {
         Some("SEC-NO-RAW-SQL-CONCAT-1")
     );
     assert_eq!(
-        fit("AI-MISSING-UNBOUNDED-QUERY").as_deref(),
+        fit("AI-UNBOUNDED-QUERY").as_deref(),
         Some("ARCH-UNBOUNDED-QUERY-1")
     );
+    // A polarity word on one side only can turn the meaning round: left to the judge.
+    assert_eq!(fit("AI-MISSING-UNBOUNDED-QUERY"), None);
     // A subset of the words, another order, or an extra word is not a match.
     assert_eq!(fit("AI-SQL-CONCAT"), None);
     assert_eq!(fit("AI-CONCAT-SQL-RAW"), None);
@@ -265,6 +267,124 @@ fn the_engine_match_is_exact_words_only() {
     );
 }
 
+/// Round 2 of #616: the engine's match never reads past polarity words that can mean the
+/// opposite. `MISSING-X` is not `NO-X`; a problem named with no polarity word fits a rule that
+/// forbids it, `MISSING` fits a rule that requires the thing, and anything else is the judge's.
+#[test]
+fn opposite_polarity_words_are_never_matched_by_name() {
+    let corpus = library(&[
+        (
+            "ARCH-NO-RETRY-LOOP-1",
+            "api-layer",
+            "No unbounded retry loop",
+        ),
+        (
+            "ARCH-REQUIRE-REQUEST-TIMEOUT-1",
+            "api-layer",
+            "Every outbound request has a timeout",
+        ),
+    ]);
+    let fit = |id: &str| {
+        let rows = [row(id, "src/a.rs", 1, "A finding")];
+        engine_fit(&invented_ids(&rows)[0], &corpus, &[], None).map(|(rule, _)| rule)
+    };
+    // The same polarity, or a problem named plainly under a rule that forbids it.
+    assert_eq!(
+        fit("AI-NO-RETRY-LOOP").as_deref(),
+        Some("ARCH-NO-RETRY-LOOP-1")
+    );
+    assert_eq!(
+        fit("AI-RETRY-LOOP").as_deref(),
+        Some("ARCH-NO-RETRY-LOOP-1")
+    );
+    // The opposite meaning: a retry loop that is missing is not one the rule forbids.
+    assert_eq!(fit("AI-MISSING-RETRY-LOOP"), None);
+    assert_eq!(fit("AI-REQUIRE-RETRY-LOOP"), None);
+    // A missing timeout is what the rule that requires one is about.
+    assert_eq!(
+        fit("AI-MISSING-REQUEST-TIMEOUT").as_deref(),
+        Some("ARCH-REQUIRE-REQUEST-TIMEOUT-1")
+    );
+    // A timeout named plainly, or forbidden, can be the opposite of requiring one.
+    assert_eq!(fit("AI-REQUEST-TIMEOUT"), None);
+    assert_eq!(fit("AI-NO-REQUEST-TIMEOUT"), None);
+}
+
+/// Round 2 of #616: a stack's own rule is never matched by name from another stack, or from no
+/// stack: its first word says which stack it is for.
+#[test]
+fn a_rule_of_another_stack_is_never_matched_by_name() {
+    let corpus = library(&[
+        (
+            "RUST-NO-UNWRAP-IN-HANDLER-1",
+            "rust",
+            "No unwrap in a request handler",
+        ),
+        (
+            "SUPABASE-NO-SERVICE-KEY-IN-BROWSER-1",
+            "supabase",
+            "The service key never reaches the browser",
+        ),
+    ]);
+    let fit = |id: &str| {
+        let rows = [row(id, "src/a.ts", 1, "A finding")];
+        engine_fit(&invented_ids(&rows)[0], &corpus, &[], None).map(|(rule, _)| rule)
+    };
+    assert_eq!(fit("AI-UNWRAP-IN-HANDLER"), None, "no stack named");
+    assert_eq!(fit("AI-GO-UNWRAP-IN-HANDLER"), None, "another stack");
+    assert_eq!(fit("AI-SERVICE-KEY-IN-BROWSER"), None);
+    assert_eq!(fit("AI-FIREBASE-SERVICE-KEY-IN-BROWSER"), None);
+    assert_eq!(
+        fit("AI-RUST-UNWRAP-IN-HANDLER").as_deref(),
+        Some("RUST-NO-UNWRAP-IN-HANDLER-1")
+    );
+    assert_eq!(
+        fit("AI-SUPABASE-SERVICE-KEY-IN-BROWSER").as_deref(),
+        Some("SUPABASE-NO-SERVICE-KEY-IN-BROWSER-1")
+    );
+}
+
+/// Round 2 of #616: the checklist is not only the selection. A rule the inspection ran in the
+/// repository whatever was selected (a floor rule, on the rule ledger) is excluded from the
+/// engine's match the same way, and is still offered to the judge.
+#[tokio::test]
+async fn a_rule_the_repository_was_checked_for_outside_the_selection_is_not_matched_by_name() {
+    let mut report = report_of(vec![row(
+        "AI-RAW-SQL-CONCAT",
+        "src/a.rs",
+        3,
+        "SQL built from input",
+    )]);
+    report.ledger.record_rule(
+        REPO,
+        "SEC-NO-RAW-SQL-CONCAT-1",
+        crate::scan_ledger::RuleTier::Semantic,
+        true,
+        None,
+        4,
+        0,
+    );
+    let corpus = standard_library();
+    let id = &invented_ids(&report.findings)[0];
+    assert_eq!(
+        engine_fit(id, &corpus, &[], None)
+            .map(|(rule, _)| rule)
+            .as_deref(),
+        Some("SEC-NO-RAW-SQL-CONCAT-1"),
+        "the name matches"
+    );
+    assert_eq!(
+        engine_fit(id, &corpus, &[], Some(&report.ledger)),
+        None,
+        "the rule ran in the repository, so the name alone does not move the finding"
+    );
+    let llm = Scripted::fitting("SEC-NO-RAW-SQL-CONCAT-1");
+    judge(&mut report, &llm, &corpus, &[]).await;
+    assert_eq!(llm.calls(), 1, "the judge was asked");
+    let d = decision(&report, "AI-RAW-SQL-CONCAT");
+    assert_eq!((d.outcome, d.by), (FitOutcome::Fit, FitBy::Model));
+}
+
 #[test]
 fn two_library_rules_that_match_are_no_match() {
     let corpus = library(&[
@@ -272,7 +392,10 @@ fn two_library_rules_that_match_are_no_match() {
         ("ARCH-RAW-SQL-CONCAT-1", "api-layer", "Two"),
     ]);
     let rows = [row("AI-RAW-SQL-CONCAT", "src/a.rs", 1, "A finding")];
-    assert_eq!(engine_fit(&invented_ids(&rows)[0], &corpus, &[]), None);
+    assert_eq!(
+        engine_fit(&invented_ids(&rows)[0], &corpus, &[], None),
+        None
+    );
 }
 
 /// PO ruling on #695: a rule on the repository's checklist is offered to the judge too. The
@@ -310,7 +433,12 @@ async fn a_checklist_rule_is_offered_to_the_judge_and_a_fit_joins_its_found_coun
     let checklist = selected(&["SEC-NO-RAW-SQL-CONCAT-1"]);
     // The engine's own match does not land on a checklist rule, however exact the name.
     assert_eq!(
-        engine_fit(&invented_ids(&report.findings)[0], &corpus, &checklist),
+        engine_fit(
+            &invented_ids(&report.findings)[0],
+            &corpus,
+            &checklist,
+            None
+        ),
         None
     );
     let llm = Scripted::fitting("SEC-NO-RAW-SQL-CONCAT-1");
@@ -370,21 +498,27 @@ fn a_rule_of_another_category_a_rule_a_row_left_and_an_unassessable_rule_are_not
     // The rows' calibration category disagrees with the rule's.
     let mut other = row("AI-RAW-SQL-CONCAT", "src/a.rs", 1, "A finding");
     other.category = Some("secret-exposure".to_string());
-    assert_eq!(engine_fit(&invented_ids(&[other])[0], &corpus, &[]), None);
+    assert_eq!(
+        engine_fit(&invented_ids(&[other])[0], &corpus, &[], None),
+        None
+    );
     // A row was cited to the rule and moved off it.
     let mut left = row("AI-RAW-SQL-CONCAT", "src/a.rs", 1, "A finding");
     left.captures.insert(
         crate::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE.to_string(),
         "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
     );
-    assert_eq!(engine_fit(&invented_ids(&[left])[0], &corpus, &[]), None);
+    assert_eq!(
+        engine_fit(&invented_ids(&[left])[0], &corpus, &[], None),
+        None
+    );
     // A rule the scan cannot assess.
     let mut set = RuleSet::default();
     let mut rule = camerata_rules::bare_rule("PROC-COMMIT-MESSAGE-STYLE-1", "process");
     rule.inspectable = Some(false);
     set.push(rule);
     let rows = [row("AI-COMMIT-MESSAGE-STYLE", "src/a.rs", 1, "A finding")];
-    assert_eq!(engine_fit(&invented_ids(&rows)[0], &set, &[]), None);
+    assert_eq!(engine_fit(&invented_ids(&rows)[0], &set, &[], None), None);
 }
 
 #[test]
@@ -764,8 +898,17 @@ async fn a_rerun_sends_nothing_and_leaves_the_ids_not_judged() {
         decision(&report, "AI-PAGINATION-ABSENT").outcome,
         FitOutcome::NotJudged
     );
-    // Nothing was asked, so nothing failed: a run saved before rule fit existed reruns as before.
+    // Nothing was asked, so no call failed and there is no failed part.
     assert!(report.failed_passes.is_empty());
+    // The ids left not judged still hold the run (round 2 of #616, PO ruling 1 on #695), and the
+    // reason names the way on.
+    let reasons = report.incomplete_reasons();
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r.contains(HOLD_REASON_WORDS) && r.contains("--judge-rule-fits")),
+        "{reasons:?}"
+    );
 }
 
 /// A spend limit already reached stops the stage before any call; the ids are not judged.

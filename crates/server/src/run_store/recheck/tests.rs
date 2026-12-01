@@ -3808,3 +3808,170 @@ async fn the_dry_run_prints_the_expected_judge_calls_and_makes_none() {
     .unwrap();
     assert_eq!(before, after, "nothing was written");
 }
+
+/// Save what a recheck returned the way the command saves it, so the next recheck reads it.
+fn save_rechecked(saved: &Saved, done: Rechecked, refusal: ExportRefusal) {
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
+    store.keep_changes();
+    store.commit_recheck(record).unwrap();
+    finish_run(&store, &report, false, refusal).unwrap();
+}
+
+/// Round 2 of #616 (PO ruling 1 on #695): a CLIENT recheck of a run saved before rule fit
+/// existed, without `--judge-rule-fits`, is refused before anything is asked or written: its
+/// finder-named ids were never judged, and the refusal names the flag that finishes the run.
+/// With the flag the same client recheck goes ahead and the hold is gone.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_client_recheck_without_the_judge_is_refused_while_ids_are_not_judged() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let library = fit_library();
+    let c = ctx(&saved);
+    let llm = fit_judge();
+    let without_flag = RecheckInputs {
+        corpus: Some(&library),
+        ..inputs(&saved, &c, ReaskFlag::Off, true)
+    };
+    let Err(RecheckError::Refused(why)) =
+        recheck_saved_run(&without_flag, Some(&llm), &mut |_| {}).await
+    else {
+        panic!("a client recheck with ids nobody judged is refused");
+    };
+    assert!(
+        why.contains("1 problem name the finder made up was not compared with the rule library"),
+        "{why}"
+    );
+    assert!(why.contains("--judge-rule-fits"), "{why}");
+    assert!(
+        !why.contains("cannot finish"),
+        "the flag finishes it, so the refusal does not say nothing can: {why}"
+    );
+    assert_eq!(llm.calls(), 0, "nothing was asked");
+    // The dry run says the same.
+    let plan = plan_saved_run(&without_flag).await.unwrap();
+    assert!(plan.contains("the recheck would refuse"), "{plan}");
+    assert!(plan.contains("--judge-rule-fits"), "{plan}");
+    // With the flag the client recheck asks about the one id and nothing holds the run.
+    let with_flag = RecheckInputs {
+        judge_rule_fits: true,
+        ..without_flag
+    };
+    let done = recheck_saved_run(&with_flag, Some(&llm), &mut |_| {})
+        .await
+        .expect("the client recheck with the flag goes ahead");
+    assert_eq!(llm.calls(), 1);
+    assert!(
+        done.report.incomplete_reasons().is_empty(),
+        "{:?}",
+        done.report.incomplete_reasons()
+    );
+}
+
+/// Round 2 of #616: ids a recheck leaves not judged show on the run's status and in the report,
+/// not only in the console lines. An internal recheck without the flag goes ahead and records
+/// them; the run then reads as incomplete, its record names the hold and the remedy, an
+/// internal export is marked incomplete with it, and a client export is refused for it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn ids_left_not_judged_show_in_the_run_status_and_the_report() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let library = fit_library();
+    let llm = fit_judge();
+    let done = recheck_fit(&saved, &library, false, &llm)
+        .await
+        .expect("an internal recheck goes ahead");
+    assert_eq!(llm.calls(), 0);
+    let hold = "1 problem name the finder made up was not compared with the rule library, so \
+                the findings under it may belong to a library rule; run `camerata inspect \
+                --recheck-saved <RUN> --judge-rule-fits` to compare it";
+    let reasons = done.report.incomplete_reasons();
+    assert!(reasons.iter().any(|r| r == hold), "{reasons:?}");
+    let marking = crate::report_export::internal_incomplete_marking(
+        &done.report,
+        &crate::report_export::ReportOptions {
+            internal: true,
+            ..Default::default()
+        },
+    )
+    .expect("the internal export is marked incomplete");
+    assert!(marking.contains(hold), "{marking}");
+    let refused = crate::report_export::require_complete_run(
+        &done.report,
+        &crate::report_export::ReportOptions::default(),
+    )
+    .expect_err("a client export is refused");
+    assert!(refused.message.contains(hold), "{}", refused.message);
+    let run_id = saved.run_id.clone();
+    save_rechecked(&saved, done, ExportRefusal::None);
+    let record = read_record(&run_id).unwrap();
+    assert_ne!(record.status, RunStatus::Complete);
+    assert!(
+        record.incomplete_reasons.iter().any(|r| r == hold),
+        "{:?}",
+        record.incomplete_reasons
+    );
+}
+
+/// Round 2 of #616: a run pinned before rule fit existed gets the rule fit model pinned by the
+/// first recheck that asks the judge, so every later recheck asks on that same model, whatever
+/// the project or the flags name then.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_first_judging_recheck_pins_the_rule_fit_model_on_an_older_run() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["pin"]["rule_fit_model"] = serde_json::json!("");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let library = fit_library();
+    // The first recheck names Opus; its judge call fails, so the id is left to ask again.
+    let mut c = ctx(&saved);
+    c.controls.review.rule_fit_model = "claude-opus-5-5".to_string();
+    let llm = Counting::garbage();
+    let first = RecheckInputs {
+        corpus: Some(&library),
+        judge_rule_fits: true,
+        ..inputs(&saved, &c, ReaskFlag::Off, false)
+    };
+    let done = recheck_saved_run(&first, Some(&llm), &mut |_| {})
+        .await
+        .expect("the recheck passes");
+    assert_eq!(
+        done.store.record().pin.unwrap().rule_fit_model,
+        "claude-opus-5-5",
+        "the model asked is pinned"
+    );
+    save_rechecked(&saved, done, ExportRefusal::None);
+    assert_eq!(
+        read_record(&saved.run_id)
+            .unwrap()
+            .pin
+            .unwrap()
+            .rule_fit_model,
+        "claude-opus-5-5"
+    );
+    // The next recheck names the default model and is asked on the pinned one.
+    let llm = fit_judge();
+    let done = recheck_fit(&saved, &library, true, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 1);
+    assert_eq!(llm.models.lock().unwrap().as_slice(), ["claude-opus-5-5"]);
+    assert_eq!(done.report.ledger.rule_fit().model, "claude-opus-5-5");
+}

@@ -318,6 +318,7 @@ async fn run_stage_once(stage: Stage, llm: &dyn LlmPort, meter: &UsageMeter) {
                 &mut crate::rule_fit::RuleFitBlock::default(),
                 Some(&corpus),
                 &[],
+                None,
             );
             assert_eq!(items.len(), 1, "the fixture has one id for the judge");
             let _ = crate::rule_fit::judge::run_judge(

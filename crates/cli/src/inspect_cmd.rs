@@ -1676,7 +1676,8 @@ async fn run_inspect_pipeline_as(
                 store.as_ref().map(|s| s.checkpoint_dir()),
                 camerata_server::prompt_frame::with_seed(token_seed, async {
                     // Rule fit (#616), before the group reviewer so a fitted finding is read with
-                    // its library rule's group. A failure of it is a note, never a failed part.
+                    // its library rule's group. A failed judge call is a failed part, and an id left
+                    // not judged holds the run until a recheck has had it judged.
                     camerata_server::rule_fit::judge::fit_invented_rules(
                         &mut report,
                         model_seam,

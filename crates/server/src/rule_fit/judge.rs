@@ -387,7 +387,13 @@ pub async fn fit_invented_rules(
     feedback: Option<(&crate::transcript::TranscriptStore, &str)>,
 ) -> FitSummary {
     let mut block = report.ledger.rule_fit().clone();
-    let items = super::settle_by_engine(&report.findings, &mut block, corpus, selected);
+    let items = super::settle_by_engine(
+        &report.findings,
+        &mut block,
+        corpus,
+        selected,
+        Some(&report.ledger),
+    );
     if items.is_empty() {
         // Nothing is left to ask: a failed part an earlier attempt left is settled.
         if corpus.is_some() {

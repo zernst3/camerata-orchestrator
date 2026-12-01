@@ -1505,6 +1505,22 @@ impl RunStore {
         self.record().models.hold_finder_model(controls)
     }
 
+    /// Pin the rule fit model on a run whose pin has none (a run started before rule fit existed
+    /// that a recheck has now had judged), so every later recheck asks on the same model. A run
+    /// that already pins one, or has no pin, is left as it is.
+    pub fn pin_rule_fit_model(&self, model: &str) -> Result<(), RunStoreError> {
+        {
+            let mut state = self.lock_state();
+            match state.record.pin.as_mut() {
+                Some(pin) if pin.rule_fit_model.trim().is_empty() && !model.trim().is_empty() => {
+                    pin.rule_fit_model = model.trim().to_string();
+                }
+                _ => return Ok(()),
+            }
+        }
+        self.persist()
+    }
+
     /// [`engine_pin::EnginePin::hold_rule_fit_model`] for this run.
     pub fn hold_rule_fit_model(
         &self,

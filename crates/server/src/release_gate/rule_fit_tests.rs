@@ -58,6 +58,16 @@ fn decision(id: &str, outcome: FitOutcome, rule: &str, reason: &str) -> RuleFitD
 /// The clean one-row report plus three finder-named findings: one fitted, one with no fit, one
 /// not judged, with their decisions recorded and applied as the stage does.
 fn report_with_rule_fits() -> ScanReport {
+    report_with(true)
+}
+
+/// [`report_with_rule_fits`] with every id judged: the not judged finding and its decision left
+/// out, so the run is complete and a client package may be made of it.
+fn judged_report_with_rule_fits() -> ScanReport {
+    report_with(false)
+}
+
+fn report_with(not_judged: bool) -> ScanReport {
     let mut report = scan_report();
     report.findings.extend([
         row(
@@ -79,6 +89,9 @@ fn report_with_rule_fits() -> ScanReport {
             "Retries have no backoff",
         ),
     ]);
+    if !not_judged {
+        report.findings.retain(|f| f.rule_id != "AI-RETRY-STORM");
+    }
     report.assign_site_keys();
     let mut block = RuleFitBlock::default();
     block.set(decision(
@@ -93,12 +106,14 @@ fn report_with_rule_fits() -> ScanReport {
         "",
         NO_FIT_REASON,
     ));
-    block.set(decision(
-        "AI-RETRY-STORM",
-        FitOutcome::NotJudged,
-        "",
-        NOT_JUDGED_REASON,
-    ));
+    if not_judged {
+        block.set(decision(
+            "AI-RETRY-STORM",
+            FitOutcome::NotJudged,
+            "",
+            NOT_JUDGED_REASON,
+        ));
+    }
     block.calls = 1;
     block.model = "claude-sonnet-5-5".to_string();
     crate::rule_fit::finish(&mut report, block);
@@ -150,10 +165,10 @@ fn the_fixture_has_a_fit_a_no_fit_and_a_not_judged_id() {
 /// Done-when 4: the counts check balances, and the gate releases the package.
 #[test]
 fn the_counts_check_balances_on_a_package_with_fitted_and_unfitted_rows() {
-    let package = package_of(report_with_rule_fits(), client_options());
+    let package = package_of(judged_report_with_rule_fits(), client_options());
     let report_json = package.report_json.clone();
     assert_eq!(
-        report_json.counts.problems.total, 4,
+        report_json.counts.problems.total, 3,
         "anti-vacuity: every row counts"
     );
     let released = release(package).expect("the package clears the gate");
@@ -227,7 +242,14 @@ fn nothing_of_the_rule_candidate_list_is_in_a_released_package() {
             internal,
             ..client_options()
         };
-        let package = package_of(report_with_rule_fits(), options);
+        // A client package is made only of a run with every id judged (round 2 of #616); the
+        // internal one carries the not judged id too, and is marked incomplete for it.
+        let report = if internal {
+            report_with_rule_fits()
+        } else {
+            judged_report_with_rule_fits()
+        };
+        let package = package_of(report, options);
         let data_json = package.data_json.clone();
         let stem = package.stem.clone();
         let released = if internal {
@@ -341,3 +363,36 @@ fn a_checklist_rule_with_a_fitted_finding_never_reads_clean() {
         "a rule with a finding fitted under it is not healthy"
     );
 }
+
+/// Round 2 of #616 (PO ruling 1 on #695): the release gate refuses a client package of a run with
+/// a finder-named id not judged, naming the reason and the way on, while an internal package is
+/// released and marked incomplete. The hold is worded without the operator's rule fit terms.
+#[test]
+fn a_client_package_with_an_id_not_judged_is_refused_and_an_internal_one_is_marked() {
+    let report = report_with_rule_fits();
+    let hold = crate::rule_fit::hold_reason(1).unwrap();
+    assert!(report.incomplete_reasons().contains(&hold));
+    let Err(refused) = release(package_of(report.clone(), client_options())) else {
+        panic!("a client package of a run with an id not judged is refused");
+    };
+    let why = refused.to_string();
+    assert!(why.contains(crate::rule_fit::HOLD_REASON_WORDS), "{why}");
+    assert!(why.contains("--judge-rule-fits"), "{why}");
+    let internal = ReportOptions {
+        internal: true,
+        ..client_options()
+    };
+    let released = release_internal(package_of(report, internal)).expect("internal is released");
+    let entries = read_zip_entries(&released.bytes).unwrap();
+    let readme = String::from_utf8_lossy(&entries[README_TXT]).to_string();
+    let manifest = String::from_utf8_lossy(&entries[MANIFEST_JSON]).to_string();
+    assert!(
+        readme.contains(crate::INTERNAL_INCOMPLETE_README_LINE),
+        "{readme}"
+    );
+    assert!(
+        manifest.contains(crate::rule_fit::HOLD_REASON_WORDS),
+        "{manifest}"
+    );
+}
+
