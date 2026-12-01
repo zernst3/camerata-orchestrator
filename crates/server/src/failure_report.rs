@@ -448,11 +448,16 @@ pub fn merge_history(previous: &FailureReport, current: &FailureReport) -> Failu
         detail_fallbacks: current.detail_fallbacks.clone(),
         runner_notes: current.runner_notes.clone(),
         judged_not_a_problem: current.judged_not_a_problem.clone(),
-        // A stop stays on record: a batch it could not cancel was billed whatever came after.
-        operator_stop: current
-            .operator_stop
-            .clone()
-            .or_else(|| previous.operator_stop.clone()),
+        // A stop stays on record while the run is still incomplete: a batch it could not cancel
+        // was billed whatever came after. Once a later run completes (no failure left), it is
+        // cleared, or every later report would list it for ever (EM review round 2).
+        operator_stop: current.operator_stop.clone().or_else(|| {
+            if current.unresolved().next().is_some() {
+                previous.operator_stop.clone()
+            } else {
+                None
+            }
+        }),
     }
 }
 
@@ -542,6 +547,39 @@ mod tests {
             ],
             scope_note: false,
         }
+    }
+
+    fn stopped_with_an_uncanceled_batch() -> FailureReport {
+        let mut fr = build(&report_with(vec![failed()]));
+        fr.operator_stop = Some(crate::operator_stop::StopReport {
+            at: "2026-10-28T10:00:00Z".to_string(),
+            canceled: Vec::new(),
+            not_canceled: vec![crate::operator_stop::UncanceledBatch {
+                batch_id: "msgbatch_acme_0".to_string(),
+                error: "Message Batches API HTTP 500".to_string(),
+            }],
+        });
+        fr
+    }
+
+    /// The stop's record (a batch it could not cancel) stays while the run is still incomplete,
+    /// and goes once a later run completes (EM review round 2): kept for ever, it would list a
+    /// batch on every report the project ever writes.
+    #[test]
+    fn a_stop_with_an_uncanceled_batch_is_kept_until_a_later_run_completes() {
+        let stopped = stopped_with_an_uncanceled_batch();
+        let still_failing = merge_history(&stopped, &build(&report_with(vec![failed()])));
+        assert!(
+            still_failing.operator_stop.is_some(),
+            "an incomplete resume keeps the stop's record"
+        );
+        let completed = merge_history(&still_failing, &build(&report_with(Vec::new())));
+        assert!(
+            completed.operator_stop.is_none(),
+            "a complete run still lists the stop: {:?}",
+            completed.operator_stop
+        );
+        assert_eq!(completed.unresolved().count(), 0, "{completed:?}");
     }
 
     fn report_with(passes: Vec<FailedPass>) -> crate::onboard::ScanReport {
