@@ -67,6 +67,7 @@ fn the_opus_recipe_shows_in_the_designed_row_order_with_its_values_selected() {
             "Finder model",
             "Group review model",
             "Fix model",
+            "Rule fit model",
             "Duplicate check model",
             "Clone judge model"
         ]
@@ -114,6 +115,7 @@ fn the_engine_finder_shows_scan_and_calibration_and_not_the_finder_model() {
             "Calibration model",
             "Group review model",
             "Fix model",
+            "Rule fit model",
             "Duplicate check model",
             "Clone judge model"
         ]
@@ -137,6 +139,7 @@ fn every_unset_row_names_its_built_in_default() {
         ("is-model-finder_model", "(not set: Claude Opus 5.5)"),
         ("is-model-group_review", "(not set: Claude Opus 5.5)"),
         ("is-model-fix", "(not set: Claude Haiku 5.5)"),
+        ("is-model-rule_fit", "(not set: Claude Sonnet 5.5)"),
         ("is-model-duplicate_check", "(not set: Claude Sonnet 5.5)"),
         ("is-model-clone_judge", "(not set: Claude Haiku 5.5)"),
     ] {
@@ -168,7 +171,7 @@ fn the_words_are_the_new_ones_and_the_old_labels_are_gone() {
 #[test]
 fn the_hidden_rows_show_marked_as_not_used_after_the_reveal() {
     let html = page("hidden-rows-shown");
-    assert_eq!(row_order(&html).len(), 8, "{html}");
+    assert_eq!(row_order(&html).len(), 9, "{html}");
     assert!(html.contains("not used by the Agent finder"), "{html}");
     assert!(
         !html.contains("Show the 2 rows"),
@@ -300,6 +303,7 @@ fn apply_step(project: &mut Value, step: &str, model: &str) {
         "finder" => ("review", "finder"),
         "finder_model" => ("review", "finder_model"),
         "group_review" => ("review", "group_review_model"),
+        "rule_fit" => ("review", "rule_fit_model"),
         "duplicate_check" => ("review", "dup_check_model"),
         "clone_judge" => ("review", "clone_judge_model"),
         "audit" => ("step_models", "audit"),
@@ -529,6 +533,7 @@ async fn a_new_project_shows_the_recipe_with_no_run_and_no_inspection_result() {
             "Finder model",
             "Group review model",
             "Fix model",
+            "Rule fit model",
             "Duplicate check model",
             "Clone judge model"
         ],
@@ -603,6 +608,7 @@ async fn changing_the_finder_sends_one_write_and_redraws_the_rows_from_the_retur
             "Calibration model",
             "Group review model",
             "Fix model",
+            "Rule fit model",
             "Duplicate check model",
             "Clone judge model"
         ],

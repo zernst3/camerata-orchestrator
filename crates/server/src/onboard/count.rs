@@ -3,7 +3,8 @@
 //! This is the number a quote is priced on, so it must be the inspection's own number. It calls
 //! [`read_local_repo_files`] (gitignore + noise denylist + extension allowlist + the
 //! `git ls-files` union), the single function `audit_repos` reads a repo through, and counts
-//! lines with [`non_blank_lines`], the definition the inspection's volume figures use. Nothing
+//! lines with [`counted_lines`], the one definition of a counted line
+//! ([`COUNTED_LINE_DEFINITION`]) that the inspection's volume figures and the estimate use. Nothing
 //! here re-implements either; a client-side `cloc` differs because it counts generated and
 //! vendored files this filter drops.
 
@@ -15,6 +16,31 @@ use serde::Serialize;
 use super::files::read_local_repo_files;
 use super::propose::{count_source_lines, lang_for_ext, non_blank_lines};
 use super::scope::RepoScope;
+
+/// The one written definition of a counted line (GitHub #336), word for word as the docs state
+/// it. A test holds TECHNICAL, USER_GUIDE, CLIENT_PACKAGE and the README to it.
+pub const COUNTED_LINE_DEFINITION: &str = "A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the estimate, the quote, the report and the site use its number.";
+
+/// The counted lines in the text of one file the inspection reads: the one implementation of
+/// [`COUNTED_LINE_DEFINITION`].
+///
+/// A counted line is a non-blank line in a file the inspection reads. Files it does not read
+/// (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not
+/// counted, even where a deterministic search still covers them (secrets, lockfile advisories).
+/// Comments and test files count, because they are read. `camerata count` is the one
+/// implementation; the estimate, the quote, the report and the site use its number.
+///
+/// Which files are read is [`read_local_repo_files`]; why each other file is not is
+/// [`not_read_groups`]. The report (`propose::count_source_lines`, so `ScanReport::code_lines`),
+/// the escalation budget per 1,000 counted lines (which reads `code_lines`) and the plan a real
+/// run prints (`run_plan::plan`, its ADMISSION lines) count through this function. The Engine
+/// finder's estimate is sized in characters, not lines. The Agent finder's estimate
+/// (`preflight::agent_finder_pieces`) and its per-piece spend ceiling
+/// (`ai_audit::agent_finder::run::piece::lines_of`) count through this function too, and their
+/// rate is fitted on counted lines.
+pub fn counted_lines(content: &str) -> usize {
+    content.lines().filter(|l| !l.trim().is_empty()).count()
+}
 
 /// Counted files and lines for one language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -600,6 +626,97 @@ mod tests {
         assert_eq!(c.not_read[0].files[0].path, "src/alias.rs");
         let text = c.to_text();
         assert!(text.contains("src/alias.rs"), "{text}");
+    }
+
+    /// GitHub #357: a link under an excluded folder and a link of an excluded file type are
+    /// counted as excluded by agreement, not as links; a link the list does not name is still
+    /// listed as a link. A pattern that matches only a link is not reported as matching nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_exclusion_list_names_is_counted_as_excluded_by_agreement() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "src/main.rs", "fn main() {}\n\nfn a() {}\n");
+        write(dir.path(), "db/schema.sql", "select 1;\n");
+        std::fs::create_dir_all(dir.path().join("seeds")).unwrap();
+        std::os::unix::fs::symlink("../src/main.rs", dir.path().join("seeds/alias.rs")).unwrap();
+        std::os::unix::fs::symlink("schema.sql", dir.path().join("db/alias.sql")).unwrap();
+        std::os::unix::fs::symlink("main.rs", dir.path().join("src/alias.rs")).unwrap();
+        let c = count_repo(dir.path(), &scope_of(&["demo/seeds/**", "demo/**/*.sql"])).unwrap();
+        assert_eq!((c.total_files, c.total_lines), (1, 2));
+        let reasons: Vec<(&str, Vec<&str>)> = c
+            .not_read
+            .iter()
+            .map(|g| {
+                (
+                    g.reason.as_str(),
+                    g.files.iter().map(|f| f.path.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                (
+                    "excluded by agreement",
+                    vec!["db/alias.sql", "db/schema.sql", "seeds/alias.rs"]
+                ),
+                (
+                    "a symbolic link; what it points to is not read through it",
+                    vec!["src/alias.rs"]
+                ),
+            ]
+        );
+        assert!(
+            c.unmatched_patterns.is_empty(),
+            "{:?}",
+            c.unmatched_patterns
+        );
+    }
+
+    /// GitHub #360: on Linux a file name that is not UTF-8 is named as not read, in one group,
+    /// and is not counted. It is never both read and named.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_utf8_is_named_as_not_read_once_and_not_counted() {
+        use std::os::unix::ffi::OsStrExt;
+        for in_git in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), "src/main.rs", "fn main() {}\n\nfn a() {}\n");
+            std::fs::write(
+                dir.path()
+                    .join("src")
+                    .join(std::ffi::OsStr::from_bytes(b"caf\xe9.rs")),
+                "fn b() {}\nfn c() {}\n",
+            )
+            .unwrap();
+            if in_git {
+                git(dir.path(), &["init", "-q"]);
+                git(dir.path(), &["add", "."]);
+            }
+            let c = count_repo(dir.path(), &RepoScope::none()).unwrap();
+            assert_eq!(
+                (c.total_files, c.total_lines),
+                (1, 2),
+                "only main.rs is read and counted (git: {in_git})"
+            );
+            let named: Vec<(&str, &str)> = c
+                .not_read
+                .iter()
+                .flat_map(|g| {
+                    g.files
+                        .iter()
+                        .map(move |f| (g.reason.as_str(), f.path.as_str()))
+                })
+                .collect();
+            assert_eq!(
+                named,
+                [(
+                    "a file name that is not UTF-8 text; the file is not read",
+                    "src/caf\\xE9.rs"
+                )],
+                "git: {in_git}"
+            );
+        }
     }
 
     /// V1 item 32: generated files are listed (count, lines and each path) and are not in the

@@ -31,6 +31,10 @@ struct PlantsMissingFile {
 #[async_trait]
 impl LlmPort for PlantsMissingFile {
     async fn complete(&self, _req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&_req) {
+            return Ok(reply);
+        }
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
@@ -55,6 +59,10 @@ impl LlmPort for PlantsMissingFile {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)

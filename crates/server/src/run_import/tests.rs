@@ -1617,3 +1617,97 @@ fn the_import_hint_for_a_pre_flag_run_whose_recheck_is_refused_names_the_real_ne
         "{text}"
     );
 }
+
+/// Rule fit (#616): a finder-named row with a fit, one with no fit and the run's decisions.
+fn report_with_rule_fit() -> (ScanReport, crate::rule_fit::RuleFitBlock) {
+    use crate::rule_fit::{FitBy, FitOutcome, RuleFitBlock, RuleFitDecision};
+    let mut report = fixture_report();
+    report
+        .findings
+        .push(row("AI-RAW-SQL-CONCAT", "src/r.rs", 5, "high"));
+    report
+        .findings
+        .push(row("AI-PAGINATION-ABSENT", "src/l.rs", 9, "medium"));
+    let mut block = RuleFitBlock::default();
+    block.set(RuleFitDecision {
+        invented_id: "AI-RAW-SQL-CONCAT".to_string(),
+        outcome: FitOutcome::Fit,
+        rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+        reason: "invented id AI-RAW-SQL-CONCAT matches library rule SEC-NO-RAW-SQL-CONCAT-1"
+            .to_string(),
+        by: FitBy::Engine,
+        model: String::new(),
+        effort: String::new(),
+    });
+    block.set(RuleFitDecision {
+        invented_id: "AI-PAGINATION-ABSENT".to_string(),
+        outcome: FitOutcome::NoFit,
+        rule_id: String::new(),
+        reason: "no listed rule is about this".to_string(),
+        by: FitBy::Model,
+        model: "claude-sonnet-5-5".to_string(),
+        effort: "medium".to_string(),
+    });
+    block.calls = 1;
+    block.model = "claude-sonnet-5-5".to_string();
+    block.effort = "medium".to_string();
+    crate::rule_fit::apply(&mut report.findings, &block);
+    report.ledger.record_rule_fit(block.clone());
+    (report, block)
+}
+
+/// Round 2 of #616: a run that carries rule fit fields (decisions on the ledger, the fit and its
+/// reason on the rows, the rule fit model on the pin) imports, and the app keeps all of it.
+#[test]
+fn a_run_that_carries_rule_fit_decisions_imports_with_them() {
+    let (report, block) = report_with_rule_fit();
+    let mut record = run_record_json(RUN);
+    record["pin"]["rule_fit_model"] = serde_json::json!("claude-sonnet-5-5");
+    let folder = run_folder_with(&record, None);
+    crate::run_store::write_report(&folder.dir.join(REPORT_FILE), &report.seal()).unwrap();
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&folder.dir)).expect("the run imports");
+    assert_eq!(done.findings, 7);
+    let entries = app.state.inspections.list(&app.project_id);
+    let stored = &entries[0].report;
+    assert_eq!(stored.ledger.rule_fit(), &block);
+    let fitted = stored
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "AI-RAW-SQL-CONCAT")
+        .expect("the row keeps its own id");
+    assert_eq!(
+        crate::rule_fit::fitted_rule(fitted),
+        Some("SEC-NO-RAW-SQL-CONCAT-1")
+    );
+    assert!(stored.incomplete_reasons().is_empty());
+}
+
+/// Round 2 of #616: a run saved before rule fit existed imports with its finder-named ids
+/// recorded not judged, so the app reads the inspection as held until a recheck judges them.
+#[test]
+fn a_run_saved_before_rule_fit_imports_with_its_ids_recorded_not_judged() {
+    let mut report = fixture_report();
+    report
+        .findings
+        .push(row("AI-PAGINATION-ABSENT", "src/l.rs", 9, "medium"));
+    let folder = saved_run(report);
+    let app = app();
+    import_cli_run(&app.state, &request(&folder.dir)).expect("the run imports");
+    let entries = app.state.inspections.list(&app.project_id);
+    let stored = &entries[0].report;
+    let d = stored
+        .ledger
+        .rule_fit()
+        .of("AI-PAGINATION-ABSENT")
+        .expect("the id is recorded");
+    assert_eq!(d.outcome, crate::rule_fit::FitOutcome::NotJudged);
+    assert!(
+        stored
+            .incomplete_reasons()
+            .iter()
+            .any(|r| r.contains("--judge-rule-fits")),
+        "{:?}",
+        stored.incomplete_reasons()
+    );
+}

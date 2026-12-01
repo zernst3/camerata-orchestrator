@@ -80,6 +80,10 @@ impl Scripted {
     }
 
     fn answer(&self, req: &LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits", on the batch path too.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(req) {
+            return Ok(reply);
+        }
         let (kind, _repo, files) = classify(req);
         let down = *self.down.lock().unwrap();
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -217,6 +221,10 @@ fn first_lines_of_framed_files(prompt: &str) -> BTreeMap<String, (usize, String)
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.answer(&req)
     }
     async fn complete_streaming(
@@ -224,6 +232,10 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.answer(&req)?;
         on_delta(&r.text);
         Ok(r)
@@ -347,6 +359,7 @@ fn args(repos: &[&Path], names: &[&str], export: &Path) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,

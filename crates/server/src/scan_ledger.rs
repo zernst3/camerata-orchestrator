@@ -681,6 +681,13 @@ pub struct ScanLedger {
         skip_serializing_if = "crate::possible_duplicate::check::DuplicateChecks::is_empty"
     )]
     duplicate_checks: crate::possible_duplicate::check::DuplicateChecks,
+    /// The rule fit decisions (#616): for each finder-named id, the library rule it fits, no fit,
+    /// or not judged. Operator-only; a ledger saved before rule fit existed has none.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::rule_fit::RuleFitBlock::is_empty"
+    )]
+    rule_fit: crate::rule_fit::RuleFitBlock,
 }
 
 /// The agent finder's coverage for one repository: one record for each piece.
@@ -1876,6 +1883,21 @@ impl ScanLedger {
     /// The possible-duplicate check's stored answers (empty when it did not run).
     pub fn duplicate_checks(&self) -> &crate::possible_duplicate::check::DuplicateChecks {
         &self.duplicate_checks
+    }
+
+    /// The rule ledger's entry for `rule_id` in `repo`, when the repository was checked for it.
+    pub fn rule_in_repo(&self, rule_id: &str, repo: &str) -> Option<&RuleLedgerEntry> {
+        self.rules.get(&(rule_id.to_string(), repo.to_string()))
+    }
+
+    /// Record the rule fit decisions (#616). Overwrites: one run, one record.
+    pub fn record_rule_fit(&mut self, block: crate::rule_fit::RuleFitBlock) {
+        self.rule_fit = block;
+    }
+
+    /// The rule fit decisions (empty when rule fit never ran).
+    pub fn rule_fit(&self) -> &crate::rule_fit::RuleFitBlock {
+        &self.rule_fit
     }
 
     /// Record the scan's per-stage cost telemetry. Overwrites: one scan, one record.

@@ -902,6 +902,7 @@ enum ReviewModelStep {
     DuplicateCheck,
     FinderModel,
     CloneJudge,
+    RuleFit,
 }
 
 impl ReviewModelStep {
@@ -910,14 +911,15 @@ impl ReviewModelStep {
             "duplicate_check" => Some(Self::DuplicateCheck),
             "finder_model" => Some(Self::FinderModel),
             "clone_judge" => Some(Self::CloneJudge),
+            "rule_fit" => Some(Self::RuleFit),
             _ => None,
         }
     }
 }
 
 /// Set (or clear) one of the project's review-setting models: the possible-duplicate check
-/// (`duplicate_check`), the agent finder (`finder_model`) or the clone judge (`clone_judge`) on
-/// the step-models route. The other review settings are kept as they are. A blank model clears
+/// (`duplicate_check`), the agent finder (`finder_model`), the clone judge (`clone_judge`) or the
+/// rule fit judge (`rule_fit`) on the step-models route. The other review settings are kept as they are. A blank model clears
 /// the setting, so the built-in default applies again.
 fn set_review_model(
     state: &AppState,
@@ -934,6 +936,7 @@ fn set_review_model(
         ReviewModelStep::DuplicateCheck => settings.dup_check_model = model,
         ReviewModelStep::FinderModel => settings.finder_model = model,
         ReviewModelStep::CloneJudge => settings.clone_judge_model = model,
+        ReviewModelStep::RuleFit => settings.rule_fit_model = model,
     }
     match state.projects.set_review_settings(id, settings) {
         Some(Ok(p)) => Json(serde_json::json!({ "ok": true, "project": p })),

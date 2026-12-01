@@ -54,6 +54,10 @@ struct NoModel;
 #[async_trait]
 impl LlmPort for NoModel {
     async fn complete(&self, _req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&_req) {
+            return Ok(reply);
+        }
         panic!("the Firebase acceptance scan must make no model call");
     }
 
@@ -62,6 +66,11 @@ impl LlmPort for NoModel {
         req: LlmRequest,
         _on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            _on_delta(&reply.text);
+
+            return Ok(reply);
+        }
         self.complete(req).await
     }
 

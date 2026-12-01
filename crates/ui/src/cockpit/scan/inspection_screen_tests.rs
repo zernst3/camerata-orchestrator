@@ -197,6 +197,7 @@ impl Respond for StepModelsReply {
             "calibration" => ("step_models", "calibration"),
             "fix" => ("step_models", "fix"),
             "group_review" => ("review", "group_review_model"),
+            "rule_fit" => ("review", "rule_fit_model"),
             "duplicate_check" => ("review", "dup_check_model"),
             "clone_judge" => ("review", "clone_judge_model"),
             other => panic!("unknown step {other}"),
@@ -256,7 +257,8 @@ pub(super) async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, Shar
             "repo": "me/api", "files": 10, "code_chars": 4000,
             "agent_finder": {
                 "pieces": 3, "lines": 900, "joints_calls": 1,
-                "expected_usd": 4.2, "low_usd": 2.52, "high_usd": 7.56
+                "expected_usd": 4.2, "low_usd": 2.52, "high_usd": 7.56,
+                "less_certain": true
             }
         }])),
         Sizes::Failed => ResponseTemplate::new(500),
@@ -471,15 +473,24 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
         "{estimate}"
     );
     assert!(estimate.contains("about $4.20"), "{estimate}");
-    // The figure is not priced from the Finder model, and the screen names the model it is not
-    // priced for. No range is shown.
+    // The figure is priced for the Finder model, and the screen names it. The server marked the
+    // figure less certain for that model (GitHub #715), and the screen says so. No range is shown.
     assert!(
-        estimate.contains("Not priced for Claude Opus 5.5"),
+        estimate.contains("Priced for Claude Opus 5.5 at its API prices."),
+        "{estimate}"
+    );
+    assert!(
+        estimate.contains("Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates."),
         "{estimate}"
     );
     assert!(!estimate.contains("most likely"), "{estimate}");
     assert!(estimate.contains("3 pieces, 1 joints call"), "{estimate}");
     assert!(estimate.contains("Other stages are extra."), "{estimate}");
+    // GitHub #336: the label shows its basis.
+    assert!(
+        estimate.contains("At API prices. The finder stage is not batched"),
+        "{estimate}"
+    );
     for engine in ["pass(es)", "rule(s)", "tokens"] {
         assert!(!estimate.contains(engine), "{engine}: {estimate}");
     }
@@ -551,6 +562,38 @@ async fn an_engine_project_shows_run_mode_a_free_full_inspection_and_its_own_est
         "{estimate}"
     );
     assert!(!estimate.contains("finder stage"), "{estimate}");
+    // GitHub #336: the label shows its basis, API prices with the batch discount for the default
+    // mode on the API backend.
+    assert!(
+        estimate.contains("At API prices with prompt caching. The batch discount is applied"),
+        "{estimate}"
+    );
+}
+
+/// GitHub #336: on the CLI backend the Engine figure is still at API prices, and the label says
+/// the run is real time (that backend cannot batch), never that the batch discount is applied.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_cli_backend_engine_estimate_is_at_api_prices_and_says_the_run_is_real_time() {
+    let (server, shared) = stub_server("engine", Sizes::Back).await;
+    {
+        let mut project = shared.0.lock().unwrap();
+        project["backend"] = json!("cli");
+        project["client_engagement"] = json!(false);
+    }
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(900).await;
+    let estimate = visible_text(&block(&screen.html(), "inspection-estimate"));
+    assert!(estimate.contains("Estimated cost"), "{estimate}");
+    assert!(
+        estimate.contains("At API prices with prompt caching. The run is real time"),
+        "{estimate}"
+    );
+    assert!(
+        !estimate.contains("batch discount is applied"),
+        "{estimate}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -925,7 +968,7 @@ const AGENT_HELP: [(&str, &str, &str); 5] = [
     (
         "estimate",
         "About The cost estimate",
-        "at fixed rates taken from earlier runs",
+        "Earlier runs show how much model work a piece of that size takes",
     ),
 ];
 

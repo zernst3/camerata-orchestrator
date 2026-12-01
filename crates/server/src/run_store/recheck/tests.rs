@@ -496,6 +496,7 @@ fn inputs<'a>(saved: &'a Saved, c: &'a Ctx, reask: ReaskFlag, client: bool) -> R
         client_engagement: client,
         ledger_file: &saved.ledger_file,
         reask,
+        judge_rule_fits: false,
     }
 }
 
@@ -3560,3 +3561,606 @@ async fn a_saved_run_missing_a_non_secret_floor_rule_is_still_searched() {
         plan_secret_search(&inputs(&saved, &c, ReaskFlag::Off, false), &record, &report).await;
     assert!(matches!(step, SecretStep::Planned(_)));
 }
+
+// ── Rule fit (#616) ──────────────────────────────────────────────────────────────────────────
+
+/// A made-up library: one rule the engine's match finds by name, one only a judge can pick.
+fn fit_library() -> camerata_rules::RuleSet {
+    let mut set = camerata_rules::RuleSet::default();
+    for (id, domain, title) in [
+        (
+            "SEC-NO-RAW-SQL-CONCAT-1",
+            "universal",
+            "No SQL built by string concatenation",
+        ),
+        (
+            "ARCH-UNBOUNDED-QUERY-1",
+            "api-layer",
+            "Every list query has a limit",
+        ),
+    ] {
+        let mut rule = camerata_rules::bare_rule(id, domain);
+        rule.title = title.to_string();
+        set.push(rule);
+    }
+    set
+}
+
+/// Two findings the finder named itself, added to the saved report the way an older build left
+/// them: no fit, no place in the tree, no site key.
+fn add_finder_named_rows(saved: &Saved) {
+    let dir = crate::run_store::runs_dir().join(&saved.run_id);
+    edit_saved_findings(&dir, |rows| {
+        for (rule, path, line, headline) in [
+            (
+                "AI-RAW-SQL-CONCAT",
+                "src/db/report.ts",
+                4,
+                "SQL built from input",
+            ),
+            (
+                "AI-PAGINATION-ABSENT",
+                "src/db/list.ts",
+                9,
+                "The list query returns every row",
+            ),
+        ] {
+            let row = Finding {
+                repo: REPO.to_string(),
+                path: path.to_string(),
+                line,
+                rule_id: rule.to_string(),
+                severity: "medium".to_string(),
+                snippet: format!("query_at_{line}()"),
+                detail: format!(
+                    "{headline}{}It is reachable from the public handler.",
+                    crate::ai_audit::HEADLINE_SEP
+                ),
+                kind: Some(FindingKind::Defect),
+                ..Finding::default()
+            };
+            rows.push(serde_json::to_value(row).unwrap());
+        }
+    });
+}
+
+async fn recheck_fit(
+    saved: &Saved,
+    library: &camerata_rules::RuleSet,
+    judge: bool,
+    llm: &Counting,
+) -> Result<Rechecked, RecheckError> {
+    let c = ctx(saved);
+    let inputs = RecheckInputs {
+        corpus: Some(library),
+        judge_rule_fits: judge,
+        ..inputs(saved, &c, ReaskFlag::Off, false)
+    };
+    recheck_saved_run(&inputs, Some(llm), &mut |_| {}).await
+}
+
+/// A judge that fits the pagination finding to the unbounded query rule, and is garbage for any
+/// other request.
+fn fit_judge() -> Counting {
+    Counting::with(|req| {
+        if !crate::rule_fit::judge::is_judge_request(req) {
+            return "I cannot give verdicts for these.".to_string();
+        }
+        serde_json::json!({"items": [{
+            "n": 1,
+            "rule": "ARCH-UNBOUNDED-QUERY-1",
+            "reason": "a list query with no limit is what the rule describes",
+        }]})
+        .to_string()
+    })
+}
+
+fn row_of<'a>(report: &'a ScanReport, rule_id: &str) -> &'a Finding {
+    report
+        .findings
+        .iter()
+        .find(|f| f.rule_id == rule_id)
+        .unwrap_or_else(|| panic!("the {rule_id} row is in the report"))
+}
+
+/// A saved run made before rule fit existed rechecks with ZERO model calls: the engine's own
+/// match moves the finding it can name under its library rule, with the reason on the row, the
+/// other finding stays exactly as found and is listed as a rule candidate, and the bookkeeping
+/// stays whole. Without `--judge-rule-fits` the judge is never asked.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_saved_run_rechecks_with_the_engines_rule_fit_and_zero_calls() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let before = load_saved_report(
+        &crate::run_store::runs_dir().join(&saved.run_id),
+        &saved.ledger_file,
+    )
+    .unwrap();
+    assert!(before.ledger.rule_fit().is_empty(), "an older run has none");
+    let library = fit_library();
+    let llm = fit_judge();
+    let done = recheck_fit(&saved, &library, false, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 0, "no model call at all");
+    let report = &done.report;
+    let fitted = row_of(report, "AI-RAW-SQL-CONCAT");
+    assert_eq!(
+        crate::rule_fit::fitted_rule(fitted),
+        Some("SEC-NO-RAW-SQL-CONCAT-1")
+    );
+    assert!(
+        fitted.captures[crate::rule_fit::RULE_FIT_REASON_CAPTURE]
+            .starts_with("invented id AI-RAW-SQL-CONCAT matches library rule"),
+        "{:?}",
+        fitted.captures
+    );
+    assert_eq!(fitted.group_path[1], "rule:SEC-NO-RAW-SQL-CONCAT-1");
+    let left = row_of(report, "AI-PAGINATION-ABSENT");
+    assert_eq!(crate::rule_fit::fitted_rule(left), None);
+    assert!(left.group_path[1].starts_with("rule:ai/"), "{left:?}");
+    let block = report.ledger.rule_fit();
+    assert_eq!(block.tally(), (1, 0, 1));
+    assert_eq!(block.calls, 0);
+    let list = crate::rule_fit::RuleCandidateList::of(report);
+    assert_eq!(list.candidates.len(), 1);
+    assert_eq!(list.candidates[0].invented_id, "AI-PAGINATION-ABSENT");
+    assert_eq!(
+        list.candidates[0].status,
+        crate::rule_fit::STATUS_NOT_JUDGED
+    );
+    // No row was added, merged or dropped by it, and the ledger still adds up.
+    assert_eq!(
+        report
+            .findings
+            .iter()
+            .filter(|f| f.rule_id.starts_with("AI-"))
+            .count(),
+        2
+    );
+    let tree = report.tree.as_ref().unwrap();
+    let fix = tree
+        .fixes
+        .iter()
+        .find(|fx| fx.places.iter().any(|p| p.path == "src/db/report.ts"))
+        .expect("the fitted row is in a Fix");
+    assert_eq!(fix.rules, ["SEC-NO-RAW-SQL-CONCAT-1"]);
+    assert!(report.ledger.fix_merge().unwrap().is_integral());
+    assert_eq!(report.ledger.total_unaccounted(), 0);
+    assert!(
+        done.lines.iter().any(|l| l.contains(
+            "1 finder-named id(s) have no decision; `--judge-rule-fits` asks the judge about \
+             them in 1 call(s)"
+        )),
+        "{:?}",
+        done.lines
+    );
+}
+
+/// With `--judge-rule-fits` the judge is asked once about the one undecided id; its decision is
+/// recorded on the run, and the next recheck reads it and asks nothing.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_judges_decisions_are_recorded_on_the_run_and_the_next_recheck_asks_nothing() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let library = fit_library();
+    let llm = fit_judge();
+    let done = recheck_fit(&saved, &library, true, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 1, "one call for the one undecided id");
+    let Rechecked {
+        report,
+        store,
+        record,
+        lines,
+    } = done;
+    let d = report
+        .ledger
+        .rule_fit()
+        .of("AI-PAGINATION-ABSENT")
+        .unwrap()
+        .clone();
+    assert_eq!(d.outcome, crate::rule_fit::FitOutcome::Fit);
+    assert_eq!(d.rule_id, "ARCH-UNBOUNDED-QUERY-1");
+    assert_eq!(d.model, "claude-sonnet-5-5");
+    assert_eq!(report.ledger.rule_fit().calls, 1);
+    assert_eq!(
+        row_of(&report, "AI-PAGINATION-ABSENT").group_path[1],
+        "rule:ARCH-UNBOUNDED-QUERY-1"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("1 judge call(s) on claude-sonnet-5-5")),
+        "{lines:?}"
+    );
+    assert!(report.ledger.fix_merge().unwrap().is_integral());
+    assert_eq!(report.ledger.total_unaccounted(), 0);
+    let recorded = report.ledger.rule_fit().clone();
+    // The run is saved the way the command saves a held run.
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
+    store.keep_changes();
+    store.commit_recheck(record).unwrap();
+    finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
+    drop(store);
+    // The operator's list is beside the saved report.
+    let list: crate::rule_fit::RuleCandidateList = serde_json::from_slice(
+        &std::fs::read(
+            crate::run_store::runs_dir()
+                .join(&saved.run_id)
+                .join(crate::rule_fit::CANDIDATES_FILE),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(list.candidates.is_empty());
+    assert_eq!(list.fitted.len(), 2);
+
+    let llm = Counting::garbage();
+    let again = recheck_fit(&saved, &library, true, &llm)
+        .await
+        .expect("the recheck passes again");
+    assert_eq!(llm.calls(), 0, "every id already has a recorded decision");
+    assert_eq!(again.report.ledger.rule_fit(), &recorded);
+    assert_eq!(
+        row_of(&again.report, "AI-PAGINATION-ABSENT").group_path[1],
+        "rule:ARCH-UNBOUNDED-QUERY-1"
+    );
+}
+
+/// The failure path through the recheck (PO ruling on #695): a judge whose reply cannot be read
+/// leaves the id not judged and nothing is guessed, and the failed call is a failed part, so the
+/// run is incomplete. The next recheck with the flag asks about that id only, and the run is
+/// whole again.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_failed_judge_call_leaves_the_run_incomplete_and_the_next_recheck_retries_only_it() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let library = fit_library();
+    let llm = Counting::garbage();
+    let done = recheck_fit(&saved, &library, true, &llm)
+        .await
+        .expect("the recheck passes");
+    assert!(llm.calls() >= 1);
+    let report = &done.report;
+    let d = report.ledger.rule_fit().of("AI-PAGINATION-ABSENT").unwrap();
+    assert_eq!(d.outcome, crate::rule_fit::FitOutcome::NotJudged);
+    assert_eq!(
+        crate::rule_fit::fitted_rule(row_of(report, "AI-PAGINATION-ABSENT")),
+        None
+    );
+    let failed: Vec<_> = report
+        .failed_passes
+        .iter()
+        .filter(|f| crate::rule_fit::judge::is_failed_pass(f))
+        .collect();
+    assert_eq!(failed.len(), 1, "{:?}", report.failed_passes);
+    assert!(
+        !report.incomplete_reasons().is_empty(),
+        "a failed part holds the run"
+    );
+    assert_eq!(report.ledger.total_unaccounted(), 0);
+    // A client run with that failed part is refused when the recheck may not ask the judge, and
+    // goes ahead when it may: the part is one this recheck redoes.
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
+    store.keep_changes();
+    store.commit_recheck(record).unwrap();
+    finish_run(&store, &report, false, ExportRefusal::None).unwrap();
+    drop(store);
+    let c = ctx(&saved);
+    let llm = fit_judge();
+    let without_flag = RecheckInputs {
+        corpus: Some(&library),
+        ..inputs(&saved, &c, ReaskFlag::Off, true)
+    };
+    let Err(RecheckError::Refused(why)) =
+        recheck_saved_run(&without_flag, Some(&llm), &mut |_| {}).await
+    else {
+        panic!("a client recheck that cannot redo the failed part is refused");
+    };
+    assert!(why.contains("rule fit"), "{why}");
+    assert_eq!(llm.calls(), 0);
+    // With the flag: one call, about the one id left, and the failed part is gone.
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = asked.clone();
+    let llm = Counting::with(move |req| {
+        seen.lock().unwrap().push_str(&req.prompt);
+        serde_json::json!({"items": [{
+            "n": 1,
+            "rule": "ARCH-UNBOUNDED-QUERY-1",
+            "reason": "a list query with no limit is what the rule describes",
+        }]})
+        .to_string()
+    });
+    let done = recheck_fit(&saved, &library, true, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 1, "only the id left not judged is asked about");
+    let asked = asked.lock().unwrap();
+    assert!(asked.contains("AI-PAGINATION-ABSENT"));
+    assert!(
+        !asked.contains("AI-RAW-SQL-CONCAT"),
+        "the id the engine fitted is not asked about"
+    );
+    assert!(
+        done.report.failed_passes.is_empty(),
+        "{:?}",
+        done.report.failed_passes
+    );
+    assert!(done.report.incomplete_reasons().is_empty());
+    assert_eq!(
+        done.report.ledger.rule_fit().tally(),
+        (2, 0, 0),
+        "both ids are fitted"
+    );
+}
+
+/// PO ruling on #695: a recheck asks the judge on the model the run pinned at its start, not the
+/// model its arguments or the project name now.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_recheck_asks_the_judge_on_the_model_the_run_pinned() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["pin"]["rule_fit_model"] = serde_json::json!("claude-opus-5-5");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let library = fit_library();
+    let llm = fit_judge();
+    let done = recheck_fit(&saved, &library, true, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 1);
+    assert_eq!(
+        llm.models.lock().unwrap().as_slice(),
+        ["claude-opus-5-5"],
+        "the pinned model was asked"
+    );
+    let d = done
+        .report
+        .ledger
+        .rule_fit()
+        .of("AI-PAGINATION-ABSENT")
+        .unwrap();
+    assert_eq!(d.model, "claude-opus-5-5");
+    assert_eq!(done.report.ledger.rule_fit().model, "claude-opus-5-5");
+}
+
+/// The dry run prints the calls the judge would take and makes none.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_dry_run_prints_the_expected_judge_calls_and_makes_none() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let before = std::fs::read(
+        crate::run_store::runs_dir()
+            .join(&saved.run_id)
+            .join(REPORT_FILE),
+    )
+    .unwrap();
+    let library = fit_library();
+    let c = ctx(&saved);
+    for (judge, tail) in [
+        (
+            false,
+            "(the real recheck sends none without --judge-rule-fits)",
+        ),
+        (
+            true,
+            "(--judge-rule-fits is on: the real recheck sends them)",
+        ),
+    ] {
+        let inputs = RecheckInputs {
+            corpus: Some(&library),
+            judge_rule_fits: judge,
+            ..inputs(&saved, &c, ReaskFlag::Off, false)
+        };
+        let plan = plan_saved_run(&inputs).await.unwrap();
+        assert!(
+            plan.contains(&format!(
+                "rule fit: 1 finder-named id(s) already decided (1 fitted, 0 with no fit); 1 to \
+                 ask the judge about, 1 call(s) at 10 ids a call {tail}"
+            )),
+            "{plan}"
+        );
+    }
+    let after = std::fs::read(
+        crate::run_store::runs_dir()
+            .join(&saved.run_id)
+            .join(REPORT_FILE),
+    )
+    .unwrap();
+    assert_eq!(before, after, "nothing was written");
+}
+
+/// Save what a recheck returned the way the command saves it, so the next recheck reads it.
+fn save_rechecked(saved: &Saved, done: Rechecked, refusal: ExportRefusal) {
+    let Rechecked {
+        report,
+        store,
+        record,
+        ..
+    } = done;
+    crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
+    store.keep_changes();
+    store.commit_recheck(record).unwrap();
+    finish_run(&store, &report, false, refusal).unwrap();
+}
+
+/// Round 2 of #616 (PO ruling 1 on #695): a CLIENT recheck of a run saved before rule fit
+/// existed, without `--judge-rule-fits`, is refused before anything is asked or written: its
+/// finder-named ids were never judged, and the refusal names the flag that finishes the run.
+/// With the flag the same client recheck goes ahead and the hold is gone.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_client_recheck_without_the_judge_is_refused_while_ids_are_not_judged() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let library = fit_library();
+    let c = ctx(&saved);
+    let llm = fit_judge();
+    let without_flag = RecheckInputs {
+        corpus: Some(&library),
+        ..inputs(&saved, &c, ReaskFlag::Off, true)
+    };
+    let Err(RecheckError::Refused(why)) =
+        recheck_saved_run(&without_flag, Some(&llm), &mut |_| {}).await
+    else {
+        panic!("a client recheck with ids nobody judged is refused");
+    };
+    assert!(
+        why.contains("1 problem name the finder made up was not compared with the rule library"),
+        "{why}"
+    );
+    assert!(why.contains("--judge-rule-fits"), "{why}");
+    assert!(
+        !why.contains("cannot finish"),
+        "the flag finishes it, so the refusal does not say nothing can: {why}"
+    );
+    assert_eq!(llm.calls(), 0, "nothing was asked");
+    // The dry run says the same.
+    let plan = plan_saved_run(&without_flag).await.unwrap();
+    assert!(plan.contains("the recheck would refuse"), "{plan}");
+    assert!(plan.contains("--judge-rule-fits"), "{plan}");
+    // With the flag the client recheck asks about the one id and nothing holds the run.
+    let with_flag = RecheckInputs {
+        judge_rule_fits: true,
+        ..without_flag
+    };
+    let done = recheck_saved_run(&with_flag, Some(&llm), &mut |_| {})
+        .await
+        .expect("the client recheck with the flag goes ahead");
+    assert_eq!(llm.calls(), 1);
+    assert!(
+        done.report.incomplete_reasons().is_empty(),
+        "{:?}",
+        done.report.incomplete_reasons()
+    );
+}
+
+/// Round 2 of #616: ids a recheck leaves not judged show on the run's status and in the report,
+/// not only in the console lines. An internal recheck without the flag goes ahead and records
+/// them; the run then reads as incomplete, its record names the hold and the remedy, an
+/// internal export is marked incomplete with it, and a client export is refused for it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn ids_left_not_judged_show_in_the_run_status_and_the_report() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let library = fit_library();
+    let llm = fit_judge();
+    let done = recheck_fit(&saved, &library, false, &llm)
+        .await
+        .expect("an internal recheck goes ahead");
+    assert_eq!(llm.calls(), 0);
+    let hold = "1 problem name the finder made up was not compared with the rule library, so \
+                the findings under it may belong to a library rule; run `camerata inspect \
+                --recheck-saved <RUN> --judge-rule-fits` to compare it";
+    let reasons = done.report.incomplete_reasons();
+    assert!(reasons.iter().any(|r| r == hold), "{reasons:?}");
+    let marking = crate::report_export::internal_incomplete_marking(
+        &done.report,
+        &crate::report_export::ReportOptions {
+            internal: true,
+            ..Default::default()
+        },
+    )
+    .expect("the internal export is marked incomplete");
+    assert!(marking.contains(hold), "{marking}");
+    let refused = crate::report_export::require_complete_run(
+        &done.report,
+        &crate::report_export::ReportOptions::default(),
+    )
+    .expect_err("a client export is refused");
+    assert!(refused.message.contains(hold), "{}", refused.message);
+    let run_id = saved.run_id.clone();
+    save_rechecked(&saved, done, ExportRefusal::None);
+    let record = read_record(&run_id).unwrap();
+    assert_ne!(record.status, RunStatus::Complete);
+    assert!(
+        record.incomplete_reasons.iter().any(|r| r == hold),
+        "{:?}",
+        record.incomplete_reasons
+    );
+}
+
+/// Round 2 of #616: a run pinned before rule fit existed gets the rule fit model pinned by the
+/// first recheck that asks the judge, so every later recheck asks on that same model, whatever
+/// the project or the flags name then.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_first_judging_recheck_pins_the_rule_fit_model_on_an_older_run() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["pin"]["rule_fit_model"] = serde_json::json!("");
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let library = fit_library();
+    // The first recheck names Opus; its judge call fails, so the id is left to ask again.
+    let mut c = ctx(&saved);
+    c.controls.review.rule_fit_model = "claude-opus-5-5".to_string();
+    let llm = Counting::garbage();
+    let first = RecheckInputs {
+        corpus: Some(&library),
+        judge_rule_fits: true,
+        ..inputs(&saved, &c, ReaskFlag::Off, false)
+    };
+    let done = recheck_saved_run(&first, Some(&llm), &mut |_| {})
+        .await
+        .expect("the recheck passes");
+    assert_eq!(
+        done.store.record().pin.unwrap().rule_fit_model,
+        "claude-opus-5-5",
+        "the model asked is pinned"
+    );
+    save_rechecked(&saved, done, ExportRefusal::None);
+    assert_eq!(
+        read_record(&saved.run_id)
+            .unwrap()
+            .pin
+            .unwrap()
+            .rule_fit_model,
+        "claude-opus-5-5"
+    );
+    // The next recheck names the default model and is asked on the pinned one.
+    let llm = fit_judge();
+    let done = recheck_fit(&saved, &library, true, &llm)
+        .await
+        .expect("the recheck passes");
+    assert_eq!(llm.calls(), 1);
+    assert_eq!(llm.models.lock().unwrap().as_slice(), ["claude-opus-5-5"]);
+    assert_eq!(done.report.ledger.rule_fit().model, "claude-opus-5-5");
+}
+
+mod dep_scope;

@@ -459,11 +459,28 @@
   ]
 ]
 
+// ── Key terms ────────────────────────────────────────────────────────────────────────────
+// One page, right after the executive summary: the few words to know first, in plain language.
+// The terms and their wording come from the vocabulary the workbook's Glossary sheet prints.
+#pagebreak(weak: true)
+#section("In plain words", sec(3))
+
+#text(size: 9pt, style: "italic", fill: ink_faint)[#W.key_terms_intro]
+#v(6pt)
+#for entry in W.key_terms [
+  #block(breakable: false, above: 7pt, below: 7pt)[
+    #text(weight: 600, fill: ink)[#entry.term] #linebreak()
+    #text(size: 9.5pt)[#entry.meaning]
+  ]
+]
+
+#pagebreak(weak: true)
+
 // ── 4. If you only do three things this week ─────────────────────────────────────────────
 // One entry is one fix, so the box never lists one change several times. The total counts each
 // fix's effort once.
 #v(0.4cm)
-#section("Priorities", sec(3))
+#section("Priorities", sec(4))
 
 #if d.three_things.items.len() == 0 [
   No fix is due first this run.
@@ -501,7 +518,7 @@
 #pagebreak(weak: true)
 
 // ── 5. Area scorecard ────────────────────────────────────────────────────────────────────
-#section("Scorecard", sec(4))
+#section("Scorecard", sec(5))
 
 #if d.scorecard.rows.len() == 0 [
   No problem was found in any inspected area.
@@ -535,7 +552,7 @@
 // Each problem sits in exactly one cell (`d.priority_grid`, built by
 // `report_export::build_priority_grid`). A cell counts; it lists no problem. A cell with no
 // problem in it is blank: the row and column headers already say which bucket it is.
-#section("Prioritization", sec(5))
+#section("Prioritization", sec(6))
 
 #let effort_col_label(key) = {
   if key == "low" { "Low effort" }
@@ -587,7 +604,7 @@
 // ── 7. The most serious problems ─────────────────────────────────────────────────────────
 // The places reviewed in person, worst first, at most the cap: one short entry for each place,
 // whatever the number of rules at it. Every other place is on the All problems sheet.
-#section("Escalations", sec(6))
+#section("Escalations", sec(7))
 
 #if d.escalations.review_line != "" [
   #text(size: 9pt, fill: ink_soft)[#d.escalations.review_line]
@@ -619,30 +636,50 @@
   ]
 ]
 
-// ── 8. The other fixes ───────────────────────────────────────────────────────────────────
-// One line for each fix that is not above, grouped by area, with a cap; the rest are counted.
-// Multi-repo observations fold in as short lines at the end. No fix text, no place list.
+// ── 8. The Tasks ─────────────────────────────────────────────────────────────────────────
+// The top level of the package: one line for each critical or high Task, grouped by area, with
+// a cap (the rest are counted), then the medium and low Tasks counted by repo and area. Every
+// word that names the unit comes from the data, so the template never spells it. Multi-repo
+// observations fold in as short lines at the end. No fix text, no place list.
 #v(0.5cm)
-#section("Fixes", sec(7))
+#section("What to do", sec(8))
 
-#if d.other_fixes.groups.len() == 0 [
-  No other fix is due this run.
+#if d.tasks.cover_line == "" [
+  Nothing is left to do in this inspection.
 ] else [
-  #text(size: 9pt, style: "italic", fill: ink_faint)[#d.other_fixes.intro]
+  #d.tasks.cover_line
   #v(4pt)
-  #for group in d.other_fixes.groups [
-    #block(breakable: false, above: 8pt, below: 2pt, sticky: true)[
-      #text(weight: 600, fill: ink)[#breakable(group.area, n: 40)]
-    ]
-    #for line in group.lines [
-      #block(above: 3pt, below: 3pt)[
-        #severity_chip(lower(line.severity)) #h(3pt) #line.name #text(size: 8.5pt, fill: ink_faint)[ · #if line.covers != "" [#line.covers] else [#line.places]#if line.effort != "" [ · #line.effort effort] · #line.fix_order]
+  #if d.tasks.groups.len() > 0 [
+    #text(size: 9pt, style: "italic", fill: ink_faint)[#d.tasks.intro]
+    #v(4pt)
+    #for group in d.tasks.groups [
+      #block(breakable: false, above: 8pt, below: 2pt, sticky: true)[
+        #text(weight: 600, fill: ink)[#breakable(group.area, n: 40)]
+      ]
+      #for line in group.lines [
+        #block(above: 3pt, below: 3pt)[
+          #severity_chip(lower(line.severity)) #h(3pt) #line.title #text(size: 8.5pt, fill: ink_faint)[ · #line.covers · #line.fix_order]
+        ]
       ]
     ]
+    #if d.tasks.more_line != "" [
+      #v(4pt)
+      #text(size: 9pt, fill: ink_soft)[#d.tasks.more_line]
+    ]
   ]
-  #if d.other_fixes.more_line != "" [
-    #v(4pt)
-    #text(size: 9pt, fill: ink_soft)[#d.other_fixes.more_line]
+  #if d.tasks.rollup.len() > 0 [
+    #v(8pt)
+    #text(size: 9pt, style: "italic", fill: ink_faint)[#d.tasks.rollup_intro]
+    #v(2pt)
+    #for repo in d.tasks.rollup [
+      #block(above: 6pt, below: 3pt)[
+        #text(weight: 600, fill: ink)[#breakable(repo.repo, n: 40)]
+        #for area in repo.areas [
+          #linebreak()
+          #text(size: 9pt)[#area.line]
+        ]
+      ]
+    ]
   ]
 ]
 
@@ -669,7 +706,7 @@
 // ── 9. Your conventions ──────────────────────────────────────────────────────────────────
 // Counts and short lines: what the code does consistently, where it has no single habit and
 // where it departs from itself. Every row is on the Your conventions and Departures sheets.
-#section("Conventions", sec(8))
+#section("Conventions", sec(9))
 
 #if not d.conventions.any [
   This inspection derived no conventions and found no departure from one.
@@ -687,7 +724,7 @@
 
 // ── 10. What is healthy ──────────────────────────────────────────────────────────────────
 #v(0.6cm)
-#section("Strengths", sec(9))
+#section("Strengths", sec(10))
 
 #if d.whats_healthy.rules.len() == 0 and not d.whats_healthy.dependency_clean [
   No rule came back clean this run.
@@ -708,7 +745,7 @@
 
 // ── 11. Dependencies ─────────────────────────────────────────────────────────────────────
 #v(0.6cm)
-#section("Dependencies", sec(10))
+#section("Dependencies", sec(11))
 
 #if d.dependency_snapshot.clean [
   No known vulnerable dependencies detected.
@@ -751,7 +788,7 @@
 // A short, factual "what happens after this report" paragraph (`report_export::next_steps_note`,
 // authored prose, never an LLM call).
 #v(0.6cm)
-#section("After this report", sec(11))
+#section("After this report", sec(12))
 
 #d.methodology.next_steps
 
@@ -759,7 +796,7 @@
 // Each question and the exact workbook tab that answers it. The tab names are the vocabulary's,
 // the same constants the workbook names its sheets from.
 #v(0.6cm)
-#section("Details", sec(12))
+#section("Details", sec(13))
 
 #d.words.details_intro
 #for entry in W.detail_map [
@@ -768,7 +805,7 @@
 
 // ── 14. How this was done and its limits ─────────────────────────────────────────────────
 #v(0.6cm)
-#section("How this was done", sec(13))
+#section("How this was done", sec(14))
 
 #d.methodology.deterministic_note
 
@@ -860,7 +897,7 @@ Not performed in this engagement:
 
 // ── 15. Disclaimer ───────────────────────────────────────────────────────────────────────
 #v(0.6cm)
-#section("Terms", sec(14))
+#section("Terms", sec(15))
 
 #card[
   #d.disclaimer
