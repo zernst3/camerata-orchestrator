@@ -579,6 +579,7 @@ fn SiteTable(
                         col { style: "width: 9%" }
                         col { style: "width: 8%" }
                         col { style: "width: 16%" }
+                        col { style: "width: 56px" }
                     }
                     thead {
                         tr {
@@ -591,6 +592,7 @@ fn SiteTable(
                             th { "Stage 1" }
                             th { "Stage 2" }
                             th { "Decision" }
+                            th { class: "col-ask", "Ask" }
                         }
                     }
                     tbody {
@@ -690,6 +692,7 @@ fn SiteRowView(
         class.push_str(" focused");
     }
     let stage2 = stage2_cell(&row);
+    let ask = crate::cockpit::ask::AskTarget::of_site(&row);
     let key_row = row.site_key.clone();
     let key_tick = row.site_key.clone();
     let node_row = node.clone();
@@ -770,6 +773,10 @@ fn SiteRowView(
                 if let Some(note) = decision.note.clone() {
                     span { class: "dec-carried-note", "{note}" }
                 }
+            }
+            // #454: ask the chat about this row.
+            td { class: "col-ask",
+                crate::cockpit::ask::AskButton { target: ask }
             }
         }
     }

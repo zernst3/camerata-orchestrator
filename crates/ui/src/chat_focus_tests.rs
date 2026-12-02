@@ -14,6 +14,7 @@ fn focused_finding() -> FindingContext {
         repo: "acme/app".to_string(),
         project_id: "acme-project".to_string(),
         focused: "Rule SEC-NO-RAW-SQL-CONCAT-1: Never build SQL from strings\nThe code, lines 100 to 399 of src/handler.rs (the enclosing function):\n> 150: db.query(input)\n".to_string(),
+        ..FindingContext::default()
     }
 }
 

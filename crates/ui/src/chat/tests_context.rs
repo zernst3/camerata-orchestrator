@@ -320,6 +320,43 @@ async fn fetch_models_parses_registry_and_builds_labels() {
     );
 }
 
+// ── #95: the catalog names each rule's enforcement kind, read from the corpus ──
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_rules_catalog_names_each_rules_enforcement_kind() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/corpus-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "id": "ARCH-LAYERS-1", "title": "layering", "domain": "architecture",
+              "scope": "all-repos", "enforcement": "architectural", "options": [] },
+            { "id": "RUST-FMT-1", "title": "rustfmt", "domain": "rust",
+              "scope": "repo-local", "enforcement": "mechanical", "options": [] },
+            { "id": "DOC-README-1", "title": "a readme", "domain": "docs",
+              "scope": "repo-local", "enforcement": "prose", "options": [] }
+        ])))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let catalog = super::fetch_rules_catalog().await.expect("a catalog");
+    for line in [
+        "- ARCH-LAYERS-1 [architecture · all-repos · architectural]: layering",
+        "- RUST-FMT-1 [rust · repo-local · mechanical]: rustfmt",
+        "- DOC-README-1 [docs · repo-local · prose]: a readme",
+    ] {
+        assert!(catalog.contains(line), "{line}\n{catalog}");
+    }
+    // The layer's header says what the third field is, so the model reads it as the kind.
+    let prompt = unified_system_prompt(&catalog, "", None, None, None, None, None, None);
+    assert!(
+        prompt.contains("every rule: domain · scope · enforcement kind, alternatives"),
+        "the LAYER 2 header"
+    );
+}
+
 // ── Tier-2: fetch_rules_catalog GETs /api/corpus-rules and renders a catalog ──
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -357,9 +394,10 @@ async fn fetch_rules_catalog_renders_sorted_catalog_lines() {
         catalog.contains("SEC-1"),
         "catalog must name the rule id; got:\n{catalog}"
     );
+    // #95: the line carries the enforcement kind as its third field; a rule without one says so.
     assert!(
-        catalog.contains("[security · repo-local]"),
-        "catalog encodes domain · scope; got:\n{catalog}"
+        catalog.contains("[security · repo-local · kind not stated]"),
+        "catalog encodes domain · scope · enforcement kind; got:\n{catalog}"
     );
     assert!(
         catalog.contains("no hardcoded secrets"),
@@ -491,7 +529,8 @@ async fn fetch_project_context_projects_identity_and_sections() {
         super::OpenProject {
             id: "p-1".into(),
             name: "agora-api".into(),
-            client_engagement: true
+            client_engagement: true,
+            ..super::OpenProject::default()
         }
     );
     assert_eq!(got.scan, Some("Total findings: 3\n".to_string()));
@@ -635,11 +674,11 @@ async fn choosing_the_placeholder_option_posts_nothing() {
         backend: String::new(),
     });
     // Registry not loaded: nothing is savable, not even a real-looking id.
-    assert!(!super::persist_chat_choice(&None, "").await);
-    assert!(!super::persist_chat_choice(&None, "default").await);
+    assert!(!super::persist_chat_choice(&None, "", None).await);
+    assert!(!super::persist_chat_choice(&None, "default", None).await);
     // Registry loaded: the placeholder and unknown ids are still refused.
-    assert!(!super::persist_chat_choice(&loaded, "").await);
-    assert!(!super::persist_chat_choice(&loaded, "default").await);
+    assert!(!super::persist_chat_choice(&loaded, "", None).await);
+    assert!(!super::persist_chat_choice(&loaded, "default", None).await);
     // (the server mock's expect(0) verifies on drop that no POST was made)
 }
 
@@ -667,5 +706,5 @@ async fn choosing_a_registry_model_posts_it() {
         default: String::new(),
         backend: String::new(),
     });
-    assert!(super::persist_chat_choice(&loaded, "claude-opus-5").await);
+    assert!(super::persist_chat_choice(&loaded, "claude-opus-5", None).await);
 }

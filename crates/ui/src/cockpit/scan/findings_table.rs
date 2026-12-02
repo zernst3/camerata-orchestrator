@@ -2030,6 +2030,15 @@ pub(in crate::cockpit) fn FindingsTable(
                 }) as RowCellRenderer<FindingView>,
             );
         }
+        // #454: "Ask about this finding" on every row of every triage table. The button writes the
+        // chat's ask signal; it reads no state of the table, so the renderer captures nothing.
+        m.insert(
+            ASK_COLUMN,
+            std::sync::Arc::new(move |f: &FindingView, _val: &CellValue| {
+                let target = crate::cockpit::ask::AskTarget::of_finding(f);
+                rsx! { crate::cockpit::ask::AskButton { target } }
+            }) as RowCellRenderer<FindingView>,
+        );
         // REMOVED (design §9.3): the "Needs review" cell renderer — an orange chip followed by
         // the model's hedging SENTENCE, inline, at 300px, on every row that had one. It was
         // the only renderer in the Queue that drew prose it had recovered with a regex. The

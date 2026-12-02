@@ -381,15 +381,18 @@ impl ChatContext {
         rows
     }
 
-    /// Why Send must be disabled, or `None`. A client engagement runs only on the API; with the
-    /// Chat backend set to `cli` the server would refuse (409), so say so before the operator types.
-    pub(crate) fn send_block(&self, chat_backend: Option<&str>) -> Option<String> {
+    /// Why Send must be disabled, or `None`. While a project is open the chat follows the
+    /// project's own Backend setting, the rule its inspection follows (#454): a client engagement
+    /// runs only on the API, so with the project's backend on `cli` the server would refuse
+    /// (409), and the panel says so before the operator types. An unknown backend is left to the
+    /// server.
+    pub(crate) fn send_block(&self) -> Option<String> {
         let p = self.project.as_ref()?;
-        if p.client_engagement && chat_backend.is_some_and(|b| b.eq_ignore_ascii_case("cli")) {
+        if p.client_engagement && p.backend.trim().eq_ignore_ascii_case("cli") {
             Some(
-                "This project is a client engagement: the chat runs only on the API. Set Chat \
-                 backend to API in Settings, or turn off Client engagement in this project's \
-                 settings."
+                "This project is a client engagement: the chat runs only on the API, like the \
+                 project's inspection. Set this project's Backend to API in its Settings, or \
+                 turn off Client engagement there."
                     .to_string(),
             )
         } else {
@@ -428,7 +431,7 @@ fn push_static_layers(p: &mut String, rules_catalog: &str) {
     p.push_str("\n\n");
     if !rules_catalog.trim().is_empty() {
         p.push_str(
-            "=== LAYER 2: GOVERNANCE RULES CATALOG (every rule: domain · scope, alternatives) ===\n",
+            "=== LAYER 2: GOVERNANCE RULES CATALOG (every rule: domain · scope · enforcement kind, alternatives) ===\n",
         );
         p.push_str(rules_catalog);
         p.push_str("\n\n");
@@ -469,4 +472,95 @@ pub(super) async fn build_send_context(
 pub(super) fn pulled_for(fetched: &Option<ProjectCtx>) -> Option<String> {
     let id = &fetched.as_ref()?.project.id;
     crate::cockpit::pulled_issues_chat_section_for(id)
+}
+
+// ── #454: the focused context of an asked-about row ──────────────────────────────────────
+
+/// The key that tells one ask from another: the row and which click it is. A new key opens the
+/// panel on a fresh conversation; the same key (a re-render) changes nothing.
+pub(crate) fn injection_key(f: &FindingContext) -> String {
+    format!(
+        "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+        f.rule_id, f.path, f.line, f.site_key, f.serial
+    )
+}
+
+/// One read of a row's focused context, with the ask it answers (so a slow answer for an earlier
+/// row is never taken for the row asked about now).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FocusFetch {
+    pub site_key: String,
+    pub serial: u64,
+    pub result: Result<String, String>,
+}
+
+/// Where the focused context of the asked-about row stands.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FocusRead {
+    /// No row is asked about, or the finding carries no site key (nothing to read).
+    NotAsked,
+    /// The read has not answered yet.
+    Reading,
+    /// The server's focused context of the row.
+    Ready(String),
+    /// The read failed, with the reason.
+    Failed(String),
+}
+
+/// What the chat shows while the focused context is being read.
+pub(crate) const FOCUS_READING: &str = "Reading everything the review holds about this row\u{2026}";
+
+/// Where the read stands for the finding asked about now, given the last read that answered.
+pub(crate) fn focus_read(
+    asked: Option<&FindingContext>,
+    fetched: Option<&FocusFetch>,
+) -> FocusRead {
+    let Some(f) = asked.filter(|f| !f.site_key.is_empty()) else {
+        return FocusRead::NotAsked;
+    };
+    match fetched {
+        Some(r) if r.site_key == f.site_key && r.serial == f.serial => match &r.result {
+            Ok(text) if !text.trim().is_empty() => FocusRead::Ready(text.clone()),
+            Ok(_) => FocusRead::Failed("the server sent an empty context".to_string()),
+            Err(e) => FocusRead::Failed(e.clone()),
+        },
+        _ => FocusRead::Reading,
+    }
+}
+
+/// The finding to put in the prompt: the asked-about finding with the server's focused context
+/// in it once it is read. Before then (or after a failed read) the send is blocked, so the
+/// finding without its context never reaches the model.
+pub(crate) fn with_focus(
+    asked: Option<FindingContext>,
+    read: &FocusRead,
+) -> Option<FindingContext> {
+    let mut f = asked?;
+    if let FocusRead::Ready(text) = read {
+        f.focused = text.clone();
+    }
+    Some(f)
+}
+
+/// Why Send is disabled because of the focused context, or `None`.
+pub(crate) fn focus_block(read: &FocusRead) -> Option<String> {
+    match read {
+        FocusRead::Reading => Some(
+            "Reading this row's focused context first: nothing is sent about the row without it."
+                .to_string(),
+        ),
+        FocusRead::Failed(_) => focus_failure(read),
+        FocusRead::NotAsked | FocusRead::Ready(_) => None,
+    }
+}
+
+/// The line the chat shows when the focused context could not be read, or `None`.
+pub(crate) fn focus_failure(read: &FocusRead) -> Option<String> {
+    match read {
+        FocusRead::Failed(why) => Some(format!(
+            "The focused context of this row could not be read ({why}), so nothing was sent about \
+             it. Click Ask on the row again to retry, or start a new chat to ask without it."
+        )),
+        _ => None,
+    }
 }

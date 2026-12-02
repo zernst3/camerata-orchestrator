@@ -25,7 +25,8 @@ fn the_agent_finder_shows_its_rows_in_the_designed_order_and_hides_scan_and_cali
             "Fix model",
             "Rule fit model",
             "Duplicate check model",
-            "Clone judge model"
+            "Clone judge model",
+            "Chat model"
         ]
     );
 }
@@ -43,7 +44,8 @@ fn the_engine_finder_shows_scan_and_calibration_and_hides_the_finder_model() {
             "Fix model",
             "Rule fit model",
             "Duplicate check model",
-            "Clone judge model"
+            "Clone judge model",
+            "Chat model"
         ]
     );
 }
@@ -60,7 +62,7 @@ fn the_reveal_button_counts_the_hidden_rows_and_the_revealed_rows_are_marked() {
     );
     assert_eq!(unused_rows_button(ProjectFinder::Agent, true), None);
     let all = rows(&values(ProjectFinder::Agent), true);
-    assert_eq!(all.len(), 9);
+    assert_eq!(all.len(), 10);
     let unused: Vec<_> = all.iter().filter(|r| r.unused_note.is_some()).collect();
     assert_eq!(order(&all)[2..4], ["Scan model", "Calibration model"]);
     assert_eq!(unused.len(), 2);
@@ -131,7 +133,8 @@ fn each_row_names_the_step_the_route_takes_and_reads_its_own_saved_value() {
             "fix",
             "rule_fit",
             "duplicate_check",
-            "clone_judge"
+            "clone_judge",
+            "chat"
         ]
     );
     let v = InspectionValues {
@@ -144,11 +147,15 @@ fn each_row_names_the_step_the_route_takes_and_reads_its_own_saved_value() {
         rule_fit: String::new(),
         duplicate_check: "e".into(),
         clone_judge: String::new(),
+        chat: "f".into(),
         backend: ProjectBackend::Cli,
         client_engagement: false,
     };
     let current: Vec<&str> = Stage::ALL.iter().map(|s| v.current(*s)).collect();
-    assert_eq!(current, ["engine", "a", "b", "c", "d", "", "", "e", ""]);
+    assert_eq!(
+        current,
+        ["engine", "a", "b", "c", "d", "", "", "e", "", "f"]
+    );
 }
 
 #[test]

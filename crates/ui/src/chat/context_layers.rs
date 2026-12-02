@@ -10,6 +10,10 @@ struct CorpusRuleLite {
     domain: String,
     #[serde(default)]
     scope: String,
+    /// How the rule is enforced (#95): `mechanical`, `architectural`, `structured` or `prose`,
+    /// read from the corpus so the assistant answers by tier instead of guessing from names.
+    #[serde(default)]
+    enforcement: String,
     #[serde(default)]
     options: Vec<CorpusOptLite>,
 }
@@ -46,7 +50,17 @@ pub(crate) async fn fetch_rules_catalog() -> Option<String> {
         } else {
             r.scope.as_str()
         };
-        s.push_str(&format!("- {} [{} · {}]: {}", r.id, domain, scope, r.title));
+        // The enforcement kind (#95) is the third field; a rule the corpus gives none says so
+        // rather than leaving the assistant to guess.
+        let enforcement = if r.enforcement.trim().is_empty() {
+            "kind not stated"
+        } else {
+            r.enforcement.trim()
+        };
+        s.push_str(&format!(
+            "- {} [{} · {} · {}]: {}",
+            r.id, domain, scope, enforcement, r.title
+        ));
         if !r.options.is_empty() {
             let labels: Vec<&str> = r
                 .options
@@ -217,6 +231,12 @@ struct ProjectContextLite {
     /// Whether the project is a client engagement (the chat then runs only on the API).
     #[serde(default)]
     pub client_engagement: bool,
+    /// The project's own Backend setting (`cli` | `api`), which the chat follows (#454).
+    #[serde(default)]
+    pub backend: Option<String>,
+    /// The project's Chat model role (#454); absent when not set.
+    #[serde(default)]
+    pub chat_model: Option<String>,
     /// The active project's name (present when `ok=true`). Surfaced into the
     /// Layer 3 / Layer 3d headers so the assistant names which project it's
     /// grounded in.
@@ -240,11 +260,16 @@ struct ProjectContextLite {
 
 /// The project open on screen, as the chat sees it. `id` is what the chat request names so the
 /// server applies THAT project's client-engagement lock.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) struct OpenProject {
     pub id: String,
     pub name: String,
     pub client_engagement: bool,
+    /// The project's own Backend setting (`cli` | `api`), which the chat follows while the
+    /// project is open (#454). Empty when the server did not say.
+    pub backend: String,
+    /// The project's Chat model role (#454). Empty when not set.
+    pub chat_model: String,
 }
 
 /// The project layers fetched for the open project: who it is, plus the three context sections
@@ -283,6 +308,8 @@ pub(super) async fn fetch_project_context() -> Option<ProjectCtx> {
             id,
             name,
             client_engagement: ctx.client_engagement,
+            backend: ctx.backend.unwrap_or_default(),
+            chat_model: ctx.chat_model.unwrap_or_default(),
         },
         scan: nonblank(ctx.scan_results_section),
         selected_rules: nonblank(ctx.selected_rules_section),
@@ -296,8 +323,8 @@ pub(super) async fn fetch_project_context() -> Option<ProjectCtx> {
 /// context so the assistant can answer "why was this flagged / how do I fix it?"
 /// with concrete detail from the actual gate output.
 ///
-/// Populated when the user clicks "Ask about this finding" in the findings table,
-/// injected into the system prompt as an optional `=== FOCUSED FINDING ===`
+/// Populated when the reviewer clicks "Ask about this finding" on a row of the review screens
+/// (`cockpit::ask`), injected into the system prompt as an optional `=== FOCUSED FINDING ===`
 /// section. The rest of the grounding (technical, rules, dev state) remains
 /// in scope; this just adds a focused lens on top.
 ///
@@ -326,6 +353,12 @@ pub struct FindingContext {
     /// the stage 2 verdict, duplicates and merges, earlier decisions on the rule and a wide code
     /// window read from the project's clone, redacted. Empty until it is read.
     pub focused: String,
+    /// The row's site key: what the chat reads the focused context by (#454). Empty for a
+    /// finding that did not come from a review row (it then carries no focused context).
+    pub site_key: String,
+    /// Which ask this is: each click on "Ask about this finding" counts up, so asking about the
+    /// same row again opens the chat again.
+    pub serial: u64,
 }
 
 /// How the assistant answers about a focused finding (#454): the explanation modes the reviewer

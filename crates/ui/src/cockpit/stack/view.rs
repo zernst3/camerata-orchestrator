@@ -195,6 +195,8 @@ pub(in crate::cockpit) fn StackView(
                                     },
                                     "Code"
                                 }
+                                // #454: ask the chat about this card's row.
+                                crate::cockpit::ask::AskButton { target: c.ask.clone() }
                             }
                             if let Some(w) = c.window.clone() {
                                 pre { class: "finding-ctx-pre sk-ctx", "data-stack-context": "ok",

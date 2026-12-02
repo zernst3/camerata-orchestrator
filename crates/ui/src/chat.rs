@@ -67,6 +67,10 @@ pub(crate) use wire::*;
 
 // ── component ─────────────────────────────────────────────────────────────────
 
+/// The `data-test` marks of the compose box and the Send button.
+pub(crate) const CHAT_INPUT_MARK: &str = "chat-input";
+pub(crate) const CHAT_SEND_MARK: &str = "chat-send";
+
 /// Props for `ChatBubble`. The optional `finding` prop wires the
 /// "Ask about this finding" path: when present the assistant receives an
 /// additive focused-finding section in the system prompt and the panel
@@ -117,15 +121,41 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     // never adopted and the in-box selector appeared not to reflect / apply the chosen model.
     // Now: adopt the app-level model whenever it is known (unless the user has picked since),
     // falling back to the registry default only as a placeholder while the fetch is pending.
+    // While a project is open, its Chat model role (#454) comes first: the select shows it and a
+    // pick saves it back to the project (see the select's `onchange`).
+    let mut project_open_sig = use_signal(|| props.project_open);
+    if project_open_sig() != props.project_open {
+        project_open_sig.set(props.project_open);
+    }
+    let mut ctx_res = use_resource(move || {
+        let open_project = project_open_sig();
+        async move {
+            if open_project {
+                fetch_project_context().await
+            } else {
+                None
+            }
+        }
+    });
     {
         let default_model = default_model.clone();
         use_effect(move || {
+            let project_role = if project_open_sig() {
+                ctx_res
+                    .read()
+                    .clone()
+                    .flatten()
+                    .map(|c| c.project.chat_model)
+                    .filter(|m| !m.trim().is_empty())
+            } else {
+                None
+            };
             let app = app_chat_model_res
                 .read()
                 .clone()
                 .flatten()
                 .filter(|m| !m.trim().is_empty());
-            if let Some(m) = app {
+            if let Some(m) = project_role.or(app) {
                 if !user_override() {
                     model.set(m);
                 }
@@ -199,29 +229,15 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         });
     }
 
-    // Whether a project is open on screen, mirrored into a signal so the resources below re-run
-    // when the operator opens or leaves a project (props are not reactive inside a resource).
-    let mut project_open_sig = use_signal(|| props.project_open);
-    if project_open_sig() != props.project_open {
-        project_open_sig.set(props.project_open);
-    }
-
-    // The project layers for the PANEL: fetched only while a project is open, re-fetched on each
-    // tick so the strip stays live. The send paths refetch fresh and build their prompt through
-    // the very same `ChatContext::assemble`, so the panel and the prompt cannot disagree.
-    // It depends on `project_open` only. The tick re-fetches it through the effect below, and only
-    // when the previous fetch has FINISHED: a tick must never cancel an in-flight (slow) fetch,
-    // or a context slower than the tick would never arrive.
-    let mut ctx_res = use_resource(move || {
-        let open_project = project_open_sig();
-        async move {
-            if open_project {
-                fetch_project_context().await
-            } else {
-                None
-            }
-        }
-    });
+    // `project_open_sig` mirrors whether a project is open on screen, so the resources re-run when
+    // the operator opens or leaves a project (props are not reactive inside a resource).
+    //
+    // `ctx_res` holds the project layers for the PANEL: fetched only while a project is open,
+    // re-fetched on each tick so the strip stays live. The send paths refetch fresh and build their
+    // prompt through the very same `ChatContext::assemble`, so the panel and the prompt cannot
+    // disagree. It depends on `project_open` only. The tick re-fetches it through the effect below,
+    // and only when the previous fetch has FINISHED: a tick must never cancel an in-flight (slow)
+    // fetch, or a context slower than the tick would never arrive.
     use_effect(move || {
         let _ = refresh_tick();
         if project_open_sig.peek().to_owned()
@@ -241,35 +257,46 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             }
         }
     });
-    // The Chat backend setting, for the client-engagement line and the disabled Send.
-    let backend_res = use_resource(move || {
-        let _ = refresh_tick();
-        fetch_chat_backend()
-    });
-    let chat_backend: Option<String> = backend_res.read().clone().flatten();
-
-    // Layer 4: track the last-injected finding by a stable key to avoid
-    // re-opening/re-clearing on unrelated re-renders.
+    // Layer 4: track the last-injected finding by a stable key (its row and which ask it is) to
+    // avoid re-opening/re-clearing on unrelated re-renders. A new ask ("Ask about this finding"
+    // on a row, #454) opens the panel on a fresh conversation focused on that row.
     let mut last_injected_finding = use_signal(|| Option::<String>::None);
+    // The finding in scope for the current chat session. Set when a new finding is injected via
+    // props; cleared when the user explicitly starts a new chat (which does not re-apply the
+    // same ask: only the next click does).
+    let mut active_finding: Signal<Option<FindingContext>> = use_signal(|| None);
     if let Some(ref f) = props.finding {
         if !f.rule_id.is_empty() {
-            let key = format!("{}\u{0}{}\u{0}{}", f.rule_id, f.path, f.line);
+            let key = injection_key(f);
             if last_injected_finding() != Some(key.clone()) {
                 last_injected_finding.set(Some(key));
                 open.set(true);
                 turns.write().clear();
+                active_finding.set(Some(f.clone()));
             }
         }
     }
 
-    // The finding in scope for the current chat session. Set when a new finding
-    // is injected via props; cleared when the user explicitly starts a new chat.
-    let mut active_finding: Signal<Option<FindingContext>> = use_signal(|| None);
-    if let Some(ref f) = props.finding {
-        if !f.rule_id.is_empty() && *active_finding.read() != Some(f.clone()) {
-            active_finding.set(Some(f.clone()));
+    // The row's focused context (#454), read from the server by its site key whenever a new row
+    // is asked about. Until it is read, nothing about the row is sent; a failed read says so.
+    let focus_res = use_resource(move || {
+        let asked = active_finding();
+        async move {
+            match asked {
+                Some(f) if !f.site_key.is_empty() => Some(FocusFetch {
+                    result: fetch_focused_finding(&f.project_id, &f.site_key).await,
+                    site_key: f.site_key,
+                    serial: f.serial,
+                }),
+                _ => None,
+            }
         }
-    }
+    });
+    let focus = focus_read(
+        active_finding.read().as_ref(),
+        focus_res.read().as_ref().and_then(Option::as_ref),
+    );
+    let finding_now = with_focus(active_finding.read().clone(), &focus);
 
     // The ONE context the panel shows and the next message is built from (see `ChatContext`).
     let fetched_ctx = ctx_res.read().clone().flatten();
@@ -280,7 +307,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         fetched_ctx,
         uow_res.read().clone().flatten(),
         pulled_now,
-        active_finding.read().clone(),
+        finding_now.clone(),
     )
     .with_context_resolved(ctx_res.read().is_some());
     // Leaving the open project (back to the projects home) ends its conversation: clear the
@@ -295,14 +322,17 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         if was_open() && !props.project_open {
             turns.write().clear();
             *generation.write() += 1;
+            // The ask stays spent: coming back to the project does not re-open it.
             active_finding.set(None);
-            last_injected_finding.set(None);
         }
         was_open.set(props.project_open);
     }
     let ctx_rows = chat_ctx.rows();
     let project_line = chat_ctx.project_line();
-    let send_block = chat_ctx.send_block(chat_backend.as_deref());
+    // The focused context comes first: a row whose context is still being read, or could not be
+    // read, sends nothing about it.
+    let send_block = focus_block(&focus).or_else(|| chat_ctx.send_block());
+    let focus_failed = focus_failure(&focus);
     // The first three rows are always visible; the rest sit behind "see more".
     const CTX_ALWAYS_ROWS: usize = 3;
     let ctx_extra_rows = ctx_rows.len().saturating_sub(CTX_ALWAYS_ROWS);
@@ -312,6 +342,9 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     let project_open_btn = props.project_open;
     let block_kd = send_block.clone();
     let block_btn = send_block.clone();
+    // Marks for the mounted tests that drive the panel from another screen (#454).
+    let input_mark = CHAT_INPUT_MARK;
+    let send_mark = CHAT_SEND_MARK;
 
     rsx! {
         // Floating launcher — reuses the same amber square FAB as the rest of the app.
@@ -347,11 +380,17 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             // Mark a manual choice so the seeding effect stops re-applying
                             // the app-level value over the user's selection this session.
                             user_override.set(true);
-                            // Persist the choice as the app-level (cross-project) chat model,
-                            // but only a real registry model (never a placeholder).
+                            // Persist the choice: while a project is open, as that project's
+                            // Chat model role (#454); otherwise as the app-level chat model. Only
+                            // a real registry model (never a placeholder).
                             let registry = models.clone();
+                            let project = if project_open_sig() {
+                                ctx_res.read().clone().flatten().map(|c| c.project.id)
+                            } else {
+                                None
+                            };
                             spawn(async move {
-                                persist_chat_choice(&registry, &chosen).await;
+                                persist_chat_choice(&registry, &chosen, project.as_deref()).await;
                             });
                         },
                         // Resilient: chat_model_groups ALWAYS yields at least the current
@@ -414,6 +453,16 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                 // ── transcript ──────────────────────────────────────────────
                 div {
                     class: "chat-log",
+                    if let Some(why) = focus_failed.clone() {
+                        div { class: "chat-turn ai chat-focus-failed",
+                            div { class: "chat-turn-text", "{why}" }
+                        }
+                    }
+                    if focus == FocusRead::Reading {
+                        div { class: "chat-turn ai",
+                            div { class: "chat-turn-text dim", "{FOCUS_READING}" }
+                        }
+                    }
                     if turns().is_empty() {
                         p {
                             class: "chat-empty",
@@ -469,12 +518,13 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                     class: "chat-compose",
                     textarea {
                         class: "chat-input",
+                        "data-test": input_mark,
                         rows: "2",
                         placeholder: "Ask anything about Camerata… (Enter to send, Shift+Enter for newline)",
                         value: "{draft}",
                         onkeydown: {
                             let catalog_kd2 = catalog_kd.clone();
-                            let finding_kd = active_finding.read().clone();
+                            let finding_kd = finding_now.clone();
                             let block_kd = block_kd.clone();
                             move |e: Event<KeyboardData>| {
                                 if e.key() == Key::Enter && !e.modifiers().shift() {
@@ -529,9 +579,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             class: "chat-send",
                             disabled: sending() || draft().trim().is_empty() || send_block.is_some(),
                             title: send_block.clone().unwrap_or_default(),
+                            "data-test": send_mark,
                             onclick: {
                                 let catalog_btn2 = catalog_btn.clone();
-                                let finding_btn = active_finding.read().clone();
+                                let finding_btn = finding_now.clone();
                                 let block_btn = block_btn.clone();
                                 move |_| {
                                     let prompt = draft().trim().to_string();
@@ -575,8 +626,8 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             onclick: move |_| {
                                 turns.write().clear();
                                 *generation.write() += 1;
+                                // The ask stays spent: only the next click on a row focuses again.
                                 active_finding.set(None);
-                                last_injected_finding.set(None);
                             },
                             "New chat"
                         }
@@ -600,9 +651,9 @@ fn rules_catalog_loaded(catalog: &str) -> bool {
 // non-empty.
 
 #[cfg(test)]
+#[path = "chat_focus_tests.rs"]
+mod focus_tests;
+#[cfg(test)]
 mod tests_context;
 #[cfg(test)]
 mod tests_prompt;
-#[cfg(test)]
-#[path = "chat_focus_tests.rs"]
-mod focus_tests;
