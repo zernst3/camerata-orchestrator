@@ -367,6 +367,10 @@
   },
   "export_gate": {
     "corpus_problem": "null",
+    "fix_homes": {
+      "fix:39f484472b98": "string",
+      "fix:a7c936030ec2": "string"
+    },
     "fixes": {
       "acme/app\u0000src/auth0.rs\u000089ff334d25a6232a\u00000": "string",
       "acme/app\u0000src/auth1.rs\u000089ff334d25a6232a\u00000": "string",
@@ -710,6 +714,10 @@
     "engine_version": "string",
     "export_gate": {
       "corpus_problem": "null",
+      "fix_homes": {
+        "fix:39f484472b98": "string",
+        "fix:a7c936030ec2": "string"
+      },
       "fixes": {
         "acme/app\u0000src/auth0.rs\u000089ff334d25a6232a\u00000": "string",
         "acme/app\u0000src/auth1.rs\u000089ff334d25a6232a\u00000": "string",
