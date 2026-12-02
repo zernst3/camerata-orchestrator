@@ -90,6 +90,29 @@ cargo run -p camerata-ui
 ```
 The desktop app opens with its embedded server; the topbar shows the live connection status.
 
+### Where saved runs are kept
+
+Saved runs live in the app data folder, `~/Library/Application Support/camerata` on macOS and
+`$XDG_DATA_HOME/camerata` (or `~/.local/share/camerata`) on other systems. macOS may empty its cache
+folder when the disk fills, so runs are no longer kept there. When you set `CAMERATA_STATE_DIR`
+(see below), that folder is used instead and nothing moves.
+
+The first start after an update moves everything an earlier version kept in the cache folder
+(`~/Library/Caches/camerata`) into the app data folder: saved runs, scan caches, ledgers and
+project lists. If the app data folder already has saved runs, the two sets are merged: each run
+moves whole and nothing is ever overwritten. Your runs still appear under **Resume**, and for a week
+after a move the scan screen says how many saved runs were moved.
+
+Nothing moves while a run is in progress or another copy of Camerata is still using the old folder.
+A move that cannot finish leaves every run whole in one folder or the other and is tried again on
+the next start. If the same run is in both folders with different contents, neither copy is touched:
+the scan screen lists it under "Saved runs that need attention" with both locations. To settle it,
+quit Camerata first, then delete only the other copy of that run: the folder named after the run id
+at the location you do not want to keep (for example `~/Library/Caches/camerata/runs/<run id>`).
+Never delete a whole `camerata` folder. On the next start the run you kept is used, and a copy left
+in the cache folder moves to the app data folder. The per call prompt files in the cache folder are
+temporary and are not moved.
+
 ### Run an inspection in its own folders
 
 Each client inspection can keep its projects and its saved runs in a folder of its own, apart from
@@ -2080,7 +2103,9 @@ machine**. Findings, the review screen and every export stay; only the code goes
 
 **Deleting.** Open the Danger zone and press the button. Camerata first checks that the folder really
 is a clone of this repo (the same `owner/repo` as GitHub says) and shows the list of everything it will
-remove: the checkout, any worktrees, its scan caches, the command-line cache and the Claude Code
+remove: the checkout, any worktrees, its scan caches, the command-line cache, any scan mirrors (the
+private copies of the code a scan that was stopped part way left behind), the old copies a
+state folder move left behind (shown in the record as a count of untraceable working copies) and the Claude Code
 session files that hold the code it sent to the model. If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.

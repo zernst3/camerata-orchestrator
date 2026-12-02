@@ -5780,10 +5780,57 @@ twin it is named.
 
 ### The state folder layout
 
-The per user state folder (`crates/server/src/scan_cache/state_dir.rs`): `~/Library/Caches/camerata/`
-on macOS, `$XDG_CACHE_HOME/camerata` or `~/.cache/camerata` elsewhere, the temp folder if there is no
-`HOME`. `CAMERATA_STATE_DIR` replaces the platform cache directory (`camerata/` is still appended).
-Nothing here is written into the scanned repository. The key `<key>` is `<name>-<fnv32 of the
+The per user state folder (`crates/api-types/src/state_dir.rs`, re-exported from
+`crates/server/src/scan_cache/state_dir.rs`): `~/Library/Application Support/camerata/` on macOS,
+`$XDG_DATA_HOME/camerata` or `~/.local/share/camerata` elsewhere, the temp folder if there is no
+`HOME`. On a default install it is the same folder as the app's stores. `CAMERATA_STATE_DIR`
+replaces the platform data directory (`camerata/` is still appended). Nothing here is written into
+the scanned repository.
+
+Earlier versions kept this folder in the platform cache folder (`~/Library/Caches/camerata/` on
+macOS, `$XDG_CACHE_HOME/camerata` or `~/.cache/camerata` elsewhere), which macOS may empty under
+disk pressure. On the first start of each process, everything there except `tmp/` and the
+`.state-*` files is moved to the new folder, merged by run id (PO ruling on #342, 2026-12-01): each
+top level entry and each run (`runs/<run-id>/`) moves whole, renamed, or copied into
+`.state-migration-staging/` in the new folder, verified byte for byte, placed and synced to disk.
+Only then is the old copy removed: it is first renamed in the old folder to
+`.state-removing-run.<run-id>` (or `.state-removing-top.<name>`), then removed, so a kill part way
+through a removal never leaves part of a run under its own name. Nothing is ever overwritten:
+
+- an entry not in the new folder moves;
+- an entry already in the new folder that is identical (the same file list and the same bytes in
+  every file; an interrupted move placed it) has its old copy removed after the check. Anything
+  short of identical, a partial copy included, is never treated as placed;
+- an entry in the new folder with other contents is left untouched in both folders. A run id in
+  both is listed on the scan screen with both locations (`state_dir::runs_in_both`, in
+  `GET /api/inspections` as `state_folder.runs_in_both`).
+
+Nothing moves while a run in either folder is live (the run store's lock probe on
+`runs/<run-id>/lock.json`) or another Camerata process still uses the old folder. Then the old folder
+stays in use when the new one has no runs, otherwise the new one; one log line on stderr says why,
+and the move is tried again on the next start. A kill at any point leaves every run whole in one
+folder or the other; the next start clears the staging folder, finishes every removal whose entry is
+in the new folder and finishes the move. Each entry is appended to `.state-migration.log` in the new
+folder as it lands (time and name, no content; a `returned` line when a failed step puts it back),
+and the scan screen shows how many runs moved in the last 7 days (`state_folder.runs_moved`), each
+run once. The move creates two lock
+files: `.state-migration.lock` in the new folder (two processes starting together take turns) and
+`.state-dir-in-use.lock` in the old folder (held shared by a process that keeps it). Nothing is
+moved while `CAMERATA_STATE_DIR` is set. Source deletion searches the folder in use, the other
+default folder and the staging folder (`StorageRoots::state_dirs`), and the old copies waiting for
+removal (`.state-removing-*`) in each.
+
+A test never resolves the real folders: a cargo test binary, or a binary started under nextest (it
+inherits `NEXTEST_RUN_ID`), gets `<temp>/camerata-test-state/camerata` whenever either default
+folder is outside the temp folder. Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an
+integration test, so under plain `cargo test` a spawned binary inherits no harness variable. There
+the guard is `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`: it checks each spawn of a
+built binary in a workspace test (`Command::new` of a built binary, or `assert_cmd`'s `cargo_bin`)
+and requires `CAMERATA_STATE_DIR` on that same command. A spawn of another program carries the
+comment `// not a Camerata binary`.
+
+The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
+folder. The key `<key>` is `<name>-<fnv32 of the
 canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` for several.
 
 | Path | What it is |
@@ -5804,6 +5851,9 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
+| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead. Each run folder names the repository it copies in `source-path`, and deleting a checkout's source deletes its mirrors in every state folder (issue 717). The purge never follows a link (a linked `scan-mirrors` or staging folder, or any path resolving outside the state folder, is recorded as failed), skips a mirror whose scan is alive (`Skipped`) and records mirrors that name no repository and every `.state-removing-*` as one `UntraceableCopy` item holding a count; their paths go to the log only. Resume does not read an existing mirror, so none needs protecting from a purge |
+| `.state-migration.lock`, `.state-migration.log`, `.state-migration-staging/` | the move from the cache folder: its lock, its record of moved entries and its staging folder (empty except during a copy) |
+| `.state-removing-*` (old folder only) | an old copy the move verified in the new folder and is removing; the next start finishes it |
 
 Run folders are mode 0700 because they hold model answers derived from client code, and deleting a
 checkout deletes every file here that covers it. The newest 5 runs per project are kept
@@ -7028,8 +7078,8 @@ The report written is a sweep-redacted clone, never the caller's copy.
 tool-provisioning `RealToolingProtected`): when the running executable is a cargo test binary, a path
 under the real home, data, cache or `~/.claude` directory is refused whatever the roots say. Network
 git steps go through `GitRemotes`, which tests point at local bare repositories. Seams:
-`CAMERATA_DATA_DIR` replaces the platform data directory and `CAMERATA_STATE_DIR` the platform cache
-directory (`camerata/` is appended to both); `AppState::from_data_dir` is the restart seam.
+`CAMERATA_DATA_DIR` replaces the platform data directory for the app's stores and `CAMERATA_STATE_DIR`
+the platform data directory for the state folder (`camerata/` is appended to both); `AppState::from_data_dir` is the restart seam.
 
 **Reading code for a finding** (`read.rs`, `onboard/finding_context.rs`): from the inspected commit
 through git objects (`git cat-file blob <sha>:<path>`, size-capped and redacted), never the working

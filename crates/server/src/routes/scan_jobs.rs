@@ -1512,8 +1512,13 @@ pub(crate) async fn list_saved_inspections(
         .as_deref()
         .and_then(|id| state.projects.get(id))
         .or_else(|| state.projects.active());
+    let state_folder = tokio::task::spawn_blocking(state_folder_notice)
+        .await
+        .unwrap_or_else(|_| serde_json::json!({ "runs_moved": 0, "runs_in_both": [] }));
     let Some(project) = project else {
-        return Json(serde_json::json!({ "project_id": null, "inspections": [] }));
+        return Json(serde_json::json!({
+            "project_id": null, "inspections": [], "state_folder": state_folder
+        }));
     };
     let sets = project_repo_sets(&state);
     let project_id = project.id.clone();
@@ -1525,7 +1530,43 @@ pub(crate) async fn list_saved_inspections(
     })
     .await
     .unwrap_or_default();
-    Json(serde_json::json!({ "project_id": project_id, "inspections": listed }))
+    Json(serde_json::json!({
+        "project_id": project_id, "inspections": listed, "state_folder": state_folder
+    }))
+}
+
+/// How long the scan screen says how many saved runs the move brought over.
+const MOVED_NOTICE_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// The move of saved runs out of the cache folder (issue 342), for the scan screen: how many runs
+/// moved in the last 7 days, and the runs in both folders, which need a person (PO ruling
+/// 2026-12-01: neither copy is touched, the app names both locations).
+fn state_folder_notice() -> serde_json::Value {
+    state_folder_json(
+        camerata_api_types::state_dir::runs_moved_within(MOVED_NOTICE_SECS),
+        &camerata_api_types::state_dir::runs_in_both(),
+    )
+}
+
+/// The wire shape of [`state_folder_notice`].
+pub(crate) fn state_folder_json(
+    runs_moved: usize,
+    in_both: &[camerata_api_types::state_dir::RunInBoth],
+) -> serde_json::Value {
+    let runs_in_both: Vec<serde_json::Value> = in_both
+        .iter()
+        .map(|run| {
+            serde_json::json!({
+                "run_id": run.run_id,
+                "locations": run
+                    .locations
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::json!({ "runs_moved": runs_moved, "runs_in_both": runs_in_both })
 }
 
 /// What "Run what remains" would do for a saved run: the parts that remain, what they should
@@ -1890,6 +1931,32 @@ pub(crate) struct DeltaRetest {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 342: a run in both state folders reaches the scan screen with both locations, and
+    /// the count of moved runs with it, in the shape the app reads.
+    #[test]
+    fn the_state_folder_notice_names_a_run_in_both_folders_with_both_locations() {
+        let run = camerata_api_types::state_dir::RunInBoth {
+            run_id: "r-1".to_string(),
+            locations: vec![
+                std::path::PathBuf::from("/Users/auditor/data/camerata/runs/r-1"),
+                std::path::PathBuf::from("/Users/auditor/cache/camerata/runs/r-1"),
+            ],
+        };
+        let body = super::state_folder_json(2, &[run]);
+        let read: camerata_ui_core::saved_inspections::StateFolder =
+            serde_json::from_value(body).unwrap();
+        assert_eq!(read.runs_moved, 2);
+        assert_eq!(read.runs_in_both.len(), 1);
+        assert_eq!(read.runs_in_both[0].run_id, "r-1");
+        assert_eq!(
+            read.runs_in_both[0].locations,
+            [
+                "/Users/auditor/data/camerata/runs/r-1",
+                "/Users/auditor/cache/camerata/runs/r-1"
+            ]
+        );
+    }
+
     /// What one repository's code tools are given in production: the admitted set plus the Cargo
     /// files a build needs, never another repo's lockfile or a vendored dependency file.
     #[test]
