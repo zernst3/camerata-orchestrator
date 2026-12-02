@@ -837,12 +837,17 @@ pub fn triage_log_path_beside(export: &Path) -> PathBuf {
 pub fn write_triage_log_beside_zip(
     report: &camerata_server::onboard::SealedReport,
     corpus: Option<&camerata_rules::RuleSet>,
+    review: &camerata_api_types::project::ReviewSettings,
     export: &Path,
 ) -> Result<PathBuf, String> {
     let dispositions: HashMap<String, camerata_server::report_export::DispositionWire> =
         HashMap::new();
+    // The escalation line is marked again from the run's rules and settings, as the app's
+    // exports do ([`camerata_server::report_export::re_mark_line`]); the scan's own line was
+    // marked before those rules were at hand.
+    let marked = camerata_server::report_export::re_mark_line(report, review, corpus);
     let reviewed =
-        camerata_server::report_export::ReviewedReport::unreviewed(report, &dispositions);
+        camerata_server::report_export::ReviewedReport::unreviewed(&marked, &dispositions);
     let csv =
         camerata_server::xlsx_export::triage_log::operator_csv(&reviewed, corpus, &HashMap::new())
             .map_err(|e| format!("{e:#}"))?;
@@ -866,9 +871,10 @@ pub fn write_triage_log_beside_zip(
 pub async fn build_product_export_bytes(
     report: &camerata_server::onboard::SealedReport,
     corpus: Option<&camerata_rules::RuleSet>,
+    review: &camerata_api_types::project::ReviewSettings,
     client: &str,
 ) -> Result<(String, Vec<u8>), InspectError> {
-    let released = release_product_export(report, corpus, None, client, false, &[]).await?;
+    let released = release_product_export(report, corpus, review, None, client, false, &[]).await?;
     Ok((released.stem, released.bytes))
 }
 
@@ -877,6 +883,7 @@ pub async fn build_product_export_bytes(
 async fn release_product_export(
     report: &camerata_server::onboard::SealedReport,
     corpus: Option<&camerata_rules::RuleSet>,
+    review: &camerata_api_types::project::ReviewSettings,
     model: Option<camerata_server::ModelRecord>,
     client: &str,
     internal: bool,
@@ -894,8 +901,13 @@ async fn release_product_export(
     // The folders the run read: no client file may name one.
     options.operator_roots = repo_dirs.to_vec();
 
+    // The escalation line is marked again from the run's rules and the run's settings, as every
+    // export of the app does ([`camerata_server::report_export::re_mark_line`]): the scan marked
+    // its own line before those rules were at hand, so the saved line may read a row as not held
+    // that the report's held bucket holds.
+    let marked = camerata_server::report_export::re_mark_line(report, review, corpus);
     let package = camerata_server::release_gate::build_product_package(
-        &camerata_server::report_export::ReviewedReport::unreviewed(report, &dispositions),
+        &camerata_server::report_export::ReviewedReport::unreviewed(&marked, &dispositions),
         corpus,
         &options,
     )
@@ -2157,6 +2169,7 @@ async fn run_inspect_pipeline_as(
     let released = match release_product_export(
         &report,
         Some(&rules),
+        &controls.review,
         Some(model_record),
         &args.client,
         !args.client_engagement,
@@ -2213,7 +2226,7 @@ async fn run_inspect_pipeline_as(
             .ok()
             .as_deref(),
     ) {
-        match write_triage_log_beside_zip(&report, Some(&rules), &args.export) {
+        match write_triage_log_beside_zip(&report, Some(&rules), &controls.review, &args.export) {
             Ok(path) => eprintln!(
                 "camerata inspect: triage log (internal, not part of the client package): {}",
                 path.display()
@@ -3335,7 +3348,8 @@ mod tests {
         std::fs::write(&zip, b"zip bytes").unwrap();
         let report =
             camerata_server::onboard::ScanReport::gated(&["acme/portal".to_string()]).seal();
-        let written = write_triage_log_beside_zip(&report, None, &zip).unwrap();
+        let written =
+            write_triage_log_beside_zip(&report, None, &Default::default(), &zip).unwrap();
         assert_eq!(written, dir.path().join("run-triage-log-INTERNAL.csv"));
         let text = std::fs::read_to_string(&written).unwrap();
         let mut lines = text.lines();

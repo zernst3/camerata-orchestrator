@@ -1328,6 +1328,80 @@ fn the_escalation_sentence_reads_every_shape() {
     );
 }
 
+#[test]
+fn the_escalation_sentence_names_a_row_a_hold_lifted_and_never_claims_its_reason_at_critical() {
+    // One held high unauthenticated reach past the budget and one critical one: the reason is
+    // still named at critical (one row passed that way) and the hold is named for the other.
+    let mut block = crate::scan_ledger::EscalationBlock {
+        budget: 20,
+        escalated: 22,
+        over_budget: 2,
+        ..Default::default()
+    };
+    block
+        .over_budget_by_reason
+        .insert("unauthenticated_reach".to_string(), 2);
+    block
+        .over_budget_held
+        .insert("unauthenticated_reach".to_string(), 1);
+    assert_eq!(
+        block.sentence(),
+        "Escalated 22 of a budget of 20 (2 over, all unauthenticated reach at critical, and rows \
+         held for a decision at high or critical with a security reason)"
+    );
+    // Only held rows past the budget: the reason is not claimed at critical.
+    block
+        .over_budget_by_reason
+        .insert("unauthenticated_reach".to_string(), 1);
+    block.escalated = 21;
+    block.over_budget = 1;
+    assert_eq!(
+        block.sentence(),
+        "Escalated 21 of a budget of 20 (1 over, all rows held for a decision at high or \
+         critical with a security reason)"
+    );
+}
+
+#[test]
+fn the_ledger_counts_a_row_only_its_hold_lifted_and_not_one_its_reason_lifts() {
+    use camerata_api_types::review::{EscalationBudget, EscalationCandidate};
+    let cand = |key: &str, reason, severity: &str, rank: u32, held: bool| EscalationCandidate {
+        key: key.to_string(),
+        node_id: "rule:R".to_string(),
+        reason,
+        severity: severity.to_string(),
+        stage2_severity: None,
+        stage2_rank: 1,
+        global_rank: rank,
+        slot: 0,
+        escalated: false,
+        over_budget_reason: None,
+        why: String::new(),
+        held,
+        lane: Default::default(),
+    };
+    let mut candidates = vec![
+        cand("a", EscalationReason::SecretExposure, "critical", 1, false),
+        cand("b", EscalationReason::UnauthenticatedReach, "high", 2, true),
+        cand("d", EscalationReason::RuleMisfit, "low", 3, false),
+        cand("c", EscalationReason::SecretExposure, "high", 4, true),
+    ];
+    for (c, slot) in candidates.iter_mut().zip([1, 2, 2, 3]) {
+        c.slot = slot;
+    }
+    let allowed = EscalationReason::default_over_budget_set();
+    let mut budget = EscalationBudget::compute(1.0, 1, 0);
+    camerata_api_types::review::re_mark(&mut candidates, &mut budget, &allowed);
+    assert!(candidates.iter().all(|c| c.escalated));
+    // b's site rose on b's hold alone, d with it; c's reason passes the budget at high whether
+    // held or not.
+    let held = crate::scan_ledger::EscalationBlock::held_over_budget_rows(&candidates, &allowed);
+    assert_eq!(
+        held.into_iter().collect::<Vec<_>>(),
+        vec![("unauthenticated_reach".to_string(), 2)]
+    );
+}
+
 #[tokio::test]
 async fn changing_the_rate_after_a_review_re_marks_the_stored_candidates_with_no_model_call() {
     let mut report = report_of(&[(SQL, 8)]);

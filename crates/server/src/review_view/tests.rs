@@ -55,6 +55,8 @@ fn candidate(
         escalated: false,
         over_budget_reason: None,
         why: "reachable without signing in".to_string(),
+        held: false,
+        lane: Default::default(),
     }
 }
 
@@ -188,7 +190,7 @@ fn the_line_is_marked_from_the_current_settings_where_the_report_is_loaded_and_n
     let sealed = staged();
     let load = |stores: &Stores| {
         apply_overlay(
-            &crate::report_export::re_mark_line(&sealed, &stores.settings),
+            &crate::report_export::re_mark_line(&sealed, &stores.settings, None),
             &[],
             &[],
             &[],
@@ -988,7 +990,7 @@ fn placed_overlay(
     decisions: &[Decision],
 ) -> crate::report_export::ReviewedReport {
     apply_overlay(
-        &crate::report_export::re_mark_line(sealed, &Stores::default().settings),
+        &crate::report_export::re_mark_line(sealed, &Stores::default().settings, None),
         decisions,
         &[],
         &[],

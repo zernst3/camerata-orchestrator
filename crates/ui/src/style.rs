@@ -7306,6 +7306,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   padding: 5px 8px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--accent);
   border-top: 1px dashed var(--accent); border-bottom: 1px solid var(--line); background: transparent;
 }
+/* The rows escalated for a doubt alone follow every urgent row under their own heading. */
+.queue-doubt-heading td {
+  padding: 4px 8px; font-size: 11.5px; color: var(--ink-soft); background: transparent;
+  border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); white-space: normal;
+}
 
 /* ── The Engine Check lane (review UI spec section 7) ──────────────────────────────────────── */
 .engine-lane { width: 100%; }

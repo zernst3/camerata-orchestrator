@@ -4572,9 +4572,12 @@ fn reviewed_for_export(
         .map(|e| e.id)
         .unwrap_or_default();
     // The escalation line the project's settings give now, the one the review screens show.
+    // The rules the inspection ran with: the line reads an uncited AI finding or a missing fix
+    // as a hold only against them, as the report's held bucket does.
+    let rules = crate::export_rules::rules_for_review(state, project_id, sealed.run_id.as_deref());
     let marked = state.projects.get(project_id).map_or_else(
         || sealed.clone(),
-        |p| crate::report_export::re_mark_line(sealed, &p.review),
+        |p| crate::report_export::re_mark_line(sealed, &p.review, rules.as_ref()),
     );
     // A report saved before the convention model gets its records from what it has, so the
     // rows are tagged by the same rules as a new one (design section 9).

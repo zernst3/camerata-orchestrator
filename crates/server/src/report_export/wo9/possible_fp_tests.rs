@@ -318,3 +318,181 @@ fn neither_package_carries_the_second_look_at_ruled_out_flagged_rows() {
         }
     }
 }
+
+/// The escalation line's doubt list (danger before doubt) is the operator's: a client package
+/// names neither the list nor a candidate's hold. The rows on it are escalated or not like any
+/// other row, and that is all a client file says.
+#[test]
+fn a_client_package_carries_no_doubt_list_from_the_escalation_line() {
+    use camerata_api_types::review::{EscalationLane, EscalationReason};
+    let mut report = sealed_with_a_test_row().into_inner();
+    let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
+    let mut tree = report.tree.take().unwrap_or_default();
+    let cand = |key: &str, reason, rank: u32, held: bool| {
+        camerata_api_types::review::EscalationCandidate {
+            key: key.to_string(),
+            node_id: "rule:X".to_string(),
+            reason,
+            severity: "high".to_string(),
+            stage2_severity: None,
+            stage2_rank: rank,
+            global_rank: rank,
+            slot: 0,
+            escalated: false,
+            over_budget_reason: None,
+            why: String::new(),
+            held,
+            lane: EscalationLane::Urgent,
+        }
+    };
+    tree.candidates = vec![
+        cand(&keys[0], EscalationReason::RuleMisfit, 1, false),
+        cand(&keys[1], EscalationReason::Injection, 2, true),
+    ];
+    tree.budget = camerata_api_types::review::EscalationBudget::compute(1.0, 2, 0);
+    camerata_api_types::review::re_mark(
+        &mut tree.candidates,
+        &mut tree.budget,
+        &EscalationReason::default_over_budget_set(),
+    );
+    assert!(
+        tree.candidates
+            .iter()
+            .any(|c| c.escalated && c.lane == EscalationLane::Doubt),
+        "the run has a place on the doubt list"
+    );
+    tree.sync_rows(&mut report.findings);
+    report.tree = Some(tree);
+    let text = client_package_text(report);
+    if let Some(leak) = doubt_list_leak(&text) {
+        panic!("a client file carries {leak:?}");
+    }
+}
+
+/// Every text a client package carries (the data the PDF is drawn from, the workbook's strings,
+/// every other file but the PDF's bytes) for the report `report`, sealed and exported as is.
+fn client_package_text(report: crate::onboard::ScanReport) -> String {
+    let sealed = report.seal();
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let package = package_of(&reviewed, &client_options());
+    // The PDF is drawn from this data, so it is read here rather than from the PDF's bytes.
+    let mut text = package.data_json.clone();
+    let entries = read_zip_entries(&release(package).expect("a client export").bytes).expect("zip");
+    for (name, bytes) in &entries {
+        if name.ends_with(".xlsx") {
+            text.push_str(&xlsx_strings(bytes).expect("strings").join("\n"));
+        } else if !name.ends_with(".pdf") {
+            text.push_str(&String::from_utf8_lossy(bytes));
+        }
+    }
+    text
+}
+
+/// A row that rises on its hold alone (high, unauthenticated reach, held for a decision) goes past
+/// the budget and is counted on the ledger as `over_budget_held`: a client file carries neither
+/// the count nor a word of it.
+#[test]
+fn a_client_package_carries_nothing_of_a_row_lifted_past_the_budget_by_its_hold() {
+    use camerata_api_types::review::{EscalationBudget, EscalationLane, EscalationReason};
+    let mut report = sealed_with_a_test_row().into_inner();
+    report.findings.push(sql_row("src/c.rs", 30));
+    crate::inspections::backfill_site_keys(&mut report.findings);
+    let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
+    let mut tree = report.tree.take().unwrap_or_default();
+    let cand =
+        |key: &str, reason, rank: u32, slot: u32| camerata_api_types::review::EscalationCandidate {
+            key: key.to_string(),
+            node_id: "rule:X".to_string(),
+            reason,
+            severity: "high".to_string(),
+            stage2_severity: None,
+            stage2_rank: rank,
+            global_rank: rank,
+            slot,
+            escalated: false,
+            over_budget_reason: None,
+            why: String::new(),
+            held: true,
+            lane: EscalationLane::Urgent,
+        };
+    tree.candidates = vec![
+        cand(&keys[0], EscalationReason::Injection, 1, 1),
+        cand(&keys[3], EscalationReason::UnauthenticatedReach, 2, 2),
+    ];
+    tree.budget = EscalationBudget::compute(1.0, 1, 0);
+    camerata_api_types::review::re_mark(
+        &mut tree.candidates,
+        &mut tree.budget,
+        &EscalationReason::default_over_budget_set(),
+    );
+    assert!(
+        tree.candidates.iter().any(|c| c.escalated
+            && c.over_budget_reason.is_some()
+            && c.rises_when_held().is_some()),
+        "the run has a row lifted past the budget by its hold"
+    );
+    tree.sync_rows(&mut report.findings);
+    report.tree = Some(tree);
+    let text = client_package_text(report);
+    if let Some(leak) = doubt_list_leak(&text) {
+        panic!("a client file carries {leak:?}");
+    }
+}
+
+/// What a client file may not carry of the escalation line's doubt list: the JSON keys and values
+/// of the candidate's `lane`, the list's name and the operator term, and the unquoted words a
+/// workbook cell or a CSV field would carry instead (a header "Doubt" or "Lane", or a derived key
+/// such as `escalated_for_doubt`). "Urgent" is left out: the report says it of its own work. A word counts when no letter or digit touches it, so
+/// `plane` is not a lane.
+fn doubt_list_leak(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    for needle in [
+        "escalation_lane",
+        "check_list",
+        "escalated for a doubt",
+        "possible false positive",
+        "possible_false_positive",
+        "over_budget_held",
+        "\"held\":true",
+        "\"held\": true",
+    ] {
+        if lower.contains(needle) {
+            return Some(needle.to_string());
+        }
+    }
+    for word in ["doubt", "lane"] {
+        let at_a_boundary = |i: usize| {
+            let before = lower[..i].chars().next_back();
+            let after = lower[i + word.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        };
+        if lower.match_indices(word).any(|(i, _)| at_a_boundary(i)) {
+            return Some(word.to_string());
+        }
+    }
+    None
+}
+
+#[test]
+fn the_doubt_list_guard_catches_unquoted_workbook_text_and_derived_keys() {
+    for planted in [
+        "Doubt",
+        "Lane",
+        "escalated_for_doubt",
+        "over_budget_held",
+        "A row escalated for doubt.",
+        "{\"held\":true}",
+    ] {
+        assert!(
+            doubt_list_leak(planted).is_some(),
+            "the guard misses {planted:?}"
+        );
+    }
+    for clean in [
+        "The plane lands",
+        "Held for review",
+        "an undoubtedly fine row",
+    ] {
+        assert_eq!(doubt_list_leak(clean), None, "{clean:?} is not a leak");
+    }
+}

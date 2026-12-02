@@ -38,6 +38,8 @@ fn place() -> crate::onboard::SealedReport {
                 escalated: false,
                 over_budget_reason: None,
                 why: "reachable without signing in".to_string(),
+                held: false,
+                lane: Default::default(),
             })
             .collect();
     })
@@ -82,7 +84,7 @@ fn reviewed(
     decisions: &[Decision],
 ) -> crate::report_export::ReviewedReport {
     apply_overlay(
-        &crate::report_export::re_mark_line(sealed, &Stores::default().settings),
+        &crate::report_export::re_mark_line(sealed, &Stores::default().settings, None),
         decisions,
         &[],
         &[],

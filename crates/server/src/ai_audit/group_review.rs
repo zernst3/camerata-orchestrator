@@ -4,7 +4,7 @@
 //! structured call per rule node writes the summary the architect reads at that node, sorts the
 //! members into sub-groups by shared cause, marks the sites that do not belong with the rest and
 //! picks the sites he must look at himself, each with one reason from a closed list. The
-//! escalation formula ([`crate::review_tree::rank_candidates`]) then decides how many of those
+//! escalation formula ([`crate::review_tree::rank_candidates_with`]) then decides how many of those
 //! reach his queue.
 //!
 //! # What the model may and may not do
@@ -44,8 +44,8 @@ use super::*;
 use crate::llm::{LlmPort, LlmRequest, LlmResponse};
 use crate::onboard::{Finding, ScanReport};
 use crate::review_tree::{
-    is_thrown_out_id, rank_candidates, NodeEscalation, NodeLevel, Outlier, OutlierBy, RankSettings,
-    ReviewTree, TextSource, TreeNode,
+    is_thrown_out_id, rank_candidates_with, NodeEscalation, NodeLevel, Outlier, OutlierBy,
+    RankSettings, ReviewTree, TextSource, TreeNode,
 };
 
 /// The most members one stage 2 call is asked about. A bigger rule group is read in chunks cut
@@ -2247,7 +2247,15 @@ pub async fn review_groups(
     );
     let mut settings = cfg.rank.clone();
     settings.counted_lines = report.code_lines;
-    let ranked = rank_candidates(&rebuilt.nodes, &report.findings, &settings);
+    // The rows are read for a hold by themselves here: the rules the run is audited with are not
+    // at this stage, and the line is marked again from them whenever the report is loaded or
+    // exported ([`crate::report_export::re_mark_line`]).
+    let ranked = rank_candidates_with(
+        &rebuilt.nodes,
+        &report.findings,
+        &settings,
+        Default::default(),
+    );
     rebuilt.budget = ranked.budget;
     rebuilt.candidates = ranked.candidates;
     rebuilt.sync_rows(&mut report.findings);
@@ -2317,12 +2325,17 @@ fn record_ledger(
             },
             by_reason,
             over_budget_by_reason: over_by_reason,
+            over_budget_held: crate::scan_ledger::EscalationBlock::held_over_budget_rows(
+                tree.candidates.iter(),
+                &cfg.rank.over_budget_reasons,
+            ),
             over_budget_reasons: cfg
                 .rank
                 .over_budget_reasons
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect(),
+            over_budget_set_recorded: true,
             unplaced: outcome.unplaced.clone(),
             rules_reviewed: outcome.rules_reviewed,
             rules_failed: outcome.rules_failed,

@@ -219,19 +219,33 @@ impl ReviewTree {
         }
     }
 
-    /// Move the line again over the stored candidates with new settings: no model call, no
-    /// candidate added or dropped. Rewrites the budget, the candidates' marks and the rows'
-    /// columns.
+    /// [`Self::re_mark_with`] reading only the hold a row carries by itself, for tests.
+    #[cfg(test)]
     pub fn re_mark(
         &mut self,
         settings: &super::RankSettings,
         rows: &mut [crate::onboard::Finding],
+    ) {
+        self.re_mark_with(settings, rows, Default::default());
+    }
+
+    /// Move the line again over the stored candidates with new settings: no model call, no
+    /// candidate added or dropped. Reads each candidate's hold from its row first
+    /// ([`super::write_held`]), so a saved run's held rows rise when it is loaded or replayed.
+    /// Rewrites the budget, the candidates' marks and the rows' columns.
+    /// `hold` carries the rules the inspection ran with, for the holds that need them.
+    pub fn re_mark_with(
+        &mut self,
+        settings: &super::RankSettings,
+        rows: &mut [crate::onboard::Finding],
+        hold: crate::report_export::HoldContext<'_>,
     ) {
         self.budget = camerata_api_types::review::EscalationBudget::compute(
             settings.rate_per_kloc,
             settings.floor,
             settings.counted_lines,
         );
+        super::write_held(&mut self.candidates, rows, hold);
         camerata_api_types::review::re_mark(
             &mut self.candidates,
             &mut self.budget,

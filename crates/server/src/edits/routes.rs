@@ -133,10 +133,11 @@ pub(crate) fn review_of(
     let restored = restored_keys_of(&state.decisions.active(id));
     let sealed = latest.report.clone().seal_with_restored(&restored);
     // The line the project's settings give now, the same one the exports ship.
-    let sealed = state
-        .projects
-        .get(id)
-        .map_or_else(|| sealed.clone(), |p| re_mark_line(&sealed, &p.review));
+    let rules = crate::export_rules::rules_for_review(state, id, latest.report.run_id.as_deref());
+    let sealed = state.projects.get(id).map_or_else(
+        || sealed.clone(),
+        |p| re_mark_line(&sealed, &p.review, rules.as_ref()),
+    );
     // A report saved before the convention model gets its records from what it has (section 9).
     let sealed = sealed.overlaid(crate::conventions::upgrade);
     let reviewed = apply_overlay_with_standards(
