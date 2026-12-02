@@ -456,6 +456,26 @@ pub struct RerunRecord {
     /// for a rerun of every deterministic stage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recheck: Option<RecheckDetail>,
+    /// Set when this is a recheck of a COMPLETE run (#646): the report it made is a new sealed
+    /// version, and this names the version it replaces. The replaced report is kept beside the
+    /// new one under its seal ([`crate::run_store::kept_report_path`]), never overwritten. `None`
+    /// for every other rerun and recheck, and for records saved before versions existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<ReportVersion>,
+}
+
+/// One sealed report version of a complete run that a recheck replaced (#646). Operator-only:
+/// the seal stays in the run record, the ledger and an internal package; a client package states
+/// only the date of the report it replaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportVersion {
+    /// The version number of the report this recheck made: 2 for the first recheck of a complete
+    /// run (the report the run first sealed is version 1).
+    pub number: u32,
+    /// The seal of the replaced report: the SHA-256 (lowercase hex) of its `report.json` bytes.
+    pub replaces_seal: String,
+    /// The date the replaced report printed on its cover, as the cover printed it.
+    pub replaces_dated: String,
 }
 
 /// How a clone check part that failed on the first build was redone by a recheck.
@@ -501,6 +521,14 @@ pub struct RecheckDetail {
     /// repositories held no such file, or when the checkout was not the tree the run read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_search: Option<SecretSearchRedone>,
+    /// The rule fit judge calls this recheck sent (#616, `--judge-rule-fits`). Zero for a recheck
+    /// that asked no model, which every recheck of a complete run is without that flag (#646).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rule_fit_calls: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// What the recheck's secret search over build output, vendored code and lockfiles did: no model
@@ -520,6 +548,7 @@ impl RerunRecord {
             deterministic_build: deterministic_build.clone(),
             at: super::now(),
             recheck: None,
+            version: None,
         }
     }
 

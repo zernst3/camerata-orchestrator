@@ -546,6 +546,9 @@ pub enum ReopenedFrom {
     /// Only the export part failed and the record does not say why:
     /// [`RunRecord::export_part_failed_alone`].
     ExportRefused,
+    /// Complete: every part done and the export written. A recheck of a complete run (#646)
+    /// opens it; a kill or a failed final write leaves it complete ([`RunRecord::settled_complete`]).
+    Complete,
 }
 
 /// One session's wall-clock time on a run: from the moment the process opened the run to the
@@ -630,10 +633,21 @@ impl RunRecord {
                     match self.reopened_from {
                         Some(ReopenedFrom::Held) => RunState::ExportHeld,
                         Some(ReopenedFrom::ExportRefused) => RunState::Incomplete,
+                        Some(ReopenedFrom::Complete) => RunState::Complete,
                         None => RunState::Interrupted,
                     }
                 }
             }
+        }
+    }
+
+    /// True when the run is complete: written complete, or left running by a recheck of a complete
+    /// run (#646) that was killed or could not write its end, which leaves the run as it was.
+    pub fn settled_complete(&self) -> bool {
+        match self.status {
+            RunStatus::Complete => true,
+            RunStatus::Running => self.reopened_from == Some(ReopenedFrom::Complete),
+            RunStatus::Incomplete => false,
         }
     }
 
@@ -763,6 +777,36 @@ pub fn write_report(path: &Path, report: &crate::onboard::SealedReport) -> std::
         }
     }
     Ok(())
+}
+
+/// The seal of a saved report: the SHA-256 (lowercase hex) of its `report.json` bytes (#646).
+pub fn report_seal(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(bytes))
+}
+
+/// Where a run keeps a report version a recheck of the complete run replaced (#646): beside
+/// `report.json`, named by its seal, so a later version never overwrites it.
+pub fn kept_report_path(run_dir: &Path, seal: &str) -> PathBuf {
+    run_dir.join(format!("report-{seal}.json"))
+}
+
+/// Keep the run's current `report.json` under its seal ([`kept_report_path`]) before a recheck of
+/// the complete run replaces it (#646). The bytes must still be the report sealed `seal` (the one
+/// the recheck read); a copy already kept is left as it is. Written readable by its owner only, in
+/// one atomic write.
+pub fn keep_report_version(run_dir: &Path, seal: &str) -> std::io::Result<PathBuf> {
+    let bytes = std::fs::read(run_dir.join(REPORT_FILE))?;
+    if report_seal(&bytes) != seal {
+        return Err(std::io::Error::other(
+            "the saved report changed since the recheck read it",
+        ));
+    }
+    let kept = kept_report_path(run_dir, seal);
+    if !kept.exists() {
+        write_atomic(&kept, &bytes)?;
+    }
+    Ok(kept)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -1310,7 +1354,9 @@ impl RunStore {
         let mut record = load_record(&dir)?;
         let lock = RunLock::acquire(&dir)?;
         // Remember what the run was, in the same write that marks it running.
-        record.reopened_from = if record.export_held() {
+        record.reopened_from = if record.settled_complete() {
+            Some(ReopenedFrom::Complete)
+        } else if record.export_held() {
             Some(ReopenedFrom::Held)
         } else if record.export_part_failed_alone() {
             Some(ReopenedFrom::ExportRefused)
@@ -1414,12 +1460,28 @@ impl RunStore {
             .recheck
             .as_ref()
             .map_or(0, |d| d.clone_parts.iter().map(|p| p.asked_again).sum());
-        let note = format!(
+        let fit_calls = rerun.recheck.as_ref().map_or(0, |d| d.rule_fit_calls);
+        let mut note = format!(
             "Recheck of a saved run: the model work is build {}; the final checks and the export \
              ran on build {}; {redone} clone check part(s) were redone, {asked} call(s) made.",
             rerun.model_build.short_commit().unwrap_or_default(),
             rerun.deterministic_build.short_commit().unwrap_or_default(),
         );
+        // A recheck with `--judge-rule-fits` made model calls to the rule fit judge (#616, #646).
+        if fit_calls > 0 {
+            note.push_str(&format!(
+                " This recheck made {fit_calls} model call(s) to the rule fit judge \
+                 (--judge-rule-fits)."
+            ));
+        }
+        // A recheck of a complete run made a new sealed report version (#646).
+        if let Some(v) = &rerun.version {
+            note.push_str(&format!(
+                " It sealed report version {}; the version it replaces (seal {}) is kept beside \
+                 it.",
+                v.number, v.replaces_seal
+            ));
+        }
         {
             let mut state = self.lock_state();
             if !state.record.notes.contains(&note) {
@@ -2113,7 +2175,7 @@ pub fn check_rerun(check: &ResumeCheck<'_>) -> Result<(), RunStoreError> {
 
 fn check_resume_as(check: &ResumeCheck<'_>, rerun: bool) -> Result<(), RunStoreError> {
     let record = check.record;
-    if record.status == RunStatus::Complete {
+    if record.settled_complete() {
         return Err(RunStoreError::AlreadyComplete(format!(
             "run {} is already complete: every part is done and the export was written, so \
              there is nothing to resume",

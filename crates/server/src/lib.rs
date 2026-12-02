@@ -5013,6 +5013,10 @@ pub struct ManifestProvenance {
     /// only on an internal package: the release gate refuses a package that records any, and a
     /// complete run's manifest and README are unchanged.
     pub incomplete: Vec<String>,
+    /// For a new report version of a complete run (#646): its version number and the seal of the
+    /// version it replaces. Recorded only on an internal package: a client package states only
+    /// the date of the report it replaces (on the cover).
+    pub report_version: Option<(u32, String)>,
     /// The build the inspection was scanned with, as the scan saved it (from the cover,
     /// [`crate::report_export::CoverJson::scanned_with`]); `None` for an inspection saved before
     /// it was recorded. The package build is the running binary ([`Self::package_built_with`]).
@@ -5122,6 +5126,11 @@ impl ManifestProvenance {
             inspection["run_incomplete"] = serde_json::json!(true);
             inspection["incomplete_reasons"] = serde_json::json!(self.incomplete);
         }
+        // Present only on an internal package of a new report version (#646).
+        if let Some((number, seal)) = &self.report_version {
+            inspection["report_version"] = serde_json::json!(number);
+            inspection["replaces_report_seal"] = serde_json::json!(seal);
+        }
         inspection
     }
 
@@ -5162,6 +5171,11 @@ impl ManifestProvenance {
             }
         }
         out.push_str(&self.build_lines());
+        if let Some((number, seal)) = &self.report_version {
+            out.push_str(&format!(
+                "Report version: {number}, replacing the version sealed {seal}\n"
+            ));
+        }
         if let Some(corpus) = &self.corpus_version {
             out.push_str(&format!("Corpus version: {corpus}\n"));
         }

@@ -2102,6 +2102,11 @@ pub fn build_report_json_with_counts(
         strip: counts_prose::cover_strip(counts),
         incremental_note: report.ledger.incremental().map(incremental_cover_note),
         internal_incomplete: internal_incomplete_marking(report, opts),
+        replaces_note: report
+            .ledger
+            .rerun()
+            .and_then(|r| r.version.as_ref())
+            .map(replaces_cover_note),
     };
 
     // ── Methodology (M4: ported from the better sample copy, no dashes per S12) ────────
@@ -3113,6 +3118,9 @@ mod method_truth_tests;
 
 #[cfg(test)]
 mod fn_batch_c_incremental_tests;
+
+#[cfg(test)]
+mod report_version_tests;
 
 #[cfg(test)]
 mod fn_batch_c_sites_tests;

@@ -3,6 +3,10 @@
 //! saved. The work is `camerata_server::run_store::recheck`; this file derives its inputs the way
 //! the inspection did, calls it, and exports through the same release gate a normal run does. If
 //! the gate refuses the command stops with its refusal and writes no export.
+//!
+//! A complete run (#646) is rechecked into a new sealed report version: its released package is
+//! never written over (`--export` must name a file that does not exist), the earlier report is kept
+//! under its seal before the new one replaces it, and a recheck that changes nothing writes nothing.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -144,6 +148,10 @@ struct Derived {
     corpus: Option<camerata_rules::RuleSet>,
     pin: camerata_server::run_store::engine_pin::EnginePin,
     ledger_file: PathBuf,
+    /// The run is complete (#646): its client package was released, at `released`.
+    complete: bool,
+    /// The export path the run was started with: where its package was written.
+    released: PathBuf,
 }
 
 /// Read the saved run and derive its inputs. Reads only: no model, no credential.
@@ -175,6 +183,7 @@ async fn derive(
              rechecked"
         ))
     })?;
+    let released = args.export.clone();
     if let Some(export) = export {
         args.export = export;
     }
@@ -207,6 +216,8 @@ async fn derive(
         corpus,
         pin,
         ledger_file,
+        complete: record.settled_complete(),
+        released,
     })
 }
 
@@ -269,6 +280,26 @@ pub async fn recheck_saved_inspect(
             export_dir.display()
         )));
     }
+    // A complete run's package was released and stays exactly as released (#417, #646): the
+    // recheck writes a new export only to a file that does not exist yet.
+    if d.complete {
+        let same = |a: &std::path::Path, b: &std::path::Path| {
+            a == b
+                || matches!(
+                    (a.canonicalize(), b.canonicalize()),
+                    (Ok(x), Ok(y)) if x == y
+                )
+        };
+        if same(&d.args.export, &d.released) || d.args.export.exists() {
+            return Err(InspectError::Failed(format!(
+                "run {} is complete, and its released package stays as it was released. Give \
+                 --export with a file name that does not exist yet for the new report version. \
+                 Nothing was read or changed.",
+                d.run_id
+            )));
+        }
+    }
+    let complete = d.complete;
     let Derived {
         run_id,
         args,
@@ -278,6 +309,7 @@ pub async fn recheck_saved_inspect(
         corpus,
         pin,
         ledger_file,
+        ..
     } = d;
 
     // A model is handed to the recheck only when the flag could use one, and even then it is built
@@ -331,7 +363,29 @@ pub async fn recheck_saved_inspect(
         store,
         record: rerun,
         lines,
+        unchanged,
     } = rechecked;
+    // A recheck of a complete run that changed nothing writes no new version (#646): the store
+    // puts the run's record back when it is dropped, and nothing else was written.
+    if unchanged {
+        return Err(InspectError::AlreadyComplete(format!(
+            "run {run_id} is complete and this build changed nothing in its report, so no new \
+             report version was written and no export was made"
+        )));
+    }
+    // Before a complete run's report is replaced, the version it replaces is kept beside it under
+    // its seal (#646).
+    let keep_earlier_version = || -> Result<(), InspectError> {
+        if let Some(v) = &rerun.version {
+            rs::keep_report_version(store.dir(), &v.replaces_seal).map_err(|e| {
+                InspectError::Failed(format!(
+                    "the earlier report version could not be kept ({e}); nothing was replaced \
+                     and the run is left as it was found"
+                ))
+            })?;
+        }
+        Ok(())
+    };
     let failure_report = camerata_server::failure_report::build(&report);
     let failure_lines = failure_report.stderr_lines();
     let ledger_summary = render_ledger_summary(&report.ledger, &report.failed_passes, args.verbose);
@@ -357,7 +411,16 @@ pub async fn recheck_saved_inspect(
             // would have ended before here): the finished work is saved and the run ends as a
             // normal inspection ends when its gate blocks, with the client export held. The
             // owner's review of what the gate names happens on the saved run.
+            // A complete run keeps its released version unless the gate's only refusal is the
+            // decisions the new rows need (#646): any other block changes nothing.
+            if complete
+                && matches!(e, InspectError::ReleaseBlocked(_))
+                && super::export_refusal_of(&e) != ExportRefusal::HeldForDecisions
+            {
+                return Err(e);
+            }
             if matches!(e, InspectError::ReleaseBlocked(_)) {
+                keep_earlier_version()?;
                 // A held run whose gate now refuses for another reason stops reading as held
                 // BEFORE its report is replaced (fail closed against a kill or a failed final
                 // write after the replacement).
@@ -419,12 +482,20 @@ pub async fn recheck_saved_inspect(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
     ));
+    keep_earlier_version()?;
     let write_export = || -> std::io::Result<()> {
         std::fs::write(&tmp, &released.bytes)?;
         if std::fs::metadata(&tmp)?.len() != released.bytes.len() as u64 {
             return Err(std::io::Error::other("the export was not written in full"));
         }
-        std::fs::rename(&tmp, &args.export)
+        if complete {
+            // Never over an existing file, even one made since the check above: a link fails
+            // when the name is taken.
+            std::fs::hard_link(&tmp, &args.export)?;
+            std::fs::remove_file(&tmp)
+        } else {
+            std::fs::rename(&tmp, &args.export)
+        }
     };
     if let Err(e) = write_export() {
         let _ = std::fs::remove_file(&tmp);

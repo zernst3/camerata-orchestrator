@@ -156,6 +156,17 @@ pub struct CoverJson {
     /// unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub internal_incomplete: Option<String>,
+    /// Set only when this report is a new version of a complete run's report, which a client
+    /// already received (#646): "Replaces the report dated <date>.", the date the replaced report
+    /// printed. Absent otherwise, so every other output is unchanged. The seal and the builds
+    /// stay out of the client's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces_note: Option<String>,
+}
+
+/// The one line a report version adds for the client (#646).
+pub fn replaces_cover_note(version: &crate::run_store::engine_pin::ReportVersion) -> String {
+    format!("Replaces the report dated {}.", version.replaces_dated)
 }
 
 /// H11: the cover sentence for an incremental run. Plain words; each count is the ledger's.

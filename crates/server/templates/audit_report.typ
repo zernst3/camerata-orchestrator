@@ -400,6 +400,13 @@
   #text(size: 9.5pt, fill: ink_soft)[#d.cover.incremental_note]
 ]
 
+// #646: a new version of a report the client already received says which one it replaces. Absent
+// for every other report.
+#if d.cover.at("replaces_note", default: none) != none [
+  #v(0.3cm)
+  #text(size: 9.5pt, fill: ink_soft)[#d.cover.replaces_note]
+]
+
 // Nice-to-have: gate the heading when there is nothing under it.
 #if d.cover.audited_refs.len() > 0 [
   #v(0.4cm)

@@ -263,6 +263,14 @@ pub(crate) fn assemble_package(
         .map(|m| m.with_models_from(&report.provenance));
     let client = crate::report_export::clean_client_name(&options.client_name);
     provenance.client_name = (!client.is_empty()).then_some(client);
+    // A new report version's seal is the operator's (#646): an internal package only.
+    if options.internal {
+        provenance.report_version = report
+            .ledger
+            .rerun()
+            .and_then(|r| r.version.as_ref())
+            .map(|v| (v.number, v.replaces_seal.clone()));
+    }
     let mut readme = crate::product_export_readme(stem, &provenance, options.internal);
     // The tickets file of a report with no review tree is its header alone; the README says why.
     if !crate::xlsx_export::no_tree_note(reviewed).is_empty() {
