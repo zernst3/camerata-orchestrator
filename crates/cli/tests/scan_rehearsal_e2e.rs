@@ -1633,8 +1633,8 @@ async fn rehearse(scale: Scale, faults: Faults) {
     );
 
     // The previews really ran, offline, on the fixture tools (#587): never turned into not-run
-    // (checked on the finished run: an outage-stopped attempt runs no preview, #582).
-    // notes for want of a tool.
+    // notes for want of a tool. Checked on the finished run: an outage-stopped attempt runs no
+    // preview (#582).
     {
         use camerata_server::pinned_tools::fixtures::FakeTools;
         use camerata_server::pinned_tools::Artifact;

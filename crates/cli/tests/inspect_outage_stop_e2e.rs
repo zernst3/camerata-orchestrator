@@ -922,9 +922,9 @@ fn plant_a_candidate_pair(ws: &Workspace) {
     }
 }
 
-/// A long drop that starts in a run-wide stage, the group review or the possible-duplicate check
-///: the stop is folded into the report and ledger, so nothing is exported, the
-/// run exits 6 with the reason in run.json, and a resume finishes it like an uninterrupted run.
+/// A long drop that starts in a run-wide stage, the group review or the possible-duplicate check:
+/// the stop is folded into the report and ledger, so nothing is exported, the run exits 6 with
+/// the reason in run.json, and a resume finishes it like an uninterrupted run.
 async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
     if !typst(test) {
         return;
