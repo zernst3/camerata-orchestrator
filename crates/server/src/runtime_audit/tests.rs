@@ -2552,6 +2552,8 @@ async fn after_an_outage_stop_the_preview_pass_does_not_run() {
     let dir = repo(&[("src/main.rs", "fn main() {}\n")]);
     let mut report = outage_stopped_report();
     let sources = [("acme/app".to_string(), dir.path().to_path_buf())];
+    // Never used: the pass returns before it provisions anything.
+    let tools = crate::pinned_tools::ToolEnv::product().expect("a data folder");
     crate::merge_scan_preview(
         &mut report,
         &sources,
@@ -2560,6 +2562,7 @@ async fn after_an_outage_stop_the_preview_pass_does_not_run() {
         None,
         crate::client_lock::ClientTooling::INTERNAL,
         &crate::onboard::scope::ScanScope::none(),
+        &tools,
     )
     .await
     .expect("after the outage stop no tool is provisioned, so nothing can stop it");
@@ -2571,6 +2574,7 @@ async fn after_an_outage_stop_the_preview_pass_does_not_run() {
         None,
         crate::client_lock::ClientTooling::INTERNAL,
         &crate::onboard::scope::ScanScope::none(),
+        &tools,
     )
     .await
     .expect("after the outage stop no tool is provisioned, so nothing can stop it");
