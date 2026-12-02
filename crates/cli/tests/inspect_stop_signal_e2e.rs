@@ -54,6 +54,7 @@ fn child(role: &str) -> Child {
             "1",
         ])
         .env(CHILD, role)
+        .env("CAMERATA_OFFLINE", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
