@@ -269,7 +269,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("rules_failed", Number),
         ],
     );
-    for map in ["by_reason", "over_budget_by_reason"] {
+    for map in ["by_reason", "over_budget_by_reason", "over_budget_held"] {
         t.insert(
             &format!("ledger.escalation.{map}"),
             Node::Keys(KeyClass::Text),

@@ -282,20 +282,24 @@ impl ReviewerDecisions for ReviewedReport {
 /// This is THE place the line moves. The review screens and every export load the report through
 /// it (`review_of` and `reviewed_for_export`, before [`apply_overlay`]), so the queue the reviewer
 /// works from and the escalations, review levels and PDF a client receives are marked by the same
-/// line. A report with no tree is returned as it is.
+/// line. `rules` are the rules the inspection ran with, which the line needs to read an uncited
+/// AI finding or a missing fix as a hold; without them only the hold a row carries by itself is
+/// read. A report with no tree is returned as it is.
 pub fn re_mark_line(
     sealed: &SealedReport,
     settings: &camerata_api_types::project::ReviewSettings,
+    rules: Option<&camerata_rules::RuleSet>,
 ) -> SealedReport {
     sealed.overlaid(|report| {
         let code_lines = report.code_lines;
+        let test_file_count = report.test_file_count;
         let Some(tree) = report.tree.as_mut() else {
             return;
         };
         let counted_lines = Some(tree.budget.counted_lines)
             .filter(|n| *n > 0)
             .unwrap_or(code_lines);
-        tree.re_mark(
+        tree.re_mark_with(
             &crate::review_tree::RankSettings {
                 rate_per_kloc: settings.escalation_rate_per_kloc,
                 floor: settings.escalation_floor,
@@ -303,7 +307,22 @@ pub fn re_mark_line(
                 over_budget_reasons: settings.over_budget_reasons.clone(),
             },
             &mut report.findings,
+            super::HoldContext {
+                corpus: rules,
+                test_file_count,
+            },
         );
+        // The ledger's over-budget set is the one the line is marked with now, so the rows it
+        // counts as risen on a hold alone (`derived_from_tree`) are counted under the same set
+        // the marks were made with, and not the set the scan recorded.
+        if let Some(mut block) = report.ledger.escalation().cloned() {
+            block.over_budget_reasons = settings
+                .over_budget_reasons
+                .iter()
+                .map(|r| r.as_str().to_string())
+                .collect();
+            report.ledger.record_escalation(block);
+        }
     })
 }
 

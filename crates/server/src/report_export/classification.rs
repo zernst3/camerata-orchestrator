@@ -632,14 +632,50 @@ fn calibration_doubt(f: &Finding) -> bool {
 /// gap structurally: a hedge is a hedge regardless of severity, and `informational` stays
 /// reserved for the three genuinely low-stakes signals `is_informational` still owns.
 pub(crate) fn is_held_for_review(finding: &Finding, disposition: Disposition) -> bool {
-    disposition == Disposition::Unresolved && row_carries_a_hold(finding)
+    disposition == Disposition::Unresolved && row_has_a_hold_of_its_own(finding)
+}
+
+/// What the line needs to read a row's hold besides the row: the rules the inspection ran with
+/// (to tell an uncited AI finding and a missing fix) and the test files the scan counted. Without
+/// rules there is nothing to cite against, so only the hold a row carries by itself is read
+/// ([`row_has_a_hold_of_its_own`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HoldContext<'a> {
+    pub corpus: Option<&'a camerata_rules::RuleSet>,
+    pub test_file_count: usize,
+}
+
+/// Whether the row is held for a human's decision, from every source the report's held bucket
+/// ([`effective_bucket_with`]) reads, before any disposition is applied: the escalation line reads
+/// it when it is marked (it marks the sealed rows, with no decision overlaid). The three sources
+/// are the row's own hold ([`row_has_a_hold_of_its_own`]), an uncited AI finding at medium or
+/// higher, and an action row missing a fix. The line and the bucket agree at the seal; a row the
+/// reviewer decides later keeps the escalation it was marked with, which is extra review and
+/// nothing more.
+pub(crate) fn row_carries_a_hold(finding: &Finding, ctx: HoldContext<'_>) -> bool {
+    if row_has_a_hold_of_its_own(finding) {
+        return true;
+    }
+    let Some(corpus) = ctx.corpus else {
+        return false;
+    };
+    let severity = crate::severity_bounds::bounded_severity(finding, Some(corpus));
+    (is_uncited_ai_finding(finding, Some(corpus))
+        && severity_rank(&severity) <= severity_rank("medium"))
+        || is_action_row_missing_a_fix_with(
+            finding,
+            Disposition::Unresolved,
+            &severity,
+            Some(corpus),
+            ctx.test_file_count,
+            None,
+            &std::collections::HashMap::new(),
+        )
 }
 
 /// Whether the row itself carries a hold, before any disposition is applied: the half of
-/// [`is_held_for_review`] the escalation line reads when it is marked (it marks the sealed rows,
-/// with no decision overlaid). One predicate, so the line and the report's held bucket never
-/// disagree about which rows are held.
-pub(crate) fn row_carries_a_hold(finding: &Finding) -> bool {
+/// [`is_held_for_review`] that needs neither the rules nor a disposition.
+pub(crate) fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
     // M5: a row whose quoted snippet was not found near its line is held until the reviewer
     // decides it; the release gate also refuses to export it without that decision.
     // M4: a row whose text is real junk (an empty or placeholder explanation, the model's own

@@ -1215,8 +1215,14 @@ fn escalated_keys(candidates: &[EscalationCandidate]) -> Vec<&str> {
 #[test]
 fn a_held_high_row_with_a_security_reason_rises_past_a_full_budget() {
     let (tree, rows) = held_fixture();
-    assert!(crate::report_export::row_carries_a_hold(&rows[1]));
-    assert!(crate::report_export::row_carries_a_hold(&rows[7]));
+    assert!(crate::report_export::row_carries_a_hold(
+        &rows[1],
+        Default::default()
+    ));
+    assert!(crate::report_export::row_carries_a_hold(
+        &rows[7],
+        Default::default()
+    ));
     let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
     assert_eq!(ranked.budget.budget, 2);
     assert_eq!(
@@ -1315,6 +1321,7 @@ fn a_saved_run_from_an_earlier_build_loads_and_its_held_rows_rise_when_the_line_
             escalation_floor: 2,
             ..Default::default()
         },
+        None,
     );
     let report = loaded.as_scan_report();
     assert_eq!(
@@ -1377,5 +1384,199 @@ fn urgent_sites_fill_the_review_budget_before_sites_of_doubts_alone() {
         ranked.candidates.len(),
         2,
         "the doubt stays, below the line"
+    );
+}
+
+// ---- the line reads every source of the report's held bucket ---------------------------------
+
+/// The rules a run was audited with, for the holds that need them: a rule with no fix text, which
+/// makes an action row of it a row missing a fix.
+fn corpus_of(rule_ids: &[&str]) -> camerata_rules::RuleSet {
+    let mut set = camerata_rules::RuleSet::default();
+    for id in rule_ids {
+        set.push(camerata_rules::bare_rule(id, "security"));
+    }
+    set
+}
+
+/// [`held_fixture`]'s shape with a different hold on the row at index 1: two critical secret
+/// exposures fill a budget of two, and the row at index 1 and the row at index 4 both hold a high
+/// row with unauthenticated reach. Nothing in either row is held by itself.
+fn plain_fixture() -> (ReviewTree, Vec<Finding>) {
+    let (mut tree, mut rows) = tree_of(3, |_, n| if n == 0 { "critical" } else { "high" });
+    let nominated = [
+        (0, EscalationReason::SecretExposure, 1),
+        (3, EscalationReason::SecretExposure, 1),
+        (1, EscalationReason::UnauthenticatedReach, 2),
+        (4, EscalationReason::UnauthenticatedReach, 2),
+    ];
+    for (i, reason, rank) in nominated {
+        let f = rows[i].clone();
+        rule_node_of(&mut tree, &f)
+            .escalations
+            .push(esc(&f, reason, rank));
+    }
+    tree.sync_rows(&mut rows);
+    (tree, rows)
+}
+
+fn rises(ranked: &Ranked, row: &Finding) -> bool {
+    ranked
+        .candidates
+        .iter()
+        .find(|c| c.key == row.site_key)
+        .unwrap_or_else(|| panic!("no candidate for {}", row.site_key))
+        .escalated
+}
+
+#[test]
+fn an_uncited_ai_finding_at_high_with_a_security_reason_rises_past_a_full_budget() {
+    // The report's held bucket holds an AI finding no rule grounds at medium or higher. Row 1 is
+    // one (a confidence, no rule of the corpus); row 4 is the same row without the confidence.
+    let (tree, mut rows) = plain_fixture();
+    rows[1].confidence = Some("high".to_string());
+    let corpus = corpus_of(&[]);
+    let hold = crate::report_export::HoldContext {
+        corpus: Some(&corpus),
+        test_file_count: 0,
+    };
+    assert!(crate::report_export::row_carries_a_hold(&rows[1], hold));
+    assert!(!crate::report_export::row_carries_a_hold(&rows[4], hold));
+    let ranked = rank_candidates_with(&tree.nodes, &rows, &settings(2), hold);
+    assert!(
+        rises(&ranked, &rows[1]),
+        "the uncited AI row at high with unauthenticated reach rises"
+    );
+    assert!(
+        !rises(&ranked, &rows[4]),
+        "the same row with a citation is not held and stays below the line"
+    );
+    let held = ranked
+        .candidates
+        .iter()
+        .find(|c| c.key == rows[1].site_key)
+        .unwrap();
+    assert!(held.held);
+    assert_eq!(
+        held.over_budget_reason,
+        Some(EscalationReason::UnauthenticatedReach)
+    );
+}
+
+#[test]
+fn an_action_row_missing_a_fix_at_high_with_a_security_reason_rises_past_a_full_budget() {
+    // The held bucket also holds an action row with no fix of any kind. The corpus knows the SQL
+    // rule (row 1) and gives it no fix; it does not know the secrets rule (row 4), whose row the
+    // report cannot call missing a fix.
+    let (tree, rows) = plain_fixture();
+    let corpus = corpus_of(&["SEC-NO-RAW-SQL-CONCAT-1"]);
+    let hold = crate::report_export::HoldContext {
+        corpus: Some(&corpus),
+        test_file_count: 0,
+    };
+    assert!(crate::report_export::row_carries_a_hold(&rows[1], hold));
+    assert!(!crate::report_export::row_carries_a_hold(&rows[4], hold));
+    let ranked = rank_candidates_with(&tree.nodes, &rows, &settings(2), hold);
+    assert!(
+        rises(&ranked, &rows[1]),
+        "the action row missing a fix, at high with unauthenticated reach, rises"
+    );
+    assert!(!rises(&ranked, &rows[4]));
+}
+
+#[test]
+fn a_low_uncited_ai_finding_is_not_a_hold_and_without_rules_only_a_hold_of_its_own_is_read() {
+    let (_, mut rows) = plain_fixture();
+    let corpus = corpus_of(&[]);
+    let hold = crate::report_export::HoldContext {
+        corpus: Some(&corpus),
+        test_file_count: 0,
+    };
+    // The bucket sends an uncited AI finding at low or info to the informational appendix.
+    rows[1].confidence = Some("high".to_string());
+    rows[1].severity = "low".to_string();
+    assert!(!crate::report_export::row_carries_a_hold(&rows[1], hold));
+    // With no rules there is nothing to cite against: an uncited AI row at high is not read as
+    // held, a row with a hold of its own still is.
+    rows[2].confidence = Some("high".to_string());
+    assert!(!crate::report_export::row_carries_a_hold(
+        &rows[2],
+        Default::default()
+    ));
+    rows[2].needs_review = true;
+    assert!(crate::report_export::row_carries_a_hold(
+        &rows[2],
+        Default::default()
+    ));
+}
+
+#[test]
+fn the_line_marked_again_from_the_runs_rules_lifts_an_uncited_ai_row_and_without_them_does_not() {
+    let (mut tree, mut rows) = plain_fixture();
+    rows[1].confidence = Some("high".to_string());
+    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    tree.budget = ranked.budget;
+    tree.candidates = ranked.candidates;
+    tree.budget.counted_lines = 0;
+    tree.sync_rows(&mut rows);
+    let mut report = crate::release_gate::test_scan_report();
+    report.code_lines = 0;
+    report.findings = rows;
+    report.tree = Some(tree);
+    let key = report.findings[1].site_key.clone();
+    let settings = camerata_api_types::project::ReviewSettings {
+        escalation_floor: 2,
+        ..Default::default()
+    };
+    let state_of = |rules: Option<&camerata_rules::RuleSet>| {
+        let loaded = crate::report_export::re_mark_line(&report.clone().seal(), &settings, rules);
+        loaded
+            .as_scan_report()
+            .findings
+            .iter()
+            .find(|f| f.site_key == key)
+            .unwrap()
+            .review
+            .escalation_state
+    };
+    let corpus = corpus_of(&[]);
+    assert_eq!(state_of(Some(&corpus)), EscalationState::Escalated);
+    assert_ne!(state_of(None), EscalationState::Escalated);
+}
+
+#[test]
+fn the_ledger_counts_rows_held_over_budget_under_the_set_the_line_is_marked_with() {
+    // The scan recorded the default set. The project's set is narrower now (data loss only), so
+    // the line is marked with that set; the ledger's block is worked out under it too.
+    let (tree, mut rows) = plain_fixture();
+    rows[1].needs_review = true;
+    tree.sync_rows(&mut rows);
+    let mut report = crate::release_gate::test_scan_report();
+    report.code_lines = 0;
+    report.findings = rows;
+    report.tree = Some(tree);
+    report
+        .ledger
+        .record_escalation(crate::scan_ledger::EscalationBlock {
+            over_budget_reasons: EscalationReason::default_over_budget_set()
+                .iter()
+                .map(|r| r.as_str().to_string())
+                .collect(),
+            ..Default::default()
+        });
+    let narrowed = camerata_api_types::project::ReviewSettings {
+        escalation_floor: 2,
+        over_budget_reasons: vec![EscalationReason::DataLoss],
+        ..Default::default()
+    };
+    let loaded = crate::report_export::re_mark_line(&report.seal(), &narrowed, None);
+    assert_eq!(
+        loaded
+            .as_scan_report()
+            .ledger
+            .escalation()
+            .map(|b| b.over_budget_reasons.clone()),
+        Some(vec!["data_loss".to_string()]),
+        "the ledger records the set the line was marked with"
     );
 }

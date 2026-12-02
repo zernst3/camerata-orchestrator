@@ -84,7 +84,7 @@ fn reviewed(
     decisions: &[Decision],
 ) -> crate::report_export::ReviewedReport {
     apply_overlay(
-        &crate::report_export::re_mark_line(sealed, &Stores::default().settings),
+        &crate::report_export::re_mark_line(sealed, &Stores::default().settings, None),
         decisions,
         &[],
         &[],

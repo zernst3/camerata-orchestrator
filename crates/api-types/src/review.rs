@@ -397,10 +397,10 @@ pub struct EscalationCandidate {
     pub over_budget_reason: Option<EscalationReason>,
     /// The group reviewer's one-line reason in the architect's words.
     pub why: String,
-    /// The row is held for a decision as the line is marked: the same row-level hold that puts
-    /// it in the report's held bucket (the engine doubted its severity, evidence or text, or the
-    /// reviewer put it back). Written from the row each time the line is marked, never by a
-    /// model. A candidate saved before the field existed reads false until its line is marked
+    /// The row is held for a decision as the line is marked: the report's held bucket holds it at
+    /// the seal (the engine doubted its severity, evidence or text, the reviewer put it back, it
+    /// is an AI finding no rule grounds at medium or higher, or it is an action row missing a
+    /// fix). Written from the row each time the line is marked, never by a model. A candidate saved before the field existed reads false until its line is marked
     /// again, which every load does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
