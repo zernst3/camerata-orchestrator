@@ -3596,8 +3596,7 @@ impl LlmPort for NeverAsked {
 
 /// A group reviewer that does not start over an incomplete scan leaves a part that did not run,
 /// of the class of what held it back: the outage stop, the spend limit, else the failed part
-/// (#582). The run's account then reads it for that cause, and a recheck that redoes the part
-/// that held it back still finds the run unfinished.
+/// (#582). The run's account then reads it for that cause.
 #[tokio::test]
 async fn a_group_reviewer_that_does_not_start_is_a_part_of_the_class_that_held_it_back() {
     use crate::ai_audit::{FailedPass, FailureClass};
@@ -3640,14 +3639,18 @@ async fn a_group_reviewer_that_does_not_start_is_a_part_of_the_class_that_held_i
             FailureClass::SpendLimit,
         ),
         (
-            "a rule fit judge reply that could not be read",
+            "a fix stage part that failed after its retries",
             Box::new(|r: &mut ScanReport| {
+                // A rule fit judge failure comes first: a recheck redoes it, so it neither holds
+                // the stage back nor gives the part its class.
                 r.failed_passes.push(failed(
                     crate::rule_fit::judge::FAILED_PASS_NAME,
                     FailureClass::Content,
-                ))
+                ));
+                r.failed_passes
+                    .push(failed("fix stage", FailureClass::Transport))
             }),
-            FailureClass::Content,
+            FailureClass::Transport,
         ),
     ] {
         let mut report = report_of(&[("SEC-X-1", 2)]);

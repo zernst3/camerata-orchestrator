@@ -2380,6 +2380,7 @@ fn not_started_part(report: &ScanReport, why: &str) -> crate::ai_audit::FailedPa
                     && !f
                         .pass
                         .starts_with(crate::scan_ledger::INTEGRITY_PASS_PREFIX)
+                    && !crate::onboard::is_redone_by_a_recheck(f)
             })
             .map_or(FailureClass::Content, |f| f.class)
     };
@@ -2545,11 +2546,10 @@ pub async fn review_scan_report(
              a resume runs it once every repository has finished"
         )]);
         // The stage that did not start is unfinished work of the run, not only a note, as the
-        // group reviewer's own failure is: a recheck that redoes the part that held it back (a
-        // rule fit judge call, a clone check part) cannot run it, so the run stays incomplete and
-        // a client export stays refused until a resume runs the group reviewer (#582). The
-        // possible-duplicate check reads the group reviewer's Fixes and never runs without it,
-        // so this one part covers both stages.
+        // group reviewer's own failure is: the run stays incomplete and a client export stays
+        // refused until a resume runs the group reviewer (#582). The possible-duplicate check
+        // reads the group reviewer's Fixes and never runs without it, so this one part covers
+        // both stages.
         report.failed_passes.push(not_started_part(report, &why));
         // The report leaves this stage in the shape a run gives it (keys and the tree built from
         // the rows, deterministic and with no model call), so the ledger saved before the seal

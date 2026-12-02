@@ -98,6 +98,22 @@ pub const AUDIT_RULES: &[&str] = &[
     "SEC-NO-UNSAFE-DESERIALIZATION-1",
 ];
 
+/// Whether `f` is a failed part a recheck of the saved run redoes (`camerata inspect
+/// --recheck-saved`): a rule fit judge call that failed without stopping the run (the recheck
+/// asks again with `--judge-rule-fits`), or a clone check part whose reply could not be used (the
+/// recheck reads the stored reply again, or asks again with `--reask-failed-judge`). Neither is
+/// missing work of a repository, so neither holds back a stage that reads across repos
+/// ([`ScanReport::cross_repo_stage_refusal`]). An outage or a spend limit stop of either is the
+/// run's stop and is not one of these.
+pub fn is_redone_by_a_recheck(f: &crate::ai_audit::FailedPass) -> bool {
+    use crate::ai_audit::FailureClass;
+    if matches!(f.class, FailureClass::OutageStop | FailureClass::SpendLimit) {
+        return false;
+    }
+    crate::rule_fit::judge::is_failed_pass(f)
+        || (f.pass == clone_advisory::FAILED_PASS_NAME && f.class == FailureClass::Content)
+}
+
 /// The `Finding::captures` key recording which kind of producer made a finding: `semantic` for
 /// the language-model review, `deterministic` for the content floor. The incremental delta rescan
 /// carries the model's findings forward for unchanged files and recomputes the deterministic ones,
@@ -1354,6 +1370,11 @@ impl ScanReport {
     /// ([`Self::incomplete_reasons`]) and while the run is outage-stopped. The outage stop is
     /// named on its own although `incomplete_reasons` already counts it: the stage must never
     /// start after a stop, whatever a later change to that list does.
+    ///
+    /// A failed part a recheck of the saved run redoes ([`is_redone_by_a_recheck`]) does not hold
+    /// such a stage back: it is not missing work of a repository, the stage reads the rows either
+    /// way, and a recheck that finishes the run must find the stage's work there. Held back by it,
+    /// the stage would never run, and the recheck would finish a run without it.
     pub fn cross_repo_stage_refusal(&self) -> Option<String> {
         // A pipeline integrity disclosure is the final checks' finding about the run's own
         // bookkeeping, not missing work: every repository's findings are there, and a recheck on
@@ -1361,6 +1382,7 @@ impl ScanReport {
         let reasons = self.incomplete_reasons_over(|f| {
             !f.pass
                 .starts_with(crate::scan_ledger::INTEGRITY_PASS_PREFIX)
+                && !is_redone_by_a_recheck(f)
         });
         if !reasons.is_empty() {
             return Some(reasons.join("; "));
