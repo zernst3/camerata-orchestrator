@@ -65,6 +65,8 @@ mod refetch_no_git_tests;
 #[cfg(test)]
 mod refetch_tests;
 #[cfg(test)]
+mod rescan_diff_tests;
+#[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;
