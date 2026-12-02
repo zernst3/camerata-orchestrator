@@ -278,7 +278,7 @@ fn a_fitted_row_is_named_by_its_counted_rule() {
         path.contains(&"SEC-1"),
         "with no rule group it sits under its counted rule, not its own name: {path:?}"
     );
-    assert!(!path.iter().any(|p| *p == "AI-0042"), "{path:?}");
+    assert!(!path.contains(&"AI-0042"), "{path:?}");
     let (_, k1) = rows.iter().find(|(_, r)| r.id == "k1").unwrap();
     assert_eq!(k1.label, "SEC-1", "a row with no fit keeps its own rule");
 }
