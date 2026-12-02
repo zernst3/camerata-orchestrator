@@ -516,11 +516,19 @@ pub fn import_cli_run(
         });
     }
     let pin = check_pin(&record, request.rule_digest)?;
-    let report = read_report(&run_id, request.run_dir)?;
+    let mut report = read_report(&run_id, request.run_dir)?;
     if busy() {
         return Err(ImportRefusal::RunBusy { run_id });
     }
     check_report_is_the_runs(&record, pin, &report)?;
+    // #616: a run saved before rule fit existed has finder-named ids nobody judged. That is
+    // recorded on the report as it comes in, so the run reads as unfinished (below, and at every
+    // export from the app) until a recheck with `--judge-rule-fits` has had them judged.
+    crate::rule_fit::mark_undecided(
+        &mut report,
+        "this run was saved before rule fit existed and has not been rechecked with \
+         --judge-rule-fits",
+    );
     if record.status != RunStatus::Complete && !report.incomplete_reasons().is_empty() {
         return Err(ImportRefusal::HeldReportUnfinished {
             run_id,

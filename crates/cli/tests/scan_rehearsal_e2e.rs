@@ -652,6 +652,10 @@ impl Model {
 #[async_trait]
 impl LlmPort for Model {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.spend.add(REALTIME_CALL_MICRO);
         Ok(self.answer(&req, REALTIME_CALL_MICRO))
     }
@@ -660,6 +664,10 @@ impl LlmPort for Model {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -1284,6 +1292,7 @@ fn inspect_args(fx: &Fixture, export: &Path, scale: &Scale) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,

@@ -418,7 +418,8 @@ fn the_manifest_purposes_use_the_client_vocabulary() {
         }
     }
     let (tickets, _) = manifest_file_facts("csv/tickets.csv");
-    assert!(tickets.contains("each fix"), "{tickets}");
+    // One ticket for each Task since #690.
+    assert!(tickets.contains("each Task"), "{tickets}");
 }
 
 // ── Corpus freshness is operator-only (design amendment 2026-10-21, part 4) ──

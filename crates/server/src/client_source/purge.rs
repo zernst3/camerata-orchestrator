@@ -12,6 +12,8 @@
 //! | server incremental-scan cache | `ScanCacheStore` | `remove_repo` (this repo's slice only) |
 //! | CLI scan cache and ledger | `repo_state_key(checkout)` in the CLI state dir | `remove_file` |
 //! | CLI cache, ledger and folder list of a multi-repo run | every `project-*.repos.json` that lists the checkout | `remove_file` |
+//! | scan mirrors (issue 717) | every `scan-mirrors/scan-*/` whose `source-path` names the checkout or a worktree (or names nothing: an earlier version's), in every state folder and in a `scan-mirrors` old copy waiting for removal | `remove_dir_all`; never through a link, never outside the state folder, never a mirror whose scan is alive |
+//! | old copies the state folder move was removing (issue 342) | every `.state-removing-*` in every state folder: each was verified in the new folder before it was renamed, and a part of one cannot be told apart by client, so all go; with the unnamed mirrors they are one count in the record | `remove_dir_all` / `remove_file` |
 //! | Claude Code session files | the ids recorded on the project's inspection entries | `remove_file` / `remove_dir_all` on `<claude dir>/*/<id>.jsonl` and `<id>/` |
 //! | in-memory copies | scan transcripts, finished jobs of the project | cleared |
 //!
@@ -24,6 +26,7 @@ use super::guard::GuardedTarget;
 use super::records::{PurgeOutcome, PurgedItem, PurgedKind};
 use super::storage::ensure_not_real_location_in_test;
 use crate::scan_cache::state_dir::{project_files_covering, repo_state_files_in};
+use crate::scan_mirror::{mirror_runs_of, owner_is_alive, MIRRORS_DIR};
 use crate::workspace;
 use crate::AppState;
 
@@ -48,6 +51,10 @@ enum Action {
     Transcripts,
     /// The finished scan jobs of the project held in memory.
     Jobs,
+    /// A path the purge must not touch (a link, or outside the state folder): recorded as failed.
+    Refused(String),
+    /// A path left in place on purpose (a live scan's mirror): recorded as skipped.
+    Skipped(String),
 }
 
 /// One planned removal.
@@ -201,33 +208,31 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
         action: Action::ServerScanCache,
     });
 
+    // Every folder that may hold run state: the one in use, the other default folder and the
+    // move's staging folder (issue 342), so nothing an interrupted move left is missed.
+    let state_dirs = checked_state_dirs(state.storage_roots.state_dirs(), &mut steps);
+
     // The CLI's cache and ledger, keyed by the canonical checkout path (computed now, while the
     // checkout still exists).
-    if let Some(cli_dir) = &state.storage_roots.cli_state_dir {
+    for (i, cli_dir) in state_dirs.iter().enumerate() {
         let [cache, ledger, report] = repo_state_files_in(cli_dir, &checkout);
         for (kind, path) in [
             (PurgedKind::CliScanCache, cache),
             (PurgedKind::CliLedger, ledger),
             (PurgedKind::CliSavedReport, report),
         ] {
-            let totals = walk_totals(&path, &[]);
-            steps.push(PurgeStep {
-                item: PurgedItem {
-                    kind,
-                    path: path.to_string_lossy().into_owned(),
-                    files: totals.0,
-                    bytes: totals.1,
-                    outcome: PurgeOutcome::Planned,
-                },
-                action: Action::File(path),
-            });
+            // The folder in use lists all three; another folder only what is there.
+            if i > 0 && std::fs::symlink_metadata(&path).is_err() {
+                continue;
+            }
+            steps.push(file_step(kind, path, cli_dir));
         }
     }
 
     // A `camerata inspect` run over several repos keeps one cache and one ledger for the whole
     // set (`project-<n>-<hash>`), with a `.repos.json` listing the folders it covers. Any such
     // set that includes this checkout holds this repo's findings, so it goes too.
-    if let Some(cli_dir) = &state.storage_roots.cli_state_dir {
+    for cli_dir in &state_dirs {
         for path in project_files_covering(cli_dir, &checkout) {
             let name = path.to_string_lossy().into_owned();
             let kind = if name.ends_with(".cache.json") {
@@ -237,34 +242,72 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
             } else {
                 PurgedKind::CliLedger
             };
-            let totals = walk_totals(&path, &[]);
-            steps.push(PurgeStep {
-                item: PurgedItem {
-                    kind,
-                    path: name,
-                    files: totals.0,
-                    bytes: totals.1,
-                    outcome: PurgeOutcome::Planned,
-                },
-                action: Action::File(path),
-            });
+            steps.push(file_step(kind, path, cli_dir));
         }
     }
 
     // Saved runs (`runs/<id>/`): the model answers of every run that inspected this checkout.
-    if let Some(cli_dir) = &state.storage_roots.cli_state_dir {
+    for cli_dir in &state_dirs {
         for path in crate::run_store::runs_covering(&cli_dir.join("runs"), &checkout) {
-            let totals = walk_totals(&path, &[]);
-            steps.push(PurgeStep {
-                item: PurgedItem {
-                    kind: PurgedKind::SavedRun,
-                    path: path.to_string_lossy().into_owned(),
-                    files: totals.0,
-                    bytes: totals.1,
-                    outcome: PurgeOutcome::Planned,
-                },
-                action: Action::File(path),
-            });
+            steps.push(file_step(PurgedKind::SavedRun, path, cli_dir));
+        }
+    }
+
+    // Scan mirrors (issue 717): the private copies a killed scan left. Each run folder names the
+    // repository it copies; an old copy of `scan-mirrors/` waiting for removal is searched too.
+    // Then every old copy the state folder move was removing: each was verified in the new
+    // folder first, so removing it loses nothing, and a part of one cannot be told apart by client.
+    let owners: Vec<PathBuf> = std::iter::once(&checkout)
+        .chain(worktrees.iter())
+        .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()))
+        .collect();
+    for cli_dir in &state_dirs {
+        let leftovers = camerata_api_types::state_dir::removal_leftovers(cli_dir);
+        let mirror_dirs = std::iter::once(cli_dir.join(MIRRORS_DIR)).chain(
+            leftovers
+                .iter()
+                .filter(|(_, entry)| entry == MIRRORS_DIR)
+                .map(|(path, _)| path.clone()),
+        );
+        for dir in mirror_dirs {
+            for run in mirror_runs_of(&dir, &owners, cli_dir) {
+                let kind = if run.named {
+                    PurgedKind::ScanMirror
+                } else {
+                    PurgedKind::UntraceableCopy
+                };
+                let name = run
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if let Some(why) = run.refused {
+                    steps.push(refused_step(PurgedKind::ScanMirror, run.path, why));
+                } else if owner_is_alive(&name) {
+                    let totals = walk_totals(&run.path, &[]);
+                    steps.push(PurgeStep {
+                        item: PurgedItem {
+                            kind,
+                            path: run.path.to_string_lossy().into_owned(),
+                            files: totals.0,
+                            bytes: totals.1,
+                            outcome: PurgeOutcome::Planned,
+                        },
+                        action: Action::Skipped(
+                            "the scan that made this copy is still running".to_string(),
+                        ),
+                    });
+                } else {
+                    steps.push(file_step(kind, run.path, cli_dir));
+                }
+            }
+        }
+        for (path, _) in &leftovers {
+            steps.push(file_step(
+                PurgedKind::UntraceableCopy,
+                path.clone(),
+                cli_dir,
+            ));
         }
     }
 
@@ -350,6 +393,88 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
     PurgePlan { steps }
 }
 
+/// A step that removes `path`, a path found inside the state folder `root`, once it is checked:
+/// the real location of its parent must be inside the real state folder, so a link in the way
+/// (a linked `runs` or `scan-mirrors` folder) can never carry the removal outside. A path that
+/// fails the check becomes a refused step, recorded as failed with nothing removed.
+fn file_step(kind: PurgedKind, path: PathBuf, root: &Path) -> PurgeStep {
+    if let Some(why) = outside_state_folder(&path, root) {
+        return refused_step(kind, path, why);
+    }
+    let totals = walk_totals(&path, &[]);
+    PurgeStep {
+        item: PurgedItem {
+            kind,
+            path: path.to_string_lossy().into_owned(),
+            files: totals.0,
+            bytes: totals.1,
+            outcome: PurgeOutcome::Planned,
+        },
+        action: Action::File(path),
+    }
+}
+
+/// The state folders the purge may read and remove under. The first (the one in use) is always
+/// kept. Another folder that is a link, or that sits inside the first by name (the move's staging
+/// folder) but resolves outside it, is its own root: every later check would compare against the
+/// link's target and pass. It is dropped and recorded as a refused step, so nothing under it is
+/// removed and the record says so.
+fn checked_state_dirs(dirs: Vec<PathBuf>, steps: &mut Vec<PurgeStep>) -> Vec<PathBuf> {
+    let first = dirs.first().cloned();
+    let real_first = first.as_ref().and_then(|f| f.canonicalize().ok());
+    let mut kept = Vec::with_capacity(dirs.len());
+    for (i, dir) in dirs.into_iter().enumerate() {
+        if i > 0 {
+            let is_link = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink());
+            let inside_by_name = first.as_ref().is_some_and(|f| dir.starts_with(f));
+            let escapes = inside_by_name
+                && match (dir.canonicalize().ok(), &real_first) {
+                    (Some(real), Some(root)) => !real.starts_with(root),
+                    _ => false,
+                };
+            if is_link || escapes {
+                let why = if is_link {
+                    "a link, not a folder: not followed"
+                } else {
+                    "resolves outside the state folder: not removed"
+                };
+                steps.push(refused_step(PurgedKind::ScanMirror, dir, why.to_string()));
+                continue;
+            }
+        }
+        kept.push(dir);
+    }
+    kept
+}
+
+fn refused_step(kind: PurgedKind, path: PathBuf, why: String) -> PurgeStep {
+    PurgeStep {
+        item: PurgedItem {
+            kind,
+            path: path.to_string_lossy().into_owned(),
+            files: 0,
+            bytes: 0,
+            outcome: PurgeOutcome::Planned,
+        },
+        action: Action::Refused(why),
+    }
+}
+
+/// `Some(why)` when removing `path` could reach outside the state folder `root`. A path that is
+/// itself a link is fine (removing it removes the link only); the folder it sits in must be real
+/// and inside `root`. Nothing that cannot be resolved can be removed, so those pass.
+fn outside_state_folder(path: &Path, root: &Path) -> Option<String> {
+    let (Some(parent), Ok(real_root)) = (path.parent(), root.canonicalize()) else {
+        return None;
+    };
+    match parent.canonicalize() {
+        Ok(real) if !real.starts_with(&real_root) => {
+            Some("resolves outside the state folder: not removed".to_string())
+        }
+        _ => None,
+    }
+}
+
 /// Remove one file or directory tree, mapping "was not there" to `AlreadyAbsent`.
 pub(super) fn remove_path(path: &Path) -> PurgeOutcome {
     if let Err(blocked) = ensure_not_real_location_in_test(path) {
@@ -433,6 +558,10 @@ pub async fn execute(state: &AppState, target: &GuardedTarget, plan: PurgePlan) 
                 run_blocking(move || remove_path(&path)).await
             }
             Action::SessionAbsent => PurgeOutcome::AlreadyAbsent,
+            Action::Refused(why) => PurgeOutcome::Failed {
+                error: format!("{}: {why}", item.path),
+            },
+            Action::Skipped(reason) => PurgeOutcome::Skipped { reason },
             Action::Transcripts => {
                 state.transcripts.clear(crate::SCAN_AUDIT_KEY);
                 PurgeOutcome::Removed
@@ -446,9 +575,72 @@ pub async fn execute(state: &AppState, target: &GuardedTarget, plan: PurgePlan) 
                 }
             }
         };
+        if item.kind == PurgedKind::UntraceableCopy {
+            // Their folder names belong to the operator's log, never to a client's record.
+            tracing::info!(path = %item.path, outcome = ?item.outcome, "untraceable copy purged");
+        }
         done.push(item);
     }
-    done
+    collapse_untraceable(done)
+}
+
+/// One record item for all the untraceable copies, holding a count only (PO ruling, #717): the
+/// record is the client's, and these copies may hold another client's files.
+fn collapse_untraceable(items: Vec<PurgedItem>) -> Vec<PurgedItem> {
+    let (copies, mut rest): (Vec<_>, Vec<_>) = items
+        .into_iter()
+        .partition(|i| i.kind == PurgedKind::UntraceableCopy);
+    if copies.is_empty() {
+        return rest;
+    }
+    let files = copies.iter().map(|i| i.files).sum();
+    let bytes = copies.iter().map(|i| i.bytes).sum();
+    let all_clear = copies.iter().all(|i| i.outcome.is_clear());
+    let count = copies.len();
+    let (path, outcome) = if all_clear {
+        (
+            format!(
+                "{count} untraceable working cop{} also removed",
+                if count == 1 { "y" } else { "ies" }
+            ),
+            PurgeOutcome::Removed,
+        )
+    } else if copies.iter().all(|i| i.outcome == PurgeOutcome::Planned) {
+        (
+            format!(
+                "{count} untraceable working cop{} will also be removed",
+                if count == 1 { "y" } else { "ies" }
+            ),
+            PurgeOutcome::Planned,
+        )
+    } else {
+        let left = copies.iter().filter(|i| !i.outcome.is_clear()).count();
+        // Only live scans left: skipped on purpose, not a failure.
+        let only_live = copies
+            .iter()
+            .all(|i| i.outcome.is_clear() || matches!(i.outcome, PurgeOutcome::Skipped { .. }));
+        let outcome = if only_live {
+            PurgeOutcome::Skipped {
+                reason: "the scan that made a copy is still running".to_string(),
+            }
+        } else {
+            PurgeOutcome::Failed {
+                error: "see the operator's log".to_string(),
+            }
+        };
+        (
+            format!("{count} untraceable working copies, {left} not removed"),
+            outcome,
+        )
+    };
+    rest.push(PurgedItem {
+        kind: PurgedKind::UntraceableCopy,
+        path,
+        files,
+        bytes,
+        outcome,
+    });
+    rest
 }
 
 async fn run_blocking(f: impl FnOnce() -> PurgeOutcome + Send + 'static) -> PurgeOutcome {

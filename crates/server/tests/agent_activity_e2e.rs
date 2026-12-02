@@ -23,6 +23,10 @@ struct Silent;
 #[async_trait]
 impl LlmPort for Silent {
     async fn complete(&self, _req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&_req) {
+            return Ok(reply);
+        }
         anyhow::bail!("no model in this test")
     }
     async fn complete_streaming(
@@ -30,6 +34,10 @@ impl LlmPort for Silent {
         req: LlmRequest,
         _on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            _on_delta(&reply.text);
+            return Ok(reply);
+        }
         self.complete(req).await
     }
     fn as_any(&self) -> &dyn std::any::Any {

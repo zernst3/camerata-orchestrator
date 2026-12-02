@@ -1215,7 +1215,23 @@ impl ScanReport {
     /// every part that did not run (spend limit or outage stop), a fatal AI error and any repo
     /// not inspected. Files left out as scope (vendored, generated, binary, over the size limit)
     /// are not failures and are not counted here.
+    ///
+    /// A finder-named id recorded not judged counts too (#616, PO ruling on #695): the findings
+    /// under it may belong to a library rule, and nothing ships to a client until a recheck has
+    /// had them judged ([`crate::rule_fit::hold_reason`] names the command).
     pub fn incomplete_reasons(&self) -> Vec<String> {
+        let mut out = self.incomplete_reasons_besides_rule_fit();
+        out.extend(crate::rule_fit::hold_reason(
+            crate::rule_fit::not_judged_ids(self).len(),
+        ));
+        out
+    }
+
+    /// [`Self::incomplete_reasons`] without the hold for finder-named ids not judged: what would
+    /// still be unfinished once a recheck has had every id judged. A failed rule fit judge call
+    /// is a failed part and is still counted here; a caller that redoes it leaves it out of
+    /// `failed_passes` first.
+    pub fn incomplete_reasons_besides_rule_fit(&self) -> Vec<String> {
         use crate::ai_audit::FailureClass;
         let mut out: Vec<String> = Vec::new();
         if let Some(e) = &self.ai_error {

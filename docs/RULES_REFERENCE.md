@@ -233,6 +233,8 @@ fastest way to predict what changing it does.
     in `report_export::is_informational`, `report_export.rs:2928-2945`). This is gotcha 7.
   - `AI-` prefixed ids are invented by the model for novel findings (`ai_audit.rs:642`);
     they never resolve in the corpus and ride the P3 citation-class fallback instead.
+    Rule fit (#616, `docs/TECHNICAL.md` section 6p) may group such a row under a library rule
+    it genuinely fits; the row keeps its `AI-` id and still resolves as above.
 - **Client-facing?** Yes: rule ids appear in every artifact (PDF citations, xlsx columns,
   `json/inspection.json`).
 

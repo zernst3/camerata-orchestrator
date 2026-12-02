@@ -29,6 +29,10 @@ struct Drifting {
 #[async_trait]
 impl LlmPort for Drifting {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let run = self.run.load(Ordering::SeqCst);
         self.calls_per_run.lock().unwrap()[run] += 1;
         self.log.lock().unwrap().push("model call".to_string());
@@ -64,6 +68,10 @@ impl LlmPort for Drifting {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)

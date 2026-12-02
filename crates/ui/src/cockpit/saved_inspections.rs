@@ -10,22 +10,44 @@
 //! Zach's rule: any interruption should cost minutes, never the run.
 
 use super::scan::{audit_job_poll, ResumePlanView};
-use camerata_ui_core::saved_inspections::{SavedInspection, SavedInspections};
+use camerata_ui_core::saved_inspections::{SavedInspection, SavedInspections, StateFolder};
 use dioxus::prelude::*;
 
-/// The saved inspections of the open project, newest first. An empty list when the server cannot
-/// be reached or answers anything else: the panel then shows nothing rather than a false alarm.
-pub(super) async fn fetch_saved_inspections() -> Vec<SavedInspection> {
+/// The saved inspections of the open project, newest first, with what the move of saved runs out
+/// of the cache folder did (issue 342). Empty when the server cannot be reached or answers
+/// anything else: the panel then shows nothing rather than a false alarm.
+pub(super) async fn fetch_saved_inspections() -> SavedInspections {
     let Ok(resp) = reqwest::get(format!("{}/api/inspections", crate::bff_base())).await else {
-        return Vec::new();
+        return SavedInspections::default();
     };
     if !resp.status().is_success() {
-        return Vec::new();
+        return SavedInspections::default();
     }
-    resp.json::<SavedInspections>()
-        .await
-        .map(|body| body.inspections)
-        .unwrap_or_default()
+    resp.json::<SavedInspections>().await.unwrap_or_default()
+}
+
+/// The move's notice (how many saved runs moved this week) and the saved runs left in both
+/// folders, each with both locations. Renders nothing when there is nothing to say.
+fn state_folder_block(folder: &StateFolder) -> Element {
+    rsx! {
+        if let Some(line) = folder.moved_line() {
+            p { class: "onboard-gate-hint saved-runs-moved", "{line}" }
+        }
+        if !folder.runs_in_both.is_empty() {
+            div { class: "onboard-gate saved-runs-attention",
+                span { class: "onboard-gate-dot" }
+                div {
+                    p { class: "onboard-gate-h", {StateFolder::ATTENTION_HEADING} }
+                    p { class: "onboard-gate-b", {StateFolder::ATTENTION_TEXT} }
+                    ul { class: "saved-inspection-reasons",
+                        for run in folder.runs_in_both.iter() {
+                            li { key: "{run.run_id}", "{run.line()}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Wait until the audit job `job_id` is no longer running (done, failed or cancelled), or until it
@@ -141,9 +163,11 @@ pub(super) fn SavedInspectionsPanel(
     #[props(default)] on_resume: Option<EventHandler<String>>,
     // "Start again on this build", for an inspection another build started.
     #[props(default)] on_restart: Option<EventHandler<String>>,
+    // What the move of saved runs out of the cache folder did (issue 342).
+    #[props(default)] state_folder: StateFolder,
 ) -> Element {
     let offer = camerata_ui_core::saved_inspections::offer(saved);
-    if offer.offered.is_none() && offer.others.is_empty() {
+    if offer.offered.is_none() && offer.others.is_empty() && state_folder.is_empty() {
         return rsx! {};
     }
     // The plan block of the inspection `id`, shown under its "Run what remains".
@@ -177,6 +201,7 @@ pub(super) fn SavedInspectionsPanel(
     };
     rsx! {
         div { class: "saved-inspections",
+            {state_folder_block(&state_folder)}
             if let Some(offered) = offer.offered.clone() {
                 div { class: "onboard-gate saved-inspection-offer",
                     span { class: "onboard-gate-dot" }
@@ -394,6 +419,48 @@ mod tests {
         assert_eq!(html.trim(), "");
     }
 
+    /// Issue 342 (PO ruling 2026-12-01): a saved run in both folders is shown as needing
+    /// attention with both locations, and how many runs moved is one line, even when no
+    /// inspection of the open project is unfinished.
+    #[test]
+    fn a_run_in_both_folders_is_shown_with_both_locations_and_the_move_is_one_line() {
+        use camerata_ui_core::saved_inspections::RunInBoth;
+        fn app() -> Element {
+            rsx! {
+                SavedInspectionsPanel {
+                    saved: Vec::new(),
+                    state_folder: StateFolder {
+                        runs_moved: 4,
+                        runs_in_both: vec![RunInBoth {
+                            run_id: "r-1".to_string(),
+                            locations: vec![
+                                "/Users/auditor/data/camerata/runs/r-1".to_string(),
+                                "/Users/auditor/cache/camerata/runs/r-1".to_string(),
+                            ],
+                        }],
+                    },
+                }
+            }
+        }
+        let mut vdom = VirtualDom::new(app);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("Saved runs that need attention"), "{html}");
+        assert!(
+            html.contains(
+                "r-1 is in /Users/auditor/data/camerata/runs/r-1 and in \
+                 /Users/auditor/cache/camerata/runs/r-1"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "4 saved runs were moved from the cache folder to the app data folder this week."
+            ),
+            "{html}"
+        );
+    }
+
     #[test]
     fn the_plan_and_its_estimate_show_under_the_offer_and_a_refusal_has_no_start_button() {
         let saved = vec![row("r1", "2026-10-29T10:00:00Z", SavedStatus::Interrupted)];
@@ -574,7 +641,7 @@ mod tests {
             .mount(&server)
             .await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let listed = fetch_saved_inspections().await;
+        let listed = fetch_saved_inspections().await.inspections;
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].status, SavedStatus::Interrupted);
     }
@@ -583,7 +650,8 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn an_unreachable_server_lists_nothing() {
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
-        assert!(fetch_saved_inspections().await.is_empty());
+        let listed = fetch_saved_inspections().await;
+        assert!(listed.inspections.is_empty() && listed.state_folder.is_empty());
     }
 
     #[tokio::test]

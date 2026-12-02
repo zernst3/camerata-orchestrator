@@ -1,6 +1,6 @@
 //! R5: the spend limit is checked before every call of every stage that sends one.
 //!
-//! One table of the eight stages the run meter names ([`Stage::ALL`]). Each test runs the real
+//! One table of the stages the run meter names ([`Stage::ALL`]). Each test runs the real
 //! stage entry on a meter whose spend ALREADY exceeds the limit (the way a resumed run starts:
 //! the stored replies were paid for) and counts the calls its model receives. A stage that has
 //! started may finish its current call; nothing new starts once the limit is reached, so a run
@@ -114,7 +114,8 @@ fn the_table_names_every_stage_the_meter_counts() {
             "deep",
             "clone-judge",
             "finder",
-            "duplicate-check"
+            "duplicate-check",
+            "rule-fit"
         ]
     );
 }
@@ -295,6 +296,44 @@ async fn run_stage_once(stage: Stage, llm: &dyn LlmPort, meter: &UsageMeter) {
         }
         // Driven by the agent finder's runner; nothing to run for it here.
         Stage::Finder => {}
+        Stage::RuleFit => {
+            let mut report = crate::release_gate::test_scan_report();
+            report.findings = vec![Finding {
+                repo: REPO.to_string(),
+                path: "src/a.rs".to_string(),
+                line: 10,
+                rule_id: "AI-QUERY-SHAPE".to_string(),
+                severity: "medium".to_string(),
+                detail: "a query problem".to_string(),
+                ..Finding::default()
+            }];
+            report.assign_site_keys();
+            let mut corpus = camerata_rules::RuleSet::default();
+            corpus.push(camerata_rules::bare_rule(
+                "ARCH-UNBOUNDED-QUERY-1",
+                "api-layer",
+            ));
+            let items = crate::rule_fit::settle_by_engine(
+                &report.findings,
+                &mut crate::rule_fit::RuleFitBlock::default(),
+                Some(&corpus),
+                &[],
+                None,
+            );
+            assert_eq!(items.len(), 1, "the fixture has one id for the judge");
+            let _ = crate::rule_fit::judge::run_judge(
+                &report,
+                llm,
+                meter,
+                "claude-sonnet-5-5",
+                &items,
+                false,
+                false,
+                None,
+                None,
+            )
+            .await;
+        }
         Stage::DuplicateCheck => {
             let mut report = crate::release_gate::test_scan_report();
             report.findings = vec![
@@ -651,7 +690,7 @@ async fn every_stage_entry_adds_its_cost_to_the_limit_total_and_the_stage_table(
 }
 
 #[test]
-fn the_limit_total_is_the_sum_of_all_ten_stages_to_the_cent() {
+fn the_limit_total_is_the_sum_of_all_eleven_stages_to_the_cent() {
     let meter = UsageMeter::with_controls(RunControls {
         scope: Default::default(),
         max_cost_usd: Some(10_000.0),
@@ -686,9 +725,9 @@ fn the_limit_total_is_the_sum_of_all_ten_stages_to_the_cent() {
             .expect("the stage has a row");
         assert_eq!(cents(row), cents(cost), "{} row", stage.label());
     }
-    assert_eq!(Stage::ALL.len(), 10, "a new stage must join this table");
+    assert_eq!(Stage::ALL.len(), 11, "a new stage must join this table");
     assert_eq!(cents(meter.snapshot().cost_usd), cents(expected));
-    assert_limit_and_stage_table_agree(&meter, "all ten stages");
+    assert_limit_and_stage_table_agree(&meter, "all eleven stages");
 }
 
 #[tokio::test]

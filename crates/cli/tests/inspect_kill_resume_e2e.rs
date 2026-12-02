@@ -77,6 +77,10 @@ elif "architect's first reader of this rule group" in system:
     out = {"summary": "The fixture's sites share one cause.",
            "subgroups": [{"label": "All", "cause": "one shared cause", "summary": "One cause.", "members": idx}],
            "outliers": [], "escalations": [], "disagreements": []}
+elif "You sort findings from a code audit" in system:
+    # The rule fit judge (#616): no listed rule fits any item.
+    out = {"items": [{"n": int(n), "rule": None, "reason": "no listed rule fits"}
+                     for n in re.findall(r'^Item (\d+)$', prompt, re.M)]}
 elif "ONE concrete, codebase-specific fix" in system:
     out = {"fixes": [{"id": l[len("finding "):], "fix": "Check the input before it is used."}
                      for l in labels if l.startswith("finding ")]}
@@ -180,6 +184,7 @@ fn world(root: &tempfile::TempDir, name: &str) -> World {
     }
     write_script(&bin_dir, "claude", FAKE_CLAUDE);
     // Warm both fakes once: the OS checks a new executable the first time it runs.
+    // not a Camerata binary: the fake model CLI.
     let _ = Command::new(bin_dir.join("claude"))
         .env("CAMERATA_FAKE_WARM", "1")
         .status();

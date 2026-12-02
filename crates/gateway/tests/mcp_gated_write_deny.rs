@@ -100,6 +100,8 @@ fn mcp_transport_denies_a_forbidden_gated_write_with_no_file_created() {
         // No test downloads (#587): every Camerata binary a test starts runs offline.
         .env("CAMERATA_OFFLINE", "1")
         .env("CAMERATA_WORKTREE_ROOT", &jail)
+        // A temp state folder: the real ones are never resolved by a test (issue 342).
+        .env("CAMERATA_STATE_DIR", jail.join("state"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -117,6 +119,7 @@ fn mcp_transport_denies_a_forbidden_gated_write_with_no_file_created() {
         // No test downloads (#587): every Camerata binary a test starts runs offline.
         .env("CAMERATA_OFFLINE", "1")
         .env("CAMERATA_WORKTREE_ROOT", &jail)
+        .env("CAMERATA_STATE_DIR", jail.join("state"))
         .env_remove("CAMERATA_RULES_FILE")
         .env_remove("CAMERATA_GATE_EVENTS_FILE")
         .stdin(Stdio::piped())

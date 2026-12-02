@@ -108,7 +108,7 @@ repo ─▶ ONBOARD/DETECT        stack detection (languages, frameworks) → wh
           json/inspection.json   the whole inspection: all rows + provenance/summary
           json/decisions.json    every reviewer decision record
           csv/ , json/           eight datasets as flat tables (one pair of files each)
-          csv/tickets.csv        one ticket for each Fix still to change
+          csv/tickets.csv        one ticket for each Task (one thing to do)
           manifest.json          index + per-file sha256 + schema versions + provenance
           README.txt             the human manifest
 
