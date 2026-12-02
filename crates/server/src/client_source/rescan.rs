@@ -179,9 +179,11 @@ pub(super) fn repo_delta(
 /// file), read in process through gitoxide (no system git is needed: #587).
 ///
 /// Renames are not paired: a rename is its deletion plus its addition, which names the same two
-/// paths `-M` does. `Err` when the diff cannot be made, or meets a case it does not handle (a
-/// rewrite it was told not to track): the caller then rescans the repository in full, never in
-/// part. A dropped future stops it at its next check.
+/// paths `-M` does. `Err` when the diff cannot be made, or meets a case it does not handle: a
+/// rewrite it was told not to track, a submodule whose pointer or working tree changed, or an
+/// untracked folder or nested repository (each is one folder path to git, while the scan reads
+/// every file under it, so a list naming the folder would leave those files counted as
+/// unchanged). The caller then rescans the repository in full, never in part. A dropped future stops it at its next check.
 pub(super) async fn changed_paths(
     dir: &Path,
     from: &str,
@@ -224,6 +226,18 @@ fn changed_paths_blocking(
         if matches!(change, ChangeDetached::Rewrite { .. }) {
             return Err("the comparison met a rename it was told not to pair".to_string());
         }
+        // A submodule's pointer names one folder, while the scan reads the files under it: the
+        // list cannot say which of them changed.
+        let was_a_submodule = matches!(
+            &change,
+            ChangeDetached::Modification { previous_entry_mode, .. } if previous_entry_mode.is_commit()
+        );
+        if change.entry_mode().is_commit() || was_a_submodule {
+            return Err(format!(
+                "the submodule at {} changed, and the files in it cannot be listed one by one",
+                change.location()
+            ));
+        }
         // Folders are not files: git names only what is under them.
         if change.entry_mode().is_tree() {
             continue;
@@ -253,8 +267,52 @@ fn changed_paths_blocking(
             {
                 continue;
             }
+            // An untracked folder or repository is one entry, while the scan reads the files in
+            // it: the list cannot say which of them are new.
+            Item::IndexWorktree(WorktreeItem::DirectoryContents { entry, .. })
+                if !matches!(
+                    entry.disk_kind,
+                    Some(gix::dir::entry::Kind::File | gix::dir::entry::Kind::Symlink)
+                ) =>
+            {
+                return Err(format!(
+                    "{} is an untracked folder or repository, and the files in it cannot be \
+                     listed one by one",
+                    entry.rela_path
+                ));
+            }
+            // A submodule's working tree or pointer changed: its folder is one entry.
+            Item::IndexWorktree(WorktreeItem::Modification { entry, status, .. })
+                if entry.mode.is_submodule()
+                    || matches!(
+                        status,
+                        gix::status::plumbing::index_as_worktree::EntryStatus::Change(
+                            gix::status::plumbing::index_as_worktree::Change::SubmoduleModification(
+                                _
+                            )
+                        )
+                    ) =>
+            {
+                return Err(format!(
+                    "the submodule at {} changed, and the files in it cannot be listed one by one",
+                    item.location()
+                ));
+            }
             Item::TreeIndex(gix::diff::index::ChangeRef::Rewrite { .. }) => {
                 return Err("the comparison met a rename it was told not to pair".to_string());
+            }
+            Item::TreeIndex(change)
+                if change.entry_mode().is_submodule()
+                    || matches!(
+                        change,
+                        gix::diff::index::ChangeRef::Modification { previous_entry_mode, .. }
+                            if previous_entry_mode.is_submodule()
+                    ) =>
+            {
+                return Err(format!(
+                    "the submodule at {} changed, and the files in it cannot be listed one by one",
+                    change.location()
+                ));
             }
             _ => {}
         }

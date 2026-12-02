@@ -151,3 +151,122 @@ fn sorted(paths: &HashSet<String>) -> Vec<String> {
     paths.sort();
     paths
 }
+
+fn skipped_without_git(test: &str) -> bool {
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!(
+            "SKIPPED {test}: it needs a system git to build its fixture, and none is installed"
+        );
+        return true;
+    }
+    false
+}
+
+/// A repository `acme-app` with the repository `acme-lib` as a submodule at `libs/acme-lib`,
+/// committed. Returns (app, lib, the app's commit).
+fn app_with_a_submodule(root: &Path) -> (std::path::PathBuf, std::path::PathBuf, String) {
+    let lib = root.join("acme-lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    system(&lib, &["init", "-q"]);
+    write(&lib, "src/lib.rs", b"pub fn acme() {}\n");
+    system(&lib, &["add", "-A"]);
+    system(&lib, &["commit", "-q", "-m", "lib one"]);
+    let app = root.join("acme-app");
+    std::fs::create_dir_all(&app).unwrap();
+    system(&app, &["init", "-q"]);
+    write(&app, "src/main.rs", b"fn main() {}\n");
+    system(
+        &app,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &lib.to_string_lossy(),
+            "libs/acme-lib",
+        ],
+    );
+    system(&app, &["add", "-A"]);
+    system(&app, &["commit", "-q", "-m", "with a submodule"]);
+    let head = text(system(&app, &["rev-parse", "HEAD"]));
+    (app, lib, head)
+}
+
+/// A moved submodule pointer names one folder path, while the reader reads every file under it:
+/// the list cannot say which of those files changed, so it is an error (a full rescan).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_moved_submodule_pointer_is_an_error_never_a_folder_path() {
+    if skipped_without_git("a_moved_submodule_pointer_is_an_error_never_a_folder_path") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (app, _lib, from) = app_with_a_submodule(tmp.path());
+    let inner = app.join("libs/acme-lib");
+    write(&inner, "src/lib.rs", b"pub fn acme() { 2 }\n");
+    system(&inner, &["commit", "-q", "-am", "lib two"]);
+    system(&app, &["add", "libs/acme-lib"]);
+    system(&app, &["commit", "-q", "-m", "move the pointer"]);
+    let to = text(system(&app, &["rev-parse", "HEAD"]));
+
+    let got = changed_paths(&app, &from, &to).await;
+    assert!(
+        got.is_err(),
+        "a moved submodule pointer gave a list: {got:?}"
+    );
+}
+
+/// An edit inside a submodule's working tree is named by the status as the submodule's folder
+/// only: an error (a full rescan), never that one path.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_edit_inside_a_submodule_is_an_error_never_a_folder_path() {
+    if skipped_without_git("an_edit_inside_a_submodule_is_an_error_never_a_folder_path") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (app, _lib, head) = app_with_a_submodule(tmp.path());
+    write(
+        &app.join("libs/acme-lib"),
+        "src/lib.rs",
+        b"pub fn acme() { 3 }\n",
+    );
+
+    let got = changed_paths(&app, &head, &head).await;
+    assert!(
+        got.is_err(),
+        "an edit inside a submodule gave a list: {got:?}"
+    );
+}
+
+/// An untracked repository inside the working tree is one folder entry to the status, while the
+/// reader reads the files in it: an error (a full rescan), never that one path.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_untracked_nested_repository_is_an_error_never_a_folder_path() {
+    if skipped_without_git("an_untracked_nested_repository_is_an_error_never_a_folder_path") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let app = tmp.path().join("acme-app");
+    std::fs::create_dir_all(&app).unwrap();
+    system(&app, &["init", "-q"]);
+    write(&app, "src/main.rs", b"fn main() {}\n");
+    system(&app, &["add", "-A"]);
+    system(&app, &["commit", "-q", "-m", "app"]);
+    let head = text(system(&app, &["rev-parse", "HEAD"]));
+    let nested = app.join("tools/acme-nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    system(&nested, &["init", "-q"]);
+    write(&nested, "run.py", b"print('acme')\n");
+
+    let got = changed_paths(&app, &head, &head).await;
+    assert!(
+        got.is_err(),
+        "an untracked nested repository gave a list: {got:?}"
+    );
+}
