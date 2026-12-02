@@ -182,6 +182,7 @@ fn assert_stamp_matches_git(rt: &tokio::runtime::Runtime, dir: &Path, state: &st
 }
 
 #[test]
+#[serial_test::serial(process_env)]
 fn gitoxide_reads_the_repository_as_the_system_git_does() {
     if Command::new("git").arg("--version").output().is_err() {
         eprintln!(
@@ -190,6 +191,7 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
         );
         return;
     }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
     let tmp = tempfile::TempDir::new().unwrap();
     let rt = runtime();
 
@@ -252,6 +254,32 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
     write(&dir, "src/main.rs", "fn main() {}\n");
     run(&dir, &["add", "-A"]);
     run(&dir, &["commit", "-q", "-m", "seven"]);
+    // A rename, a file under an LFS filter holding a pointer (no LFS is set up, as on a machine
+    // with no git), and a name that is not UTF-8.
+    run(&dir, &["mv", "docs/guide.md", "docs/handbook.md"]);
+    run(&dir, &["commit", "-q", "-m", "eight"]);
+    write(
+        &dir,
+        ".gitattributes",
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    write(
+        &dir,
+        "assets/acme.bin",
+        "version https://git-lfs.github.com/spec/v1\noid sha256:\
+         4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::fs::write(
+            dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9-acme.txt")),
+            "latin-1 name\n",
+        )
+        .unwrap();
+    }
+    run(&dir, &["add", "-A"]);
+    run(&dir, &["commit", "-q", "-m", "nine"]);
     run(
         &dir,
         &[
@@ -290,6 +318,15 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
         .and_then(|s| s.strip_prefix("origin/").map(str::to_string))
     );
     assert!(!stamp.origin_url.unwrap().contains("acme-token"));
+    // Touched, not changed: a newer modification time and the same content.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(120);
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join("README.md"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert_stamp_matches_git(&rt, &dir, "a file is touched but not changed");
     write(&dir, "target/acme.o", "ignored\n");
     assert_stamp_matches_git(&rt, &dir, "only an ignored file is new");
     write(&dir, "notes.txt", "untracked\n");
@@ -304,28 +341,10 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
     assert_stamp_matches_git(&rt, &dir, "HEAD is detached");
     run(&dir, &["switch", "-q", "main"]);
 
-    // The tracked file list, from the root and from a folder inside the repository.
-    let listed = |root: &Path| {
-        let out = Command::new("git")
-            .current_dir(root)
-            .args(["ls-files", "-z"])
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        let mut paths: Vec<String> = out
-            .stdout
-            .split(|b| *b == 0)
-            .filter(|p| !p.is_empty())
-            .map(|p| String::from_utf8(p.to_vec()).unwrap())
-            .collect();
-        paths.sort();
-        paths
-    };
-    assert_eq!(tracked(&dir), Some(listed(&dir)));
-    assert_eq!(
-        tracked(&dir.join("config")),
-        Some(listed(&dir.join("config")))
-    );
+    // The tracked file list, from the root and from a folder inside the repository, names that
+    // are not UTF-8 included.
+    assert_tracked_matches_git(&dir);
+    assert_tracked_matches_git(&dir.join("config"));
     assert_eq!(tracked(&unborn), Some(Vec::new()));
 
     // The history counts, path by path.
@@ -335,6 +354,8 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
         "src/main.rs",
         "run.sh",
         "docs/guide.md",
+        "docs/handbook.md",
+        "assets/acme.bin",
         ".gitignore",
         "absent.txt",
     ] {
@@ -351,6 +372,238 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
             "commits touching {path}"
         );
     }
+    // A count asked from a folder inside the repository: the path is relative to that folder.
+    let expected: usize = system(
+        &dir.join("src"),
+        &["rev-list", "--all", "--count", "--", "main.rs"],
+    )
+    .unwrap()
+    .parse()
+    .unwrap();
+    assert_eq!(
+        rt.block_on(commits_touching_path(&dir.join("src"), "main.rs")),
+        Ok(Some(HistoryCount {
+            commits: expected,
+            partial: false
+        })),
+        "commits touching main.rs, asked from src/"
+    );
+}
+
+/// The system git's raw `ls-files -z`, split into the names that are UTF-8 and the displayed
+/// form of those that are not, both sorted.
+fn git_listed(root: &Path) -> (Vec<String>, Vec<String>) {
+    let out = Command::new("git")
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["ls-files", "-z"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let (mut text, mut not_utf8) = (Vec::new(), Vec::new());
+    for raw in out.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        match std::str::from_utf8(raw) {
+            Ok(name) => text.push(name.to_string()),
+            Err(_) => not_utf8.push(super::files::display_non_utf8_path(raw)),
+        }
+    }
+    text.sort();
+    not_utf8.sort();
+    (text, not_utf8)
+}
+
+fn assert_tracked_matches_git(root: &Path) {
+    let ours = git_tracked_files(root)
+        .expect("the index is readable")
+        .expect("a repository");
+    let (mut text, mut not_utf8) = (ours.text, ours.not_utf8);
+    text.sort();
+    not_utf8.sort();
+    assert_eq!(
+        (text, not_utf8),
+        git_listed(root),
+        "the tracked files of {}",
+        root.display()
+    );
+}
+
+/// Every inspection read of `dir` beside the system git's: the stamp, the tracked list and the
+/// history count of each of `paths`, which must say partial exactly when `partial`.
+fn assert_all_reads_agree(
+    rt: &tokio::runtime::Runtime,
+    dir: &Path,
+    state: &str,
+    paths: &[&str],
+    partial: bool,
+) {
+    assert_stamp_matches_git(rt, dir, state);
+    assert_tracked_matches_git(dir);
+    for path in paths {
+        let expected: usize = system(dir, &["rev-list", "--all", "--count", "--", path])
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            rt.block_on(commits_touching_path(dir, path)),
+            Ok(Some(HistoryCount {
+                commits: expected,
+                partial
+            })),
+            "commits touching {path} when {state}"
+        );
+    }
+}
+
+fn skipped_without_git(test: &str) -> bool {
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!(
+            "SKIPPED {test}: it needs a system git to compare against, and none is installed"
+        );
+        return true;
+    }
+    false
+}
+
+/// A history of three commits each touching `.env` and `README.md`, made with the system git.
+fn three_commits(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    run(dir, &["init", "-q"]);
+    for i in 1..=3 {
+        write(dir, ".env", &format!("ACME_TOKEN=acme{i}\n"));
+        write(dir, "README.md", &format!("# acme {i}\n"));
+        write(dir, &format!("src/step{i}.rs"), "fn acme() {}\n");
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", &format!("acme {i}")]);
+    }
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_shallow_copy_is_read_as_the_system_git_reads_it() {
+    if skipped_without_git("a_shallow_copy_is_read_as_the_system_git_reads_it") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let rt = runtime();
+    let full = tmp.path().join("acme-full");
+    three_commits(&full);
+    let shallow = tmp.path().join("acme-shallow");
+    let url = format!("file://{}", full.display());
+    run(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "2",
+            &url,
+            &shallow.to_string_lossy(),
+        ],
+    );
+    assert_all_reads_agree(
+        &rt,
+        &shallow,
+        "the copy is shallow",
+        &[".env", "README.md", "src/step3.rs"],
+        true,
+    );
+    // The full history is not partial.
+    assert_all_reads_agree(&rt, &full, "the history is whole", &[".env"], false);
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn submodules_are_read_as_the_system_git_reads_them() {
+    if skipped_without_git("submodules_are_read_as_the_system_git_reads_them") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let rt = runtime();
+    let lib = tmp.path().join("acme-lib");
+    three_commits(&lib);
+    let app = tmp.path().join("acme-app");
+    std::fs::create_dir_all(&app).unwrap();
+    run(&app, &["init", "-q"]);
+    write(&app, "src/main.rs", "fn main() {}\n");
+    run(
+        &app,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &lib.to_string_lossy(),
+            "libs/acme-lib",
+        ],
+    );
+    run(&app, &["add", "-A"]);
+    run(&app, &["commit", "-q", "-m", "with a submodule"]);
+    assert_all_reads_agree(
+        &rt,
+        &app,
+        "the submodule is initialised and clean",
+        &["libs/acme-lib", ".gitmodules", "src/main.rs"],
+        false,
+    );
+    write(&app, "libs/acme-lib/README.md", "# changed inside\n");
+    assert_stamp_matches_git(&rt, &app, "a file inside the submodule is changed");
+    run(
+        &app.join("libs/acme-lib"),
+        &["checkout", "-q", "--", "README.md"],
+    );
+
+    // A copy whose submodule was never initialised: an empty folder where it goes.
+    let bare = tmp.path().join("acme-app-copy");
+    let url = format!("file://{}", app.display());
+    run(tmp.path(), &["clone", "-q", &url, &bare.to_string_lossy()]);
+    assert_all_reads_agree(
+        &rt,
+        &bare,
+        "the submodule is not initialised",
+        &["libs/acme-lib", "src/main.rs"],
+        false,
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_linked_worktree_is_read_as_the_system_git_reads_it() {
+    if skipped_without_git("a_linked_worktree_is_read_as_the_system_git_reads_it") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let rt = runtime();
+    let main = tmp.path().join("acme-main");
+    three_commits(&main);
+    let linked = tmp.path().join("acme-linked");
+    run(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "acme-feature",
+            &linked.to_string_lossy(),
+            "HEAD~1",
+        ],
+    );
+    write(&linked, "src/feature.rs", "fn feature() {}\n");
+    run(&linked, &["add", "-A"]);
+    run(&linked, &["commit", "-q", "-m", "on the linked worktree"]);
+    assert_all_reads_agree(
+        &rt,
+        &linked,
+        "the folder is a linked worktree",
+        &[".env", "src/feature.rs", "src/step3.rs"],
+        false,
+    );
+    write(&linked, "notes.txt", "untracked\n");
+    assert_stamp_matches_git(&rt, &linked, "the linked worktree has an untracked file");
 }
 
 /// A copy cloned with a depth limit holds only part of its history. The history count stops at

@@ -1722,7 +1722,7 @@ pub(crate) fn git_tracked_files(root: &std::path::Path) -> Result<Option<Tracked
 /// The displayed form of a path that is not UTF-8: the valid parts as text (backslash to slash,
 /// as for every path), each invalid byte as an uppercase hex escape (`caf\xE9.py`). Lossless, so
 /// two names that differ in one byte read differently.
-fn display_non_utf8_path(raw: &[u8]) -> String {
+pub(super) fn display_non_utf8_path(raw: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     for chunk in raw.utf8_chunks() {
