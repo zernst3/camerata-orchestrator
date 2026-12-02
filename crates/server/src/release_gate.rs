@@ -593,7 +593,7 @@ fn cli_stage_problems(entries: &std::collections::BTreeMap<String, Vec<u8>>) -> 
         .map(|(i, s)| {
             Problem::new(
                 INSPECTION_JSON,
-                &format!("provenance.model_stages.stages[{i}]"),
+                format!("provenance.model_stages.stages[{i}]"),
                 format!(
                     "the {} stage ran through the Claude CLI; a client engagement runs on the \
                      Anthropic API alone (client lock), so this package is not for a client",
