@@ -368,6 +368,12 @@ pub struct ReviewSettings {
     /// environment. A project written before the setting existed loads it empty.
     #[serde(default)]
     pub rule_fit_model: String,
+    /// The chat assistant's model while this project is open (#454). Empty means not set: the
+    /// chat uses the app's chat model, else [`DEFAULT_MODEL`]. Set only here (the Chat model row
+    /// of the project's settings, or the chat box while the project is open), never by the
+    /// environment. Not written while empty, so a project file stays as it was until it is set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chat_model: String,
     /// How many rows the Engine Check draws per run (design A2b). 0 turns the lane off. A project
     /// written before the setting existed loads with [`DEFAULT_SAMPLE_SIZE_PER_RUN`].
     #[serde(default = "default_sample_size_per_run")]
@@ -412,6 +418,8 @@ struct StoredReviewSettings {
     clone_judge_model: String,
     #[serde(default)]
     rule_fit_model: String,
+    #[serde(default)]
+    chat_model: String,
     #[serde(default = "default_sample_size_per_run")]
     sample_size_per_run: usize,
     #[serde(default)]
@@ -436,6 +444,7 @@ impl From<StoredReviewSettings> for ReviewSettings {
             finder_model: stored.finder_model,
             clone_judge_model: stored.clone_judge_model,
             rule_fit_model: stored.rule_fit_model,
+            chat_model: stored.chat_model,
             sample_size_per_run: stored.sample_size_per_run,
             finder,
             finder_moved_to_agent,
@@ -543,6 +552,7 @@ impl Default for ReviewSettings {
             finder_model: String::new(),
             clone_judge_model: String::new(),
             rule_fit_model: String::new(),
+            chat_model: String::new(),
             sample_size_per_run: default_sample_size_per_run(),
             finder: ProjectFinder::default(),
             finder_moved_to_agent: false,

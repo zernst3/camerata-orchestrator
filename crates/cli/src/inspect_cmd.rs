@@ -318,6 +318,8 @@ impl InspectArgs {
                 finder_model: String::new(),
                 clone_judge_model: String::new(),
                 rule_fit_model: self.rule_fit_model.clone().unwrap_or_default(),
+                // The chat is not part of an inspection (#454).
+                chat_model: String::new(),
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
                 finder_moved_to_agent: false,

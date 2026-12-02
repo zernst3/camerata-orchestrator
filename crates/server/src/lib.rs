@@ -559,25 +559,19 @@ impl AppState {
     }
 
     /// The `Llm` for the chat assistant, locked by ONE project: the project the chat request
-    /// names (its `project_id`), NOT the server's last active project. With `Some(project)` a
-    /// client engagement refuses a `cli` chat with the lock's message; with `None` the chat runs
-    /// on the Chat backend setting and nothing is locked (the chat then carries no project
-    /// layer).
+    /// names (its `project_id`), NOT the server's last active project.
+    ///
+    /// With `Some(project)` the chat follows the SAME backend rule the project's inspection
+    /// follows ([`AppState::llm_for_project`], #454): the project's own Backend setting decides
+    /// the transport, and a client engagement on `cli` is refused with the lock's message. The
+    /// Chat backend setting is not read, because the chat then carries the project's code and
+    /// findings. With `None` the chat runs on the Chat backend setting and nothing is locked
+    /// (the chat then carries no project layer).
     pub fn chat_llm_for(
         &self,
         project: Option<&crate::project::Project>,
     ) -> Result<crate::llm::Llm, String> {
-        if let Some(p) = project {
-            let backend = self.settings.chat_backend();
-            if let Some(why) = crate::client_lock::refusal(p.client_engagement, backend, &[]) {
-                return Err(format!(
-                    "{why} The chat assistant follows the Chat backend setting, which is `cli`. \
-                     Set the Chat backend to API in Settings, or turn off Client engagement in \
-                     this project's Settings if this is your own development."
-                ));
-            }
-        }
-        self.llm_for_project(None)
+        self.llm_for_project(project)
     }
 
     /// The `Llm` for a NON-FLEET step of the ACTIVE project (decomposition, clarification,
@@ -1888,6 +1882,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/settings/workspace", post(set_workspace_root))
         .route("/api/settings/chat-model", post(set_chat_model))
         .route("/api/settings/chat-backend", post(set_chat_backend_handler))
+        .route("/api/settings/chat-input-cap", post(set_chat_input_cap))
         // Pass 2 (provider-safety UI): the settings-panel "Data safety" toggle + pin.
         .route(
             "/api/settings/provider-policy",
