@@ -1411,7 +1411,8 @@ it medium or higher); **Evidence not found**; **Severity from the rule minimum**
 add the row's own sentence after the standard one. A flagged row stays a problem until the operator
 rules it out. How often a flagged row turns out to be a real problem is not shown as a rate on the
 row. The Engine Check measures it: the second look (below) reports "Real problems among rows ruled out
-while flagged".
+while flagged". The Escalations lane also uses the term to head the places escalated only for a
+doubt (see "Danger before doubt" there).
 
 **Possible duplicate.** A hint that two causes (two Fix ids) each have a row within a few lines of
 each other in one file, so the same flaw may have been written twice. The engine only proposes such
@@ -1436,6 +1437,13 @@ and `Needed me: 120 of 140 decided (86%)` (or "Needed me: nothing decided yet").
   wanted them but the budget did not reach them. They are hidden until **Show below the line**
   ("A look only. It changes nothing and sends nothing."); **Hide the candidates** hides them again;
   **Show N more** pages more.
+- **Danger before doubt.** The places escalated for a security reason (unauthenticated reach,
+  authorization bypass, injection, secret exposure, cross-tenant access or data loss) take the
+  budget first. The places escalated only for a doubt about the finding (conflicting verdicts,
+  unverified evidence, a rule misfit and the like) take what is left, and they are listed last,
+  under a **Possible false positive** heading: `13 escalated for a doubt, not a danger`. The list is
+  yours only: no client file names it. A place marked held for a decision, rated high or critical,
+  with one of those security reasons is always above the line, whatever the budget.
 - **The two looks.** **Possible false positives first (N)** lists, inside each band, the rows the
   engine has reasons to doubt first. **Possible duplicates together (N)** lists rows of causes at the
   same place side by side. Both are "a look only": every row stays and nothing is sent or written.

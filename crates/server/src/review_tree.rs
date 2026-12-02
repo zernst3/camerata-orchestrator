@@ -337,8 +337,11 @@ impl RankedSite {
 ///    a top reason never outranks a high row), then interleaved across nodes inside one severity
 ///    and reason (rank 1 of every node before rank 2 of any), so one noisy rule cannot take the
 ///    whole budget (D6). The same candidates always give the same list.
-/// 5. The first `budget` slots are escalated; past it only the D5 reasons at their severity and
-///    `evidence_unverified` are, each recording why. The rest stay, in order, below the line.
+/// 5. Danger before doubt: the budget's slots go first to the slots with a row that carries a
+///    security reason, then to the slots of doubts alone. Past it only the D5 reasons at their
+///    severity, `evidence_unverified` and a row held for a decision at high or critical with a
+///    security reason ([`EscalationCandidate::rises_when_held`]) are, each recording why. The
+///    rest stay, in order, below the line.
 pub fn rank_candidates(nodes: &[TreeNode], rows: &[Finding], settings: &RankSettings) -> Ranked {
     use std::collections::{BTreeMap, HashMap};
 
@@ -537,9 +540,12 @@ pub fn rank_candidates(nodes: &[TreeNode], rows: &[Finding], settings: &RankSett
                 escalated: false,
                 over_budget_reason: None,
                 why: r.why,
+                held: false,
+                lane: Default::default(),
             });
         }
     }
+    write_held(&mut candidates, rows);
     let mut budget = EscalationBudget::compute(
         settings.rate_per_kloc,
         settings.floor,
@@ -551,6 +557,27 @@ pub fn rank_candidates(nodes: &[TreeNode], rows: &[Finding], settings: &RankSett
         &settings.over_budget_reasons,
     );
     Ranked { candidates, budget }
+}
+
+/// Write each candidate's `held` from its row as the row stands now
+/// ([`crate::report_export::row_carries_a_hold`], the test the report's held bucket uses), so a
+/// run saved before candidates carried the flag, or a row whose hold changed since, is marked by
+/// the hold it has. A candidate whose row is not in `rows` keeps what it has.
+pub(crate) fn write_held(candidates: &mut [EscalationCandidate], rows: &[Finding]) {
+    let held: std::collections::HashMap<&str, bool> = rows
+        .iter()
+        .map(|f| {
+            (
+                f.site_key.as_str(),
+                crate::report_export::row_carries_a_hold(f),
+            )
+        })
+        .collect();
+    for c in candidates {
+        if let Some(h) = held.get(c.key.as_str()) {
+            c.held = *h;
+        }
+    }
 }
 
 /// What the scan does to a repo's rows once the audit is done: collapse the rows that are

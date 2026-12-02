@@ -220,8 +220,9 @@ impl ReviewTree {
     }
 
     /// Move the line again over the stored candidates with new settings: no model call, no
-    /// candidate added or dropped. Rewrites the budget, the candidates' marks and the rows'
-    /// columns.
+    /// candidate added or dropped. Reads each candidate's hold from its row first
+    /// ([`super::write_held`]), so a saved run's held rows rise when it is loaded or replayed.
+    /// Rewrites the budget, the candidates' marks and the rows' columns.
     pub fn re_mark(
         &mut self,
         settings: &super::RankSettings,
@@ -232,6 +233,7 @@ impl ReviewTree {
             settings.floor,
             settings.counted_lines,
         );
+        super::write_held(&mut self.candidates, rows);
         camerata_api_types::review::re_mark(
             &mut self.candidates,
             &mut self.budget,

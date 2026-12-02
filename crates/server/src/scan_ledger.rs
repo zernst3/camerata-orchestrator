@@ -758,6 +758,13 @@ pub struct EscalationBlock {
     /// The escalated sites past the budget, by the reason that allowed it.
     #[serde(default)]
     pub over_budget_by_reason: BTreeMap<String, usize>,
+    /// Of [`Self::over_budget_by_reason`], the rows past the budget only because they are held
+    /// for a decision at high or critical with a security reason
+    /// ([`camerata_api_types::review::EscalationCandidate::rises_when_held`]): their reason at
+    /// their severity alone would have kept them below the line. Empty in a run saved before the
+    /// rule existed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub over_budget_held: BTreeMap<String, usize>,
     /// The reasons that were allowed past the budget in this run (wire names, in priority order):
     /// the project's effective set, so a set the engine upgraded on load is on record.
     #[serde(default)]
@@ -828,6 +835,10 @@ impl EscalationBlock {
             },
             by_reason,
             over_budget_by_reason: over_by_reason,
+            over_budget_held: Self::held_over_budget_rows(
+                candidates.iter().copied(),
+                &self.allowed_reasons(),
+            ),
             over_budget_reasons: self.over_budget_reasons.clone(),
             unplaced: self
                 .unplaced
@@ -838,6 +849,59 @@ impl EscalationBlock {
             rules_reviewed: self.rules_reviewed,
             rules_failed: self.rules_failed,
         }
+    }
+
+    /// The escalated rows past the budget that only a hold lifted, by reason
+    /// ([`Self::over_budget_held`]), under the over-budget set `allowed`. A site goes past the
+    /// budget as a whole (R-1), so a row is counted here when a row at its site rises on its hold
+    /// and no row there may pass the budget for its own reason at its own severity: its whole
+    /// site rose on the hold.
+    pub fn held_over_budget_rows<'a>(
+        candidates: impl IntoIterator<Item = &'a camerata_api_types::review::EscalationCandidate>,
+        allowed: &[camerata_api_types::review::EscalationReason],
+    ) -> BTreeMap<String, usize> {
+        // The rows past the budget by site; a candidate stored before slots existed (slot 0) is
+        // a site of its own.
+        let mut sites: BTreeMap<
+            (bool, usize),
+            Vec<&camerata_api_types::review::EscalationCandidate>,
+        > = BTreeMap::new();
+        for (at, c) in candidates.into_iter().enumerate() {
+            if c.escalated && c.over_budget_reason.is_some() {
+                let site = if c.slot == 0 {
+                    (false, at)
+                } else {
+                    (true, c.slot as usize)
+                };
+                sites.entry(site).or_default().push(c);
+            }
+        }
+        let mut out: BTreeMap<String, usize> = BTreeMap::new();
+        for rows in sites.values() {
+            let by_reason = rows
+                .iter()
+                .any(|c| c.reason.may_exceed_budget(c.ordering_severity(), allowed));
+            let by_hold = rows.iter().any(|c| c.rises_when_held().is_some());
+            if by_reason || !by_hold {
+                continue;
+            }
+            for over in rows.iter().filter_map(|c| c.over_budget_reason) {
+                *out.entry(over.as_str().to_string()).or_default() += 1;
+            }
+        }
+        out
+    }
+
+    /// [`Self::over_budget_reasons`] read back as reasons; a name that is not one is left out.
+    /// A block saved before the set was recorded (an empty list) reads as the default set.
+    fn allowed_reasons(&self) -> Vec<camerata_api_types::review::EscalationReason> {
+        if self.over_budget_reasons.is_empty() {
+            return camerata_api_types::review::EscalationReason::default_over_budget_set();
+        }
+        self.over_budget_reasons
+            .iter()
+            .filter_map(|n| camerata_api_types::review::EscalationReason::parse(n))
+            .collect()
     }
 
     /// The sentence the methodology section and the ledger state: "Escalated 347 of a budget of
@@ -851,10 +915,14 @@ impl EscalationBlock {
                 self.escalated, self.budget
             );
         }
+        // A reason is named at the severity it may pass the budget at only when some row passed it
+        // that way; the rows a hold alone lifted are named by the hold, never by a severity they
+        // may not have.
         let mut reasons: Vec<EscalationReason> = self
             .over_budget_by_reason
-            .keys()
-            .filter_map(|name| EscalationReason::parse(name))
+            .iter()
+            .filter(|(name, n)| **n > self.over_budget_held.get(*name).copied().unwrap_or(0))
+            .filter_map(|(name, _)| EscalationReason::parse(name))
             .collect();
         reasons.sort_by_key(|r| r.rank());
         // A reason is past the budget at critical, or at high or critical for the severe ones
@@ -880,6 +948,11 @@ impl EscalationBlock {
                 "{} at any severity",
                 EscalationReason::EvidenceUnverified.phrase()
             ));
+        }
+        if self.over_budget_held.values().any(|n| *n > 0) {
+            parts.push(
+                "rows held for a decision at high or critical with a security reason".to_string(),
+            );
         }
         if parts.is_empty() {
             return format!(

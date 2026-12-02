@@ -1172,3 +1172,210 @@ fn an_upper_cased_stage_1_rating_is_read_as_its_lower_case() {
     let ranked = rank_candidates(&tree.nodes, &rows, &settings(5));
     assert!(ranked.candidates.is_empty(), "HIGH is not below high");
 }
+
+// ---- a serious held row always rises; danger before doubt -----------------------------------
+
+/// Two critical secret exposures fill a budget of two. Behind them sit a held high row with
+/// unauthenticated reach (a whole profile row selected and passed to a client component), the
+/// same reason on a high row that is not held, and a held high row with a reason that is not a
+/// security reason.
+fn held_fixture() -> (ReviewTree, Vec<Finding>) {
+    let (mut tree, mut rows) = tree_of(3, |_, n| if n == 0 { "critical" } else { "high" });
+    rows[1].needs_review = true;
+    rows[1].detail =
+        "The whole profile row is selected and passed to a client component.".to_string();
+    rows[7].confidence = Some("needs-review".to_string());
+    let nominated = [
+        (0, EscalationReason::SecretExposure, 1),
+        (3, EscalationReason::SecretExposure, 1),
+        (1, EscalationReason::UnauthenticatedReach, 2),
+        (4, EscalationReason::UnauthenticatedReach, 2),
+        (7, EscalationReason::OutlierInGroup, 3),
+    ];
+    for (i, reason, rank) in nominated {
+        let f = rows[i].clone();
+        rule_node_of(&mut tree, &f)
+            .escalations
+            .push(esc(&f, reason, rank));
+    }
+    tree.sync_rows(&mut rows);
+    (tree, rows)
+}
+
+fn escalated_keys(candidates: &[EscalationCandidate]) -> Vec<&str> {
+    let mut keys: Vec<&str> = candidates
+        .iter()
+        .filter(|c| c.escalated)
+        .map(|c| c.key.as_str())
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+#[test]
+fn a_held_high_row_with_a_security_reason_rises_past_a_full_budget() {
+    let (tree, rows) = held_fixture();
+    assert!(crate::report_export::row_carries_a_hold(&rows[1]));
+    assert!(crate::report_export::row_carries_a_hold(&rows[7]));
+    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    assert_eq!(ranked.budget.budget, 2);
+    assert_eq!(
+        ranked.candidates.len(),
+        5,
+        "every nomination is a candidate"
+    );
+    let held = ranked
+        .candidates
+        .iter()
+        .find(|c| c.key == rows[1].site_key)
+        .unwrap();
+    assert!(held.held, "the row's hold is on the candidate");
+    assert!(
+        held.escalated,
+        "the held high row with unauthenticated reach rises"
+    );
+    assert_eq!(
+        held.over_budget_reason,
+        Some(EscalationReason::UnauthenticatedReach)
+    );
+    let mut want = vec![
+        rows[0].site_key.as_str(),
+        rows[3].site_key.as_str(),
+        rows[1].site_key.as_str(),
+    ];
+    want.sort_unstable();
+    assert_eq!(
+        escalated_keys(&ranked.candidates),
+        want,
+        "the open high row with the same reason and the held row with no security reason stay \
+         below the line"
+    );
+    assert_eq!((ranked.budget.escalated, ranked.budget.over_budget), (3, 1));
+}
+
+#[test]
+fn a_held_high_row_with_a_reason_that_is_not_a_security_reason_does_not_rise() {
+    let (tree, rows) = held_fixture();
+    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    let held = ranked
+        .candidates
+        .iter()
+        .find(|c| c.key == rows[7].site_key)
+        .unwrap();
+    assert!(held.held);
+    assert!(!held.escalated, "a held outlier waits below the line");
+    assert_eq!(held.over_budget_reason, None);
+}
+
+#[test]
+fn a_saved_run_from_an_earlier_build_loads_and_its_held_rows_rise_when_the_line_is_marked() {
+    // A run saved before candidates carried the hold or the list: its stored candidates name
+    // neither, and the line it saved left the held row below. Loading it marks the line again
+    // (`re_mark_line`, the path every review screen and export reads through).
+    let (mut tree, mut rows) = held_fixture();
+    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    tree.budget = ranked.budget;
+    tree.candidates = ranked.candidates;
+    tree.budget.counted_lines = 0;
+    tree.sync_rows(&mut rows);
+    let mut report = crate::release_gate::test_scan_report();
+    report.code_lines = 0;
+    report.findings = rows;
+    report.tree = Some(tree);
+    let mut saved = serde_json::to_value(&report).expect("serialises");
+    for c in saved["tree"]["candidates"]
+        .as_array_mut()
+        .expect("stored candidates")
+    {
+        let c = c.as_object_mut().expect("a candidate");
+        c.remove("held");
+        c.remove("lane");
+        c.insert("escalated".to_string(), serde_json::Value::Bool(false));
+        c.insert("over_budget_reason".to_string(), serde_json::Value::Null);
+    }
+    let old: crate::onboard::ScanReport =
+        serde_json::from_value(saved).expect("a run from an earlier build still loads");
+    let held_key = old.findings[1].site_key.clone();
+    let before = (
+        old.findings.len(),
+        old.tree.as_ref().map(|t| t.candidates.len()),
+    );
+    assert!(
+        old.tree
+            .as_ref()
+            .unwrap()
+            .candidates
+            .iter()
+            .all(|c| !c.held),
+        "the stored candidates say nothing about the hold"
+    );
+    let loaded = crate::report_export::re_mark_line(
+        &old.seal(),
+        &camerata_api_types::project::ReviewSettings {
+            escalation_floor: 2,
+            ..Default::default()
+        },
+    );
+    let report = loaded.as_scan_report();
+    assert_eq!(
+        (
+            report.findings.len(),
+            report.tree.as_ref().map(|t| t.candidates.len())
+        ),
+        before,
+        "nothing is dropped"
+    );
+    let held = report
+        .findings
+        .iter()
+        .find(|f| f.site_key == held_key)
+        .unwrap();
+    assert_eq!(held.review.escalation_state, EscalationState::Escalated);
+    assert_eq!(
+        held.review.over_budget_reason,
+        Some(EscalationReason::UnauthenticatedReach)
+    );
+    assert_eq!(report.tree.as_ref().unwrap().budget.escalated, 3);
+}
+
+#[test]
+fn urgent_sites_fill_the_review_budget_before_sites_of_doubts_alone() {
+    // A critical row escalated for conflicting verdicts ranks first (severity decides first), a
+    // medium SQL row escalated for injection behind it. A budget of one goes to the danger.
+    let (mut tree, rows) = tree_of(1, |rule, _| {
+        if rule == "SEC-RLS-ENABLED-1" {
+            "critical"
+        } else {
+            "medium"
+        }
+    });
+    let doubt = rows[2].clone();
+    let danger = rows[0].clone();
+    rule_node_of(&mut tree, &doubt).escalations.push(esc(
+        &doubt,
+        EscalationReason::ConflictingVerdicts,
+        1,
+    ));
+    rule_node_of(&mut tree, &danger)
+        .escalations
+        .push(esc(&danger, EscalationReason::Injection, 1));
+    let ranked = rank_candidates(&tree.nodes, &rows, &settings(1));
+    assert_eq!(
+        ranked.candidates[0].key, doubt.site_key,
+        "the doubt still ranks first: the list order is unchanged"
+    );
+    assert_eq!(
+        escalated_keys(&ranked.candidates),
+        vec![danger.site_key.as_str()],
+        "the budget's one slot goes to the danger"
+    );
+    assert_eq!(
+        ranked.candidates[0].lane,
+        camerata_api_types::review::EscalationLane::Doubt
+    );
+    assert_eq!(
+        ranked.candidates.len(),
+        2,
+        "the doubt stays, below the line"
+    );
+}

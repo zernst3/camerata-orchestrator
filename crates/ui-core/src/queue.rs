@@ -7,7 +7,7 @@
 //! chooses words and pixels and calls these.
 
 use camerata_api_types::decisions::DecisionState;
-use camerata_api_types::review::EscalationReason;
+use camerata_api_types::review::{EscalationLane, EscalationReason};
 use camerata_api_types::review_view::{
     EscalationBudgetOutcome, NeededMeSummary, QueueRow, QueueView,
 };
@@ -31,6 +31,11 @@ pub enum Band {
     WithinBudget,
     /// Past the budget, kept for a reason that may exceed it.
     OverBudget,
+    /// Above the line for a doubt alone, not a danger ([`EscalationLane::Doubt`]): the place took
+    /// what the urgent places left of the budget, or passed it for unverified evidence. Drawn
+    /// after every urgent row, under the [`camerata_api_types::review::PossibleFalsePositive::TERM`] heading. The operator's
+    /// list only: no client file names it.
+    Doubt,
     /// A candidate below the line.
     BelowLine,
 }
@@ -39,6 +44,8 @@ pub enum Band {
 pub fn band_of(row: &QueueRow) -> Band {
     if !row.candidate.escalated {
         Band::BelowLine
+    } else if row.candidate.lane == EscalationLane::Doubt {
+        Band::Doubt
     } else if row.candidate.over_budget_reason.is_some() {
         Band::OverBudget
     } else {
@@ -206,6 +213,9 @@ pub enum Entry<'a> {
     OverBand(String),
     /// The heading above the candidates below the line.
     BelowHeading(String),
+    /// The heading above the rows escalated for a doubt alone, drawn after every urgent row:
+    /// `13 escalated for a doubt, not a danger`, under the [`camerata_api_types::review::PossibleFalsePositive::TERM`] chip.
+    DoubtHeading(String),
 }
 
 /// What the table draws for a view and a state.
@@ -257,22 +267,36 @@ pub fn layout<'a>(view: &'a QueueView, state: &QueueState) -> Layout<'a> {
         .iter()
         .take_while(|r| band_of(r) == Band::WithinBudget)
         .count();
-    let over = escalated.len() - within;
+    let over = escalated[within..]
+        .iter()
+        .take_while(|r| band_of(r) == Band::OverBudget)
+        .count();
+    let doubt = escalated.len() - within - over;
+    // The line counts every row inside the budget, the doubts that took what was left included.
+    let in_budget = escalated
+        .iter()
+        .filter(|r| r.candidate.over_budget_reason.is_none())
+        .count();
     let shown = state.shown.min(escalated.len());
 
     let mut entries: Vec<Entry<'a>> = Vec::new();
     for (i, row) in escalated.iter().take(shown).enumerate() {
         if i == within {
-            entries.push(Entry::Line(line_text(view, within)));
+            entries.push(Entry::Line(line_text(view, in_budget)));
             if over > 0 {
-                entries.push(Entry::OverBand(over_band_text(&escalated[within..])));
+                entries.push(Entry::OverBand(over_band_text(
+                    &escalated[within..within + over],
+                )));
             }
+        }
+        if i == within + over && doubt > 0 {
+            entries.push(Entry::DoubtHeading(doubt_heading(doubt)));
         }
         entries.push(Entry::Row(row));
     }
     // Every row above the line is drawn and no row below it is yet: the line closes the list.
     if shown > 0 && shown == within {
-        entries.push(Entry::Line(line_text(view, within)));
+        entries.push(Entry::Line(line_text(view, in_budget)));
     }
     let hidden_escalated = escalated.len() - shown;
 
@@ -382,7 +406,7 @@ pub fn counts_line(view: &QueueView) -> String {
     let over: Vec<&QueueRow> = view
         .escalated
         .iter()
-        .filter(|r| band_of(r) == Band::OverBudget)
+        .filter(|r| r.candidate.over_budget_reason.is_some())
         .collect();
     if !over.is_empty() {
         let why = over_budget_reasons_text(&over);
@@ -474,6 +498,12 @@ fn over_band_text(over_rows: &[&QueueRow]) -> String {
     }
 }
 
+/// `13 escalated for a doubt, not a danger`: the words beside the [`camerata_api_types::review::PossibleFalsePositive::TERM`]
+/// chip above the doubt rows.
+pub fn doubt_heading(rows: usize) -> String {
+    format!("{} escalated for a doubt, not a danger", thousands(rows))
+}
+
 fn below_heading(view: &QueueView, loaded: usize) -> String {
     if loaded < view.below_total {
         format!(
@@ -556,7 +586,7 @@ fn capitalize(text: &str) -> String {
 /// The Reason column: the escalation reason in words, `(over)` when the row is past the budget.
 pub fn reason_cell(row: &QueueRow) -> String {
     let reason = capitalize(row.candidate.reason.phrase());
-    if band_of(row) == Band::OverBudget {
+    if row.candidate.escalated && row.candidate.over_budget_reason.is_some() {
         format!("{reason} (over)")
     } else {
         reason

@@ -632,9 +632,14 @@ fn calibration_doubt(f: &Finding) -> bool {
 /// gap structurally: a hedge is a hedge regardless of severity, and `informational` stays
 /// reserved for the three genuinely low-stakes signals `is_informational` still owns.
 pub(crate) fn is_held_for_review(finding: &Finding, disposition: Disposition) -> bool {
-    if disposition != Disposition::Unresolved {
-        return false;
-    }
+    disposition == Disposition::Unresolved && row_carries_a_hold(finding)
+}
+
+/// Whether the row itself carries a hold, before any disposition is applied: the half of
+/// [`is_held_for_review`] the escalation line reads when it is marked (it marks the sealed rows,
+/// with no decision overlaid). One predicate, so the line and the report's held bucket never
+/// disagree about which rows are held.
+pub(crate) fn row_carries_a_hold(finding: &Finding) -> bool {
     // M5: a row whose quoted snippet was not found near its line is held until the reviewer
     // decides it; the release gate also refuses to export it without that decision.
     // M4: a row whose text is real junk (an empty or placeholder explanation, the model's own

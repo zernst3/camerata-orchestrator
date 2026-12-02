@@ -417,6 +417,7 @@
           "escalated": "bool",
           "global_rank": "number",
           "key": "string",
+          "lane": "string",
           "node_id": "string",
           "over_budget_reason": "null",
           "reason": "string",

@@ -5459,8 +5459,15 @@ The outlier reasons (`OutlierReason::ALL`): `severity_raise_held`, `different_ob
 3. Rows at one site (same repo, path and line) share one slot whatever their rules (R-1).
 4. Sites sort by severity (critical first), then by reason rank (R-2), then interleave across nodes
    inside one severity and reason, so one noisy rule cannot take the whole budget (D6).
-5. The first `budget` slots are escalated. Past it, only the reasons that may exceed the budget are,
-   each recording why. The rest stay below the line, visible, in order.
+5. Danger before doubt (`re_mark`). A slot is **urgent** when any row at it carries one of the six
+   security reasons (`EscalationReason::is_security_reason`: unauthenticated reach, authorization
+   bypass, injection, secret exposure, cross-tenant access, data loss) and on the **doubt** list
+   otherwise (`EscalationLane::of_slot`). The budget's slots go to the urgent slots first, in rank
+   order, and the doubt slots take what is left, in rank order. The ranked order itself does not
+   change. Past the budget, only the slots that may exceed it are escalated, each recording why. The
+   rest stay below the line, visible, in order. Each candidate stores its list (`lane`, `urgent` left
+   off the wire), and the review screens list the doubt slots last under "Possible false positive".
+   No client file carries the list: a client row says only whether it is escalated.
 
 **The budget** is `max(floor, ceil(counted_lines / 1000 x rate))` with the rate taken to three
 decimals and whole number arithmetic (`EscalationBudget::compute`). Defaults: **1.0** escalation per
@@ -5476,6 +5483,18 @@ checkboxes): the default set is `unauthenticated_reach`, `secret_exposure`, `dat
 only if its reason is in the set and its severity is critical, or high for the reasons of
 `is_severe_at_high` (all of them except unauthenticated reach). `evidence_unverified` always goes
 over, at any severity, whatever the stored set says.
+
+**A serious held row always rises** (`EscalationCandidate::rises_when_held`). A candidate whose row
+is held for a decision, at high or critical ordering severity, with one of the six security reasons
+goes past the budget whatever the set says. "Held" is one row-level test,
+`report_export::row_carries_a_hold`, the same one the report's held bucket reads
+(`is_held_for_review` is that test on an open row). Each candidate stores it as `held`, written from
+its row every time the line is marked (`review_tree::write_held`, from `rank_candidates` and
+`ReviewTree::re_mark`), never by a model. A run saved before the field existed loads with `held`
+false, and loading marks the line again (`re_mark_line`), so its held rows rise on load and on
+replay. The ledger counts the rows that only their hold lifted (`EscalationBlock::over_budget_held`),
+and the over-budget sentence names them as "rows held for a decision at high or critical with a
+security reason" instead of claiming their reason at a severity they do not have.
 
 ### How it runs
 

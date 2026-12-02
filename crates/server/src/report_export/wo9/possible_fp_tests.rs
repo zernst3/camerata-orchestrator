@@ -318,3 +318,74 @@ fn neither_package_carries_the_second_look_at_ruled_out_flagged_rows() {
         }
     }
 }
+
+/// The escalation line's doubt list (danger before doubt) is the operator's: a client package
+/// names neither the list nor a candidate's hold. The rows on it are escalated or not like any
+/// other row, and that is all a client file says.
+#[test]
+fn a_client_package_carries_no_doubt_list_from_the_escalation_line() {
+    use camerata_api_types::review::{EscalationLane, EscalationReason};
+    let mut report = sealed_with_a_test_row().into_inner();
+    let keys: Vec<String> = report.findings.iter().map(|f| f.site_key.clone()).collect();
+    let mut tree = report.tree.take().unwrap_or_default();
+    let cand = |key: &str, reason, rank: u32, held: bool| {
+        camerata_api_types::review::EscalationCandidate {
+            key: key.to_string(),
+            node_id: "rule:X".to_string(),
+            reason,
+            severity: "high".to_string(),
+            stage2_severity: None,
+            stage2_rank: rank,
+            global_rank: rank,
+            slot: 0,
+            escalated: false,
+            over_budget_reason: None,
+            why: String::new(),
+            held,
+            lane: EscalationLane::Urgent,
+        }
+    };
+    tree.candidates = vec![
+        cand(&keys[0], EscalationReason::RuleMisfit, 1, false),
+        cand(&keys[1], EscalationReason::Injection, 2, true),
+    ];
+    tree.budget = camerata_api_types::review::EscalationBudget::compute(1.0, 2, 0);
+    camerata_api_types::review::re_mark(
+        &mut tree.candidates,
+        &mut tree.budget,
+        &EscalationReason::default_over_budget_set(),
+    );
+    assert!(
+        tree.candidates
+            .iter()
+            .any(|c| c.escalated && c.lane == EscalationLane::Doubt),
+        "the run has a place on the doubt list"
+    );
+    tree.sync_rows(&mut report.findings);
+    report.tree = Some(tree);
+    let sealed = report.seal();
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let package = package_of(&reviewed, &client_options());
+    // The PDF is drawn from this data, so it is read here rather than from the PDF's bytes.
+    let mut text = package.data_json.clone();
+    let entries = read_zip_entries(&release(package).expect("a client export").bytes).expect("zip");
+    for (name, bytes) in &entries {
+        if name.ends_with(".xlsx") {
+            text.push_str(&xlsx_strings(bytes).expect("strings").join("\n"));
+        } else if !name.ends_with(".pdf") {
+            text.push_str(&String::from_utf8_lossy(bytes));
+        }
+    }
+    let lower = text.to_lowercase();
+    for needle in [
+        "\"lane\"",
+        "\"doubt\"",
+        "escalation_lane",
+        "check_list",
+        "escalated for a doubt",
+        "possible false positive",
+        "possible_false_positive",
+    ] {
+        assert!(!lower.contains(needle), "a client file carries {needle:?}");
+    }
+}

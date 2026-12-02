@@ -342,6 +342,7 @@ pub(crate) enum OwnedEntry {
     Line(String),
     OverBand(String),
     BelowHeading(String),
+    DoubtHeading(String),
 }
 
 fn entry_owned(e: &Entry<'_>) -> OwnedEntry {
@@ -350,6 +351,7 @@ fn entry_owned(e: &Entry<'_>) -> OwnedEntry {
         Entry::Line(t) => OwnedEntry::Line(t.clone()),
         Entry::OverBand(t) => OwnedEntry::OverBand(t.clone()),
         Entry::BelowHeading(t) => OwnedEntry::BelowHeading(t.clone()),
+        Entry::DoubtHeading(t) => OwnedEntry::DoubtHeading(t.clone()),
     }
 }
 
@@ -474,6 +476,11 @@ fn QueueTable(
                                     td { colspan: "9", "{text}" }
                                 }
                             },
+                            OwnedEntry::DoubtHeading(text) => rsx! {
+                                tr { key: "doubt-{i}", class: "queue-doubt-heading",
+                                    td { colspan: "9", span { class: "mark-fp", "{PossibleFalsePositive::TERM}" } " {text}" }
+                                }
+                            },
                         }
                     }
                 }
@@ -501,6 +508,7 @@ fn QueueRowView(
     match band {
         Band::WithinBudget => class.push_str(" row-escalated"),
         Band::OverBudget => class.push_str(" row-escalated row-over"),
+        Band::Doubt => class.push_str(" row-escalated row-doubt"),
         Band::BelowLine => class.push_str(" row-candidate"),
     }
     if site.held.is_some() {
