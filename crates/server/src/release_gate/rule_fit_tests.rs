@@ -455,6 +455,7 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
         confirmed_by_client: None,
         kept_own: Vec::new(),
         replaces: None,
+        ruling_scope: None,
         revoked_at: None,
     };
     let reviewed = apply_overlay(&sealed, std::slice::from_ref(&confirmed), &[], &[]);
@@ -749,6 +750,7 @@ fn the_three_things_place_of_a_fitted_row_ends_with_the_counted_rule() {
         confirmed_by_client: None,
         kept_own: Vec::new(),
         replaces: None,
+        ruling_scope: None,
         revoked_at: None,
     };
     let reviewed = apply_overlay(&sealed, &[confirmed], &[], &[]);

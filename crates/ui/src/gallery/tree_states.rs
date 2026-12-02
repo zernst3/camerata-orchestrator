@@ -119,6 +119,7 @@ fn prompt_of(id: &str, body: &TreeBody) -> Option<TreePrompt> {
             plan,
             reason: String::new(),
             error: None,
+            ruling: None,
         });
     }
     let node = body.prompt_node.clone()?;
@@ -136,6 +137,7 @@ fn prompt_of(id: &str, body: &TreeBody) -> Option<TreePrompt> {
         plan,
         reason: String::new(),
         error: None,
+        ruling: None,
     })
 }
 

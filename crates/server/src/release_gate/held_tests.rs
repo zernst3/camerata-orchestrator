@@ -38,6 +38,7 @@ fn report_of_three() -> ScanReport {
 
 fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
     Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state,

@@ -86,6 +86,60 @@ pub(crate) struct QueuePrompt {
     /// A decision on a place that carries other rules (D2): what it writes and leaves out. The
     /// reason is required and the sentence names every rule.
     pub plan: Option<camerata_ui_core::tree::batch::BatchPlan>,
+    /// A closing ruling on a place that carries other rules asks what is being ruled out; `None`
+    /// for every other prompt.
+    pub ruling: Option<RulingChoice>,
+}
+
+pub(crate) use camerata_ui_core::tree::place::RulingChoice;
+
+impl QueuePrompt {
+    /// Pick the answer to "What are you ruling out?". The plan, and with it the request the
+    /// commit sends, switches to that answer's plan. A prompt with no question ignores it.
+    pub(crate) fn pick_whole_place(&mut self, whole_place: bool) {
+        let (Some(ruling), Some(plan)) = (self.ruling.as_mut(), self.plan.as_mut()) else {
+            return;
+        };
+        ruling.pick(plan, whole_place);
+    }
+}
+
+/// The ruling question of a closing decision on a place, with its answers, as every lane that
+/// decides a place draws it (#333): "only this rule here", and "nothing is wrong at this place"
+/// only when it is offered; a High or Critical carrier says why it is not.
+#[component]
+pub(crate) fn RulingQuestionView(choice: RulingChoice, on_scope: Callback<bool>) -> Element {
+    let q = choice.question;
+    rsx! {
+        fieldset { class: "ruling-question", "data-test": "ruling-question",
+            legend { "{q.heading}" }
+            label { class: "ruling-choice",
+                input {
+                    r#type: "radio",
+                    name: "ruling-scope",
+                    "data-test": "ruling-this-rule",
+                    checked: !choice.whole_place,
+                    onclick: move |_| on_scope.call(false),
+                }
+                " {q.this_rule}"
+            }
+            if let Some(whole) = q.whole_place {
+                label { class: "ruling-choice",
+                    input {
+                        r#type: "radio",
+                        name: "ruling-scope",
+                        "data-test": "ruling-whole-place",
+                        checked: choice.whole_place,
+                        onclick: move |_| on_scope.call(true),
+                    }
+                    " {whole}"
+                }
+            }
+            if let Some(note) = q.not_offered {
+                p { class: "ruling-not-offered", "data-test": "ruling-not-offered", "{note}" }
+            }
+        }
+    }
 }
 
 /// Rows drawn for the loading state.
@@ -128,6 +182,7 @@ pub(crate) fn QueueScreen(
     #[props(default)] on_prompt_reason: Callback<String>,
     #[props(default)] on_prompt_commit: Callback<()>,
     #[props(default)] on_prompt_cancel: Callback<()>,
+    #[props(default)] on_prompt_scope: Callback<bool>,
     #[props(default)] on_undo: Callback<()>,
     #[props(default)] on_dismiss_toast: Callback<()>,
     #[props(default)] on_retry: Callback<()>,
@@ -270,6 +325,7 @@ pub(crate) fn QueueScreen(
                         on_prompt_reason,
                         on_prompt_commit,
                         on_prompt_cancel,
+                        on_prompt_scope,
                     }
                 } else if view.as_ref().is_some_and(|v| !v.escalated.is_empty()) {
                     p { class: "pane-empty", "Select a row." }
@@ -633,6 +689,7 @@ fn QueueSide(
     on_prompt_reason: Callback<String>,
     on_prompt_commit: Callback<()>,
     on_prompt_cancel: Callback<()>,
+    on_prompt_scope: Callback<bool>,
 ) -> Element {
     let key = row.candidate.key.clone();
     let key_need = key.clone();
@@ -693,6 +750,7 @@ fn QueueSide(
                     on_reason: on_prompt_reason,
                     on_commit: on_prompt_commit,
                     on_cancel: on_prompt_cancel,
+                    on_scope: on_prompt_scope,
                 }
             }
         }
@@ -706,6 +764,7 @@ fn QueuePromptView(
     on_reason: Callback<String>,
     on_commit: Callback<()>,
     on_cancel: Callback<()>,
+    on_scope: Callback<bool>,
 ) -> Element {
     let p = prompt;
     let sentence = p
@@ -717,11 +776,20 @@ fn QueuePromptView(
     } else {
         "this site"
     };
+    let ruling = p.ruling.clone();
+    let reason_label = match &ruling {
+        Some(r) if r.whole_place => r.question.whole_place_reason_label.clone(),
+        _ => format!(
+            "Reason for \u{201c}{}\u{201d} on {target} (required)",
+            p.state.label()
+        ),
+    };
     rsx! {
         div { class: "queue-reason-prompt",
-            label { class: "rule-modal-label",
-                "Reason for \u{201c}{p.state.label()}\u{201d} on {target} (required)"
+            if let Some(r) = ruling {
+                RulingQuestionView { choice: r, on_scope }
             }
+            label { class: "rule-modal-label", "{reason_label}" }
             if let Some(sentence) = sentence {
                 p { class: "batch-sentence", "{sentence}" }
             }
@@ -1015,14 +1083,18 @@ pub(crate) fn QueueHost(
             carrier,
             camerata_ui_core::tree::batch::decision_state_for(st),
         ) {
-            let plan =
-                camerata_ui_core::tree::place::place_plan(&site, &decision, &place_unticked.peek());
+            // A closing ruling is about one rule unless the reviewer says otherwise: the carried
+            // rules start unticked, and the prompt asks the one question.
+            let ticks = place_unticked.peek().clone();
+            let (plan, ruling) =
+                camerata_ui_core::tree::place::place_ruling(&site, &decision, &ticks);
             prompt.set(Some(QueuePrompt {
                 key,
                 state: st,
                 reason: String::new(),
                 error: None,
                 plan: Some(plan),
+                ruling,
             }));
             return;
         }
@@ -1033,6 +1105,7 @@ pub(crate) fn QueueHost(
                 reason: String::new(),
                 error: None,
                 plan: None,
+                ruling: None,
             })),
             _ => decide.call((key, st, String::new())),
         }
@@ -1331,6 +1404,11 @@ pub(crate) fn QueueHost(
                     p.reason = text;
                 }
             },
+            on_prompt_scope: move |whole_place: bool| {
+                if let Some(p) = prompt.write().as_mut() {
+                    p.pick_whole_place(whole_place);
+                }
+            },
             on_prompt_commit: move |()| commit.call(()),
             on_prompt_cancel: move |()| {
                 prompt.set(None);
@@ -1386,5 +1464,7 @@ pub(crate) fn QueueHost(
     }
 }
 
+#[cfg(test)]
+mod ruling_tests;
 #[cfg(test)]
 mod tests;

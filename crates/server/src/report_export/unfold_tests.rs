@@ -72,6 +72,7 @@ fn api_host_absorbing_a_web_site() -> ScanReport {
 
 fn decision(key: &str, state: DecisionState) -> Decision {
     Decision {
+        ruling_scope: None,
         id: format!("dec-{key:.6}"),
         key: key.to_string(),
         state,

@@ -579,6 +579,8 @@ mod fix_per_repo_tests;
 #[cfg(test)]
 mod fixes_tests;
 #[cfg(test)]
+mod head_tests;
+#[cfg(test)]
 mod outlier_tests;
 #[cfg(test)]
 mod place_rule_tests;

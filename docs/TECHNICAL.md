@@ -6396,6 +6396,79 @@ one line is six rows under six rule nodes. `merge_places` makes the place the ke
   carried. No row is removed, hidden or re-rated, and no `merged_into` decision is written: the
   reviewer's place decision is `place:<id>`.
 
+### Rulings at a place (#333)
+
+A closing ruling (False positive or Ignored) closes only the rule it names. The record says what it is
+about in `Decision::ruling_scope` (`RulingScope::ThisRule` or `WholePlace`, `api-types/src/decisions.rs`).
+The store writes `this_rule` when a closing request names none and no scope for any other state
+(`decisions.rs::stored_scope`). A record with no scope is a legacy record and is read as before.
+
+**The head of a place, one meaning everywhere** (round 3). The row that heads a place is the stored
+carrier while it is open, else the first member, in the place's own order (best first), with no
+closing ruling: the ONE promoted row (`review_tree/places.rs::PlaceNode::head`). A ruling is judged
+against the head as it stands when the ruling is made, and the package records that same row:
+
+- the decision route asks `PlaceNode::head` over the live records when it checks a place ruling;
+- the review view asks it over the decisions as they stand (`review_view.rs::head_of`), so the app
+  shows and offers what the route will accept;
+- the package's `carrier` on a closing place record is `PlaceNode::head_when(history, at)`: the head
+  under the records written before the ruling, each as it stood then (a record revoked later was
+  still live; revocation times are kept to the second, so a record revoked in the same second as the
+  ruling is read as still live then, which an undo right after a ruling needs);
+- the gate reads that `carrier`.
+
+So High A ruled out by name, then the whole place ruled on from the promoted Medium B, is accepted by
+the route and released by the gate, with `carrier` naming B on the second record (A on the first).
+`decisions/place_head_tests.rs` goes from the route through the real export to the real gate.
+
+- **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
+  whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
+  member whose live record already closes it (a rule ruled out by name keeps its ruling). Over what
+  the decision WRITES (not left out, not kept as decided alone), `place_ruling_refusal` refuses a
+  ruling that is not `whole_place` and writes more than one rule (`409 whole_place_required`), and a
+  `whole_place` ruling when the place's head or any written row is rated High or Critical (`409
+  whole_place_high_severity`, owner ruling 2026-11-30; the message names each such rule with its
+  severity as in `SEC-1 (High)` and says to decide each rule on its own). The one predicate is
+  `camerata_api_types::decisions::whole_place_blocked`, and `whole_place_blockers` reads the severity
+  from the reviewed report (edits applied), the severity the app shows and the gate reads.
+- **Apply to kept**: a closing place ruling is never applied to a row decided on its own (it would
+  close that rule under another rule's ruling, or a High rule under a whole-place ruling).
+  `kept_own_applicable` offers none, and `POST .../apply-to-kept` on one is refused (`409
+  closing_place_ruling`) before anything is written.
+- **Review view** (`review_view.rs::head_of`, `carried_now`): once promoted, the head carries only the
+  open members and a closed one is carried by nothing. While the stored carrier heads the place it
+  carries every other member, a rule ruled out alone included ("+N also match" counts it). The queue
+  row, the carrier's `carries` and the carried rows' `carried_by` all read it, so the queue, the
+  tree's sites and the site detail agree. `review_view/promoted_tests.rs` pins the queue's answer in
+  `tests/fixtures/promoted_place_queue.json` (rewrite with `UPDATE_PROMOTED_QUEUE=1`), the file the
+  app's queue test (`cockpit/queue/ruling_tests.rs`) drives.
+- **Exports** (`report_export/row_facts.rs`, `xlsx_export/sheets.rs::place_rows`): a row under a
+  closing ruling (False positive or Ignored) neither carries nor is carried, so the next open row
+  heads the place in `carried_by` and stands for it on All problems, the row the app promotes.
+  `report_export/unfold.rs` (read by the overlay): a `this_rule` host promotes ONE row for the rules
+  it cited at its own place: the next rule by `primary_rank`, with the host's headline, detail,
+  snippet and severity, the remaining rules as Also matches, held (`needs_review`). Ruling the
+  promoted row out by name promotes the next (the unfold loops over the rows it added). A
+  `whole_place` host promotes nothing at its place, unless the host is rated High or Critical: then
+  the record is read as `this_rule`. Places at other lines (`also_locations`) and folded sources at
+  other lines unfold in every mode; in the two scoped modes they take the host's headline when they
+  recorded none. A legacy record unfolds one row per rule as before.
+- **Package** (`report_export/decisions_file.rs`): each closing record prints `ruling_scope`, and a
+  closing place record prints `carrier`, the site id of the row that headed the place when the ruling
+  was made (above). The workbook's Reviewer decisions sheet does not print them yet.
+- **Gate** (`release_gate/held/ruling_scope.rs`, run with the merge check): a live `this_rule` place
+  record that covers more than one row, and a `whole_place` place record that covers a High or
+  Critical row or names such a `carrier`, are problems. Severities are read from
+  `json/inspection.json` and `json/false-positives.json`.
+- **App** (`ui-core/src/tree/place.rs`): `place_ruling` makes the plan and the question of a closing
+  decision on a place (`RulingChoice`, shared by the queue and the tree prompts and drawn by
+  `cockpit/queue.rs::RulingQuestionView`). A ruling about one rule leaves every carried rule out; a
+  whole-place ruling leaves out the High and Critical ones whatever the ticks, and is not offered when
+  the head is High or Critical (`may_rule_whole_place`, over `whole_place_blocked`). "Only this rule
+  here" on a head a place decision leaves out (one that is held, needs a decision of its own or was
+  decided on the row itself) is written on that row by name (`BatchPlan::by_name`: a site decision, the ruling its
+  hold needs), not as a place record that would write nothing.
+
 ### Site key (`crates/api-types/src/site_key.rs`)
 
 A row's id is its site key, built by `site_key(repo, path, rule_id, snippet, ordinal)`:
