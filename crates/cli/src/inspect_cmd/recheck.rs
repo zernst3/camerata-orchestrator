@@ -254,9 +254,10 @@ pub async fn recheck_saved_inspect(
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
 ) -> Result<InspectOutcome, InspectError> {
-    // With `--reask-failed-judge` the recheck may ask a model, so it is a paid run: on a machine
-    // Camerata does not run on (an Intel Mac) it is refused first, before any model call.
-    if reask.is_some() {
+    // With `--reask-failed-judge` or `--judge-rule-fits` the recheck may ask a model, so it is a
+    // paid run: on a machine Camerata does not run on (an Intel Mac) it is refused first, before
+    // any model call.
+    if reask.is_some() || judge_rule_fits {
         if let Some(line) = super::machine_refusal(seams.tools) {
             return Err(InspectError::Failed(line.to_string()));
         }

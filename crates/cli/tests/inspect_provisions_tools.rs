@@ -107,6 +107,7 @@ fn args(repo: &Path, export: &Path, client_engagement: bool) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -460,6 +461,7 @@ async fn a_recheck_that_may_reask_is_refused_on_an_intel_mac_before_any_model_ca
         None,
         None,
         Some(1),
+        false,
         &camerata_server::credentials::MemoryCredentialStore::new(),
         Seams {
             resume: None,
@@ -473,6 +475,45 @@ async fn a_recheck_that_may_reask_is_refused_on_an_intel_mac_before_any_model_ca
     assert_eq!(
         err.to_string(),
         camerata_server::pinned_tools::platform::INTEL_MAC_REFUSAL
+    );
+    assert_eq!(
+        llm.calls.load(Ordering::SeqCst),
+        0,
+        "no model may be called"
+    );
+}
+
+/// `--judge-rule-fits` (#616) may ask a model too, so it is a paid run: on an Intel Mac it is
+/// refused before any model call, like `--reask-failed-judge`.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_recheck_that_may_judge_rule_fits_is_refused_on_an_intel_mac_before_any_model_call() {
+    let state = tempfile::tempdir().unwrap();
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let fakes = FakeTools::new();
+    let pins = fakes.env.clone();
+    let intel = ToolEnv::for_machine("macos", "x86_64", fakes.tooling(), fakes.source.clone())
+        .with_pins(move |a| pins.pins(a));
+    let llm = Scripted::new(&intel);
+    let result = camerata::inspect_cmd::recheck::recheck_saved_inspect(
+        "latest",
+        &[],
+        None,
+        None,
+        None,
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        Seams {
+            resume: None,
+            llm: Some(&llm),
+            preflight_sink: &|_| {},
+            tools: Some(&intel),
+        },
+    )
+    .await;
+    assert_eq!(
+        result.err().map(|e| e.to_string()).as_deref(),
+        Some(camerata_server::pinned_tools::platform::INTEL_MAC_REFUSAL)
     );
     assert_eq!(
         llm.calls.load(Ordering::SeqCst),
