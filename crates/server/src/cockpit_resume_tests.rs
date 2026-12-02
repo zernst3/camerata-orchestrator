@@ -564,7 +564,16 @@ async fn a_resumed_app_run_held_for_ids_not_judged_ends_with_the_hold_cleared_an
         .into_response();
     let plan = body_json(plan).await;
     assert!(plan["refusal"].is_null(), "{plan}");
+    assert_eq!(plan["state"], "incomplete", "{plan}");
     assert!(plan["estimate"]["usd"].is_number(), "{plan}");
+    let owed = plan["estimate"]["calls_to_send_again"]
+        .as_u64()
+        .unwrap_or(0);
+    let remaining = plan["estimate"]["remaining"].as_array().map_or(0, Vec::len);
+    assert!(
+        owed >= 1 || remaining >= 1,
+        "the plan names the judge's work still owed: {plan}"
+    );
 
     // ── The resume: the judge is back and is asked again ───────────────────────────────────
     std::fs::remove_file(&judge_down).unwrap();

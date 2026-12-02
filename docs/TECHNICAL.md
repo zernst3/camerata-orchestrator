@@ -6588,9 +6588,9 @@ a bad list is not a fit, and that `null` is always safe.
   (`preview_resume`, `ResumeEstimate`) shows the estimate before it starts. The app's scan job sets
   `RuleFitBlock::app_run` after the stage (`rule_fit::mark_app_run`), and `incomplete_reasons`
   reads it, so the text follows the run through its record, exports and the release gate. A test
-  pins each text to its kind of run, and one resumes an app run to a cleared hold. So the run's status and its record
-  name it, an internal export is marked incomplete with it, and a client export and the release gate
-  refuse it. The hold reaches an internal package's cover, so it is worded without the operator's
+  pins each text to its kind of run, and one resumes an app run to a cleared hold. So the run's
+  status and its record name it, an internal export is marked incomplete with it, and a client
+  export and the release gate refuse it. The hold reaches an internal package's cover, so it is worded without the operator's
   rule fit terms. Why the id was not judged makes no difference: a failed call, a recheck without
   the flag, a rerun with no stored reply, or a run saved before rule fit existed (`camerata run
   import` records such ids not judged as the run comes in, `rule_fit::mark_undecided`).

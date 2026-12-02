@@ -1218,7 +1218,8 @@ impl ScanReport {
     ///
     /// A finder-named id recorded not judged counts too (#616, PO ruling on #695): the findings
     /// under it may belong to a library rule, and nothing ships to a client until a recheck has
-    /// had them judged ([`crate::rule_fit::hold_reason`] names the command).
+    /// had them judged ([`crate::rule_fit::hold_reason_for`] names the way: the app's resume for an
+    /// app run, the command line's recheck otherwise).
     pub fn incomplete_reasons(&self) -> Vec<String> {
         let mut out = self.incomplete_reasons_besides_rule_fit();
         out.extend(crate::rule_fit::hold_reason_for(
