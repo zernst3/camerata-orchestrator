@@ -105,6 +105,7 @@ fn args(repo: &Path, export: &Path, client_engagement: bool) -> InspectArgs {
         calibration_model: Some("claude-sonnet-5".to_string()),
         fix_model: None,
         clone_judge_model: None,
+        rule_fit_model: None,
         group_review_model: None,
         dup_check_model: None,
         escalation_rate: None,
@@ -542,6 +543,7 @@ async fn a_recheck_that_may_reask_is_refused_on_an_intel_mac_before_any_model_ca
         None,
         None,
         Some(1),
+        false,
         &camerata_server::credentials::MemoryCredentialStore::new(),
         Seams {
             resume: None,

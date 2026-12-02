@@ -1306,6 +1306,7 @@ fn a_recheck_never_provisions_or_downloads_a_tool() {
             Some(export),
             None,
             None,
+            false,
             &camerata_server::credentials::MemoryCredentialStore::new(),
             Seams {
                 resume: None,
