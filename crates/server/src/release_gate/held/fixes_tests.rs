@@ -117,3 +117,74 @@ fn the_gate_view_says_why_a_run_did_not_complete() {
         view.incomplete_run
     );
 }
+
+/// The Fix index (for an older stored tree, a merge over every row) is built for a gate read only
+/// when something is held: a report with nothing held, the common case of the shell's reads on a
+/// finished review, builds none.
+#[test]
+fn a_gate_read_with_nothing_held_builds_no_fix_index() {
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    let mut medium = critical("src/a.rs", 3);
+    medium.severity = "medium".to_string();
+    report.findings = vec![medium];
+    let sealed = report.seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let builds = || holds::FIX_INDEX_BUILDS.with(std::cell::Cell::get);
+    let before = builds();
+    let view = holds::gate_holds(&reviewed);
+    assert!(view.held.is_empty(), "nothing is held: {view:?}");
+    assert_eq!(builds(), before, "no Fix index was built");
+}
+
+/// The Area a Fix is listed under is the Area of its FIRST place among all its places (repository,
+/// then file, then line), held or not, so the panel's Fix stays put as its rows are ruled.
+#[test]
+fn the_gate_view_names_each_fixs_home_area_from_its_first_place_held_or_not() {
+    use camerata_api_types::decisions::{Decision, DecisionState, Scope};
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    report.findings = vec![critical("src/a.rs", 3), critical("src/b.rs", 9)];
+    let sealed = report.seal();
+    let first = sealed
+        .findings
+        .iter()
+        .find(|f| f.path == "src/a.rs")
+        .unwrap();
+    // The first place is decided, so only src/b.rs is still held.
+    let decided = Decision {
+        ruling_scope: None,
+        id: "dec-000001".to_string(),
+        key: first.site_key.clone(),
+        state: DecisionState::Confirmed,
+        reason: "real".to_string(),
+        scope: Scope::Site,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: None,
+        decided_by: "auditor".to_string(),
+        decided_at: "2026-12-02T09:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: "0".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
+        revoked_at: None,
+    };
+    let reviewed = crate::report_export::apply_overlay(&sealed, &[decided], &[], &[]);
+    let view = holds::gate_holds(&reviewed);
+    assert_eq!(view.held.len(), 1, "{view:?}");
+    let fix = view
+        .fixes
+        .values()
+        .next()
+        .expect("the held row's Fix")
+        .clone();
+    assert_eq!(
+        view.fix_homes.get(&fix),
+        first.group_path.first(),
+        "the Area of the Fix's first place, though that place is no longer held"
+    );
+}

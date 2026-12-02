@@ -1787,11 +1787,24 @@ fn assemble(
         corpus_problem: None,
         fitted_rules: Default::default(),
         incomplete_run: Vec::new(),
-        // The Fix of each held row, by site key, as the server sends it (#613).
+        fix_homes: Default::default(),
+        // The Fix of each held row, by site key, as the server sends it (#613). The set's rows carry
+        // no Fix id, so each held row's rule group stands for one Fix here, with a fixed id made
+        // from it: the export states then show the Fix level as a real run does.
         fixes: held_rows
             .iter()
-            .filter(|r| !r.fix_id.is_empty())
-            .map(|r| (r.site_key.clone(), r.fix_id.clone()))
+            .filter_map(|r| {
+                let sub = r.group_path.get(2)?;
+                let id = if r.fix_id.is_empty() {
+                    let h = sub.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+                    });
+                    format!("fix:{:012x}", h & 0xffff_ffff_ffff)
+                } else {
+                    r.fix_id.clone()
+                };
+                Some((r.site_key.clone(), id))
+            })
             .collect(),
     };
 

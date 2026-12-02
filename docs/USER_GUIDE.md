@@ -1332,11 +1332,14 @@ first, so you can work Fix by Fix. Rows stay grouped by place. A row is named by
 under everywhere else: a row the finder filed under a name of its own and that was fitted to a library
 rule reads "<rule> (filed by the finder as <its name>)". **Open Fix** opens the first of the Fix's rule
 groups in Review (the tree lane has no Fix of its own to open), and **Go to row** opens the row itself
-(a row held only for an Engine Check No opens its Engine Check card). Rows in no Fix sit under "No Fix",
-and a row with no rule group under "Not in a rule group". **Other holds** lists what blocks the export
-besides rows: a group decision missing records for some of its rows, and a rule split between options
-with no ruling. Press **Held work by Fix** again to fold it. When the inspection did not run to
-completion, the panel says so in one line: a client package cannot be built whatever the rows say.
+(a row held only for an Engine Check No opens its Engine Check card). A Fix stays under the Area of its
+first place, held or not, so it does not move as you rule its rows. An Area's rows in no Fix sit under
+"Rows in no Fix", and rows with no rule group under "Rows in no rule group". **Other holds** lists what
+blocks the export besides rows: a group decision missing records for some of its rows (**Open in
+Review** opens the group), and a rule split between options with no ruling (**Open the rule**, when the
+review tree has that rule). Press **Held work by Fix** again to fold it. If the tree cannot be read, the
+panel says so instead of showing an old one. When the inspection did not run to completion, the panel
+says a client package cannot be built and lists each reason in its own words.
 
 **Rows the engine threw out.** The engine drops some rows (for example a duplicate it folded away).
 They are in no package. They appear in the tree under a node labelled "Thrown out by the engine", and the detail says why.

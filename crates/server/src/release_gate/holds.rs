@@ -27,6 +27,12 @@ use crate::report_export::decisions_file::decision_rows;
 use crate::report_export::overlay::merged_target;
 use crate::report_export::{site_id, ReviewedReport};
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a gate read built the Fix index (#613 round 3: only when something is held).
+    pub(crate) static FIX_INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A held row as the panel lists it.
 pub fn held_row(f: &Finding, reason: HoldReason, detail: impl Into<String>) -> HeldRow {
     HeldRow {
@@ -333,19 +339,65 @@ pub fn gate_holds_with_shown(
         .chain(discarded.iter())
         .filter(|f| held_keys.contains(f.site_key.as_str()))
         .collect();
-    let fix_index = crate::review_tree::FixIndex::new(reviewed.report().tree.as_ref(), findings);
-    let fixes: std::collections::BTreeMap<String, String> = held_findings
-        .iter()
-        .filter_map(|f| {
-            let id = fix_index.fix_id_of(f);
-            (!id.is_empty()).then(|| {
-                (
-                    f.site_key.clone(),
-                    format!("{}{id}", crate::review_tree::FIX_PREFIX),
-                )
+    // The Fix index (a merge over every row for an older stored tree) only when a row is held:
+    // the shell reads the gate on every refresh, and a finished review holds nothing.
+    let (fixes, fix_homes) = if held_findings.is_empty() {
+        Default::default()
+    } else {
+        let fix_index =
+            crate::review_tree::FixIndex::new(reviewed.report().tree.as_ref(), findings);
+        #[cfg(test)]
+        FIX_INDEX_BUILDS.with(|n| n.set(n.get() + 1));
+        let fixes: std::collections::BTreeMap<String, String> = held_findings
+            .iter()
+            .filter_map(|f| {
+                let id = fix_index.fix_id_of(f);
+                (!id.is_empty()).then(|| {
+                    (
+                        f.site_key.clone(),
+                        format!("{}{id}", crate::review_tree::FIX_PREFIX),
+                    )
+                })
             })
-        })
-        .collect();
+            .collect();
+        // Each listed Fix's home Area: the Area of the row at its first place among ALL its
+        // places (the Fix's places are sorted by repository, file and line), held or not.
+        let area_at: HashMap<(&str, &str, usize, &str), &str> = findings
+            .iter()
+            .filter_map(|f| {
+                Some((
+                    (
+                        f.repo.as_str(),
+                        f.path.as_str(),
+                        f.line,
+                        f.group_path.get(2)?.as_str(),
+                    ),
+                    f.group_path.first()?.as_str(),
+                ))
+            })
+            .collect();
+        let fix_homes: std::collections::BTreeMap<String, String> = fixes
+            .values()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|fix| {
+                let node = fix_index.fixes().iter().find(|n| n.node_id() == *fix)?;
+                let first = node.places.first()?;
+                let area = node.members.iter().find_map(|m| {
+                    area_at
+                        .get(&(
+                            first.repo.as_str(),
+                            first.path.as_str(),
+                            first.line,
+                            m.as_str(),
+                        ))
+                        .copied()
+                })?;
+                Some((fix.clone(), area.to_string()))
+            })
+            .collect();
+        (fixes, fix_homes)
+    };
     let fitted_rules: std::collections::BTreeMap<String, String> = held_findings
         .iter()
         .filter_map(|f| {
@@ -356,6 +408,7 @@ pub fn gate_holds_with_shown(
     // panel says so in one line.
     let incomplete_run = reviewed.report().incomplete_reasons();
     ExportGateView {
+        fix_homes,
         incomplete_run,
         fitted_rules,
         fixes,

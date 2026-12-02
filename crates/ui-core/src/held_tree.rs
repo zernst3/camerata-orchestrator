@@ -20,12 +20,17 @@ use camerata_api_types::review_view::{ExportGateView, HeldRow, TreeLevel, TreeNo
 
 use crate::tree::export::{gate_rows, Door, GateRowKind};
 
-/// The label of the Area of a row with no rule group.
-pub const NOT_PLACED: &str = "Not in a rule group";
-/// The label of the Fix level for rows in no Fix.
-pub const NO_FIX: &str = "No Fix";
+/// The group of the rows that sit in no rule group (in the place of an Area).
+pub const NOT_PLACED: &str = "Rows in no rule group";
+/// The group of an Area's rows that are in no Fix (in the place of a Fix).
+pub const NO_FIX: &str = "Rows in no Fix";
 /// The label of the top node that lists what blocks the export besides rows.
 pub const OTHER_HOLDS: &str = "Other holds";
+/// The id of that node, of the group of rows in no Fix, and the prefixes of its entries.
+const OTHER_ID: &str = "other";
+const NO_FIX_ID: &str = "nofix";
+const GAP_PREFIX: &str = "gap:";
+const SPLIT_PREFIX: &str = "split:";
 
 /// The level of a node of the held tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -66,6 +71,8 @@ pub struct HeldNode {
     pub door: Option<Door>,
     /// A Fix: the other Areas it reaches (it is listed once, under the Area of its first place).
     pub also_areas: Vec<String>,
+    /// The words of the node's button: "Go to row" for a row; what it opens for any other entry.
+    pub action: String,
 }
 
 impl HeldNode {
@@ -79,6 +86,23 @@ impl HeldNode {
             reason: String::new(),
             door: None,
             also_areas: Vec::new(),
+            action: String::new(),
+        }
+    }
+
+    /// The level name the panel shows before the label ("Fix: "), or nothing for a node that is
+    /// not of a level (the rows in no Fix, the rows in no rule group, Other holds and its entries).
+    pub fn level_label(&self) -> String {
+        let not_a_level = match self.level {
+            HeldLevel::Area => self.id.is_empty() || self.id == OTHER_ID,
+            HeldLevel::Fix => self.id == NO_FIX_ID,
+            HeldLevel::Row => self.id.starts_with(GAP_PREFIX) || self.id.starts_with(SPLIT_PREFIX),
+            HeldLevel::RuleGroup | HeldLevel::Place => false,
+        };
+        if not_a_level {
+            String::new()
+        } else {
+            format!("{}: ", self.level.name())
         }
     }
 
@@ -223,6 +247,16 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
     }
 
     // Each Fix goes under the Area of its first place, and names the others.
+    // Each Fix goes under the Area of its first place among ALL its places (`fix_homes`, from the
+    // server), so it stays put as its rows are ruled; with no home sent, its first held place.
+    let homes: HashMap<&str, AreaRef> = gate
+        .fix_homes
+        .iter()
+        .filter_map(|(fix, area)| {
+            let (_, n) = index.get(area.as_str())?;
+            Some((fix.as_str(), (n.id.clone(), n.label.clone())))
+        })
+        .collect();
     let mut fix_home: HashMap<&str, (&PlaceOrder, &AreaRef)> = HashMap::new();
     let mut fix_areas: HashMap<&str, Vec<&AreaRef>> = HashMap::new();
     for p in placed.iter().filter(|p| !p.fix.is_empty()) {
@@ -241,9 +275,11 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
     let mut root = Building::new(HeldLevel::Area, "", "");
     for p in &placed {
         let (area, fix_id, fix_label) = if p.fix.is_empty() {
-            (&p.area, String::from("nofix"), NO_FIX.to_string())
+            (&p.area, String::from(NO_FIX_ID), NO_FIX.to_string())
         } else {
-            let home = fix_home[p.fix.as_str()].1;
+            let home = homes
+                .get(p.fix.as_str())
+                .unwrap_or(fix_home[p.fix.as_str()].1);
             (
                 home,
                 p.fix.clone(),
@@ -263,6 +299,7 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
         r.node.count = 1;
         r.node.reason = p.reason.clone();
         r.node.door = Some(p.door.clone());
+        r.node.action = "Go to row".to_string();
     }
     let mut areas: Vec<HeldNode> = root.kids.into_iter().map(Building::finish).collect();
 
@@ -283,7 +320,7 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
 
     // A Fix's door is the first of its rule groups in the review tree; it names the other Areas.
     for area in &mut areas {
-        for fix in area.children.iter_mut().filter(|f| f.id != "nofix") {
+        for fix in area.children.iter_mut().filter(|f| f.id != NO_FIX_ID) {
             if let Some(first) = fix.children.iter().find(|g| g.id.starts_with("sub:")) {
                 fix.reason = format!("Opens its rule group {} in Review", first.label);
                 fix.door = Some(Door::Node {
@@ -301,32 +338,38 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
     }
 
     // What blocks the export besides rows.
-    let mut other = HeldNode::branch(HeldLevel::Area, "other", OTHER_HOLDS);
-    for g in gaps {
+    let mut other = HeldNode::branch(HeldLevel::Area, OTHER_ID, OTHER_HOLDS);
+    // The panel's gap lines follow the gate's list, one each: the decision's id makes each unique.
+    for (g, gap) in gaps.into_iter().zip(&gate.node_decisions_missing_members) {
         other.children.push(HeldNode {
             level: HeldLevel::Row,
-            id: g.place.clone(),
+            id: format!("{GAP_PREFIX}{}\u{1f}{}", gap.decision_id, gap.node_id),
             label: format!("Group decision on {}", g.place),
             count: 1,
             children: Vec::new(),
             reason: g.reason,
             door: Some(g.door),
             also_areas: Vec::new(),
+            action: "Open in Review".to_string(),
         });
     }
     for s in &gate.split_rules {
         other.children.push(HeldNode {
             level: HeldLevel::Row,
-            id: format!("split:{}:{}", s.repo, s.rule_id),
+            id: format!("{SPLIT_PREFIX}{}\u{1f}{}", s.repo, s.rule_id),
             label: format!("{} in {}", s.rule_id, s.repo),
             count: 1,
             children: Vec::new(),
             reason: "split between options with no ruling: accept one or leave it to the client"
                 .to_string(),
-            door: Some(Door::Node {
-                id: format!("rule:{}", s.rule_id),
-            }),
+            // Only a rule the review tree has: a door to a node it does not know opens nothing.
+            door: index
+                .contains_key(format!("rule:{}", s.rule_id).as_str())
+                .then(|| Door::Node {
+                    id: format!("rule:{}", s.rule_id),
+                }),
             also_areas: Vec::new(),
+            action: "Open the rule".to_string(),
         });
     }
     other.count = other.children.len();

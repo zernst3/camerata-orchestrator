@@ -1038,6 +1038,11 @@ pub struct ExportGateView {
     /// the rows say. Empty for a complete run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub incomplete_run: Vec<String>,
+    /// The Area (review tree node id) of the first place of each Fix in `fixes`, among ALL its
+    /// places (repository, then file, then line), held or not: the panel lists a Fix there, so it
+    /// stays put as its rows are ruled (#613).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fix_homes: std::collections::BTreeMap<String, String>,
 }
 
 /// A rule the release gate holds because it is split with no decision.
@@ -1247,6 +1252,7 @@ mod tests {
             fixes: Default::default(),
             fitted_rules: Default::default(),
             incomplete_run: Vec::new(),
+            fix_homes: Default::default(),
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
     }

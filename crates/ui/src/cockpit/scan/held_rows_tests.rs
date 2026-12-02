@@ -1599,3 +1599,92 @@ async fn the_panel_names_a_fitted_row_and_ruling_one_of_two_rules_at_a_place_lea
         "the other rule at the place is still listed: {html}"
     );
 }
+
+/// #613 round 3: a failed read of the review tree after a good one drops the tree it had and says
+/// the tree could not be read, rather than show a tree that may be stale.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_tree_read_after_a_good_one_drops_the_stale_tree_and_says_so() {
+    let (gate, _, _, _, _) = gate_in_the_tree().await;
+    let (mut vdom, server) = mount(gate, false);
+    pump(&mut vdom, 150).await;
+    assert!(
+        rendered(&vdom).contains("held-work-tree"),
+        "the first read drew the tree"
+    );
+    server.tree_fails.set(true);
+    poke(&vdom, || {
+        let mut r = probe().refresh;
+        r += 1;
+    });
+    pump(&mut vdom, 150).await;
+    let html = rendered(&vdom);
+    assert!(
+        !html.contains("held-work-tree"),
+        "the stale tree is gone: {html}"
+    );
+    assert!(
+        html.contains("The held work could not be read"),
+        "the panel says why there is no tree: {html}"
+    );
+    assert!(
+        html.contains("Export blocked: 3 held rows need a decision"),
+        "the line stays: {html}"
+    );
+}
+
+/// #613 round 3: while the tree is folded nothing is built, however often the gate is read; it is
+/// built when opened, and not again until the gate or the tree changes.
+#[tokio::test(flavor = "current_thread")]
+async fn the_folded_tree_is_never_built_and_the_open_one_only_once_per_change() {
+    let (gate, _, _, _, _) = gate_in_the_tree().await;
+    let builds = || crate::cockpit::export_gate::HELD_TREE_BUILDS.with(std::cell::Cell::get);
+    let (mut vdom, _server) = mount(gate, false);
+    pump(&mut vdom, 150).await;
+    let start = builds();
+    for _ in 0..3 {
+        poke(&vdom, || {
+            let mut r = probe().refresh;
+            r += 1;
+        });
+        pump(&mut vdom, 60).await;
+    }
+    assert_eq!(builds(), start, "no build while folded");
+    press(&vdom, crate::cockpit::export_gate::HELD_FOLD_ID);
+    pump(&mut vdom, 60).await;
+    assert_eq!(builds(), start + 1, "one build when opened");
+    poke(&vdom, || {
+        let mut r = probe().refresh;
+        r += 1;
+    });
+    pump(&mut vdom, 100).await;
+    assert_eq!(
+        builds(),
+        start + 1,
+        "the same gate and tree are not built again"
+    );
+}
+
+/// #582: the incomplete-run line names each reason on its own, and adds no instruction of its own
+/// that could contradict one (a reason may already say how to finish).
+#[test]
+fn the_incomplete_run_line_lists_each_reason_on_its_own() {
+    use dioxus::prelude::*;
+    fn one(_: ()) -> Element {
+        let gate = ExportGateView {
+            incomplete_run: vec![
+                "the provider stopped answering".to_string(),
+                "3 names the finder used are not judged: run camerata inspect --recheck-saved"
+                    .to_string(),
+            ],
+            ..ExportGateView::default()
+        };
+        rsx! { crate::cockpit::export_gate::ExportGate { gate, button { "Export product" } } }
+    }
+    let html = crate::test_harness::render_props(one, ());
+    assert!(!html.contains("Run it again"), "{html}");
+    assert_eq!(
+        html.matches("class=\"export-incomplete-reason\"").count(),
+        2,
+        "{html}"
+    );
+}

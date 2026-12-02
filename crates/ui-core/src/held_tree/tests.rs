@@ -471,3 +471,150 @@ fn the_tree_of_thirty_thousand_held_rows_is_built_quickly() {
         "30,000 held rows took {took:?}"
     );
 }
+
+// ── Round 3 ──────────────────────────────────────────────────────────────────────────────────
+
+/// A Fix is listed under the Area of its first place among ALL its places (the server's
+/// `fix_homes`), not its first held one: ruling the rows of one Area does not move it.
+#[test]
+fn a_fix_stays_under_the_area_of_its_first_place_whatever_is_still_held() {
+    let mut g = ExportGateView {
+        held: vec![held(
+            "k8",
+            "DATA-1",
+            "sub:DATA-1/0",
+            "src/report.rs",
+            40,
+            HoldReason::JunkContent,
+        )],
+        ..ExportGateView::default()
+    };
+    g.fixes
+        .insert("k8".to_string(), "fix:bbbbbbbbbbbb".to_string());
+    // Its first place is in Security (ruled already); only a Data row is still held.
+    g.fix_homes
+        .insert("fix:bbbbbbbbbbbb".to_string(), "cat:security".to_string());
+    let t = held_tree(&g, &two_area_tree());
+    let security = t
+        .iter()
+        .find(|a| a.id == "cat:security")
+        .expect("its home Area");
+    assert!(
+        security
+            .children
+            .iter()
+            .any(|c| c.label == "Fix bbbbbbbbbbbb"),
+        "the Fix stays under the Area of its first place: {t:#?}"
+    );
+    let fix = &security.children[0];
+    assert_eq!(
+        fix.also_areas,
+        ["Data"],
+        "and names the Area its held row is in"
+    );
+}
+
+/// Each node is named by what it is: the groups of rows with no Fix or no rule group, and the
+/// other holds, carry no level name they are not; an entry under Other holds is named for what
+/// its button does, and two group decisions on one node have ids of their own.
+#[test]
+fn every_node_is_named_by_what_it_is_and_entries_have_unique_ids() {
+    let mut g = gate();
+    let gap = |id: &str| camerata_api_types::review_view::NodeDecisionGap {
+        decision_id: id.to_string(),
+        node_id: "sub:SEC-1/0".to_string(),
+        missing: vec!["k1".to_string()],
+    };
+    g.node_decisions_missing_members = vec![gap("dec-000004"), gap("dec-000009")];
+    g.split_rules = vec![camerata_api_types::review_view::SplitRuleHold {
+        repo: "acme/app".to_string(),
+        rule_id: "API-VERSIONING-1".to_string(),
+    }];
+    let t = held_tree(&g, &tree());
+    let mut all = Vec::new();
+    fn walk<'a>(n: &'a [HeldNode], out: &mut Vec<&'a HeldNode>) {
+        for x in n {
+            out.push(x);
+            walk(&x.children, out);
+        }
+    }
+    walk(&t, &mut all);
+    for n in &all {
+        let named = format!("{}{}", n.level_label(), n.label);
+        assert!(!named.starts_with("Area: Other holds"), "{named}");
+        assert!(
+            !named.starts_with("Fix: No Fix") && !named.starts_with(&format!("Fix: {NO_FIX}")),
+            "{named}"
+        );
+        assert!(
+            !named.starts_with(&format!("Area: {NOT_PLACED}")),
+            "{named}"
+        );
+    }
+    let other = t
+        .iter()
+        .find(|a| a.label == OTHER_HOLDS)
+        .expect("other holds");
+    assert_eq!(other.level_label(), "", "Other holds is not an Area");
+    let gaps: Vec<&HeldNode> = other
+        .children
+        .iter()
+        .filter(|c| c.label.starts_with("Group decision"))
+        .collect();
+    assert_eq!(gaps.len(), 2);
+    assert_ne!(
+        gaps[0].id, gaps[1].id,
+        "two decisions on one node have ids of their own"
+    );
+    assert!(
+        gaps.iter().all(|c| c.action == "Open in Review"),
+        "{gaps:?}"
+    );
+    let split = other
+        .children
+        .iter()
+        .find(|c| c.label.contains("API-VERSIONING-1"))
+        .unwrap();
+    assert_eq!(split.action, "Open the rule");
+    // A held row's button goes to the row.
+    assert!(all
+        .iter()
+        .filter(|n| n.level == HeldLevel::Row && !n.level_label().is_empty())
+        .all(|n| n.action == "Go to row"));
+}
+
+/// A split rule's door opens its rule in the review tree when the tree has that rule; with no such
+/// node it has no button, rather than one that opens nothing.
+#[test]
+fn a_split_rules_door_opens_a_rule_the_tree_has_or_there_is_none() {
+    let mut g = gate();
+    g.split_rules = vec![
+        camerata_api_types::review_view::SplitRuleHold {
+            repo: "acme/app".to_string(),
+            rule_id: "SEC-2".to_string(),
+        },
+        camerata_api_types::review_view::SplitRuleHold {
+            repo: "acme/app".to_string(),
+            rule_id: "NOT-IN-THE-TREE-9".to_string(),
+        },
+    ];
+    let t = held_tree(&g, &tree());
+    let other = t.iter().find(|a| a.label == OTHER_HOLDS).unwrap();
+    let known = other
+        .children
+        .iter()
+        .find(|c| c.label.contains("SEC-2"))
+        .unwrap();
+    assert_eq!(
+        known.door,
+        Some(Door::Node {
+            id: "rule:SEC-2".to_string()
+        })
+    );
+    let unknown = other
+        .children
+        .iter()
+        .find(|c| c.label.contains("NOT-IN-THE-TREE-9"))
+        .unwrap();
+    assert_eq!(unknown.door, None, "no button that opens nothing");
+}
