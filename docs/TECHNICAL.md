@@ -5679,6 +5679,43 @@ the gate checks them, with the words the export-blocked panel prints:
 | `merged_without_decision` | merged with no decision record | the row exports as merged and no merge decision with a reason stands behind it |
 | `engine_check_no_without_correction` | Engine Check said No, no correction yet | an Engine Check No stands with no correction (below) |
 
+### The export-blocked panel's held work tree (#613)
+
+Under its one line, the export-blocked panel lists what the gate holds as ONE tree, in the order the PO
+ruled on #613: Area, Fix, Rule group, place, rows, with the count of held rows at each level
+(`ui-core/src/held_tree.rs`, drawn by `cockpit/export_gate.rs::HeldWorkTree`).
+
+- **Rows.** Exactly the panel's own (`tree::export::gate_rows`: `held` and `merged_without_decision`, one
+  per site key, a row two checks refuse naming both reasons, each with its door). Area and Rule group
+  come from the review tree (`GET .../review/tree`, read only while the gate refuses); a rule group is
+  labelled with its rule.
+- **Fix.** `ExportGateView.fixes` gives each held row's Fix (`fix:<id>`) BY SITE KEY, from
+  `FixIndex::fix_id_of`, the one source the package reads, so a rule group split by repository (#612)
+  names each row's own Fix. The index is built only when a row is held (the shell reads the gate on
+  every refresh, and for an older stored tree the index merges over every row). A Fix shows once, under
+  the Area of its first place among ALL its places (`ExportGateView.fix_homes`: the Fix's places sorted
+  by repository, file and line, held or not), so it stays put as rows are ruled; its count is never
+  partial, and `also_areas` names the other Areas it reaches. The Fixes of an Area come most held
+  first.
+- **Names.** A row is named by its counted rule (#616, #696): `ExportGateView.fitted_rules` (read from kept
+  and thrown-out rows through `rule_fit::fitted_rule`) gives the library rule, and the row reads
+  "<library rule> (filed by the finder as <own name>)".
+- **Other holds.** A group decision missing records (`node_decisions_missing_members`, one entry per
+  decision, its id unique) and a split rule (`split_rules`) are listed under "Other holds"; their
+  buttons say what they open ("Open in Review", "Open the rule"), and a split rule whose `rule:<id>` the
+  review tree does not have has none. Nodes that are not of a level carry no level name ("Rows in no
+  Fix", "Rows in no rule group", "Other holds"; `HeldNode::level_label`). A run that did not complete
+  (`ExportGateView.incomplete_run`, from `ScanReport::incomplete_reasons`, #582) is a panel line with
+  each reason in its own words.
+- **Doors.** A row's **Go to row** is the row (`Door::Site`), or its Engine Check card when an uncorrected
+  Engine Check No is its only hold. **Open Fix** is `Door::Node` on the Fix's first rule group in the
+  review tree: the tree lane has no Fix nodes.
+- **Scale.** The build is linear in the rows (map lookups; 30,000 rows well under the test's 1.5 s
+  bound). The panel builds the tree only while its fold is open, memoized on the gate and the tree, and
+  each node draws its children only when its own button opens them. The fold's state is the panel's own,
+  set by its button. Every button carries a stable `id` (`held_button_id`). A failed read of the review
+  tree drops the tree the panel had and says the held work could not be read.
+
 ### The Engine Check sample
 
 `crates/server/src/engine_check.rs`, lane in `crates/server/src/review_view/lane.rs`, words in

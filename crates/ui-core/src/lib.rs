@@ -20,6 +20,7 @@ pub mod engine_check;
 pub mod export_panel;
 pub mod git;
 pub mod govdev;
+pub mod held_tree;
 pub mod help;
 pub mod inspection_settings;
 pub mod lenient;

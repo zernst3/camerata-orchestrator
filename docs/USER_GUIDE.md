@@ -1357,11 +1357,25 @@ decision. A held row is covered by no batch decision, with one exception: a deci
 Changing a row's severity yourself (in Review, or as an Engine Check correction) is a decision:
 the row is released whichever way the severity moved. The workbook's Decision so far column reads
 "Severity set by the reviewer" for it, and the Reviewer decisions sheet records it. Editing its
-wording or location is not a decision. When the gate refuses an export, the export area shows the list
-("Export blocked: N rows need a decision before the package can be built.") with one line per row
-(the word `held`, the place, the rule, the reason) and an **open** button that jumps to the row. A
-group decision that is missing records for some of its sites shows as a `group` line: "the decision
-has no record for N sites".
+wording or location is not a decision. When the gate refuses an export, the export area shows one
+line ("Export blocked: N held rows need a decision.") with **Show them** and **Open Review**, and under
+it the button **Held work by Fix (N)**. Press it to open everything that holds the export as ONE tree:
+Area, then Fix, then Rule group, then place and its rows, each level with how many held rows are under
+it ("3 held"). Each level opens with its own arrow button, so a large run shows only what you open.
+A Fix appears once, under the Area of its first place, with every one of its held rows in its count;
+when it reaches other Areas they are named on it ("also in ..."). The Fixes of an Area come most held
+first, so you can work Fix by Fix. Rows stay grouped by place. A row is named by the rule it is counted
+under everywhere else: a row the finder filed under a name of its own and that was fitted to a library
+rule reads "<rule> (filed by the finder as <its name>)". **Open Fix** opens the first of the Fix's rule
+groups in Review (the tree lane has no Fix of its own to open), and **Go to row** opens the row itself
+(a row held only for an Engine Check No opens its Engine Check card). A Fix stays under the Area of its
+first place, held or not, so it does not move as you rule its rows. An Area's rows in no Fix sit under
+"Rows in no Fix", and rows with no rule group under "Rows in no rule group". **Other holds** lists what
+blocks the export besides rows: a group decision missing records for some of its rows (**Open in
+Review** opens the group), and a rule split between options with no ruling (**Open the rule**, when the
+review tree has that rule). Press **Held work by Fix** again to fold it. If the tree cannot be read, the
+panel says so instead of showing an old one. When the inspection did not run to completion, the panel
+says a client package cannot be built and lists each reason in its own words.
 
 **Rows the engine threw out.** The engine drops some rows (for example a duplicate it folded away).
 They are in no package. They appear in the tree under a node labelled "Thrown out by the engine", and the detail says why.
@@ -4385,7 +4399,7 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Ruled out** (the workbook's word): looked at and not a problem. The Ruled out sheet holds what a
   reviewer marked False positive and what the engine threw out, each with its reason.
 - **Needs a decision** (also **Needs review**): a reviewer must rule on the row before the client acts.
-- **Held**: the release gate refuses the row until it is decided (§3a lists the reasons). A decision on a Fix or a rule group covers the rows held only for being critical or unsure; every other hold needs its own decision.
+- **Held**: the release gate refuses the row until it is decided (§3a lists the reasons). A decision on a Fix or a rule group covers the rows held only for being critical or unsure; every other hold needs its own decision. The export panel lists held rows under **Held work by Fix**, one tree by Area, Fix, Rule group and place.
 - **Thrown out** (**Thrown out by the engine**): the engine dropped the row; it is in no package.
 - **Stage 1** (calibration): the per-place review. **Stage 2** (group review): the group reviewer.
 - **Disagreement**: stage 2 disagreeing with stage 1; stored beside stage 1's answer.
@@ -4477,7 +4491,7 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 | Change the escalation budget | Review > Settings > Escalation formula, or **Change** in the Escalations lane (§3a). |
 | Turn the Engine Check off or on | Review > Settings > **Sample size per run** (0 is off) (§3a). |
 | Answer an Engine Check card | **Yes (Y)** or **No (N)**, then pick what was wrong (§3a). |
-| Release a held row | Open it (the export panel's **open**) and decide it, or decide its Fix (§3a). |
+| Release a held row | In the export panel open **Held work by Fix**, open its Area and Fix, then **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
 | Apply a group decision to rows I decided myself | After the decision, press **Apply to them too** in the bar or on the node head (§3a). Without it they keep their own decision. |
 | Export the package | Set the **Client name**, resolve held rows, fill **Project title** and **Prepared by** (the name on the package; the app has no signing step), then **Export product (ZIP: PDF + Excel + JSON)** (§11a). |
 | Export a package from a terminal | `camerata inspect --export` (§11a). |
@@ -4543,7 +4557,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This inspection was not reviewed by the group reviewer..." | An old inspection with no stage 2. | Re-run the scan to get the summaries. |
 | "Decisions not loaded: the decision store could not be reached... You are seeing your decisions as of the last time it could be..." | The server cannot be reached; changes are saved here and stored when it is reachable. **An export waits until they are.** | Wait for the server; the export button works again afterwards. |
 | "Decisions not loaded: ... so what you have decided on these findings is unknown. It is not shown as Unresolved." | Nothing earlier to show. | Retry once the server is reachable. |
-| "Export blocked: N rows need a decision before the package can be built." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Press **open** on each line and decide the row, or decide its Fix (§3a). |
+| "Export blocked: N held rows need a decision." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Open **Held work by Fix** under the line and work it Fix by Fix: **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
 | "A reason is required to move 1 site to “X”." (the Escalations lane says "this place" or "1 site") / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
@@ -4687,7 +4701,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings lane | **Sample size per run** | 3a |
 | Export | **Client name**, Project title, Prepared by, Executive summary override, **Triage log** | 11a |
 | Export | **Export product (ZIP: PDF + Excel + JSON)** | 11a |
-| Export | "Export blocked" panel, **open** | 3a, 22 |
+| Export | "Export blocked" panel, **Show them**, **Open Review**, **Held work by Fix** (Area, Fix, Rule group, place, row, with counts; Other holds), **Open Fix**, **Go to row** | 3a, 22 |
 | Export | **Export deep report (Markdown)**, **Save to file** | 11 |
 | Rules | Rule tables, rule modal, **+ Custom rule (this repo)**, **+ Global custom rule**, **Export CSV**, Project or Repo override | 4, 10 |
 | Repository Workspace | Folder, clone status, **Link repo**, Pull, Push, **Fetch all**, branch list | 2, 5 |

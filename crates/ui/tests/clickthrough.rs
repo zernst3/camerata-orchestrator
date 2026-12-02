@@ -14,6 +14,9 @@ mod support;
 #[path = "clickthrough/place_ruling.rs"]
 mod place_ruling;
 
+#[path = "clickthrough/held_tree.rs"]
+mod held_tree;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

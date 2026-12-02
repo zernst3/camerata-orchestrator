@@ -1025,6 +1025,24 @@ pub struct ExportGateView {
     /// export. A screen's group action waits instead of writing.
     #[serde(default)]
     pub corpus_problem: Option<String>,
+    /// The Fix (`fix:<id>`) of each held row, by site key, so the panel lists held work Fix by Fix
+    /// (#613). By row, not by rule group: a rule group with rows in two repositories is in one Fix
+    /// for each (#612). A row in no Fix is absent.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fixes: std::collections::BTreeMap<String, String>,
+    /// The library rule each held row was fitted to (#616, #696), by site key: the counted rule
+    /// every surface names and counts such a row by. A row with no fit is absent.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fitted_rules: std::collections::BTreeMap<String, String>,
+    /// Why the run did not complete, when it did not (#582): a client package is refused whatever
+    /// the rows say. Empty for a complete run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete_run: Vec<String>,
+    /// The Area (review tree node id) of the first place of each Fix in `fixes`, among ALL its
+    /// places (repository, then file, then line), held or not: the panel lists a Fix there, so it
+    /// stays put as its rows are ruled (#613).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fix_homes: std::collections::BTreeMap<String, String>,
 }
 
 /// A rule the release gate holds because it is split with no decision.
@@ -1231,6 +1249,10 @@ mod tests {
             split_rules: Vec::new(),
             needs_own_decision: Vec::new(),
             corpus_problem: None,
+            fixes: Default::default(),
+            fitted_rules: Default::default(),
+            incomplete_run: Vec::new(),
+            fix_homes: Default::default(),
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
     }

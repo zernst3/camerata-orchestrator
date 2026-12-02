@@ -7421,6 +7421,41 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   .gate-reason { grid-row: 2; grid-column: 2 / 4; }
 }
 .export-clear { margin: 10px 0; }
+/* The held work tree under the export-blocked line (#613): Area, Fix, Rule group, place, rows. */
+.export-incomplete {
+  margin: 8px 0; padding: 8px 12px; border: 1px solid var(--danger-color); border-radius: 6px;
+  background: rgba(220, 38, 38, 0.08); color: var(--ink); font-weight: 600; font-size: 13px;
+}
+.held-work-tree { margin: 6px 0 10px; }
+.export-incomplete-head { margin: 0 0 4px; }
+.export-incomplete-reasons { margin: 0; padding-left: 18px; font-weight: 500; }
+.export-incomplete-reason { margin: 2px 0; }
+.held-work-unread { margin: 6px 0; color: var(--ink-soft); font-size: 12.5px; }
+.held-work-fold { font-weight: 600; }
+.held-tree-level { list-style: none; margin: 0; padding: 0 0 0 18px; }
+.held-tree-top { padding-left: 0; margin-top: 6px; }
+.held-tree-node {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
+  padding: 3px 0; font-size: 12.5px; color: var(--ink);
+}
+.held-tree-node > .held-tree-level { flex: 1 1 100%; }
+.held-tree-toggle { min-width: 22px; padding: 0 4px; line-height: 1.3; }
+.held-tree-level-name { color: var(--ink-soft); font-size: 11.5px; }
+.held-tree-label { font-weight: 600; }
+.held-tree-area > .held-tree-label { font-size: 13.5px; }
+.held-tree-count { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.held-tree-count::before { content: "("; }
+.held-tree-count::after { content: ")"; }
+.held-tree-also { color: var(--ink-soft); font-style: italic; }
+.held-tree-reason { color: var(--ink-soft); flex: 1 1 240px; }
+.held-tree-row { border-bottom: 1px dotted var(--line); }
+.held-tree-fix > .held-tree-label { color: var(--accent); }
+.held-tree-fix { border-left: 2px solid var(--line); padding-left: 6px; }
+.held-tree-rule-group > .held-tree-label { font-weight: 500; }
+.held-tree-rule-group { border-left: 1px dotted var(--line); padding-left: 6px; }
+.held-tree-place > .held-tree-label { font-family: var(--mono, ui-monospace, monospace); font-weight: 500; }
+.held-tree-open-fix, .held-tree-go { margin-left: 4px; }
+
 /* The site detail (review UI spec section 8): the pane a focused site opens in every lane. */
 .site-detail-page { max-width: 760px; margin: 12px auto; padding: 0 16px; }
 .site-detail { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; min-width: 0; }
