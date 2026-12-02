@@ -3,6 +3,10 @@
 //! saved. The work is `camerata_server::run_store::recheck`; this file derives its inputs the way
 //! the inspection did, calls it, and exports through the same release gate a normal run does. If
 //! the gate refuses the command stops with its refusal and writes no export.
+//!
+//! A complete run (#646) is rechecked into a new sealed report version: its released package is
+//! never written over (`--export` must name a file that does not exist), the earlier report is kept
+//! under its seal before the new one replaces it, and a recheck that changes nothing writes nothing.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,7 +44,8 @@ pub async fn run_recheck_saved(
     .await
 }
 
-/// [`run_recheck_saved`] with the credential store handed in.
+/// [`run_recheck_saved`] with the credential store handed in. Ctrl+C and SIGTERM stop a recheck's
+/// re-ask as they stop a run (#583).
 pub async fn run_recheck_saved_with_store(
     store: &dyn camerata_server::credentials::CredentialStore,
     run: &str,
@@ -50,21 +55,26 @@ pub async fn run_recheck_saved_with_store(
     reask: Option<usize>,
     judge_rule_fits: bool,
 ) -> Result<InspectOutcome, InspectError> {
-    recheck_saved_inspect(
-        run,
-        repos,
-        export,
-        max_cost_usd,
-        reask,
-        judge_rule_fits,
-        store,
-        Seams {
-            resume: None,
-            llm: None,
-            preflight_sink: &|text| print!("{text}"),
-            tools: None,
-        },
-    )
+    super::operator_stop::run_stoppable(super::operator_stop::spawn_stop_listener(), |control| {
+        camerata_server::operator_stop::with_run_control(
+            control,
+            Box::pin(recheck_saved_inspect(
+                run,
+                repos,
+                export,
+                max_cost_usd,
+                reask,
+                judge_rule_fits,
+                store,
+                Seams {
+                    resume: None,
+                    llm: None,
+                    preflight_sink: &|text| print!("{text}"),
+                    tools: None,
+                },
+            )),
+        )
+    })
     .await
 }
 
@@ -145,6 +155,14 @@ struct Derived {
     corpus: Option<camerata_rules::RuleSet>,
     pin: camerata_server::run_store::engine_pin::EnginePin,
     ledger_file: PathBuf,
+    /// The run is complete (#646): its client package was released, at `released`.
+    complete: bool,
+    /// A client package was released from the run (#646): it is complete, or a recheck of it once
+    /// complete has since ended held or refused ([`rs::RunRecord::has_released_package`]). Every
+    /// recheck of such a run writes its export only to a file that does not exist yet.
+    has_released_package: bool,
+    /// The export path the run was started with: where its package was written.
+    released: PathBuf,
 }
 
 /// Read the saved run and derive its inputs. Reads only: no model, no credential.
@@ -176,6 +194,7 @@ async fn derive(
              rechecked"
         ))
     })?;
+    let released = args.export.clone();
     if let Some(export) = export {
         args.export = export;
     }
@@ -208,6 +227,9 @@ async fn derive(
         corpus,
         pin,
         ledger_file,
+        complete: record.settled_complete(),
+        has_released_package: record.has_released_package(),
+        released,
     })
 }
 
@@ -278,6 +300,27 @@ pub async fn recheck_saved_inspect(
             export_dir.display()
         )));
     }
+    // A released package stays exactly as released (#417, #646): a recheck of a run that released
+    // one, complete or held since, writes a new export only to a file that does not exist yet.
+    if d.has_released_package {
+        let same = |a: &std::path::Path, b: &std::path::Path| {
+            a == b
+                || matches!(
+                    (a.canonicalize(), b.canonicalize()),
+                    (Ok(x), Ok(y)) if x == y
+                )
+        };
+        if same(&d.args.export, &d.released) || d.args.export.exists() {
+            return Err(InspectError::Failed(format!(
+                "run {} released a package, and the released package stays as it was released. \
+                 Give --export with a file name that does not exist yet for the new report \
+                 version. Nothing was read or changed.",
+                d.run_id
+            )));
+        }
+    }
+    let complete = d.complete;
+    let has_released_package = d.has_released_package;
     let Derived {
         run_id,
         args,
@@ -287,6 +330,7 @@ pub async fn recheck_saved_inspect(
         corpus,
         pin,
         ledger_file,
+        ..
     } = d;
 
     // A model is handed to the recheck only when the flag could use one, and even then it is built
@@ -340,7 +384,30 @@ pub async fn recheck_saved_inspect(
         store,
         record: rerun,
         lines,
+        unchanged,
+        keep_released,
     } = rechecked;
+    // A recheck of a complete run that changed nothing writes no new version (#646): the store
+    // puts the run's record back when it is dropped, and nothing else was written.
+    if unchanged {
+        return Err(InspectError::AlreadyComplete(format!(
+            "run {run_id} is complete and this build changed nothing in its report, so no new \
+             report version was written and no export was made"
+        )));
+    }
+    // Before the released report is replaced, it is kept beside it under its seal (#646). A
+    // saved report that is a version not yet released replaces nothing a client holds.
+    let keep_earlier_version = || -> Result<(), InspectError> {
+        if let Some(seal) = &keep_released {
+            rs::keep_report_version(store.dir(), seal).map_err(|e| {
+                InspectError::Failed(format!(
+                    "the earlier report version could not be kept ({e}); nothing was replaced \
+                     and the run is left as it was found"
+                ))
+            })?;
+        }
+        Ok(())
+    };
     let failure_report = camerata_server::failure_report::build(&report);
     let failure_lines = failure_report.stderr_lines();
     let ledger_summary = render_ledger_summary(&report.ledger, &report.failed_passes, args.verbose);
@@ -366,7 +433,26 @@ pub async fn recheck_saved_inspect(
             // would have ended before here): the finished work is saved and the run ends as a
             // normal inspection ends when its gate blocks, with the client export held. The
             // owner's review of what the gate names happens on the saved run.
+            // A complete run keeps its released version unless the gate's only refusal is the
+            // decisions the new rows need (#646): any other block changes nothing.
+            if complete
+                && matches!(e, InspectError::ReleaseBlocked(_))
+                && super::export_refusal_of(&e) != ExportRefusal::HeldForDecisions
+            {
+                return Err(e);
+            }
             if matches!(e, InspectError::ReleaseBlocked(_)) {
+                keep_earlier_version()?;
+                // A complete run whose new version is held for decisions reads as held BEFORE its
+                // report is replaced (#646): a kill or a failed final write after the replacement
+                // leaves a version not yet released, never a complete run with a report no client
+                // received.
+                if let Err(werr) = store.hold_complete_before_replacing() {
+                    return Err(InspectError::Failed(format!(
+                        "the release gate held the new version and the run's record could not be \
+                         updated ({werr}); nothing was saved and the run is left as it was found"
+                    )));
+                }
                 // A held run whose gate now refuses for another reason stops reading as held
                 // BEFORE its report is replaced (fail closed against a kill or a failed final
                 // write after the replacement).
@@ -395,7 +481,7 @@ pub async fn recheck_saved_inspect(
                 store.keep_changes();
                 // The finish below writes the whole record, the rerun and its note included, so
                 // it is the one write whose failure is said (once, by `finish_run`).
-                let _committed = store.commit_recheck(rerun);
+                let _committed = store.commit_recheck(rerun, None);
                 finish_run(Some(&store), &report, false, super::export_refusal_of(&e));
                 return Err(e);
             }
@@ -428,12 +514,20 @@ pub async fn recheck_saved_inspect(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
     ));
+    keep_earlier_version()?;
     let write_export = || -> std::io::Result<()> {
         std::fs::write(&tmp, &released.bytes)?;
         if std::fs::metadata(&tmp)?.len() != released.bytes.len() as u64 {
             return Err(std::io::Error::other("the export was not written in full"));
         }
-        std::fs::rename(&tmp, &args.export)
+        if has_released_package {
+            // Never over an existing file, even one made since the check above: a link fails
+            // when the name is taken.
+            std::fs::hard_link(&tmp, &args.export)?;
+            std::fs::remove_file(&tmp)
+        } else {
+            std::fs::rename(&tmp, &args.export)
+        }
     };
     if let Err(e) = write_export() {
         let _ = std::fs::remove_file(&tmp);
@@ -457,7 +551,7 @@ pub async fn recheck_saved_inspect(
     store.keep_changes();
     // The finish writes the whole record, the rerun and its note included: its failure is the one
     // that is said (once, by `finish_run`).
-    let _committed = store.commit_recheck(rerun);
+    let _committed = store.commit_recheck(rerun, Some(&args.export));
     finish_run(Some(&store), &report, true, ExportRefusal::None);
     let run_notes = store.record().notes;
     let release_gate = format!(

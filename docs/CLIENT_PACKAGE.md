@@ -51,6 +51,8 @@ A Task counts once, at the highest severity among its fixes.
 | `manifest.json` | At the top level, because it describes the whole ZIP: the list of the files in the ZIP, each with its purpose, its schema version and a checksum, and the facts of the inspection: the commit of each repo, the build the inspection was made with (`scanned_with`) and the build that made the package (`package_built_with`), the engine version, the rule library version and the models used | Anyone checking that the package is whole and unchanged |
 | `README.txt` | What each file is and how to import the tickets | Whoever opens the ZIP first |
 
+An internal export of an inspection that did not run to completion is never a client package: a client export of such a run is refused and nothing is written. The internal one says INTERNAL INCOMPLETE on the PDF's first page and in the first row of every workbook sheet, and names every part that failed or did not run.
+
 `<stem>` is `camerata-inspection-<repo>-<short commit>`, so the file names the repo and the commit it describes. A project of several repos is named `camerata-inspection-<project>-<N>-repos`.
 
 The files for tools keep their own field names (`severity`, `rule_id`, `site_id`, `fix_id` and so on) and their own wire values, so that scripts written against them keep working. Those names are for tools. A person reads the workbook, where every column carries the vocabulary of this page. Each machine file is built from the same rows as the sheet it matches, so they cannot disagree.
@@ -97,7 +99,7 @@ Every other sheet shows a problem once.
 
 The PDF is a summary. Its outline has sixteen sections, in this order:
 
-1. **Cover.** Client, repos, commit, date and the Tasks by severity, each once at the highest severity among its fixes: the dependency upgrades of a repository are one Task, not one for each advisory. A Fix with nothing left to do (every problem accepted as risk or covered by a waiver or a baseline record) is stated apart, a Fix that waits for a decision counts in its Task at its severity, and the dependency advisories are counted beside the Tasks.
+1. **Cover.** Client, repos, commit, the report version with the date it was sealed ("Report version 1, dated <date>"), the inspection date on its own line and the Tasks by severity, each once at the highest severity among its fixes: the dependency upgrades of a repository are one Task, not one for each advisory. A Fix with nothing left to do (every problem accepted as risk or covered by a waiver or a baseline record) is stated apart, a Fix that waits for a decision counts in its Task at its severity, and the dependency advisories are counted beside the Tasks. When this report replaces one you already received from the same inspection (it was checked again on a newer build of Camerata, for example with a wider search for secrets), its report version is the next number, dated the day it was sealed, and the cover adds exactly one line: "Replaces the report dated <date>.", with the date the replaced version was sealed. The manifest states the same version and both dates, and the release gate refuses a package where the cover, the manifest and (internal) README disagree. The earlier report's seal is not in a client package; "How this was done" names the builds this report was made with.
 2. **Contents.** A clickable outline.
 3. **Executive summary.** What was inspected, how many problems there are and how many are for action, need a decision or are information only, and how many Tasks they make up by severity, with the number of Fixes those Tasks cover. A last sentence states in words the Fixes with nothing left to do, those whose problems are all accepted as risk or covered by a waiver or a baseline record: "Not counted above: ..." or, when no Fix is left to do, "No Fix is left to do: ...". A Fix that waits for a decision is counted, at its severity, and the Fix plan marks it Needs a decision.
 4. **Key terms.** One page: the few words to know first, in plain language, for a reader who may not be a developer. The same list heads the workbook's Glossary sheet.
@@ -115,6 +117,8 @@ The PDF is a summary. Its outline has sixteen sections, in this order:
 16. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
 
 A report that no human reviewer has signed off carries a draft banner on every page.
+
+The signature block prints the date this report version was sealed, the same date as the cover's "dated" line, on every version.
 
 The last page, after the signature block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
 

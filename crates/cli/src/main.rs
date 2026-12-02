@@ -316,16 +316,19 @@ enum Command {
         )]
         rerun_deterministic: Option<String>,
         /// Finish a saved, INCOMPLETE inspection on THIS build by re-checking and re-exporting from
-        /// its saved report, using every saved model result as it was saved:
+        /// its saved report, using every saved model result as it was saved, or recheck a
+        /// COMPLETE one for the deterministic checks only (a new sealed report version; the
+        /// released package stays as released and `--export` must name a new file):
         /// `--recheck-saved <RUN-ID>` or `--recheck-saved latest`. Only what this build changed
         /// runs: the final checks (the convention accounting, the pipeline integrity checks and
         /// the release gate) and the export, and the one clone check (duplicate code) part per
         /// repo that failed because the judge's reply could not be read, which is read again from
         /// its stored reply with no model call. No tool preview, dependency audit, finder, fix
         /// stage or group review is run. Refuses, naming the cause, if the saved report or ledger
-        /// is missing or unreadable, if the run is already complete, if the repository is not
-        /// the tree the run read, if the rules or the questions asked of the model differ, or (for
-        /// a client run) if this build has uncommitted changes. If the release gate refuses, the
+        /// is missing or unreadable, if a complete run would need a model call (without
+        /// `--judge-rule-fits`), if the repository is not the tree the run read, if the rules or
+        /// the questions asked of the model differ, or (for a client run) if this build has
+        /// uncommitted changes. If the release gate refuses, the
         /// command stops with its refusal and writes no export. Records both builds in the run,
         /// the ledger and the report's "How this was done". `--export` and `--max-cost-usd` may
         /// be given again; everything else is the saved run's. No key is needed unless
@@ -1231,12 +1234,8 @@ fn report_inspect_result(
             // A run the spend limit cut short wrote an export (marked incomplete) but is not a
             // success: a script must not read it as one.
             if outcome.outage_stopped() {
-                eprintln!(
-                    "camerata inspect: STOPPED BY AN OUTAGE; the model provider could not be \
-                     reached. The export is INCOMPLETE (see the passes listed as NOT RUN above). \
-                     Run it again when the provider is back."
-                );
-                std::process::exit(inspect_cmd::EXIT_OUTAGE_STOPPED);
+                eprintln!("{}", inspect_cmd::outage_stop_line(&outcome));
+                std::process::exit(inspect_cmd::EXIT_INCOMPLETE_RUN);
             }
             if outcome.cost_capped() {
                 eprintln!(

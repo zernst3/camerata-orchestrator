@@ -243,7 +243,10 @@ impl Llm {
             .first()
             .map(|i| i.params.model.clone())
             .unwrap_or_default();
-        let out = crate::retry::execute_traced(make_request, self.sleeper(), &model).await?;
+        // A submit that may have reached the provider is never sent again: a second accepted
+        // submission bills a second batch nobody tracks (#582).
+        let out =
+            crate::retry::execute_traced_no_resend(make_request, self.sleeper(), &model).await?;
         if !(200..300).contains(&out.status) {
             return Err(http_failure("Message Batches API", out));
         }

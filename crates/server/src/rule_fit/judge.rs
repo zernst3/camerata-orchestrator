@@ -369,7 +369,10 @@ impl FitSummary {
 /// Both steps over `report`: the engine's match, then the judge for what is left. Records every
 /// decision on the ledger, writes the fits on the rows and rebuilds the tree when a row moved.
 /// See the module docs for what a failure does (the ids stay not judged, one run note, and a
-/// failed part that holds the run until a recheck has asked again).
+/// failed part that holds the run until a recheck has asked again). An outage that trips during
+/// the judge is the run's stop and is folded into the report and ledger, like the group
+/// reviewer's. A scan calls this through [`fit_invented_rules_in_scan`]; a recheck of a saved run
+/// calls it directly.
 ///
 /// The model and the spend limit come from `controls`; usage is metered under its own stage
 /// ([`Stage::RuleFit`]) on a meter that continues the scan's, and what it spent is folded back
@@ -525,8 +528,55 @@ pub async fn fit_invented_rules(
     if let Some(note) = note {
         report.ledger.record_runner_notes(vec![note]);
     }
+    // An outage that tripped during the judge stopped the RUN (#582): folded into the report and
+    // ledger as the group reviewer and the duplicate check fold theirs, so nothing is exported,
+    // the run exits 6 with the reason in run.json, and a resume asks the judge once more.
+    if let Some(outage) = meter.outage_record() {
+        report.failed_passes.extend(outage.failed_passes());
+        if report.ledger.outage().is_none() {
+            report.ledger.record_outage(outage);
+        }
+    }
     super::finish(report, block);
     FitSummary::of(report, calls, Some(model))
+}
+
+/// [`fit_invented_rules`] as a scan's run-wide stage. The judge reads finder-named ids across
+/// every repo's rows, like the group reviewer: over an incomplete or stopped scan it does not
+/// start and sends nothing, and a resume runs it once over the whole set (#582). The
+/// ids stay not judged, which holds the run anyway.
+#[allow(clippy::too_many_arguments)]
+pub async fn fit_invented_rules_in_scan(
+    report: &mut ScanReport,
+    llm: &dyn LlmPort,
+    controls: &crate::cost_cap::RunControls,
+    corpus: Option<&camerata_rules::RuleSet>,
+    selected: &[SelectedRule],
+    cli_backend: bool,
+    batch: bool,
+    job: Option<(&crate::jobs::JobStore, &str)>,
+    feedback: Option<(&crate::transcript::TranscriptStore, &str)>,
+) -> FitSummary {
+    if let Some(why) = report.cross_repo_stage_refusal() {
+        report.ledger.record_runner_notes(vec![format!(
+            "rule fit judge: not started, because this inspection is not complete ({why}); a \
+             resume runs it once every repository has finished"
+        )]);
+        return FitSummary::of(report, 0, None);
+    }
+    // Boxed: the judge's future is large, and a caller's poll frame would hold a copy of it.
+    Box::pin(fit_invented_rules(
+        report,
+        llm,
+        controls,
+        corpus,
+        selected,
+        cli_backend,
+        batch,
+        job,
+        feedback,
+    ))
+    .await
 }
 
 /// What a judge run left undone: the ids a failed call left not judged.

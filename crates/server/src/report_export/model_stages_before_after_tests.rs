@@ -61,6 +61,20 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             last["term"], MODEL_STAGES,
             "{name}: the new key term is last"
         );
+        // #646 (the report version, #720): the cover gains the version it is and the date that
+        // version was sealed. Neither saved run is a recheck, so each is version 1, dated the
+        // inspection date (a time, so `<time>` once normalized). `replaces_note` is absent.
+        let cover = after["pdf"]["cover"].as_object_mut().expect("the cover");
+        assert_eq!(
+            cover.remove("report_version"),
+            Some(serde_json::json!(1)),
+            "{name}: the cover's report version"
+        );
+        assert_eq!(
+            cover.remove("version_dated"),
+            Some(serde_json::json!("<time>")),
+            "{name}: the cover's version date"
+        );
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -68,6 +82,21 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .as_object_mut()
             .and_then(|p| p.remove("model_stages"));
         assert_eq!(added.as_ref(), Some(&list), "{name}: json/inspection.json");
+        // #646 (the report version, #720): the provenance is the same cover, so it gains the
+        // same two fields with the same values.
+        let provenance = after["inspection"]["provenance"]
+            .as_object_mut()
+            .expect("the provenance");
+        assert_eq!(
+            provenance.remove("report_version"),
+            Some(serde_json::json!(1)),
+            "{name}: json/inspection.json's report version"
+        );
+        assert_eq!(
+            provenance.remove("version_dated"),
+            Some(serde_json::json!("<time>")),
+            "{name}: json/inspection.json's version date"
+        );
         assert_eq!(
             after["inspection"], was["inspection"],
             "{name}: the rest of json/inspection.json"

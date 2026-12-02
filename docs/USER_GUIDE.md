@@ -1860,11 +1860,38 @@ while the scan runs (the Bombe toggle is in Settings, §17).
 **7. If a part fails: run to completion.** A client deliverable never carries a failed portion.
 Every inspection is saved part by part; failed or unrun parts are retried, not skipped. The rules:
 
-- A part that fails after its retries makes the **run incomplete**. A run that hit an outage (three
-  failed calls in a row, or a login or billing failure) stops and keeps its parts for later.
+- **A short network drop costs minutes, not the run.** When a call cannot connect to the AI service
+  or loses its connection, it waits for the network and sends the same request again: after 30 seconds, then 1, 2, 4 and 8
+  minutes, about 15 minutes in all, after the service's own quick retries. When the network is back the run goes on by itself and
+  ends with the same result as a run that was never interrupted. A login or billing failure never
+  waits: waiting does not fix a key or a balance. A reply that went silent or timed out after the
+  request was sent is not sent again by this wait (the service may already be billing it), and an
+  error answer from the service (a 5xx) does not wait either: each counts toward the outage stop.
+- A part that fails after its retries makes the **run incomplete**. A run that hit an outage (about
+  15 minutes with no answer from the AI service while no other call got through, three failed calls
+  in a row or a login or billing failure) stops at once and keeps its parts for later: a call that is
+  still waiting for the network sends nothing more. The command exits with code 6, the same code as
+  any run that `--resume` finishes, and the run's `run.json` says why it stopped (its
+  `incomplete_reasons`, for example "the run stopped because the model provider could not be
+  reached").
+- **Once a run is incomplete or stopped, no later stage starts.** The group reviewer and the
+  possible-duplicate check read every repository at once, so they wait until every repository's
+  finder and fix text are complete; a resume runs them once, over all of them. Two failures do
+  not hold them back, because `--recheck-saved` finishes them later: a rule fit judge call that
+  failed (not an outage) and a clone check part whose reply could not be read. **After an outage
+  stop nothing is exported**, not even with `--internal`: the run is saved, the command exits 6 and
+  says "nothing exported", and `--resume` finishes it. This holds wherever the stop comes, the group
+  review and the possible-duplicate check included. Nothing else runs after the stop either: the
+  preview checks, the runtime end of life check and the dependency audit are noted as not run, and
+  the resume runs them. The line on the error output names why the run stopped: the service could
+  not be reached, it kept answering that it was over its rate limit or it refused the request for
+  billing.
 - **A client export is refused** while any part failed or did not run. Nothing is written and the run
-  stays resumable. With `--internal` an export is still written but is **marked INTERNAL INCOMPLETE**
-  (on the cover, in `json/inspection.json` and in the README) and is **not for a client**. The release gate
+  stays resumable. With `--internal` (and no outage stop) an export is still written but is **marked INTERNAL INCOMPLETE**
+  (on the cover, which is the PDF's first page, in the first row of every workbook sheet, in
+  `json/inspection.json` and in the README) and is **not for a client**. The marking names every
+  part that failed or did not run, by repository and part, so the export can never be mistaken for
+  a finished run (PO ruling, 2026-12-01). The release gate
   refuses any package that carries that marking ("this package records an inspection that did not run
   to completion, so it is not for a client"), so an incomplete package cannot pass as a client one.
 - The scan screen shows an **Incomplete: N pass(es) or stage(s) did not run** banner (a compact line
@@ -1994,13 +2021,18 @@ changed in the app, when:
   longer has, or a ruling on a standard names an option the rechecked report no longer has;
 - a split you made (a move of rows into a sub-group of their own) has lost rows: the sub-group
   itself is built from your label, so it carries over while its rows are still there;
-- the inspection was already exported from the app, or an alternatives rescan was merged into it in
-  the app (the run's report does not hold that work, so it would be dropped);
+- an alternatives rescan was merged into the inspection in the app (the run's report does not hold
+  that work, so it would be dropped);
 - the project no longer holds exactly the run's repositories, or its client engagement setting now
   differs from the run's;
 - a process is working on the run right now (wait for it to finish).
 
 Only work on sites the stored inspection holds counts. The model sessions the app recorded are kept.
+
+If the inspection was already exported from the app, it stays exactly as you released it. The
+rechecked report comes in as a new inspection beside it, in the same project, under the same checks.
+Your decisions carry over to it by site, so only its new rows need a decision, and the held count
+counts only those. Its package is made through the release gate, like any other.
 
 ---
 
@@ -3338,7 +3370,8 @@ already complete says so and does nothing.
 
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still
-writes an export, marked INTERNAL INCOMPLETE.
+writes an export, marked INTERNAL INCOMPLETE, unless the run stopped for an outage: then nothing
+is exported at all.
 
 In the app, the scan screen shows a failure panel when parts failed. **Run what remains** shows
 the same plan and estimate first; **Start: run only these parts** resumes the run, and the
@@ -3364,8 +3397,25 @@ command and has no button for it.
 | 1 | The run could not start or a resume was refused; the message says why. |
 | 3 | The release gate refused the export. Nothing was written. |
 | 4 | The spend limit stopped the run. Raise the limit and resume. |
-| 5 | The AI service could not be reached (three failed calls in a row, or a login or billing failure). Resume when it is back. |
-| 6 | The run is incomplete for another reason (a part failed after its retries). A client export was refused. A finding whose tailored fix never passed the checks does not cause this: it ships a Standard fix and the run is complete. |
+| 6 | The run is incomplete and `--resume` finishes it: a part failed after its retries, or the AI service could not be reached (a call waited about 15 minutes for the network with no answer, three failed calls in a row or a login or billing failure). Why it stopped is written in the run's `run.json` (`incomplete_reasons`). A client export was refused. Resume when the service is back. A finding whose tailored fix never passed the checks does not cause this: it ships a Standard fix and the run is complete. |
+| 130 | The operator stopped the run with Ctrl+C, or pressed Ctrl+C a second time to exit at once. What finished is saved. Resume it to run what remains. |
+| 143 | The operator stopped the run with SIGTERM. What finished is saved. Resume it to run what remains. |
+
+**Stopping a run from the command line.** Press **Ctrl+C** (or send SIGTERM) to stop `camerata
+inspect` cleanly, as the app's stop does: no further part is sent, every batch the AI service is
+still working on is canceled there so it stops costing money and what finished is already saved.
+The command prints the run id and exits within 10 seconds, with code 130 after Ctrl+C or 143 after
+SIGTERM (the codes a shell gives a process those signals end); `camerata inspect --resume <ID>` runs
+what remains and gives the same result as an uninterrupted inspection. A batch the service would not
+cancel is printed with its id and listed in the failure report beside the ledger ("could NOT be
+canceled"): cancel it by hand in the Anthropic console, since it may still run and be billed. If
+the stop is slow (the service is slow to answer a cancel), press Ctrl+C again to exit at once with
+code 130. A cancel the service has not answered within 7 seconds is listed as not canceled, and the
+command never waits past 10 seconds after the first Ctrl+C or SIGTERM. After a stop nothing is
+exported, internal or for a client, even when the last stage finished during those seconds. A
+stopped `--recheck-saved` names its run for `--resume` and writes its failure report like any run. The
+app's Stop does the same for a scan the app started: nothing is sent after it and a call that is
+waiting for the network sends nothing more.
 
 Saved runs live in the Camerata state folder under `runs/`, one folder per run, readable only by
 the operator: they hold model answers derived from the code. Camerata keeps the newest five runs of each
@@ -3374,7 +3424,7 @@ commits.
 
 ---
 
-### Finishing a saved, incomplete run on a newer build (`--recheck-saved`)
+### Finishing or rechecking a saved run on a newer build (`--recheck-saved`)
 
 A whole rerun cannot finish a run when the newer build changes anything a model was asked (a stored reply is found by the digest of its exact request). `camerata inspect --recheck-saved <RUN-ID|latest>` does the smaller job: it reads the run's saved sealed report, ledger and stored replies, uses every saved result as saved, and runs only what the newer build changed.
 
@@ -3384,14 +3434,45 @@ A whole rerun cannot finish a run when the newer build changes anything a model 
 - Rule fit (below): the engine's own match and the decisions the run already holds are applied with no model call. With `--judge-rule-fits` the rule fit judge is asked about the finder-named ids that have no decision yet, ten ids a call.
 - Nothing else runs: no tool preview, dependency audit, finder, fix stage or group review.
 
+**A complete run.** A run that finished and wrote its package can be rechecked too, so it picks up
+what a newer build's checks add (for example the secret search above, or a change to dependency
+scope or upgrade grouping). It runs the deterministic checks only and asks no model:
+
+- It is refused before anything runs if a step would need a model call: finder-named ids that have no
+  rule fit decision, or a clone check part its stored reply does not settle. With `--judge-rule-fits`
+  the judge is asked about those ids; the command prints how many ids and calls first, and the run
+  record notes that the recheck made model calls.
+- The package you already released stays exactly as released. `--export` must name a new file; the
+  command refuses the saved package path or any file that exists, before it reads anything. This holds
+  on every later recheck of the run too, including after one that ended held.
+- If the report changes, it is sealed as a new report version. The earlier report is kept in the run's
+  folder under its seal (`report-<seal>.json`), and the run records both builds and the seal of the
+  version it replaces. If nothing changed, nothing is written and the command says so.
+- Every package's cover states its report version and the date it was sealed ("Report version 2,
+  dated <date>") and, on its own line, the inspection date. A new version adds "Replaces the report
+  dated <date>." with the date the replaced version was sealed. The manifest carries the same version
+  and dates, and an internal package also states the replaced version's seal in its README and
+  manifest.
+- If the new rows need reviewer decisions, the new version is saved and the run is held for them, as
+  for any held run; only the new rows are counted. A later recheck of the held run keeps the same
+  version number and the report it replaces, since your client still holds the released one. Any
+  other release gate refusal changes nothing, and the run stays complete.
+- If the command is killed after it wrote the new package and before it saved the run, the package
+  is on disk but the run does not record it, and the run still reads complete. The next recheck
+  refuses that file name because it exists: give a new one. Do not send the orphaned file; the run's
+  notes name every package it released.
+- If `--judge-rule-fits` made model calls and the command then refuses, the run's notes still say
+  that the calls were made.
+
 A held run (every part done, and only the client release gate refused for reviewer decisions not made yet) is accepted too: with no failed clone check part left, only the final checks and the export run again, with no model call, and the run is saved held again if the gate still refuses for decisions. A run whose gate refused for any other reason (for example a key in a file name) is incomplete with the refusing checks named, and is accepted the same way.
 
-If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the run is complete, the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
+If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
 
 ```
 camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --export <ZIP>
 camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --export <ZIP> --reask-failed-judge
 camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --dry-run
+camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --export <NEW-ZIP>    # a complete run
 ```
 
 ### Findings the finder named itself: rule fit and rule candidates
@@ -4426,7 +4507,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it). | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. |
 | "This scan was not saved, so it cannot be resumed. Run it again." | The run was never saved. | Run it again. |
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**. |
-| Exit code 4 / 5 / 6 / 3 (command line) | Spend limit / AI service unreachable / incomplete for another reason / release gate refused (§11a). | See the table in §11a. |
+| Exit code 4 / 6 / 130 / 143 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / release gate refused (§11a). | See the table in §11a. |
 | "Pipeline bug: N rule(s) reached more than one kind surface in this scan" | A rule emitted two kinds, which it must never do. The counts are not trustworthy for it. | Report it; it is an upstream bug, not something to triage. |
 | "N unspecified" chip on the Queue tab | Rows reached the screen with no kind. | Report it (a gap in Camerata); the rows are in the Queue, never silently a defect. |
 

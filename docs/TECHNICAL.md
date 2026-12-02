@@ -4382,7 +4382,7 @@ key). Row parity does not re-run `req_d2`'s count reconciliation at runtime.
 | 11 | The evidence of violation gate, then the corpus severity bounds over the final rows | `apply_evidence_gate`, `apply_scan_severity_bounds` | none | ledger stage notes |
 | 11b | Rule fit (section 6p): the engine's own match, then the rule fit judge for the finder-named ids still undecided. A failed judge call is a failed part: the run is incomplete until a recheck has asked again. Skipped where the compliance gate blocked the AI review. | `rule_fit::judge::fit_invented_rules` | one call per 10 undecided ids | the `rule_fit` block on the ledger, stage telemetry |
 | 12 | The group reviewer (stage 2, section 6g). Skipped where the compliance gate blocked the AI review. | `group_review::review_scan_report` | one call per rule group | `checkpoints/`, stage telemetry |
-| 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
+| 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part; an outage stop that trips during it stops the run like any stage's. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
 | 14 | Settle the tool causes after the group reviewer has re-sorted the rows | `settle_tool_causes` | none | nothing |
 | 15 | Save the incremental baseline. In `camerata inspect` only when nothing failed and the finder was the engine finder (`inspect_cmd.rs`). The app stores it after every scan with no such condition, in a different file: `scan_cache.put` in `crates/server/src/lib.rs` writes `<data dir>/camerata/scan-cache.json`, one store keyed by project id, and only when there is an active project (`<data dir>` is `CAMERATA_DATA_DIR`, else the platform data directory, `app_dirs::camerata_dir`), so the next engine finder scan with the default incremental setting re-audits only the changed files. **The agent finder is never incremental:** the app reads the stored baseline only when `uses_prior_manifest(incremental, finder)` is true (`incremental && finder != Agent`, `crates/server/src/lib.rs`, both scan entry points), so an Agent run that asks for an incremental scan runs in full, with no prior manifest; and `camerata inspect` refuses an agent run when an earlier baseline exists unless `--full` is given. The stored baseline is still written after an agent run, and a later engine finder run can read it. Record the working tree as it now stands in the run. | `save_manifest`, `record_tree_end` | none | `camerata inspect`: `<state>/<key>.cache.json`; the app: `<data dir>/camerata/scan-cache.json`; both: `tree_at_end` in `run.json` |
 | 16 | Render the ledger summary. Write the ledger and the failure report, before the seal. | `render_ledger_summary`, `failure_report::write` | none | `<key>.ledger.json`, `<key>.failures.json` and `.md` |
@@ -4665,20 +4665,83 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
 * Every model call is retried inside the transport (`crates/llm/src/retry.rs`). What is left after
   the retries is a failure with a class (`camerata_llm::failure::FailureClass`): `transport`,
   `auth_or_billing`, `content`, `spend_limit`, `outage_stop`, `io` or `rate_limited`.
+* A status code in error text (401, 403, 429, 500 and the rest) counts only as a whole number
+  outside a URL: no digit right before or after it, and nothing inside `http://` or `https://`
+  text. A random port or a request id that contains "403" is not an auth error. Where the error
+  carries the real HTTP status (a typed failure), the status decides, and the fallback chain
+  reads the text only without one (`is_retryable_for_chain_error`, `failure::mentions_code`).
 * `transport` and `rate_limited` parts get one more try at the end of their stage. A `content`
   failure (the model answered and the answer was unusable) is never sent again unchanged. Each
   stage changes the request in its own rounds instead.
-* An outage stops the run (`run_health.rs`): three transport failures in a row that together span
-  at least 120 seconds, or one `auth_or_billing` failure. Every part not yet sent is recorded as
-  not run with class `outage_stop`. A rate limit neither counts toward the streak nor resets it.
+* Above the transport's quick retries sits the long network wait (`crates/llm/src/network_wait.rs`,
+  owner's binding answer 2026-11-30): a call whose last attempt was a dropped connection (a failed
+  connect or a lost connection with no HTTP answer, `failure::is_dropped_connection`, read from the
+  attempt record by kind) is sent again, the same request, after 30 seconds, then 1, 2, 4 and 8 minutes (`NETWORK_WAIT_STEPS`,
+  `NETWORK_WAIT_TOTAL` = 930 seconds, about 15 minutes). A short drop therefore costs minutes and the
+  run carries on by itself with the result of an uninterrupted run. A stalled stream
+  (`AttemptRecord::stalled`) and a reply that timed out after sending (`reply_timeout`) reached the
+  provider and may be billed, so they are never sent again by this wait (the transport retries a
+  stall once); a 5xx answer is the provider answering, so it does not wait either. Each comes back
+  at once and counts toward the outage streak. An `auth_or_billing` failure never waits and ends
+  every other call's wait. The wait sits on the run's model seam
+  (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
+  check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
+  (`agent_finder/api_agent.rs`).
+* An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
+  call of the run got through (a reply replayed from the run's journal never counts as one), three
+  transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`
+  failure. Every part not yet sent is recorded as not run with class `outage_stop`. A rate limit
+  neither counts toward the streak nor resets it. The stop trips the run's control
+  (`operator_stop::RunControl`): every wait ends at its next step, the transport's quick retries read
+  the stop after each sleep, and every later send or batch submit is refused, so nothing reaches the
+  provider after the stop. The run is saved with the stop reason in `run.json`
+  (`incomplete_reasons`) and the command exits 6, the "incomplete, resume me" code; an outage has no
+  code of its own.
+* Once the run is incomplete or stopped, no run-wide stage starts
+  (`ScanReport::cross_repo_stage_refusal`): the group reviewer and the possible-duplicate check
+  refuse unless every repository's finder and fix text are complete, and so does the rule fit judge
+  (`rule_fit::judge::fit_invented_rules_in_scan`; a recheck calls the judge directly). Two failed
+  parts do not hold these stages back, because a recheck of the saved run redoes them and they
+  are not missing work of a repository (`onboard::is_redone_by_a_recheck`): a rule fit judge call
+  that failed without stopping the run, and a clone check part whose reply could not be used.
+  Held back by them, the stages would never run and a recheck could finish the run without them.
+  A group reviewer that does not start is a failed part of its own, `group review`, of the class
+  of what held it back, so the run stays incomplete until a resume runs it. After an
+  outage stop no export is written at all, `--internal` included (issue #582): the pipeline
+  saves the run as incomplete before the export phase and returns an outcome with nothing exported
+  (`export_zip_bytes` 0, the summary says "nothing exported"), exit 6; a client run is refused as
+  before. A stop that trips inside a run-wide stage is folded into the report and ledger by the
+  stage itself: the group reviewer's `fold_spend_into_report`, and the rule fit judge's and the
+  possible-duplicate check's own folds (`rule_fit::judge`, `possible_duplicate::check`), so the
+  export gate reads it. The
+  scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
+  asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
+  surface); each leaves one run note. The stderr stop line (`inspect_cmd::outage_stop_line`)
+  and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
+  (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
+  billing refusal.
+* **Older run folders.** Builds before the resume resend of canceled rows sent a canceled or
+  expired batch row again in the same process, as a batch of its own; now the journal resends such a row on a resume
+  (`StoredRow::needs_resend`). So a folder an older build wrote is not paid twice, the journal's
+  submit first adopts a fetched, unlinked batch of the very same requests (every custom id among
+  the items, and the hash of those items its key) that holds a paid answer for a row it would send
+  again, and links it as the chain's follow-up (`journal::adopt_earlier_answers`). A store-only
+  rerun or recheck finds the reply the same way. On a resume, a group review
+  batch an earlier process submitted over a partial repo set is never absorbed, and every item
+  fetched from a stale batch is metered on the ledger and against `--max-cost-usd`, matched or not
+  (`stage_batch.rs`, `group_review.rs`).
 * The spend limit stops the run between calls (section 6j). Parts it holds back are recorded as
   not run with class `spend_limit`.
 * A failed or not-run part makes the report incomplete (`ScanReport::incomplete_reasons`). A client
   export of an incomplete run is refused before anything is built, with the message "This
   inspection did not run to completion, so it cannot be exported for a client", and exit code 4
-  (spend limit), 5 (outage) or 6 (anything else). An `--internal` run writes the export and marks it
-  INTERNAL INCOMPLETE (the README line, `manifest.json` `inspection.run_incomplete` and a marking in
-  `json/inspection.json`). The release gate refuses such a package for a client even when the files are
+  (spend limit) or 6 (anything else, an outage stop included). An `--internal` run writes the export and marks it
+  INTERNAL INCOMPLETE (the README line, `manifest.json` `inspection.run_incomplete`, a marking in
+  `json/inspection.json`, the PDF's cover and the first row of every workbook sheet). The marking
+  (`report_export::internal_incomplete_marking`) names every part that failed or did not run, by
+  repository and part (PO ruling on #582, 2026-12-01). On a sheet it takes row 1 and the sheet's own
+  rows move down by one, links included; the gate's grid reader (`archive::xlsx_sheet_grid`) drops
+  that row, so every check reads the sheet as it reads an unmarked one. The release gate refuses such a package for a client even when the files are
   edited by hand (`incomplete_run_problems`).
 * A resume (`camerata inspect --resume`) sends again only what is not stored as good (section 14).
 
@@ -5791,7 +5854,7 @@ export ZIP the UI's export button makes. No BFF, no UI. A client engagement is t
 | `--exclude <GLOB>` | none (repeatable) | A file the client and the operator agreed is not part of the inspection: a glob matched against `<repo name>/<path within the repo>`. An excluded file is not read, counted or billed and is listed as excluded by agreement. Same patterns as `camerata count --exclude`. |
 | `--resume <RUN-ID\|latest>` | unset | Run only what remains of a saved run (section 14). `latest` is the newest run with work left that was started from the command line (with `--repo`, the newest of those repos). `--export` and `--max-cost-usd` may be given again. Everything else is the saved run's. |
 | `--rerun-deterministic <RUN-ID\|latest>` | unset | Rerun the deterministic stages of a saved run on this build with no model call (section 6k). Conflicts with `--resume`. No key is read. `--export` may be given again. |
-| `--recheck-saved <RUN-ID\|latest>` | unset | Finish a saved, incomplete run on this build from its saved report (section 6k). Conflicts with `--resume`, `--rerun-deterministic` and `--plan-only`. No key is read unless `--reask-failed-judge` makes a call. |
+| `--recheck-saved <RUN-ID\|latest>` | unset | Finish a saved, incomplete run on this build from its saved report, or recheck a complete run for the deterministic checks only, as a new sealed report version (section 6k). Conflicts with `--resume`, `--rerun-deterministic` and `--plan-only`. No key is read unless `--reask-failed-judge` or `--judge-rule-fits` makes a call. For a complete run, `--export` must name a file that does not exist yet. |
 | `--reask-failed-judge[=COUNT]` | off; bare flag means 5 (`REASK_DEFAULT_COUNT`) | Only with `--recheck-saved`, and the value needs an equals sign (`--reask-failed-judge=3`). Ask a failed clone check part again, at most COUNT calls. |
 | `--dry-run` | off | Only with `--recheck-saved`. Print what the recheck would do and stop: no call, no credential, nothing written. |
 | `--plan-only` | off | Print what a real run would take on and stop (section 6k). No model call, no network call, no credential, nothing saved. Conflicts with `--resume`, `--rerun-deterministic` and `--recheck-saved`. |
@@ -5827,8 +5890,30 @@ directory or given twice; `--repo-name` count or format wrong; `--export` parent
 
 **Exit codes of `inspect`** (`inspect_cmd.rs`): 0 complete (or `--resume` of a run that is already
 complete, which says so and does nothing); 1 failure or a refused resume; 3 the release gate refused
-the export (nothing is written); 4 the spend limit stopped the run; 5 an outage stopped the run;
-6 incomplete for another reason (a part failed after its retries and second try).
+the export (nothing is written); 4 the spend limit stopped the run; 6 incomplete, `--resume` finishes
+it (a part failed after its retries and second try, or an outage stopped the run; the stop reason is
+in `run.json`); 130 the operator stopped it with Ctrl+C (or pressed it twice); 143 the operator
+stopped it with SIGTERM. Codes 5 and 7 are retired (owner's binding answer, 2026-11-30).
+
+**Ctrl+C and SIGTERM** (`inspect_cmd/operator_stop.rs`). The listener runs on a thread of its own
+from the start of the command. The first signal calls `RunControl::stop`, the same stop as the app's
+Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
+at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
+in the failure report and in the run's notes. While the stop cancels, the pipeline is still
+polled (every new send is refused), and a little longer while a batch submit is on its way, at most
+`STOP_DRAIN` (7 seconds) from the signal: a batch the provider accepts as the run stops is canceled
+by the submit itself and listed in the report, canceled or not, and a submit still on its way at
+the end is named too. Then the pipeline is dropped where it stood (the journal already holds every
+reply), and the command exits 130 or 143. Any stop wakes a call asleep in a network-wait step at
+once, the agent finder's included. A part refused after the run's own stop names its reason (the
+provider not reached, a rate limit that would not clear, billing). The process is gone within
+`STOP_EXIT_WINDOW` (10 seconds) of the first signal: past it, the listener's thread exits with the
+same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143). A run that
+finishes inside the drain window exports nothing: the pipeline reads `RunControl::is_stopped`
+before the export phase and saves the run as incomplete ("the operator stopped the run, so nothing
+was exported"), internal and client runs alike. The control keeps the id of the run it last held
+(`RunControl::last_run_id`), and the recheck sets the run's ledger file on it, so a stop that lands
+after a recheck let go of its folder still names the run and writes its failure report.
 
 **What it prints.** `camerata inspect: wrote <path> (<bytes> bytes), backend: <api|cli>, findings:
 <n>`; `release gate: passed (<n> checks)`; `integrity ledger: <path>`; the token and cost report; the
@@ -6188,7 +6273,7 @@ started it and refuses any other build.
 |---|---|---|---|---|
 | `--plan-only` | What would a real run take on, and would it start? | none | no | nothing |
 | `--rerun-deterministic <RUN>` | The deterministic stages were wrong on the build that made a saved run and are fixed on this one. Run them again. | none (a missing reply refuses the rerun) | no | the export, the ledger, the run's record |
-| `--recheck-saved <RUN>` | A saved run is incomplete for a reason this build fixed. Finish it from its saved report. | none, unless `--reask-failed-judge` | only when a re-ask is made | the export, the run's record |
+| `--recheck-saved <RUN>` | A saved run is incomplete for a reason this build fixed. Finish it from its saved report. A complete run gains what this build's deterministic checks add, as a new sealed report version (#646). | none, unless `--reask-failed-judge` (incomplete runs only) or `--judge-rule-fits` | only when a call is made | the export, the run's record; for a complete run also the kept earlier report |
 
 All three are `camerata inspect` flags (section 6i). A run started from the app (origin
 `RunOrigin::Cockpit`) is refused by the rerun and the recheck with a sentence that names the cockpit;
@@ -6338,8 +6423,8 @@ preview, the dependency audit, the finder, the fix stage or the group review.
    stage `secret-search-recheck` records the rows added (`push_added("secret_only_findings", n)`) so the
    stage row accounting has nothing unaccounted, `record_secret_only_recheck` joins the per-class file
    counts to `skipped_totals.secret_only`, and `RecheckDetail::secret_search` carries the classes, files
-   and rows into "How this was done" (`SecretSearchRedone::sentence`). A run that is already complete
-   is still refused, as for every recheck.
+   and rows into "How this was done" (`SecretSearchRedone::sentence`). A complete run is searched
+   too (#646, below).
 3. **Rule fit (#616, section 6p).** The engine's own match and the decisions the run already records
    are applied with zero calls; with `--judge-rule-fits` the rule fit judge is asked about the ids that
    have no recorded decision. A fitted row moves under its library rule when the tree is rebuilt at the
@@ -6372,18 +6457,20 @@ everything from stored replies reads no key (#604). The first call prints a line
 and why.
 
 **What it refuses** (`prepare`, the one function the real run and the dry run share), in order: a run
-started from the app; a run that is already complete; a client run on a build with no commit or with
+started from the app; a client run on a build with no commit or with
 uncommitted changes; `check_pin_for_rerun`; a missing or unreadable saved report or ledger, or a report
 that does not match its ledger (the embedded ledger must equal the file but for the fields the first
 build added after saving it, `SEALED_LATER`; a report that lost the ledger, the set-aside rows or the
-convention records the ledger says the run had); a report with nothing unfinished; for a client run,
+convention records the ledger says the run had); for a complete run, finder-named ids with no rule fit
+decision without `--judge-rule-fits`, or with it and no model to ask; for a run that is not complete, a
+report with nothing unfinished; for a client run,
 unfinished reasons the recheck cannot change (it refuses at once and lists them, because the export
 would be refused anyway); a run that recorded no clone judge model; a repo whose tree is not the one the
 run read; a failed part that names no known clone rule or a repo not given; a clone search that finds no
 candidates now; a batch the scan never sent or batched differently (no stored call under its rebuilt
 request); saved rows that cannot be tied to the rebuilt batches; a fresh row at the rule, path and line
 of a saved row (a place shown twice); and, when no re-ask is allowed, a part its stored reply does not
-settle. On a refusal before the gate the run's `run.json` is put back as it was found (`restore_run_json_on_drop`).
+settle (for a complete run, any part its stored reply does not settle, whatever the flag). On a refusal before the gate the run's `run.json` is put back as it was found (`restore_run_json_on_drop`).
 
 **`--dry-run`.** `plan_saved_run` runs `prepare` and stops where the real recheck would make a call or
 write a file. It opens no run, reads no credential and writes nothing. It prints the refusal the real run
@@ -6399,6 +6486,96 @@ each redone part the number of candidate pairs and whether the saved answer was 
 was asked once more. When a part was redone, the sentence adds that any duplicated code it confirmed
 carries the rule's standard fix and is not part of Patterns across services. The first line of the
 sentence is the rerun's, so both appear in the same two places.
+
+**A complete run (#646).** A run whose status is complete (its export was written, so a client package
+may have been released) is rechecked for the deterministic checks only, so it picks up what a newer
+build's checks add, such as the #619 secret search, dependency scope (#692) and dependency upgrades
+(#610), with no model call. `prepare` treats it as complete when `RunRecord::settled_complete` says so,
+which includes a run left running by a killed recheck of it (below). The rules:
+
+- **Zero calls, refused up front.** A plain recheck of a complete run asks no model. It is refused in
+  `prepare`, before anything runs, when a stage would need a call: finder-named ids with no rule fit
+  decision (a complete run with ids not judged is not complete), or a clone check part its stored reply
+  does not settle (even with `--reask-failed-judge`). With `--judge-rule-fits` the #616 path is kept:
+  the estimate (`judge::plan_line`, ids and calls) is said through `announce` before any call, the
+  calls are counted on `RecheckDetail::rule_fit_calls`, and `RunStore::keep_note` notes them on the
+  run the moment they are made. That note stays on every way out: a later refusal puts the rest of
+  `run.json` back as it was found, with the note added to it.
+- **A new sealed version.** A seal is the SHA-256 of the `report.json` bytes (`run_store::report_seal`).
+  `prepare` reads the saved report's seal and the date that version was sealed
+  (`report_export::version_dates`: a recheck's `ReportVersion::dated`, else the inspection date), and
+  the recheck records them on its `RerunRecord::version` (`ReportVersion`: the new version's `number`,
+  2 for the first, `replaces_seal`, `replaces_dated` and `dated`, the moment this version is sealed)
+  with both builds, in the run record (`reruns`), the ledger and the report. Before `report.json` is
+  replaced, `run_store::keep_report_version` keeps the released report beside it as
+  `report-<seal>.json` (`Rechecked::keep_released`; refused if the bytes changed since the recheck
+  read them; a copy already kept is never overwritten). Older runs load: every new field has a serde
+  default.
+- **A released package is remembered past a held recheck.** `RunStore::open` records the seal of a
+  complete run's report on the run (`RunRecord::released_seal`) in the write that opens it, and
+  `commit_recheck` records it again for the report whose export it wrote. Unlike the status it
+  outlives a recheck that ends held, so `RunRecord::has_released_package` (complete, or a released
+  seal recorded) decides the version and the export rules, never `settled_complete` alone. While the
+  saved report is the released one, a changed report is a new version replacing it. Once a recheck
+  that ended held or refused replaced it, the saved report is a version not yet released: every later
+  recheck carries its `number`, `replaces_seal` and `replaces_dated` forward (the report the client
+  holds has not changed), keeps nothing new and stops early only for a complete run. A saved report
+  that is neither the released one nor a version made from it is refused.
+- **No change, no version.** `recheck_saved_run` compares the report before and after with the rerun
+  record left out (`without_rerun`); when they are equal `Rechecked::unchanged` is set, and the command
+  writes nothing and exits as already complete ("no new report version was written").
+- **The released package stays frozen (#417).** On every recheck of a run that released a package,
+  held since included, `--export` must name a file that does not exist yet, and never the saved
+  package path; that is checked before anything is read. The new export is written through the release
+  gate and linked into place (`hard_link`, which fails on a taken name), never renamed over a file, and
+  `commit_recheck` names its path in the run's note. A gate refusal that is only missing decisions
+  saves the new version and holds the run, as for any recheck: the record is written held
+  (`RunStore::hold_complete_before_replacing`, mirroring `demote_held_to_export_refused`) in its own
+  write before `report.json` is replaced, so a kill or a failed final write after the replacement
+  leaves the run held with a version not yet released, never complete. Any other gate refusal changes
+  nothing, so the run stays complete with its released version.
+- **A released run is never resumed or rerun.** `check_resume_as` refuses any run whose
+  `released_seal` is set, whatever state it is in, and names `--recheck-saved` with a new `--export`
+  name. This covers `--resume`, `--rerun-deterministic` and the app's "Run what remains", so no export
+  of an old report can write over the released package.
+- **An app export records the release.** The package route calls `run_store::record_release_from_app`
+  after the gate passes (client projects), which sets `released_seal` to the saved report's seal, as
+  `commit_recheck` does for the command's own export. A later recheck of a held version then makes
+  the next number. It records on the run named by the exported report (`report.run_id`), not the
+  newest inspection entry. The PDF-only route records no release: the released package is the zip.
+- **The sign-off date.** The sign-off block prints `cover.version_dated`, the same field as the cover's
+  "dated" line and the manifest's `report_version_dated`, on every version. The reviewer's sign-off is
+  not recorded separately with a date of its own, so there is no other date to print.
+- **An orphan export after a kill.** A kill after the `hard_link` and before `report.json` is saved
+  leaves a complete package at the `--export` path that passed the release gate, while the run does not
+  record it: the run still reads complete with the released report, no `report-<seal>.json` was
+  needed yet (or one is kept with the same bytes as `report.json`), and the note naming the export is
+  missing. The next recheck refuses that file name because it exists; give a new one, and that recheck
+  seals the version again with a new date. Treat the orphan as never released: the run record names
+  every package it released.
+- **Decisions carry over by site key.** The new rows are the only rows that need a decision, so the held
+  count names only them. In the app, a re-import of the run whose inspection was already exported adds
+  a new inspection beside the packaged one (section on run import).
+- **What each reader sees (#720, #721).** Every report states its version and two dates, from one
+  source (`report_export::version_dates`): the cover's rows "Report version: N, dated <date this
+  version was sealed>" (`CoverJson::report_version`, `version_dated`) and "Inspection date: <scan
+  date>" (`generated_at`); version 1 is dated its inspection date. The manifest carries them as
+  `inspection.report_version`, `inspection.report_version_dated` and `inspection.inspection_date`
+  (`ManifestProvenance::version`, filled from the cover), and an internal README states "Report
+  version: N, dated <date>" and "Inspection date: <date>" (`readme_version_line`). The release gate
+  holds the cover's data to the manifest, and the manifest's `generated_at` to its inspection date
+  (`version_date_problems`, the provenance check); an internal README is held to the manifest by
+  `verify_readme_provenance`. A new version's cover adds "Replaces the report dated <date>."
+  (`replaces_cover_note`), the date the replaced version was sealed, so it never matches the new
+  version's own date. "How this was done" keeps the #588 sentence naming both builds this report was
+  made with. What stays internal is the replaced version's seal: `inspection.replaces_report_seal` and
+  ", replacing the version sealed <seal>" on the README version line
+  (`ManifestProvenance::replaces_report_seal`, set in `build_product_package` only when
+  `options.internal`).
+- **A kill midway leaves the run complete.** `RunStore::open` records `ReopenedFrom::Complete` when it
+  opens a complete run, so a run left running with no live process reads as complete
+  (`RunRecord::state`, `settled_complete`): a resume is refused as complete, the import takes it, and
+  a recheck is accepted again.
 
 ---
 
@@ -9553,7 +9730,8 @@ server crate's own unit tests (`cfg!(test)`); the end-to-end tests under `tests/
 production build and see the warning and the note instead.
 
 **Exit codes of `camerata inspect`.** 0 complete (or resumed a complete run); 1 failure or refused
-resume; 3 release gate refused; 4 spend limit; 5 outage stop; 6 incomplete for another reason.
+resume; 3 release gate refused; 4 spend limit; 6 incomplete, resume it (a failed part or an outage
+stop, the reason in `run.json`); 130 stopped with Ctrl+C; 143 stopped with SIGTERM.
 
 **Standard fixes (D8).** A finding the fix model ANSWERED and the checks (identifier grounding,
 contradiction, methodology leak) turned down in every round, the single-finding retry included, is
@@ -9698,5 +9876,5 @@ A run whose every part is done and whose only unfinished step is the client rele
 - **Recheck accepts it.** `recheck::prepare` stops with `AlreadyComplete` only when the report has nothing unfinished, the record carries no reason and the run is neither held nor in the pre-flag shape (`export_part_failed_alone`); a held run, a pre-flag run or one with a recorded reason, runs the final checks, the seal, the gate and the export again on the newer build with no model call. If the gate still refuses for decisions the run is saved held again with one more entry in `reruns`.
 - **Cleanup.** `prune_runs_in` counts only `RunStatus::Complete` as a complete run, so a held run never stands in for one; a client engagement's run is never pruned anyway.
 - **Import (`run_import`).** The import accepts `Complete` or held, refuses a run a live process works on (`RunBusy`), and still requires the report's `incomplete_reasons()` to be empty (`HeldReportUnfinished`). The project must hold exactly the run's repositories, and its client engagement setting must equal the run's (`args.client_engagement`, default on), because the app export sets `internal = !project.client_engagement`.
-- **Re-import of a rechecked run.** A report whose ledger names a later rerun than the stored entry's replaces that entry in place (`InspectionStore::replace_report`, same entry id), after the same project, exact-repos and engagement checks. Reviewer work lives in the decision and edit stores keyed by site key, so it carries over by key, but site key ordinals are always unique, so `reviewer_losses` compares the (repo, path, fingerprint) group of each key (size and, for repeats, the lines and advisory ids the ordinal follows) between the stored and the new report. It covers decisions (and merge targets), site edits (a split, a Subgroup edit keyed by the site, survives while its site does: its sub-group is built by the overlay from the reviewer's label and never exists as a sealed node), text edits of a tree node (Summary, WhyBusiness, WhyTechnical, keyed by node id: refused when the stored tree had the node and the rechecked tree does not) and standards rulings (the rule and option must exist), for sites the stored inspection holds only. A site gone or a group changed refuses with counts per kind (`DecisionsWouldBeLost`, no client text), leaving the store byte-identical. An entry with a package (`AlreadyExported`) or amended by an alternatives rescan (`InspectionEntry.amended`, `AmendedInApp`) is not replaced. The app's recorded model sessions are kept (union), except that sessions forgotten with a deleted checkout (`model_sessions_cleared`) are not added back. The liveness probe runs before the record is read and again after the report.
+- **Re-import of a rechecked run.** A report whose ledger names a later rerun than the stored entry's replaces that entry in place (`InspectionStore::replace_report`, same entry id), after the same project, exact-repos and engagement checks. Reviewer work lives in the decision and edit stores keyed by site key, so it carries over by key, but site key ordinals are always unique, so `reviewer_losses` compares the (repo, path, fingerprint) group of each key (size and, for repeats, the lines and advisory ids the ordinal follows) between the stored and the new report. It covers decisions (and merge targets), site edits (a split, a Subgroup edit keyed by the site, survives while its site does: its sub-group is built by the overlay from the reviewer's label and never exists as a sealed node), text edits of a tree node (Summary, WhyBusiness, WhyTechnical, keyed by node id: refused when the stored tree had the node and the rechecked tree does not) and standards rulings (the rule and option must exist), for sites the stored inspection holds only. A site gone or a group changed refuses with counts per kind (`DecisionsWouldBeLost`, no client text), leaving the store byte-identical. An entry amended by an alternatives rescan (`InspectionEntry.amended`, `AmendedInApp`) is not replaced. An entry with a package stays frozen as released (#417, #646): the rechecked report is added as a new entry beside it in the same project, after the same loss check, so the decisions carry over by site key and only the new rows need one. `InspectionStore::find_run` returns the newest entry of the run, and `set_package` never overwrites a recorded package (the earlier one moves to `InspectionEntry::earlier_packages`). The app's recorded model sessions are kept (union), except that sessions forgotten with a deleted checkout (`model_sessions_cleared`) are not added back. The liveness probe runs before the record is read and again after the report.
 - **Not carried.** The run's pin and reruns have no field in `InspectionEntry` (the ledger keeps the last rerun), and an app export does not update `run.json`.

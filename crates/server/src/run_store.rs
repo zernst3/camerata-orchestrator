@@ -535,6 +535,14 @@ pub struct RunRecord {
     /// is read by this settled state instead (fail closed). Every finish clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reopened_from: Option<ReopenedFrom>,
+    /// The seal ([`report_seal`]) of the report whose package was last released from this run,
+    /// once a recheck of the complete run opened it or a recheck's export was written (#646).
+    /// Unlike the status it outlives a recheck that ends held, so every later recheck still knows
+    /// a client holds a package: it carries the report version forward, writes no export over an
+    /// existing file and keeps the released report. `None` for a run never rechecked after it
+    /// was complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_seal: Option<String>,
 }
 
 /// What a run that is marked running was before it was opened (see [`RunRecord::reopened_from`]).
@@ -546,6 +554,9 @@ pub enum ReopenedFrom {
     /// Only the export part failed and the record does not say why:
     /// [`RunRecord::export_part_failed_alone`].
     ExportRefused,
+    /// Complete: every part done and the export written. A recheck of a complete run (#646)
+    /// opens it; a kill or a failed final write leaves it complete ([`RunRecord::settled_complete`]).
+    Complete,
 }
 
 /// One session's wall-clock time on a run: from the moment the process opened the run to the
@@ -630,11 +641,29 @@ impl RunRecord {
                     match self.reopened_from {
                         Some(ReopenedFrom::Held) => RunState::ExportHeld,
                         Some(ReopenedFrom::ExportRefused) => RunState::Incomplete,
+                        Some(ReopenedFrom::Complete) => RunState::Complete,
                         None => RunState::Interrupted,
                     }
                 }
             }
         }
+    }
+
+    /// True when the run is complete: written complete, or left running by a recheck of a complete
+    /// run (#646) that was killed or could not write its end, which leaves the run as it was.
+    pub fn settled_complete(&self) -> bool {
+        match self.status {
+            RunStatus::Complete => true,
+            RunStatus::Running => self.reopened_from == Some(ReopenedFrom::Complete),
+            RunStatus::Incomplete => false,
+        }
+    }
+
+    /// True when a client package was released from this run (#646): it is complete, or a recheck
+    /// of it once complete recorded the released report ([`Self::released_seal`]) and has since
+    /// ended held or refused. Decided from what outlives the held state, never the status alone.
+    pub fn has_released_package(&self) -> bool {
+        self.settled_complete() || self.released_seal.is_some()
     }
 
     /// True when every part is done and the client release gate refused the export for missing
@@ -763,6 +792,36 @@ pub fn write_report(path: &Path, report: &crate::onboard::SealedReport) -> std::
         }
     }
     Ok(())
+}
+
+/// The seal of a saved report: the SHA-256 (lowercase hex) of its `report.json` bytes (#646).
+pub fn report_seal(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(bytes))
+}
+
+/// Where a run keeps a report version a recheck of the complete run replaced (#646): beside
+/// `report.json`, named by its seal, so a later version never overwrites it.
+pub fn kept_report_path(run_dir: &Path, seal: &str) -> PathBuf {
+    run_dir.join(format!("report-{seal}.json"))
+}
+
+/// Keep the run's current `report.json` under its seal ([`kept_report_path`]) before a recheck of
+/// the complete run replaces it (#646). The bytes must still be the report sealed `seal` (the one
+/// the recheck read); a copy already kept is left as it is. Written readable by its owner only, in
+/// one atomic write.
+pub fn keep_report_version(run_dir: &Path, seal: &str) -> std::io::Result<PathBuf> {
+    let bytes = std::fs::read(run_dir.join(REPORT_FILE))?;
+    if report_seal(&bytes) != seal {
+        return Err(std::io::Error::other(
+            "the saved report changed since the recheck read it",
+        ));
+    }
+    let kept = kept_report_path(run_dir, seal);
+    if !kept.exists() {
+        write_atomic(&kept, &bytes)?;
+    }
+    Ok(kept)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -1098,6 +1157,12 @@ pub struct RunStore {
     /// store is dropped unless [`RunStore::keep_changes`] was called: a recheck that is refused
     /// leaves the saved run as it found it.
     restore_on_drop: Mutex<Option<Vec<u8>>>,
+    /// Called on every reply the provider itself gave this process (never a replay from the run's
+    /// store): the run's health record counts only these ([`RunStore::on_provider_answer`]).
+    answer_hooks: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
+    /// Notes that stay on the run however this process ends ([`RunStore::keep_note`]): added to
+    /// the record now and to the bytes put back on drop.
+    kept_notes: Mutex<Vec<String>>,
 }
 
 pub(crate) struct StoreState {
@@ -1188,6 +1253,29 @@ fn plan_for(repos: &[(String, PathBuf)], include_alternatives: bool) -> Vec<Part
 }
 
 impl RunStore {
+    /// Call `hook` on every reply the provider itself gives this process through the run's
+    /// journal (a call it made, a batch submitted, polled or fetched), and never on a reply it
+    /// replays from what the run already holds. The run's health record links itself here, so a
+    /// replay never reads as the provider being reachable (#582).
+    pub fn on_provider_answer(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        self.answer_hooks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(hook);
+    }
+
+    /// The provider itself answered ([`Self::on_provider_answer`]).
+    pub(crate) fn note_provider_answer(&self) {
+        for hook in self
+            .answer_hooks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+        {
+            hook();
+        }
+    }
+
     /// Begin a new run: the folder, the record with every part pending and the lock, all written
     /// before any work starts.
     ///
@@ -1249,6 +1337,7 @@ impl RunStore {
             engine_version: engine_version(),
             pin: Some(new.pin),
             reruns: Vec::new(),
+            released_seal: None,
             restarted_from: new.restarted_from,
             project_key: new.project_key,
             repos,
@@ -1281,6 +1370,8 @@ impl RunStore {
             rerun_misses: None,
             pending_rerun: Mutex::new(None),
             restore_on_drop: Mutex::new(None),
+            answer_hooks: Mutex::new(Vec::new()),
+            kept_notes: Mutex::new(Vec::new()),
         });
         store.persist()?;
         Ok(store)
@@ -1310,7 +1401,16 @@ impl RunStore {
         let mut record = load_record(&dir)?;
         let lock = RunLock::acquire(&dir)?;
         // Remember what the run was, in the same write that marks it running.
-        record.reopened_from = if record.export_held() {
+        // A complete run's report is the one its released package was made from (#646): its seal
+        // is recorded in this same write, so it outlives a recheck that ends held.
+        if record.settled_complete() {
+            if let Ok(bytes) = std::fs::read(dir.join(REPORT_FILE)) {
+                record.released_seal = Some(report_seal(&bytes));
+            }
+        }
+        record.reopened_from = if record.settled_complete() {
+            Some(ReopenedFrom::Complete)
+        } else if record.export_held() {
             Some(ReopenedFrom::Held)
         } else if record.export_part_failed_alone() {
             Some(ReopenedFrom::ExportRefused)
@@ -1338,6 +1438,8 @@ impl RunStore {
             rerun_misses,
             pending_rerun: Mutex::new(None),
             restore_on_drop: Mutex::new(None),
+            answer_hooks: Mutex::new(Vec::new()),
+            kept_notes: Mutex::new(Vec::new()),
         });
         store.persist()?;
         Ok(store)
@@ -1382,6 +1484,17 @@ impl RunStore {
             .unwrap_or_else(|e| e.into_inner()) = Some(bytes);
     }
 
+    /// A note that stays on the run on every way out (#646): written to the record now, and added
+    /// to the record put back on drop ([`Self::restore_run_json_on_drop`]) when the rest of the
+    /// work is undone. Each note appears once.
+    pub fn keep_note(&self, note: &str) {
+        self.add_note(note);
+        let mut kept = self.kept_notes.lock().unwrap_or_else(|e| e.into_inner());
+        if !kept.iter().any(|n| n == note) {
+            kept.push(note.to_string());
+        }
+    }
+
     /// The work of this process on the run is to stay: nothing is put back when it is dropped.
     pub fn keep_changes(&self) {
         self.restore_on_drop
@@ -1406,22 +1519,60 @@ impl RunStore {
         self.persist()
     }
 
-    /// The recheck of this saved run reached its end with the export written: put what ran again
-    /// on the run (see [`RunRecord::reruns`]) and its note. Called once, after the export.
-    pub fn commit_recheck(&self, rerun: engine_pin::RerunRecord) -> Result<(), RunStoreError> {
+    /// A recheck of a complete run is about to replace the run's saved report with a version the
+    /// release gate holds for decisions (#646). The run is written as held, in its own write and
+    /// BEFORE the report is replaced, so a kill or a failed final write after the replacement
+    /// leaves it reading held (a version not yet released), never complete with a report no client
+    /// received. Anything not opened from complete is left as it is.
+    pub fn hold_complete_before_replacing(&self) -> Result<(), RunStoreError> {
+        {
+            let mut state = self.lock_state();
+            if state.record.reopened_from != Some(ReopenedFrom::Complete) {
+                return Ok(());
+            }
+            state.record.reopened_from = Some(ReopenedFrom::Held);
+        }
+        self.persist()
+    }
+
+    /// The recheck of this saved run reached its end: put what ran again on the run (see
+    /// [`RunRecord::reruns`]) and its note. Called once, after the report is saved. `export` is
+    /// the package it wrote, `None` when the release gate held or refused it: a written export is
+    /// named in the note and its report becomes the released one ([`RunRecord::released_seal`]).
+    pub fn commit_recheck(
+        &self,
+        rerun: engine_pin::RerunRecord,
+        export: Option<&Path>,
+    ) -> Result<(), RunStoreError> {
         let redone = rerun.recheck.as_ref().map_or(0, |d| d.clone_parts.len());
         let asked: usize = rerun
             .recheck
             .as_ref()
             .map_or(0, |d| d.clone_parts.iter().map(|p| p.asked_again).sum());
-        let note = format!(
+        let mut note = format!(
             "Recheck of a saved run: the model work is build {}; the final checks and the export \
              ran on build {}; {redone} clone check part(s) were redone, {asked} call(s) made.",
             rerun.model_build.short_commit().unwrap_or_default(),
             rerun.deterministic_build.short_commit().unwrap_or_default(),
         );
+        // A recheck of a complete run made a new sealed report version (#646).
+        if let Some(v) = &rerun.version {
+            note.push_str(&format!(
+                " It sealed report version {}; the version it replaces (seal {}) is kept beside \
+                 it.",
+                v.number, v.replaces_seal
+            ));
+        }
+        if let Some(export) = export {
+            note.push_str(&format!(" Its export was written to {}.", export.display()));
+        }
+        // The judge calls are noted on their own when they are made ([`Self::keep_note`]).
+        let released = export.and_then(|_| std::fs::read(self.dir.join(REPORT_FILE)).ok());
         {
             let mut state = self.lock_state();
+            if let Some(bytes) = released {
+                state.record.released_seal = Some(report_seal(&bytes));
+            }
             if !state.record.notes.contains(&note) {
                 state.record.notes.push(note);
             }
@@ -1791,7 +1942,27 @@ impl Drop for RunStore {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if let Some(bytes) = saved {
+        if let Some(mut bytes) = saved {
+            // The notes kept on every way out go back with the record ([`Self::keep_note`]).
+            let kept =
+                std::mem::take(&mut *self.kept_notes.lock().unwrap_or_else(|e| e.into_inner()));
+            if !kept.is_empty() {
+                if let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    if !v["notes"].is_array() {
+                        v["notes"] = serde_json::json!([]);
+                    }
+                    if let Some(notes) = v["notes"].as_array_mut() {
+                        for note in kept {
+                            if !notes.iter().any(|n| n.as_str() == Some(note.as_str())) {
+                                notes.push(serde_json::Value::String(note));
+                            }
+                        }
+                    }
+                    if let Ok(with_notes) = serde_json::to_vec_pretty(&v) {
+                        bytes = with_notes;
+                    }
+                }
+            }
             let _ = write_atomic(&self.dir.join("run.json"), &bytes);
         }
     }
@@ -2047,6 +2218,23 @@ pub fn read_record(run_id: &str) -> Result<RunRecord, RunStoreError> {
     load_record(&runs_dir().join(run_id))
 }
 
+/// The app released a client package from the saved run `run_id` (#646): record the saved
+/// report as the released one, as `camerata inspect --recheck-saved` does when it writes an
+/// export ([`RunStore::commit_recheck`]), so a later recheck makes the next version instead of
+/// sealing the same number twice. A run that is open elsewhere, or has no saved report or record
+/// of this layout, is left as it is and the reason returned; the export itself never depends on it.
+pub fn record_release_from_app(run_id: &str) -> Result<(), RunStoreError> {
+    let dir = runs_dir().join(run_id);
+    let mut record = load_record(&dir)?;
+    let _lock = RunLock::acquire(&dir)?;
+    let bytes = std::fs::read(dir.join(REPORT_FILE))
+        .map_err(|e| RunStoreError::Io(format!("the saved report could not be read: {e}")))?;
+    record.released_seal = Some(report_seal(&bytes));
+    record.updated_at = now();
+    let out = serde_json::to_vec_pretty(&record).map_err(|e| RunStoreError::Io(e.to_string()))?;
+    write_atomic(&dir.join("run.json"), &out).map_err(|e| RunStoreError::Io(e.to_string()))
+}
+
 /// Resolve `run` (an id, or `latest`) to a run id. `latest` is the newest run that is not
 /// complete and was started from `origin` (the place asking can resume only its own); with
 /// `project_key` it is the newest of that project.
@@ -2113,7 +2301,7 @@ pub fn check_rerun(check: &ResumeCheck<'_>) -> Result<(), RunStoreError> {
 
 fn check_resume_as(check: &ResumeCheck<'_>, rerun: bool) -> Result<(), RunStoreError> {
     let record = check.record;
-    if record.status == RunStatus::Complete {
+    if record.settled_complete() {
         return Err(RunStoreError::AlreadyComplete(format!(
             "run {} is already complete: every part is done and the export was written, so \
              there is nothing to resume",
@@ -2125,6 +2313,16 @@ fn check_resume_as(check: &ResumeCheck<'_>, rerun: bool) -> Result<(), RunStoreE
         return refuse(format!(
             "run {} cannot be resumed: every part is done; decide the held rows in the app, then \
              export there",
+            record.run_id
+        ));
+    }
+    // A released package is never written over (#646): a resume or rerun would export to the
+    // saved path, which is the released file, with a report that is not a version of it.
+    if record.released_seal.is_some() {
+        return refuse(format!(
+            "run {} cannot be resumed or rerun: a client package was already released from it; \
+             use `camerata inspect --recheck-saved` with a new --export name to make a new \
+             version",
             record.run_id
         ));
     }

@@ -29,3 +29,15 @@ async fn a_stalled_openrouter_post_reads_as_a_retryable_transport_failure() {
     );
     assert!(is_retryable_for_chain(&format!("{err:#}")), "{err:#}");
 }
+
+/// The classification must not depend on the random port: the same stalled post to every port
+/// whose digits read as a status code (#732).
+#[test]
+fn the_stalled_post_classifier_does_not_depend_on_the_port() {
+    for code in ["401", "402", "403", "429", "500", "502", "503", "504"] {
+        let text = format!(
+            "OpenRouter API request failed: error sending request for url (http://127.0.0.1:{code}/chat): operation timed out"
+        );
+        assert!(is_retryable_for_chain(&text), "{text}");
+    }
+}

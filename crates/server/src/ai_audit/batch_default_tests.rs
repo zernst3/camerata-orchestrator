@@ -69,6 +69,18 @@ struct Realtime {
     fails: bool,
 }
 
+/// A submit the provider never saw: the connection was refused before anything was sent, the way
+/// a down provider fails. Typed as never sent (#582), so the batch runner may submit again; a
+/// submit that may have been accepted (a 5xx, a lost reply) is never sent twice.
+fn refused_before_sending(message: &str) -> anyhow::Error {
+    let mut f = camerata_llm::failure::LlmCallFailure::new(FailureClass::Transport, message);
+    f.attempts = vec![camerata_llm::failure::AttemptRecord {
+        not_sent: true,
+        ..camerata_llm::failure::AttemptRecord::default()
+    }];
+    anyhow::Error::new(f)
+}
+
 #[async_trait::async_trait]
 impl LlmPort for Realtime {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
@@ -237,7 +249,13 @@ impl BatchApi for FakeBatch {
     }
     async fn submit(&self, items: Vec<BatchItem>) -> anyhow::Result<String> {
         let attempt = self.submit_attempts.fetch_add(1, Ordering::SeqCst);
-        if self.submit_fails_always || self.submit_fails_on == Some(attempt) {
+        if self.submit_fails_always {
+            // The provider is down: nothing reaches it.
+            return Err(refused_before_sending(
+                "Message Batches API request failed: connection refused",
+            ));
+        }
+        if self.submit_fails_on == Some(attempt) {
             anyhow::bail!("Message Batches API HTTP 503: submission refused");
         }
         let mut subs = self.submissions.lock().unwrap();
@@ -810,7 +828,7 @@ async fn a_failed_submit_is_the_only_failure_that_may_be_resubmitted() {
         }
         async fn submit(&self, items: Vec<BatchItem>) -> anyhow::Result<String> {
             if self.1.fetch_add(1, Ordering::SeqCst) == 0 {
-                anyhow::bail!("connection refused");
+                return Err(refused_before_sending("connection refused"));
             }
             self.0.submit(items).await
         }

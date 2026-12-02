@@ -18,7 +18,7 @@ use crate::onboard::Finding;
 use crate::review_tree::FlaggedBy;
 use crate::run_store::engine_pin::BuildId;
 use crate::run_store::journal::JournalLlm;
-use crate::run_store::{finish_run, ExportRefusal};
+use crate::run_store::{finish_run, ExportRefusal, RunStatus};
 use crate::scan_ledger::{ScanLedger, INTEGRITY_PASS_PREFIX};
 
 const RULE: CloneRule = CloneRule::SingleSourceLogic;
@@ -908,7 +908,9 @@ async fn the_run_the_ledger_and_the_report_state_both_builds_and_what_reran() {
         .expect("Start here has a How this was done row");
     assert!(cell.contains(a) && cell.contains(b.as_str()), "{cell}");
     // The run's own record keeps it once the export is written.
-    done.store.commit_recheck(done.record.clone()).unwrap();
+    done.store
+        .commit_recheck(done.record.clone(), None)
+        .unwrap();
     let record = read_record(&saved.run_id).unwrap();
     assert_eq!(record.reruns.len(), 1);
     assert_eq!(
@@ -988,21 +990,34 @@ async fn a_missing_or_unreadable_report_or_ledger_refuses_naming_the_cause() {
     assert_eq!(llm.calls(), 0);
 }
 
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn a_complete_run_is_refused_as_already_complete() {
-    let saved = saved_run(NORMAL).await;
-    let dir = crate::run_store::runs_dir().join(&saved.run_id);
-    let path = dir.join("run.json");
+/// Mark a saved run complete in its record, as a build that finished it leaves it.
+fn mark_complete(saved: &Saved) {
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join("run.json");
     let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     v["status"] = serde_json::json!("complete");
     std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+/// Changed on purpose (#646, PO ruling 2026-11-30): a complete run used to be refused as already
+/// complete. It is now rechecked for the deterministic checks only, with zero model calls (here
+/// its stored clone reply is read again), and it is a new report version.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_complete_run_is_rechecked_with_zero_calls_no_longer_refused_as_already_complete() {
+    let saved = saved_run(NORMAL).await;
+    mark_complete(&saved);
     let llm = Counting::garbage();
-    let Err(RecheckError::AlreadyComplete(why)) = recheck(&saved, ReaskFlag::Off, &llm).await
-    else {
-        panic!("expected AlreadyComplete");
-    };
-    assert!(why.contains("already complete"), "{why}");
+    let done = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("a complete run is rechecked (#646)");
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(
+        done.record.version.as_ref().map(|v| v.number),
+        Some(2),
+        "a new sealed version"
+    );
 }
 
 #[tokio::test]
@@ -1228,6 +1243,7 @@ fn the_how_this_was_done_sentence_is_exactly_the_owners_text_for_each_variant() 
     let read = RecheckDetail {
         clone_parts: vec![part(RedoHow::ReadStored)],
         secret_search: None,
+        rule_fit_calls: 0,
     };
     assert_eq!(
         read.sentence(a, b),
@@ -1238,6 +1254,7 @@ fn the_how_this_was_done_sentence_is_exactly_the_owners_text_for_each_variant() 
             model: "claude-haiku-4-5".to_string(),
         })],
         secret_search: None,
+        rule_fit_calls: 0,
     };
     assert_eq!(
         asked.sentence(a, b),
@@ -1369,6 +1386,69 @@ async fn the_flag_path_works_through_a_batch_seam() {
     .expect("the one call goes through the seam");
     assert_eq!(shim.0.calls(), 1);
     assert_eq!(clone_rows(&done.report).len(), 2);
+}
+
+/// Drops the connection on the first `down` calls, then answers as `inner` does.
+struct DropsFirst {
+    down: usize,
+    inner: Counting,
+    seen: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl LlmPort for DropsFirst {
+    async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        if self.seen.fetch_add(1, Ordering::SeqCst) < self.down {
+            return Err(anyhow::Error::new(crate::failure::LlmCallFailure::new(
+                crate::failure::FailureClass::Transport,
+                "Anthropic API request failed: connection reset by peer",
+            )));
+        }
+        self.inner.complete(req).await
+    }
+    async fn complete_streaming(
+        &self,
+        req: LlmRequest,
+        on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    ) -> anyhow::Result<LlmResponse> {
+        let r = self.complete(req).await?;
+        on_delta(&r.text);
+        Ok(r)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The recheck's one re-ask goes through the run's seam (#582): a short network drop is
+/// waited out like any call of a run, and the call settles the part.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_re_asked_call_waits_out_a_short_network_drop() {
+    let waits = crate::network_wait::InstantWaits::install();
+    let saved = saved_run(UNREADABLE).await;
+    let llm = DropsFirst {
+        down: 1,
+        inner: Counting::with(|req| disjoint_objects(&asked(req))),
+        seen: AtomicUsize::new(0),
+    };
+    let c = ctx(&saved);
+    let done = recheck_saved_run(
+        &inputs(&saved, &c, ReaskFlag::Allow { max_parts: 5 }, false),
+        Some(&llm),
+        &mut |_| {},
+    )
+    .await;
+    assert!(
+        done.is_ok(),
+        "the drop was waited out: {:?}",
+        done.as_ref().err()
+    );
+    assert_eq!(
+        waits.waits(),
+        vec![crate::network_wait::NETWORK_WAIT_STEPS[0]]
+    );
+    assert_eq!(llm.inner.calls(), 1, "answered once, after the wait");
 }
 
 // ── #584 review round 1: the re-asked clone check part in the client report's model list ──────
@@ -2247,6 +2327,63 @@ async fn a_batch_with_no_stored_call_is_never_asked() {
     assert_eq!(saved_bytes(&run.saved), before);
 }
 
+/// The recheck lets go of the run's folder when it is done: the run control the re-ask went
+/// through must not hold it (and its lock) past the recheck.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_recheck_lets_go_of_the_run_folder_when_it_is_done() {
+    let saved = saved_run(UNREADABLE).await;
+    let llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    let c = ctx(&saved);
+    let control = Arc::new(crate::operator_stop::RunControl::new());
+    let done = crate::operator_stop::with_run_control(
+        control.clone(),
+        recheck_saved_run(
+            &inputs(&saved, &c, ReaskFlag::Allow { max_parts: 5 }, false),
+            Some(&llm),
+            &mut |_| {},
+        ),
+    )
+    .await
+    .expect("the one call settles it");
+    assert_eq!(llm.calls(), 1);
+    drop(done);
+    assert!(
+        control.run_id().is_none(),
+        "the run control still holds the run's folder after the recheck"
+    );
+}
+
+/// An operator stop that lands after the recheck let go of its folder still
+/// names the run (for `--resume`) and writes its failure report beside the run's ledger.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_recheck_control_still_names_its_run_and_ledger_after_it_lets_go() {
+    let saved = saved_run(UNREADABLE).await;
+    let llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    let c = ctx(&saved);
+    let inputs = inputs(&saved, &c, ReaskFlag::Allow { max_parts: 5 }, false);
+    let control = Arc::new(crate::operator_stop::RunControl::new());
+    let done = crate::operator_stop::with_run_control(
+        control.clone(),
+        recheck_saved_run(&inputs, Some(&llm), &mut |_| {}),
+    )
+    .await
+    .expect("the one call settles it");
+    drop(done);
+    assert!(control.store().is_none(), "the folder was let go");
+    assert_eq!(
+        control.last_run_id().as_deref(),
+        Some(saved.run_id.as_str()),
+        "a stop after the recheck let go of its folder no longer names the run"
+    );
+    assert_eq!(
+        control.ledger_file().as_deref(),
+        Some(inputs.ledger_file),
+        "a stop of the recheck has no ledger to write its failure report beside"
+    );
+}
+
 // ── Finder rows that share the clone rule's id are never clone rows ─────────────────────────────
 
 /// The finder rows of the saved report, as saved.
@@ -2409,17 +2546,14 @@ async fn the_plan_reports_a_changed_tree_as_the_real_run_refuses_it() {
     assert_plan_says_what_the_real_run_refuses(&saved, ReaskFlag::Off).await;
 }
 
+/// Changed on purpose (#646): a complete run is no longer refused as such; the plan still says
+/// exactly the refusal the real run makes for a complete run whose recheck would need a call.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn the_plan_reports_a_complete_run_as_the_real_run_refuses_it() {
-    let saved = saved_run(NORMAL).await;
-    let path = crate::run_store::runs_dir()
-        .join(&saved.run_id)
-        .join("run.json");
-    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    v["status"] = serde_json::json!("complete");
-    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
-    assert_plan_says_what_the_real_run_refuses(&saved, ReaskFlag::Off).await;
+async fn the_plan_reports_a_complete_run_that_would_need_a_call_as_the_real_run_refuses_it() {
+    let saved = saved_run(UNREADABLE).await;
+    mark_complete(&saved);
+    assert_plan_says_what_the_real_run_refuses(&saved, ReaskFlag::Allow { max_parts: 5 }).await;
 }
 
 #[tokio::test]
@@ -2740,7 +2874,7 @@ async fn held_run() -> Saved {
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     saved
@@ -2795,7 +2929,7 @@ async fn a_held_run_rechecked_on_a_newer_build_is_regrouped_with_zero_calls_and_
     } = done;
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     let again = read_record(&saved.run_id).unwrap();
@@ -2959,10 +3093,13 @@ async fn a_held_run_whose_final_write_failed_stays_held() {
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::run_store::runs_dir().join(&saved.run_id);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let committed = store.commit_recheck(RerunRecord::new(
-            &EnginePin::for_run(None, &controls()).build,
-            &EnginePin::for_run(None, &controls()).build,
-        ));
+        let committed = store.commit_recheck(
+            RerunRecord::new(
+                &EnginePin::for_run(None, &controls()).build,
+                &EnginePin::for_run(None, &controls()).build,
+            ),
+            None,
+        );
         let finished = finish_run(&store, &report, false, ExportRefusal::HeldForDecisions);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(
@@ -3756,6 +3893,7 @@ async fn the_judges_decisions_are_recorded_on_the_run_and_the_next_recheck_asks_
         store,
         record,
         lines,
+        ..
     } = done;
     let d = report
         .ledger
@@ -3788,7 +3926,7 @@ async fn the_judges_decisions_are_recorded_on_the_run_and_the_next_recheck_asks_
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     // The operator's list is beside the saved report.
@@ -3864,7 +4002,7 @@ async fn a_failed_judge_call_leaves_the_run_incomplete_and_the_next_recheck_retr
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, ExportRefusal::None).unwrap();
     drop(store);
     let c = ctx(&saved);
@@ -4011,7 +4149,7 @@ fn save_rechecked(saved: &Saved, done: Rechecked, refusal: ExportRefusal) {
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, refusal).unwrap();
 }
 
@@ -4063,6 +4201,123 @@ async fn a_client_recheck_without_the_judge_is_refused_while_ids_are_not_judged(
         done.report.incomplete_reasons().is_empty(),
         "{:?}",
         done.report.incomplete_reasons()
+    );
+}
+
+/// A rule fit judge call that failed for a reason other than an outage (a reply that could not be
+/// read) is a failed part a recheck redoes, like a clone check part whose reply could not be read.
+/// Such a failure is not missing work of a repository, so it does not hold back the group
+/// reviewer or the possible-duplicate check: both still run in the scan (#582). A client recheck
+/// with `--judge-rule-fits` then finishes the run, and its export carries the group reviewer's
+/// work, never a run where those stages did not run.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_failed_judge_call_still_lets_the_group_review_run_so_a_client_recheck_has_it() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    // The rest of the scan as this build runs it after the failed judge call: the judge's failed
+    // part, then the group reviewer and the duplicate check over that report.
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join(REPORT_FILE);
+    let mut report: ScanReport = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    report.failed_passes.push(crate::ai_audit::FailedPass {
+        repo: REPO.to_string(),
+        pass: crate::rule_fit::judge::FAILED_PASS_NAME.to_string(),
+        reason: "1 finder-named id(s) were not judged against the rule library: the judge's \
+                 reply could not be read"
+            .to_string(),
+        files_not_reviewed: 0,
+        class: crate::ai_audit::FailureClass::Content,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    });
+    let reviewer = Counting::with(|req| {
+        crate::ai_audit::group_review::stand_in_reply(req.system.as_deref(), &req.prompt)
+            .unwrap_or_else(|| "I cannot give verdicts for these.".to_string())
+    });
+    let controls = crate::cost_cap::RunControls::default();
+    crate::ai_audit::group_review::review_scan_report(
+        &mut report,
+        &reviewer,
+        &controls,
+        &[],
+        true,
+        false,
+        None,
+        None,
+        None,
+    )
+    .await;
+    crate::possible_duplicate::check::check_possible_duplicates(
+        &mut report,
+        &reviewer,
+        &controls,
+        true,
+        false,
+        None,
+        None,
+    )
+    .await;
+    let not_started: Vec<&String> = report
+        .ledger
+        .runner_notes()
+        .iter()
+        .filter(|n| n.contains("not started"))
+        .collect();
+    assert!(
+        reviewer.calls() > 0 && not_started.is_empty(),
+        "the group reviewer did not run over a scan whose only failures a recheck redoes: {} \
+         call(s), {not_started:?}",
+        reviewer.calls()
+    );
+    assert!(
+        !report
+            .failed_passes
+            .iter()
+            .any(|f| f.pass == crate::ai_audit::STAGE_GROUP_REVIEW),
+        "{:?}",
+        report.failed_passes
+    );
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
+    crate::run_store::write_report(&path, &report.seal()).unwrap();
+
+    // The client recheck with the judge answers the judge and finishes the run.
+    let library = fit_library();
+    let c = ctx(&saved);
+    let llm = fit_judge();
+    let client = RecheckInputs {
+        corpus: Some(&library),
+        judge_rule_fits: true,
+        ..inputs(&saved, &c, ReaskFlag::Off, true)
+    };
+    let done = recheck_saved_run(&client, Some(&llm), &mut |_| {})
+        .await
+        .map_err(|e| e.to_string());
+    assert!(
+        done.is_ok(),
+        "the client recheck was refused: {:?}",
+        done.err()
+    );
+    let done = done.unwrap();
+    assert!(
+        done.report.incomplete_reasons().is_empty(),
+        "{:?}",
+        done.report.incomplete_reasons()
+    );
+    assert!(
+        !done
+            .report
+            .ledger
+            .runner_notes()
+            .iter()
+            .any(|n| n.contains("not started")),
+        "the finished run's group reviewer and duplicate check ran"
     );
 }
 
@@ -4163,4 +4418,5 @@ async fn the_first_judging_recheck_pins_the_rule_fit_model_on_an_older_run() {
     assert_eq!(done.report.ledger.rule_fit().model, "claude-opus-5-5");
 }
 
+mod complete_run;
 mod dep_scope;
