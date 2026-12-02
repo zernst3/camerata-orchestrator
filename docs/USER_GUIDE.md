@@ -3286,9 +3286,13 @@ its answer cannot be read, those names are marked **not judged**: nothing is gue
 stay as found. A name not judged holds the run, however it came about (a failed call, a recheck
 without the flag, a run saved before rule fit existed): the run is incomplete, its status and the
 report say "N problem name(s) the finder made up were not compared with the rule library" and name
-the command below, an internal export is marked incomplete, and a client export is refused. A failed
-call is also a failed part, so the failure report names it ("rule fit"). Run the recheck below with
-`--judge-rule-fits`: it asks about the names left not judged, and only those. `camerata run import`
+the way on, an internal export is marked incomplete, and a client export is refused. A failed
+call is also a failed part, so the failure report names it ("rule fit"). The way on depends on where
+the inspection ran. An inspection run from the app is resumed from the app: choose "Run what
+remains", which shows its estimate before anything runs and asks the judge again for the names left
+not judged, and only those. The recheck below refuses an inspection run from the app. For an
+inspection run from the command line, run the recheck below with `--judge-rule-fits`: it asks about
+the names left not judged, and only those. `camerata run import`
 of a run saved before rule fit existed records its names not judged, so the app reads the inspection
 as held until such a recheck.
 
