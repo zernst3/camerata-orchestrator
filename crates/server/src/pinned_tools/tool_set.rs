@@ -1,9 +1,10 @@
 //! The tool set an inspection needs, its state on this machine, and provisioning it.
 //!
-//! One computation serves every caller: `camerata inspect` (the real run and `--plan-only`) and
-//! the app's pre-flight call [`required_tool_set`] then [`tool_set_report`] or
-//! [`provision_tool_set`], so what the operator is shown before the start is what the run
-//! provisions and then runs.
+//! One computation serves every caller: `camerata inspect` (the real run and `--plan-only`) calls
+//! [`required_tool_set`] and the app's scan paths call [`required_tool_set_for_run`] (the same set
+//! with the deterministic pass on; Typst alone with only the AI review on), then
+//! [`tool_set_report`] or [`provision_tool_set`], so what the operator is shown before the start
+//! is what the run provisions and then runs.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;

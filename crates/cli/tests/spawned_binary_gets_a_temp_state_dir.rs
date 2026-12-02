@@ -290,6 +290,7 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
             .args(["diagnose", "bundle", "--run", "no-such-run", "--out"])
             .arg(root.path().join("out"))
             .env("CAMERATA_NO_KEYCHAIN", "1")
+            // No test downloads (#587).
             .env("CAMERATA_OFFLINE", "1")
             .env_remove("CAMERATA_STATE_DIR")
             .env_remove("XDG_DATA_HOME")
