@@ -150,7 +150,7 @@ pub fn full_clone_shallow() -> gix::remote::fetch::Shallow {
 
 /// Make rustls' ring provider the process default once. gitoxide's HTTPS client is built without
 /// a provider of its own (crates/server/Cargo.toml says why) and would stop without one.
-fn ensure_tls_provider() {
+pub(super) fn ensure_tls_provider() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         // Err means another part of the process installed a provider first, which serves too.
@@ -245,10 +245,11 @@ pub async fn clone_full_from(
 
 /// The clone itself: every branch, the whole history, then the default branch checked out. A
 /// failed clone removes what it wrote (gitoxide's own clean-up, as git's).
-fn clone_blocking(url: &str, dir: &Path, stop: &AtomicBool) -> Result<(), String> {
+pub(super) fn clone_blocking(url: &str, dir: &Path, stop: &AtomicBool) -> Result<(), String> {
+    let dir = camerata_checks::repo_path::absolute_for_gix(dir)?;
     let mut prepare = gix::clone::PrepareFetch::new(
         url,
-        dir,
+        &dir,
         gix::create::Kind::WithWorktree,
         gix::create::Options::default(),
         gix::open::Options::default(),
@@ -382,9 +383,10 @@ pub async fn probe_remote_from(
 
 /// Ask the remote for its `HEAD` (and nothing is fetched). gitoxide talks to a remote from a
 /// repository, so a throwaway one is made and removed afterwards.
-fn probe_blocking(url: &str) -> Result<Vec<gix::protocol::handshake::Ref>, String> {
+pub(super) fn probe_blocking(url: &str) -> Result<Vec<gix::protocol::handshake::Ref>, String> {
     let scratch =
         tempfile::TempDir::new().map_err(|e| format!("couldn't make a scratch folder: {e}"))?;
+    camerata_checks::repo_path::keep_a_current_folder()?;
     let local = gix::init_bare(scratch.path()).map_err(|e| chain(&e))?;
     let remote = local
         .remote_at(url)
@@ -427,9 +429,15 @@ pub async fn fetch_commit_from(
 }
 
 /// The fetch itself, then whether the commit is now in `dir`'s repository.
-fn fetch_blocking(dir: &Path, url: &str, sha: &str, stop: &AtomicBool) -> Result<bool, String> {
+pub(super) fn fetch_blocking(
+    dir: &Path,
+    url: &str,
+    sha: &str,
+    stop: &AtomicBool,
+) -> Result<bool, String> {
     let id = gix::ObjectId::from_hex(sha.as_bytes()).map_err(|e| e.to_string())?;
-    let local = gix::open(dir).map_err(|e| chain(&e))?;
+    let dir = camerata_checks::repo_path::absolute_for_gix(dir)?;
+    let local = gix::open(&dir).map_err(|e| chain(&e))?;
     local
         .remote_at(url)
         .map_err(|e| chain(&e))?
@@ -444,7 +452,7 @@ fn fetch_blocking(dir: &Path, url: &str, sha: &str, stop: &AtomicBool) -> Result
         .receive(gix::progress::Discard, stop)
         .map_err(|e| chain(&e))?;
     // Open again: the handle above may not see the pack it just wrote.
-    Ok(gix::open(dir).map_err(|e| chain(&e))?.has_object(id))
+    Ok(gix::open(&dir).map_err(|e| chain(&e))?.has_object(id))
 }
 
 #[cfg(test)]

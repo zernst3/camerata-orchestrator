@@ -8147,6 +8147,18 @@ into the process through gitoxide (the `gix` crate, declared once in the workspa
 with no default features). Where gitoxide does not cover an operation, the V1 fallback is to
 require the system git, and a pre-flight check refuses in one plain line before any model call.
 
+**The current folder.** gitoxide reads the process's current folder on every open, discovery, init
+and clone (gix 0.91 has no open that avoids it), where the system git never did. A server started
+in a folder that is later removed would otherwise fail to read any repository ("not a git
+repository (Could not obtain the current working directory)"). Every gitoxide entry point therefore
+goes through `camerata_checks::repo_path`: when the current folder is gone (`NotFound`), the process
+moves to the system temporary folder (or `/`) and logs one warning naming it, so a relative read
+made afterwards resolves there; any other failure to read the folder is returned. A relative
+repository path is made absolute once against the current folder, and is an error when that folder
+is gone. Absolute paths are unaffected, and nothing changes while the folder exists.
+`client_source/current_folder_tests.rs` and `janitor_gone_folder_tests.rs` prove it in child
+processes whose current folder has been removed.
+
 **Through gitoxide (no git program):**
 
 | Operation | Where | gitoxide |
@@ -8239,7 +8251,10 @@ fixtures cover a shallow copy (the count stops at the boundary and says partial)
 initialized and not and a linked worktree as the inspected folder. `client_source/rescan_diff_tests.rs`
 compares the delta rescan's changed files on added, deleted, renamed, mode-only and binary
 changes, a subfolder, paths with spaces, a staged file, a staged rename, an unstaged edit,
-untracked files and an ignored one. It also checks that the rescan refuses, and so the folder is read in full, for a submodule (an edit inside it under each `ignore` setting and `diff.ignoreSubmodules`, a submodule replaced by a file, a staged removal and a staged pointer move) and for an untracked nested repository. Git configuration is isolated on both sides
+untracked files and an ignored one. It also checks that the rescan refuses, and so the folder is
+read in full, for a submodule (an edit inside it under each `ignore` setting and
+`diff.ignoreSubmodules`, a submodule replaced by a file, a staged removal and a staged pointer
+move) and for an untracked nested repository. Git configuration is isolated on both sides
 (`test_git::isolated_git_config`: an empty home, no system configuration, no `GIT_CONFIG_*`
 variables), so a machine's global excludes file or LFS filter cannot change an answer. These tests
 need a system git to compare against: where none is installed they print `SKIPPED` and return

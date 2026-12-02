@@ -1039,6 +1039,10 @@ pub fn artifact_max_age() -> Duration {
 }
 
 #[cfg(test)]
+#[path = "janitor_gone_folder_tests.rs"]
+mod gone_folder_tests;
+
+#[cfg(test)]
 #[path = "janitor_no_git_tests.rs"]
 mod no_git_tests;
 

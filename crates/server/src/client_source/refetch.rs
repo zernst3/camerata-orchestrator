@@ -297,7 +297,8 @@ async fn checkout_detached(dest: &std::path::Path, sha: &str) -> Result<(), Stri
 pub(super) fn checkout_detached_blocking(dest: &std::path::Path, sha: &str) -> Result<(), String> {
     use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 
-    let repo = gix::open(dest).map_err(|e| format!("couldn't open the clone: {e}"))?;
+    let dest = camerata_checks::repo_path::absolute_for_gix(dest)?;
+    let repo = gix::open(&dest).map_err(|e| format!("couldn't open the clone: {e}"))?;
     let wanted = gix::ObjectId::from_hex(sha.as_bytes()).map_err(|e| e.to_string())?;
     let commit = git::commit_of(&repo, wanted)
         .ok_or_else(|| format!("{sha} is not a commit in the clone"))?;
