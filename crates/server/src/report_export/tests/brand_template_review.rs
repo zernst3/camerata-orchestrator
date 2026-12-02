@@ -1543,7 +1543,7 @@ fn shipped_template_signoff_is_gated_on_the_same_is_draft_signal_as_the_draft_ba
     // The reviewed branch (only) still pairs the preparer name with a date.
     let reviewed_branch_end = template.len().min(signoff_pos + 200);
     let reviewed_branch = &template[signoff_pos..reviewed_branch_end];
-    assert!(reviewed_branch.contains("d.cover.generated_at"));
+    assert!(reviewed_branch.contains("d.cover.version_dated"));
 }
 
 /// Contract test: no CLIENT-FACING string in the shipped template says "audit"/"Audit".

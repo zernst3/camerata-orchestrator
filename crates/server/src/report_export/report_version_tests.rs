@@ -200,3 +200,71 @@ fn the_release_gate_refuses_a_version_or_a_date_that_disagrees() {
     let tampered = readme.replace("Inspection date: ", "Inspection date: 1999-01-01 ");
     assert!(readme_problems(&tampered) > 0, "{tampered}");
 }
+
+/// The PO's 2026-12-02 ruling on #646: the sign-off prints the sealed date of the version it
+/// signs, on every version, from the same field as the cover's "dated" line. The code records no
+/// separate reviewer sign-off date, so there is no other date to print.
+#[test]
+fn the_sign_off_prints_the_version_date_the_cover_and_manifest_read() {
+    let template = include_str!("../../templates/audit_report.typ");
+    let at = template
+        .find("Prepared and signed off by:")
+        .expect("the sign-off block");
+    let block = &template[at..at + 300];
+    assert!(
+        block.contains("#d.cover.version_dated") && !block.contains("#d.cover.generated_at"),
+        "the sign-off reads the version date: {block}"
+    );
+}
+
+/// #646 round 3: the version check fails closed. A manifest that is missing or unreadable is a
+/// refusal, not a skipped check.
+#[test]
+fn the_version_check_refuses_when_the_manifest_cannot_be_read() {
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&report(None).seal(), &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    let data = render_data_json(&json).unwrap();
+    assert!(!crate::release_gate::cover_version_problems(&data, None).is_empty());
+    let garbage = b"not json".to_vec();
+    assert!(!crate::release_gate::cover_version_problems(&data, Some(&garbage)).is_empty());
+}
+
+/// #646 round 3: every file of a client zip of a new version, read whole, carries no trace of the
+/// replaced version's seal (the manifest test above reads the manifest alone).
+#[test]
+fn no_file_of_a_client_zip_carries_the_replaced_seal() {
+    use std::io::Read;
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&report(Some(version())).seal(), &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    let data = render_data_json(&json).unwrap();
+    let provenance = crate::ManifestProvenance::from_cover(&json.cover);
+    let readme = format!("Client README\n{}", provenance.readme_lines());
+    let bytes = crate::build_product_zip(
+        "acme-v2",
+        data.as_bytes(),
+        b"workbook",
+        serde_json::to_string(&json).unwrap().as_bytes(),
+        &readme,
+        &[("data.json".to_string(), data.clone().into_bytes())],
+        &provenance,
+    )
+    .unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert!(archive.len() >= 4);
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).unwrap();
+        let mut body = Vec::new();
+        file.read_to_end(&mut body).unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(
+            !text.contains(&version().replaces_seal),
+            "file {i} carries the replaced seal"
+        );
+    }
+}

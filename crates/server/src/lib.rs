@@ -4591,6 +4591,15 @@ async fn export_product(
     {
         tracing::warn!(project = %id, "could not record the delivered package: {e}");
     }
+    // A client package released from a saved run is recorded on that run (#646), as the command
+    // line records its own export, so a later recheck seals the next version, not this one again.
+    if !req.options.internal {
+        if let Some(run) = state.inspections.latest(&id) {
+            if let Err(e) = crate::run_store::record_release_from_app(&run.id) {
+                tracing::warn!(project = %id, "could not record the release on the run: {e}");
+            }
+        }
+    }
     let stem = released.stem;
     let zip_bytes = released.bytes;
 

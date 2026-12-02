@@ -6244,7 +6244,7 @@ which includes a run left running by a killed recheck of it (below). The rules:
   `prepare` reads the saved report's seal and the date that version was sealed
   (`report_export::version_dates`: a recheck's `ReportVersion::dated`, else the inspection date), and
   the recheck records them on its `RerunRecord::version` (`ReportVersion`: the new version's `number`,
-  2 for the first, `replaces_seal`, `replaces_dated`, and `dated`, the moment this version is sealed)
+  2 for the first, `replaces_seal`, `replaces_dated` and `dated`, the moment this version is sealed)
   with both builds, in the run record (`reruns`), the ledger and the report. Before `report.json` is
   replaced, `run_store::keep_report_version` keeps the released report beside it as
   `report-<seal>.json` (`Rechecked::keep_released`; refused if the bytes changed since the recheck
@@ -6273,6 +6273,17 @@ which includes a run left running by a killed recheck of it (below). The rules:
   write before `report.json` is replaced, so a kill or a failed final write after the replacement
   leaves the run held with a version not yet released, never complete. Any other gate refusal changes
   nothing, so the run stays complete with its released version.
+- **A released run is never resumed or rerun.** `check_resume_as` refuses any run whose
+  `released_seal` is set, whatever state it is in, and names `--recheck-saved` with a new `--export`
+  name. This covers `--resume`, `--rerun-deterministic` and the app's "Run what remains", so no export
+  of an old report can write over the released package.
+- **An app export records the release.** The package route calls `run_store::record_release_from_app`
+  after the gate passes (client projects), which sets `released_seal` to the saved report's seal, as
+  `commit_recheck` does for the command's own export. A later recheck of a held version then makes
+  the next number.
+- **The sign-off date.** The sign-off block prints `cover.version_dated`, the same field as the cover's
+  "dated" line and the manifest's `report_version_dated`, on every version. The reviewer's sign-off is
+  not recorded separately with a date of its own, so there is no other date to print.
 - **An orphan export after a kill.** A kill after the `hard_link` and before `report.json` is saved
   leaves a complete package at the `--export` path that passed the release gate, while the run does not
   record it: the run still reads complete with the released report, no `report-<seal>.json` was

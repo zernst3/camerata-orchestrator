@@ -2012,3 +2012,119 @@ fn a_released_run_held_since_keeps_its_packages_across_two_rechecks_in_a_row() {
         );
     })
 }
+
+/// #646 round 3: a held version carried forward and then exported keeps its number and moves the
+/// released seal to the report it exported; and an app export of a held version (recorded on the
+/// run) makes the next command line recheck version 3.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_held_version_exported_keeps_its_number_and_an_app_export_makes_the_next_one() {
+    on_a_big_stack(async {
+        if !typst_available("a_held_version_exported_keeps_its_number") {
+            return;
+        }
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let released = saved.out.path().join("recheck.zip");
+        recheck(&saved, &released).await.0.expect("complete");
+        let dir = runs_dir().join(&saved.run_id);
+        let report_path = dir.join(camerata_server::run_store::REPORT_FILE);
+        let seal_of = |p: &std::path::Path| {
+            camerata_server::run_store::report_seal(&std::fs::read(p).unwrap())
+        };
+        let forget = |saved: &Saved| {
+            patch_report(saved, |v| {
+                v["ledger"]["input"]["skipped_totals"]["secret_only"] = json!({});
+            });
+            let mut ledger: Value =
+                serde_json::from_slice(&std::fs::read(&saved.ledger_path).unwrap()).unwrap();
+            ledger["input"]["skipped_totals"]["secret_only"] = json!({});
+            std::fs::write(&saved.ledger_path, serde_json::to_vec(&ledger).unwrap()).unwrap();
+        };
+        forget(&saved);
+        let v1_seal = seal_of(&report_path);
+        recheck(&saved, &saved.out.path().join("v2.zip"))
+            .await
+            .0
+            .expect("version 2");
+        // Version 2 was made but the client holds version 1: the run reads held.
+        patch_saved_run(&saved.run_id, |v| {
+            v["status"] = json!("incomplete");
+            v["export_held"] = json!(true);
+            v["incomplete_reasons"] = json!([]);
+            v["released_seal"] = json!(v1_seal);
+        });
+        let again = saved.out.path().join("v2-again.zip");
+        recheck(&saved, &again).await.0.expect("exported");
+        let manifest = manifest_of(&again);
+        assert_eq!(manifest["inspection"]["report_version"], 2, "carried");
+        assert_eq!(
+            manifest["inspection"]["replaces_report_seal"],
+            v1_seal.as_str()
+        );
+        assert_eq!(
+            read_record(&saved.run_id).unwrap().released_seal.as_deref(),
+            Some(seal_of(&report_path).as_str()),
+            "the released seal moved to the exported report"
+        );
+
+        // The app exports the held version; the next command line recheck is version 3.
+        forget(&saved);
+        let v2_seal = seal_of(&report_path);
+        patch_saved_run(&saved.run_id, |v| {
+            v["status"] = json!("incomplete");
+            v["export_held"] = json!(true);
+            v["incomplete_reasons"] = json!([]);
+            v["released_seal"] = json!(v1_seal);
+        });
+        camerata_server::run_store::record_release_from_app(&saved.run_id).unwrap();
+        let third = saved.out.path().join("v3.zip");
+        recheck(&saved, &third).await.0.expect("version 3");
+        let manifest = manifest_of(&third);
+        assert_eq!(manifest["inspection"]["report_version"], 3);
+        assert_eq!(
+            manifest["inspection"]["replaces_report_seal"],
+            v2_seal.as_str()
+        );
+    })
+}
+
+/// #646 round 3: a run that released a package, and is neither complete nor held, is refused by
+/// `--resume` and `--rerun-deterministic`, and the released package is not touched.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_that_released_a_package_is_neither_resumed_nor_rerun_by_the_command() {
+    on_a_big_stack(async {
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let released = saved.out.path().join("released.zip");
+        std::fs::write(&released, b"the released package").unwrap();
+        patch_saved_run(&saved.run_id, |v| {
+            v["status"] = json!("incomplete");
+            v["export_held"] = json!(false);
+            v["released_seal"] = json!("a".repeat(64));
+        });
+        let llm = Scripted {
+            calls: AtomicUsize::new(0),
+            fixes: false,
+        };
+        let refused = resume_inspect(
+            &saved.run_id,
+            &[saved.repo.path().to_path_buf()],
+            Some(released.clone()),
+            None,
+            true,
+            &camerata_server::credentials::MemoryCredentialStore::new(),
+            Seams {
+                resume: None,
+                llm: Some(&llm),
+                preflight_sink: &|_| {},
+            },
+        )
+        .await
+        .expect_err("a resume of a released run is refused");
+        assert!(refused.to_string().contains("--recheck-saved"), "{refused}");
+        let again = rerun(&saved).await;
+        let text = again.result.expect_err("refused").to_string();
+        assert!(text.contains("--recheck-saved"), "{text}");
+        assert_eq!(std::fs::read(&released).unwrap(), b"the released package");
+    })
+}

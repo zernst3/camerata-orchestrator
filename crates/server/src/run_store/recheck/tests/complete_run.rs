@@ -468,6 +468,30 @@ async fn two_exported_rechecks_in_a_row_keep_both_earlier_versions() {
     );
 }
 
+/// #646 round 3: the app exported the held version. The run record learns it, as it does from the
+/// command's own export, so the next recheck makes version 3 and never a second version 2.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_app_export_of_a_held_version_makes_the_next_recheck_version_three() {
+    let saved = complete_run(SEARCHED).await;
+    forget_the_secret_search(&saved);
+    let llm = Counting::garbage();
+    let first = recheck(&saved, ReaskFlag::Off, &llm).await.unwrap();
+    commit_as_the_command_does(&saved, first, false);
+    let v2 = report_bytes(&saved);
+    assert!(read_record(&saved.run_id).unwrap().export_held());
+    crate::run_store::record_release_from_app(&saved.run_id).unwrap();
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(
+        record.released_seal.as_deref(),
+        Some(crate::run_store::report_seal(&v2).as_str())
+    );
+    let next = recheck(&saved, ReaskFlag::Off, &llm).await.unwrap();
+    let v = next.record.version.as_ref().expect("a version");
+    assert_eq!(v.number, 3);
+    assert_eq!(v.replaces_seal, crate::run_store::report_seal(&v2));
+}
+
 /// Round 1 review item 2: a kill after the held version replaced the report and before the run's
 /// end was written leaves the run reading held (a version not yet released), never complete. The
 /// next recheck carries the version forward instead of answering that nothing changed.

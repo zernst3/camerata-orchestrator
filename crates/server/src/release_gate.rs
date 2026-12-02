@@ -813,15 +813,10 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         );
         // The report version and both dates: the cover's data against the manifest (#720). The
         // README's are held to the manifest by the provenance check of an internal package.
-        if let Some(manifest) = entries
-            .get(MANIFEST_JSON)
-            .and_then(|m| serde_json::from_slice::<serde_json::Value>(m).ok())
-        {
-            report.record(
-                CheckId::Provenance,
-                version_date_problems(&package.data_json, &manifest),
-            );
-        }
+        report.record(
+            CheckId::Provenance,
+            cover_version_problems(&package.data_json, entries.get(MANIFEST_JSON)),
+        );
     }
     report.record(
         CheckId::RowParity,
@@ -1027,3 +1022,15 @@ mod operator_path_tests;
 
 #[cfg(test)]
 mod published_example_tests;
+
+/// The cover's report version and dates held to the manifest's (#720). Fails closed: a manifest
+/// that is missing or cannot be read is a refusal, never a skipped check.
+pub(crate) fn cover_version_problems(
+    data_json: &str,
+    manifest: Option<&Vec<u8>>,
+) -> Vec<report::Problem> {
+    let manifest = manifest
+        .and_then(|m| serde_json::from_slice::<serde_json::Value>(m).ok())
+        .unwrap_or(serde_json::Value::Null);
+    version_date_problems(data_json, &manifest)
+}

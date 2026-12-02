@@ -2190,6 +2190,23 @@ pub fn read_record(run_id: &str) -> Result<RunRecord, RunStoreError> {
     load_record(&runs_dir().join(run_id))
 }
 
+/// The app released a client package from the saved run `run_id` (#646): record the saved
+/// report as the released one, as `camerata inspect --recheck-saved` does when it writes an
+/// export ([`RunStore::commit_recheck`]), so a later recheck makes the next version instead of
+/// sealing the same number twice. A run that is open elsewhere, or has no saved report or record
+/// of this layout, is left as it is and the reason returned; the export itself never depends on it.
+pub fn record_release_from_app(run_id: &str) -> Result<(), RunStoreError> {
+    let dir = runs_dir().join(run_id);
+    let mut record = load_record(&dir)?;
+    let _lock = RunLock::acquire(&dir)?;
+    let bytes = std::fs::read(dir.join(REPORT_FILE))
+        .map_err(|e| RunStoreError::Io(format!("the saved report could not be read: {e}")))?;
+    record.released_seal = Some(report_seal(&bytes));
+    record.updated_at = now();
+    let out = serde_json::to_vec_pretty(&record).map_err(|e| RunStoreError::Io(e.to_string()))?;
+    write_atomic(&dir.join("run.json"), &out).map_err(|e| RunStoreError::Io(e.to_string()))
+}
+
 /// Resolve `run` (an id, or `latest`) to a run id. `latest` is the newest run that is not
 /// complete and was started from `origin` (the place asking can resume only its own); with
 /// `project_key` it is the newest of that project.
@@ -2268,6 +2285,16 @@ fn check_resume_as(check: &ResumeCheck<'_>, rerun: bool) -> Result<(), RunStoreE
         return refuse(format!(
             "run {} cannot be resumed: every part is done; decide the held rows in the app, then \
              export there",
+            record.run_id
+        ));
+    }
+    // A released package is never written over (#646): a resume or rerun would export to the
+    // saved path, which is the released file, with a report that is not a version of it.
+    if record.released_seal.is_some() {
+        return refuse(format!(
+            "run {} cannot be resumed or rerun: a client package was already released from it; \
+             use `camerata inspect --recheck-saved` with a new --export name to make a new \
+             version",
             record.run_id
         ));
     }

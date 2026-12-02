@@ -921,7 +921,7 @@ Not performed in this engagement:
     ] else [
       Prepared and signed off by: #text(weight: 600, fill: ink)[#d.cover.prepared_by]
       #linebreak()
-      #text(fill: ink_faint)[#d.cover.generated_at]
+      #text(fill: ink_faint)[#d.cover.version_dated]
     ]
   ]
 ]
