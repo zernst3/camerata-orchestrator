@@ -874,7 +874,7 @@ pub async fn merge_scan_preview(
     // already does).
     if let Some(note) = report.scan_merges_refusal("preview checks") {
         report.note_once(note);
-        return;
+        return Ok(());
     }
     let rows_in = report.findings.len();
     if !preview_rules.is_empty() {

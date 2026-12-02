@@ -2561,7 +2561,8 @@ async fn after_an_outage_stop_the_preview_pass_does_not_run() {
         crate::client_lock::ClientTooling::INTERNAL,
         &crate::onboard::scope::ScanScope::none(),
     )
-    .await;
+    .await
+    .expect("after the outage stop no tool is provisioned, so nothing can stop it");
     crate::merge_scan_preview(
         &mut report,
         &sources,
@@ -2571,7 +2572,8 @@ async fn after_an_outage_stop_the_preview_pass_does_not_run() {
         crate::client_lock::ClientTooling::INTERNAL,
         &crate::onboard::scope::ScanScope::none(),
     )
-    .await;
+    .await
+    .expect("after the outage stop no tool is provisioned, so nothing can stop it");
     let notes: Vec<&String> = report
         .ledger
         .runner_notes()
