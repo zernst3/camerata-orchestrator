@@ -2150,7 +2150,7 @@ async fn a_recheck_lets_go_of_the_run_folder_when_it_is_done() {
     );
 }
 
-/// EM review round 2: an operator stop that lands after the recheck let go of its folder still
+/// An operator stop that lands after the recheck let go of its folder still
 /// names the run (for `--resume`) and writes its failure report beside the run's ledger.
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -3996,6 +3996,95 @@ async fn a_client_recheck_without_the_judge_is_refused_while_ids_are_not_judged(
         done.report.incomplete_reasons().is_empty(),
         "{:?}",
         done.report.incomplete_reasons()
+    );
+}
+
+/// A rule fit judge call that failed for a reason other than an outage (a reply that could not be
+/// read) is a failed part, so the scan does not start the group reviewer or the duplicate check:
+/// they read every repo's rows, and the run is not complete (#582). A recheck with
+/// `--judge-rule-fits` redoes the judge, but it cannot run those two stages, so a CLIENT export of
+/// that run must still be refused, naming the group reviewer. Like the group reviewer's own
+/// failure, it is a resume that finishes the run.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_client_recheck_of_a_run_whose_group_review_never_ran_is_refused() {
+    let saved = saved_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    // The rest of the scan as this build runs it after the failed judge call: the judge's failed
+    // part, then the group reviewer and the duplicate check over that report.
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join(REPORT_FILE);
+    let mut report: ScanReport = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    report.failed_passes.push(crate::ai_audit::FailedPass {
+        repo: REPO.to_string(),
+        pass: crate::rule_fit::judge::FAILED_PASS_NAME.to_string(),
+        reason: "1 finder-named id(s) were not judged against the rule library: the judge's \
+                 reply could not be read"
+            .to_string(),
+        files_not_reviewed: 0,
+        class: crate::ai_audit::FailureClass::Content,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    });
+    let scan_llm = Counting::garbage();
+    let controls = crate::cost_cap::RunControls::default();
+    crate::ai_audit::group_review::review_scan_report(
+        &mut report,
+        &scan_llm,
+        &controls,
+        &[],
+        true,
+        false,
+        None,
+        None,
+        None,
+    )
+    .await;
+    crate::possible_duplicate::check::check_possible_duplicates(
+        &mut report,
+        &scan_llm,
+        &controls,
+        true,
+        false,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(scan_llm.calls(), 0, "anti-vacuity: neither stage ran");
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&report.ledger).unwrap(),
+    )
+    .unwrap();
+    crate::run_store::write_report(&path, &report.seal()).unwrap();
+
+    // The client recheck with the judge answers the judge, and must still refuse.
+    let library = fit_library();
+    let c = ctx(&saved);
+    let llm = fit_judge();
+    let client = RecheckInputs {
+        corpus: Some(&library),
+        judge_rule_fits: true,
+        ..inputs(&saved, &c, ReaskFlag::Off, true)
+    };
+    let result = recheck_saved_run(&client, Some(&llm), &mut |_| {}).await;
+    let went_ahead = result
+        .as_ref()
+        .ok()
+        .map(|done| done.report.incomplete_reasons());
+    assert!(
+        matches!(&result, Err(RecheckError::Refused(_))),
+        "a client recheck went ahead though the group reviewer never ran; what it would leave \
+         unfinished: {went_ahead:?}"
+    );
+    let Err(RecheckError::Refused(why)) = result else {
+        unreachable!()
+    };
+    assert!(
+        why.contains(crate::ai_audit::STAGE_GROUP_REVIEW),
+        "the refusal names the group reviewer: {why}"
     );
 }
 
