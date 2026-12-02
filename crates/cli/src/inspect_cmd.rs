@@ -115,6 +115,11 @@ pub struct InspectArgs {
     /// Never the environment.
     #[serde(default)]
     pub dup_check_model: Option<String>,
+    /// `--rule-fit-model`: the rule fit judge's model (#616). `None`/blank = the built-in default,
+    /// Sonnet 5.5 (`camerata_server::rule_fit::judge::resolve_rule_fit_model`). Never the
+    /// environment.
+    #[serde(default)]
+    pub rule_fit_model: Option<String>,
     /// `--escalation-rate`: escalations per 1,000 counted lines. `None` = 1.0.
     #[serde(default)]
     pub escalation_rate: Option<f32>,
@@ -310,6 +315,7 @@ impl InspectArgs {
                 dup_check_model: self.dup_check_model.clone().unwrap_or_default(),
                 finder_model: String::new(),
                 clone_judge_model: String::new(),
+                rule_fit_model: self.rule_fit_model.clone().unwrap_or_default(),
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
                 finder_moved_to_agent: false,
@@ -1273,6 +1279,10 @@ async fn run_inspect_pipeline_as(
         if let Some(line) = store.hold_clone_judge_model(&mut controls) {
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
+        // So does the rule fit judge (#616).
+        if let Some(line) = store.hold_rule_fit_model(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
         // An agent finder run finishes its remaining pieces on the finder model it started with.
         if let Some(line) = store
             .hold_finder_model(&mut controls)
@@ -1463,10 +1473,16 @@ async fn run_inspect_pipeline_as(
             terse_output: controls.efficiency.terse_output,
             consensus: controls.consensus,
         };
-        // The agent finder is priced by its own formula, never by the engine's scan passes.
+        // The agent finder is priced by its own formula, never by the engine's scan passes, for
+        // the model its finder runs.
+        let finder_model = camerata_server::ai_audit::agent_finder::finder_model_for(&controls);
         let pf = if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent
         {
-            preflight::build_agent_finder(&preflight_inputs, controls.finder_force_pieces)
+            preflight::build_agent_finder(
+                &preflight_inputs,
+                controls.finder_force_pieces,
+                &finder_model,
+            )
         } else {
             preflight::build(&preflight_inputs)
         };
@@ -1475,9 +1491,11 @@ async fn run_inspect_pipeline_as(
         // The cost checkpoint's pre-flight figures for the agent finder (`--plan-only` builds the
         // same plan with the same function).
         if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            if let Some(plan) =
-                preflight::agent_finder_checkpoint_plan(&facts, controls.finder_force_pieces)
-            {
+            if let Some(plan) = preflight::agent_finder_checkpoint_plan(
+                &facts,
+                controls.finder_force_pieces,
+                &finder_model,
+            ) {
                 controls.checkpoint.plan = Some(plan);
             }
         }
@@ -1760,6 +1778,21 @@ async fn run_inspect_pipeline_as(
             camerata_server::checkpoint::with_run_checkpoints(
                 store.as_ref().map(|s| s.checkpoint_dir()),
                 camerata_server::prompt_frame::with_seed(token_seed, async {
+                    // Rule fit (#616), before the group reviewer so a fitted finding is read with
+                    // its library rule's group. A failed judge call is a failed part, and an id left
+                    // not judged holds the run until a recheck has had it judged.
+                    camerata_server::rule_fit::judge::fit_invented_rules(
+                        &mut report,
+                        model_seam,
+                        &controls,
+                        corpus.as_ref(),
+                        &selected,
+                        llm_backend == camerata_server::llm::Backend::Cli,
+                        batch,
+                        None,
+                        None,
+                    )
+                    .await;
                     camerata_server::ai_audit::group_review::review_scan_report(
                         &mut report,
                         model_seam,
@@ -3126,6 +3159,7 @@ mod tests {
             clone_judge_model: None,
             group_review_model: None,
             dup_check_model: None,
+            rule_fit_model: None,
             escalation_rate: None,
             escalation_floor: None,
             full: false,
@@ -3933,7 +3967,7 @@ mod tests {
     /// that stops it being written there at all, so a client running an audit does not find
     /// two unexplained vendor-named files in their `git status` afterwards.
     ///
-    /// The state dir is process environment (`CAMERATA_STATE_DIR`, `HOME`, `XDG_CACHE_HOME`),
+    /// The state dir is process environment (`CAMERATA_STATE_DIR`, `HOME`, `XDG_DATA_HOME`),
     /// and the `redaction_tests` in this same binary mutate `HOME`. The test therefore takes the
     /// workspace `process_env` key and pins the state dir with an `EnvGuard`, so the three
     /// `state_dir::dir()` reads below can never straddle another test's mutation (it flaked

@@ -78,7 +78,7 @@ pub fn piece_figures(
         let limits = PieceLimits::for_piece_reading(
             piece.files.len(),
             read_pages_of(&model_files, &piece.files),
-            estimate_usd(lines),
+            estimate_usd(model, lines),
         );
         let held = room.file_pairs();
         let size_of = |paths: &[String]| -> usize {

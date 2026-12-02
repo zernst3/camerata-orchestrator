@@ -19,6 +19,8 @@ fn run_in(cwd: &Path, env: Option<&str>) -> Output {
         .env(camerata_server::credentials::NO_KEYCHAIN_ENV, "1")
         // No test downloads (#587).
         .env(camerata_server::pinned_tools::OFFLINE_ENV, "1")
+        // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
+        .env("CAMERATA_STATE_DIR", cwd.join("state"))
         .env_remove(VAR);
     if let Some(value) = env {
         cmd.env(VAR, value);

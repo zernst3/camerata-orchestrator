@@ -26,6 +26,7 @@ pub async fn run_recheck_saved(
     export: Option<PathBuf>,
     max_cost_usd: Option<f64>,
     reask: Option<usize>,
+    judge_rule_fits: bool,
 ) -> Result<InspectOutcome, InspectError> {
     run_recheck_saved_with_store(
         &camerata_server::credentials::KeyringCredentialStore,
@@ -34,6 +35,7 @@ pub async fn run_recheck_saved(
         export,
         max_cost_usd,
         reask,
+        judge_rule_fits,
     )
     .await
 }
@@ -46,6 +48,7 @@ pub async fn run_recheck_saved_with_store(
     export: Option<PathBuf>,
     max_cost_usd: Option<f64>,
     reask: Option<usize>,
+    judge_rule_fits: bool,
 ) -> Result<InspectOutcome, InspectError> {
     recheck_saved_inspect(
         run,
@@ -53,6 +56,7 @@ pub async fn run_recheck_saved_with_store(
         export,
         max_cost_usd,
         reask,
+        judge_rule_fits,
         store,
         Seams {
             resume: None,
@@ -213,6 +217,7 @@ pub async fn plan_saved_inspect(
     run: &str,
     repos: &[PathBuf],
     reask: Option<usize>,
+    judge_rule_fits: bool,
 ) -> Result<String, InspectError> {
     let d = derive(run, repos, None, None).await?;
     let inputs = RecheckInputs {
@@ -228,6 +233,7 @@ pub async fn plan_saved_inspect(
             Some(max_parts) => ReaskFlag::Allow { max_parts },
             None => ReaskFlag::Off,
         },
+        judge_rule_fits,
     };
     camerata_server::run_store::recheck::plan_saved_run(&inputs)
         .await
@@ -244,6 +250,7 @@ pub async fn recheck_saved_inspect(
     export: Option<PathBuf>,
     max_cost_usd: Option<f64>,
     reask: Option<usize>,
+    judge_rule_fits: bool,
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
 ) -> Result<InspectOutcome, InspectError> {
@@ -285,8 +292,10 @@ pub async fn recheck_saved_inspect(
     // (and the credential read) by its first call, which the recheck makes only once a failed
     // clone check part is confirmed to need one (#604).
     let usage = Arc::new(camerata_server::usage_ledger::UsageLedger::new());
-    let lazy = match (reask, seams.llm) {
-        (Some(_), None) => Some(LazyLlm {
+    // `--judge-rule-fits` (#616) may ask a model too: the rule fit judge.
+    let may_ask = reask.is_some() || judge_rule_fits;
+    let lazy = match (may_ask, seams.llm) {
+        (true, None) => Some(LazyLlm {
             creds,
             backend: args.backend,
             client_engagement: args.client_engagement,
@@ -296,11 +305,12 @@ pub async fn recheck_saved_inspect(
         }),
         _ => None,
     };
-    let llm: Option<&dyn camerata_server::llm::LlmPort> = match (reask, seams.llm, lazy.as_ref()) {
-        (None, _, _) => None,
-        (Some(_), Some(scripted), _) => Some(scripted),
-        (Some(_), None, Some(lazy)) => Some(lazy),
-        (Some(_), None, None) => None,
+    let llm: Option<&dyn camerata_server::llm::LlmPort> = match (may_ask, seams.llm, lazy.as_ref())
+    {
+        (false, _, _) => None,
+        (true, Some(scripted), _) => Some(scripted),
+        (true, None, Some(lazy)) => Some(lazy),
+        (true, None, None) => None,
     };
     let inputs = RecheckInputs {
         run_id: run_id.clone(),
@@ -315,6 +325,7 @@ pub async fn recheck_saved_inspect(
             Some(max_parts) => ReaskFlag::Allow { max_parts },
             None => ReaskFlag::Off,
         },
+        judge_rule_fits,
     };
     let mut preflight = String::new();
     let rechecked = recheck_saved_run(&inputs, llm, &mut |text| {

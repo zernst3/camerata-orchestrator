@@ -49,6 +49,10 @@ fn scan_response() -> String {
 #[async_trait]
 impl LlmPort for StubModel {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let system = req.system.as_deref().unwrap_or_default();
         let text = if system.starts_with("You write the full explanation") {
             if self.regeneration_down.load(Ordering::SeqCst) {
@@ -99,6 +103,11 @@ impl LlmPort for StubModel {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+
+            return Ok(reply);
+        }
         let response = self.complete(req).await?;
         on_delta(&response.text);
         Ok(response)

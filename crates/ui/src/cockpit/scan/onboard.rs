@@ -183,8 +183,11 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         let _ = saved_epoch();
         super::saved_inspections::fetch_saved_inspections().await
     });
-    let saved: Vec<camerata_ui_core::saved_inspections::SavedInspection> =
+    let saved_body: camerata_ui_core::saved_inspections::SavedInspections =
         saved_res.read().clone().unwrap_or_default();
+    let saved = saved_body.inspections;
+    // What the move of saved runs out of the cache folder did (issue 342): shown with the list.
+    let state_folder = saved_body.state_folder;
     let mut saved_plan = use_signal(|| Option::<(String, ResumePlanView)>::None);
     let mut saved_busy = use_signal(|| false);
     let mut saved_error = use_signal(|| Option::<String>::None);
@@ -410,6 +413,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         on_plan: Some(on_saved_plan),
                         on_resume: Some(on_saved_resume),
                         on_restart: Some(on_saved_restart),
+                        state_folder: state_folder.clone(),
                     }
                 }
                 div { class: "onboard-repo-block",

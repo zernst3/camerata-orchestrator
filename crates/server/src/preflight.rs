@@ -225,6 +225,13 @@ pub struct AgentFinderWire {
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
+    /// The Finder model has too few recorded runs for a token fit of its own, so the figure is
+    /// the pooled fit at its prices and is less certain (GitHub #715).
+    #[serde(default)]
+    pub less_certain: bool,
+    /// The registry has no prices for the Finder model, so the default model's prices were used.
+    #[serde(default)]
+    pub default_prices: bool,
 }
 
 /// The request body of `POST /api/onboard/preflight`.
@@ -239,10 +246,14 @@ pub(crate) struct PreflightReq {
 /// the one place that decides a repo has no usable folder) or could not
 /// be read is a row with an `error`, never absent: an estimate that silently drops a repo prices
 /// a smaller job than the scan will run.
+///
+/// `finder_model` is the model the agent finder's figure is priced for
+/// ([`agent_finder_pricing`]; `None` when the caller does not know it).
 pub fn repo_sizes(
     requested: &[String],
     facts: &[RepoScanFacts],
     unresolved: &[(String, String)],
+    finder_model: Option<&str>,
 ) -> Vec<RepoSizeWire> {
     requested
         .iter()
@@ -254,7 +265,10 @@ pub fn repo_sizes(
                 files: f.files.len(),
                 code_chars: f.code_chars,
                 error: f.read_error.clone(),
-                agent_finder: f.read_error.is_none().then(|| agent_finder_wire(f)),
+                agent_finder: f
+                    .read_error
+                    .is_none()
+                    .then(|| agent_finder_wire(f, finder_model)),
                 over_limit: f
                     .over_limit
                     .iter()
@@ -325,8 +339,10 @@ pub fn repo_sizes(
         .collect()
 }
 
-/// The pieces the agent finder would cut a repo into, with each piece's line count: build 1's
-/// planner over the same model-facing (redacted) text the room is built from.
+/// The pieces the agent finder would cut a repo into, with each piece's lines: build 1's planner
+/// over the same model-facing (redacted) text the room is built from. Lines are counted lines
+/// (`onboard::count::counted_lines`), the same basis as the per-piece spend ceiling
+/// (`run/piece.rs` `lines_of`) and as the rest of the product.
 pub fn agent_finder_pieces(
     facts: &RepoScanFacts,
     force_pieces: Option<usize>,
@@ -335,7 +351,8 @@ pub fn agent_finder_pieces(
     let units = crate::ai_audit::agent_finder::pieces::units_for(&facts.repo, &files);
     let lines: std::collections::HashMap<&str, usize> = files
         .iter()
-        .map(|(p, text)| (p.as_str(), text.lines().count()))
+        // Counted lines, as the per-piece spend ceiling counts them (`run/piece.rs` `lines_of`).
+        .map(|(p, text)| (p.as_str(), crate::onboard::count::counted_lines(text)))
         .collect();
     crate::ai_audit::agent_finder::pieces::plan_pieces(
         &units,
@@ -355,10 +372,55 @@ pub fn agent_finder_pieces(
     .collect()
 }
 
-/// The agent finder's estimate for one repo (the finder stage only).
+/// What the agent finder's estimate is priced for (GitHub #693, #715): `model`'s own token fit when
+/// it has one, else the pooled fit, priced at `model`'s API prices from the model registry
+/// (`camerata_llm::model_registry::rates_for`; cache writes at the five minute price). `None`, a
+/// caller that does not know the model, and a model the registry cannot price get the pooled fit
+/// at the default finder model's prices ([`crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL`]).
+pub fn agent_finder_pricing(model: Option<&str>) -> camerata_ui_core::scan::AgentFinderPricing<'_> {
+    use camerata_ui_core::scan::{AgentFinderPricing, FinderTokenPrices};
+    // A finder turn on a piece carries a prompt above any long-prompt tier threshold, so a model
+    // with such a tier is priced at it (the fit stays tokens; only the prices are applied). This
+    // errs high for a piece too small to reach the tier, the safe side for the estimate and the
+    // ceiling.
+    let prices_of = |id: &str| {
+        camerata_llm::model_registry::rates_for(id, u64::MAX).map(|r| FinderTokenPrices {
+            input: r.input,
+            cache_read: r.cache_read,
+            cache_write: r.cache_write_5m,
+            output: r.output,
+        })
+    };
+    let named = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .and_then(|m| prices_of(m).map(|prices| (m, prices)));
+    match named {
+        Some((m, prices)) => AgentFinderPricing {
+            model: Some(m),
+            prices,
+        },
+        None => AgentFinderPricing {
+            model: None,
+            // The default finder model is in the registry (a test holds it to that).
+            prices: prices_of(crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL).unwrap_or(
+                FinderTokenPrices {
+                    input: 0.0,
+                    cache_read: 0.0,
+                    cache_write: 0.0,
+                    output: 0.0,
+                },
+            ),
+        },
+    }
+}
+
+/// The agent finder's estimate for one repo (the finder stage only), priced for `finder_model`
+/// ([`agent_finder_pricing`]; `None` when the caller does not know it).
 pub fn agent_finder_estimate(
     facts: &RepoScanFacts,
     force_pieces: Option<usize>,
+    finder_model: Option<&str>,
 ) -> camerata_ui_core::scan::AgentFinderEstimate {
     let sizes: Vec<camerata_ui_core::scan::AgentFinderPieceSize> =
         agent_finder_pieces(facts, force_pieces)
@@ -371,11 +433,11 @@ pub fn agent_finder_estimate(
                 },
             )
             .collect();
-    camerata_ui_core::scan::estimate_agent_finder(&sizes)
+    camerata_ui_core::scan::estimate_agent_finder(&sizes, &agent_finder_pricing(finder_model))
 }
 
-fn agent_finder_wire(facts: &RepoScanFacts) -> AgentFinderWire {
-    let e = agent_finder_estimate(facts, None);
+fn agent_finder_wire(facts: &RepoScanFacts, finder_model: Option<&str>) -> AgentFinderWire {
+    let e = agent_finder_estimate(facts, None, finder_model);
     AgentFinderWire {
         pieces: e.pieces,
         lines: e.rows.iter().map(|r| r.lines).sum(),
@@ -383,6 +445,8 @@ fn agent_finder_wire(facts: &RepoScanFacts) -> AgentFinderWire {
         expected_usd: e.expected_usd,
         low_usd: e.low_usd,
         high_usd: e.high_usd,
+        less_certain: e.less_certain,
+        default_prices: e.default_prices,
     }
 }
 
@@ -412,6 +476,14 @@ pub(crate) async fn onboard_preflight(
     axum::Json(req): axum::Json<PreflightReq>,
 ) -> axum::Json<Vec<RepoSizeWire>> {
     let local = crate::resolve_local_sources(&state, &req.repos);
+    // The Finder model the active project runs, which the agent finder's figure is priced for
+    // (GitHub #693): the project's setting, else the default finder model, as a run resolves it.
+    let finder_model = state
+        .projects
+        .active()
+        .map(|p| p.review.finder_model.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL.to_string());
     // An exclusion list that cannot be used reads as an error on every repo: never as "nothing
     // is excluded", which would size and bill files the agreement leaves out.
     let scope = match crate::onboard::scope::ScanScope::of_project(state.projects.active().as_ref())
@@ -423,11 +495,16 @@ pub(crate) async fn onboard_preflight(
                 .iter()
                 .map(|(spec, _)| unreadable(spec, &why))
                 .collect();
-            return axum::Json(repo_sizes(&req.repos, &facts, &local.unresolved));
+            return axum::Json(repo_sizes(
+                &req.repos,
+                &facts,
+                &local.unresolved,
+                Some(&finder_model),
+            ));
         }
     };
     let facts = gather_scan_facts(&local.sources, &[], None, &scope).await;
-    let mut sizes = repo_sizes(&req.repos, &facts, &local.unresolved);
+    let mut sizes = repo_sizes(&req.repos, &facts, &local.unresolved, Some(&finder_model));
     let checks = unmatched_of(&scope, &facts);
     let notes = crate::onboard::scope::unmatched_notes(&checks.unmatched, scope.repos());
     for row in &mut sizes {
@@ -526,7 +603,7 @@ mod tests {
             &crate::onboard::scope::ScanScope::none(),
         )
         .await;
-        let sizes = repo_sizes(&["acme/a".into(), "acme/b".into()], &facts, &[]);
+        let sizes = repo_sizes(&["acme/a".into(), "acme/b".into()], &facts, &[], None);
         assert_eq!(sizes.len(), 2);
         assert_eq!(sizes[0].files, 1);
         assert_eq!(sizes[1].files, 1);
@@ -547,6 +624,7 @@ mod tests {
                 "acme/gone".to_string(),
                 "no local folder is set".to_string(),
             )],
+            None,
         );
         let names: Vec<&str> = sizes.iter().map(|s| s.repo.as_str()).collect();
         assert_eq!(
@@ -585,7 +663,7 @@ mod tests {
             &crate::onboard::scope::ScanScope::none(),
         )
         .await;
-        let sizes = repo_sizes(&["acme/api".into()], &facts, &[]);
+        let sizes = repo_sizes(&["acme/api".into()], &facts, &[], None);
         assert_eq!(
             sizes[0].over_limit,
             [crate::onboard::files::OverLimitFile {
@@ -604,11 +682,68 @@ mod tests {
             crate::onboard::scope::ScanScope::from_patterns(&["api/seeds/data.js".to_string()])
                 .unwrap();
         let facts = gather_scan_facts(&sources, &[], None, &scope).await;
-        let sizes = repo_sizes(&["acme/api".into()], &facts, &[]);
+        let sizes = repo_sizes(&["acme/api".into()], &facts, &[], None);
         assert!(
             sizes[0].over_limit.is_empty(),
             "excluded by agreement, so nothing blocks"
         );
         assert_eq!(sizes[0].files, 1);
+    }
+
+    /// GitHub #693, #715: a caller that names no model, and a model the registry cannot price,
+    /// get the pooled token fit at the default finder model's prices, marked less certain. A named
+    /// model is priced at its own registry prices.
+    #[test]
+    fn an_estimate_with_no_model_is_the_pooled_fit_at_the_default_finder_models_prices() {
+        use crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL;
+        let rates = camerata_llm::model_registry::rates_for(DEFAULT_FINDER_MODEL, u64::MAX)
+            .expect("the default finder model is priced");
+        for pricing in [
+            agent_finder_pricing(None),
+            agent_finder_pricing(Some("  ")),
+            agent_finder_pricing(Some("acme-unpriced-model")),
+        ] {
+            assert_eq!(pricing.model, None);
+            assert_eq!(
+                pricing.fit().0,
+                &camerata_ui_core::scan::AGENT_FINDER_POOLED_FIT
+            );
+            assert!(pricing.less_certain());
+            assert!((pricing.prices.input - rates.input).abs() < 1e-15);
+            assert!((pricing.prices.cache_read - rates.cache_read).abs() < 1e-15);
+            assert!((pricing.prices.cache_write - rates.cache_write_5m).abs() < 1e-15);
+            assert!((pricing.prices.output - rates.output).abs() < 1e-15);
+        }
+        // The old caller's figure is the default model's figure when the default has no fit of
+        // its own.
+        let named = agent_finder_pricing(Some(DEFAULT_FINDER_MODEL));
+        assert!(
+            (named.piece_usd(3_000) - agent_finder_pricing(None).piece_usd(3_000)).abs() < 1e-12
+        );
+        let (own, _) = camerata_ui_core::scan::AGENT_FINDER_MODEL_FITS[0];
+        let own_rates = camerata_llm::model_registry::rates_for(own, 0).expect("priced");
+        let own_pricing = agent_finder_pricing(Some(own));
+        assert_eq!(own_pricing.model, Some(own));
+        assert!(!own_pricing.less_certain());
+        assert!((own_pricing.prices.output - own_rates.output).abs() < 1e-15);
+    }
+
+    /// GitHub #693: a model with a long-prompt tier is priced at that tier, because a piece's
+    /// prompt is above its threshold. Haiku 5.5 is that model today.
+    #[test]
+    fn a_model_with_a_long_prompt_tier_is_priced_at_the_long_tier() {
+        let id = "claude-haiku-5-5";
+        let short = camerata_llm::model_registry::rates_for(id, 0).expect("priced");
+        let long = camerata_llm::model_registry::rates_for(id, u64::MAX).expect("priced");
+        assert!(long.input > short.input, "the model has a long-prompt tier");
+        let p = agent_finder_pricing(Some(id));
+        assert!(
+            (p.prices.input - long.input).abs() < 1e-15,
+            "{:?}",
+            p.prices
+        );
+        assert!((p.prices.output - long.output).abs() < 1e-15);
+        assert!((p.prices.cache_read - long.cache_read).abs() < 1e-15);
+        assert!((p.prices.cache_write - long.cache_write_5m).abs() < 1e-15);
     }
 }

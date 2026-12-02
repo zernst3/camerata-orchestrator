@@ -23,6 +23,7 @@ fn the_agent_finder_shows_its_rows_in_the_designed_order_and_hides_scan_and_cali
             "Finder model",
             "Group review model",
             "Fix model",
+            "Rule fit model",
             "Duplicate check model",
             "Clone judge model"
         ]
@@ -40,6 +41,7 @@ fn the_engine_finder_shows_scan_and_calibration_and_hides_the_finder_model() {
             "Calibration model",
             "Group review model",
             "Fix model",
+            "Rule fit model",
             "Duplicate check model",
             "Clone judge model"
         ]
@@ -58,7 +60,7 @@ fn the_reveal_button_counts_the_hidden_rows_and_the_revealed_rows_are_marked() {
     );
     assert_eq!(unused_rows_button(ProjectFinder::Agent, true), None);
     let all = rows(&values(ProjectFinder::Agent), true);
-    assert_eq!(all.len(), 8);
+    assert_eq!(all.len(), 9);
     let unused: Vec<_> = all.iter().filter(|r| r.unused_note.is_some()).collect();
     assert_eq!(order(&all)[2..4], ["Scan model", "Calibration model"]);
     assert_eq!(unused.len(), 2);
@@ -82,6 +84,7 @@ fn every_unset_row_names_the_built_in_default_from_the_constant_the_engine_resol
         (Stage::FinderModel, FINDER_DEFAULT_MODEL),
         (Stage::GroupReview, STAGE2_DEFAULT_MODEL),
         (Stage::Fix, FIX_STAGE_HAIKU_MODEL),
+        (Stage::RuleFit, RULE_FIT_DEFAULT_MODEL),
         (Stage::DuplicateCheck, DUP_CHECK_DEFAULT_MODEL),
         (Stage::CloneJudge, CLONE_JUDGE_DEFAULT_MODEL),
     ] {
@@ -126,6 +129,7 @@ fn each_row_names_the_step_the_route_takes_and_reads_its_own_saved_value() {
             "calibration",
             "group_review",
             "fix",
+            "rule_fit",
             "duplicate_check",
             "clone_judge"
         ]
@@ -137,13 +141,14 @@ fn each_row_names_the_step_the_route_takes_and_reads_its_own_saved_value() {
         calibration: "c".into(),
         group_review: "d".into(),
         fix: String::new(),
+        rule_fit: String::new(),
         duplicate_check: "e".into(),
         clone_judge: String::new(),
         backend: ProjectBackend::Cli,
         client_engagement: false,
     };
     let current: Vec<&str> = Stage::ALL.iter().map(|s| v.current(*s)).collect();
-    assert_eq!(current, ["engine", "a", "b", "c", "d", "", "e", ""]);
+    assert_eq!(current, ["engine", "a", "b", "c", "d", "", "", "e", ""]);
 }
 
 #[test]

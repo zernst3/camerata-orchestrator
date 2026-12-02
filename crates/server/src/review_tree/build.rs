@@ -207,7 +207,14 @@ pub fn build_tree(
     let mut row_sub: Vec<String> = Vec::with_capacity(n);
     for f in findings.iter() {
         let fresh = place_row(f, tools);
-        match valid_path(f) {
+        // A row whose invented id was fitted to a library rule after it was placed (#616) leaves
+        // the model-named node it was placed under: it is placed again, in the library rule's
+        // residual sub-group. A place a reviewer or the group reviewer gave it since is kept.
+        let moved_by_fit = crate::rule_fit::fitted_rule(f).is_some()
+            && f.group_path
+                .get(1)
+                .is_some_and(|rule| rule.starts_with("rule:ai/"));
+        match valid_path(f).filter(|_| !moved_by_fit) {
             Some([category, rule, sub]) => {
                 let rule_label = if fresh.rule == *rule {
                     fresh.rule_label

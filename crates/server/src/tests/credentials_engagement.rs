@@ -1443,6 +1443,13 @@ async fn the_client_lock_checks_the_finder_duplicate_check_and_clone_judge_model
             },
         ),
         (
+            "the rule fit judge",
+            ReviewSettings {
+                rule_fit_model: "other-vendor/x".to_string(),
+                ..base.clone()
+            },
+        ),
+        (
             "the clone judge",
             ReviewSettings {
                 clone_judge_model: "other-vendor/x".to_string(),

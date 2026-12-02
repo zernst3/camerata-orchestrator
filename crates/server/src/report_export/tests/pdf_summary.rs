@@ -12,15 +12,18 @@ use crate::report_export::{apply_overlay, build_report_json, render_data_json};
 use crate::xlsx_export::vocabulary as v;
 
 /// The 15 sections of the redesign's section 1, in order, as the PDF outline names them.
-const SECTIONS: [&str; 15] = [
+const SECTIONS: [&str; 16] = [
     "Cover",
     "Contents",
     "Executive summary",
+    // The short glossary, one page right after the executive summary (#690).
+    "Key terms",
     "If you only do three things this week",
     "Area scorecard",
     "Severity by effort matrix",
     "The most serious problems",
-    "The other fixes",
+    // The Tasks section replaced "The other fixes" (#690).
+    "Tasks",
     "Your conventions",
     "What is healthy",
     "Dependencies",
@@ -181,7 +184,7 @@ fn the_pdf_is_at_most_twenty_pages_on_a_five_thousand_problem_report() {
 }
 
 #[test]
-fn the_pdf_outline_is_the_fifteen_sections_in_order() {
+fn the_pdf_outline_is_the_sixteen_sections_in_order() {
     let Some(b) = fixture_sized() else {
         eprintln!("skipping: typst not on PATH");
         return;
@@ -190,7 +193,7 @@ fn the_pdf_outline_is_the_fifteen_sections_in_order() {
 }
 
 #[test]
-fn the_vocabulary_names_the_same_fifteen_sections() {
+fn the_vocabulary_names_the_same_sixteen_sections() {
     assert_eq!(v::PDF_SECTIONS, SECTIONS);
 }
 
@@ -288,8 +291,11 @@ fn more_counts(flat: &str) -> Vec<usize> {
         .collect()
 }
 
+/// #690 replaced "The other fixes" (one line for each Fix, capped at sixty) with the Tasks
+/// section: each critical or high Task on a line of its own and the medium and low ones counted
+/// by repo and area. Each of the 200 rules here is one Fix and so one Task.
 #[test]
-fn the_other_fixes_are_one_line_each_capped_at_sixty_with_a_count_of_the_rest() {
+fn the_tasks_section_lists_the_critical_and_high_tasks_and_rolls_up_the_rest() {
     let Some(b) = big() else {
         eprintln!("skipping: typst not on PATH");
         return;
@@ -301,12 +307,53 @@ fn the_other_fixes_are_one_line_each_capped_at_sixty_with_a_count_of_the_rest() 
         .filter(|p| p["open_sites"].as_u64().unwrap_or(0) > 0)
         .count();
     assert_eq!(open_fixes, 200);
-    let rest = open_fixes - 8 - 60;
+    let by = &b.json["counts"]["tasks"]["by_severity"];
+    let count = |sev: &str| by[sev].as_u64().unwrap() as usize;
+    assert_eq!(b.json["counts"]["tasks"]["total"], 200);
+    let listed = count("critical") + count("high");
+    assert!(listed > 12, "anti-vacuity: {listed} critical or high Tasks");
+    let section = &b.json["tasks"];
+    let lines: usize = section["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["lines"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(lines, listed, "each critical or high Task has its line");
+    assert_eq!(section["rolled_up"], 200 - listed);
+    assert_eq!(section["more_line"], "");
+    // The PDF prints the sentence that ties the Tasks to the Fixes and the roll-up's own.
     assert!(
-        more_counts(&b.flat).contains(&rest),
-        "the other fixes name the {rest} not listed: {:?}",
+        b.flat
+            .contains("The 200 Tasks cover the 200 Fixes of the Fix plan sheet."),
+        "the Tasks sentence is printed"
+    );
+    assert!(
+        b.flat
+            .contains(&format!("{} other Tasks are medium or low", 200 - listed)),
+        "the roll-up sentence is printed"
+    );
+    assert!(
+        more_counts(&b.flat).len() <= 1,
+        "{:?}",
         more_counts(&b.flat)
     );
+}
+
+/// #690: the Key terms page is in the PDF, right after the executive summary, with every key
+/// term in the vocabulary's plain words.
+#[test]
+fn the_key_terms_page_prints_every_key_term() {
+    let Some(b) = fixture_sized() else {
+        eprintln!("skipping: typst not on PATH");
+        return;
+    };
+    let at = |title: &str| b.outline.iter().position(|t| t == title).unwrap();
+    assert_eq!(at("Key terms"), at("Executive summary") + 1);
+    for (term, plain) in v::key_terms() {
+        let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(b.flat.contains(&plain), "{term}: {plain}");
+    }
 }
 
 #[test]

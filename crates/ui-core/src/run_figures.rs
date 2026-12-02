@@ -197,12 +197,13 @@ impl AgentRole {
 }
 
 /// The saved stage names in pipeline order, with the panel's word for each and its role.
-const STAGES: [(&str, &str, AgentRole); 10] = [
+const STAGES: [(&str, &str, AgentRole); 11] = [
     ("scan_pass", "Scan", AgentRole::Finder),
     ("finder", "Finder", AgentRole::Finder),
     ("deep_tier", "Deep tier", AgentRole::Finder),
     ("calibration", "Calibration", AgentRole::Reviewer),
     ("group_review", "Group review", AgentRole::Reviewer),
+    ("rule_fit", "Rule fit", AgentRole::Reviewer),
     ("duplicate_check", "Duplicate check", AgentRole::Reviewer),
     ("clone_judge", "Clone judge", AgentRole::Reviewer),
     ("alternatives", "Alternatives", AgentRole::Writer),
