@@ -2361,6 +2361,44 @@ pub(super) fn fold_spend_into_report(report: &mut ScanReport, meter: &UsageMeter
     }
 }
 
+/// The failed part a group reviewer that did not start leaves on `report`: named for the stage,
+/// with the refusal's reason, and of the class of what held it back (the outage stop, the spend
+/// limit, else the first part that failed), so the run's account reads it as a part that did not
+/// run for that cause.
+fn not_started_part(report: &ScanReport, why: &str) -> crate::ai_audit::FailedPass {
+    use crate::ai_audit::FailureClass;
+    let class = if report.ledger.is_outage_stopped() {
+        FailureClass::OutageStop
+    } else if report.ledger.is_cost_capped() {
+        FailureClass::SpendLimit
+    } else {
+        report
+            .failed_passes
+            .iter()
+            .find(|f| {
+                !f.scope_note
+                    && !f
+                        .pass
+                        .starts_with(crate::scan_ledger::INTEGRITY_PASS_PREFIX)
+                    && !crate::onboard::is_redone_by_a_recheck(f)
+            })
+            .map_or(FailureClass::Content, |f| f.class)
+    };
+    crate::ai_audit::FailedPass {
+        repo: report.repos.join(", "),
+        pass: STAGE_GROUP_REVIEW.to_string(),
+        reason: format!(
+            "not started, because this inspection is not complete ({why}); the possible-duplicate \
+             check did not run either, and a resume runs both"
+        ),
+        files_not_reviewed: 0,
+        class,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    }
+}
+
 /// What the group review is estimated to cost for `sites` rows and `rules` rules on `model`, in
 /// dollars, by the pre-flight's own estimate; at the batch price when the stage will run as a
 /// Message Batch. `None` when the model has no list price.
@@ -2508,6 +2546,25 @@ pub async fn review_scan_report(
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Option<GroupReviewOutcome> {
     if report.findings.is_empty() {
+        return None;
+    }
+    // The group reviewer reads every repo's rows at once: over an incomplete or stopped run it
+    // does not start, sends nothing, and a resume runs it once over the whole set (#582).
+    if let Some(why) = report.cross_repo_stage_refusal() {
+        report.ledger.record_runner_notes(vec![format!(
+            "{STAGE_GROUP_REVIEW}: not started, because this inspection is not complete ({why}); \
+             a resume runs it once every repository has finished"
+        )]);
+        // The stage that did not start is unfinished work of the run, not only a note, as the
+        // group reviewer's own failure is: the run stays incomplete and a client export stays
+        // refused until a resume runs the group reviewer (#582). The possible-duplicate check
+        // reads the group reviewer's Fixes and never runs without it, so this one part covers
+        // both stages.
+        report.failed_passes.push(not_started_part(report, &why));
+        // The report leaves this stage in the shape a run gives it (keys and the tree built from
+        // the rows, deterministic and with no model call), so the ledger saved before the seal
+        // agrees with the sealed report's (#588's recheck compares the two).
+        report.assign_site_keys();
         return None;
     }
     let model = controls.group_review_model_for();

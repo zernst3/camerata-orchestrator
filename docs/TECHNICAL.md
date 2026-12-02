@@ -4382,7 +4382,7 @@ key). Row parity does not re-run `req_d2`'s count reconciliation at runtime.
 | 11 | The evidence of violation gate, then the corpus severity bounds over the final rows | `apply_evidence_gate`, `apply_scan_severity_bounds` | none | ledger stage notes |
 | 11b | Rule fit (section 6p): the engine's own match, then the rule fit judge for the finder-named ids still undecided. A failed judge call is a failed part: the run is incomplete until a recheck has asked again. Skipped where the compliance gate blocked the AI review. | `rule_fit::judge::fit_invented_rules` | one call per 10 undecided ids | the `rule_fit` block on the ledger, stage telemetry |
 | 12 | The group reviewer (stage 2, section 6g). Skipped where the compliance gate blocked the AI review. | `group_review::review_scan_report` | one call per rule group | `checkpoints/`, stage telemetry |
-| 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
+| 13 | The possible-duplicate check (section 6h). A failure is a run note, never a failed part; an outage stop that trips during it stops the run like any stage's. | `possible_duplicate::check` | one call per 20 candidate pairs | `duplicate_checks.json` in the run folder |
 | 14 | Settle the tool causes after the group reviewer has re-sorted the rows | `settle_tool_causes` | none | nothing |
 | 15 | Save the incremental baseline. In `camerata inspect` only when nothing failed and the finder was the engine finder (`inspect_cmd.rs`). The app stores it after every scan with no such condition, in a different file: `scan_cache.put` in `crates/server/src/lib.rs` writes `<data dir>/camerata/scan-cache.json`, one store keyed by project id, and only when there is an active project (`<data dir>` is `CAMERATA_DATA_DIR`, else the platform data directory, `app_dirs::camerata_dir`), so the next engine finder scan with the default incremental setting re-audits only the changed files. **The agent finder is never incremental:** the app reads the stored baseline only when `uses_prior_manifest(incremental, finder)` is true (`incremental && finder != Agent`, `crates/server/src/lib.rs`, both scan entry points), so an Agent run that asks for an incremental scan runs in full, with no prior manifest; and `camerata inspect` refuses an agent run when an earlier baseline exists unless `--full` is given. The stored baseline is still written after an agent run, and a later engine finder run can read it. Record the working tree as it now stands in the run. | `save_manifest`, `record_tree_end` | none | `camerata inspect`: `<state>/<key>.cache.json`; the app: `<data dir>/camerata/scan-cache.json`; both: `tree_at_end` in `run.json` |
 | 16 | Render the ledger summary. Write the ledger and the failure report, before the seal. | `render_ledger_summary`, `failure_report::write` | none | `<key>.ledger.json`, `<key>.failures.json` and `.md` |
@@ -4668,17 +4668,75 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
 * `transport` and `rate_limited` parts get one more try at the end of their stage. A `content`
   failure (the model answered and the answer was unusable) is never sent again unchanged. Each
   stage changes the request in its own rounds instead.
-* An outage stops the run (`run_health.rs`): three transport failures in a row that together span
-  at least 120 seconds, or one `auth_or_billing` failure. Every part not yet sent is recorded as
-  not run with class `outage_stop`. A rate limit neither counts toward the streak nor resets it.
+* Above the transport's quick retries sits the long network wait (`crates/llm/src/network_wait.rs`,
+  owner's binding answer 2026-11-30): a call whose last attempt was a dropped connection (a failed
+  connect or a lost connection with no HTTP answer, `failure::is_dropped_connection`, read from the
+  attempt record by kind) is sent again, the same request, after 30 seconds, then 1, 2, 4 and 8 minutes (`NETWORK_WAIT_STEPS`,
+  `NETWORK_WAIT_TOTAL` = 930 seconds, about 15 minutes). A short drop therefore costs minutes and the
+  run carries on by itself with the result of an uninterrupted run. A stalled stream
+  (`AttemptRecord::stalled`) and a reply that timed out after sending (`reply_timeout`) reached the
+  provider and may be billed, so they are never sent again by this wait (the transport retries a
+  stall once); a 5xx answer is the provider answering, so it does not wait either. Each comes back
+  at once and counts toward the outage streak. An `auth_or_billing` failure never waits and ends
+  every other call's wait. The wait sits on the run's model seam
+  (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
+  check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
+  (`agent_finder/api_agent.rs`).
+* An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
+  call of the run got through (a reply replayed from the run's journal never counts as one), three
+  transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`
+  failure. Every part not yet sent is recorded as not run with class `outage_stop`. A rate limit
+  neither counts toward the streak nor resets it. The stop trips the run's control
+  (`operator_stop::RunControl`): every wait ends at its next step, the transport's quick retries read
+  the stop after each sleep, and every later send or batch submit is refused, so nothing reaches the
+  provider after the stop. The run is saved with the stop reason in `run.json`
+  (`incomplete_reasons`) and the command exits 6, the "incomplete, resume me" code; an outage has no
+  code of its own.
+* Once the run is incomplete or stopped, no run-wide stage starts
+  (`ScanReport::cross_repo_stage_refusal`): the group reviewer and the possible-duplicate check
+  refuse unless every repository's finder and fix text are complete, and so does the rule fit judge
+  (`rule_fit::judge::fit_invented_rules_in_scan`; a recheck calls the judge directly). Two failed
+  parts do not hold these stages back, because a recheck of the saved run redoes them and they
+  are not missing work of a repository (`onboard::is_redone_by_a_recheck`): a rule fit judge call
+  that failed without stopping the run, and a clone check part whose reply could not be used.
+  Held back by them, the stages would never run and a recheck could finish the run without them.
+  A group reviewer that does not start is a failed part of its own, `group review`, of the class
+  of what held it back, so the run stays incomplete until a resume runs it. After an
+  outage stop no export is written at all, `--internal` included (issue #582): the pipeline
+  saves the run as incomplete before the export phase and returns an outcome with nothing exported
+  (`export_zip_bytes` 0, the summary says "nothing exported"), exit 6; a client run is refused as
+  before. A stop that trips inside a run-wide stage is folded into the report and ledger by the
+  stage itself: the group reviewer's `fold_spend_into_report`, and the rule fit judge's and the
+  possible-duplicate check's own folds (`rule_fit::judge`, `possible_duplicate::check`), so the
+  export gate reads it. The
+  scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
+  asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
+  surface); each leaves one run note. The stderr stop line (`inspect_cmd::outage_stop_line`)
+  and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
+  (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
+  billing refusal.
+* **Older run folders.** Builds before the resume resend of canceled rows sent a canceled or
+  expired batch row again in the same process, as a batch of its own; now the journal resends such a row on a resume
+  (`StoredRow::needs_resend`). So a folder an older build wrote is not paid twice, the journal's
+  submit first adopts a fetched, unlinked batch of the very same requests (every custom id among
+  the items, and the hash of those items its key) that holds a paid answer for a row it would send
+  again, and links it as the chain's follow-up (`journal::adopt_earlier_answers`). A store-only
+  rerun or recheck finds the reply the same way. On a resume, a group review
+  batch an earlier process submitted over a partial repo set is never absorbed, and every item
+  fetched from a stale batch is metered on the ledger and against `--max-cost-usd`, matched or not
+  (`stage_batch.rs`, `group_review.rs`).
 * The spend limit stops the run between calls (section 6j). Parts it holds back are recorded as
   not run with class `spend_limit`.
 * A failed or not-run part makes the report incomplete (`ScanReport::incomplete_reasons`). A client
   export of an incomplete run is refused before anything is built, with the message "This
   inspection did not run to completion, so it cannot be exported for a client", and exit code 4
-  (spend limit), 5 (outage) or 6 (anything else). An `--internal` run writes the export and marks it
-  INTERNAL INCOMPLETE (the README line, `manifest.json` `inspection.run_incomplete` and a marking in
-  `json/inspection.json`). The release gate refuses such a package for a client even when the files are
+  (spend limit) or 6 (anything else, an outage stop included). An `--internal` run writes the export and marks it
+  INTERNAL INCOMPLETE (the README line, `manifest.json` `inspection.run_incomplete`, a marking in
+  `json/inspection.json`, the PDF's cover and the first row of every workbook sheet). The marking
+  (`report_export::internal_incomplete_marking`) names every part that failed or did not run, by
+  repository and part (PO ruling on #582, 2026-12-01). On a sheet it takes row 1 and the sheet's own
+  rows move down by one, links included; the gate's grid reader (`archive::xlsx_sheet_grid`) drops
+  that row, so every check reads the sheet as it reads an unmarked one. The release gate refuses such a package for a client even when the files are
   edited by hand (`incomplete_run_problems`).
 * A resume (`camerata inspect --resume`) sends again only what is not stored as good (section 14).
 
@@ -5790,8 +5848,30 @@ directory or given twice; `--repo-name` count or format wrong; `--export` parent
 
 **Exit codes of `inspect`** (`inspect_cmd.rs`): 0 complete (or `--resume` of a run that is already
 complete, which says so and does nothing); 1 failure or a refused resume; 3 the release gate refused
-the export (nothing is written); 4 the spend limit stopped the run; 5 an outage stopped the run;
-6 incomplete for another reason (a part failed after its retries and second try).
+the export (nothing is written); 4 the spend limit stopped the run; 6 incomplete, `--resume` finishes
+it (a part failed after its retries and second try, or an outage stopped the run; the stop reason is
+in `run.json`); 130 the operator stopped it with Ctrl+C (or pressed it twice); 143 the operator
+stopped it with SIGTERM. Codes 5 and 7 are retired (owner's binding answer, 2026-11-30).
+
+**Ctrl+C and SIGTERM** (`inspect_cmd/operator_stop.rs`). The listener runs on a thread of its own
+from the start of the command. The first signal calls `RunControl::stop`, the same stop as the app's
+Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
+at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
+in the failure report and in the run's notes. While the stop cancels, the pipeline is still
+polled (every new send is refused), and a little longer while a batch submit is on its way, at most
+`STOP_DRAIN` (7 seconds) from the signal: a batch the provider accepts as the run stops is canceled
+by the submit itself and listed in the report, canceled or not, and a submit still on its way at
+the end is named too. Then the pipeline is dropped where it stood (the journal already holds every
+reply), and the command exits 130 or 143. Any stop wakes a call asleep in a network-wait step at
+once, the agent finder's included. A part refused after the run's own stop names its reason (the
+provider not reached, a rate limit that would not clear, billing). The process is gone within
+`STOP_EXIT_WINDOW` (10 seconds) of the first signal: past it, the listener's thread exits with the
+same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143). A run that
+finishes inside the drain window exports nothing: the pipeline reads `RunControl::is_stopped`
+before the export phase and saves the run as incomplete ("the operator stopped the run, so nothing
+was exported"), internal and client runs alike. The control keeps the id of the run it last held
+(`RunControl::last_run_id`), and the recheck sets the run's ledger file on it, so a stop that lands
+after a recheck let go of its folder still names the run and writes its failure report.
 
 **What it prints.** `camerata inspect: wrote <path> (<bytes> bytes), backend: <api|cli>, findings:
 <n>`; `release gate: passed (<n> checks)`; `integrity ledger: <path>`; the token and cost report; the
@@ -9516,7 +9596,8 @@ server crate's own unit tests (`cfg!(test)`); the end-to-end tests under `tests/
 production build and see the warning and the note instead.
 
 **Exit codes of `camerata inspect`.** 0 complete (or resumed a complete run); 1 failure or refused
-resume; 3 release gate refused; 4 spend limit; 5 outage stop; 6 incomplete for another reason.
+resume; 3 release gate refused; 4 spend limit; 6 incomplete, resume it (a failed part or an outage
+stop, the reason in `run.json`); 130 stopped with Ctrl+C; 143 stopped with SIGTERM.
 
 **Standard fixes (D8).** A finding the fix model ANSWERED and the checks (identifier grounding,
 contradiction, methodology leak) turned down in every round, the single-finding retry included, is

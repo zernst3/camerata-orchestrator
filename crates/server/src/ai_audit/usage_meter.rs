@@ -46,7 +46,7 @@ pub struct UsageMeter {
     admission: tokio::sync::Notify,
     /// The outage stop: a run-wide counter of consecutive transport failures. Once it trips,
     /// admission refuses every new part. See [`crate::run_health`].
-    health: crate::run_health::RunHealth,
+    health: std::sync::Arc<crate::run_health::RunHealth>,
     /// The cost checkpoint's tally and stop (see [`crate::cost_checkpoint`]).
     checkpoint: std::sync::Mutex<crate::cost_checkpoint::CheckpointState>,
     /// Where the cockpit's job state hears of each checkpoint.
@@ -112,10 +112,43 @@ pub(super) enum Admission<'a> {
 impl UsageMeter {
     /// A meter for a run that executes under `controls`.
     pub fn with_controls(controls: crate::cost_cap::RunControls) -> Self {
-        Self {
+        let meter = Self {
             controls,
             ..Self::default()
+        };
+        // A run's outage stop ends every network wait and refuses every later send on the run's
+        // control (#582): a call that is still waiting must not send after the run stopped.
+        if let Some(control) = crate::operator_stop::current_run_control() {
+            // One source of truth for "the provider answered" (#582): the run's journal reports
+            // the provider's own replies; a replay recorded on this meter is not one.
+            //
+            // Both links are weak: the run's folder holds the hook, the meter's health holds the
+            // trip, and the control holds the folder. A strong link either way is a loop that
+            // keeps the folder's lock after the run ended, and every resume then reads the run
+            // as being worked on.
+            if let Some(store) = control.store() {
+                meter.health.link_provider_answers();
+                let health = std::sync::Arc::downgrade(&meter.health);
+                store.on_provider_answer(Box::new(move || {
+                    if let Some(health) = health.upgrade() {
+                        health.note_provider_answer();
+                    }
+                }));
+            }
+            let control = std::sync::Arc::downgrade(&control);
+            let health = std::sync::Arc::downgrade(&meter.health);
+            meter.health.on_trip(Box::new(move || {
+                if let Some(control) = control.upgrade() {
+                    // The record's own reason (a rate limit, billing, the network), never always
+                    // "could not be reached".
+                    match health.upgrade() {
+                        Some(health) => control.note_outage_stop_because(health.stop_phrase()),
+                        None => control.note_outage_stop(),
+                    }
+                }
+            }));
         }
+        meter
     }
 
     /// The batch runner's record of the prefixes it has warmed this run.
@@ -126,7 +159,7 @@ impl UsageMeter {
     /// TEST SUPPORT: this meter with `health` as its outage counter (one on an injected clock).
     #[cfg(test)]
     pub(crate) fn with_health(mut self, health: crate::run_health::RunHealth) -> Self {
-        self.health = health;
+        self.health = std::sync::Arc::new(health);
         self
     }
 
@@ -1022,8 +1055,7 @@ impl UsageMeter {
             self.stages.record_failed_time(stage, ms);
         }
         // The outage stop watches every failed call, after the transport's own retries.
-        self.health
-            .note_failure(classify_pass_error(error), &error.to_string());
+        self.health.note_failed_error(error);
     }
 
     pub fn snapshot(&self) -> ActualUsage {

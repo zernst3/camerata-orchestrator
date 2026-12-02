@@ -1522,26 +1522,14 @@ async fn rehearse(scale: Scale, faults: Faults) {
     // ---- Attempt A: the 429 burst and the slow batch, then the credit runs out ----
     let a_began = Instant::now();
     let a = rig.start(&scale).await;
-    // The previews really ran, offline, on the fixture tools (#587): never turned into not-run
-    // notes for want of a tool.
-    {
+    // An attempt the outage stop ended runs no preview after the stop (#582); the finished run
+    // below runs them.
+    if a.outage_stopped() {
         use camerata_server::pinned_tools::fixtures::FakeTools;
         use camerata_server::pinned_tools::Artifact;
-        let ruff = FakeTools::runs_of(&rig.tools.entry(Artifact::Ruff));
-        let eslint = FakeTools::recorded(&rig.tools.entry(Artifact::Node), "eslint-runs");
-        assert!(!ruff.is_empty(), "the ruff preview ran on the fake ruff");
         assert!(
-            eslint.lines().count() > 0,
-            "the eslint preview ran on the fake Node.js"
-        );
-        assert!(
-            rig.tools
-                .source
-                .fetched()
-                .iter()
-                .all(|u| u.starts_with("https://fixture.invalid/")),
-            "only the fixture source was asked: {:?}",
-            rig.tools.source.fetched()
+            FakeTools::runs_of(&rig.tools.entry(Artifact::Ruff)).is_empty(),
+            "the ruff preview ran after the outage stop"
         );
     }
     eprintln!(
@@ -1643,6 +1631,30 @@ async fn rehearse(scale: Scale, faults: Faults) {
         spend_after_a as f64 / 1e6,
         spend_after_b as f64 / 1e6,
     );
+
+    // The previews really ran, offline, on the fixture tools (#587): never turned into not-run
+    // (checked on the finished run: an outage-stopped attempt runs no preview, #582).
+    // notes for want of a tool.
+    {
+        use camerata_server::pinned_tools::fixtures::FakeTools;
+        use camerata_server::pinned_tools::Artifact;
+        let ruff = FakeTools::runs_of(&rig.tools.entry(Artifact::Ruff));
+        let eslint = FakeTools::recorded(&rig.tools.entry(Artifact::Node), "eslint-runs");
+        assert!(!ruff.is_empty(), "the ruff preview ran on the fake ruff");
+        assert!(
+            eslint.lines().count() > 0,
+            "the eslint preview ran on the fake Node.js"
+        );
+        assert!(
+            rig.tools
+                .source
+                .fetched()
+                .iter()
+                .all(|u| u.starts_with("https://fixture.invalid/")),
+            "only the fixture source was asked: {:?}",
+            rig.tools.source.fetched()
+        );
+    }
 
     // ---- What the faults must have shown ----
     assert_eq!(

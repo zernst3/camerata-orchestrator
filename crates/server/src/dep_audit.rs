@@ -1310,6 +1310,23 @@ pub async fn run_dep_audit_listed(
     Ok((findings, note, files))
 }
 
+/// The repositories the dependency audit runs over: all of `sources`, or none once the run's
+/// outage stop fired (#582: nothing after the stop runs; a resume audits every repository). The
+/// skipped audit is noted once for the operator. The command line, the app's job and the
+/// synchronous endpoint all loop over this.
+pub fn sources_to_audit<'a>(
+    report: &mut crate::onboard::ScanReport,
+    sources: &'a [(String, std::path::PathBuf)],
+) -> &'a [(String, std::path::PathBuf)] {
+    match report.scan_merges_refusal("dependency audit") {
+        Some(note) => {
+            report.note_once(note);
+            &[]
+        }
+        None => sources,
+    }
+}
+
 // ─── tests (pure parser + severity mapping) ──────────────────────────────────
 
 #[cfg(test)]

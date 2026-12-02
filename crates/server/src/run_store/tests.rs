@@ -1222,6 +1222,9 @@ mod batches {
         refused: std::sync::Mutex<Vec<String>>,
         /// Items the next fetched batch leaves out (taken off the list as it is used).
         omitted: std::sync::Mutex<Vec<String>>,
+        /// Items whose next fetched row is `canceled` (the batch was canceled before they ran;
+        /// nothing billed), taken off the list as it is used.
+        canceled_once: std::sync::Mutex<Vec<String>>,
         fetches: AtomicUsize,
         realtime: Option<Scripted>,
         /// Batch ids the provider no longer has: every poll and fetch answers 404.
@@ -1320,6 +1323,18 @@ mod batches {
                         };
                     }
                     {
+                        let mut once = self.canceled_once.lock().unwrap();
+                        if let Some(at) = once.iter().position(|c| *c == custom_id) {
+                            once.remove(at);
+                            return BatchResultRow {
+                                response: None,
+                                error: Some("canceled".to_string()),
+                                billed: None,
+                                custom_id,
+                            };
+                        }
+                    }
+                    {
                         let mut once = self.transient_fail.lock().unwrap();
                         if let Some(at) = once.iter().position(|c| *c == custom_id) {
                             once.remove(at);
@@ -1358,6 +1373,10 @@ mod batches {
 
     /// #356: a batch that expired or is gone before it was fetched, and resend chains.
     mod gone_batch;
+
+    /// #583: a run folder an older build wrote, which resent a canceled or expired
+    /// row in the same process.
+    mod older_build_resend;
 
     fn named(cid: &str) -> BatchItem {
         let mut i = item();
@@ -3973,6 +3992,63 @@ async fn a_rerun_serves_the_good_reply_before_a_bad_one_stored_under_the_same_ke
             "the resume's order: the good reply first"
         );
         assert_eq!(model.0.load(Ordering::SeqCst), 2, "no call");
+    })
+    .await;
+}
+
+/// One source of truth for "the provider answered" (#582): a reply the run's journal
+/// replays from an earlier attempt is recorded on the meter like any reply, and it is not a
+/// provider answer: it neither counts as a success nor clears the outage streak. A real answer
+/// through the same seam does.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_replayed_reply_recorded_on_the_meter_is_not_a_provider_answer() {
+    seeded(async {
+        let (_s, _g) = state_dir();
+        let repo = git_repo();
+        let store = new_run(&repo);
+        let model = Scripted::new();
+        {
+            let journal = JournalLlm::new(&model, store.clone());
+            journal.complete(ask("part one")).await.unwrap();
+        }
+        let store = reopen(store);
+        let control = Arc::new(crate::operator_stop::RunControl::new());
+        let seam =
+            crate::network_wait::run_model_seam(&model, Some(store.clone()), control.clone());
+        let meter = crate::operator_stop::with_run_control(control.clone(), async {
+            crate::ai_audit::UsageMeter::with_controls(crate::cost_cap::RunControls::default())
+        })
+        .await;
+        meter.health().note_failure(
+            crate::failure::FailureClass::Transport,
+            "Anthropic API request failed: connection reset by peer",
+        );
+        let before = meter.health().successes();
+        let calls = model.calls();
+        let replayed = seam.complete(ask("part one")).await.unwrap();
+        assert_eq!(model.calls(), calls, "answered from the run's store");
+        meter.record_stage(crate::stage_telemetry::Stage::Calibration, &replayed);
+        assert_eq!(
+            meter.health().successes(),
+            before,
+            "a replayed reply counted as a provider answer"
+        );
+        assert_eq!(
+            meter.health().streak(),
+            1,
+            "a replay does not clear the streak"
+        );
+
+        let real = seam.complete(ask("part two")).await.unwrap();
+        assert_eq!(model.calls(), calls + 1);
+        meter.record_stage(crate::stage_telemetry::Stage::Calibration, &real);
+        assert_eq!(
+            meter.health().successes(),
+            before + 1,
+            "a real answer counts"
+        );
+        assert_eq!(meter.health().streak(), 0);
     })
     .await;
 }

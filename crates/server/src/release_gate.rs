@@ -956,6 +956,9 @@ mod triage_log_tests;
 mod run_complete_tests;
 
 #[cfg(test)]
+mod incomplete_marking_tests;
+
+#[cfg(test)]
 mod unsynced_tests;
 
 #[cfg(test)]

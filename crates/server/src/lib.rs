@@ -94,8 +94,10 @@ pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;
 mod native_units;
+pub mod network_wait;
 pub mod notify;
 pub mod onboard;
+pub mod operator_stop;
 /// `POST /api/orchestrator/message` — the architect-orchestrator's first
 /// functional turn (real LLM + real governed execution seam). See the module doc.
 pub mod orchestrator_message;
@@ -2876,7 +2878,7 @@ async fn onboard_audit(
             crate::runtime_audit::run_runtime_audit(&mut report, &sources, &scan_scope).await;
             let dep_audit_rows_in = report.findings.len();
             let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
-            for (spec, dir) in &sources {
+            for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
                 let spec = spec.as_str();
                 let repo_scope = scan_scope.for_repo(spec);
                 // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
@@ -2954,7 +2956,7 @@ async fn onboard_audit(
             // Rule fit (#616), before the group reviewer so a fitted finding is read with its
             // library rule's group. A failed judge call is a failed part, and an id left not
             // judged holds the run until a recheck has had it judged.
-            crate::rule_fit::judge::fit_invented_rules(
+            crate::rule_fit::judge::fit_invented_rules_in_scan(
                 &mut report,
                 &llm,
                 &review_controls,
@@ -3235,6 +3237,10 @@ pub(crate) async fn start_audit_job(
     // project-agnostic recent_scan fallback, and the persisted inspection entry) through the
     // ONE shared writer, `AppState::set_last_scan`, the instant the report is final.
     let scan_state = state.clone();
+    // TEST SUPPORT: a test's agent factory reaches the job's own task (task-locals do not cross
+    // `tokio::spawn`). Production builds have no such seam.
+    #[cfg(any(test, feature = "test-support"))]
+    let test_agent_factory = crate::ai_audit::agent_finder::run::agent_factory_override_in_scope();
     // A test's stand-in finder agent, read here and carried into the job's own task (production
     // sets none).
     let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
@@ -3565,12 +3571,20 @@ pub(crate) async fn start_audit_job(
                 Some(usage_ledger.clone()),
             )
             .with_session_sink(sessions.clone());
-            let journaled = run_store
-                .as_ref()
-                .map(|s| rs::journal::wrap(&real, s.clone()));
-            let model_seam: &dyn crate::llm::LlmPort = match &journaled {
-                Some(j) => j.as_ref(),
-                None => &real,
+            // The run's seam, built by the one function the command line uses: journaled into
+            // the run folder, with the long network wait around every send (#582).
+            let run_control = std::sync::Arc::new(crate::operator_stop::RunControl::new());
+            let run_seam =
+                crate::network_wait::run_model_seam(&real, run_store.clone(), run_control.clone());
+            let model_seam: &dyn crate::llm::LlmPort = run_seam.as_ref();
+            // The cockpit's Stop is a flag on the job: it reaches the run's control, so a cancel
+            // refuses every later send and ends a network wait with no other send (#583).
+            let _cancel_watch = {
+                let jobs = body_jobs.clone();
+                let id = body_jid.clone();
+                crate::operator_stop::stop_on_cancel(run_control.clone(), move || {
+                    jobs.is_cancel_requested(&id)
+                })
             };
             // The review tree's stage 2 reads the final report with the run's own controls, and
             // never runs where the compliance gate blocked the AI review.
@@ -3645,33 +3659,43 @@ pub(crate) async fn start_audit_job(
                 );
                 return;
             }
-            let audit = Box::pin(crate::checkpoint::with_run_checkpoints(
-                run_store.as_ref().map(|s| s.checkpoint_dir()),
-                crate::prompt_frame::with_seed(
-                    token_seed,
-                    crate::onboard::audit_repos_with_llm_controlled(
-                        model_seam,
-                        &sources,
-                        &selected,
-                        notes,
-                        model.as_deref(),
-                        calibration_model.as_deref(),
-                        mode,
-                        thorough,
-                        Some((&transcripts, SCAN_AUDIT_KEY)),
-                        Some((&body_jobs, &body_jid)),
-                        prior.as_ref(),
-                        deep,
-                        soc2_enabled,
-                        run_ai_review,
-                        run_deterministic,
-                        backend_resolution,
-                        corpus.as_ref(),
-                        &chosen_options,
-                        run_controls,
+            // The run's control is in scope, so the meters the audit makes link the run's outage
+            // stop to it: a call that is waiting out the network never sends after the stop.
+            let audit = Box::pin(crate::operator_stop::with_run_control(
+                run_control.clone(),
+                Box::pin(crate::checkpoint::with_run_checkpoints(
+                    run_store.as_ref().map(|s| s.checkpoint_dir()),
+                    crate::prompt_frame::with_seed(
+                        token_seed,
+                        crate::onboard::audit_repos_with_llm_controlled(
+                            model_seam,
+                            &sources,
+                            &selected,
+                            notes,
+                            model.as_deref(),
+                            calibration_model.as_deref(),
+                            mode,
+                            thorough,
+                            Some((&transcripts, SCAN_AUDIT_KEY)),
+                            Some((&body_jobs, &body_jid)),
+                            prior.as_ref(),
+                            deep,
+                            soc2_enabled,
+                            run_ai_review,
+                            run_deterministic,
+                            backend_resolution,
+                            corpus.as_ref(),
+                            &chosen_options,
+                            run_controls,
+                        ),
                     ),
-                ),
+                )),
             ));
+            #[cfg(any(test, feature = "test-support"))]
+            let audit = crate::ai_audit::agent_finder::run::with_optional_agent_factory_override(
+                test_agent_factory.clone(),
+                audit,
+            );
             let (mut report, mut manifest) =
                 crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
                     .await;
@@ -3744,7 +3768,7 @@ pub(crate) async fn start_audit_job(
                 .await;
                 let dep_audit_rows_in = report.findings.len();
                 let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
-                for (spec, dir) in &sources {
+                for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
                     let spec = spec.as_str();
                     let repo_scope = scan_scope.for_repo(spec);
                     // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
@@ -3834,54 +3858,58 @@ pub(crate) async fn start_audit_job(
                 // With the run's own delimiter seed in scope, like the audit above, so a resumed
                 // run asks the group reviewer the same questions and its stored replies match.
                 // Boxed, like the audit: the job's own future stays small enough for the stack
-                // of the thread that polls it.
-                Box::pin(crate::checkpoint::with_run_checkpoints(
-                    run_store.as_ref().map(|s| s.checkpoint_dir()),
-                    crate::prompt_frame::with_seed(token_seed, async {
-                        // Rule fit (#616), before the group reviewer so a fitted finding is
-                        // read with its library rule's group. A failed judge call is a failed
-                        // part, and an id left not judged holds the run.
-                        crate::rule_fit::judge::fit_invented_rules(
-                            &mut report,
-                            model_seam,
-                            &review_controls,
-                            corpus.as_ref(),
-                            &selected,
-                            llm_backend == crate::llm::Backend::Cli,
-                            mode == crate::ai_audit::ScanMode::Batch,
-                            Some((&body_jobs, &body_jid)),
-                            Some((&transcripts, SCAN_AUDIT_KEY)),
-                        )
-                        .await;
-                        // An app run's hold names the resume, not the command line's recheck
-                        // (#712).
-                        crate::rule_fit::mark_app_run(&mut report);
-                        crate::ai_audit::group_review::review_scan_report(
-                            &mut report,
-                            model_seam,
-                            &review_controls,
-                            &rules,
-                            llm_backend == crate::llm::Backend::Cli,
-                            mode == crate::ai_audit::ScanMode::Batch,
-                            Some((&body_jobs, &body_jid)),
-                            Some((&transcripts, SCAN_AUDIT_KEY)),
-                            corpus.as_ref(),
-                        )
-                        .await;
-                        // The possible-duplicate check reads the Fix ids the group reviewer
-                        // just made; a failure of it is a note, never a failed part.
-                        crate::possible_duplicate::check::check_possible_duplicates(
-                            &mut report,
-                            model_seam,
-                            &review_controls,
-                            llm_backend == crate::llm::Backend::Cli,
-                            mode == crate::ai_audit::ScanMode::Batch,
-                            Some((&body_jobs, &body_jid)),
-                            Some((&transcripts, SCAN_AUDIT_KEY)),
-                        )
-                        .await;
-                    }),
-                ))
+                // of the thread that polls it. Under the run's control, so the rule fit judge,
+                // the group reviewer and the duplicate check send nothing after a stop.
+                crate::operator_stop::with_run_control(
+                    run_control.clone(),
+                    Box::pin(crate::checkpoint::with_run_checkpoints(
+                        run_store.as_ref().map(|s| s.checkpoint_dir()),
+                        crate::prompt_frame::with_seed(token_seed, async {
+                            // Rule fit (#616), before the group reviewer so a fitted finding is
+                            // read with its library rule's group. A failed judge call is a failed
+                            // part, and an id left not judged holds the run.
+                            crate::rule_fit::judge::fit_invented_rules_in_scan(
+                                &mut report,
+                                model_seam,
+                                &review_controls,
+                                corpus.as_ref(),
+                                &selected,
+                                llm_backend == crate::llm::Backend::Cli,
+                                mode == crate::ai_audit::ScanMode::Batch,
+                                Some((&body_jobs, &body_jid)),
+                                Some((&transcripts, SCAN_AUDIT_KEY)),
+                            )
+                            .await;
+                            // An app run's hold names the resume, not the command line's recheck
+                            // (#712).
+                            crate::rule_fit::mark_app_run(&mut report);
+                            crate::ai_audit::group_review::review_scan_report(
+                                &mut report,
+                                model_seam,
+                                &review_controls,
+                                &rules,
+                                llm_backend == crate::llm::Backend::Cli,
+                                mode == crate::ai_audit::ScanMode::Batch,
+                                Some((&body_jobs, &body_jid)),
+                                Some((&transcripts, SCAN_AUDIT_KEY)),
+                                corpus.as_ref(),
+                            )
+                            .await;
+                            // The possible-duplicate check reads the Fix ids the group reviewer
+                            // just made; a failure of it is a note, never a failed part.
+                            crate::possible_duplicate::check::check_possible_duplicates(
+                                &mut report,
+                                model_seam,
+                                &review_controls,
+                                llm_backend == crate::llm::Backend::Cli,
+                                mode == crate::ai_audit::ScanMode::Batch,
+                                Some((&body_jobs, &body_jid)),
+                                Some((&transcripts, SCAN_AUDIT_KEY)),
+                            )
+                            .await;
+                        }),
+                    )),
+                )
                 .await;
             }
             // The tool causes are decided after the group reviewer, which re-sorts the rows of a
