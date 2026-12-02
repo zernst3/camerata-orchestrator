@@ -9448,7 +9448,8 @@ chorale's CSS variables to match the app's warm terracotta palette.
 
 `GET /api/projects/:id/chat/finding?key=<site key>` (`crates/server/src/chat_finding.rs`) answers the
 focused context of one row of the project's latest inspection, read from the same sealed and overlaid
-report the review screen reads: the rule's full text from the corpus (directive, why, enforcement kind,
+report the review screen reads: the rule's full text from the rules the latest inspection ran with
+(`load_review_corpus_strict`; directive, why, enforcement kind,
 options with the default, sources), the evidence and suggested fix, why it is held (the gate's holds),
 the review context's own row block (group reviewer columns, stage 2 verdict, possible duplicate,
 merge), the rows merged into it, earlier decisions on rows of the same rule (at most 20) and a wide
@@ -9460,6 +9461,49 @@ outside it and an excluded file) and the text passes `onboard::redact::files_for
 redaction forced on. The UI's `FindingContext.focused` carries the text into LAYER 4 of the chat
 prompt, with `FOCUSED_FINDING_GUIDE`: the six explanation modes, honest uncertainty (say when it
 cannot tell and what would settle it) and no ruling (evidence both ways).
+
+**The Ask action.** `crates/ui/src/cockpit/ask.rs` holds `AskButton` (a `btn-edit-sm` "Ask" button)
+and `AskTarget` (the row's site key, rule, severity, repo, path and line). Every review row draws it:
+the tree's `SiteRowView`, the escalation queue's `QueueRowView` (both from `AskTarget::of_site`), the
+Flat view's `FindingsTable` through the `ASK_COLUMN` row renderer (all five triage tables) and the
+stacked view's cards (`StackCardView::ask`, from `AskTarget::of_finding`). A click stops propagation
+(no cursor move, no tick) and `ask_about` writes the app's `Signal<Option<FindingContext>>` (provided
+in `main.rs`) with the row's key, the open project from the review shell's `ReviewProject` context and
+a new `serial`; the views stay props only (two context reads, one signal write, no I/O). The
+`ChatBubble` injects a new ask when `injection_key` (rule, path, line, key, serial) changes: it opens,
+clears the transcript and reads `GET /api/projects/:id/chat/finding?key=` (`fetch_focused_finding`) in
+a resource. `focus_read` turns the answer into `FocusRead` (`NotAsked`, `Reading`, `Ready`, `Failed`),
+matched to the ask by key and serial so a late answer for an earlier row is never used; `with_focus`
+puts the text in `FindingContext.focused`; `focus_block` disables Send while reading or after a
+failure, and `focus_failure` is the line the transcript shows. **New chat** and leaving the project
+drop the focus without re-applying the same ask. Tests: `cockpit::ask::tests` mounts the real tree,
+queue, Flat view (each triage table) and stack beside the real `ChatBubble` against a stub server and
+clicks Ask; `a_failed_focused_read_says_so_and_sends_nothing`.
+
+**The chat's backend and model while a project is open.** `AppState::chat_llm_for(Some(project))` is
+`llm_for_project(Some(project))`, the rule the project's inspection follows: the project's own
+`backend` decides and a client engagement on `cli` is refused with the lock's message. The Chat
+backend setting decides only for the project-less chat (`chat_llm_for(None)`). The UI's
+`ChatContext::send_block` reads the project's `backend` from `GET /api/projects/active/context`
+(which now also answers `backend` and `chat_model`). The chat model is a per-project role:
+`ReviewSettings::chat_model` (empty means not set, not written while empty), set through the
+step-models route (`step: "chat"`, `ReviewModelStep::Chat`) by the **Chat model** row of the
+inspection settings (`Stage::Chat`) or by a pick in the chat box while the project is open
+(`persist_chat_choice` with the project id). `resolve_chat_model_for_project` resolves: the request's
+model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`.
+
+**The per-question input limit.** `Settings::chat_input_token_cap` (app settings, `None` means
+`DEFAULT_CHAT_INPUT_TOKEN_CAP` = 400,000; `POST /api/settings/chat-input-cap`, read back in
+`GET /api/settings` as `chat_input_token_cap` and `chat_input_token_cap_default`). The `chat`
+handler estimates the input (`estimated_input_tokens`: system prompt plus the rendered prompt with its
+history, four bytes a token) after the client lock and before the completer is built; over the limit
+`chat_input_cap_refusal` answers 413 with how far over it is and what to do, and no model is called.
+The default sits above the two baked-in guides (about 300,000 tokens by the same estimate).
+
+**The rules catalog names the enforcement kind (#95).** LAYER 2 (`fetch_rules_catalog`) renders each
+rule as `- ID [domain · scope · enforcement]: title`, with `kind not stated` when the corpus gives
+none, and the layer header reads "every rule: domain · scope · enforcement kind, alternatives".
+`/api/corpus-rules` already answered `enforcement`.
 
 ### Chat + terminal popups
 

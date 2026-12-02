@@ -166,7 +166,9 @@ the next run, no restart needed) or switch that project's backend back to **CLI*
 **Chat backend (a separate, global setting).** One global toggle in **Settings**, labeled **Chat
 backend**, controls only the project-less chat assistant (the chatbox that lives outside any
 project). It does not affect any project's scan, recommendations, rescans or dev loop: those
-always resolve from that project's own Backend setting above, never from the chat setting.
+always resolve from that project's own Backend setting above, never from the chat setting. While a
+project is open, the chat follows that project's own Backend too, the rule its inspection follows, so
+a client engagement's chat runs only on the API.
 
 **macOS: stop the Keychain dialog after every rebuild (one-time setup).** macOS remembers
 "Always Allow" per program, and a freshly built `camerata` is a new program each time. Camerata
@@ -742,7 +744,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      file. It has three kinds of card (kept rows, rows the engine threw out and a **second look** at
      rows the operator ruled out while the engine had flagged them Possible false positive). §3a.
    - **Settings.** The finder (agent or engine), every stage model (scan, calibration, group review,
-     fix, finder model, rule fit, duplicate check, clone judge), the escalation formula with its live budget,
+     fix, finder model, rule fit, duplicate check, clone judge, chat), the escalation formula with its live budget,
      the list of reasons that may exceed the budget and the sample size per run. §3a and §3b.
 
    Every review screen, marker, flag, key and message is described in §3a. The finder is §3b and a
@@ -1728,6 +1730,7 @@ automatically.
 | **Rule fit model** | The rule fit judge: for each finding the finder named itself, is it what one library rule describes? A fit moves the finding under that rule; no fit leaves it as found and lists its name as a rule candidate (§11a, "Findings the finder named itself: rule fit and rule candidates"). Effort is fixed at medium. | Claude Sonnet 5.5 | yes: "not set: Claude Sonnet 5.5" |
 | **Duplicate check** | The model that checks each candidate pair of problems for the Possible duplicate hint (is it the same flaw written twice?). | Claude Sonnet 5.5 | yes: "not set: Claude Sonnet 5.5" |
 | **Clone judge** | The duplicate-code checker, which judges code the clone rules flagged. It runs only when a clone rule is selected. | The project's fast model band (Claude Haiku 5.5 unless changed) | yes: "not set: the project's fast tier model" |
+| **Chat model** | The in-app assistant while this project is open (§8), including **Ask** on a row. The chat box's model select shows this row and a pick there saves it here. In a client engagement it must be an Anthropic model like every other row. | The app's **Chat assistant model**, else Claude Sonnet 5.5 | yes: "not set: the app's chat model" |
 
 (The **Finder** row sits below the stage rows and the models note. It is the agent or engine choice, not a model.)
 
@@ -2777,7 +2780,18 @@ Rule scopes: **corpus-global**, **repo-local** (from onboarding), **cross-repo**
 
 The floating chat bubble is a single, context-rich assistant. There are no modes to pick. Every turn it is grounded in all of its sources at once, and the prompt decides which it leans on: ask "how do I onboard a repo" and it draws on the docs; ask "what did my last audit find" and it draws on the live project state; ask "where are we at" and it draws on the development state across every Unit of Work.
 
-**Asking about one finding.** When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule, and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
+**Asking about one finding.** Every row of the review screens has an **Ask** button (hover: "Ask
+about this finding: open the chat focused on this row"): each row of the **Tree**, of the
+**Escalations** queue and of the five tables of the **Flat view**, and each card of the stacked group
+view. A click opens the chat on a new conversation focused on that row and changes nothing about the
+row (it does not move the cursor or tick the row). The chat first reads the row's focused context
+from the server by the row's key ("Reading everything the review holds about this row..."), and
+**Send** stays disabled until it has it, so a question never goes out without it. When it cannot be
+read, the chat says so ("The focused context of this row could not be read (<reason>), so nothing was
+sent about it. Click Ask on the row again to retry, or start a new chat to ask without it.") and
+sends nothing about the row. **New chat** drops the focus; the next **Ask** brings it back.
+
+When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule, and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
 
 **Conversation context is retained** across messages; the operator can ask follow-up questions in the same session and the assistant remembers what was said earlier in the thread. The assistant is also **grounded on the operator's active project** (its repos, ruleset, onboarded state) and on **any issues the operator has pulled in** via the Issue Management panel.
 
@@ -2787,12 +2801,14 @@ A **"What this assistant can see"** strip at the top of the panel lists its cont
 
 1. **Technical reference** (`docs/TECHNICAL.md`), baked in at compile time: how Camerata works.
 2. **User guide** (`docs/USER_GUIDE.md`), baked in at compile time: flows, how-to steps, feature descriptions.
-3. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session): every rule with its domain, scope and alternatives.
+3. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session): every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
 4. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state, so a "where are we at" question returns a real cross-project status report.
 
-More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Scan results (active project, live)**, **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A **see more** toggle expands the strip. A row without its data reads "(none yet)" or "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **"Ask"** on a specific audit finding; it injects that finding's rule-id, path and line additively so the assistant can zoom into one violation without losing the rest of the context.
+More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Scan results (active project, live)**, **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A **see more** toggle expands the strip. A row without its data reads "(none yet)" or "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and the chat adds that row's focused context (above) to the rest of its context.
 
-**The panel's controls.** A model select at the top of the panel (the same global **Chat assistant model** as in Settings) and a badge naming the backend in use. The input box takes **Enter to send** and **Shift+Enter for a new line**. **Send** sends, **New chat** clears the conversation. A reply shows **+ Add to learnings**, which adds that reply to the active project's memory as an approved decision entry (the line "Added to project memory." confirms it; "No active project, or the add failed." says why not). When the chosen model is an OpenRouter model, a provider sub-selector appears under the header. While the model works the panel shows "thinking...". A failed call shows a line starting with a warning sign and the reason. The chat is global (outside any project's scan settings): its model and backend come from the cross-project settings, not from the project.
+**The panel's controls.** A model select at the top of the panel and a badge naming the backend in use. While a project is open the select shows that project's **Chat model** (the row of the Settings lane) and a pick saves it there; on the projects home it shows and saves the global **Chat assistant model** of Settings. The input box takes **Enter to send** and **Shift+Enter for a new line**. **Send** sends, **New chat** clears the conversation. A reply shows **+ Add to learnings**, which adds that reply to the active project's memory as an approved decision entry (the line "Added to project memory." confirms it; "No active project, or the add failed." says why not). When the chosen model is an OpenRouter model, a provider sub-selector appears under the header. While the model works the panel shows "thinking...". A failed call shows a line starting with a warning sign and the reason. On the projects home the chat's backend is the global **Chat backend** setting. While a project is open the chat follows that project's own **Backend**, the same rule its inspection follows: a client engagement whose Backend is CLI cannot send, and the panel says so before the operator types ("This project is a client engagement: the chat runs only on the API, like the project's inspection. Set this project's Backend to API in its Settings, or turn off Client engagement there.").
+
+**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the guides, the open project's layers, the row asked about and the earlier turns together. The built-in default is 400,000, above the roughly 300,000 the two guides alone come to. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
 
 The technical reference, user guide and rules catalog form a stable prefix that is cached for cheap reuse; the development snapshot refreshes each turn.
 
@@ -3974,7 +3990,14 @@ scopes.
   chat call the Anthropic API with the operator's saved key (with no key it refuses rather than falling back
   to the CLI). It has no effect
   on any project's scan, alternative recommendations, rescans or governed dev loop: those always
-  read that project's own Backend setting, described next.
+  read that project's own Backend setting, described next. While a project is open the chat reads
+  that project's Backend as well.
+- **Chat input limit**: the most tokens one chat question may send to the model (§8). Type a whole
+  number and **Save**, or leave it blank and **Save** to go back to the built-in default (400,000).
+  The line under the field reads "Now: N tokens per question. Built-in default: 400000." Messages:
+  "Chat input limit set to N tokens per question.", "Could not update the chat input limit.", and for
+  anything but a whole number above 0, "Type a whole number of tokens above 0, or leave it blank for
+  the default."
 - **Bombe animation**: a global ON/OFF toggle and a Play/Pause preview control. ON by default;
   turning it off stops the background animation entirely. The preview lets the operator watch the Bombe in motion
   (and pause it) without waiting for a real run to start.
@@ -4091,9 +4114,10 @@ does and where it runs:
 | Escalation | Translating escalation decisions into prose |
 | Clarification | Generating structured clarification questions |
 
-This list has no **Research chat** row: the in-app assistant's model is the app-level **Chat assistant
-model** in the cross-project section (above), not a per-project step. The group review, finder,
-rule fit, duplicate check and clone judge models are on the review screen's Settings lane (below).
+This list has no **Research chat** row: the in-app assistant's model is the project's **Chat model**
+row on the review screen's Settings lane while the project is open, and the app-level **Chat
+assistant model** in the cross-project section (above) otherwise. The group review, finder, rule
+fit, duplicate check, clone judge and chat models are on the review screen's Settings lane (below).
 
 Every step defaults to Sonnet 5.5 when a project is created, except calibration (Opus 5.5) and the fix
 step (not set: Haiku 5.5 by default). A change to one project never touches another project's step models.
@@ -4647,7 +4671,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Banners | "Can't reach the engine", toasts | 22 |
 | Settings (cross-project) | Credential rows: **Save**, **Remove** | 0, 17 |
 | Settings (cross-project) | **Refresh models** (OpenRouter, Anthropic) | 17 |
-| Settings (cross-project) | Chat backend CLI or API, Chat assistant model | 0, 17 |
+| Settings (cross-project) | Chat backend CLI or API, Chat assistant model, Chat input limit | 0, 8, 17 |
 | Settings (cross-project) | Data safety **SAFE MODE** or **TESTING MODE** | 17 |
 | Settings (cross-project) | Background Animation: Animate, Preview | 17 |
 | Settings (project) | **Backend** CLI or API | 0, 17 |
@@ -4697,7 +4721,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Engine Check lane | **Prev**, **Next**, **Yes (Y)**, **No (N)**, "What was wrong?", **Commit the correction**, **Leave uncorrected** | 3a |
 | Engine Check lane | **Put it back into review**, **Confirm thrown out**, **Keep it as a problem** | 3a |
 | Engine Check lane | **Open Settings**, **Engine Check report (operator only)** | 3a |
-| Settings lane | Stage model selects (Scan, Calibration, Group review, Fix, Finder model, Rule fit, Duplicate check, Clone judge) | 3b |
+| Settings lane | Stage model selects (Scan, Calibration, Group review, Fix, Finder model, Rule fit, Duplicate check, Clone judge, Chat) | 3b, 8 |
 | Settings lane | **Finder** select | 3b |
 | Settings lane | Rate per 1,000 lines, Floor, May exceed the budget, **Apply** | 3a |
 | Settings lane | **Sample size per run** | 3a |
