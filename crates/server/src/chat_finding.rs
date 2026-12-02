@@ -349,7 +349,9 @@ pub(crate) async fn finding_route(
                 wide_window(&f.path, &text, f.line)
             }),
     };
-    let corpus = crate::routes::load_review_corpus_strict().await.ok();
+    let corpus = crate::routes::load_review_corpus_strict(&state, &id, Some(latest.id.as_str()))
+        .await
+        .ok();
     let rule = corpus.as_ref().and_then(|c| c.get_by_id(&f.rule_id));
     let decisions = state.decisions.active(&id);
     let Some(text) = focused_context(&reviewed, &q.key, rule, &decisions, window.as_ref()) else {

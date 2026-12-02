@@ -130,9 +130,9 @@ fn reviewed_with(rule_id: &str) -> (ReviewedReport, String) {
 
 #[tokio::test]
 async fn the_focused_context_carries_the_rule_text_and_the_wide_code_window() {
-    let corpus = crate::routes::load_review_corpus_strict()
-        .await
-        .expect("the rule corpus");
+    let (corpus, errs) =
+        camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errs.is_empty(), "the shipped rule corpus reads: {errs:?}");
     let rule = corpus
         .iter()
         .find(|r| !r.options.is_empty() && !r.sources.is_empty() && r.decision_why.is_some())
