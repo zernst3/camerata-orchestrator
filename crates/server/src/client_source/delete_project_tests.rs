@@ -230,6 +230,7 @@ fn seed(
         engine_version: "9.9.9".to_string(),
         pin: None,
         reruns: Vec::new(),
+        released_seal: None,
         restarted_from: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
@@ -1558,6 +1559,7 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         engine_version: "9.9.9".to_string(),
         pin: None,
         reruns: Vec::new(),
+        released_seal: None,
         restarted_from: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {

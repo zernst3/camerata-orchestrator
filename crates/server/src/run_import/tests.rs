@@ -1015,29 +1015,107 @@ fn a_first_import_with_no_prior_decisions_is_unaffected() {
     assert!(!done.already_imported);
 }
 
+/// Changed on purpose (#646, PO ruling 2026-11-30): a rechecked run used to be refused over an
+/// inspection already exported from the app. The exported inspection now stays frozen as released
+/// (#417) and the rechecked report is added as a NEW inspection beside it. The reviewer's
+/// decisions carry over to it by site key, so only its new row needs a decision, and the held
+/// count says so.
 #[test]
-fn a_rechecked_run_is_not_imported_over_an_inspection_already_exported_from_the_app() {
+fn a_rechecked_run_is_imported_beside_an_inspection_already_exported_from_the_app() {
     let first = held_folder(&held_record_json(RUN), fixture_report());
     let app = app();
-    import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let done = import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    let critical = app
+        .state
+        .inspections
+        .latest(&app.project_id)
+        .unwrap()
+        .report
+        .findings
+        .iter()
+        .find(|f| f.severity == "critical")
+        .map(|f| f.site_key.clone())
+        .unwrap();
+    decide(&app, &critical, crate::decisions::DecisionState::Confirmed);
+    let package = crate::inspections::PackageRecord {
+        generated_at: "2026-11-29T00:00:00Z".to_string(),
+        zip_sha256: "00".to_string(),
+        manifest_json: serde_json::Value::Null,
+    };
     app.state
         .inspections
-        .set_package(
-            &app.project_id,
-            crate::inspections::PackageRecord {
-                generated_at: "2026-11-29T00:00:00Z".to_string(),
-                zip_sha256: "00".to_string(),
-                manifest_json: serde_json::Value::Null,
-            },
-        )
+        .set_package(&app.project_id, package.clone())
         .unwrap();
-    let before = store_bytes(&app);
+    let packaged =
+        serde_json::to_value(app.state.inspections.list(&app.project_id)[0].clone()).unwrap();
+    // The same run rechecked on a newer build: the same rows and one new critical row.
     let mut again = fixture_report();
+    again.findings.push(row(
+        "SEC-NO-HARDCODED-SECRETS-1",
+        "vendor/acme-lib/index.js",
+        4,
+        "critical",
+    ));
     rechecked(&mut again, "2026-11-29T09:00:00Z");
     let second = held_folder(&held_record_json(RUN), again);
-    let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
-    assert_eq!(r.code(), "already_exported");
-    assert_eq!(store_bytes(&app), before);
+    let redone = import_cli_run(&app.state, &request(&second.dir)).expect("imported beside");
+    assert!(!redone.already_imported);
+    assert_ne!(redone.entry_id, done.entry_id, "a new inspection");
+    // Newest first.
+    let entries = app.state.inspections.list(&app.project_id);
+    assert_eq!(entries.len(), 2, "the packaged one and the new one");
+    assert_eq!(entries[0].id, redone.entry_id);
+    assert_eq!(
+        serde_json::to_value(entries[1].clone()).unwrap(),
+        packaged,
+        "the packaged inspection is untouched"
+    );
+    assert_eq!(entries[1].package.as_ref(), Some(&package));
+    assert!(entries[0].package.is_none());
+    // Held count: the decision carried over by site key, so only the new row needs one.
+    let sealed = entries[0].report.clone().seal();
+    let reviewed = crate::reviewed_for_export(
+        &app.state,
+        &app.project_id,
+        &sealed,
+        &std::collections::HashMap::new(),
+    );
+    let held: Vec<&str> =
+        crate::release_gate::needs_decision::undecided(&sealed.findings, &reviewed)
+            .map(|(f, _)| f.path.as_str())
+            .collect();
+    assert_eq!(
+        held,
+        ["vendor/acme-lib/index.js"],
+        "only the new row is held"
+    );
+    // The same report again changes nothing.
+    let third = import_cli_run(&app.state, &request(&second.dir)).unwrap();
+    assert!(third.already_imported);
+    assert_eq!(third.entry_id, redone.entry_id);
+}
+
+/// A second export of one inspection never overwrites the record of the first (#646): it moves to
+/// the earlier packages.
+#[test]
+fn a_package_record_is_never_overwritten() {
+    let folder = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    import_cli_run(&app.state, &request(&folder.dir)).unwrap();
+    let record = |sha: &str| crate::inspections::PackageRecord {
+        generated_at: "2026-11-29T00:00:00Z".to_string(),
+        zip_sha256: sha.to_string(),
+        manifest_json: serde_json::Value::Null,
+    };
+    for sha in ["aa", "bb"] {
+        app.state
+            .inspections
+            .set_package(&app.project_id, record(sha))
+            .unwrap();
+    }
+    let entry = app.state.inspections.latest(&app.project_id).unwrap();
+    assert_eq!(entry.package, Some(record("bb")));
+    assert_eq!(entry.earlier_packages, [record("aa")]);
 }
 
 // ── Reviewer work is carried exactly or the re-import is refused ────────────────────────────

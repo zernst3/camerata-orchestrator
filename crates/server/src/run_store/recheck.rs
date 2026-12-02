@@ -24,6 +24,13 @@
 //! accounting adds up, and "How this was done" names the classes of file searched.
 //!
 //! Both builds are recorded in the run, the ledger and "How this was done" ([`RerunRecord`]).
+//!
+//! A COMPLETE saved run is rechecked too (#646), for the deterministic checks only: it asks no
+//! model unless the operator gives `--judge-rule-fits`, and [`prepare`] refuses it before anything
+//! runs when a stage would need a call. Its report becomes a new sealed version that names the
+//! version it replaces ([`ReportVersion`]); a recheck that changes nothing makes none
+//! ([`Rechecked::unchanged`]). The caller keeps the earlier report under its seal
+//! ([`super::keep_report_version`]) before it replaces it, and never writes over a released package.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -34,11 +41,11 @@ use camerata_checks::clone_rules::CloneRule;
 
 use super::engine_pin::{
     check_pin_for_rerun, client_start_refusal, EnginePin, RecheckDetail, RedoHow, RedonePart,
-    RerunRecord, SecretSearchRedone,
+    ReportVersion, RerunRecord, SecretSearchRedone,
 };
 use super::{
-    check_repo_trees, decode_seed, read_record, runs_dir, tree_state, RunOrigin, RunStatus,
-    RunStore, REPORT_FILE,
+    check_repo_trees, decode_seed, read_record, runs_dir, tree_state, RunOrigin, RunStore,
+    REPORT_FILE,
 };
 use crate::ai_audit::{FailedPass, FailureClass};
 use crate::llm::LlmPort;
@@ -118,6 +125,13 @@ pub struct Rechecked {
     pub record: RerunRecord,
     /// Plain lines for the operator: what was redone and how.
     pub lines: Vec<String>,
+    /// A recheck of a complete run (#646) that changed nothing in the report but the record of
+    /// the recheck itself: no new version is written. Always false for any other run.
+    pub unchanged: bool,
+    /// The seal of the released report to keep under its seal ([`super::keep_report_version`])
+    /// before the report is replaced (#646). `None` when there is none, or when the saved report
+    /// is a version not yet released (the released one was kept when that version replaced it).
+    pub keep_released: Option<String>,
 }
 
 /// The ledger fields the first build's own pipeline adds or recomputes AFTER it saved the ledger
@@ -141,6 +155,18 @@ fn without_sealed_later(mut v: serde_json::Value) -> serde_json::Value {
         for key in SEALED_LATER {
             o.remove(key);
         }
+    }
+    v
+}
+
+/// A report as JSON without the record of the recheck that made it (`ledger.rerun`): what a
+/// recheck of a complete run compares to tell whether it changed anything (#646).
+fn without_rerun(mut v: serde_json::Value) -> serde_json::Value {
+    if let Some(ledger) = v
+        .get_mut("ledger")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        ledger.remove("rerun");
     }
     v
 }
@@ -357,6 +383,13 @@ struct Prepared {
     parts: Vec<PartPlan>,
     judge_model: String,
     secret: SecretStep,
+    /// For a run a client holds a package from (#646): the version the recheck's report would
+    /// be, naming the released version it replaces.
+    replaces: Option<ReportVersion>,
+    /// The saved report is the released one (#646): a changed report is a new version, and the
+    /// released report is kept under its seal before it is replaced. False when the saved report
+    /// is a version not yet released, whose number, seal and date are carried forward.
+    saved_is_released: bool,
 }
 
 /// What the recheck does about the secret search over files the inspection never reads.
@@ -427,19 +460,11 @@ async fn prepare(
         )
         .len()
     };
-    // A complete run is finished, with one exception (#616): finder-named ids nobody has judged
-    // (a run completed before rule fit existed) are work `--judge-rule-fits` can still do.
-    let ids_left_to_judge =
-        |report: &ScanReport| inputs.judge_rule_fits && undecided_ids(report) > 0;
-    if record.status == RunStatus::Complete
-        && !load_saved_report(&runs_dir().join(run_id), inputs.ledger_file)
-            .is_ok_and(|report| ids_left_to_judge(&report))
-    {
-        return Err(RecheckError::AlreadyComplete(format!(
-            "run {run_id} is already complete: every part is done and the export was written, so \
-             there is nothing to recheck"
-        )));
-    }
+    // A complete run (#646) is rechecked for the deterministic checks only: it never asks a model
+    // unless the operator gives `--judge-rule-fits` (#616), and it is refused below, before
+    // anything runs, when any stage would need a call. A run left running by a killed recheck of
+    // a complete run is still complete.
+    let complete = record.settled_complete();
     // A client inspection is exported only from a build that can be named exactly.
     if let Some(why) = client_start_refusal(inputs.client_engagement, &inputs.pin.build) {
         return refused(why);
@@ -474,7 +499,24 @@ async fn prepare(
     // Finder-named ids nothing has settled are work too (#616): with `--judge-rule-fits` the
     // judge is asked; without it the recheck records them not judged, so the run says it is held.
     let undecided = undecided_ids(&report);
-    if report.incomplete_reasons().is_empty()
+    // A complete run with finder-named ids nobody judged is not complete (#646): only the judge,
+    // a model call, can finish them, and a plain recheck of a complete run asks nothing.
+    if complete && undecided > 0 && !inputs.judge_rule_fits {
+        return refused(format!(
+            "run {run_id} is complete, but {undecided} finder-named id(s) have no rule fit \
+             decision, and only the rule fit judge (a model call) can decide them. A recheck of a \
+             complete run makes no model call unless --judge-rule-fits is given. Nothing was asked \
+             and nothing was written."
+        ));
+    }
+    if complete && undecided > 0 && !llm_available {
+        return refused(
+            "no model is available to ask the rule fit judge. Nothing was asked and nothing was \
+             written.",
+        );
+    }
+    if !complete
+        && report.incomplete_reasons().is_empty()
         && record.incomplete_reasons.is_empty()
         && !record.export_held()
         && !record.export_part_failed_alone()
@@ -638,6 +680,15 @@ async fn prepare(
         .iter()
         .flat_map(|p| p.plan.unread().map(move |b| (&p.plan, b)))
         .collect();
+    // A complete run's recheck never asks the clone judge again (#646).
+    if complete && !unread.is_empty() {
+        return refused(format!(
+            "run {run_id} is complete, and {} clone check part(s) could be settled only by asking \
+             the model again. A recheck of a complete run makes no such call. Nothing was asked \
+             and nothing was written.",
+            unread.len()
+        ));
+    }
     if !unread.is_empty() {
         let max = match inputs.reask {
             ReaskFlag::Off => {
@@ -691,6 +742,65 @@ async fn prepare(
         }
     }
     drop(unread);
+    // The rule fit judge on a complete run (#646): the estimate is said before any call.
+    if complete && undecided > 0 {
+        if let Some(say) = announce.as_mut() {
+            let mut block = report.ledger.rule_fit().clone();
+            let to_judge = crate::rule_fit::settle_by_engine(
+                &report.findings,
+                &mut block,
+                inputs.corpus,
+                inputs.selected,
+                Some(&report.ledger),
+            );
+            say(&format!(
+                "{}. This run is complete, and --judge-rule-fits sends these model calls now; \
+                 the run record will note them.\n",
+                crate::rule_fit::judge::plan_line(to_judge.len(), &block)
+            ));
+        }
+    }
+    // The version this recheck would make when a client holds a package from the run (#646),
+    // decided from what outlives a recheck that ended held ([`super::RunRecord::released_seal`]),
+    // never the status alone. While the saved report is the released one, a changed report is a
+    // new version replacing it, dated as that version was dated. Once a recheck that ended held
+    // or refused replaced it, the saved report is a version not yet released: its number, the
+    // seal and the date it replaces are carried forward, since the report the client holds has
+    // not changed.
+    let mut saved_is_released = false;
+    let replaces = if record.has_released_package() {
+        let bytes = std::fs::read(run_dir.join(REPORT_FILE)).map_err(|e| {
+            RecheckError::Refused(format!("the saved report could not be read: {e}"))
+        })?;
+        let current = super::report_seal(&bytes);
+        let released = match (&record.released_seal, complete) {
+            (Some(seal), false) => seal.clone(),
+            _ => current.clone(),
+        };
+        let saved_version = report.ledger.rerun().and_then(|r| r.version.clone());
+        if released == current {
+            saved_is_released = true;
+            Some(ReportVersion {
+                number: saved_version.as_ref().map_or(1, |v| v.number) + 1,
+                replaces_seal: current,
+                replaces_dated: crate::report_export::version_dates(&report).dated,
+                dated: String::new(),
+            })
+        } else {
+            match saved_version {
+                Some(v) if v.replaces_seal == released => Some(v),
+                _ => {
+                    return refused(format!(
+                        "run {run_id} released a package, and its saved report is neither the \
+                         released one nor a version made from it. Nothing was asked and nothing \
+                         was written."
+                    ))
+                }
+            }
+        }
+    } else {
+        None
+    };
     let secret = plan_secret_search(inputs, &record, &report).await;
     Ok(Prepared {
         record,
@@ -700,6 +810,8 @@ async fn prepare(
         parts,
         judge_model,
         secret,
+        replaces,
+        saved_is_released,
     })
 }
 
@@ -871,7 +983,17 @@ pub async fn recheck_saved_run(
         parts,
         judge_model,
         secret,
+        replaces,
+        saved_is_released,
     } = prepare(inputs, llm.is_some(), Some(announce)).await?;
+    // A complete run's report before the recheck, to tell whether the recheck changed anything
+    // (#646): a recheck that changes nothing makes no new version.
+    let complete = record.settled_complete();
+    let before = complete.then(|| without_rerun(serde_json::to_value(&report).unwrap_or_default()));
+    let keep_released = replaces
+        .as_ref()
+        .filter(|_| saved_is_released)
+        .map(|v| v.replaces_seal.clone());
 
     // From here the run is opened (its lock held) and every way out finishes it.
     let run_json_before = std::fs::read(run_dir.join("run.json"))
@@ -1165,6 +1287,16 @@ pub async fn recheck_saved_run(
         }
     };
     lines.push(fit.line());
+    detail.rule_fit_calls = fit.calls;
+    // The calls are on the run's record however the command ends from here, a refusal included
+    // (#646): the rest of a refused recheck is put back, this note is not.
+    if fit.calls > 0 {
+        store.keep_note(&format!(
+            "Recheck of a saved run: it made {} model call(s) to the rule fit judge \
+             (--judge-rule-fits).",
+            fit.calls
+        ));
+    }
     // The scan settles tool causes after its last row-adding stage, over the whole report.
     crate::settle_tool_causes(&mut report, inputs.corpus);
     // A development-only advisory is lowered from the clone's manifests and lockfiles, with no
@@ -1173,14 +1305,37 @@ pub async fn recheck_saved_run(
     crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, inputs.sources);
     run_integrity_checks(&mut report);
 
-    let record_of_rerun = RerunRecord::for_recheck(&saved_pin.build, &inputs.pin.build, detail);
+    let mut record_of_rerun = RerunRecord::for_recheck(&saved_pin.build, &inputs.pin.build, detail);
+    // This version is dated the moment it is sealed (#720).
+    record_of_rerun.version = replaces.map(|v| ReportVersion {
+        dated: crate::report_export::version_date_now(),
+        ..v
+    });
     report.ledger.record_rerun(record_of_rerun.clone());
     let sealed = report.seal();
+    let unchanged = before.is_some_and(|before| {
+        before == without_rerun(serde_json::to_value(&sealed).unwrap_or_default())
+    });
+    if let Some(v) = &record_of_rerun.version {
+        lines.push(if unchanged {
+            "complete run: this build changed nothing in the report, so no new version is \
+             written and the saved report stays as it is"
+                .to_string()
+        } else {
+            format!(
+                "complete run: the report is sealed as version {}; the version it replaces is \
+                 kept beside it, and a package already released from the run stays as released",
+                v.number
+            )
+        });
+    }
     Ok(Rechecked {
         report: sealed,
         store,
         record: record_of_rerun,
         lines,
+        unchanged,
+        keep_released,
     })
 }
 
@@ -1205,8 +1360,17 @@ pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, Rechec
         parts,
         run_dir: _,
         secret,
+        replaces,
         ..
     } = prepared;
+    if let Some(v) = &replaces {
+        out.push_str(&format!(
+            "complete run: deterministic checks only; if the report changes it is sealed as \
+             version {}, the earlier version is kept, a package already released stays as \
+             released, and a new export needs a file name that does not exist yet\n",
+            v.number
+        ));
+    }
     for line in secret_lines(&secret, false) {
         out.push_str(&line);
         out.push('\n');

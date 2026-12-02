@@ -448,6 +448,10 @@ fn assert_no_advisory_in(path: &Path) {
 /// Keys that describe the run, not the findings: when it ran, what it cost, which attempt.
 const RUN_METADATA: &[&str] = &[
     "generated_at",
+    // The report version's dates (#720): version 1 is dated its inspection date, a run time.
+    "version_dated",
+    "report_version_dated",
+    "inspection_date",
     "sha256",
     "short_sha",
     "size_bytes",
