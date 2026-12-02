@@ -4665,6 +4665,11 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
 * Every model call is retried inside the transport (`crates/llm/src/retry.rs`). What is left after
   the retries is a failure with a class (`camerata_llm::failure::FailureClass`): `transport`,
   `auth_or_billing`, `content`, `spend_limit`, `outage_stop`, `io` or `rate_limited`.
+* A status code in error text (401, 403, 429, 500 and the rest) counts only as a whole number
+  outside a URL: no digit right before or after it, and nothing inside `http://` or `https://`
+  text. A random port or a request id that contains "403" is not an auth error. Where the error
+  carries the real HTTP status (a typed failure), the status decides, and the fallback chain
+  reads the text only without one (`is_retryable_for_chain_error`, `failure::mentions_code`).
 * `transport` and `rate_limited` parts get one more try at the end of their stage. A `content`
   failure (the model answered and the answer was unusable) is never sent again unchanged. Each
   stage changes the request in its own rounds instead.

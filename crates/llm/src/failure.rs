@@ -365,7 +365,7 @@ pub fn is_overloaded(e: &anyhow::Error) -> bool {
 
 fn text_says_overloaded(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower.contains("overloaded") || lower.contains("529")
+    lower.contains("overloaded") || mentions_code(&lower, "529")
 }
 
 /// The text the provider put in an error response body: `(error type, message)`.
@@ -447,9 +447,79 @@ pub fn classify_http(status: u16, error_type: Option<&str>, message: &str) -> (F
     (FailureClass::Content, false)
 }
 
+/// `text` with every URL (`http://` or `https://` up to the next whitespace or closing bracket)
+/// blanked out, so a port or a path in a URL is never read as an HTTP status.
+pub fn without_urls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let http = rest.find("http://");
+        let https = rest.find("https://");
+        let start = match (http, https) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => break,
+        };
+        out.push_str(&rest[..start]);
+        out.push(' ');
+        let url = &rest[start..];
+        // An IPv6 host (`http://[::1]:8080/`) keeps its brackets: skip past the `]` first.
+        let scheme = if url.starts_with("https://") { 8 } else { 7 };
+        let host_from = if url[scheme..].starts_with('[') {
+            url.find(']').map_or(scheme, |i| i + 1)
+        } else {
+            scheme
+        };
+        let end = url[host_from..]
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>' | '"' | '\'' | ',')
+            })
+            .map_or(url.len(), |i| host_from + i);
+        rest = &url[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether `text` carries `code` as a whole number outside every URL: no ASCII digit right before
+/// or after it. A port (`:40311`), a request id or a byte count that merely contains the digits
+/// is not a status. Case is the caller's business (the digits have none).
+pub fn mentions_code(text: &str, code: &str) -> bool {
+    mentions_whole_number(&without_urls(text), code)
+}
+
+fn mentions_whole_number(text: &str, code: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices(code).any(|(i, _)| {
+        let before = i.checked_sub(1).map(|j| bytes[j]);
+        let after = bytes.get(i + code.len()).copied();
+        if before.is_some_and(|b| b.is_ascii_digit()) || after.is_some_and(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        // A decimal ("took 1.403s", "403.5") or a measured count ("after 401 ms") is not a status.
+        let digit_at =
+            |j: Option<usize>| j.and_then(|j| bytes.get(j)).is_some_and(u8::is_ascii_digit);
+        if before == Some(b'.') && digit_at(i.checked_sub(2)) {
+            return false;
+        }
+        let tail = &text[i + code.len()..];
+        if tail.starts_with('.') && digit_at(Some(i + code.len() + 1)) {
+            return false;
+        }
+        let unit = tail.trim_start_matches(' ');
+        let word_end = |w: &str| {
+            unit.strip_prefix(w)
+                .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        };
+        !(word_end("ms") || word_end("s"))
+    })
+}
+
 /// Whether `lower` carries one of `codes` as an HTTP status: after "http", "status" or "error",
 /// or followed by a reason phrase. A bare number in the text (a token count, an id) does not count.
 fn mentions_status(lower: &str, codes: &[&str]) -> bool {
+    let lower = &without_urls(lower);
     const PREFIXES: [&str; 6] = [
         "http ",
         "status ",
@@ -469,8 +539,14 @@ fn mentions_status(lower: &str, codes: &[&str]) -> bool {
         " rate limit",
     ];
     codes.iter().any(|c| {
-        PREFIXES.iter().any(|p| lower.contains(&format!("{p}{c}")))
-            || PHRASES.iter().any(|p| lower.contains(&format!("{c}{p}")))
+        // The digits sit at one end of each needle, so the digit check on the whole needle
+        // is the check on the code itself; the other end is a letter or a space.
+        PREFIXES
+            .iter()
+            .any(|p| mentions_whole_number(lower, &format!("{p}{c}")))
+            || PHRASES
+                .iter()
+                .any(|p| mentions_whole_number(lower, &format!("{c}{p}")))
     })
 }
 
@@ -587,6 +663,60 @@ pub fn attempts_of(e: &anyhow::Error) -> Vec<AttemptRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_counts_only_as_a_whole_number_outside_a_url() {
+        assert!(mentions_code("http 403", "403"));
+        assert!(mentions_code("403", "403"));
+        assert!(mentions_code("(403)", "403"));
+        assert!(!mentions_code("port 40311", "403"));
+        assert!(!mentions_code("id 1403", "403"));
+        assert!(!mentions_code("see http://127.0.0.1:403/x here", "403"));
+        assert!(!mentions_code("see (https://h/403) here", "403"));
+        assert!(mentions_code("see http://h/x then 403", "403"));
+        assert_eq!(without_urls("a http://h:1/x b"), "a   b");
+    }
+
+    #[test]
+    fn a_url_in_a_json_body_ends_at_its_quote_or_comma() {
+        for code in ["403", "429"] {
+            let body = format!(r#"{{"url":"https://x/y","status":{code}}}"#);
+            assert!(mentions_code(&body, code), "{body}");
+            let body = format!("{{'url':'http://x/y','status':{code}}}");
+            assert!(mentions_code(&body, code), "{body}");
+            let body = format!("see http://x/y, then {code}");
+            assert!(mentions_code(&body, code), "{body}");
+        }
+    }
+
+    #[test]
+    fn an_ipv6_url_is_one_url_with_its_path() {
+        assert!(!mentions_code("failed http://[::1]:8080/v1/403 now", "403"));
+        assert!(!mentions_code("failed (http://[::1]:403/) now", "403"));
+        assert!(mentions_code("failed http://[::1]:8080/ with 403", "403"));
+    }
+
+    #[test]
+    fn a_decimal_or_a_measured_count_is_not_a_status() {
+        for t in [
+            "took 1.403s",
+            "took 403.5 s",
+            "after 401 ms",
+            "after 429ms",
+            "waited 503 s",
+        ] {
+            let code = t
+                .chars()
+                .filter(char::is_ascii_digit)
+                .take(3)
+                .collect::<String>();
+            assert!(!mentions_code(t, &code), "{t}");
+        }
+        assert!(mentions_code("HTTP 403 seen", "403"));
+        assert!(mentions_code("status 503 sorry", "503"));
+        assert!(mentions_code("error 429.", "429"));
+        assert!(mentions_code("got 403 so stop", "403"));
+    }
 
     #[test]
     fn classes_serialize_as_snake_case_and_default_to_content() {
