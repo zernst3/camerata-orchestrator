@@ -73,6 +73,7 @@ pub(super) fn card(line: usize, checked: bool, window: Option<PaneContext>) -> S
         focused: line == 10,
         snippet: format!("stored {line}"),
         window,
+        ask: crate::cockpit::ask::AskTarget::default(),
     }
 }
 

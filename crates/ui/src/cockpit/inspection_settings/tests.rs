@@ -69,7 +69,8 @@ fn the_opus_recipe_shows_in_the_designed_row_order_with_its_values_selected() {
             "Fix model",
             "Rule fit model",
             "Duplicate check model",
-            "Clone judge model"
+            "Clone judge model",
+            "Chat model"
         ]
     );
     assert!(select_of(&html, "is-model-finder").contains("value=\"agent\" selected"));
@@ -117,7 +118,8 @@ fn the_engine_finder_shows_scan_and_calibration_and_not_the_finder_model() {
             "Fix model",
             "Rule fit model",
             "Duplicate check model",
-            "Clone judge model"
+            "Clone judge model",
+            "Chat model"
         ]
     );
     assert!(
@@ -171,7 +173,8 @@ fn the_words_are_the_new_ones_and_the_old_labels_are_gone() {
 #[test]
 fn the_hidden_rows_show_marked_as_not_used_after_the_reveal() {
     let html = page("hidden-rows-shown");
-    assert_eq!(row_order(&html).len(), 9, "{html}");
+    // Ten rows: the Chat model row (#454) joined the nine.
+    assert_eq!(row_order(&html).len(), 10, "{html}");
     assert!(html.contains("not used by the Agent finder"), "{html}");
     assert!(
         !html.contains("Show the 2 rows"),
@@ -535,7 +538,8 @@ async fn a_new_project_shows_the_recipe_with_no_run_and_no_inspection_result() {
             "Fix model",
             "Rule fit model",
             "Duplicate check model",
-            "Clone judge model"
+            "Clone judge model",
+            "Chat model"
         ],
         "{html}"
     );
@@ -610,7 +614,8 @@ async fn changing_the_finder_sends_one_write_and_redraws_the_rows_from_the_retur
             "Fix model",
             "Rule fit model",
             "Duplicate check model",
-            "Clone judge model"
+            "Clone judge model",
+            "Chat model"
         ],
         "{html}"
     );

@@ -48,11 +48,13 @@ pub enum Stage {
     DuplicateCheck,
     /// The clone judge's model.
     CloneJudge,
+    /// The chat assistant's model while the project is open (#454).
+    Chat,
 }
 
 impl Stage {
     /// Every row in the order the screen shows them.
-    pub const ALL: [Stage; 9] = [
+    pub const ALL: [Stage; 10] = [
         Stage::Finder,
         Stage::FinderModel,
         Stage::Scan,
@@ -62,6 +64,7 @@ impl Stage {
         Stage::RuleFit,
         Stage::DuplicateCheck,
         Stage::CloneJudge,
+        Stage::Chat,
     ];
 
     /// The `step` the step-models route takes for this row.
@@ -76,6 +79,7 @@ impl Stage {
             Stage::RuleFit => "rule_fit",
             Stage::DuplicateCheck => "duplicate_check",
             Stage::CloneJudge => "clone_judge",
+            Stage::Chat => "chat",
         }
     }
 
@@ -91,6 +95,7 @@ impl Stage {
             Stage::RuleFit => "Rule fit model",
             Stage::DuplicateCheck => "Duplicate check model",
             Stage::CloneJudge => "Clone judge model",
+            Stage::Chat => "Chat model",
         }
     }
 
@@ -105,12 +110,18 @@ impl Stage {
             Stage::RuleFit => Some(RULE_FIT_DEFAULT_MODEL),
             Stage::DuplicateCheck => Some(DUP_CHECK_DEFAULT_MODEL),
             Stage::CloneJudge => Some(CLONE_JUDGE_DEFAULT_MODEL),
+            // Unset, the chat uses the app's chat model ([`Stage::unset_option`] says so), and
+            // only then this floor.
+            Stage::Chat => Some(DEFAULT_MODEL),
             Stage::Finder | Stage::Scan | Stage::Calibration => None,
         }
     }
 
     /// The first option of a row that can be unset: "(not set: Claude Opus 5.5)".
     pub fn unset_option(self) -> Option<String> {
+        if self == Stage::Chat {
+            return Some("(not set: the app's chat model)".to_string());
+        }
         self.unset_default()
             .map(|id| format!("(not set: {})", model_display_name(id)))
     }
@@ -141,6 +152,11 @@ impl Stage {
             }
             Stage::DuplicateCheck => "Asks whether two write-ups are the same problem.".to_string(),
             Stage::CloneJudge => "Used only when a clone rule is selected.".to_string(),
+            Stage::Chat => format!(
+                "Answers the reviewer's questions in the chat while this project is open. Not \
+                 set: the app's chat model, else {}.",
+                model_display_name(DEFAULT_MODEL)
+            ),
         }
     }
 
@@ -179,6 +195,7 @@ pub struct InspectionValues {
     pub rule_fit: String,
     pub duplicate_check: String,
     pub clone_judge: String,
+    pub chat: String,
     pub backend: ProjectBackend,
     pub client_engagement: bool,
 }
@@ -201,6 +218,7 @@ impl InspectionValues {
             rule_fit: review.rule_fit_model.clone(),
             duplicate_check: review.dup_check_model.clone(),
             clone_judge: review.clone_judge_model.clone(),
+            chat: review.chat_model.clone(),
             backend,
             client_engagement,
         }
@@ -218,6 +236,7 @@ impl InspectionValues {
             Stage::RuleFit => &self.rule_fit,
             Stage::DuplicateCheck => &self.duplicate_check,
             Stage::CloneJudge => &self.clone_judge,
+            Stage::Chat => &self.chat,
         }
     }
 

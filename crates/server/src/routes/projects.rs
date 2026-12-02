@@ -809,8 +809,8 @@ pub(crate) fn clone_judge_model_of(project: &crate::project::Project) -> String 
 pub(crate) struct SetStepModelReq {
     /// The step key: `audit` | `calibration` | `fix` | `research_chat` | `story_authoring` |
     /// `decomposition` | `escalation` | `clarification` | `group_review`, `duplicate_check`,
-    /// `finder_model`, `clone_judge` and `finder` (all kept in the project's review settings, not
-    /// its step models).
+    /// `finder_model`, `clone_judge`, `rule_fit`, `chat` and `finder` (all kept in the project's
+    /// review settings, not its step models).
     pub(crate) step: String,
     /// The model id to bind (e.g. `claude-opus-5`). Blank is accepted for `fix`, `duplicate_check`,
     /// `finder_model` and `clone_judge`, where it clears the setting back to the default (see
@@ -903,6 +903,8 @@ enum ReviewModelStep {
     FinderModel,
     CloneJudge,
     RuleFit,
+    /// The chat assistant's model while the project is open (#454).
+    Chat,
 }
 
 impl ReviewModelStep {
@@ -912,14 +914,15 @@ impl ReviewModelStep {
             "finder_model" => Some(Self::FinderModel),
             "clone_judge" => Some(Self::CloneJudge),
             "rule_fit" => Some(Self::RuleFit),
+            "chat" => Some(Self::Chat),
             _ => None,
         }
     }
 }
 
 /// Set (or clear) one of the project's review-setting models: the possible-duplicate check
-/// (`duplicate_check`), the agent finder (`finder_model`), the clone judge (`clone_judge`) or the
-/// rule fit judge (`rule_fit`) on the step-models route. The other review settings are kept as they are. A blank model clears
+/// (`duplicate_check`), the agent finder (`finder_model`), the clone judge (`clone_judge`), the
+/// rule fit judge (`rule_fit`) or the chat assistant (`chat`, #454) on the step-models route. The other review settings are kept as they are. A blank model clears
 /// the setting, so the built-in default applies again.
 fn set_review_model(
     state: &AppState,
@@ -937,6 +940,7 @@ fn set_review_model(
         ReviewModelStep::FinderModel => settings.finder_model = model,
         ReviewModelStep::CloneJudge => settings.clone_judge_model = model,
         ReviewModelStep::RuleFit => settings.rule_fit_model = model,
+        ReviewModelStep::Chat => settings.chat_model = model,
     }
     match state.projects.set_review_settings(id, settings) {
         Some(Ok(p)) => Json(serde_json::json!({ "ok": true, "project": p })),

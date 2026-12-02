@@ -26,6 +26,11 @@ pub(crate) struct SettingsResp {
     /// to know the current posture to render correctly — e.g. greying unsafe rows).
     pub(crate) safe_mode: bool,
     pub(crate) pinned_provider: Option<String>,
+    /// The chat's per-question input limit in estimated tokens (#454): the stored value, else the
+    /// built-in default.
+    pub(crate) chat_input_token_cap: u64,
+    /// The built-in default of that limit, for the Settings field's hint.
+    pub(crate) chat_input_token_cap_default: u64,
 }
 
 /// The current app settings (incl. the workspace root), the global chat backend, and
@@ -40,7 +45,28 @@ pub(crate) async fn get_settings(State(state): State<AppState>) -> Json<Settings
         api_key_present: anthropic_api_key_present(state.credential_store.as_ref()),
         safe_mode: settings.provider_policy.safe_mode,
         pinned_provider: settings.provider_policy.pinned_provider,
+        chat_input_token_cap: state.settings.chat_input_token_cap(),
+        chat_input_token_cap_default: crate::settings::DEFAULT_CHAT_INPUT_TOKEN_CAP,
     })
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct ChatInputCapReq {
+    /// Estimated tokens per question; `null` or 0 restores the built-in default.
+    pub(crate) tokens: Option<u64>,
+}
+
+/// `POST /api/settings/chat-input-cap` — set (or clear back to the default) the chat's
+/// per-question input limit (#454). Answers the limit now in effect.
+pub(crate) async fn set_chat_input_cap(
+    State(state): State<AppState>,
+    Json(req): Json<ChatInputCapReq>,
+) -> Json<serde_json::Value> {
+    state.settings.set_chat_input_token_cap(req.tokens);
+    Json(serde_json::json!({
+        "ok": true,
+        "tokens": state.settings.chat_input_token_cap(),
+    }))
 }
 
 #[derive(serde::Deserialize)]

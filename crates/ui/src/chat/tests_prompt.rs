@@ -12,6 +12,7 @@ fn make_finding() -> FindingContext {
         detail: "Hardcoded password literal found.".to_string(),
         repo: "me/api".to_string(),
         project_id: "proj-16".to_string(),
+        ..FindingContext::default()
     }
 }
 
@@ -888,6 +889,7 @@ fn open_project(client: bool) -> OpenProject {
         id: "proj-16".into(),
         name: "Faktura Test".into(),
         client_engagement: client,
+        ..OpenProject::default()
     }
 }
 
@@ -1077,42 +1079,42 @@ fn no_ui_text_has_em_or_en_dashes() {
     );
     let mut texts: Vec<String> = ctx.rows().into_iter().map(|r| r.label).collect();
     texts.push(ctx.project_line());
-    texts.push(ctx.send_block(Some("cli")).unwrap_or_default());
+    let mut on_cli = project_ctx(None, None, None);
+    on_cli.project.backend = "cli".into();
+    let blocked = ChatContext::assemble(true, "R\n".into(), Some(on_cli), None, None, None);
+    texts.push(blocked.send_block().unwrap_or_default());
     texts.push(ChatContext::default().project_line());
     for t in texts {
         assert!(!t.contains('\u{2014}') && !t.contains('\u{2013}'), "{t}");
     }
 }
 
+/// #454: the block follows the PROJECT's backend (the rule its inspection follows), not the Chat
+/// backend setting, which only the project-less chat reads.
 #[test]
 fn send_is_blocked_only_for_a_client_project_on_the_cli() {
-    let client = ChatContext::assemble(
-        true,
-        "R\n".into(),
-        Some(project_ctx(None, None, None)),
-        None,
-        None,
-        None,
-    );
-    let why = client.send_block(Some("cli")).expect("blocked");
+    let with_backend = |client: bool, backend: &str| {
+        let mut ctx = project_ctx(None, None, None);
+        ctx.project.client_engagement = client;
+        ctx.project.backend = backend.to_string();
+        ChatContext::assemble(true, "R\n".into(), Some(ctx), None, None, None)
+    };
+    let why = with_backend(true, "cli").send_block().expect("blocked");
     assert!(
-        why.contains("client engagement") && why.contains("Chat backend"),
+        why.contains("client engagement") && why.contains("this project's Backend"),
         "{why}"
     );
-    assert_eq!(client.send_block(Some("api")), None);
+    assert_eq!(with_backend(true, "api").send_block(), None);
     assert_eq!(
-        client.send_block(None),
+        with_backend(true, "").send_block(),
         None,
         "unknown backend: the server decides"
     );
     // A non-client project on the CLI is allowed.
-    let mut mine = project_ctx(None, None, None);
-    mine.project.client_engagement = false;
-    let mine = ChatContext::assemble(true, "R\n".into(), Some(mine), None, None, None);
-    assert_eq!(mine.send_block(Some("cli")), None);
-    // Home screen with CLI is allowed.
+    assert_eq!(with_backend(false, "cli").send_block(), None);
+    // Home screen is allowed (no project, no lock).
     let home = ChatContext::assemble(false, "R\n".into(), None, None, None, None);
-    assert_eq!(home.send_block(Some("cli")), None);
+    assert_eq!(home.send_block(), None);
 }
 
 #[test]

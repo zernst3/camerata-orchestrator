@@ -17,6 +17,10 @@ use super::*;
 /// hiding it does not disturb the grouping.
 pub(in crate::cockpit) const RULE_GROUP_COLUMN: ColumnId = ColumnId("rule_group");
 
+/// The "Ask about this finding" column (#454). Its cell is a button drawn by the table's row
+/// renderer; the value is empty, so it is neither sorted nor filtered.
+pub(in crate::cockpit) const ASK_COLUMN: ColumnId = ColumnId("ask");
+
 /// THE RED FULL-ROW HIGHLIGHT, as a named predicate (design §9.5 — "the red full-row critical
 /// highlight stays").
 ///
@@ -253,6 +257,11 @@ pub(in crate::cockpit) fn finding_columns(
             CellValue::Text(f.snippet.clone())
         })
         .initial_width(380.0),
+        // #454: ask the chat about this row. The button is the row renderer's (`FindingsTable`).
+        ColumnDef::new(ASK_COLUMN, "Ask", |_f: &FindingView| {
+            CellValue::Text(String::new())
+        })
+        .initial_width(70.0),
         // The hidden rule-group key — the deviation sentence's delivery mechanism. See
         // `RULE_GROUP_COLUMN`. Not `.sortable()`, no `.filter(...)`: the curator never
         // interacts with it, and it is excluded from the rendered columns by

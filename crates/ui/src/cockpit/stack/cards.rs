@@ -120,6 +120,8 @@ pub(in crate::cockpit) struct StackCardView {
     /// The code around the line, when the batch endpoint answered for this card and the pane's
     /// gate accepted it.
     pub window: Option<PaneContext>,
+    /// What the card's "Ask about this finding" sends (#454).
+    pub ask: crate::cockpit::ask::AskTarget,
 }
 
 /// The cards of the current page. A card has a window only when `windows` holds one for its key
@@ -152,6 +154,7 @@ pub(in crate::cockpit) fn card_views(
                 focused: i == state.cursor(),
                 snippet: f.snippet.clone(),
                 window: windows.get(&key).cloned(),
+                ask: crate::cockpit::ask::AskTarget::of_finding(f),
             }
         })
         .collect()

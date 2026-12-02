@@ -79,7 +79,9 @@ fn shown_key(key: &str) -> String {
 }
 
 /// The holds of every row by site key, from the one hold function.
-fn holds_by_key(reviewed: &ReviewedReport) -> BTreeMap<String, Vec<(HoldReason, String)>> {
+pub(crate) fn holds_by_key(
+    reviewed: &ReviewedReport,
+) -> BTreeMap<String, Vec<(HoldReason, String)>> {
     crate::release_gate::holds::hold_set(reviewed).reasons
 }
 
@@ -149,7 +151,7 @@ fn code_window(text: &str, line: usize) -> Option<String> {
 }
 
 /// One row: a line that says what and where it is and what marks it, then the lines under it.
-fn row_block(
+pub(crate) fn row_block(
     f: &Finding,
     holds: &BTreeMap<String, Vec<(HoldReason, String)>>,
     code: Option<&str>,

@@ -431,6 +431,7 @@ fn QueueTable(
                 col { style: "width: 12%" }
                 col { style: "width: 11%" }
                 col { style: "width: 64px" }
+                col { style: "width: 56px" }
             }
             thead {
                 tr {
@@ -443,6 +444,7 @@ fn QueueTable(
                     th { "Stage 2 why" }
                     th { "Decision" }
                     th { class: "col-need", title: "Needed me", "Needed" }
+                    th { class: "col-ask", "Ask" }
                 }
             }
             tbody {
@@ -461,17 +463,17 @@ fn QueueTable(
                             },
                             OwnedEntry::Line(text) => rsx! {
                                 tr { key: "line-{i}", class: "queue-line",
-                                    td { colspan: "9", span { class: "queue-line-text", "{text}" } }
+                                    td { colspan: "10", span { class: "queue-line-text", "{text}" } }
                                 }
                             },
                             OwnedEntry::OverBand(text) => rsx! {
                                 tr { key: "over-{i}", class: "queue-over-band",
-                                    td { colspan: "9", span { class: "mark-over", "over" } " {text}" }
+                                    td { colspan: "10", span { class: "mark-over", "over" } " {text}" }
                                 }
                             },
                             OwnedEntry::BelowHeading(text) => rsx! {
                                 tr { key: "below-{i}", class: "queue-below-heading",
-                                    td { colspan: "9", "{text}" }
+                                    td { colspan: "10", "{text}" }
                                 }
                             },
                         }
@@ -515,6 +517,7 @@ fn QueueRowView(
     let checked = needed_me_checked(&row);
     let key_focus = row.candidate.key.clone();
     let key_need = row.candidate.key.clone();
+    let ask = crate::cockpit::ask::AskTarget::of_site(site);
     let node_id = row.node_path.last().map(|c| c.id.clone());
     let why = site
         .stage2
@@ -602,6 +605,10 @@ fn QueueRowView(
                         onchange: move |_| on_needed_me.call(key_need.clone()),
                     }
                 }
+            }
+            // #454: ask the chat about this row.
+            td { class: "col-ask",
+                crate::cockpit::ask::AskButton { target: ask }
             }
         }
     }

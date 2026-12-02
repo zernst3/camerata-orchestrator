@@ -133,22 +133,6 @@ pub(super) async fn fetch_app_chat_model() -> Option<String> {
         .filter(|m| !m.trim().is_empty() && !m.trim().eq_ignore_ascii_case("default"))
 }
 
-/// The Chat backend setting (`cli` or `api`) from `GET /api/settings`; `None` when unreachable.
-pub(super) async fn fetch_chat_backend() -> Option<String> {
-    #[derive(serde::Deserialize)]
-    struct BackendLite {
-        #[serde(default)]
-        chat_backend: Option<String>,
-    }
-    let s: BackendLite = reqwest::get(format!("{}/api/settings", crate::bff_base()))
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    s.chat_backend.filter(|b| !b.trim().is_empty())
-}
-
 /// Persist the app-level chat assistant model via `POST /api/settings/chat-model`. Best-effort.
 pub(super) async fn save_app_chat_model(model: &str) -> bool {
     let body = serde_json::json!({ "model": model });
@@ -161,14 +145,79 @@ pub(super) async fn save_app_chat_model(model: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Persist the operator's pick from the chat select. Only a real registry model is saved; the
-/// loading placeholder, "default" and ids the registry does not know are refused (returns false
-/// and posts nothing).
-pub(super) async fn persist_chat_choice(models: &Option<ModelsResp>, chosen: &str) -> bool {
+/// Persist a project's Chat model role (#454) via the step-models route the project's other model
+/// roles use (`step: "chat"`). Best-effort.
+pub(super) async fn save_project_chat_model(project_id: &str, model: &str) -> bool {
+    let body = serde_json::json!({ "step": "chat", "model": model });
+    let resp = reqwest::Client::new()
+        .post(format!(
+            "{}/api/projects/{project_id}/step-models",
+            crate::bff_base()
+        ))
+        .json(&body)
+        .send()
+        .await;
+    match resp {
+        Ok(r) if r.status().is_success() => r
+            .json::<serde_json::Value>()
+            .await
+            .is_ok_and(|v| v["ok"] == serde_json::json!(true)),
+        _ => false,
+    }
+}
+
+/// Persist the operator's pick from the chat select: while a project is open (`project` is its
+/// id) as that project's Chat model role, otherwise as the app-level chat model. Only a real
+/// registry model is saved; the loading placeholder, "default" and ids the registry does not
+/// know are refused (returns false and posts nothing).
+pub(super) async fn persist_chat_choice(
+    models: &Option<ModelsResp>,
+    chosen: &str,
+    project: Option<&str>,
+) -> bool {
     if !camerata_ui_core::models::is_registry_model(models, chosen) {
         return false;
     }
-    save_app_chat_model(chosen).await
+    match project.filter(|id| !id.trim().is_empty()) {
+        Some(id) => save_project_chat_model(id, chosen).await,
+        None => save_app_chat_model(chosen).await,
+    }
+}
+
+/// Read the focused context of one row (#454): `GET /api/projects/:id/chat/finding?key=<site
+/// key>`. The server reads the project's latest inspection, the rule's full text and a redacted
+/// window of the project's own clone. `Err` carries the server's reason, or what went wrong.
+pub(super) async fn fetch_focused_finding(
+    project_id: &str,
+    site_key: &str,
+) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Focused {
+        #[serde(default)]
+        text: String,
+    }
+    let resp = reqwest::Client::new()
+        .get(format!(
+            "{}/api/projects/{project_id}/chat/finding",
+            crate::bff_base()
+        ))
+        .query(&[("key", site_key)])
+        .send()
+        .await
+        .map_err(|_| "the server could not be reached".to_string())?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let message = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v["message"].as_str().map(str::to_string))
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| format!("the server answered {status}"));
+        return Err(message);
+    }
+    serde_json::from_str::<Focused>(&body)
+        .map(|f| f.text)
+        .map_err(|_| "the server's answer could not be read".to_string())
 }
 
 /// Capture a chat reply as a project-memory learning (#112): resolve the active project, then POST

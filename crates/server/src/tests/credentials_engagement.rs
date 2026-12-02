@@ -452,10 +452,11 @@ async fn the_cli_only_runs_are_refused_with_no_active_project() {
     );
 }
 
-/// H2 review: the chat assistant follows the chat backend setting, which may be `cli`. When
-/// the active project is a client engagement, a chat that would run on a backend the lock
-/// forbids is refused with the lock's message; the maintainer's own project is not locked,
-/// and neither is a chat with no active project (no client context).
+/// H2 review: when the chat names a client-engagement project, a chat that would run on a
+/// backend the lock forbids is refused with the lock's message; the maintainer's own project is
+/// not locked, and neither is a chat with no project (no client context). Since #454 the backend
+/// that decides is the PROJECT's own (the rule its inspection follows), not the Chat backend
+/// setting; `chat_ask_finding` covers that rule both ways.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_client_engagement_refuses_a_chat_on_the_cli_backend() {
@@ -469,6 +470,11 @@ async fn a_client_engagement_refuses_a_chat_on_the_cli_backend() {
 
     let p = state.projects.create("Client", vec![]).unwrap();
     assert!(p.client_engagement);
+    // #454: the project's own backend decides, so put the project itself on the cli.
+    let p = state
+        .projects
+        .set_backend(&p.id, crate::project::ProjectBackend::Cli)
+        .unwrap();
     let why = state
         .chat_llm_for(Some(&p))
         .expect_err("cli chat refused on client work");
@@ -495,14 +501,16 @@ async fn a_client_engagement_refuses_a_chat_on_the_cli_backend() {
         .unwrap()
         .contains("`cli` backend"));
 
-    // On the API backend the lock passes; off client work the cli chat passes.
-    state
-        .settings
-        .set_chat_backend(crate::project::ProjectBackend::Api);
+    // With the project on the API backend the lock passes; off client work the cli chat passes.
+    let p = state
+        .projects
+        .set_backend(&p.id, crate::project::ProjectBackend::Api)
+        .unwrap();
     assert!(state.chat_llm_for(Some(&p)).is_ok());
     state
-        .settings
-        .set_chat_backend(crate::project::ProjectBackend::Cli);
+        .projects
+        .set_backend(&p.id, crate::project::ProjectBackend::Cli)
+        .unwrap();
     state
         .projects
         .set_client_engagement(&p.id, false, false)
@@ -580,7 +588,12 @@ async fn a_phase_chat_without_a_project_id_is_refused_while_a_client_project_is_
             .unwrap();
         assert_eq!(resp.status(), StatusCode::CONFLICT, "{system}");
     }
-    // The same phase chat NAMING the client project is refused on the cli by the lock itself.
+    // The same phase chat NAMING the client project is refused on the cli by the lock itself
+    // (#454: the project's own backend is the one that decides).
+    state
+        .projects
+        .set_backend(&p.id, crate::project::ProjectBackend::Cli)
+        .unwrap();
     let named = chat_req(Some(&p.id), Some("=== STORY ===\nS-1\n"));
     let err = chat_lock(&state, &named, "").expect_err("client on cli");
     assert!(err.err.to_string().contains("`cli` backend"));
@@ -621,6 +634,11 @@ fn chat_naming_a_client_project_on_cli_is_refused() {
         .settings
         .set_chat_backend(crate::project::ProjectBackend::Cli);
     let p = state.projects.create("Client", vec![]).unwrap();
+    // #454: the project's own backend decides.
+    state
+        .projects
+        .set_backend(&p.id, crate::project::ProjectBackend::Cli)
+        .unwrap();
     let req = chat_req(Some(&p.id), None);
     let err = chat_lock(&state, &req, "").expect_err("refused");
     assert_eq!(err.status, StatusCode::CONFLICT);
@@ -637,6 +655,11 @@ fn chat_naming_a_non_client_project_on_cli_is_allowed() {
     state
         .projects
         .set_client_engagement(&p.id, false, false)
+        .unwrap();
+    // #454: the project's own backend decides.
+    state
+        .projects
+        .set_backend(&p.id, crate::project::ProjectBackend::Cli)
         .unwrap();
     let req = chat_req(Some(&p.id), Some("=== LAYER 3c: SCAN ===\n"));
     assert!(chat_lock(&state, &req, "").is_ok());
