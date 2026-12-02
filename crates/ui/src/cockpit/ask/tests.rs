@@ -332,3 +332,66 @@ async fn a_failed_focused_read_says_so_and_sends_nothing() {
         "nothing is sent without the row's context"
     );
 }
+
+// ── A late reply ─────────────────────────────────────────────────────────────────────────
+
+/// A reply still in flight for row A when the reviewer asks about row B is dropped: it never
+/// shows in B's conversation and never rides as history on B's next question.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_late_reply_for_one_row_never_lands_in_the_next_rows_chat() {
+    use super::test_support::ask_mark;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    const LATE: &str = "LATE-REPLY-ABOUT-ROW-A";
+    let stub = AskStub::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "text": LATE, "backend": "api" }))
+                .set_delay(std::time::Duration::from_millis(2500)),
+        )
+        .with_priority(1)
+        .mount(&stub.server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", stub.server.uri());
+    let row_a = AskTarget::of_finding(&flat_findings()[0]);
+    let row_b = AskTarget::of_finding(&flat_findings()[1]);
+    let mut page = AskPage::mount(StackRoot).await;
+
+    page.click(&ask_mark(&row_a)).await;
+    page.settle_until("Project open: Acme review", 3000).await;
+    page.settle(300).await;
+    page.ask_the_chat("Is row A reachable?").await;
+    assert_eq!(
+        stub.chat_posts().await.len(),
+        1,
+        "row A's question went out"
+    );
+
+    // Row B is asked about while row A's reply is still on its way; then the reply arrives.
+    page.click(&ask_mark(&row_b)).await;
+    page.settle(3500).await;
+    let html = page.html();
+    assert!(
+        !html.contains(LATE),
+        "row A's late reply landed in row B's conversation: {html}"
+    );
+
+    page.ask_the_chat("And row B?").await;
+    let posts = stub.chat_posts().await;
+    assert_eq!(posts.len(), 2, "row B's question went out: {posts:?}");
+    let history = posts[1]["history"].to_string();
+    assert!(
+        !history.contains(LATE) && !history.contains("Is row A reachable?"),
+        "row B's question carries row A's conversation: {history}"
+    );
+    assert!(
+        posts[1]["system"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&format!("Rule: {}", row_b.rule_id)),
+        "row B's question is about row B"
+    );
+}

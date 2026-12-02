@@ -261,6 +261,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     // avoid re-opening/re-clearing on unrelated re-renders. A new ask ("Ask about this finding"
     // on a row, #454) opens the panel on a fresh conversation focused on that row.
     let mut last_injected_finding = use_signal(|| Option::<String>::None);
+    // Bumped whenever the conversation is cleared (a new ask, New chat, leaving the project), so
+    // a reply still in flight when it happens is dropped instead of landing in the new (cleared)
+    // transcript, where it would also ride as history on the next question.
+    let mut generation = use_signal(|| 0u32);
     // The finding in scope for the current chat session. Set when a new finding is injected via
     // props; cleared when the user explicitly starts a new chat (which does not re-apply the
     // same ask: only the next click does).
@@ -272,6 +276,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                 last_injected_finding.set(Some(key));
                 open.set(true);
                 turns.write().clear();
+                *generation.write() += 1;
                 active_finding.set(Some(f.clone()));
             }
         }
@@ -314,9 +319,6 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     // transcript and the focused finding, whatever the state of the context fetch (every switch
     // from one project to another passes through the projects home). A failed or slow fetch
     // while the project stays open clears nothing.
-    // Bumped whenever the conversation is cleared, so a reply still in flight when it happens is
-    // dropped instead of landing in the new (cleared) transcript.
-    let mut generation = use_signal(|| 0u32);
     let mut was_open = use_signal(|| props.project_open);
     if was_open() != props.project_open {
         if was_open() && !props.project_open {
