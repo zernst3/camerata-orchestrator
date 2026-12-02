@@ -8139,10 +8139,10 @@ the origin and default branch, the tracked file list from the root and from a fo
 that drops a side branch's change, a mode change, a rename, a file removed and added again, a file
 under an LFS filter holding a pointer, a count asked from a folder inside the repository). Further
 fixtures cover a shallow copy (the count stops at the boundary and says partial), a submodule
-initialised and not and a linked worktree as the inspected folder. `client_source/rescan_diff_tests.rs`
+initialized and not and a linked worktree as the inspected folder. `client_source/rescan_diff_tests.rs`
 compares the delta rescan's changed files on added, deleted, renamed, mode-only and binary
 changes, a subfolder, paths with spaces, a staged file, a staged rename, an unstaged edit,
-untracked files and an ignored one. Git configuration is isolated on both sides
+untracked files and an ignored one. It also checks that the rescan refuses, and so the folder is read in full, for a submodule (an edit inside it under each `ignore` setting and `diff.ignoreSubmodules`, a submodule replaced by a file, a staged removal and a staged pointer move) and for an untracked nested repository. Git configuration is isolated on both sides
 (`test_git::isolated_git_config`: an empty home, no system configuration, no `GIT_CONFIG_*`
 variables), so a machine's global excludes file or LFS filter cannot change an answer. These tests
 need a system git to compare against: where none is installed they print `SKIPPED` and return

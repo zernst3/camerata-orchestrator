@@ -296,7 +296,9 @@ fn changed_paths_blocking(
                     entry.rela_path
                 ));
             }
-            // A submodule's working tree or pointer changed: its folder is one entry.
+            // A submodule's working tree or pointer changed: its folder is one entry. The index
+            // check above refuses any submodule first, so this arm and the submodule half of the
+            // next are a backstop, not the main guard.
             Item::IndexWorktree(WorktreeItem::Modification { entry, status, .. })
                 if entry.mode.is_submodule()
                     || matches!(

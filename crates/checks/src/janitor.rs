@@ -425,7 +425,11 @@ fn check_gitignore_status(path: &Path) -> GitIgnoreStatus {
     let Some(file_name) = path.file_name() else {
         return GitIgnoreStatus::Unverifiable("path has no file name".to_string());
     };
-    let repo = match gix::discover(parent) {
+    let parent = match crate::repo_path::absolute_for_gix(parent) {
+        Ok(parent) => parent,
+        Err(why) => return GitIgnoreStatus::Unverifiable(why),
+    };
+    let repo = match gix::discover(&parent) {
         Ok(repo) => repo,
         Err(e) => {
             return GitIgnoreStatus::Unverifiable(format!("not inside a git repository: {e}"))
@@ -435,7 +439,7 @@ fn check_gitignore_status(path: &Path) -> GitIgnoreStatus {
         return GitIgnoreStatus::Unverifiable("the repository has no working tree".to_string());
     };
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let Ok(relative_parent) = canonical(parent)
+    let Ok(relative_parent) = canonical(&parent)
         .strip_prefix(canonical(workdir))
         .map(Path::to_path_buf)
     else {
@@ -692,7 +696,8 @@ pub fn should_prune_shared_target(
 /// worktree an orphan.
 fn registered_worktree_paths(clone: &Path) -> Option<Vec<PathBuf>> {
     let canonical = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
-    let repo = gix::discover(clone).ok()?;
+    let clone = crate::repo_path::absolute_for_gix(clone).ok()?;
+    let repo = gix::discover(&clone).ok()?;
     let mut paths = Vec::new();
     if let Some(main) = repo.main_repo().ok()?.workdir() {
         paths.push(canonical(main.to_path_buf()));

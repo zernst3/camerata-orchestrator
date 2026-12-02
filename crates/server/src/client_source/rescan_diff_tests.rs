@@ -401,6 +401,7 @@ async fn a_staged_submodule_removal_is_an_error() {
 }
 
 /// A pointer moved inside the submodule and staged, not committed: an error.
+/// The index check refuses it first (the index holds a submodule); the HEAD-to-index arm is the backstop.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_staged_submodule_pointer_move_is_an_error() {

@@ -328,6 +328,8 @@ pub struct Stack {
     _proxy: Proxy,
     _server: Killed,
     _logs: tempfile::TempDir,
+    /// The folder the processes start in: it lives as long as they do.
+    _work: tempfile::TempDir,
     _serial: MutexGuard<'static, ()>,
 }
 
@@ -533,6 +535,7 @@ impl Stack {
             _proxy: proxy,
             _server: server_guard,
             _logs: logs,
+            _work: work,
             _serial: serial,
         };
         stack.tab.navigate_to(&page).expect("the page loads");

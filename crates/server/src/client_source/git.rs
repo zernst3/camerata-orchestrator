@@ -58,7 +58,10 @@ pub async fn read(dir: &Path, args: &[&str]) -> Option<String> {
 /// because another user owns it ("dubious ownership") is refused here too, so a read never
 /// reports more than git did.
 pub(crate) fn open_trusted(dir: &Path) -> Result<gix::Repository, String> {
-    let repo = gix::discover(dir)
+    // gitoxide reads the process's current folder; a path that is already absolute must not
+    // depend on it (a server started in a folder that was later removed still reads).
+    let dir = camerata_checks::repo_path::absolute_for_gix(dir)?;
+    let repo = gix::discover(&dir)
         .map_err(|e| format!("{} is not a git repository ({e})", dir.display()))?;
     if repo.git_dir_trust() != gix::sec::Trust::Full {
         return Err(format!(
