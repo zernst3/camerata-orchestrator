@@ -368,8 +368,11 @@
   "export_gate": {
     "corpus_problem": "null",
     "fixes": {
-      "sub:SEC-AUTHZ-4/0": "string",
-      "sub:SEC-NO-RAW-SQL-CONCAT-1/0": "string"
+      "acme/app\u0000src/auth0.rs\u000089ff334d25a6232a\u00000": "string",
+      "acme/app\u0000src/auth1.rs\u000089ff334d25a6232a\u00000": "string",
+      "acme/app\u0000src/q00001.rs\u0000912991c56849ce13\u00000": "string",
+      "acme/app\u0000src/q00002.rs\u0000913391c568522298\u00000": "string",
+      "acme/app\u0000src/thrown.rs\u00008163fecc13a3aade\u00000": "string"
     },
     "held": [
       {
@@ -708,8 +711,11 @@
     "export_gate": {
       "corpus_problem": "null",
       "fixes": {
-        "sub:SEC-AUTHZ-4/0": "string",
-        "sub:SEC-NO-RAW-SQL-CONCAT-1/0": "string"
+        "acme/app\u0000src/auth0.rs\u000089ff334d25a6232a\u00000": "string",
+        "acme/app\u0000src/auth1.rs\u000089ff334d25a6232a\u00000": "string",
+        "acme/app\u0000src/q00001.rs\u0000912991c56849ce13\u00000": "string",
+        "acme/app\u0000src/q00002.rs\u0000913391c568522298\u00000": "string",
+        "acme/app\u0000src/thrown.rs\u00008163fecc13a3aade\u00000": "string"
       },
       "held": [
         {

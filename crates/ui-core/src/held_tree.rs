@@ -140,17 +140,22 @@ fn row_label(own: &str, fitted: Option<&str>) -> String {
     }
 }
 
+/// A row's place in a Fix's order: file, then line.
+type PlaceOrder = (String, usize);
+/// An Area as (review tree node id, label).
+type AreaRef = (String, String);
+
 /// One held row, placed.
 struct Placed<'a> {
     row: &'a HeldRow,
-    area: (String, String),
+    area: AreaRef,
     group: (String, String),
     fix: String,
     reason: String,
     door: Door,
     label: String,
     /// Sorts the Fix's places: repository is not on the row, so file and line.
-    order: (String, usize),
+    order: PlaceOrder,
 }
 
 /// The held tree: one node per Area with held rows, in the review tree's order (rows with no rule
@@ -218,8 +223,8 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
     }
 
     // Each Fix goes under the Area of its first place, and names the others.
-    let mut fix_home: HashMap<&str, (&(String, usize), &(String, String))> = HashMap::new();
-    let mut fix_areas: HashMap<&str, Vec<&(String, String)>> = HashMap::new();
+    let mut fix_home: HashMap<&str, (&PlaceOrder, &AreaRef)> = HashMap::new();
+    let mut fix_areas: HashMap<&str, Vec<&AreaRef>> = HashMap::new();
     for p in placed.iter().filter(|p| !p.fix.is_empty()) {
         let home = fix_home
             .entry(p.fix.as_str())
