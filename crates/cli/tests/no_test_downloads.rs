@@ -133,6 +133,7 @@ fn every_spawn_of_a_camerata_binary_in_any_test_runs_offline() {
             }
             seen += 1;
             if !sets_the_offline_switch(&statement) {
+                // not a Camerata binary: the next line names a spawn in a message; it starts nothing.
                 offenders.push(format!("{}: Command::new({arg})", path.display()));
             }
         }
