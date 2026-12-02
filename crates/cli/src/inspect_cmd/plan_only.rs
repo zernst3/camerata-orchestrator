@@ -88,6 +88,9 @@ async fn plan(
         true,
     );
     let tool_list = camerata_server::pinned_tools::tool_set_report(tools, &required);
+    // What this run still needs from the system git, refused plainly without it (#587): the
+    // check a real run makes beside the machine check.
+    let git_refusal = tools.git_refusal(&sources);
 
     let requested = if args.batch {
         Some(ScanMode::Batch)
@@ -142,6 +145,10 @@ async fn plan(
         Some(why) => Err(InspectError::Failed(why)),
         None => Ok(()),
     };
+    if let Some(why) = git_refusal {
+        writeln!(out, "\n{why}").ok();
+        verdict = Err(InspectError::Failed(why));
+    }
     if verdict.is_ok() && args.client_engagement {
         if let Some(entry) = tool_list.cannot_provision().first() {
             if let camerata_server::pinned_tools::ComponentState::CannotProvision(why) =

@@ -1055,6 +1055,11 @@ pub async fn provision_run_tools(
     if let Some(line) = tools.machine_refusal() {
         return Err(InspectError::Failed(line.to_string()));
     }
+    // A run that needs the system git, on a machine without it (#587): one plain line, beside
+    // the machine check, before anything is installed or sent.
+    if let Some(line) = tools.git_refusal(sources) {
+        return Err(InspectError::Failed(line));
+    }
     let required = camerata_server::pinned_tools::required_tool_set(
         sources,
         preview_rules,

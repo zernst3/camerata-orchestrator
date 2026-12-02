@@ -183,56 +183,66 @@ const CARGO_BUILD_FILES: &[&str] = &[
 
 /// What the code tools (semgrep, eslint, ruff, clippy) are given: the admitted set plus the Cargo
 /// files the build needs, and nothing else. A finding in any other file cannot exist, so it
-/// cannot reach the report.
+/// cannot reach the report. `Err` when the folder is a git repository whose list of committed
+/// files cannot be read (see [`dependency_files`]).
 pub fn code_tool_paths(
     ex: &ExtractedRepo,
     root: &Path,
     scope: &crate::onboard::scope::RepoScope,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let mut all = admitted_paths(ex);
     all.extend(
-        dependency_files(root, scope)
+        dependency_files(root, scope)?
             .into_iter()
             .filter(|p| CARGO_BUILD_FILES.contains(&p.rsplit('/').next().unwrap_or(p.as_str()))),
     );
     all.sort();
     all.dedup();
-    all
+    Ok(all)
 }
 
 /// What osv-scanner is given: the admitted set plus every dependency file (manifest or lockfile),
 /// INCLUDING those inside noise folders such as `vendor/`, because a vulnerable package in a
-/// vendored lockfile must still be found. See [`dependency_files`].
+/// vendored lockfile must still be found. See [`dependency_files`], whose error it passes on.
 pub fn osv_paths(
     ex: &ExtractedRepo,
     root: &Path,
     scope: &crate::onboard::scope::RepoScope,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let mut all = admitted_paths(ex);
-    all.extend(dependency_files(root, scope));
+    all.extend(dependency_files(root, scope)?);
     all.sort();
     all.dedup();
-    all
+    Ok(all)
 }
 
-/// Every dependency file under `root`: in a git checkout the TRACKED ones (`git ls-files`, so a
-/// gitignored or untracked lockfile is out), anywhere else the regular ones the reader's own walk
-/// reaches (it prunes noise folders and `.git`). In a git checkout noise folders such as `vendor/`
-/// are included. Names come from
+/// Every dependency file under `root`: in a git checkout the TRACKED ones (the index, read
+/// through gitoxide: no system git is needed, #587), so a gitignored or untracked lockfile is
+/// out and noise folders such as `vendor/` are in; anywhere else the regular ones the reader's
+/// own walk reaches (it prunes noise folders and `.git`). Names come from
 /// [`crate::dep_audit::is_dependency_file`]. Files the project's exclusion list names are left
-/// out: they are never read, so their package names never leave the machine. Sorted. Links are refused again when the mirror is
-/// built.
-pub fn dependency_files(root: &Path, scope: &crate::onboard::scope::RepoScope) -> Vec<String> {
+/// out: they are never read, so their package names never leave the machine. Sorted. Links are
+/// refused again when the mirror is built.
+///
+/// `Err` when `root` is a git checkout whose index cannot be read: the walk would give a
+/// different answer (it drops vendored lockfiles and adds ignored ones), so it is never used in
+/// silence in its place. The caller reports the error.
+pub fn dependency_files(
+    root: &Path,
+    scope: &crate::onboard::scope::RepoScope,
+) -> Result<Vec<String>, String> {
     let mut found: Vec<String> = Vec::new();
     if root.join(".git").exists() {
-        if let Some(tracked) = git_tracked(root) {
-            found.extend(tracked.into_iter().filter(|p| {
+        let tracked = crate::onboard::files::git_tracked_files(root)
+            .map_err(|why| format!("the list of committed files could not be read: {why}"))?;
+        if let Some(tracked) = tracked {
+            found.extend(tracked.text.into_iter().filter(|p| {
                 !p.split('/').any(|c| c == ".git")
                     && crate::dep_audit::is_dependency_file(p.rsplit('/').next().unwrap_or(p))
             }));
             found.retain(|p| !scope.excludes(p));
             found.sort();
-            return found;
+            return Ok(found);
         }
     }
     let mut stack = vec![root.to_path_buf()];
@@ -258,27 +268,7 @@ pub fn dependency_files(root: &Path, scope: &crate::onboard::scope::RepoScope) -
     }
     found.retain(|p| !scope.excludes(p));
     found.sort();
-    found
-}
-
-/// `git ls-files -z` (tracked files) under `root`, or `None` when git cannot answer.
-fn git_tracked(root: &Path) -> Option<Vec<String>> {
-    let output = std::process::Command::new("git")
-        .args(crate::workspace::GIT_NO_REPO_COMMANDS)
-        .args(["ls-files", "-z"])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(output.stdout).ok()?;
-    Some(
-        text.split('\0')
-            .filter(|p| !p.is_empty())
-            .map(|p| p.replace('\\', "/"))
-            .collect(),
-    )
+    Ok(found)
 }
 
 /// True when `rel` names a regular file under `root` with no symbolic link in ANY component, the
@@ -1045,7 +1035,7 @@ mod tests {
         )
         .unwrap();
         let ex = extracted(repo.path());
-        let paths = osv_paths(&ex, repo.path(), &RepoScope::none());
+        let paths = osv_paths(&ex, repo.path(), &RepoScope::none()).unwrap();
         let run = tempfile::tempdir().unwrap();
         let m =
             Mirror::build_blocking(repo.path(), &paths, run.path(), "acme/web", &plenty).unwrap();
@@ -1080,7 +1070,7 @@ mod tests {
         let ex = extracted(repo.path());
         for paths in [
             admitted_paths(&ex),
-            osv_paths(&ex, repo.path(), &RepoScope::none()),
+            osv_paths(&ex, repo.path(), &RepoScope::none()).unwrap(),
         ] {
             let run = tempfile::tempdir().unwrap();
             let m = Mirror::build_blocking(repo.path(), &paths, run.path(), "r", &plenty).unwrap();
@@ -1105,13 +1095,14 @@ mod tests {
             .unwrap()
             .for_repo("acme/web");
         let ex = crate::onboard::files::read_local_repo_files(repo.path(), &scope).unwrap();
-        let paths = osv_paths(&ex, repo.path(), &scope);
+        let paths = osv_paths(&ex, repo.path(), &scope).unwrap();
         assert!(
             !paths.iter().any(|p| p.starts_with("vendor/acme-lib/")),
             "{paths:?}"
         );
         assert!(paths.iter().any(|p| p == "package-lock.json"), "{paths:?}");
         assert!(!dependency_files(repo.path(), &scope)
+            .unwrap()
             .iter()
             .any(|p| p.starts_with("vendor/acme-lib/")));
     }
@@ -1210,7 +1201,7 @@ mod tests {
             write(repo.path(), rel, "x");
         }
         let ex = extracted(repo.path());
-        let paths = code_tool_paths(&ex, repo.path(), &RepoScope::none());
+        let paths = code_tool_paths(&ex, repo.path(), &RepoScope::none()).unwrap();
         for want in ["src/acme-ok.rs", "Cargo.toml", "Cargo.lock"] {
             assert!(paths.iter().any(|p| p == want), "{want}: {paths:?}");
         }

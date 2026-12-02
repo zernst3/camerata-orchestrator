@@ -7320,8 +7320,8 @@ record: an operator who cloned the repo back by hand has source.
 | `POST /api/projects/:id/repos/:repo/source/delete-preview` | Runs the guard (no typed name needed) and returns the plan: items worded with the record's own formatter, totals, and the uncommitted/unpushed warnings. Removes nothing. |
 | `POST /api/projects/:id/repos/:repo/source/delete` | Body `{ confirm, include_uncommitted }`. Guard, purge, record. A second call on a deleted repo returns `already_deleted` and writes no second record. A partly failed purge returns `code: "partial"` with the record. |
 | `GET /api/projects/:id/source/records`, `.../records/:record_id/text` | Records as JSON, and the plain-text proof ("Save record as .txt"). |
-| `GET /api/projects/:id/repos/:repo/source/remote` | `git ls-remote --symref`: default branch and head for the re-fetch dialog. |
-| `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone (never `--depth`), `origin` rewritten to the tokenless URL, stderr token-redacted. |
+| `GET /api/projects/:id/repos/:repo/source/remote` | The remote's default branch and head for the re-fetch dialog (gitoxide; what `git ls-remote --symref` gave). |
+| `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone through gitoxide (never a depth limit), `origin` rewritten to the tokenless URL, the reflog and every failure message token-redacted. |
 | `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id. |
 
 `POST /api/onboard/scan`, `/audit`, `/audit/start`, `/apply`, `/apply/preflight`, `/arm`,
@@ -8132,6 +8132,141 @@ Key functions:
 
 Git controls exposed via the API routes (issue #37): `git/branches`, `git/log`,
 `git/checkout`, `git/commit`, `git/push`, `git/pull`, `git/cherry-pick`.
+
+### Git handling without a system git (#587)
+
+The rulings on #587: the owner's of 2026-11-27 (Camerata needs nothing installed beside it) and
+the PO's of 2026-12-01 (the inspection's own git reads, then the delta rescan's diff, move to
+gitoxide rather than require git). Camerata neither downloads git nor requires it. Git work moves
+into the process through gitoxide (the `gix` crate, declared once in the workspace `Cargo.toml`
+with no default features). Where gitoxide does not cover an operation, the V1 fallback is to
+require the system git, and a pre-flight check refuses in one plain line before any model call.
+
+**Through gitoxide (no git program):**
+
+| Operation | Where | gitoxide |
+|---|---|---|
+| Full-history clone of a repo for a re-fetch: every branch, no depth, origin rewritten to the tokenless URL, the reflog scrubbed of the token | `client_source/remote.rs` `clone_full_from` | `clone::PrepareFetch` with `Shallow::NoChange`; the recorded fetch refspec must be `FULL_CLONE_REFSPEC` (`+refs/heads/*:refs/remotes/origin/*`) or the clone is refused; `gix::config::File` rewrites `remote.origin.url` |
+| The remote probe: default branch and head (what `git ls-remote --symref <url> HEAD` gave) | `client_source/remote.rs` `probe_remote_from` | a `HEAD` ref map from a throwaway bare repository; `remote_head_from_refs` reads the symbolic `HEAD` |
+| Fetch one commit by id, no tags | `client_source/remote.rs` `fetch_commit_from` | an object id refspec, `Tags::None` |
+| Is this folder ignored (what `git check-ignore --quiet` gave) | `checks/src/janitor.rs` `check_gitignore_status` | `Repository::excludes`; a tracked path, or a folder holding a tracked file, is NOT ignored (git answers the same) |
+| Which worktrees are registered (what `git worktree list --porcelain` gave) | `checks/src/janitor.rs` `registered_worktree_paths` | `Repository::worktrees`; an unreadable registration makes the whole list unreadable, so the janitor fails closed |
+| The re-fetch's checkout probes: the head, the branch, whether a commit exists (`<sha>^{commit}`), how many commits are newer (`rev-list --count a..b`) | `client_source/git.rs` `head_sha`, `head_branch`, `commit_exists`, `commits_between` | `gix::discover` (walking up as git does), refused as git refuses another user's repository (`open_trusted`: dubious ownership); a revision walk with the older commit hidden |
+| A checkout's `origin` (what `git config --get remote.origin.url` gave), for the source status, the deletion guard and adding a folder in the app | `workspace.rs` `detect_origin`, `client_source/git.rs` `origin_url_blocking` | the repository's config snapshot over the user's and the system's; a folder in no repository has no origin, as with git |
+| Checking out the inspected commit, detached, in the clone a re-fetch just made (what `git checkout --detach` did) | `client_source/refetch.rs` `checkout_detached_blocking` | `index_from_tree` and `worktree::state::checkout`, then `HEAD` moved to the commit. Refused when a tracked file is changed, and, before anything is removed, when one of the commit's files would land on something untracked (gitoxide writes over an existing file whenever the folder is not empty). Only tracked files are removed, and a folder only once it is empty |
+| The inspection's commit stamp: commit, branch (`HEAD` when detached, as `rev-parse --abbrev-ref`), dirty flag (as `status --porcelain`: a change, or a file neither tracked nor ignored), origin, default branch | `onboard.rs` `capture_audited_ref` | `head_id`, `head`, `status(...).into_iter`, `refs/remotes/origin/HEAD`; no command the repository's configuration names runs (no `core.fsmonitor`) |
+| The history count of a secret's file (what `git rev-list --all --count -- <path>` gave) | `onboard.rs` `commits_touching_paths` | one walk per repository for every secret path, from `HEAD` and every ref, with git's default history simplification: a commit counts when the path differs from each parent; a merge that keeps one parent's version follows only that parent. Each commit is read once, with a 64 MiB object cache. A commit the repository lists as shallow is a root, as for git, and the finding then says the history it counted is partial (a shallow copy) |
+| The tracked file list (what `git ls-files -z` gave), for the reader's union of committed files a `.gitignore` hides | `onboard/files.rs` `git_tracked_files` | the index (`index_or_empty`), narrowed to the folder asked for when it is inside the repository; an entry in conflict is named once |
+| The dependency files osv-scanner and the code tools are given (what `git ls-files -z` gave in `scan_mirror.rs`) | `scan_mirror.rs` `dependency_files` | the same index read, so a committed lockfile under `vendor/` is given and an untracked or ignored one is not |
+| The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full |
+
+HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
+the workspace's 0.12) with `rustls-no-provider`, and `remote.rs` installs rustls' ring provider
+once (`ensure_tls_provider`), the provider the 0.12 client already compiles. No aws-lc and no
+system TLS library come in. Certificates are checked against the operating system's trust store
+(`rustls-platform-verifier`), and proxies follow the usual `HTTPS_PROXY` variables. A step never
+prompts and never runs a credential helper: every credential request is answered with none
+(`no_credentials`), so the token travels in the URL or not at all. gitoxide refuses to send URL
+credentials over plain HTTP, which is why the token can only ever reach an HTTPS remote. A blocking
+gitoxide step runs on `spawn_blocking` with a stop flag set when the calling future is dropped
+(`StopOnDrop` in `remote.rs`, `client_source::git::blocking_until_dropped` for the reads of an
+inspected repository: the counterpart of `kill_on_drop`). Every failure message is the full gitoxide
+error chain, redacted by `redact_token` and then classified by `classify_git_failure`, which reads
+gitoxide's wording (`Received HTTP status 401/403/404`, `No credentials were returned`) beside
+git's own.
+
+Before this change, a machine with no git on `PATH` made the janitor read "worktree list failed" as
+"no worktrees", so every live worktree under `.camerata-worktrees` was an orphan candidate. The
+gitoxide read returns `None` when it cannot read the list, and both callers fail closed on it.
+
+**No silent empty answers.** A folder in no repository has no commit stamp, no tracked list and no
+history line, as before. A repository that is there (a `.git` at the folder or above it,
+`client_source::git::in_a_repository`) but that gitoxide cannot read is never taken for that: each
+read that failed is a coverage note on that repository under the pass name `git read`
+(`onboard::GIT_READ_PASS`), naming the read and the reason. A dirty flag that cannot be read marks
+the tree as having uncommitted changes, never as clean. A dependency file list that cannot be read
+stops the dependency audit and the code tools for that repository with the reason, never a
+silent walk in its place. A delta rescan whose changed-file list cannot be made, or meets a case it
+does not handle (a rename it was told not to pair, a path that is not UTF-8, a
+submodule, an untracked folder or nested repository), rescans that
+repository in full and says so in the run's notes (the PO's ruling): never a partial delta.
+
+**A machine with no git has no git identity.** The detached checkout's `HEAD` reflog line needs a
+committer, so when the configuration names none Camerata names itself (`Camerata
+<camerata@localhost>`). The empty PATH tests run their child with an empty home and no git
+configuration for the same reason.
+
+**Still on the system git** (`client_source/git_requirement.rs` `STILL_NEEDS_SYSTEM_GIT`, tested):
+a remote that is a folder on this computer (`file://`). gitoxide reads such a remote by starting
+`git-upload-pack`. Production remotes are GitHub over HTTPS; only tests and `GitRemotes` overrides
+use a folder. `remote.rs` checks for git before such a step and refuses with the pre-flight line.
+
+**The pre-flight check** is `git_requirement::check(needed, git_found)`, a pure function: `Ok` when
+nothing is needed or git is installed, else one line ("This needs git, which is not installed on
+this computer. Camerata uses git only for ... Install git and start it again. Nothing was sent to
+a model."). `git_on_path` looks for the program on a PATH value without starting it.
+Every run start calls it beside the machine check, through `ToolEnv::git_refusal(sources)`: the
+command line's real run (`provision_run_tools`), `camerata inspect --plan-only` and the app's
+synchronous scan and audit job (`crates/server/src/lib.rs`). The needed list is
+`operations_for_inspection(sources)`, which is empty: an inspection reads its folders through
+gitoxide and fetches nothing through `remote.rs` (the PO's ruling of 2026-12-01: the inspection's
+own reads move to gitoxide rather than require git). A test-only seam
+(`ToolEnv::with_system_git_for_test`) gives a run a need and an empty PATH, so the refusal at each
+start is tested.
+
+**Tests with an empty PATH.** `janitor_no_git_tests.rs`, `remote_no_git_tests.rs`,
+`refetch_no_git_tests.rs` (the whole re-fetch for both targets and the deletion guard staying
+refused), `onboard/git_reads_tests.rs` (the inspection's reads) and `git_requirement.rs` each
+re-run their key test in a child process whose `PATH` is empty and require that the child cannot
+start `git`. The remote tests serve a gitoxide-made repository over
+git's smart HTTP protocol (version 1) from a small server inside the test on 127.0.0.1, with a
+pack written by the test itself, so neither side has git and nothing touches the network.
+
+**Agreement with the system git.** Every gitoxide read of an inspected repository is compared with
+the system git's answer on fixtures built inside the tests, with no network. `onboard/git_reads_tests.rs`
+covers the stamp in every dirty state (clean, a file touched but not changed, only an ignored file
+new, an untracked file, a changed file, a staged change, a detached `HEAD`, nothing committed yet),
+the origin and default branch, the tracked file list from the root and from a folder inside it
+(names that are not UTF-8 included) and the history count of each path (a merged branch, a merge
+that drops a side branch's change, a mode change, a rename, a file removed and added again, a file
+under an LFS filter holding a pointer, a count asked from a folder inside the repository). Further
+fixtures cover a shallow copy (the count stops at the boundary and says partial), a submodule
+initialized and not and a linked worktree as the inspected folder. `client_source/rescan_diff_tests.rs`
+compares the delta rescan's changed files on added, deleted, renamed, mode-only and binary
+changes, a subfolder, paths with spaces, a staged file, a staged rename, an unstaged edit,
+untracked files and an ignored one. It also checks that the rescan refuses, and so the folder is
+read in full, for a submodule (an edit inside it under each `ignore` setting and
+`diff.ignoreSubmodules`, a submodule replaced by a file, a staged removal and a staged pointer
+move) and for an untracked nested repository. Git configuration is isolated on both sides
+(`test_git::isolated_git_config`: an empty home, no system configuration, no `GIT_CONFIG_*`
+variables), so a machine's global excludes file or LFS filter cannot change an answer. These tests
+need a system git to compare against: where none is installed they print `SKIPPED` and return
+(never marked ignored).
+
+**Speed.** `perf_history_and_stamp_beside_the_system_git` in `onboard/git_reads_tests.rs` is an
+on-demand harness (`CAMERATA_PERF_REPO`, `CAMERATA_PERF_PATHS`, `--ignored`) that times the history
+count and the stamp beside the system git on a repository on disk. On rust-lang/cargo (24,803
+commits, a release build, one run on a 4-core Linux container, 2026-12-02): the history count of
+four paths took 328 ms in one walk against 598 ms for git's four `rev-list` calls, and the stamp
+with its dirty flag 25 ms against 19 ms for git. A debug build is several times slower (2.5 s and
+0.6 s): dependencies are not optimized there.
+
+**Other shell-outs, still on the system git:** `workspace.rs` (clone, fetch, checkout, commit,
+push, pull and the git controls of governed development), `update_branch_run.rs`,
+`dev_implement_run.rs`, `routes/runs.rs`, `onboard/greenfield.rs`, `client_source/purge.rs` and,
+in `client_source/git.rs`, the deletion guard's and the status card's reads of uncommitted work,
+stashes, unpushed commits and linked worktrees (`dirty_file_count`, `stash_count`, `unpushed`,
+`common_dir`, `linked_worktrees`). They are development controls or deletion. Without git the
+status card shows a re-fetched clone as clean (it is) and deleting a source is refused at the
+worktree check, with nothing removed (tested).
+
+Three readers of an inspected repository still use the system git and degrade without it (#587
+follow-ups #733, #734 and #735): the finding code view at the inspected commit (`onboard/finding_context.rs`, `git
+ls-tree` and `git cat-file`: the view falls back to the stored snippet with its reason), the
+symbol references beside a finding (`onboard/symbol_refs.rs`, `git grep`: not available) and the
+resume's tree check (`run_store::tree_state`, `git rev-parse`, `git status` and `git diff`: the
+tree reads as no commit and not clean, so a resumed run is refused rather than run on a tree it
+cannot vouch for). None of them changes a finding or a report.
 
 ---
 

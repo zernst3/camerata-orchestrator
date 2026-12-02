@@ -1,8 +1,10 @@
 //! Read-only git probes over a checkout, shared by the status view, the deletion guard, the
 //! re-fetch handler and the delta rescan.
 //!
-//! Every function runs the system `git` through [`crate::workspace::git`] (kill-on-drop, one
-//! process, no shell) and never writes to the checkout (the one exception is
+//! The probes the re-fetch needs (the head, the branch, whether a commit exists, how many commits
+//! are newer) run in process through gitoxide, so they need no system git (#587). The rest run
+//! the system `git` through [`crate::workspace::git`] (kill-on-drop, one process, no shell).
+//! None writes to the checkout (the one exception is
 //! [`linked_worktrees`], which first prunes stale worktree registrations: administrative records
 //! of folders that no longer exist, never a working tree). Anything that cannot be determined
 //! comes back as `None`/`false`/empty rather than an error: callers decide what "unknown" means
@@ -51,37 +53,140 @@ pub async fn read(dir: &Path, args: &[&str]) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// `git rev-parse HEAD`.
-pub async fn head_sha(dir: &Path) -> Option<String> {
-    read(dir, &["rev-parse", "HEAD"]).await
-}
-
-/// The checked-out branch; `None` on a detached HEAD.
-pub async fn head_branch(dir: &Path) -> Option<String> {
-    read(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).await
-}
-
-/// Whether `sha` names a commit that exists in this clone.
-pub async fn commit_exists(dir: &Path, sha: &str) -> bool {
-    if !is_full_sha(sha) {
-        return false;
+/// Open the repository `dir` belongs to, found as git finds it (walking up from `dir`), in
+/// process through gitoxide: no system git is needed (#587). A repository git would refuse
+/// because another user owns it ("dubious ownership") is refused here too, so a read never
+/// reports more than git did.
+pub(crate) fn open_trusted(dir: &Path) -> Result<gix::Repository, String> {
+    let repo = gix::discover(dir)
+        .map_err(|e| format!("{} is not a git repository ({e})", dir.display()))?;
+    if repo.git_dir_trust() != gix::sec::Trust::Full {
+        return Err(format!(
+            "detected dubious ownership in repository at '{}'",
+            repo.git_dir().display()
+        ));
     }
-    let spec = format!("{sha}^{{commit}}");
-    git(Some(dir), &["cat-file", "-e", &spec])
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    Ok(repo)
 }
 
-/// `git rev-list --count <from>..<to>`; `None` when either end is not a commit here.
-pub async fn commits_between(dir: &Path, from: &str, to: &str) -> Option<u64> {
-    if !is_full_sha(from) || !(to == "HEAD" || is_full_sha(to)) {
+/// `remote.origin.url` of the repository `dir` belongs to, as `git config --get
+/// remote.origin.url` reads it (the repository's config over the user's and the system's), in
+/// process. `Ok(None)` when there is no origin, or `dir` is in no repository at all (git, run
+/// outside a repository, reads only the user's config, which names no origin). `Err` carries
+/// why a repository that IS there could not be read.
+pub(crate) fn origin_url_blocking(dir: &Path) -> Result<Option<String>, String> {
+    let repo = match open_trusted(dir) {
+        Ok(repo) => repo,
+        Err(why) if in_a_repository(dir) => return Err(why),
+        Err(_) => return Ok(None),
+    };
+    Ok(repo
+        .config_snapshot()
+        .string("remote.origin.url")
+        .map(|url| url.to_string())
+        .filter(|url| !url.trim().is_empty()))
+}
+
+/// Whether `dir` or a folder above it holds a `.git` (a repository git would find).
+pub(crate) fn in_a_repository(dir: &Path) -> bool {
+    dir.ancestors()
+        .any(|folder| std::fs::symlink_metadata(folder.join(".git")).is_ok())
+}
+
+/// Run a blocking gitoxide read off the async runtime. The read gets a stop flag that is set
+/// when the returned future is dropped (an inspection cancelled mid-read), so a long walk stops
+/// at its next check instead of running on unseen: the counterpart of `kill_on_drop` for the git
+/// commands this replaces. `Err` when the blocking task itself failed.
+pub(crate) async fn blocking_until_dropped<T: Send + 'static>(
+    read: impl FnOnce(&std::sync::atomic::AtomicBool) -> T + Send + 'static,
+) -> Result<T, String> {
+    struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _guard = StopOnDrop(std::sync::Arc::clone(&stop));
+    tokio::task::spawn_blocking(move || read(&stop))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Run `read` over the repository at `dir` off the async runtime (gitoxide reads block). `None`
+/// when there is no repository, or the read finds nothing.
+async fn with_repo<T: Send + 'static>(
+    dir: &Path,
+    read: impl FnOnce(&gix::Repository) -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || open_trusted(&dir).ok().and_then(|repo| read(&repo)))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The object id `sha` names, when it is a full sha.
+fn object_id(sha: &str) -> Option<gix::ObjectId> {
+    if !is_full_sha(sha) {
         return None;
     }
-    let range = format!("{from}..{to}");
-    read(dir, &["rev-list", "--count", &range])
+    gix::ObjectId::from_hex(sha.as_bytes()).ok()
+}
+
+/// The commit `id` is or points at (a tag is peeled, as `<sha>^{commit}` does); `None` when it
+/// is not in the repository or is no commit.
+pub(crate) fn commit_of(repo: &gix::Repository, id: gix::ObjectId) -> Option<gix::ObjectId> {
+    let object = repo.try_find_object(id).ok()??;
+    Some(object.peel_to_commit().ok()?.id)
+}
+
+/// The commit `HEAD` points at (`git rev-parse HEAD`); `None` with no commit yet.
+pub async fn head_sha(dir: &Path) -> Option<String> {
+    with_repo(dir, |repo| Some(repo.head_id().ok()?.to_string())).await
+}
+
+/// The checked-out branch (`git symbolic-ref --short -q HEAD`); `None` on a detached HEAD.
+pub async fn head_branch(dir: &Path) -> Option<String> {
+    with_repo(dir, |repo| {
+        Some(repo.head_name().ok()??.shorten().to_string())
+    })
+    .await
+}
+
+/// Whether `sha` names a commit that exists in this clone (`git cat-file -e <sha>^{commit}`).
+pub async fn commit_exists(dir: &Path, sha: &str) -> bool {
+    let Some(id) = object_id(sha) else {
+        return false;
+    };
+    with_repo(dir, move |repo| commit_of(repo, id))
         .await
-        .and_then(|s| s.parse().ok())
+        .is_some()
+}
+
+/// `git rev-list --count <from>..<to>`: the commits reachable from `to` and not from `from`.
+/// `None` when either end is not a commit here.
+pub async fn commits_between(dir: &Path, from: &str, to: &str) -> Option<u64> {
+    let from = object_id(from)?;
+    let to = if to == "HEAD" {
+        None
+    } else {
+        Some(object_id(to)?)
+    };
+    with_repo(dir, move |repo| {
+        let to = match to {
+            Some(id) => id,
+            None => repo.head_id().ok()?.detach(),
+        };
+        let (from, to) = (commit_of(repo, from)?, commit_of(repo, to)?);
+        let mut count = 0u64;
+        for info in repo.rev_walk([to]).with_hidden([from]).all().ok()? {
+            info.ok()?;
+            count += 1;
+        }
+        Some(count)
+    })
+    .await
 }
 
 /// How many entries `git status --porcelain` shows, not counting Camerata's own scratch paths.

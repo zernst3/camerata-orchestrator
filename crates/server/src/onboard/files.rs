@@ -993,6 +993,10 @@ pub struct ExtractedRepo {
     /// Files of those classes past [`super::secret_only::MAX_SECRET_ONLY_FILES`]: counted, not
     /// named, checked by name only.
     pub secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
+    /// Why the repository's list of committed files could not be read, when the folder is a git
+    /// repository whose index gitoxide could not read (#587). The walk still ran, but files a
+    /// `.gitignore` hides were not added: the inspection says so in its coverage notes.
+    pub git_read_failure: Option<String>,
 }
 
 /// A file the run cannot read because it is over [`MAX_FILE_BYTES`] and the project's exclusion
@@ -1081,7 +1085,8 @@ impl ExtractedRepo {
 /// that is committed but unignored (e.g. a tracked `.env`) is still scanned — which is
 /// exactly correct. The noise denylist (`is_noise_path`) is applied on top as belt-and-
 /// suspenders for any project that has not gitignored its build artefacts yet. The walk is
-/// then UNIONED with `git ls-files` (see `git_tracked_files`) so a file that is committed but
+/// then UNIONED with the tracked file list, read from the index (see `git_tracked_files`), so
+/// a file that is committed but
 /// LATER added to `.gitignore` — a common real-world mistake, and the highest-value case of
 /// all, since it's an already-leaked secret whose owner is actively (if unknowingly) hiding
 /// the fix — is still scanned; the `ignore` crate has no concept of the git index, so on its
@@ -1213,7 +1218,7 @@ enum Walked {
 }
 
 /// Everything a walk collects, and the ONE place a walked file is classified. The three walk
-/// bodies (gitignore walk, `git ls-files` union, non-git DFS) each call [`WalkSink::classify`]
+/// bodies (gitignore walk, tracked-file union, non-git DFS) each call [`WalkSink::classify`]
 /// for every file they reach, so a rule about which files are read lives here and nowhere else.
 struct WalkSink {
     extra_dirs: Vec<String>,
@@ -1230,6 +1235,7 @@ struct WalkSink {
     unclassified: std::collections::BTreeMap<String, usize>,
     secret_only: Vec<super::secret_only::SecretOnlyFile>,
     secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
+    git_read_failure: Option<String>,
 }
 
 impl WalkSink {
@@ -1249,6 +1255,7 @@ impl WalkSink {
             unclassified: std::collections::BTreeMap::new(),
             secret_only: Vec::new(),
             secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals::default(),
+            git_read_failure: None,
         }
     }
 
@@ -1446,6 +1453,7 @@ impl WalkSink {
             matched_patterns: self.matched_patterns.into_iter().collect(),
             secret_only: self.secret_only,
             secret_only_unnamed: self.secret_only_unnamed,
+            git_read_failure: self.git_read_failure,
         }
         .sorted()
     }
@@ -1652,12 +1660,20 @@ fn read_local_repo_files_gitignore(
     // `.gitignore` pattern. A committed secret doesn't stop being committed (or stop being
     // reachable via `git show HEAD:<path>` / the full clone history) just because a later
     // `.gitignore` edit tries to hide it going forward — that's the single highest-value case
-    // for this scan to catch, not a gap to leave open. `git_tracked_files` returns `None` on
-    // any failure (no `git` on PATH, etc.); the primary walk above already succeeded
-    // regardless, so this is purely additive and never turns a working scan into an error.
-    // It runs past the cap too, so a tracked file beyond the cap is named like any other.
+    // for this scan to catch, not a gap to leave open. The index is read through gitoxide
+    // (#587). In no repository there is nothing to union; a repository whose index cannot be
+    // read is recorded in `git_read_failure`, which the inspection reports, so the walk's
+    // answer is never taken for the whole one in silence. It runs past the cap too, so a
+    // tracked file beyond the cap is named like any other.
     {
-        if let Some(TrackedPaths { text, not_utf8 }) = git_tracked_files(root) {
+        let tracked = match git_tracked_files(root) {
+            Ok(tracked) => tracked,
+            Err(why) => {
+                sink.git_read_failure = Some(why);
+                None
+            }
+        };
+        if let Some(TrackedPaths { text, not_utf8 }) = tracked {
             // A tracked path whose bytes are not UTF-8 cannot be opened by a text name. It is
             // named as not read (invalid bytes as hex escapes, so it is lossless) instead of
             // dropping the whole list. The displayed name never goes into `seen`: a valid path
@@ -1703,39 +1719,65 @@ fn read_local_repo_files_gitignore(
     Ok(sink.finish())
 }
 
-/// The full set of git-TRACKED file paths under `root` (relative, forward-slashed), via
-/// `git ls-files -z` (NUL-separated so paths with spaces/unicode parse unambiguously, and so
-/// a path itself can never be mistaken for the separator). Returns `None` on any failure (no
-/// `git` binary on PATH, non-zero exit, ...) — the caller treats that as "no union available,"
-/// never a hard error: the primary gitignore-aware walk already ran and still stands on its own.
-/// Each path is decoded on its own: one that is not UTF-8 is returned apart, in its displayed
-/// form, and never costs the other paths.
-fn git_tracked_files(root: &std::path::Path) -> Option<TrackedPaths> {
-    let output = std::process::Command::new("git")
-        .args(crate::workspace::GIT_NO_REPO_COMMANDS)
-        .args(["ls-files", "-z"])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+/// The full set of git-TRACKED file paths under `root` (relative to it, forward-slashed), as
+/// `git ls-files -z` lists them, read from the repository's index in process through gitoxide
+/// (no system git is needed: #587). `root` may be a folder inside the repository: only the paths
+/// under it are listed. Each path is decoded on its own: one that is not UTF-8 is returned apart,
+/// in its displayed form, and never costs the other paths.
+///
+/// `Ok(None)` when `root` is in no repository. `Err` when a repository is there (a `.git` at
+/// `root` or above it) but could not be read: the caller says so, and never takes that for an
+/// empty list.
+pub(crate) fn git_tracked_files(root: &std::path::Path) -> Result<Option<TrackedPaths>, String> {
+    if !crate::client_source::git::in_a_repository(root) {
+        return Ok(None);
     }
-    // Split on NUL first and decode each path on its own: one path that is not UTF-8 must not
-    // make every other tracked file unusable.
+    let repo = crate::client_source::git::open_trusted(root)?;
+    let workdir = repo
+        .workdir()
+        .ok_or("the repository has no working tree")?
+        .canonicalize()
+        .map_err(|e| format!("the repository's folder could not be read: {e}"))?;
+    let folder = root
+        .canonicalize()
+        .map_err(|e| format!("{} could not be read: {e}", root.display()))?;
+    let prefix = folder.strip_prefix(&workdir).map_err(|_| {
+        format!(
+            "{} is not inside the repository's working tree",
+            root.display()
+        )
+    })?;
+    let mut prefix = prefix.to_string_lossy().replace('\\', "/").into_bytes();
+    if !prefix.is_empty() {
+        prefix.push(b'/');
+    }
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| format!("the index could not be read: {e}"))?;
     let mut paths = TrackedPaths::default();
-    for raw in output.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+    let mut last: Option<&[u8]> = None;
+    for entry in index.entries() {
+        let raw: &[u8] = entry.path(&index);
+        // An entry in conflict is listed once per stage; ls-files names the path once.
+        if last == Some(raw) {
+            continue;
+        }
+        last = Some(raw);
+        let Some(raw) = raw.strip_prefix(prefix.as_slice()) else {
+            continue;
+        };
         match std::str::from_utf8(raw) {
             Ok(s) => paths.text.push(s.replace('\\', "/")),
             Err(_) => paths.not_utf8.push(display_non_utf8_path(raw)),
         }
     }
-    Some(paths)
+    Ok(Some(paths))
 }
 
 /// The displayed form of a path that is not UTF-8: the valid parts as text (backslash to slash,
 /// as for every path), each invalid byte as an uppercase hex escape (`caf\xE9.py`). Lossless, so
 /// two names that differ in one byte read differently.
-fn display_non_utf8_path(raw: &[u8]) -> String {
+pub(super) fn display_non_utf8_path(raw: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     for chunk in raw.utf8_chunks() {
@@ -1750,9 +1792,9 @@ fn display_non_utf8_path(raw: &[u8]) -> String {
 /// What `git ls-files -z` listed: the paths that decode, and the paths that do not (shown as
 /// [`display_non_utf8_path`] gives them).
 #[derive(Default)]
-struct TrackedPaths {
-    text: Vec<String>,
-    not_utf8: Vec<String>,
+pub(crate) struct TrackedPaths {
+    pub(crate) text: Vec<String>,
+    pub(crate) not_utf8: Vec<String>,
 }
 
 /// Noise-denylist walk (fallback for non-git directories). Iterative DFS so a deep tree
@@ -1793,7 +1835,7 @@ fn read_local_repo_files_noise_denylist(
                 // Generated folders are descended: their files are reference text. Build output
                 // and dependency folders are not: a folder that is not a git checkout cannot say
                 // which of them is committed and which is only installed, so the secret search
-                // over them ([`super::secret_only`]) is for git checkouts, where `git ls-files`
+                // over them ([`super::secret_only`]) is for git checkouts, where the index
                 // names exactly what is committed.
                 if !is_noise_path(&rel, extra_dirs) || is_generated_only_noise(&rel, extra_dirs) {
                     stack.push(p);

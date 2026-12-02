@@ -1101,7 +1101,10 @@ pub fn audited_dependency_files(
     root: &Path,
     scope: &RepoScope,
 ) -> Vec<crate::scan_ledger::AuditedDependencyFile> {
+    // A repository whose committed files cannot be read never reaches osv-scanner (the mirror
+    // is refused with the reason, see `run_dep_audit_listed`), so nothing was checked.
     crate::scan_mirror::dependency_files(root, scope)
+        .unwrap_or_default()
         .into_iter()
         .filter(|p| manifests::is_osv_read_file(p.rsplit('/').next().unwrap_or(p)))
         .filter(|p| crate::scan_mirror::is_regular_file_inside(root, p))
@@ -1265,14 +1268,15 @@ pub async fn run_dep_audit_listed(
     let scope_for_read = scope.clone();
     let staged = tokio::task::spawn_blocking(move || {
         crate::onboard::files::read_local_repo_files(&dir, &scope_for_read)
-            .map(|ex| crate::scan_mirror::osv_paths(&ex, &dir, &scope_for_read))
+            .map_err(|e| format!("the repository could not be read: {e}"))
+            .and_then(|ex| crate::scan_mirror::osv_paths(&ex, &dir, &scope_for_read))
     })
     .await;
     let mirror = match staged {
         Ok(Ok(rels)) => crate::scan_mirror::Mirror::build(repo_dir, rels, repo)
             .await
             .map_err(|e| e.to_string()),
-        Ok(Err(e)) => Err(format!("the repository could not be read: {e}")),
+        Ok(Err(why)) => Err(why),
         Err(e) => Err(e.to_string()),
     };
     let mirror = match mirror {
@@ -1648,7 +1652,7 @@ mod tests {
         // The same files are what osv-scanner's mirror is given.
         let ex =
             crate::onboard::files::read_local_repo_files(repo.path(), &RepoScope::none()).unwrap();
-        let given = crate::scan_mirror::osv_paths(&ex, repo.path(), &RepoScope::none());
+        let given = crate::scan_mirror::osv_paths(&ex, repo.path(), &RepoScope::none()).unwrap();
         assert!(given.iter().any(|p| p == "vendor/acme-x/package-lock.json"));
         assert!(!given.iter().any(|p| p.contains("acme-ignored")));
     }

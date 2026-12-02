@@ -37,6 +37,9 @@ pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
 
+#[cfg(test)]
+mod git_reads_tests;
+
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
 pub use architectural::{arch_violation_to_finding, audit_architectural, ARCH_PREVIEW_TOOL};
 pub use audit::{audit_content, audit_files};
@@ -843,6 +846,11 @@ pub struct CoverageNote {
 /// The pass name a repo that could not be read is recorded under. Stable: a persisted report
 /// carries it.
 pub const REPOSITORY_READ_PASS: &str = "repository read";
+
+/// The pass name a git read of an inspected repository that failed is recorded under (#587): the
+/// repository is there, but gitoxide could not read part of it. Stable: a persisted report
+/// carries it.
+pub const GIT_READ_PASS: &str = "git read";
 
 /// Split a repo's generated files into the ones the secret checks searched and the ones they did
 /// not: with the floor off `searched` is empty, and a file over the search ceiling or not text
@@ -2564,6 +2572,9 @@ pub async fn audit_repos_with_llm_controlled(
     // still gets its ref recorded, since the dir is what was attempted. A dirty tree never
     // blocks the scan; it is only disclosed here.
     let mut audited_refs: Vec<AuditedRef> = Vec::new();
+    // Git reads of a repository that is there but could not be read (#587): (repo, what failed
+    // and why), each a coverage note on the report, never a silent gap.
+    let mut git_read_notes: Vec<(String, String)> = Vec::new();
     // When the deep tier is on, the WHOLE file set per repo is captured here (the deep lenses
     // read the full repo, not just the incrementally-changed files) and run after the standard
     // audit completes. Empty / unused when `deep` is false.
@@ -2673,7 +2684,13 @@ pub async fn audit_repos_with_llm_controlled(
         // Provenance (P1): capture THIS source dir's git identity before anything else —
         // unconditional, so even a repo whose subsequent file-read fails still gets its ref
         // recorded (the dir is what was attempted).
-        audited_refs.push(capture_audited_ref(spec, dir).await);
+        let (stamp, stamp_problems) = capture_audited_ref(spec, dir).await;
+        audited_refs.push(stamp);
+        git_read_notes.extend(
+            stamp_problems
+                .into_iter()
+                .map(|why| (spec.to_string(), why)),
+        );
         // The rule ids actually SELECTED for this repo (bound to it, or project-level) —
         // reused both by the semantic (LLM) filter below and by the architectural-engine
         // call further down, so the two engines agree on "what applies to this repo".
@@ -2728,9 +2745,20 @@ pub async fn audit_repos_with_llm_controlled(
                     unclassified_types: _,
                     secret_only,
                     secret_only_unnamed,
+                    git_read_failure,
                 },
                 noise_lines,
             )) => {
+                if let Some(why) = git_read_failure {
+                    git_read_notes.push((
+                        spec.to_string(),
+                        format!(
+                            "The list of committed files could not be read ({why}). Files a \
+                             .gitignore hides were not added to the inspection, so a committed \
+                             secret in one of them may be missing."
+                        ),
+                    ));
+                }
                 // H9: the path-only floor rules still run over every file the walk named but
                 // could not read: a 2 MB `.pem` or a binary `.p12` is a secret file by its name.
                 // A long-line file is not here: `long_line_contents` carries its text, and the
@@ -3002,7 +3030,17 @@ pub async fn audit_repos_with_llm_controlled(
                     // the already-fetched file set `audit_files` works from — see
                     // `attach_secret_history_capture`'s doc comment for why it lives here,
                     // in the impure orchestration layer, instead of `onboard::audit`.
-                    attach_secret_history_capture(&mut floor, &repo_root_for_history).await;
+                    if let Some(why) =
+                        attach_secret_history_capture(&mut floor, &repo_root_for_history).await
+                    {
+                        git_read_notes.push((
+                            spec.to_string(),
+                            format!(
+                                "How many earlier commits hold each secret could not be read \
+                                 ({why}), so those findings have no history line."
+                            ),
+                        ));
+                    }
                     if let Some((jstore, jid)) = job {
                         jstore.det_tool_done(
                             jid,
@@ -4071,6 +4109,14 @@ pub async fn audit_repos_with_llm_controlled(
     bookkeeping.restore(&mut all_findings);
     let mut report = build_report(repos_ok, stacks, files_total, all_findings);
     report.discarded = all_discarded;
+    for (repo, message) in git_read_notes {
+        report.coverage_notes.push(CoverageNote {
+            tool_failed: false,
+            repo: Some(repo),
+            tool: GIT_READ_PASS.to_string(),
+            message,
+        });
+    }
     report.tree = Some(crate::review_tree::ReviewTree {
         nodes: tree_sub_nodes,
         ..crate::review_tree::ReviewTree::default()
@@ -4353,135 +4399,410 @@ fn fold_spend_records(
 }
 
 /// P4 (floor findings get finding-level treatment): whether a committed-secret finding ALSO
-/// appears in an EARLIER commit — the one cheap context fact that needs real git plumbing,
+/// appears in an EARLIER commit, the one cheap context fact that needs the repository's history,
 /// unlike `onboard::audit::enrich_secret_context`'s `.gitignore`/secret-kind facts, which work
-/// from the already-fetched file set alone and stay pure. Mirrors `capture_audited_ref`'s
-/// async git-shelling pattern below (`tokio::process::Command`, fail-soft): a non-git
-/// `repo_root`, no `git` on PATH, or an unparseable result all just leave the finding's
-/// `history-status` capture unset rather than failing the scan. Purely additive — never
-/// removes or overwrites a capture a caller already set.
+/// from the already-fetched file set alone and stay pure. Read through gitoxide (#587), one walk
+/// for every secret path of the repository ([`commits_touching_paths`]).
+///
+/// A `repo_root` in no repository leaves the finding's `history-status` capture unset. A
+/// repository that is there but whose history cannot be read also leaves it unset, and its
+/// reason is returned so the inspection says so ([`GIT_READ_PASS`]): never a silent gap. Purely
+/// additive: never removes or overwrites a capture a caller already set.
 pub(crate) async fn attach_secret_history_capture(
     findings: &mut [Finding],
     repo_root: &std::path::Path,
-) {
+) -> Option<String> {
     let secret_indices: Vec<usize> = findings
         .iter()
         .enumerate()
         .filter(|(_, f)| audit::SECRET_SHAPED_RULES.contains(&f.rule_id.as_str()))
+        .filter(|(_, f)| !f.captures.contains_key("history-status"))
         .map(|(i, _)| i)
         .collect();
-    // One `git rev-list` per distinct path, however many rows the path has.
-    let mut counted: std::collections::HashMap<String, Option<usize>> =
-        std::collections::HashMap::new();
+    if secret_indices.is_empty() {
+        return None;
+    }
+    // One walk for every distinct path, however many rows each path has.
+    let mut paths: Vec<String> = secret_indices
+        .iter()
+        .map(|&i| findings[i].path.clone())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    let counts = match commits_touching_paths(repo_root, paths).await {
+        Ok(Some(counts)) => counts,
+        Ok(None) => return None,
+        Err(why) => return Some(why),
+    };
     for i in secret_indices {
-        if findings[i].captures.contains_key("history-status") {
+        let Some(count) = counts.get(&findings[i].path) else {
             continue;
-        }
-        let path = findings[i].path.clone();
-        let count = match counted.get(&path) {
-            Some(c) => *c,
-            None => {
-                let c = commits_touching_path(repo_root, &path).await;
-                counted.insert(path.clone(), c);
-                c
-            }
         };
-        if let Some(count) = count {
-            let status = if count > 1 {
-                format!(
-                    "also present in {} earlier commit(s) in this repository's history — \
-                     removing it from the current tree alone will not remove it from history",
-                    count - 1
-                )
-            } else {
-                "committed once so far in this repository's history".to_string()
-            };
-            findings[i]
-                .captures
-                .insert("history-status".to_string(), status);
-        }
+        let status = history_status(count);
+        findings[i]
+            .captures
+            .insert("history-status".to_string(), status);
+    }
+    None
+}
+
+/// How many commits touched one path, and whether the history that was counted is only part of
+/// the repository's (a shallow copy: the walk reached a commit whose parents this copy does not
+/// hold).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HistoryCount {
+    pub commits: usize,
+    pub partial: bool,
+}
+
+/// The finding's `history-status` text for `count`. A partial history says so: a shallow copy
+/// can never show that a secret was committed only once.
+fn history_status(count: &HistoryCount) -> String {
+    match (count.partial, count.commits) {
+        (false, n) if n > 1 => format!(
+            "also present in {} earlier commit(s) in this repository's history. Removing it \
+             from the current tree alone will not remove it from history",
+            n - 1
+        ),
+        (false, _) => "committed once so far in this repository's history".to_string(),
+        (true, n) if n > 1 => format!(
+            "also present in {} earlier commit(s) in the part of this repository's history this \
+             copy holds. It is a shallow copy, so older commits were not checked. Removing it \
+             from the current tree alone will not remove it from history",
+            n - 1
+        ),
+        (true, _) => "committed once in the part of this repository's history this copy holds. \
+                      It is a shallow copy, so older commits were not checked"
+            .to_string(),
     }
 }
 
 #[cfg(test)]
 thread_local! {
-    /// How many `git rev-list` queries this thread made (tests only).
+    /// How many history walks this thread made (tests only).
     static HISTORY_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// `git rev-list --all --count -- <path>`, run in `repo_root`. `None` on any failure (no
-/// `.git` in `repo_root`, no `git` on PATH, non-zero exit, non-UTF8/unparseable output) — the
-/// caller treats that as "unknown," never a hard error.
-async fn commits_touching_path(repo_root: &std::path::Path, path: &str) -> Option<usize> {
+/// What `git rev-list --all --count -- <path>` gives for each of `paths`, read in `repo_root` in
+/// process through gitoxide (no system git is needed: #587), in one walk. `Ok(None)` when
+/// `repo_root` is in no repository. `Err` when a repository is there but its history cannot be
+/// read (a commit or tree missing from the store that is not a shallow boundary, an unreadable
+/// repository): the caller says so, and never takes it for "no history". A dropped future stops
+/// the walk at its next commit.
+pub(crate) async fn commits_touching_paths(
+    repo_root: &std::path::Path,
+    paths: Vec<String>,
+) -> Result<Option<std::collections::HashMap<String, HistoryCount>>, String> {
     #[cfg(test)]
     HISTORY_QUERIES.with(|c| c.set(c.get() + 1));
-    let output = tokio::process::Command::new("git")
-        .args(crate::workspace::GIT_NO_REPO_COMMANDS)
-        .args(["rev-list", "--all", "--count", "--", path])
-        .current_dir(repo_root)
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    let root = repo_root.to_path_buf();
+    crate::client_source::git::blocking_until_dropped(move |stop| {
+        commits_touching_paths_blocking(&root, &paths, stop)
+    })
+    .await
+    .unwrap_or_else(|why| Err(format!("the history read stopped: {why}")))
+}
+
+/// [`commits_touching_paths`] for one path (tests).
+#[cfg(test)]
+pub(crate) async fn commits_touching_path(
+    repo_root: &std::path::Path,
+    path: &str,
+) -> Result<Option<HistoryCount>, String> {
+    Ok(commits_touching_paths(repo_root, vec![path.to_string()])
+        .await?
+        .map(|mut counts| counts.remove(path).expect("every asked path is counted")))
+}
+
+/// The walk. For each path, with git's default history simplification: from `HEAD` and every
+/// ref, a commit counts when the path differs from each of its parents (a root commit, when it
+/// has the path), and a merge that keeps one parent's version follows only that parent. A commit
+/// the repository lists as shallow is a root here, as it is for git, and the count says its
+/// history is partial. Each commit is read once for all paths.
+fn commits_touching_paths_blocking(
+    repo_root: &std::path::Path,
+    paths: &[String],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Option<std::collections::HashMap<String, HistoryCount>>, String> {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    if !crate::client_source::git::in_a_repository(repo_root) {
+        return Ok(None);
     }
-    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
+    let mut repo = crate::client_source::git::open_trusted(repo_root)?;
+    repo.object_cache_size_if_unset(64 * 1024 * 1024);
+    // The paths are relative to `repo_root`, which may be a folder inside the repository.
+    let prefix = match repo.workdir() {
+        Some(workdir) => {
+            let root = repo_root
+                .canonicalize()
+                .map_err(|e| format!("{} could not be read: {e}", repo_root.display()))?;
+            let workdir = workdir
+                .canonicalize()
+                .map_err(|e| format!("the repository's folder could not be read: {e}"))?;
+            root.strip_prefix(&workdir)
+                .map_err(|_| {
+                    format!(
+                        "{} is not inside the repository's working tree",
+                        repo_root.display()
+                    )
+                })?
+                .to_path_buf()
+        }
+        None => std::path::PathBuf::new(),
+    };
+    let shallow: HashSet<gix::ObjectId> = repo
+        .shallow_commits()
+        .map_err(|e| format!("the list of shallow commits could not be read: {e}"))?
+        .map(|commits| commits.iter().copied().collect())
+        .unwrap_or_default();
+
+    let mut tips: Vec<gix::ObjectId> = Vec::new();
+    if let Ok(head) = repo.head_id() {
+        tips.push(head.detach());
+    }
+    let references = repo
+        .references()
+        .map_err(|e| format!("the references could not be read: {e}"))?;
+    for reference in references
+        .all()
+        .map_err(|e| format!("the references could not be read: {e}"))?
+    {
+        let mut reference = reference.map_err(|e| format!("a reference could not be read: {e}"))?;
+        // A ref to a tree or a blob names no history: git's walk skips it too.
+        if let Ok(id) = reference.peel_to_id() {
+            if let Some(commit) = crate::client_source::git::commit_of(&repo, id.detach()) {
+                tips.push(commit);
+            }
+        }
+    }
+
+    // Each commit once: its tree and its parents (none past a shallow boundary).
+    let mut commits: HashMap<gix::ObjectId, (gix::ObjectId, Vec<gix::ObjectId>)> = HashMap::new();
+    let mut read_commit =
+        |id: gix::ObjectId| -> Result<(gix::ObjectId, Vec<gix::ObjectId>), String> {
+            if let Some(found) = commits.get(&id) {
+                return Ok(found.clone());
+            }
+            let commit = repo
+                .find_commit(id)
+                .map_err(|e| format!("commit {id} could not be read: {e}"))?;
+            let tree = commit
+                .tree_id()
+                .map_err(|e| format!("the tree of commit {id} could not be read: {e}"))?
+                .detach();
+            let parents = if shallow.contains(&id) {
+                Vec::new()
+            } else {
+                commit.parent_ids().map(gix::Id::detach).collect()
+            };
+            commits.insert(id, (tree, parents.clone()));
+            Ok((tree, parents))
+        };
+
+    let mut counts = HashMap::new();
+    for path in paths {
+        let full = prefix.join(path).to_string_lossy().replace('\\', "/");
+        // What the path is in a commit's tree: its object and mode, or nothing.
+        let mut at: HashMap<gix::ObjectId, Option<(gix::ObjectId, u16)>> = HashMap::new();
+        let mut entry_in =
+            |id: gix::ObjectId,
+             read_commit: &mut dyn FnMut(
+                gix::ObjectId,
+            )
+                -> Result<(gix::ObjectId, Vec<gix::ObjectId>), String>|
+             -> Result<Option<(gix::ObjectId, u16)>, String> {
+                if let Some(found) = at.get(&id) {
+                    return Ok(*found);
+                }
+                let (tree, _) = read_commit(id)?;
+                let found = repo
+                    .find_tree(tree)
+                    .map_err(|e| format!("tree {tree} could not be read: {e}"))?
+                    .lookup_entry_by_path(&full)
+                    .map_err(|e| format!("{full} could not be looked up in tree {tree}: {e}"))?
+                    .map(|e| (e.object_id(), e.mode().value()));
+                at.insert(id, found);
+                Ok(found)
+            };
+        let mut seen: HashSet<gix::ObjectId> = HashSet::new();
+        let mut queue: VecDeque<gix::ObjectId> = tips.iter().copied().collect();
+        let mut count = HistoryCount {
+            commits: 0,
+            partial: false,
+        };
+        while let Some(id) = queue.pop_front() {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("the inspection stopped".to_string());
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            let mine = entry_in(id, &mut read_commit)?;
+            let (_, parents) = read_commit(id)?;
+            if shallow.contains(&id) {
+                count.partial = true;
+            }
+            if parents.is_empty() {
+                count.commits += usize::from(mine.is_some());
+                continue;
+            }
+            let mut same_as = None;
+            for parent in &parents {
+                if entry_in(*parent, &mut read_commit)? == mine {
+                    same_as = Some(*parent);
+                    break;
+                }
+            }
+            match same_as {
+                Some(parent) => queue.push_back(parent),
+                None => {
+                    count.commits += 1;
+                    queue.extend(parents);
+                }
+            }
+        }
+        counts.insert(path.clone(), count);
+    }
+    Ok(Some(counts))
 }
 
 /// Capture ONE source dir's git identity for the `ScanProvenance` stamp: full commit SHA
-/// (`git rev-parse HEAD`), current branch (`git rev-parse --abbrev-ref HEAD`), and a dirty
-/// flag (`git status --porcelain`). Mirrors `workspace::checkout_status`'s git-shelling
-/// pattern. Fail-soft: a non-git dir or a `git` invocation failure yields `None` fields
-/// rather than blocking the scan — a dirty or ref-less tree is disclosed, never blocking.
-async fn capture_audited_ref(spec: &str, dir: &std::path::Path) -> AuditedRef {
-    async fn run(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
-        let mut cmd = tokio::process::Command::new("git");
-        cmd.args(crate::workspace::GIT_NO_REPO_COMMANDS)
-            .args(args)
-            .current_dir(dir)
-            .kill_on_drop(true);
-        cmd.output().await.ok()
+/// (as `git rev-parse HEAD`), current branch (as `git rev-parse --abbrev-ref HEAD`: `HEAD` when
+/// detached) and a dirty flag (as `git status --porcelain`: any change, or any file that is
+/// neither tracked nor ignored). Read in process through gitoxide, so no system git is needed
+/// (#587); a dirty-flag read runs no command the repository's configuration names (no
+/// `core.fsmonitor`).
+///
+/// A folder in no repository has no stamp. A repository that is there but cannot be read is
+/// never mistaken for that: each read that failed is returned with its reason, for the
+/// inspection's coverage notes ([`GIT_READ_PASS`]), and a tree whose changes cannot be read is
+/// marked as having them, never as clean.
+async fn capture_audited_ref(spec: &str, dir: &std::path::Path) -> (AuditedRef, Vec<String>) {
+    let (spec, dir) = (spec.to_string(), dir.to_path_buf());
+    let fallback = AuditedRef {
+        repo: spec.clone(),
+        sha: None,
+        branch: None,
+        dirty: false,
+        origin_url: None,
+        default_branch: None,
+    };
+    crate::client_source::git::blocking_until_dropped(move |_| audited_ref_blocking(&spec, &dir))
+        .await
+        .unwrap_or_else(|why| {
+            (
+                fallback,
+                vec![format!(
+                    "The commit stamp could not be read: the read stopped ({why})."
+                )],
+            )
+        })
+}
+
+fn audited_ref_blocking(spec: &str, dir: &std::path::Path) -> (AuditedRef, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut stamp = AuditedRef {
+        repo: spec.to_string(),
+        sha: None,
+        branch: None,
+        dirty: false,
+        origin_url: None,
+        default_branch: None,
+    };
+    if !crate::client_source::git::in_a_repository(dir) {
+        return (stamp, problems);
     }
-    let sha = run(dir, &["rev-parse", "HEAD"])
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty());
-    let branch = run(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty());
-    let dirty = run(dir, &["status", "--porcelain"])
-        .await
-        .map(|o| !o.stdout.is_empty())
-        .unwrap_or(false);
+    let repo = match crate::client_source::git::open_trusted(dir) {
+        Ok(repo) => repo,
+        Err(why) => {
+            problems.push(format!(
+                "The repository's git data could not be read ({why}), so the report has no \
+                 commit stamp, branch or uncommitted changes for it."
+            ));
+            stamp.dirty = true;
+            return (stamp, problems);
+        }
+    };
+    let head = repo.head();
+    match &head {
+        Ok(head) if head.is_unborn() => {}
+        Ok(head) => {
+            match repo.head_id() {
+                Ok(id) => stamp.sha = Some(id.to_string()),
+                Err(e) => problems.push(format!(
+                    "The inspected commit could not be read ({e}), so the report has no commit \
+                     stamp for this repository."
+                )),
+            }
+            stamp.branch = Some(match head.referent_name() {
+                Some(name) => name.shorten().to_string(),
+                None => "HEAD".to_string(),
+            });
+        }
+        Err(e) => problems.push(format!(
+            "The checked-out commit and branch could not be read ({e}), so the report has no \
+             commit stamp for this repository."
+        )),
+    }
+    let first_change = repo
+        .status(gix::progress::Discard)
+        .and_then(|status| status.into_iter(None))
+        .map_err(|e| e.to_string())
+        .map(|mut items| {
+            items
+                .next()
+                .map(|item| item.map(|_| ()).map_err(|e| e.to_string()))
+        });
+    stamp.dirty = dirty_from_first_change(first_change, &mut problems);
     // The origin URL goes into the deletion record and the delivered provenance, so credentials a
     // hand-made clone may carry in it are scrubbed here, at the one capture point.
-    let origin_url = run(dir, &["config", "--get", "remote.origin.url"])
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| crate::workspace::scrub_remote_url(&String::from_utf8_lossy(&o.stdout)))
-        .filter(|s| !s.is_empty());
-    // `origin/main` -> `main`. Absent when the clone has no `refs/remotes/origin/HEAD`.
-    let default_branch = run(
-        dir,
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-    )
-    .await
-    .filter(|o| o.status.success())
-    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    .and_then(|s| s.strip_prefix("origin/").map(str::to_string))
-    .filter(|s| !s.is_empty());
-    AuditedRef {
-        repo: spec.to_string(),
-        sha,
-        branch,
-        dirty,
-        origin_url,
-        default_branch,
+    match crate::client_source::git::origin_url_blocking(dir) {
+        Ok(url) => {
+            stamp.origin_url = url
+                .map(|url| crate::workspace::scrub_remote_url(&url))
+                .filter(|s| !s.is_empty());
+        }
+        Err(why) => problems.push(format!("The origin could not be read ({why}).")),
     }
+    // `origin/main` -> `main`. Absent when the clone has no `refs/remotes/origin/HEAD`.
+    stamp.default_branch = repo
+        .find_reference("refs/remotes/origin/HEAD")
+        .ok()
+        .and_then(|reference| match reference.target() {
+            gix::refs::TargetRef::Symbolic(name) => name
+                .shorten()
+                .to_string()
+                .strip_prefix("origin/")
+                .map(str::to_string)
+                .filter(|s| !s.is_empty()),
+            gix::refs::TargetRef::Object(_) => None,
+        });
+    (stamp, problems)
+}
+
+/// The dirty flag from the status's first change: none is clean, one is dirty. Unknown is never
+/// clean: a status that could not start, or whose first change could not be read, marks the
+/// tree as having changes and adds the reason to `problems`.
+fn dirty_from_first_change(
+    first: Result<Option<Result<(), String>>, String>,
+    problems: &mut Vec<String>,
+) -> bool {
+    match first {
+        Ok(None) => false,
+        Ok(Some(Ok(()))) => true,
+        Ok(Some(Err(why))) | Err(why) => {
+            problems.push(uncommitted_unreadable(&why));
+            true
+        }
+    }
+}
+
+/// The note when the dirty flag cannot be read.
+fn uncommitted_unreadable(why: &str) -> String {
+    format!(
+        "Whether the folder had uncommitted changes could not be read ({why}). The report marks \
+         it as having them."
+    )
 }
 #[cfg(test)]
 mod tests {
@@ -4704,7 +5025,7 @@ mod tests {
         crate::test_git::clone_as(&url, &clone, "git@github.com:acme/app.git");
         // `clone_as` rewrote origin, so the tracking ref `origin/HEAD` still exists from the clone.
 
-        let got = capture_audited_ref("acme/app", &clone).await;
+        let got = capture_audited_ref("acme/app", &clone).await.0;
 
         assert_eq!(got.sha.as_deref(), Some(sha.as_str()));
         assert_eq!(
@@ -4726,7 +5047,7 @@ mod tests {
             &[("a.txt", "one\n")],
         );
 
-        let got = capture_audited_ref("acme/app", &repo).await;
+        let got = capture_audited_ref("acme/app", &repo).await.0;
 
         assert_eq!(
             got.origin_url.as_deref(),
@@ -4765,7 +5086,7 @@ mod tests {
             .unwrap();
         assert!(set.success());
 
-        let got = capture_audited_ref("acme/app", &repo).await;
+        let got = capture_audited_ref("acme/app", &repo).await.0;
         let _ = commits_touching_path(&repo, "a.txt").await;
         let _ = crate::onboard::files::read_local_repo_files(
             &repo,
@@ -4792,7 +5113,7 @@ mod tests {
     #[tokio::test]
     async fn audited_ref_has_no_origin_for_a_plain_folder() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let got = capture_audited_ref("acme/app", tmp.path()).await;
+        let got = capture_audited_ref("acme/app", tmp.path()).await.0;
         assert_eq!(got.sha, None);
         assert_eq!(got.origin_url, None);
         assert_eq!(got.default_branch, None);
@@ -8901,7 +9222,7 @@ mod tests {
             rule_id: "SEC-NO-SECRET-FILE-1".to_string(),
             ..Finding::default()
         }];
-        attach_secret_history_capture(&mut findings, root).await;
+        let _ = attach_secret_history_capture(&mut findings, root).await;
         let status = findings[0]
             .captures
             .get("history-status")
@@ -8929,7 +9250,7 @@ mod tests {
         };
         let mut findings = vec![row("SEC-NO-SECRET-FILE-1"), row("SEC-NO-VENDOR-TOKEN-1")];
         let before = HISTORY_QUERIES.with(std::cell::Cell::get);
-        attach_secret_history_capture(&mut findings, root).await;
+        let _ = attach_secret_history_capture(&mut findings, root).await;
         assert_eq!(HISTORY_QUERIES.with(std::cell::Cell::get) - before, 1);
         assert!(findings
             .iter()
@@ -8946,7 +9267,7 @@ mod tests {
             rule_id: "SEC-NO-SECRET-FILE-1".to_string(),
             ..Finding::default()
         }];
-        attach_secret_history_capture(&mut findings, root).await;
+        let _ = attach_secret_history_capture(&mut findings, root).await;
         assert!(
             !findings[0].captures.contains_key("history-status"),
             "no git repo — must degrade gracefully, never fabricate a history status"
@@ -8967,7 +9288,7 @@ mod tests {
             rule_id: "SEC-NO-DISABLED-TLS-1".to_string(),
             ..Finding::default()
         }];
-        attach_secret_history_capture(&mut findings, root).await;
+        let _ = attach_secret_history_capture(&mut findings, root).await;
         assert!(
             !findings[0].captures.contains_key("history-status"),
             "a structural (non-secret-shaped) rule must never get a history-status capture"

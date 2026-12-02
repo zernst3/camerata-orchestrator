@@ -2758,6 +2758,15 @@ async fn onboard_audit(
         r.message = Some(line.to_string());
         return Json(r);
     }
+    // A scan that needs the system git, on a machine without it (#587): one plain line, before
+    // any model call.
+    if let Some(line) = tools.git_refusal(&sources) {
+        let mut r = crate::onboard::ScanReport::gated(&repos);
+        r.gated = false;
+        r.ai_error = Some(line.clone());
+        r.message = Some(line);
+        return Json(r);
+    }
     // Typst for the PDF report is required even with only the AI review on.
     let required = crate::pinned_tools::required_tool_set_for_run(
         &sources,
@@ -3636,6 +3645,12 @@ pub(crate) async fn start_audit_job(
             // before any model call.
             if let Some(line) = tools.machine_refusal() {
                 body_jobs.fail(&body_jid, line.to_string());
+                return;
+            }
+            // A scan that needs the system git, on a machine without it (#587): fail the job
+            // in one plain line, before any model call.
+            if let Some(line) = tools.git_refusal(&sources) {
+                body_jobs.fail(&body_jid, line);
                 return;
             }
             // Typst for the PDF report is required even with only the AI review on.
@@ -5821,6 +5836,8 @@ mod model_input_chat_tests;
 
 #[cfg(test)]
 mod ai_only_tool_set_tests;
+#[cfg(test)]
+mod git_read_notes_tests;
 #[cfg(test)]
 mod intel_refusal_tests;
 #[cfg(test)]

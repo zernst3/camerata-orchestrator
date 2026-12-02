@@ -1,15 +1,22 @@
-//! Talking to the repo's remote for a re-fetch: the full-history clone, the remote probe, and the
-//! plain-language classification of what git says when it fails.
+//! Talking to the repo's remote for a re-fetch: the full-history clone, the remote probe, the
+//! one-commit fetch, and the plain-language classification of what fails.
 //!
-//! The token only ever appears in the command line of the network step (`git clone`,
-//! `git ls-remote`, `git fetch`), exactly as everywhere else in Camerata (`workspace` module
-//! docs). The persisted `origin` is rewritten to the tokenless URL straight after, and every
-//! piece of git's output is run through [`redact_token`] before it is classified or shown.
+//! Every step runs in-process through gitoxide (`gix`), so the user's machine needs no git
+//! (#587). HTTPS goes through reqwest and rustls with the ring provider, and certificates are
+//! checked against the operating system's trust store. The one step that still starts a git
+//! program is a remote that is a folder on this computer (a `file://` URL, which only tests and
+//! [`GitRemotes`] overrides use): gitoxide reads it through `git-upload-pack`. See
+//! [`crate::client_source::git_requirement`].
+//!
+//! The token only ever appears in the URL of the network step, exactly as everywhere else in
+//! Camerata (`workspace` module docs). The persisted `origin` is rewritten to the tokenless URL
+//! straight after a clone, the clone's reflog is scrubbed of it, and every message about a
+//! failure is run through [`redact_token`] before it is classified or shown. No step can stop to
+//! ask for a password: a server that asks for credentials is answered with none.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-
-use tokio::process::Command;
 
 use crate::workspace::{authed_url, clean_url};
 
@@ -38,7 +45,7 @@ impl GitRemotes {
         self
     }
 
-    /// The URL to run network git commands against: the override, else GitHub with the token.
+    /// The URL to run network git steps against: the override, else GitHub with the token.
     pub fn fetch_url(&self, repo: &str, token: &str) -> String {
         self.urls
             .get(&repo.to_ascii_lowercase())
@@ -105,7 +112,9 @@ pub fn redact_token(text: &str, repo: &str, token: &str) -> String {
     out
 }
 
-/// Classify git's stderr (ALREADY redacted by [`redact_token`]) from a clone, fetch or ls-remote.
+/// Classify a failure message (ALREADY redacted by [`redact_token`]) from a clone, fetch or
+/// probe: what gitoxide reports, and git's own wording, which a `file://` remote's
+/// `git-upload-pack` and GitHub's server messages still use.
 pub fn classify_git_failure(stderr: &str) -> RefetchError {
     let lower = stderr.to_ascii_lowercase();
     if lower.contains("authentication failed")
@@ -113,68 +122,113 @@ pub fn classify_git_failure(stderr: &str) -> RefetchError {
         || lower.contains("invalid username or token")
         || lower.contains("bad credentials")
         || lower.contains("terminal prompts disabled")
+        || lower.contains("received http status 401")
+        || lower.contains("received http status 403")
+        || lower.contains("no credentials were returned")
     {
         return RefetchError::AuthFailed;
     }
     if lower.contains("repository not found")
         || (lower.contains("repository '") && lower.contains("not found"))
+        || lower.contains("received http status 404")
     {
         return RefetchError::RepoNotFound;
     }
     RefetchError::Network(stderr.trim().to_string())
 }
 
-/// The arguments of the full-history clone. Spelled out (and asserted by a test) so the intent
-/// is in the command line: NO `--depth`, NO `--filter`, every branch fetched.
-pub fn clone_args(source_url: &str, dir: &Path) -> Vec<String> {
-    vec![
-        "clone".to_string(),
-        "--no-single-branch".to_string(),
-        source_url.to_string(),
-        dir.to_string_lossy().into_owned(),
-    ]
+/// The fetch refspec of the full-history clone: EVERY branch, as `git clone` records it. A clone
+/// whose recorded refspec is anything else is refused (see [`clone_full_from`]).
+pub const FULL_CLONE_REFSPEC: &str = "+refs/heads/*:refs/remotes/origin/*";
+
+/// The history depth of the full-history clone: unchanged, which for a new clone is the WHOLE
+/// history (no depth limit, no partial filter). Spelled out, and asserted by a test, so the
+/// intent is in one place.
+pub fn full_clone_shallow() -> gix::remote::fetch::Shallow {
+    gix::remote::fetch::Shallow::NoChange
 }
 
-/// A git command that can never stop to ask for a password.
-fn git_command() -> Command {
-    let mut cmd = Command::new("git");
-    cmd.env("GIT_TERMINAL_PROMPT", "0").kill_on_drop(true);
-    cmd
+/// Make rustls' ring provider the process default once. gitoxide's HTTPS client is built without
+/// a provider of its own (crates/server/Cargo.toml says why) and would stop without one.
+fn ensure_tls_provider() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        // Err means another part of the process installed a provider first, which serves too.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+/// The answer to every credential request: none. A step never prompts and never runs a
+/// credential helper; the token travels in the URL or not at all.
+fn no_credentials(
+    _: gix::credentials::helper::Action,
+) -> gix::Result<Option<gix::credentials::protocol::Outcome>> {
+    Ok(None)
+}
+
+/// Set when the future that started a gitoxide step is dropped, so the step stops at its next
+/// check instead of running on unseen (what `kill_on_drop` did for the git commands).
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Run a blocking gitoxide step off the async runtime. The step gets the stop flag; its error is
+/// the full message chain, not yet redacted.
+async fn run_blocking<T: Send + 'static>(
+    step: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    ensure_tls_provider();
+    let stop = Arc::new(AtomicBool::new(false));
+    let _guard = StopOnDrop(Arc::clone(&stop));
+    tokio::task::spawn_blocking(move || step(&stop))
+        .await
+        .map_err(|e| format!("the git step stopped: {e}"))?
+}
+
+/// The pre-flight line when the step against `url` still needs the system git and it is not
+/// installed (a folder remote: see `git_requirement`), else `None`.
+fn system_git_refusal(url: &str) -> Option<String> {
+    use crate::client_source::git_requirement::{check, git_on_path, operations_for_remote};
+    check(
+        &operations_for_remote(url),
+        git_on_path(std::env::var_os("PATH").as_deref()),
+    )
+    .err()
+}
+
+/// Every message in a gitoxide error, outermost first, as one text to classify and show.
+fn chain(e: &gix::Error) -> String {
+    format!("{e:?}")
 }
 
 /// Clone `repo` into `dir` with its FULL history (`secret` is the token whose traces must not
 /// survive, and `source_url` is where to clone from). The origin is rewritten to the tokenless
-/// GitHub URL straight away and `.git/config` is checked for the secret afterwards.
+/// GitHub URL straight away, the reflog is scrubbed of the secret, and `.git/config` is checked
+/// for it afterwards.
 pub async fn clone_full_from(
     source_url: &str,
     repo: &str,
     dir: &Path,
     secret: &str,
 ) -> Result<(), RefetchError> {
-    let out = git_command()
-        .args(clone_args(source_url, dir))
-        .output()
-        .await
-        .map_err(|e| RefetchError::Network(format!("couldn't run git: {e}")))?;
-    if !out.status.success() {
-        let stderr = redact_token(&String::from_utf8_lossy(&out.stderr), repo, secret);
-        return Err(classify_git_failure(&stderr));
+    if let Some(why) = system_git_refusal(source_url) {
+        return Err(RefetchError::Network(why));
     }
+    let url = source_url.to_string();
+    let dest = dir.to_path_buf();
+    run_blocking(move |stop| clone_blocking(&url, &dest, stop))
+        .await
+        .map_err(|text| classify_git_failure(&redact_token(&text, repo, secret)))?;
     // Scrub the token from origin so it never persists on disk.
-    let scrub = git_command()
-        .current_dir(dir)
-        .args(["remote", "set-url", "origin", &clean_url(repo)])
-        .output()
-        .await
-        .map_err(|e| RefetchError::Network(format!("couldn't run git: {e}")))?;
-    if !scrub.status.success() {
-        return Err(RefetchError::Network(redact_token(
-            &String::from_utf8_lossy(&scrub.stderr),
-            repo,
-            secret,
-        )));
-    }
+    set_origin_url(dir, &clean_url(repo))
+        .map_err(|text| RefetchError::Network(redact_token(&text, repo, secret)))?;
     if !secret.is_empty() {
+        scrub_reflogs(dir, repo, secret)
+            .map_err(|text| RefetchError::Network(redact_token(&text, repo, secret)))?;
         let config = tokio::fs::read_to_string(dir.join(".git").join("config"))
             .await
             .unwrap_or_default();
@@ -189,34 +243,122 @@ pub async fn clone_full_from(
     Ok(())
 }
 
-/// The remote's default branch and head, from `git ls-remote --symref <url> HEAD`.
+/// The clone itself: every branch, the whole history, then the default branch checked out. A
+/// failed clone removes what it wrote (gitoxide's own clean-up, as git's).
+fn clone_blocking(url: &str, dir: &Path, stop: &AtomicBool) -> Result<(), String> {
+    let mut prepare = gix::clone::PrepareFetch::new(
+        url,
+        dir,
+        gix::create::Kind::WithWorktree,
+        gix::create::Options::default(),
+        gix::open::Options::default(),
+    )
+    .map_err(|e| chain(&e))?
+    .with_shallow(full_clone_shallow())
+    .configure_connection(|connection| {
+        connection.set_credentials(no_credentials);
+        Ok(())
+    });
+    let (mut checkout, _) = prepare
+        .fetch_then_checkout(gix::progress::Discard, stop)
+        .map_err(|e| chain(&e))?;
+    let (cloned, _) = checkout
+        .main_worktree(gix::progress::Discard, stop)
+        .map_err(|e| chain(&e))?;
+    // The whole point is every branch: refuse a clone that recorded anything narrower.
+    let recorded: Vec<String> = cloned
+        .find_remote("origin")
+        .map_err(|e| chain(&e))?
+        .refspecs(gix::remote::Direction::Fetch)
+        .iter()
+        .map(|spec| spec.to_ref().to_bstring().to_string())
+        .collect();
+    if recorded != [FULL_CLONE_REFSPEC] {
+        return Err(format!(
+            "the clone recorded the fetch refspec {recorded:?}, not every branch \
+             ({FULL_CLONE_REFSPEC})"
+        ));
+    }
+    Ok(())
+}
+
+/// Rewrite `remote.origin.url` in `dir`'s `.git/config` to `url`, replacing the file in one step.
+fn set_origin_url(dir: &Path, url: &str) -> Result<(), String> {
+    let path = dir.join(".git").join("config");
+    let mut config =
+        gix::config::File::from_path_no_includes(path.clone(), gix::config::Source::Local)
+            .map_err(|e| format!("couldn't read the clone's .git/config: {e}"))?;
+    config
+        .set_raw_value_by("remote", Some("origin".into()), "url", url)
+        .map_err(|e| format!("couldn't set the clone's origin: {e}"))?;
+    let mut text = Vec::new();
+    config
+        .write_to(&mut text)
+        .map_err(|e| format!("couldn't write the clone's .git/config: {e}"))?;
+    let staged = path.with_extension("camerata-new");
+    std::fs::write(&staged, &text)
+        .and_then(|()| std::fs::rename(&staged, &path))
+        .map_err(|e| format!("couldn't write the clone's .git/config: {e}"))
+}
+
+/// Replace every trace of `secret` in the clone's reflogs (gitoxide records `clone: from <url>`,
+/// and the URL carries the token) with the redacted form.
+fn scrub_reflogs(dir: &Path, repo: &str, secret: &str) -> Result<(), String> {
+    let mut pending = vec![dir.join(".git").join("logs")];
+    while let Some(folder) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                pending.push(path);
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if text.contains(secret) {
+                std::fs::write(&path, redact_token(&text, repo, secret))
+                    .map_err(|e| format!("couldn't scrub the clone's reflog: {e}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The remote's default branch and head, as `git ls-remote --symref <url> HEAD` reports them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteHead {
     pub default_branch: Option<String>,
     pub head_sha: String,
 }
 
-/// Parse `ls-remote --symref` output:
-///
-/// ```text
-/// ref: refs/heads/main<TAB>HEAD
-/// 3f2a9c14...<TAB>HEAD
-/// ```
-pub fn parse_symref_head(stdout: &str) -> Option<RemoteHead> {
-    let mut branch = None;
-    let mut sha = None;
-    for line in stdout.lines() {
-        if let Some(rest) = line.strip_prefix("ref: refs/heads/") {
-            branch = rest.split('\t').next().map(str::to_string);
-        } else if let Some((id, name)) = line.split_once('\t') {
-            if name.trim() == "HEAD" && crate::client_source::git::is_full_sha(id) {
-                sha = Some(id.to_string());
-            }
-        }
-    }
-    sha.map(|head_sha| RemoteHead {
-        default_branch: branch,
-        head_sha,
+/// The remote's `HEAD` among the refs it advertised: the branch it names (when it is a branch)
+/// and the commit it points at. `None` when there is no `HEAD` with a commit (an empty remote).
+pub fn remote_head_from_refs(refs: &[gix::protocol::handshake::Ref]) -> Option<RemoteHead> {
+    use gix::protocol::handshake::Ref;
+    refs.iter().find_map(|r| match r {
+        Ref::Symbolic {
+            full_ref_name,
+            target,
+            object,
+            ..
+        } if full_ref_name == "HEAD" => Some(RemoteHead {
+            default_branch: target
+                .to_string()
+                .strip_prefix("refs/heads/")
+                .map(str::to_string),
+            head_sha: object.to_string(),
+        }),
+        Ref::Direct {
+            full_ref_name,
+            object,
+        } if full_ref_name == "HEAD" => Some(RemoteHead {
+            default_branch: None,
+            head_sha: object.to_string(),
+        }),
+        _ => None,
     })
 }
 
@@ -226,22 +368,40 @@ pub async fn probe_remote_from(
     repo: &str,
     secret: &str,
 ) -> Result<RemoteHead, RefetchError> {
-    let out = git_command()
-        .args(["ls-remote", "--symref", source_url, "HEAD"])
-        .output()
-        .await
-        .map_err(|e| RefetchError::Network(format!("couldn't run git: {e}")))?;
-    if !out.status.success() {
-        let stderr = redact_token(&String::from_utf8_lossy(&out.stderr), repo, secret);
-        return Err(classify_git_failure(&stderr));
+    if let Some(why) = system_git_refusal(source_url) {
+        return Err(RefetchError::Network(why));
     }
-    parse_symref_head(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| {
+    let url = source_url.to_string();
+    let refs = run_blocking(move |_| probe_blocking(&url))
+        .await
+        .map_err(|text| classify_git_failure(&redact_token(&text, repo, secret)))?;
+    remote_head_from_refs(&refs).ok_or_else(|| {
         RefetchError::Network("the remote did not report a default branch head".to_string())
     })
 }
 
+/// Ask the remote for its `HEAD` (and nothing is fetched). gitoxide talks to a remote from a
+/// repository, so a throwaway one is made and removed afterwards.
+fn probe_blocking(url: &str) -> Result<Vec<gix::protocol::handshake::Ref>, String> {
+    let scratch =
+        tempfile::TempDir::new().map_err(|e| format!("couldn't make a scratch folder: {e}"))?;
+    let local = gix::init_bare(scratch.path()).map_err(|e| chain(&e))?;
+    let remote = local
+        .remote_at(url)
+        .map_err(|e| chain(&e))?
+        .with_refspecs(["HEAD"], gix::remote::Direction::Fetch)
+        .map_err(|e| chain(&e))?;
+    let (ref_map, _) = remote
+        .connect(gix::remote::Direction::Fetch)
+        .map_err(|e| chain(&e))?
+        .with_credentials(no_credentials)
+        .ref_map(gix::progress::Discard, Default::default())
+        .map_err(|e| chain(&e))?;
+    Ok(ref_map.remote_refs)
+}
+
 /// Fetch one commit by id from the remote (for the "inspected commit" target when the clone does
-/// not already have it). Returns `false` when the remote does not serve it.
+/// not already have it). Returns `false` when the remote does not serve it. No tags come with it.
 pub async fn fetch_commit_from(
     dir: &Path,
     source_url: &str,
@@ -252,19 +412,44 @@ pub async fn fetch_commit_from(
     if !crate::client_source::git::is_full_sha(sha) {
         return false;
     }
-    let out = git_command()
-        .current_dir(dir)
-        .args(["fetch", "--no-tags", source_url, sha])
-        .output()
-        .await;
-    match out {
-        Ok(o) => o.status.success(),
-        Err(e) => {
-            tracing::warn!(error = %redact_token(&e.to_string(), repo, secret), "git fetch failed to start");
+    if let Some(why) = system_git_refusal(source_url) {
+        tracing::warn!(error = %why, "the commit fetch needs git");
+        return false;
+    }
+    let (dir, url, wanted) = (dir.to_path_buf(), source_url.to_string(), sha.to_string());
+    match run_blocking(move |stop| fetch_blocking(&dir, &url, &wanted, stop)).await {
+        Ok(have) => have,
+        Err(text) => {
+            tracing::warn!(error = %redact_token(&text, repo, secret), "the commit fetch failed");
             false
         }
     }
 }
+
+/// The fetch itself, then whether the commit is now in `dir`'s repository.
+fn fetch_blocking(dir: &Path, url: &str, sha: &str, stop: &AtomicBool) -> Result<bool, String> {
+    let id = gix::ObjectId::from_hex(sha.as_bytes()).map_err(|e| e.to_string())?;
+    let local = gix::open(dir).map_err(|e| chain(&e))?;
+    local
+        .remote_at(url)
+        .map_err(|e| chain(&e))?
+        .with_fetch_tags(gix::remote::fetch::Tags::None)
+        .with_refspecs([sha], gix::remote::Direction::Fetch)
+        .map_err(|e| chain(&e))?
+        .connect(gix::remote::Direction::Fetch)
+        .map_err(|e| chain(&e))?
+        .with_credentials(no_credentials)
+        .prepare_fetch(gix::progress::Discard, Default::default())
+        .map_err(|e| chain(&e))?
+        .receive(gix::progress::Discard, stop)
+        .map_err(|e| chain(&e))?;
+    // Open again: the handle above may not see the pack it just wrote.
+    Ok(gix::open(dir).map_err(|e| chain(&e))?.has_object(id))
+}
+
+#[cfg(test)]
+#[path = "remote_no_git_tests.rs"]
+pub(crate) mod no_git_tests;
 
 #[cfg(test)]
 mod tests {
@@ -315,45 +500,92 @@ mod tests {
     }
 
     #[test]
-    fn remote_probe_parses_symref_default_branch_and_head() {
-        let out = format!("ref: refs/heads/main\tHEAD\n{}\tHEAD\n", "a".repeat(40));
+    fn classify_git_failure_maps_what_gitoxide_says() {
+        // gitoxide reports the HTTP status, and a server that asked for credentials it was not
+        // given, in its own words.
+        let refused = [
+            "Transport handshake failed\n\nCaused by:\n    2: Received HTTP status 401",
+            "Received HTTP status 403",
+            "No credentials were returned at all as if the credential helper isn't functioning unknowingly",
+        ];
+        for s in refused {
+            assert_eq!(classify_git_failure(s), RefetchError::AuthFailed, "{s}");
+        }
         assert_eq!(
-            parse_symref_head(&out),
+            classify_git_failure(
+                "Transport handshake failed\n\nCaused by:\n    2: Received HTTP status 404"
+            ),
+            RefetchError::RepoNotFound
+        );
+    }
+
+    #[test]
+    fn remote_probe_parses_symref_default_branch_and_head() {
+        use gix::protocol::handshake::Ref;
+        let oid = |c: &str| gix::ObjectId::from_hex(c.repeat(40).as_bytes()).unwrap();
+        let symref = [
+            Ref::Symbolic {
+                full_ref_name: "HEAD".into(),
+                target: "refs/heads/main".into(),
+                tag: None,
+                object: oid("a"),
+            },
+            Ref::Direct {
+                full_ref_name: "refs/heads/main".into(),
+                object: oid("a"),
+            },
+        ];
+        assert_eq!(
+            remote_head_from_refs(&symref),
             Some(RemoteHead {
                 default_branch: Some("main".to_string()),
                 head_sha: "a".repeat(40)
             })
         );
         // A remote whose HEAD is not a branch still has a head commit.
-        let detached = format!("{}\tHEAD\n", "b".repeat(40));
+        let detached = [Ref::Direct {
+            full_ref_name: "HEAD".into(),
+            object: oid("b"),
+        }];
         assert_eq!(
-            parse_symref_head(&detached),
+            remote_head_from_refs(&detached),
             Some(RemoteHead {
                 default_branch: None,
                 head_sha: "b".repeat(40)
             })
         );
-        assert_eq!(parse_symref_head(""), None);
-        assert_eq!(parse_symref_head("ref: refs/heads/main\tHEAD\n"), None);
+        assert_eq!(remote_head_from_refs(&[]), None);
+        // An empty remote: HEAD names a branch, but there is no commit.
+        let unborn = [Ref::Unborn {
+            full_ref_name: "HEAD".into(),
+            target: "refs/heads/main".into(),
+        }];
+        assert_eq!(remote_head_from_refs(&unborn), None);
     }
 
     #[test]
     fn refetch_passes_no_depth_and_no_single_branch() {
-        let args = clone_args(
-            "https://x@github.com/acme/app.git",
-            Path::new("/work/acme/app"),
-        );
-        assert_eq!(args[0], "clone");
-        assert!(args.contains(&"--no-single-branch".to_string()));
+        // No depth limit and no partial filter: the whole history.
         assert!(
-            !args.iter().any(|a| a.starts_with("--depth")
-                || a.starts_with("--filter")
-                || a == "--shallow-since"
-                || a == "--single-branch"),
-            "{args:?}"
+            matches!(full_clone_shallow(), gix::remote::fetch::Shallow::NoChange),
+            "{:?}",
+            full_clone_shallow()
         );
-        assert_eq!(args[2], "https://x@github.com/acme/app.git");
-        assert_eq!(args[3], "/work/acme/app");
+        // Every branch, forced, into the remote-tracking namespace.
+        let spec = gix::refspec::parse(
+            FULL_CLONE_REFSPEC.into(),
+            gix::refspec::parse::Operation::Fetch,
+        )
+        .unwrap();
+        assert_eq!(
+            spec.source().map(ToString::to_string).as_deref(),
+            Some("refs/heads/*")
+        );
+        assert_eq!(
+            spec.destination().map(ToString::to_string).as_deref(),
+            Some("refs/remotes/origin/*")
+        );
+        assert!(FULL_CLONE_REFSPEC.starts_with('+'));
     }
 
     #[test]
@@ -434,6 +666,9 @@ mod tests {
         let config = std::fs::read_to_string(dest.join(".git/config")).unwrap();
         assert!(!config.contains(secret), "{config}");
         assert!(config.contains("https://github.com/acme/app.git"));
+        // The reflog records where the clone came from: the secret must not survive there.
+        let head_log = std::fs::read_to_string(dest.join(".git/logs/HEAD")).unwrap_or_default();
+        assert!(!head_log.contains(secret), "{head_log}");
     }
 
     #[tokio::test]
