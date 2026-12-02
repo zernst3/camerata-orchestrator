@@ -2715,6 +2715,96 @@ same parser, so a double-backtick span is grounded like a single one. Tests in
 `backtick_cases`) and `the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases` (every
 rule-library remediation and fixture fix text, parsed by the pre-change parser and this one).
 
+#### Model stages in the client report (#584)
+
+Every client export lists each model stage the run used, the model it ran on and its reasoning
+effort. One builder,
+`report_export::model_stages(&ScanReport) -> ModelStagesJson`, feeds `CoverJson.model_stages` (the
+PDF data), `FindingsExport.provenance.model_stages` (`json/inspection.json`) and the workbook's
+Start here rows, so the three cannot disagree. It reads only the run's own record and never the
+current defaults.
+
+- **The record.** `ScanLedger.model_stages` (`stage_models::RecordedStageModels`) is a client-facing
+  copy of the operator telemetry (`StageUsage.models` and `StageUsage.modes` per stage, plus the fix
+  stage's standard-fix fallbacks) with no cost, token or timing figure. `onboard.rs` writes it at the
+  end of a scan (`from_telemetry`). The group review, the duplicate check and the rule fit judge
+  (`rule_fit::judge`, #616) replace their own stage (`absorb`). A recheck's re-asked clone check part adds its calls (`add_calls`), and the app's rescan
+  of alternatives (`routes/projects.rs`) adds every stage it ran (`with_later_calls`), so the first
+  build's models stay listed. A newer build working on a run saved before the record existed starts a
+  `partial` record.
+- **Client stages.** The finder is `ScanPass` and `Finder` together (the joint checks across
+  repositories are finder turns); every other pipeline `Stage` maps to one client stage. The map
+  is an exhaustive match (`ClientStage::of`), so a new `Stage` does not compile until it has a
+  place, and `every_pipeline_stage_is_part_of_exactly_one_client_stage` walks `Stage::ALL`. The rule
+  fit judge reads "Rule matching" (PO ruling on #584, 2026-12-01), after the finder; on an older
+  run it is read from the run's own `rule_fit` block (its calls and model). A stage with no call is
+  left off.
+- **Mode.** Each pipeline stage has one mode: `batch` when any of its calls was a Message Batches
+  row (backend `api/batch`), else `live` (`stage_mode`). A batch stage's live calls (the prompt cache
+  warm call, a live second try) are part of its batch work, because a resumed run skips the warm
+  call and its export must equal the uninterrupted run's (`inspect_resume_e2e`). A client stage of
+  a batch and a live pipeline stage reads `batch and live`. The per-call counts stay in the operator
+  telemetry.
+- **Effort (#661).** `StageUsage.efforts` counts each call under the reasoning effort its body
+  carried: `stage_telemetry::effort_key_of(stage, model, backend)`. An inspection stage asks for a
+  fixed effort (`ai_audit::stage_effort`, never chosen per call); on the `api` and `api/batch`
+  backends the key is `camerata_llm::llm::sent_effort(model, stage_effort(stage))`, which runs the
+  same two steps every Messages body goes through (`apply_request_effort`, then
+  `conform_messages_body`) on an empty body, so it names the conformer's `high` default too. The
+  agentic finder's wire sends no request effort, only that default. The CLI takes no effort from
+  the request: key `cli_default` ("the Claude CLI's default", PO ruling on #584, 2026-12-01).
+  OpenRouter sends none: key `default`. A reply with an empty model id is counted under no effort
+  (`call_effort_key`): what its body carried depends on the model. `StageModelRecord.efforts` copies the
+  counts (serde default, so an older run loads with none), `add_calls` and `with_later_calls` add
+  theirs, and the recheck's re-asked clone check part keys its calls the same way. The report
+  names a client stage's efforts (`ModelStageJson.efforts`, lowest first, then `default` and
+  `cli_default`; printed as "high reasoning effort", "low and default reasoning effort") only when
+  every call that names a model, in each of its pipeline stages, recorded one (`effort_complete`);
+  otherwise, and on an older run, it says "effort not recorded" once, never a guessed level (PO
+  ruling on #584, 2026-12-01). "Reasoning effort", because the client package's "Effort" is the size
+  of a change. A stage on several models at several efforts prints the two lists side by side,
+  unpaired ("acme-a and acme-b, low and high reasoning effort"): which model ran at which effort is
+  in the operator telemetry only. The Glossary's "Model stages" entry, the last Key term, explains
+  the list and names every stage; the before and after test allows exactly that one added term.
+  The effort is derived from the stage's fixed effort and the served model, which is true only while
+  `stage_effort` is fixed in code: before #673 makes it editable per project, the response must
+  carry the effort it was sent at and the meter must record that (a blocker on #673). Tests:
+  `report_export/model_stages_effort_tests.rs`,
+  `stage_telemetry/tests.rs` (`each_stage_counts_its_calls_by_the_effort_they_were_sent_at`,
+  `the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it`), `stage_models/tests.rs`,
+  `run_store/recheck/tests.rs` and `camerata_llm`'s
+  `the_sent_effort_is_the_effort_the_wire_body_carries`.
+- **Model names.** An empty model id (a response that did not say which model answered) is dropped;
+  a stage left with no named model reads "model and effort not recorded". A CLI backend id carries
+  " (requested)" (`stage_telemetry::model_key_of`).
+- **The client lock.** A stage with a CLI call is marked `ModelStageJson.cli` (an older run's every
+  stage is, when it has CLI model sessions). Client projects run on the API alone, so the release
+  gate refuses a client package whose `json/inspection.json` lists such a stage
+  (`release_gate::cli_stage_problems`, recorded under the manifest check beside the incomplete run
+  refusal, so the README's check list is unchanged); an internal package prints it. Tests:
+  `release_gate/cli_stage_tests.rs`.
+- **Words.** Every string the list prints passes the #690 retired-word check (the finding detail
+  stage reads "Problem detail", the fix text counts problems) and says "called" for a model call
+  (`model_stages_rule_matching_tests.rs`).
+- **Older runs.** With no record (or a `partial` one), the list comes from that run's
+  `ScanProvenance`: the finder and clone check models, rule matching from the `rule_fit` block,
+  calibration and group review only when the run's stage telemetry shows their calls, and "model
+  and effort not recorded" for the fix text, duplicate check and deep review when the run shows
+  they ran. Each named stage reads "effort not recorded". A note says the run predates the record.
+- **Carried findings.** An incremental run that carried model findings never says no model was
+  called; its note says the carried problems' models are not listed.
+
+Tests: `report_export/model_stages_tests.rs` (the three surfaces agree, mixed and non-default
+models, older runs, carried notes, the client text rules, the mode and empty-model rules),
+`stage_models/tests.rs`, `run_store/recheck/tests.rs` and `tests/fix_stage_model_e2e.rs`.
+`report_export/model_stages_before_after_tests.rs` exports two synthetic saved runs
+(`tests/fixtures/model_stages_before_after/saved_runs.json`) and compares them with what the build
+before #584 exported (`before_export.json`, made by `model_stages_export_surfaces::export_surfaces`
+on that build): the PDF data, `json/inspection.json` and every workbook row are unchanged apart
+from the new section and the one "Model stages" Key term (the PDF's Key terms page, two Glossary
+rows and the Glossary's row count on Start here). To regenerate the fixture, run that function over
+the saved runs on the base build (last made on `feat/audit-report-export` at 6982894a).
+
 ### The report seal
 
 `ScanReport::seal()` returns a `SealedReport` - a `Deref`-only newtype over

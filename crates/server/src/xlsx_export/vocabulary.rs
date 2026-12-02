@@ -554,6 +554,9 @@ pub const P_FILES_SCANNED: &str = "Files scanned";
 pub const P_FILE_TYPES: &str = "File types inspected";
 pub const P_CODE_VOLUME: &str = "Code volume";
 pub const P_GENERATED: &str = "Generated";
+/// The Start here line over the model stages, one row per stage below it (#584). The PDF's
+/// "How this was done" prints the same heading.
+pub const P_MODELS_BY_STAGE: &str = "Inspection models by stage";
 pub const P_WHAT_WE_CHECKED: &str = "What we checked";
 /// Set only on an inspection finished by a recheck of its saved run: which build did what.
 pub const P_HOW_THIS_WAS_DONE: &str = "How this was done";
@@ -1046,6 +1049,8 @@ pub const KEY_TERMS_MAX: usize = 15;
 pub const KEY_TERM_MAX_WORDS: usize = 40;
 /// An advisory in a package used only for development (#692).
 pub const DEVELOPMENT_ONLY: &str = "Development-only";
+/// The Glossary term and key term for the list of model stages (#584).
+pub const MODEL_STAGES: &str = "Model stages";
 
 /// The key terms, in reading order: each term with its plain wording. They are entries of
 /// [`GLOSSARY_ENTRIES`] marked as key, so the PDF, the workbook and the docs read one list.
@@ -1256,6 +1261,12 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "All problems; Needs a decision",
     )
     .key(12, "How sure the review is that a problem is real."),
+    e(
+        MODEL_STAGES,
+        "The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repositories on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep compliance and security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded.",
+        "Start here (Inspection models by stage); How this was done in the report",
+    )
+    .key(13, "The stages of the inspection that called a model. Each names the model it ran on and its reasoning effort. The list is in How this was done and on the Start here sheet."),
     e(
         "Needs a decision",
         "A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do.",
@@ -2382,6 +2393,7 @@ mod tests {
                 "Dependency advisory",
                 DEVELOPMENT_ONLY,
                 "Confidence",
+                MODEL_STAGES,
             ]
         );
     }

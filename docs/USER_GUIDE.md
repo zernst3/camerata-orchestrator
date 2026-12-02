@@ -2939,6 +2939,49 @@ name, so a report is never marked for the wrong client. The name is at most 100 
 when it holds many "&" signs, because the workbook footer has room for 255 characters and writes each
 "&" twice; a name that does not fit is refused with a message saying so.
 
+**Which model ran each stage.** The PDF's "How this was done" page lists, under **Inspection
+models by stage**, every stage of the run that called a model and the model it ran on: the finder
+(with the checks across repositories on a project of several repos), rule matching (the rule fit
+judge, which decides whether a problem the finder named itself matches a library rule), the group
+review, the duplicate check, the clone check, the fix text, calibration, the problem detail, the
+alternative options and the deep compliance and security review. Every stage of the pipeline has a
+place on the list; a test fails if a new one is added without one. Each line names the reasoning
+effort the stage's calls were sent at next to its model, for example "Finder: acme-scan-model, high
+reasoning effort, batch and live." An inspection keeps a fixed effort for each stage; it never
+changes on its own. A call to a model that takes no effort setting ran at the model's own default
+and reads "default reasoning effort". A call through the CLI backend reads "the Claude CLI's
+default reasoning effort": the CLI takes no effort from the request, and the run cannot know its own
+setting. Client projects run on the API alone, so only an internal export prints such a line: the
+release gate refuses a client package that lists a stage run through the CLI. A run saved before
+the effort was recorded says "effort not recorded" once for each stage, never a guessed level.
+Each line also says whether the stage ran as a batch or live. A stage that sent any request through
+the batch API reads batch, even when it also sent one request live to warm the prompt cache or
+tried a failed row again live, so a resumed run reads like the same run uninterrupted; the finder
+reads batch and live when its scan passes ran in batch and its agent turns live. A response that
+did not say which model answered is never printed as a name and its effort is left unsaid: a stage
+with no named model reads "model and effort not recorded". The fix text line says how many
+problems use the rule's standard fix instead of a fix written for the codebase. A model the CLI
+backend was asked for is marked "(requested)", because the CLI does not confirm which model
+answered. A stage that made no model call is left off; a run that called no model says "No model
+was called in this inspection." An incremental run that carried problems the models found in an
+earlier inspection never says that: when it called no model it says those problems were carried
+from an earlier inspection, whose models are not listed, and when it called some it says the list
+names only the models this inspection called. The workbook's Start here sheet prints the same list
+under the same heading, one row per stage, and `json/inspection.json` carries it as
+`provenance.model_stages`. The Glossary's Key terms open with the words to know first; the last of
+them, "Model stages", points to this list. The list is read from the run's own record, never from
+the current settings, so re-exporting a saved run names the models that run used. A run saved
+before this record existed (before #584) names the finder, rule matching and clone check models it
+saved, and the calibration and group review models only when its stage record shows those stages
+made calls (the saved run names the configured model even when the stage never ran). It shows
+"model and effort not recorded" for the fix text, the duplicate check and the deep review when the
+run shows they ran, and says the run was saved before the model and reasoning effort of each stage
+were recorded. A stage a newer build runs on such a run later (the duplicate check, the group
+review, rule matching or a clone check part that `camerata inspect --recheck-saved` asks again)
+names the model it ran on. The app's rescan of alternatives on a saved run adds its calls to the
+stages it ran (scan passes, alternatives, calibration, detail), beside the models the first
+inspection used. Re-exporting such a run makes no model call.
+
 Useful flags: `--backend api|cli` (the same API-vs-CLI compliance setting a project carries; `api`, the
 Anthropic API, is the default and uses the Anthropic key the operator saved in the app (Settings), with the
 `ANTHROPIC_API_KEY` environment variable only as the fallback when no key is saved there; with no key
