@@ -3281,16 +3281,26 @@ scope or upgrade grouping). It runs the deterministic checks only and asks no mo
   the judge is asked about those ids; the command prints how many ids and calls first, and the run
   record notes that the recheck made model calls.
 - The package you already released stays exactly as released. `--export` must name a new file; the
-  command refuses the saved package path or any file that exists, before it reads anything.
+  command refuses the saved package path or any file that exists, before it reads anything. This holds
+  on every later recheck of the run too, including after one that ended held.
 - If the report changes, it is sealed as a new report version. The earlier report is kept in the run's
   folder under its seal (`report-<seal>.json`), and the run records both builds and the seal of the
   version it replaces. If nothing changed, nothing is written and the command says so.
-- The new package says on its cover "Replaces the report dated <date>." with the date of the report
-  it replaces. An internal package also states the version number and the earlier seal in its README
-  and manifest.
+- Every package's cover states its report version and the date it was sealed ("Report version 2,
+  dated <date>") and, on its own line, the inspection date. A new version adds "Replaces the report
+  dated <date>." with the date the replaced version was sealed. The manifest carries the same version
+  and dates, and an internal package also states the replaced version's seal in its README and
+  manifest.
 - If the new rows need reviewer decisions, the new version is saved and the run is held for them, as
-  for any held run; only the new rows are counted. Any other release gate refusal changes nothing, and
-  the run stays complete.
+  for any held run; only the new rows are counted. A later recheck of the held run keeps the same
+  version number and the report it replaces, since your client still holds the released one. Any
+  other release gate refusal changes nothing, and the run stays complete.
+- If the command is killed after it wrote the new package and before it saved the run, the package
+  is on disk but the run does not record it, and the run still reads complete. The next recheck
+  refuses that file name because it exists: give a new one. Do not send the orphaned file; the run's
+  notes name every package it released.
+- If `--judge-rule-fits` made model calls and the command then refuses, the run's notes still say
+  that the calls were made.
 
 A held run (every part done, and only the client release gate refused for reviewer decisions not made yet) is accepted too: with no failed clone check part left, only the final checks and the export run again, with no model call, and the run is saved held again if the gate still refuses for decisions. A run whose gate refused for any other reason (for example a key in a file name) is incomplete with the refusing checks named, and is accepted the same way.
 

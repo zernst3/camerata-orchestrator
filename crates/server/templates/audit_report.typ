@@ -380,7 +380,11 @@
   [*Repos inspected*], [#d.cover.repos.join(", ")],
   [*Files scanned*], [#thousands(d.cover.files_scanned) (#thousands(d.cover.files_excluded) excluded as noise)],
   ..code_volume_rows.flatten(),
-  [*Generated*], [#d.cover.generated_at],
+  // #720: the report version with the date it was sealed, and the inspection date on its own
+  // row. The README and the manifest read both from the same source, and the release gate holds
+  // them equal.
+  [*Report version*], [#d.cover.report_version, dated #d.cover.version_dated],
+  [*Inspection date*], [#d.cover.generated_at],
   // P6: `d.cover.prepared_by` is resolved server-side (`resolve_prepared_by`) with a real
   // default name as the final fallback — it is NEVER blank, so this must NEVER render "N/A"
   // (promise 1: "one person reads every finding and signs the report").

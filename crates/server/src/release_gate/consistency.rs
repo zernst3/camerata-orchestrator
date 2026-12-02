@@ -1514,6 +1514,10 @@ pub struct ReadmeProvenance {
     pub counted_lines: Option<u64>,
     /// 22c: `Excluded as noise: F files[, L lines]`, as (files, lines).
     pub excluded_noise: Option<(u64, Option<u64>)>,
+    /// #720: the whole `Report version: ...` line, as printed.
+    pub report_version: Option<String>,
+    /// #720: `Inspection date: <date>`.
+    pub inspection_date: Option<String>,
 }
 
 /// `"F files, L lines"` or `"F files"` to (F, L).
@@ -1542,6 +1546,10 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
             p.repos = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("Generated: ") {
             p.generated = Some(v.to_string());
+        } else if line.starts_with("Report version: ") {
+            p.report_version = Some(line.to_string());
+        } else if let Some(v) = line.strip_prefix("Inspection date: ") {
+            p.inspection_date = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("Commit (") {
             if let Some((repo, rest)) = v.split_once("): ") {
                 let note = " (the working tree had uncommitted changes)";
@@ -1599,10 +1607,12 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
 /// The README lines of a provenance block, by their opening words. A client README names none of
 /// them: it says what each file is and how to import the tickets, and nothing about how the
 /// inspection was run.
-const PROVENANCE_LINE_OPENINGS: [&str; 18] = [
+const PROVENANCE_LINE_OPENINGS: [&str; 20] = [
     "Prepared for: ",
     "Repos inspected: ",
     "Generated: ",
+    "Report version: ",
+    "Inspection date: ",
     "Commit (",
     "Engine version: ",
     // Both `Scanned with: ` and `Scanned with and package built with: `.
@@ -1654,6 +1664,59 @@ fn manifest_str(manifest: &Value, key: &str) -> Option<String> {
     manifest["inspection"][key].as_str().map(str::to_string)
 }
 
+/// The manifest's report version and its dates (#720), `None` when a value is missing.
+fn manifest_version(manifest: &Value) -> Option<crate::ManifestVersion> {
+    Some(crate::ManifestVersion {
+        number: u32::try_from(manifest["inspection"]["report_version"].as_u64()?).ok()?,
+        dated: manifest_str(manifest, "report_version_dated")?,
+        inspection_date: manifest_str(manifest, "inspection_date")?,
+    })
+}
+
+/// The README's `Report version: ...` line as the manifest's values render it.
+fn manifest_version_line(manifest: &Value) -> Option<String> {
+    Some(crate::readme_version_line(
+        &manifest_version(manifest)?,
+        manifest["inspection"]["replaces_report_seal"].as_str(),
+    ))
+}
+
+/// The cover against the manifest (#720): the report version, the date it was sealed and the
+/// inspection date the PDF's data prints are the manifest's, and the manifest's `generated_at` is
+/// the inspection date. All three files read them from one source, so a disagreement is a broken
+/// package.
+pub fn version_date_problems(data_json: &str, manifest: &Value) -> Vec<Problem> {
+    let cover = serde_json::from_str::<Value>(data_json)
+        .ok()
+        .map(|d| d["cover"].clone())
+        .unwrap_or_default();
+    let from_cover = (|| {
+        Some(crate::ManifestVersion {
+            number: u32::try_from(cover["report_version"].as_u64()?).ok()?,
+            dated: cover["version_dated"].as_str()?.to_string(),
+            inspection_date: cover["generated_at"].as_str()?.to_string(),
+        })
+    })();
+    let from_manifest = manifest_version(manifest);
+    let mut problems = Vec::new();
+    if from_cover.is_none() || from_cover != from_manifest {
+        problems.push(problem(
+            MANIFEST_JSON,
+            "inspection.report_version",
+            "the report version or its dates on the cover disagree with the manifest",
+        ));
+    }
+    let inspection_date = from_manifest.map(|v| v.inspection_date);
+    if manifest["generated_at"].as_str().map(str::to_string) != inspection_date {
+        problems.push(problem(
+            MANIFEST_JSON,
+            "generated_at",
+            "the manifest's generated_at is not its inspection date",
+        ));
+    }
+    problems
+}
+
 /// Each README provenance line equals the manifest's `inspection` block field by field, an
 /// absent value is `null` in the manifest and omitted from the README, and every non-null value
 /// the manifest carries appears in the README (found generically, so a field added to one and
@@ -1685,6 +1748,15 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
     }
     if parsed.generated != manifest["generated_at"].as_str().map(str::to_string) {
         mismatch("Generated");
+    }
+    // The report version and its dates (#720), rendered from the manifest by the README's own
+    // function.
+    if parsed.report_version.as_deref().map(|l| format!("{l}\n")) != manifest_version_line(manifest)
+    {
+        mismatch("Report version");
+    }
+    if parsed.inspection_date != manifest_str(manifest, "inspection_date") {
+        mismatch("Inspection date");
     }
     let manifest_commits: BTreeMap<String, (String, bool)> = repos
         .iter()

@@ -1926,3 +1926,89 @@ fn a_complete_run_is_rechecked_into_a_new_version_and_its_released_package_stays
         );
     })
 }
+
+/// Round 1 review item 1: a run that released a package and whose next recheck ended held (here
+/// marked held as that recheck leaves it) still refuses an export over the released package or
+/// any existing file, and two rechecks in a row keep each replaced report under its seal and
+/// leave every released package byte-identical.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_released_run_held_since_keeps_its_packages_across_two_rechecks_in_a_row() {
+    on_a_big_stack(async {
+        if !typst_available("a_released_run_held_since_keeps_its_packages") {
+            return;
+        }
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let released = saved.out.path().join("recheck.zip");
+        recheck(&saved, &released).await.0.expect("complete");
+        let forget = |saved: &Saved| {
+            patch_report(saved, |v| {
+                v["ledger"]["input"]["skipped_totals"]["secret_only"] = json!({});
+            });
+            let mut ledger: Value =
+                serde_json::from_slice(&std::fs::read(&saved.ledger_path).unwrap()).unwrap();
+            ledger["input"]["skipped_totals"]["secret_only"] = json!({});
+            std::fs::write(&saved.ledger_path, serde_json::to_vec(&ledger).unwrap()).unwrap();
+        };
+        let dir = runs_dir().join(&saved.run_id);
+        let report_path = dir.join(camerata_server::run_store::REPORT_FILE);
+        forget(&saved);
+        let v1 = std::fs::read(&report_path).unwrap();
+        let v2_zip = saved.out.path().join("v2.zip");
+        recheck(&saved, &v2_zip).await.0.expect("version 2");
+        let v2_zip_bytes = std::fs::read(&v2_zip).unwrap();
+        let released_bytes = std::fs::read(&released).unwrap();
+
+        // The saved run as a build without the secret search released it, and the next recheck
+        // ended held: the run is no longer complete.
+        forget(&saved);
+        let v2 = std::fs::read(&report_path).unwrap();
+        patch_saved_run(&saved.run_id, |v| {
+            v["status"] = json!("incomplete");
+            v["export_held"] = json!(true);
+            v["incomplete_reasons"] = json!([]);
+            v["released_seal"] = json!(camerata_server::run_store::report_seal(&v2));
+        });
+        assert!(read_record(&saved.run_id).unwrap().export_held());
+        for taken in [&released, &v2_zip] {
+            let before = saved_files(&saved);
+            let (over, calls) = recheck(&saved, taken).await;
+            let err = over.expect_err("an export over a released package is refused");
+            assert!(err.to_string().contains("released package stays"), "{err}");
+            assert_eq!(calls, 0);
+            assert_eq!(saved_files(&saved), before, "nothing changed");
+        }
+        assert_eq!(std::fs::read(&released).unwrap(), released_bytes);
+        assert_eq!(std::fs::read(&v2_zip).unwrap(), v2_zip_bytes);
+
+        // A recheck to a new file is written beside them as the next version.
+        let v3_zip = saved.out.path().join("v3.zip");
+        let (third, calls) = recheck(&saved, &v3_zip).await;
+        third.expect("the new version passes the release gate");
+        assert_eq!(calls, 0);
+        let manifest = manifest_of(&v3_zip);
+        assert_eq!(manifest["inspection"]["report_version"], 3);
+        assert_eq!(
+            manifest["inspection"]["replaces_report_seal"],
+            camerata_server::run_store::report_seal(&v2).as_str()
+        );
+        for (bytes, what) in [(&v1, "version 1"), (&v2, "version 2")] {
+            let kept = camerata_server::run_store::kept_report_path(
+                &dir,
+                &camerata_server::run_store::report_seal(bytes),
+            );
+            assert_eq!(&std::fs::read(kept).unwrap(), bytes, "{what} is kept");
+        }
+        assert_eq!(std::fs::read(&released).unwrap(), released_bytes);
+        assert_eq!(std::fs::read(&v2_zip).unwrap(), v2_zip_bytes);
+        let rec = run_json(&saved);
+        assert!(
+            rec["notes"].as_array().unwrap().iter().any(|n| n
+                .as_str()
+                .unwrap()
+                .contains(&format!("Its export was written to {}", v3_zip.display()))),
+            "{}",
+            rec["notes"]
+        );
+    })
+}

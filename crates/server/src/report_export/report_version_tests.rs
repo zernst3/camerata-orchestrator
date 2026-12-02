@@ -1,5 +1,7 @@
-//! A new report version of a complete run (#646) tells the client exactly one thing: the date of
-//! the report it replaces. The seal stays in the operator's files.
+//! A new report version of a complete run (#646) tells the client the date of the report it
+//! replaces, and every report states its version, the date it was sealed and the inspection date
+//! (#720), read by the cover, the manifest and the README from one source. The replaced version's
+//! seal stays in the operator's files.
 
 use std::collections::HashMap;
 
@@ -12,6 +14,7 @@ fn version() -> ReportVersion {
         number: 2,
         replaces_seal: "ab".repeat(32),
         replaces_dated: "2026-11-03 14:20 UTC".to_string(),
+        dated: "2026-12-01 09:05 UTC".to_string(),
     }
 }
 
@@ -56,17 +59,144 @@ fn any_other_report_has_no_replaces_line() {
     );
 }
 
+/// Changed on purpose (#720, PO ruling 2026-12-02): the manifest used to state a version only on
+/// an internal package of a new version. Every manifest now carries the version number and both
+/// dates as named fields; only the replaced version's seal stays internal.
 #[test]
-fn only_an_internal_manifest_and_readme_state_the_version_and_its_seal() {
-    let mut provenance = crate::ManifestProvenance::default();
-    assert!(provenance.inspection_json().get("report_version").is_none());
-    assert!(!provenance.readme_lines().contains("Report version"));
-    provenance.report_version = Some((2, version().replaces_seal));
+fn every_manifest_states_the_version_and_both_dates_and_only_an_internal_one_the_seal() {
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&report(Some(version())).seal(), &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    let mut provenance = crate::ManifestProvenance::from_cover(&json.cover);
     let manifest = provenance.inspection_json();
     assert_eq!(manifest["report_version"], 2);
+    assert_eq!(manifest["report_version_dated"], "2026-12-01 09:05 UTC");
+    assert_eq!(
+        manifest["inspection_date"],
+        json.cover.generated_at.as_str()
+    );
+    assert!(
+        manifest.get("replaces_report_seal").is_none(),
+        "client: no seal"
+    );
+    let lines = provenance.readme_lines();
+    assert!(
+        lines.contains("Report version: 2, dated 2026-12-01 09:05 UTC\n"),
+        "{lines}"
+    );
+    assert!(
+        lines.contains(&format!("Inspection date: {}\n", json.cover.generated_at)),
+        "{lines}"
+    );
+    provenance.replaces_report_seal = Some(version().replaces_seal);
+    let manifest = provenance.inspection_json();
     assert_eq!(manifest["replaces_report_seal"], version().replaces_seal);
     assert!(provenance.readme_lines().contains(&format!(
-        "Report version: 2, replacing the version sealed {}\n",
+        "Report version: 2, dated 2026-12-01 09:05 UTC, replacing the version sealed {}\n",
         version().replaces_seal
     )));
+}
+
+/// #720: the cover states "Report version N, dated <the date it was sealed>" and the inspection
+/// date on its own line; a new version replaces a date that is the replaced version's sealed date.
+#[test]
+fn the_cover_states_the_version_its_sealed_date_and_the_inspection_date() {
+    let sealed = report(Some(version())).seal();
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&sealed, &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    assert_eq!(json.cover.report_version, 2);
+    assert_eq!(json.cover.version_dated, "2026-12-01 09:05 UTC");
+    assert_eq!(
+        json.cover.generated_at,
+        generated_at_label(&sealed.provenance),
+        "the inspection date"
+    );
+    assert_eq!(
+        version_line(json.cover.report_version, &json.cover.version_dated),
+        "Report version 2, dated 2026-12-01 09:05 UTC"
+    );
+    assert_ne!(
+        json.cover.replaces_note.as_deref(),
+        Some(format!("Replaces the report dated {}.", json.cover.version_dated).as_str()),
+        "never this version's own date"
+    );
+}
+
+/// #720: version 1 states its version and its sealed date too, which is the inspection date.
+#[test]
+fn version_one_states_its_version_and_both_dates_even_on_the_same_day() {
+    let sealed = report(None).seal();
+    let dates = version_dates(&sealed);
+    let inspection = generated_at_label(&sealed.provenance);
+    assert_eq!(
+        dates,
+        VersionDates {
+            number: 1,
+            dated: inspection.clone(),
+            inspection_date: inspection.clone(),
+        }
+    );
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&sealed, &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    assert_eq!(json.cover.report_version, 1);
+    assert_eq!(json.cover.version_dated, inspection);
+    let template = include_str!("../../templates/audit_report.typ");
+    assert!(
+        template.contains(
+            "[*Report version*], [#d.cover.report_version, dated #d.cover.version_dated]"
+        ) && template.contains("[*Inspection date*], [#d.cover.generated_at]"),
+        "the cover prints both rows for every version"
+    );
+}
+
+/// #720: the release gate refuses a cover whose version or dates disagree with the manifest, a
+/// manifest whose generated_at is not its inspection date, and a README whose version line or
+/// inspection date disagrees.
+#[test]
+fn the_release_gate_refuses_a_version_or_a_date_that_disagrees() {
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&report(Some(version())).seal(), &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    let data = render_data_json(&json).unwrap();
+    let mut provenance = crate::ManifestProvenance::from_cover(&json.cover);
+    provenance.replaces_report_seal = Some(version().replaces_seal);
+    let manifest = serde_json::json!({
+        "generated_at": provenance.generated_at,
+        "inspection": provenance.inspection_json(),
+    });
+    assert!(crate::release_gate::version_date_problems(&data, &manifest).is_empty());
+    let readme = provenance.readme_lines();
+    let readme_problems = |text: &str| {
+        crate::release_gate::verify_readme_provenance(text, &manifest)
+            .into_iter()
+            .map(|p| format!("{p:?}"))
+            .filter(|p| p.contains("Report version") || p.contains("Inspection date"))
+            .count()
+    };
+    assert_eq!(readme_problems(&readme), 0, "{readme}");
+
+    let mut other = manifest.clone();
+    other["inspection"]["report_version_dated"] = serde_json::json!("2026-12-02 00:00 UTC");
+    assert!(!crate::release_gate::version_date_problems(&data, &other).is_empty());
+    let mut other = manifest.clone();
+    other["inspection"]["report_version"] = serde_json::json!(3);
+    assert!(!crate::release_gate::version_date_problems(&data, &other).is_empty());
+    let mut other = manifest.clone();
+    other["generated_at"] = serde_json::json!("2026-12-02 00:00 UTC");
+    assert!(!crate::release_gate::version_date_problems(&data, &other).is_empty());
+
+    let tampered = readme.replace("Report version: 2,", "Report version: 3,");
+    assert!(readme_problems(&tampered) > 0, "{tampered}");
+    let tampered = readme.replace("Inspection date: ", "Inspection date: 1999-01-01 ");
+    assert!(readme_problems(&tampered) > 0, "{tampered}");
 }

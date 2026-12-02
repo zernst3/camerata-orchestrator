@@ -326,8 +326,9 @@ enum Command {
         /// its stored reply with no model call. No tool preview, dependency audit, finder, fix
         /// stage or group review is run. Refuses, naming the cause, if the saved report or ledger
         /// is missing or unreadable, if a complete run would need a model call (without
-        /// `--judge-rule-fits`), if the repository is not the tree the run read, if the rules or the questions asked of the model differ, or (for
-        /// a client run) if this build has uncommitted changes. If the release gate refuses, the
+        /// `--judge-rule-fits`), if the repository is not the tree the run read, if the rules or
+        /// the questions asked of the model differ, or (for a client run) if this build has
+        /// uncommitted changes. If the release gate refuses, the
         /// command stops with its refusal and writes no export. Records both builds in the run,
         /// the ledger and the report's "How this was done". `--export` and `--max-cost-usd` may
         /// be given again; everything else is the saved run's. No key is needed unless

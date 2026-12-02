@@ -28,10 +28,14 @@ fn commit_as_the_command_does(saved: &Saved, done: Rechecked, exported: bool) {
         report,
         store,
         record,
+        keep_released,
         ..
     } = done;
-    if let Some(v) = &record.version {
-        crate::run_store::keep_report_version(store.dir(), &v.replaces_seal).unwrap();
+    if let Some(seal) = &keep_released {
+        crate::run_store::keep_report_version(store.dir(), seal).unwrap();
+    }
+    if !exported {
+        store.hold_complete_before_replacing().unwrap();
     }
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
     std::fs::write(
@@ -40,7 +44,9 @@ fn commit_as_the_command_does(saved: &Saved, done: Rechecked, exported: bool) {
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store
+        .commit_recheck(record, exported.then(|| std::path::Path::new("acme-v.zip")))
+        .unwrap();
     let refusal = if exported {
         ExportRefusal::None
     } else {
@@ -117,10 +123,15 @@ async fn a_complete_run_gains_the_secret_rows_with_zero_calls_as_a_new_sealed_ve
     // The bookkeeping check: every stage adds up.
     assert!(report.ledger.stages().iter().all(|s| s.unaccounted == 0));
     assert_eq!(report.ledger.total_unaccounted(), 0);
+    // Version 1 was sealed when the inspection ended: the date it replaces is that date (#720).
+    // This version is dated the moment it was sealed.
+    let dated = done.record.version.as_ref().unwrap().dated.clone();
+    assert!(!dated.is_empty(), "the new version is dated");
     let expected = ReportVersion {
         number: 2,
         replaces_seal: crate::run_store::report_seal(&earlier),
         replaces_dated: crate::report_export::generated_at_label(&earlier_report.provenance),
+        dated,
     };
     assert_eq!(done.record.version.as_ref(), Some(&expected));
     assert_eq!(
@@ -345,5 +356,188 @@ fn the_earlier_version_is_kept_only_when_it_is_the_report_the_recheck_read() {
         std::fs::read(&kept).unwrap(),
         b"{\"v\":1}",
         "never overwritten"
+    );
+}
+
+/// Round 1 review item 1: once a complete run's recheck ends held, the run is no longer complete,
+/// but a client still holds the released package. Every later recheck carries the version forward
+/// (the same number, seal and replaced date), keeps nothing new and never forgets the run released
+/// a package; a second held recheck in a row leaves the kept released report byte-identical.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn two_rechecks_in_a_row_after_one_ends_held_carry_the_released_version_forward() {
+    let saved = complete_run(SEARCHED).await;
+    forget_the_secret_search(&saved);
+    let released = report_bytes(&saved);
+    let seal = crate::run_store::report_seal(&released);
+    let llm = Counting::garbage();
+    let first = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("a complete run is rechecked");
+    let v2 = first.record.version.clone().expect("a new version");
+    assert_eq!(v2.number, 2);
+    assert_eq!(first.keep_released.as_deref(), Some(seal.as_str()));
+    commit_as_the_command_does(&saved, first, false);
+    let record = read_record(&saved.run_id).unwrap();
+    assert!(!record.settled_complete(), "held, not complete");
+    assert!(record.export_held());
+    assert!(record.has_released_package(), "a client still holds it");
+    assert_eq!(record.released_seal.as_deref(), Some(seal.as_str()));
+
+    for round in 0..2 {
+        let again = recheck(&saved, ReaskFlag::Off, &llm)
+            .await
+            .expect("a held run is rechecked");
+        assert_eq!(llm.calls(), 0);
+        assert!(
+            !again.unchanged,
+            "round {round}: only a complete run stops early"
+        );
+        let v = again
+            .record
+            .version
+            .clone()
+            .expect("the version is carried");
+        assert_eq!(v.number, 2, "round {round}: the same number");
+        assert_eq!(
+            v.replaces_seal, seal,
+            "round {round}: the same released seal"
+        );
+        assert_eq!(v.replaces_dated, v2.replaces_dated, "round {round}");
+        assert!(!v.dated.is_empty(), "round {round}");
+        assert_eq!(
+            again.report.ledger.rerun().and_then(|r| r.version.as_ref()),
+            Some(&v),
+            "round {round}: the cover line stays"
+        );
+        assert!(
+            again.keep_released.is_none(),
+            "round {round}: the released report was kept already"
+        );
+        commit_as_the_command_does(&saved, again, false);
+        let record = read_record(&saved.run_id).unwrap();
+        assert!(record.has_released_package(), "round {round}");
+        assert_eq!(
+            std::fs::read(crate::run_store::kept_report_path(
+                &crate::run_store::runs_dir().join(&saved.run_id),
+                &seal
+            ))
+            .unwrap(),
+            released,
+            "round {round}: the released report stays byte-identical"
+        );
+    }
+}
+
+/// Two exported rechecks in a row: each keeps the report it replaced under its seal, version 3
+/// replaces version 2 and names the date version 2 was sealed (#720).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn two_exported_rechecks_in_a_row_keep_both_earlier_versions() {
+    let saved = complete_run(SEARCHED).await;
+    forget_the_secret_search(&saved);
+    let v1 = report_bytes(&saved);
+    let llm = Counting::garbage();
+    let first = recheck(&saved, ReaskFlag::Off, &llm).await.unwrap();
+    let v2_version = first.record.version.clone().unwrap();
+    commit_as_the_command_does(&saved, first, true);
+    forget_the_secret_search(&saved);
+    let v2 = report_bytes(&saved);
+    let second = recheck(&saved, ReaskFlag::Off, &llm).await.unwrap();
+    let v3_version = second.record.version.clone().unwrap();
+    assert_eq!(v3_version.number, 3);
+    assert_eq!(v3_version.replaces_seal, crate::run_store::report_seal(&v2));
+    assert_eq!(
+        v3_version.replaces_dated, v2_version.dated,
+        "the date version 2 was sealed"
+    );
+    commit_as_the_command_does(&saved, second, true);
+    let dir = crate::run_store::runs_dir().join(&saved.run_id);
+    for bytes in [&v1, &v2] {
+        let kept = crate::run_store::kept_report_path(&dir, &crate::run_store::report_seal(bytes));
+        assert_eq!(&std::fs::read(kept).unwrap(), bytes);
+    }
+    let record = read_record(&saved.run_id).unwrap();
+    assert!(
+        record
+            .notes
+            .iter()
+            .any(|n| n.contains("Its export was written to acme-v.zip")),
+        "the export is named: {:?}",
+        record.notes
+    );
+}
+
+/// Round 1 review item 2: a kill after the held version replaced the report and before the run's
+/// end was written leaves the run reading held (a version not yet released), never complete. The
+/// next recheck carries the version forward instead of answering that nothing changed.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_kill_after_the_held_version_replaced_the_report_leaves_the_run_held() {
+    let saved = complete_run(SEARCHED).await;
+    forget_the_secret_search(&saved);
+    let seal = crate::run_store::report_seal(&report_bytes(&saved));
+    let llm = Counting::garbage();
+    let done = recheck(&saved, ReaskFlag::Off, &llm).await.unwrap();
+    // The command's held path through the report and ledger writes, then the process dies before
+    // the run's end is written.
+    crate::run_store::keep_report_version(done.store.dir(), done.keep_released.as_ref().unwrap())
+        .unwrap();
+    done.store.hold_complete_before_replacing().unwrap();
+    crate::run_store::write_report(&done.store.dir().join(REPORT_FILE), &done.report).unwrap();
+    std::fs::write(
+        &saved.ledger_file,
+        serde_json::to_vec(&done.report.ledger).unwrap(),
+    )
+    .unwrap();
+    done.store.keep_changes();
+    drop(done);
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(record.status, RunStatus::Running, "left running");
+    assert!(!record.settled_complete(), "never complete with version 2");
+    assert!(record.export_held(), "read as held");
+    assert_eq!(
+        record.state(crate::run_store::Liveness::None),
+        crate::run_store::RunState::ExportHeld
+    );
+    assert_eq!(record.released_seal.as_deref(), Some(seal.as_str()));
+    let again = recheck(&saved, ReaskFlag::Off, &llm)
+        .await
+        .expect("the held run is rechecked");
+    assert!(!again.unchanged, "not answered as unchanged");
+    let v = again.record.version.as_ref().unwrap();
+    assert_eq!((v.number, v.replaces_seal.as_str()), (2, seal.as_str()));
+}
+
+/// Round 1 review item 3: judge calls made by a recheck of a complete run stay noted on the run
+/// record when the command then refuses and puts everything else back.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_judge_calls_stay_noted_when_the_command_then_refuses() {
+    let saved = complete_run(NORMAL).await;
+    add_finder_named_rows(&saved);
+    let library = fit_library();
+    let llm = fit_judge();
+    let done = recheck_fit(&saved, &library, true, &llm)
+        .await
+        .expect("the recheck runs the judge");
+    assert_eq!(llm.calls(), 1);
+    // The command refuses (say the gate blocks for something other than decisions): the store is
+    // dropped without keeping its changes.
+    drop(done);
+    let record = read_record(&saved.run_id).unwrap();
+    assert_eq!(
+        record.status,
+        RunStatus::Complete,
+        "everything else put back"
+    );
+    assert!(record.reruns.iter().all(|r| r.version.is_none()));
+    assert!(
+        record
+            .notes
+            .iter()
+            .any(|n| n.contains("1 model call(s) to the rule fit judge")),
+        "{:?}",
+        record.notes
     );
 }

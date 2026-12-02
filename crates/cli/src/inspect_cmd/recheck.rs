@@ -150,6 +150,10 @@ struct Derived {
     ledger_file: PathBuf,
     /// The run is complete (#646): its client package was released, at `released`.
     complete: bool,
+    /// A client package was released from the run (#646): it is complete, or a recheck of it once
+    /// complete has since ended held or refused ([`rs::RunRecord::has_released_package`]). Every
+    /// recheck of such a run writes its export only to a file that does not exist yet.
+    has_released_package: bool,
     /// The export path the run was started with: where its package was written.
     released: PathBuf,
 }
@@ -217,6 +221,7 @@ async fn derive(
         pin,
         ledger_file,
         complete: record.settled_complete(),
+        has_released_package: record.has_released_package(),
         released,
     })
 }
@@ -280,9 +285,9 @@ pub async fn recheck_saved_inspect(
             export_dir.display()
         )));
     }
-    // A complete run's package was released and stays exactly as released (#417, #646): the
-    // recheck writes a new export only to a file that does not exist yet.
-    if d.complete {
+    // A released package stays exactly as released (#417, #646): a recheck of a run that released
+    // one, complete or held since, writes a new export only to a file that does not exist yet.
+    if d.has_released_package {
         let same = |a: &std::path::Path, b: &std::path::Path| {
             a == b
                 || matches!(
@@ -292,14 +297,15 @@ pub async fn recheck_saved_inspect(
         };
         if same(&d.args.export, &d.released) || d.args.export.exists() {
             return Err(InspectError::Failed(format!(
-                "run {} is complete, and its released package stays as it was released. Give \
-                 --export with a file name that does not exist yet for the new report version. \
-                 Nothing was read or changed.",
+                "run {} released a package, and the released package stays as it was released. \
+                 Give --export with a file name that does not exist yet for the new report \
+                 version. Nothing was read or changed.",
                 d.run_id
             )));
         }
     }
     let complete = d.complete;
+    let has_released_package = d.has_released_package;
     let Derived {
         run_id,
         args,
@@ -364,6 +370,7 @@ pub async fn recheck_saved_inspect(
         record: rerun,
         lines,
         unchanged,
+        keep_released,
     } = rechecked;
     // A recheck of a complete run that changed nothing writes no new version (#646): the store
     // puts the run's record back when it is dropped, and nothing else was written.
@@ -373,11 +380,11 @@ pub async fn recheck_saved_inspect(
              report version was written and no export was made"
         )));
     }
-    // Before a complete run's report is replaced, the version it replaces is kept beside it under
-    // its seal (#646).
+    // Before the released report is replaced, it is kept beside it under its seal (#646). A
+    // saved report that is a version not yet released replaces nothing a client holds.
     let keep_earlier_version = || -> Result<(), InspectError> {
-        if let Some(v) = &rerun.version {
-            rs::keep_report_version(store.dir(), &v.replaces_seal).map_err(|e| {
+        if let Some(seal) = &keep_released {
+            rs::keep_report_version(store.dir(), seal).map_err(|e| {
                 InspectError::Failed(format!(
                     "the earlier report version could not be kept ({e}); nothing was replaced \
                      and the run is left as it was found"
@@ -421,6 +428,16 @@ pub async fn recheck_saved_inspect(
             }
             if matches!(e, InspectError::ReleaseBlocked(_)) {
                 keep_earlier_version()?;
+                // A complete run whose new version is held for decisions reads as held BEFORE its
+                // report is replaced (#646): a kill or a failed final write after the replacement
+                // leaves a version not yet released, never a complete run with a report no client
+                // received.
+                if let Err(werr) = store.hold_complete_before_replacing() {
+                    return Err(InspectError::Failed(format!(
+                        "the release gate held the new version and the run's record could not be \
+                         updated ({werr}); nothing was saved and the run is left as it was found"
+                    )));
+                }
                 // A held run whose gate now refuses for another reason stops reading as held
                 // BEFORE its report is replaced (fail closed against a kill or a failed final
                 // write after the replacement).
@@ -449,7 +466,7 @@ pub async fn recheck_saved_inspect(
                 store.keep_changes();
                 // The finish below writes the whole record, the rerun and its note included, so
                 // it is the one write whose failure is said (once, by `finish_run`).
-                let _committed = store.commit_recheck(rerun);
+                let _committed = store.commit_recheck(rerun, None);
                 finish_run(Some(&store), &report, false, super::export_refusal_of(&e));
                 return Err(e);
             }
@@ -488,7 +505,7 @@ pub async fn recheck_saved_inspect(
         if std::fs::metadata(&tmp)?.len() != released.bytes.len() as u64 {
             return Err(std::io::Error::other("the export was not written in full"));
         }
-        if complete {
+        if has_released_package {
             // Never over an existing file, even one made since the check above: a link fails
             // when the name is taken.
             std::fs::hard_link(&tmp, &args.export)?;
@@ -519,7 +536,7 @@ pub async fn recheck_saved_inspect(
     store.keep_changes();
     // The finish writes the whole record, the rerun and its note included: its failure is the one
     // that is said (once, by `finish_run`).
-    let _committed = store.commit_recheck(rerun);
+    let _committed = store.commit_recheck(rerun, Some(&args.export));
     finish_run(Some(&store), &report, true, ExportRefusal::None);
     let run_notes = store.record().notes;
     let release_gate = format!(

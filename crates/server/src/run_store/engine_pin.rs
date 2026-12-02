@@ -474,8 +474,13 @@ pub struct ReportVersion {
     pub number: u32,
     /// The seal of the replaced report: the SHA-256 (lowercase hex) of its `report.json` bytes.
     pub replaces_seal: String,
-    /// The date the replaced report printed on its cover, as the cover printed it.
+    /// The date of the replaced version: the date it was sealed, as its cover printed it (#720).
     pub replaces_dated: String,
+    /// The date this version was sealed, in the cover's date format (#720): what the cover prints
+    /// as "Report version N, dated <date>". Empty only on a version made before it was recorded,
+    /// which then reads as its inspection date ([`crate::report_export::version_dates`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dated: String,
 }
 
 /// How a clone check part that failed on the first build was redone by a recheck.

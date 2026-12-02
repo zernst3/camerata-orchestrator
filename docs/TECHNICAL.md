@@ -6237,31 +6237,68 @@ which includes a run left running by a killed recheck of it (below). The rules:
   decision (a complete run with ids not judged is not complete), or a clone check part its stored reply
   does not settle (even with `--reask-failed-judge`). With `--judge-rule-fits` the #616 path is kept:
   the estimate (`judge::plan_line`, ids and calls) is said through `announce` before any call, the
-  calls are counted on `RecheckDetail::rule_fit_calls`, and `commit_recheck` notes them on the run.
+  calls are counted on `RecheckDetail::rule_fit_calls`, and `RunStore::keep_note` notes them on the
+  run the moment they are made. That note stays on every way out: a later refusal puts the rest of
+  `run.json` back as it was found, with the note added to it.
 - **A new sealed version.** A seal is the SHA-256 of the `report.json` bytes (`run_store::report_seal`).
-  `prepare` reads the saved report's seal and the date its cover printed (`generated_at_label`), and the
-  recheck records them on its `RerunRecord::version` (`ReportVersion`: the new version's `number`, 2 for
-  the first, `replaces_seal`, `replaces_dated`) with both builds, in the run record (`reruns`), the
-  ledger and the report. Before `report.json` is replaced, `run_store::keep_report_version` keeps the
-  earlier report beside it as `report-<seal>.json` (refused if the bytes changed since the recheck read
-  them; a copy already kept is never overwritten). Older runs load: every new field has a serde default.
+  `prepare` reads the saved report's seal and the date that version was sealed
+  (`report_export::version_dates`: a recheck's `ReportVersion::dated`, else the inspection date), and
+  the recheck records them on its `RerunRecord::version` (`ReportVersion`: the new version's `number`,
+  2 for the first, `replaces_seal`, `replaces_dated`, and `dated`, the moment this version is sealed)
+  with both builds, in the run record (`reruns`), the ledger and the report. Before `report.json` is
+  replaced, `run_store::keep_report_version` keeps the released report beside it as
+  `report-<seal>.json` (`Rechecked::keep_released`; refused if the bytes changed since the recheck
+  read them; a copy already kept is never overwritten). Older runs load: every new field has a serde
+  default.
+- **A released package is remembered past a held recheck.** `RunStore::open` records the seal of a
+  complete run's report on the run (`RunRecord::released_seal`) in the write that opens it, and
+  `commit_recheck` records it again for the report whose export it wrote. Unlike the status it
+  outlives a recheck that ends held, so `RunRecord::has_released_package` (complete, or a released
+  seal recorded) decides the version and the export rules, never `settled_complete` alone. While the
+  saved report is the released one, a changed report is a new version replacing it. Once a recheck
+  that ended held or refused replaced it, the saved report is a version not yet released: every later
+  recheck carries its `number`, `replaces_seal` and `replaces_dated` forward (the report the client
+  holds has not changed), keeps nothing new and stops early only for a complete run. A saved report
+  that is neither the released one nor a version made from it is refused.
 - **No change, no version.** `recheck_saved_run` compares the report before and after with the rerun
   record left out (`without_rerun`); when they are equal `Rechecked::unchanged` is set, and the command
   writes nothing and exits as already complete ("no new report version was written").
-- **The released package stays frozen (#417).** `--export` must name a file that does not exist yet,
-  and never the saved package path; that is checked before anything is read. The new export is written
-  through the release gate and linked into place (`hard_link`, which fails on a taken name), never
-  renamed over a file. A gate refusal that is only missing decisions saves the new version and holds the
-  run, as for any recheck; any other gate refusal changes nothing, so the run stays complete with its
-  released version.
+- **The released package stays frozen (#417).** On every recheck of a run that released a package,
+  held since included, `--export` must name a file that does not exist yet, and never the saved
+  package path; that is checked before anything is read. The new export is written through the release
+  gate and linked into place (`hard_link`, which fails on a taken name), never renamed over a file, and
+  `commit_recheck` names its path in the run's note. A gate refusal that is only missing decisions
+  saves the new version and holds the run, as for any recheck: the record is written held
+  (`RunStore::hold_complete_before_replacing`, mirroring `demote_held_to_export_refused`) in its own
+  write before `report.json` is replaced, so a kill or a failed final write after the replacement
+  leaves the run held with a version not yet released, never complete. Any other gate refusal changes
+  nothing, so the run stays complete with its released version.
+- **An orphan export after a kill.** A kill after the `hard_link` and before `report.json` is saved
+  leaves a complete package at the `--export` path that passed the release gate, while the run does not
+  record it: the run still reads complete with the released report, no `report-<seal>.json` was
+  needed yet (or one is kept with the same bytes as `report.json`), and the note naming the export is
+  missing. The next recheck refuses that file name because it exists; give a new one, and that recheck
+  seals the version again with a new date. Treat the orphan as never released: the run record names
+  every package it released.
 - **Decisions carry over by site key.** The new rows are the only rows that need a decision, so the held
   count names only them. In the app, a re-import of the run whose inspection was already exported adds
   a new inspection beside the packaged one (section on run import).
-- **What each reader sees.** The client package states only that it replaces an earlier report and that
-  report's date: the cover's `replaces_note`, "Replaces the report dated <date>." (`replaces_cover_note`).
-  An internal package's manifest adds `inspection.report_version` and `inspection.replaces_report_seal`,
-  and its README the line "Report version: <n>, replacing the version sealed <seal>"
-  (`ManifestProvenance::report_version`, set in `build_product_package` only when `options.internal`).
+- **What each reader sees (#720, #721).** Every report states its version and two dates, from one
+  source (`report_export::version_dates`): the cover's rows "Report version: N, dated <date this
+  version was sealed>" (`CoverJson::report_version`, `version_dated`) and "Inspection date: <scan
+  date>" (`generated_at`); version 1 is dated its inspection date. The manifest carries them as
+  `inspection.report_version`, `inspection.report_version_dated` and `inspection.inspection_date`
+  (`ManifestProvenance::version`, filled from the cover), and an internal README states "Report
+  version: N, dated <date>" and "Inspection date: <date>" (`readme_version_line`). The release gate
+  holds the cover's data to the manifest, and the manifest's `generated_at` to its inspection date
+  (`version_date_problems`, the provenance check); an internal README is held to the manifest by
+  `verify_readme_provenance`. A new version's cover adds "Replaces the report dated <date>."
+  (`replaces_cover_note`), the date the replaced version was sealed, so it never matches the new
+  version's own date. "How this was done" keeps the #588 sentence naming both builds this report was
+  made with. What stays internal is the replaced version's seal: `inspection.replaces_report_seal` and
+  ", replacing the version sealed <seal>" on the README version line
+  (`ManifestProvenance::replaces_report_seal`, set in `build_product_package` only when
+  `options.internal`).
 - **A kill midway leaves the run complete.** `RunStore::open` records `ReopenedFrom::Complete` when it
   opens a complete run, so a run left running with no live process reads as complete
   (`RunRecord::state`, `settled_complete`): a resume is refused as complete, the import takes it, and

@@ -905,7 +905,9 @@ async fn the_run_the_ledger_and_the_report_state_both_builds_and_what_reran() {
         .expect("Start here has a How this was done row");
     assert!(cell.contains(a) && cell.contains(b.as_str()), "{cell}");
     // The run's own record keeps it once the export is written.
-    done.store.commit_recheck(done.record.clone()).unwrap();
+    done.store
+        .commit_recheck(done.record.clone(), None)
+        .unwrap();
     let record = read_record(&saved.run_id).unwrap();
     assert_eq!(record.reruns.len(), 1);
     assert_eq!(
@@ -2565,7 +2567,7 @@ async fn held_run() -> Saved {
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     saved
@@ -2620,7 +2622,7 @@ async fn a_held_run_rechecked_on_a_newer_build_is_regrouped_with_zero_calls_and_
     } = done;
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &report).unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     let again = read_record(&saved.run_id).unwrap();
@@ -2784,10 +2786,13 @@ async fn a_held_run_whose_final_write_failed_stays_held() {
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::run_store::runs_dir().join(&saved.run_id);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let committed = store.commit_recheck(RerunRecord::new(
-            &EnginePin::for_run(None, &controls()).build,
-            &EnginePin::for_run(None, &controls()).build,
-        ));
+        let committed = store.commit_recheck(
+            RerunRecord::new(
+                &EnginePin::for_run(None, &controls()).build,
+                &EnginePin::for_run(None, &controls()).build,
+            ),
+            None,
+        );
         let finished = finish_run(&store, &report, false, ExportRefusal::HeldForDecisions);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(
@@ -3614,7 +3619,7 @@ async fn the_judges_decisions_are_recorded_on_the_run_and_the_next_recheck_asks_
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, ExportRefusal::HeldForDecisions).unwrap();
     drop(store);
     // The operator's list is beside the saved report.
@@ -3690,7 +3695,7 @@ async fn a_failed_judge_call_leaves_the_run_incomplete_and_the_next_recheck_retr
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, ExportRefusal::None).unwrap();
     drop(store);
     let c = ctx(&saved);
@@ -3837,7 +3842,7 @@ fn save_rechecked(saved: &Saved, done: Rechecked, refusal: ExportRefusal) {
     )
     .unwrap();
     store.keep_changes();
-    store.commit_recheck(record).unwrap();
+    store.commit_recheck(record, None).unwrap();
     finish_run(&store, &report, false, refusal).unwrap();
 }
 

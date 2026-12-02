@@ -55,7 +55,7 @@ pub use consistency::{
     fix_report_problems, marking_problems, merged_rule_fix_problems, package_stem,
     parse_readme_provenance, patterns_clean_cell_problems, patterns_section_problems,
     pdf_count_reconciliation_problems, pdf_marking_problems, place_archive_problems, row_parity,
-    verify_manifest, verify_readme_provenance, ReadmeProvenance,
+    verify_manifest, verify_readme_provenance, version_date_problems, ReadmeProvenance,
 };
 pub use report::{CheckId, CheckOutcome, GateFailure, GateReport, Problem};
 
@@ -265,11 +265,11 @@ pub(crate) fn assemble_package(
     provenance.client_name = (!client.is_empty()).then_some(client);
     // A new report version's seal is the operator's (#646): an internal package only.
     if options.internal {
-        provenance.report_version = report
+        provenance.replaces_report_seal = report
             .ledger
             .rerun()
             .and_then(|r| r.version.as_ref())
-            .map(|v| (v.number, v.replaces_seal.clone()));
+            .map(|v| v.replaces_seal.clone());
     }
     let mut readme = crate::product_export_readme(stem, &provenance, options.internal);
     // The tickets file of a report with no review tree is its header alone; the README says why.
@@ -811,6 +811,17 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
             CheckId::Marking,
             pdf_marking_problems(&entries, &package.report_json.confidentiality.line),
         );
+        // The report version and both dates: the cover's data against the manifest (#720). The
+        // README's are held to the manifest by the provenance check of an internal package.
+        if let Some(manifest) = entries
+            .get(MANIFEST_JSON)
+            .and_then(|m| serde_json::from_slice::<serde_json::Value>(m).ok())
+        {
+            report.record(
+                CheckId::Provenance,
+                version_date_problems(&package.data_json, &manifest),
+            );
+        }
     }
     report.record(
         CheckId::RowParity,

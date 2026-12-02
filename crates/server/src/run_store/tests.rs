@@ -851,6 +851,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         engine_version: engine_version(),
         pin: None,
         reruns: Vec::new(),
+        released_seal: None,
         restarted_from: None,
         project_key: project.to_string(),
         repos: vec![RepoRecord {
