@@ -114,7 +114,8 @@ repo ─▶ ONBOARD/DETECT        stack detection (languages, frameworks) → wh
 
 Around the line: `--plan-only` (figures and refusals, nothing saved), `--resume` (finish a run on the
 build that started it), `--rerun-deterministic` and `--recheck-saved` (finish or repair a saved run on a
-newer build, no model call except an opt-in re-ask) are in TECHNICAL.md 6k and 14.
+newer build, no model call except an opt-in re-ask; a complete run gets a new sealed report version and
+its released package stays as released) are in TECHNICAL.md 6k and 14.
 ```
 
 ## The handful of concepts everything is built on

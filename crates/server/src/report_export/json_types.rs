@@ -160,6 +160,72 @@ pub struct CoverJson {
     /// unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub internal_incomplete: Option<String>,
+    /// Set only when this report is a new version of a complete run's report, which a client
+    /// already received (#646): "Replaces the report dated <date>.", the date the replaced
+    /// version was sealed (#720). Absent otherwise. The replaced version's seal and the builds it
+    /// was made with stay out of the client's files; the builds THIS report was made with are in
+    /// "How this was done" (#588, kept by the #721 ruling).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces_note: Option<String>,
+    /// The report version this is (#720): 1 for the report an inspection sealed, 2 and on for each
+    /// version a recheck of the complete run sealed ([`version_dates`]).
+    pub report_version: u32,
+    /// The date this version was sealed, in [`GENERATED_AT_FORMAT`] (#720). The cover prints
+    /// "Report version N, dated <this>"; [`Self::generated_at`] is the inspection date, printed on
+    /// its own line. The same for version 1.
+    pub version_dated: String,
+}
+
+/// The one line a report version adds for the client (#646): the date the replaced version was
+/// sealed (#720).
+pub fn replaces_cover_note(version: &crate::run_store::engine_pin::ReportVersion) -> String {
+    format!("Replaces the report dated {}.", version.replaces_dated)
+}
+
+/// The report version a report is and the dates it states (#720): the ONE source the cover, the
+/// README and the manifest read, so the three agree by construction and the release gate checks
+/// that they still do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionDates {
+    /// 1 for the report an inspection sealed; the number a recheck of the complete run gave it.
+    pub number: u32,
+    /// The date this version was sealed. Version 1 was sealed when the inspection ended, so it is
+    /// the inspection date.
+    pub dated: String,
+    /// When the inspection ran ([`generated_at_label`]): the same for every version.
+    pub inspection_date: String,
+}
+
+/// [`VersionDates`] of `report`, from its own ledger: the version a recheck recorded
+/// ([`crate::run_store::engine_pin::RerunRecord::version`]), else version 1.
+pub fn version_dates(report: &crate::onboard::ScanReport) -> VersionDates {
+    let inspection_date = generated_at_label(&report.provenance);
+    match report.ledger.rerun().and_then(|r| r.version.as_ref()) {
+        Some(v) => VersionDates {
+            number: v.number,
+            dated: if v.dated.is_empty() {
+                inspection_date.clone()
+            } else {
+                v.dated.clone()
+            },
+            inspection_date,
+        },
+        None => VersionDates {
+            number: 1,
+            dated: inspection_date.clone(),
+            inspection_date,
+        },
+    }
+}
+
+/// The date a version sealed now carries ([`VersionDates::dated`]), in [`GENERATED_AT_FORMAT`].
+pub fn version_date_now() -> String {
+    chrono::Utc::now().format(GENERATED_AT_FORMAT).to_string()
+}
+
+/// The cover's version line (#720): "Report version N, dated <date>".
+pub fn version_line(number: u32, dated: &str) -> String {
+    format!("Report version {number}, dated {dated}")
 }
 
 /// H11: the cover sentence for an incremental run. Plain words; each count is the ledger's.
