@@ -4400,6 +4400,8 @@ async fn export_audit_report(
         Ok(gated) => gated,
         Err(response) => return response,
     };
+    // A lone PDF records no release on the run, on purpose (#646): the released package is the
+    // zip, and only the package route, which returns it, records the release.
     let stem = gated.released.stem;
     let pdf_bytes = gated.pdf;
 
@@ -4741,6 +4743,17 @@ async fn export_product(
         .set_package(&id, released.package_record())
     {
         tracing::warn!(project = %id, "could not record the delivered package: {e}");
+    }
+    // A client package released from a saved run is recorded on that run (#646), as the command
+    // line records its own export, so a later recheck seals the next version, not this one again.
+    // The run is the one the exported report came from (`report.run_id`), never the newest
+    // inspection entry: that entry's id is an inspection id and names no run folder.
+    if !req.options.internal {
+        if let Some(run_id) = report.run_id.as_deref() {
+            if let Err(e) = crate::run_store::record_release_from_app(run_id) {
+                tracing::warn!(project = %id, "could not record the release on the run: {e}");
+            }
+        }
     }
     let stem = released.stem;
     let zip_bytes = released.bytes;
@@ -5164,10 +5177,42 @@ pub struct ManifestProvenance {
     /// only on an internal package: the release gate refuses a package that records any, and a
     /// complete run's manifest and README are unchanged.
     pub incomplete: Vec<String>,
+    /// The report version and its two dates, from the cover ([`Self::from_cover`]), which read
+    /// them from [`crate::report_export::version_dates`] (#720): the cover, this manifest and the
+    /// README state the same three values, and the release gate holds them equal.
+    pub version: ManifestVersion,
+    /// For a new report version of a complete run (#646): the seal of the version it replaces.
+    /// Recorded only on an internal package; a client package states only the date of the
+    /// report it replaces (on the cover).
+    pub replaces_report_seal: Option<String>,
     /// The build the inspection was scanned with, as the scan saved it (from the cover,
     /// [`crate::report_export::CoverJson::scanned_with`]); `None` for an inspection saved before
     /// it was recorded. The package build is the running binary ([`Self::package_built_with`]).
     pub scanned_with: Option<crate::onboard::ScanBuild>,
+}
+
+/// The report version a package states and its two dates (#720), as the cover states them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ManifestVersion {
+    /// 1 for the report an inspection sealed; 2 and on for a recheck of the complete run.
+    pub number: u32,
+    /// The date this version was sealed.
+    pub dated: String,
+    /// When the inspection ran.
+    pub inspection_date: String,
+}
+
+/// The README's report version line (#646, #720): `Report version: N, dated <date>`, and on an
+/// internal package of a new version `, replacing the version sealed <seal>`. The release gate
+/// renders the same line from the manifest to compare.
+pub fn readme_version_line(version: &ManifestVersion, replaces_seal: Option<&str>) -> String {
+    let replacing = replaces_seal
+        .map(|seal| format!(", replacing the version sealed {seal}"))
+        .unwrap_or_default();
+    format!(
+        "Report version: {}, dated {}{replacing}\n",
+        version.number, version.dated
+    )
 }
 
 /// The README's words for an inspection saved before its scanning build was recorded.
@@ -5198,6 +5243,11 @@ impl ManifestProvenance {
         Self {
             repos,
             generated_at: cover.generated_at.clone(),
+            version: ManifestVersion {
+                number: cover.report_version,
+                dated: cover.version_dated.clone(),
+                inspection_date: cover.generated_at.clone(),
+            },
             scanned_with: cover.scanned_with.clone(),
             ..Self::default()
         }
@@ -5273,6 +5323,14 @@ impl ManifestProvenance {
             inspection["run_incomplete"] = serde_json::json!(true);
             inspection["incomplete_reasons"] = serde_json::json!(self.incomplete);
         }
+        // The report version and both dates, on every package (#720).
+        inspection["report_version"] = serde_json::json!(self.version.number);
+        inspection["report_version_dated"] = serde_json::json!(self.version.dated);
+        inspection["inspection_date"] = serde_json::json!(self.version.inspection_date);
+        // Present only on an internal package of a new report version (#646).
+        if let Some(seal) = &self.replaces_report_seal {
+            inspection["replaces_report_seal"] = serde_json::json!(seal);
+        }
         inspection
     }
 
@@ -5313,6 +5371,14 @@ impl ManifestProvenance {
             }
         }
         out.push_str(&self.build_lines());
+        out.push_str(&readme_version_line(
+            &self.version,
+            self.replaces_report_seal.as_deref(),
+        ));
+        out.push_str(&format!(
+            "Inspection date: {}\n",
+            self.version.inspection_date
+        ));
         if let Some(corpus) = &self.corpus_version {
             out.push_str(&format!("Corpus version: {corpus}\n"));
         }

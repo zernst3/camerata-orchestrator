@@ -99,9 +99,13 @@ pub struct InspectionEntry {
     /// were cleared is not an entry that never recorded any.
     #[serde(default)]
     pub model_sessions_cleared: bool,
-    /// Set when a client package was generated from this entry.
+    /// Set when a client package was generated from this entry: the newest one.
     #[serde(default)]
     pub package: Option<PackageRecord>,
+    /// The packages generated from this entry before `package`, oldest first. A record of a
+    /// released package is never overwritten (#646): a later export moves it here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_packages: Vec<PackageRecord>,
     /// The rule digest the inspection's run pinned, when the rules it ran with are kept beside
     /// this store ([`InspectionStore::keep_rule_snapshot`]). Every export reads the rules from
     /// that copy, which outlives the run's own folder (source deletion removes the run). `None`
@@ -133,6 +137,7 @@ impl InspectionEntry {
             model_sessions: p.model_sessions.clone(),
             model_sessions_cleared: false,
             package: None,
+            earlier_packages: Vec::new(),
             rule_digest: None,
             amended: false,
             report,
@@ -310,12 +315,13 @@ impl InspectionStore {
         result.map(|()| entry)
     }
 
-    /// The entry recorded for the saved run `run_id` (its report's `run_id`), in any project.
-    /// How an import knows a run is already in the store.
+    /// The newest entry recorded for the saved run `run_id` (its report's `run_id`), in any
+    /// project. How an import knows a run is already in the store. A run has more than one entry
+    /// when a recheck made a new version after its inspection was exported (#646).
     pub fn find_run(&self, run_id: &str) -> Option<InspectionEntry> {
         self.lock()
             .values()
-            .flatten()
+            .flat_map(|list| list.iter().rev())
             .find(|e| e.report.run_id.as_deref() == Some(run_id))
             .cloned()
     }
@@ -448,13 +454,18 @@ impl InspectionStore {
         })
     }
 
-    /// Record the client package generated from the latest entry.
+    /// Record the client package generated from the latest entry. A package already recorded
+    /// on it is never overwritten (#646): it moves to [`InspectionEntry::earlier_packages`].
     pub fn set_package(
         &self,
         project_id: &str,
         package: PackageRecord,
     ) -> Result<bool, std::io::Error> {
-        self.update_latest(project_id, |e| e.package = Some(package))
+        self.update_latest(project_id, |e| {
+            if let Some(earlier) = e.package.replace(package) {
+                e.earlier_packages.push(earlier);
+            }
+        })
     }
 
     fn update_latest(

@@ -21,7 +21,8 @@
 //!    [`AppState::try_record_inspection`], the same steps (restores, patterns, secret sweep,
 //!    entry) an app scan goes through. Nothing here repeats them.
 //! 5. Does nothing when the run is already in the store: importing twice never creates a second
-//!    entry.
+//!    entry. A rechecked run replaces its entry, or, when that entry was already exported from the
+//!    app, is added as a new entry beside it so the exported one stays as released (#646).
 //!
 //! # The pin check
 //!
@@ -178,8 +179,6 @@ pub enum ImportRefusal {
     AmendedInApp { run_id: String, entry_id: String },
     /// A process is working on the run right now.
     RunBusy { run_id: String },
-    /// The inspection was already exported from the app, so it is not replaced.
-    AlreadyExported { run_id: String, entry_id: String },
     /// The run was already imported into another project.
     ImportedElsewhere {
         run_id: String,
@@ -214,7 +213,6 @@ impl ImportRefusal {
             Self::ClientEngagementDiffers { .. } => "client_engagement_differs",
             Self::HeldReportUnfinished { .. } => "held_report_unfinished",
             Self::DecisionsWouldBeLost { .. } => "decisions_would_be_lost",
-            Self::AlreadyExported { .. } => "already_exported",
             Self::AmendedInApp { .. } => "amended_in_app",
             Self::RunBusy { .. } => "run_busy",
             Self::ImportedElsewhere { .. } => "imported_elsewhere",
@@ -441,11 +439,6 @@ impl std::fmt::Display for ImportRefusal {
                 "Run {run_id} is being worked on right now. Wait for it to finish and import it \
                  again."
             ),
-            Self::AlreadyExported { run_id, entry_id } => write!(
-                f,
-                "Run {run_id} was rechecked, but inspection {entry_id} was already exported from \
-                 the app, so it is not replaced. Nothing was changed."
-            ),
             Self::ImportedElsewhere {
                 run_id,
                 project_id,
@@ -492,7 +485,9 @@ pub fn import_cli_run(
     let run_id = record.run_id.clone();
     // A held run (every part done, only the client release gate refused) is the one incomplete
     // run the app takes: the owner decides the held rows here and exports from the app.
-    if record.status != RunStatus::Complete && !record.export_held() {
+    // A complete run left running by a killed recheck of it is still complete (#646).
+    let complete = record.settled_complete();
+    if !complete && !record.export_held() {
         return Err(ImportRefusal::Incomplete {
             status: match record.status {
                 RunStatus::Running => "it is marked running".to_string(),
@@ -529,7 +524,7 @@ pub fn import_cli_run(
         "this run was saved before rule fit existed and has not been rechecked with \
          --judge-rule-fits",
     );
-    if record.status != RunStatus::Complete && !report.incomplete_reasons().is_empty() {
+    if !complete && !report.incomplete_reasons().is_empty() {
         return Err(ImportRefusal::HeldReportUnfinished {
             run_id,
             reasons: report.incomplete_reasons(),
@@ -817,21 +812,20 @@ fn reviewer_losses(
 /// decisions, edits and rulings live in the app's stores keyed by site key, not inside the
 /// report, so they carry over by key; the replacement is made only when every one of them still
 /// lands on the same row ([`reviewer_losses`]). Otherwise nothing is changed and the refusal
-/// names the counts by kind. An inspection already exported from the app, or amended in the app
-/// by an alternatives rescan, is not replaced: that work is not in the run's report and would be
-/// dropped. The app's recorded model sessions are kept (the union with the report's).
+/// names the counts by kind. An inspection amended in the app by an alternatives rescan is not
+/// replaced: that work is not in the run's report and would be dropped. The app's recorded model
+/// sessions are kept (the union with the report's).
+///
+/// An inspection already exported from the app (it has a package) stays frozen as it was
+/// released (#417, #646): the rechecked report is added as a NEW inspection beside it, in the same
+/// project, under the same checks. The decisions carry over to it by site key the same way, so
+/// only its new rows need a decision, and its own export goes through the release gate.
 fn reimport_rechecked(
     state: &AppState,
     run_id: String,
     found: crate::inspections::InspectionEntry,
     report: ScanReport,
 ) -> Result<Imported, ImportRefusal> {
-    if found.package.is_some() {
-        return Err(ImportRefusal::AlreadyExported {
-            run_id,
-            entry_id: found.id,
-        });
-    }
     if found.amended {
         return Err(ImportRefusal::AmendedInApp {
             run_id,
@@ -855,16 +849,35 @@ fn reimport_rechecked(
             changed: Losses::counts(losses.moved),
         });
     }
-    let mut sealed = report.clone();
-    sealed.sweep_secrets_before_seal();
-    let findings = sealed.findings.len();
-    state
-        .inspections
-        .replace_report(&found.id, sealed)
-        .map_err(|e| ImportRefusal::StoreWriteFailed {
-            run_id: run_id.clone(),
-            why: e.to_string(),
-        })?;
+    let (entry_id, findings) = if found.package.is_some() {
+        // The packaged inspection is never touched: the new version goes beside it.
+        let stored = state
+            .try_record_inspection(
+                &found.project_id,
+                &report,
+                crate::inspections::InspectionKind::Full,
+            )
+            .map_err(|e| ImportRefusal::StoreWriteFailed {
+                run_id: run_id.clone(),
+                why: e.to_string(),
+            })?
+            .ok_or_else(|| ImportRefusal::NotAnInspection {
+                run_id: run_id.clone(),
+            })?;
+        (stored.id, stored.report.findings.len())
+    } else {
+        let mut sealed = report.clone();
+        sealed.sweep_secrets_before_seal();
+        let findings = sealed.findings.len();
+        state
+            .inspections
+            .replace_report(&found.id, sealed)
+            .map_err(|e| ImportRefusal::StoreWriteFailed {
+                run_id: run_id.clone(),
+                why: e.to_string(),
+            })?;
+        (found.id, findings)
+    };
     state.set_last_scan_in_memory(found.project_id.clone(), report);
     let project_name = state
         .projects
@@ -874,7 +887,7 @@ fn reimport_rechecked(
     Ok(Imported {
         project_id: found.project_id,
         project_name,
-        entry_id: found.id,
+        entry_id,
         run_id,
         already_imported: false,
         findings,

@@ -55,7 +55,7 @@ pub use consistency::{
     fix_report_problems, marking_problems, merged_rule_fix_problems, package_stem,
     parse_readme_provenance, patterns_clean_cell_problems, patterns_section_problems,
     pdf_count_reconciliation_problems, pdf_marking_problems, place_archive_problems, row_parity,
-    verify_manifest, verify_readme_provenance, ReadmeProvenance,
+    verify_manifest, verify_readme_provenance, version_date_problems, ReadmeProvenance,
 };
 pub use report::{CheckId, CheckOutcome, GateFailure, GateReport, Problem};
 
@@ -263,6 +263,14 @@ pub(crate) fn assemble_package(
         .map(|m| m.with_models_from(&report.provenance));
     let client = crate::report_export::clean_client_name(&options.client_name);
     provenance.client_name = (!client.is_empty()).then_some(client);
+    // A new report version's seal is the operator's (#646): an internal package only.
+    if options.internal {
+        provenance.replaces_report_seal = report
+            .ledger
+            .rerun()
+            .and_then(|r| r.version.as_ref())
+            .map(|v| v.replaces_seal.clone());
+    }
     let mut readme = crate::product_export_readme(stem, &provenance, options.internal);
     // The tickets file of a report with no review tree is its header alone; the README says why.
     if !crate::xlsx_export::no_tree_note(reviewed).is_empty() {
@@ -840,6 +848,12 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
             CheckId::Marking,
             pdf_marking_problems(&entries, &package.report_json.confidentiality.line),
         );
+        // The report version and both dates: the cover's data against the manifest (#720). The
+        // README's are held to the manifest by the provenance check of an internal package.
+        report.record(
+            CheckId::Provenance,
+            cover_version_problems(&package.data_json, entries.get(MANIFEST_JSON)),
+        );
     }
     report.record(
         CheckId::RowParity,
@@ -1048,6 +1062,18 @@ mod operator_path_tests;
 
 #[cfg(test)]
 mod published_example_tests;
+
+/// The cover's report version and dates held to the manifest's (#720). Fails closed: a manifest
+/// that is missing or cannot be read is a refusal, never a skipped check.
+pub(crate) fn cover_version_problems(
+    data_json: &str,
+    manifest: Option<&Vec<u8>>,
+) -> Vec<report::Problem> {
+    let manifest = manifest
+        .and_then(|m| serde_json::from_slice::<serde_json::Value>(m).ok())
+        .unwrap_or(serde_json::Value::Null);
+    version_date_problems(data_json, &manifest)
+}
 
 #[cfg(test)]
 mod cli_stage_tests;

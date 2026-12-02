@@ -2384,6 +2384,8 @@ pub(crate) enum RunWas {
     Held,
     /// Only its export part failed and the record does not say why.
     ExportRefused,
+    /// Complete (#646): a recheck of a complete run opened it.
+    Complete,
     /// Anything else: a new run, or an ordinary resumed one.
     Other,
 }
@@ -2393,6 +2395,7 @@ impl RunWas {
         match record.reopened_from {
             Some(camerata_server::run_store::ReopenedFrom::Held) => Self::Held,
             Some(camerata_server::run_store::ReopenedFrom::ExportRefused) => Self::ExportRefused,
+            Some(camerata_server::run_store::ReopenedFrom::Complete) => Self::Complete,
             None => Self::Other,
         }
     }
@@ -2418,6 +2421,11 @@ pub(crate) fn record_not_saved_message(
             "The run still reads as one whose export was refused: run \
              `camerata inspect --recheck-saved {run_id}` again once the run folder can be \
              written to."
+        ),
+        RunWas::Complete => format!(
+            "The run still reads as complete: a resume is refused and \
+             `camerata inspect --recheck-saved {run_id}` is accepted. Run it again once the run \
+             folder can be written to."
         ),
         RunWas::Other => format!(
             "The run is marked running and reads as interrupted, and any reasons it recorded \

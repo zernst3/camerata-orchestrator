@@ -549,3 +549,40 @@ async fn the_rewrite_advisory_reads_the_snapshot() {
         serde_json::from_value(body).expect("the advisory document");
     assert_eq!(doc.rewrite_advisory, from_snapshot);
 }
+
+/// #646 round 4: a client package exported through the app route is recorded on the SAVED RUN it
+/// was made from (the run id of the report), not on the newest inspection entry, whose id is an
+/// inspection id and names no run folder. The run record then holds the released seal, and a
+/// later recheck makes the next version.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_app_package_export_records_the_release_on_the_run_it_came_from() {
+    if typst_missing("the_app_package_export_records_the_release_on_the_run_it_came_from") {
+        return;
+    }
+    let live = live_rules().await;
+    let fx = fixture(&snapshot_rules(&live), |_| {}).await;
+    let sealed = fx
+        .state
+        .get_last_scan(&fx.project_id)
+        .expect("a scan")
+        .seal();
+    crate::run_store::write_report(&fx.run_dir.join(crate::run_store::REPORT_FILE), &sealed)
+        .expect("the saved report");
+    let saved = std::fs::read(fx.run_dir.join(crate::run_store::REPORT_FILE)).unwrap();
+    assert_eq!(
+        crate::run_store::read_record(&fx.run_id)
+            .unwrap()
+            .released_seal,
+        None,
+        "nothing released yet"
+    );
+    let (status, zip) = bytes_of(product(&fx).await).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&zip));
+    let record = crate::run_store::read_record(&fx.run_id).unwrap();
+    assert_eq!(
+        record.released_seal.as_deref(),
+        Some(crate::run_store::report_seal(&saved).as_str()),
+        "the run records the seal of the report it released"
+    );
+}
