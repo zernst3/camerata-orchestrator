@@ -143,10 +143,7 @@ async fn the_changed_files_from_gitoxide_are_the_system_gits() {
     assert!(!expected.iter().any(|p| p.starts_with("target/")));
 
     let got = changed_paths(&dir, &from, &to).await;
-    assert_eq!(
-        got.as_ref().map(|paths| sorted(paths)),
-        Ok(sorted(&expected))
-    );
+    assert_eq!(got.as_ref().map(sorted), Ok(sorted(&expected)));
 }
 
 fn sorted(paths: &HashSet<String>) -> Vec<String> {

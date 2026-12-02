@@ -114,27 +114,6 @@ pub fn clone_as(url: &str, dest: &Path, origin_url: &str) -> String {
     git(dest, &["rev-parse", "HEAD"])
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tempfile::TempDir;
-
-    #[test]
-    fn fixtures_build_a_remote_a_clone_and_a_newer_commit() {
-        let tmp = TempDir::new().unwrap();
-        let (_bare, url, first) = bare_remote(tmp.path(), &[("a.txt", "one\n")]);
-        let clone = tmp.path().join("clone");
-        let head = clone_as(&url, &clone, "https://github.com/acme/app.git");
-        assert_eq!(head, first);
-        assert_eq!(
-            git(&clone, &["config", "--get", "remote.origin.url"]),
-            "https://github.com/acme/app.git"
-        );
-        let second = push_commit(tmp.path(), "b.txt", "two\n", "second");
-        assert_ne!(first, second);
-    }
-}
-
 /// Git configuration isolated for an agreement test (#587): gitoxide in this process and every
 /// system git the test starts read no system or global configuration (no identity, no global
 /// excludes file, no filter the machine set up), so the comparison gives the same answer on
@@ -162,4 +141,25 @@ pub fn isolated_git_config() -> (tempfile::TempDir, Vec<camerata_test_env::EnvGu
         }
     }
     (home, guards)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn fixtures_build_a_remote_a_clone_and_a_newer_commit() {
+        let tmp = TempDir::new().unwrap();
+        let (_bare, url, first) = bare_remote(tmp.path(), &[("a.txt", "one\n")]);
+        let clone = tmp.path().join("clone");
+        let head = clone_as(&url, &clone, "https://github.com/acme/app.git");
+        assert_eq!(head, first);
+        assert_eq!(
+            git(&clone, &["config", "--get", "remote.origin.url"]),
+            "https://github.com/acme/app.git"
+        );
+        let second = push_commit(tmp.path(), "b.txt", "two\n", "second");
+        assert_ne!(first, second);
+    }
 }
