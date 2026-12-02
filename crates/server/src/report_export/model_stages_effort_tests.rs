@@ -85,8 +85,8 @@ fn each_stage_names_its_effort_next_to_its_model_in_the_pdf_data() {
             "Group review: claude-opus-5-5, medium reasoning effort, live.",
             "Duplicate check: claude-haiku-5-5, high reasoning effort, batch.",
             "Clone check: claude-haiku-5-5, high reasoning effort, live.",
-            "Fix text: claude-haiku-5-5, low reasoning effort, batch. 1 finding uses the rule's standard fix.",
-            "Calibration: claude-opus-5-5 (requested), default reasoning effort, live.",
+            "Fix text: claude-haiku-5-5, low reasoning effort, batch. 1 problem uses the rule's standard fix.",
+            "Calibration: claude-opus-5-5 (requested), the Claude CLI's default reasoning effort, live.",
         ]
     );
 }
@@ -113,11 +113,11 @@ fn each_stage_names_its_effort_next_to_its_model_in_the_workbook() {
         ),
         (
             "Fix text",
-            "claude-haiku-5-5, low reasoning effort, batch. 1 finding uses the rule's standard fix",
+            "claude-haiku-5-5, low reasoning effort, batch. 1 problem uses the rule's standard fix",
         ),
         (
             "Calibration",
-            "claude-opus-5-5 (requested), default reasoning effort, live",
+            "claude-opus-5-5 (requested), the Claude CLI's default reasoning effort, live",
         ),
     ]
     .iter()
@@ -139,7 +139,7 @@ fn the_json_carries_each_stage_s_effort_and_agrees_with_the_pdf_and_the_workbook
     let inspection = serde_json::to_value(&inspection).expect("serializes");
     let stages = &inspection["provenance"]["model_stages"]["stages"];
     assert_eq!(stages[0]["efforts"], serde_json::json!(["high"]));
-    assert_eq!(stages[5]["efforts"], serde_json::json!(["default"]));
+    assert_eq!(stages[5]["efforts"], serde_json::json!(["cli_default"]));
     assert_eq!(
         inspection["provenance"]["model_stages"],
         serde_json::to_value(&json.cover.model_stages).unwrap()
@@ -209,10 +209,11 @@ fn a_stage_at_several_efforts_names_each_in_plain_words() {
 }
 
 /// A run recorded before the effort was: the list names each model and mode as before and says
-/// nothing about effort. So does a client stage only part of whose calls carry an effort (a
-/// pipeline stage recorded before, another after; a call added by a later build).
+/// "effort not recorded" (PO ruling on #584, 2026-12-01), never a guessed level. So does a client
+/// stage only part of whose calls carry an effort (a pipeline stage recorded before, another
+/// after; a call added by a later build).
 #[test]
-fn a_stage_without_the_effort_of_every_call_says_nothing_about_effort() {
+fn a_stage_without_the_effort_of_every_call_says_effort_not_recorded() {
     let report = record_of(vec![
         stage(
             Stage::ScanPass,
@@ -245,9 +246,9 @@ fn a_stage_without_the_effort_of_every_call_says_nothing_about_effort() {
     assert_eq!(
         lines(&stages),
         vec![
-            "Finder: acme-scan-model, batch and live.",
-            "Group review: acme-review-model, live.",
-            "Clone check: acme-small-model, live.",
+            "Finder: acme-scan-model, effort not recorded, batch and live.",
+            "Group review: acme-review-model, effort not recorded, live.",
+            "Clone check: acme-small-model, effort not recorded, live.",
         ]
     );
     assert!(stages.stages.iter().all(|s| s.efforts.is_empty()));
@@ -255,17 +256,62 @@ fn a_stage_without_the_effort_of_every_call_says_nothing_about_effort() {
     assert!(!text.contains("efforts"), "{text}");
 }
 
-/// A run saved before each stage's model was recorded keeps no effort, and its list says nothing
-/// about effort rather than guessing one.
+/// A run saved before each stage's model was recorded keeps no effort: each stage says so once,
+/// "effort not recorded" (PO ruling on #584, 2026-12-01), never a guessed level.
 #[test]
-fn an_older_run_says_nothing_about_effort() {
+fn an_older_run_says_effort_not_recorded_once_per_stage() {
     let stages = model_stages(&older_run());
     assert!(!stages.stages.is_empty());
     for s in &stages.stages {
         assert!(s.efforts.is_empty(), "{s:?}");
-        assert!(!s.line.contains("effort"), "{}", s.line);
+        assert_eq!(
+            s.line.matches("effort not recorded").count(),
+            1,
+            "{}",
+            s.line
+        );
+        assert!(!s.line.contains("reasoning effort"), "{}", s.line);
     }
-    assert!(!stages.note.unwrap_or_default().contains("effort"));
+}
+
+/// A call through the Claude CLI takes no effort from the request, and the run cannot know the
+/// CLI's own setting: its stage says "the Claude CLI's default" and the JSON marks it a CLI stage
+/// (an internal run's; a client package with one is refused at the gate).
+#[test]
+fn a_cli_stage_says_the_claude_cli_s_default_and_is_marked() {
+    let stages = model_stages(&run_on_catalog_models());
+    let json = serde_json::to_value(&stages).unwrap();
+    let marked: Vec<&str> = json["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["cli"] == serde_json::json!(true))
+        .map(|s| s["stage"].as_str().unwrap())
+        .collect();
+    assert_eq!(marked, vec!["calibration"]);
+    let calibration = stages
+        .stages
+        .iter()
+        .find(|s| s.stage == "calibration")
+        .unwrap();
+    assert_eq!(calibration.efforts, vec!["cli_default"]);
+}
+
+/// A reply that did not say which model answered names no model, so its effort is left unsaid
+/// too: the stage reads the effort of the calls it can name, never "high and default".
+#[test]
+fn a_reply_with_no_model_id_leaves_its_effort_unsaid() {
+    let meter = StageMeter::default();
+    meter.record(Stage::ScanPass, &call("claude-opus-5-5", "api"));
+    meter.record(Stage::ScanPass, &call("", "api"));
+    let mut report = report_with(Vec::new(), Vec::new());
+    report
+        .ledger
+        .record_model_stages(RecordedStageModels::from_telemetry(&meter.snapshot(400)));
+    assert_eq!(
+        lines(&model_stages(&report)),
+        vec!["Finder: claude-opus-5-5, high reasoning effort, live."]
+    );
 }
 
 /// The effort words follow the client-text rules: no dash, no serial comma, American English.

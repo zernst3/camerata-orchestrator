@@ -53,6 +53,17 @@
           },
           "accepted": 0
         },
+        "tasks": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
+        },
         "other": {
           "files_scanned": 10,
           "repositories": 1,
@@ -72,11 +83,12 @@
           "Cover",
           "Contents",
           "Executive summary",
+          "Key terms",
           "If you only do three things this week",
           "Area scorecard",
           "Severity by effort matrix",
           "The most serious problems",
-          "The other fixes",
+          "Tasks",
           "Your conventions",
           "What is healthy",
           "Dependencies",
@@ -132,7 +144,58 @@
         "failed_passes_cap": 5,
         "failed_passes_more": "more, listed on the Not checked sheet",
         "details_intro": "Every row behind this report is in the workbook, one tab for each question below. The Start here sheet is the place to start.",
-        "patterns_across_services": "Patterns across services"
+        "patterns_across_services": "Patterns across services",
+        "key_terms": [
+          {
+            "term": "Task",
+            "meaning": "One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each Task is one ticket."
+          },
+          {
+            "term": "Fix",
+            "meaning": "One change that clears a set of problems with the same cause in one repo."
+          },
+          {
+            "term": "Problem",
+            "meaning": "Something wrong that we found at one place in your code."
+          },
+          {
+            "term": "Place",
+            "meaning": "One file and line, or one whole file, where a problem was seen."
+          },
+          {
+            "term": "Rule",
+            "meaning": "One thing we looked for in your code."
+          },
+          {
+            "term": "Severity",
+            "meaning": "How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low."
+          },
+          {
+            "term": "Fix order",
+            "meaning": "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."
+          },
+          {
+            "term": "Needs a decision",
+            "meaning": "A person who reviews the report must decide whether this is a real problem before you act on it."
+          },
+          {
+            "term": "Ruled out",
+            "meaning": "Looked at and found not to be a problem. The reason is written down."
+          },
+          {
+            "term": "Dependency advisory",
+            "meaning": "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."
+          },
+          {
+            "term": "Development-only",
+            "meaning": "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."
+          },
+          {
+            "term": "Confidence",
+            "meaning": "How sure the review is that a problem is real."
+          }
+        ],
+        "key_terms_intro": "The few words to know first, in plain language. The Glossary sheet of the workbook defines every term and every column."
       },
       "escalations": {
         "sentence": "",
@@ -142,26 +205,33 @@
         "intro": "For review in person, worst first. Each entry is one place, whatever the number of rules it breaks. Every place is on the All problems sheet.",
         "review_line": "No place was reviewed in person. The review budget for this inspection is 20 places. The other places were checked by the engine against the code, so their Reviewed in person cell is blank."
       },
-      "other_fixes": {
+      "tasks": {
+        "cover_line": "The 1 Task covers the 1 Fix of the Fix plan sheet. It is one ticket in csv/tickets.csv.",
+        "intro": "One line for each critical or high Task, grouped by area and in the order to do them. The Tasks sheet opens each Task to its Fixes, and the Fix plan and All problems sheets hold the text and the places of each Fix.",
         "groups": [
           {
             "area": "Other",
             "lines": [
               {
-                "fix_id": "ec3a42e3e5d0",
-                "name": "No shared cause found",
+                "task_id": "ec3a42e3e5d0",
+                "title": "No shared cause found",
                 "severity": "High",
-                "places": "1 place",
-                "covers": "One change, covers 1 place",
-                "effort": "",
+                "area": "Other",
+                "fixes": 1,
+                "repos": [
+                  "owner/repo"
+                ],
+                "covers": "1 Fix, 1 place in owner/repo",
                 "fix_order": "First"
               }
             ]
           }
         ],
-        "intro": "One line for each other fix, grouped by area and in the order to do them. Each fix's text and places are on the Fix plan and All problems sheets.",
         "shown": 1,
-        "more_line": ""
+        "more_line": "",
+        "rolled_up": 0,
+        "rollup_intro": "",
+        "rollup": []
       },
       "conventions": {
         "any": false,
@@ -201,7 +271,9 @@
             "src (1)"
           ],
           "sequence": "First",
-          "pointer": "1 place, see the All problems sheet, filter Fix id = ec3a42e3e5d0"
+          "pointer": "1 place, see the All problems sheet, filter Fix id = ec3a42e3e5d0",
+          "repo": "owner/repo",
+          "task_id": "ec3a42e3e5d0"
         }
       ],
       "sub_group_patterns_note": "",
@@ -256,7 +328,7 @@
           "accepted": 0,
           "dependency_advisories": 0
         },
-        "strip": "1 Fix: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
+        "strip": "1 Task: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
         "incremental_note": null
       },
       "brand_mark": false,
@@ -265,7 +337,7 @@
         "handling_note": "This report is confidential. Please do not forward it without the written consent of <prepared by>."
       },
       "executive_summary": {
-        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Fix (1 high). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
+        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Task (1 high), covering 1 Fix. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity.",
         "is_override": false,
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -322,7 +394,7 @@
             "clean_rules": 0
           }
         ],
-        "footnote": "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers."
+        "footnote": "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Tasks: one thing to do, however many places it covers."
       },
       "disclaimer": "This report is an advisory architectural and security assessment based on static analysis of the repository state identified on the cover page. It is not a certification, warranty or guarantee of security. Findings reflect evidence present in the inspected code at scan time and may not represent the live production system. All remediation should be validated by the client's engineering team against the live environment. The preparing reviewer accepts no liability for actions taken on the basis of this report.",
       "priority_grid": {
@@ -455,11 +527,11 @@
           "accepted": 0,
           "dependency_advisories": 0
         },
-        "strip": "1 Fix: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
+        "strip": "1 Task: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
         "incremental_note": null
       },
       "summary": {
-        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Fix (1 high). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
+        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Task (1 high), covering 1 Fix. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity.",
         "is_override": false,
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -523,6 +595,17 @@
             "low": 0
           },
           "accepted": 0
+        },
+        "tasks": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
         },
         "other": {
           "files_scanned": 10,
@@ -671,6 +754,21 @@
             "SEC-1"
           ]
         }
+      ],
+      "tasks": [
+        {
+          "id": "ec3a42e3e5d0",
+          "title": "No shared cause found",
+          "kind": "one_fix",
+          "fix_ids": [
+            "ec3a42e3e5d0"
+          ],
+          "severity": "high",
+          "places": 1,
+          "repos": [
+            "owner/repo"
+          ]
+        }
       ]
     },
     "workbook": [
@@ -736,13 +834,27 @@
             ],
             [
               "C",
-              "138"
+              "158"
             ]
           ],
           [
             [
               "A",
               "What to fix"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Tasks"
+            ],
+            [
+              "B",
+              "One row per Task: one thing a developer needs to do, with the fixes it covers. One ticket each."
+            ],
+            [
+              "C",
+              "1"
             ]
           ],
           [
@@ -928,14 +1040,10 @@
           [
             [
               "A",
-              "Fixes by severity"
+              "Tasks by severity"
             ]
           ],
           [
-            [
-              "A",
-              "Fix"
-            ],
             [
               "B",
               "Critical"
@@ -955,6 +1063,32 @@
             [
               "F",
               "Total"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Tasks"
+            ],
+            [
+              "B",
+              "0"
+            ],
+            [
+              "C",
+              "1"
+            ],
+            [
+              "D",
+              "0"
+            ],
+            [
+              "E",
+              "0"
+            ],
+            [
+              "F",
+              "1"
             ]
           ],
           [
@@ -986,7 +1120,7 @@
           [
             [
               "A",
-              "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
+              "A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repositories. The Tasks sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
             ]
           ],
           [
@@ -1185,6 +1319,184 @@
           [
             [
               "A",
+              "Key terms"
+            ],
+            [
+              "B",
+              "The few words to know first, in plain language. Every term and every column is defined in the rows below them."
+            ]
+          ],
+          [
+            [
+              "A",
+              "Task"
+            ],
+            [
+              "B",
+              "One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each Task is one ticket."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix"
+            ],
+            [
+              "B",
+              "One change that clears a set of problems with the same cause in one repo."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Problem"
+            ],
+            [
+              "B",
+              "Something wrong that we found at one place in your code."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Place"
+            ],
+            [
+              "B",
+              "One file and line, or one whole file, where a problem was seen."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Rule"
+            ],
+            [
+              "B",
+              "One thing we looked for in your code."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Severity"
+            ],
+            [
+              "B",
+              "How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix order"
+            ],
+            [
+              "B",
+              "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Needs a decision"
+            ],
+            [
+              "B",
+              "A person who reviews the report must decide whether this is a real problem before you act on it."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Ruled out"
+            ],
+            [
+              "B",
+              "Looked at and found not to be a problem. The reason is written down."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Dependency advisory"
+            ],
+            [
+              "B",
+              "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Development-only"
+            ],
+            [
+              "B",
+              "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Confidence"
+            ],
+            [
+              "B",
+              "How sure the review is that a problem is real."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
               "Fix"
             ],
             [
@@ -1264,6 +1576,90 @@
             [
               "C",
               "Fix plan; the tickets file"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Task"
+            ],
+            [
+              "B",
+              "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repositories. Counted once, at its highest severity. A Task is one ticket in csv/tickets.csv."
+            ],
+            [
+              "C",
+              "The Tasks sheet; the Tasks row on Start here; the Task column of Fix plan; the tickets file; the PDF"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Tasks"
+            ],
+            [
+              "B",
+              "One row for each Task, with the Fixes it covers, how many they are and their highest severity. The tickets file has the same rows."
+            ],
+            [
+              "C",
+              "The What to fix tabs"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Task id"
+            ],
+            [
+              "B",
+              "A code that names one Task. It matches a row of the Tasks sheet and one ticket. A Task of one Fix has the Fix id of that Fix."
+            ],
+            [
+              "C",
+              "The technical columns; the tickets file"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix ids"
+            ],
+            [
+              "B",
+              "The Fix id of every Fix a Task covers, one to a line."
+            ],
+            [
+              "C",
+              "The technical columns of Tasks; the tickets file"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix list"
+            ],
+            [
+              "B",
+              "The Fixes a Task covers, one to a line, each with its severity and its places."
+            ],
+            [
+              "C",
+              "Tasks"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fixes"
+            ],
+            [
+              "B",
+              "How many Fixes a Task covers."
+            ],
+            [
+              "C",
+              "Tasks; the Fixes row on Start here"
             ]
           ],
           [
@@ -1792,6 +2188,20 @@
             [
               "B",
               "A published vulnerability in a package you depend on."
+            ],
+            [
+              "C",
+              "The Dependencies sheet"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Development-only"
+            ],
+            [
+              "B",
+              "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is lowered only where the lockfile confirms the package runs no install script, which is an npm lockfile of version 2 or 3. A Yarn, Cargo, npm version 1 or pub lockfile cannot confirm it, so those advisories keep their full severity. It is never lowered for a malware advisory or an advisory known to be exploited. When no rating is published for the advisory, there is nothing to lower and it stays as it is."
             ],
             [
               "C",
@@ -2505,11 +2915,11 @@
             ],
             [
               "B",
-              "A link to the fix for the rule's problems, or to the problems when no fix covers them."
+              "A link to a row of the Fix plan: the fix for a rule's problems (or the problems when no fix covers them), or the first fix of a Task."
             ],
             [
               "C",
-              "Rules checked"
+              "Rules checked; Tasks"
             ]
           ],
           [
@@ -3117,6 +3527,119 @@
         ]
       },
       {
+        "name": "Tasks",
+        "rows": [
+          [
+            [
+              "A",
+              "Order"
+            ],
+            [
+              "B",
+              "Task"
+            ],
+            [
+              "C",
+              "Fix order"
+            ],
+            [
+              "D",
+              "Severity"
+            ],
+            [
+              "E",
+              "Fixes"
+            ],
+            [
+              "F",
+              "Places"
+            ],
+            [
+              "G",
+              "Repo"
+            ],
+            [
+              "H",
+              "Area"
+            ],
+            [
+              "I",
+              "What to do"
+            ],
+            [
+              "J",
+              "Fix list"
+            ],
+            [
+              "K",
+              "Go to fix"
+            ],
+            [
+              "L",
+              "Back to Start here"
+            ],
+            [
+              "M",
+              "Task id"
+            ],
+            [
+              "N",
+              "Fix ids"
+            ]
+          ],
+          [
+            [
+              "A",
+              "1"
+            ],
+            [
+              "B",
+              "No shared cause found"
+            ],
+            [
+              "C",
+              "First"
+            ],
+            [
+              "D",
+              "High"
+            ],
+            [
+              "E",
+              "1"
+            ],
+            [
+              "F",
+              "1"
+            ],
+            [
+              "G",
+              "owner/repo"
+            ],
+            [
+              "H",
+              "Other"
+            ],
+            [
+              "J",
+              "No shared cause found (ec3a42e3e5d0): High, 1 place"
+            ],
+            [
+              "K",
+              "1 Fix"
+            ],
+            [
+              "M",
+              "ec3a42e3e5d0"
+            ],
+            [
+              "N",
+              "ec3a42e3e5d0"
+            ]
+          ]
+        ]
+      },
+      {
         "name": "Fix plan",
         "rows": [
           [
@@ -3134,79 +3657,87 @@
             ],
             [
               "D",
-              "What is wrong"
+              "Task"
             ],
             [
               "E",
-              "Why it matters to the business"
+              "What is wrong"
             ],
             [
               "F",
-              "Why it matters technically"
+              "Why it matters to the business"
             ],
             [
               "G",
-              "What to do"
+              "Why it matters technically"
             ],
             [
               "H",
-              "Example from your code"
+              "What to do"
             ],
             [
               "I",
-              "Severity"
+              "Example from your code"
             ],
             [
               "J",
-              "Covers"
+              "Severity"
             ],
             [
               "K",
-              "Effort"
+              "Covers"
             ],
             [
               "L",
-              "Places"
+              "Effort"
             ],
             [
               "M",
-              "Areas"
+              "Places"
             ],
             [
               "N",
-              "Rules"
+              "Areas"
             ],
             [
               "O",
-              "Folders"
+              "Rules"
             ],
             [
               "P",
-              "Reviewed by"
+              "Folders"
             ],
             [
               "Q",
-              "Decision so far"
+              "Reviewed by"
             ],
             [
               "R",
-              "Shares places with"
+              "Decision so far"
             ],
             [
               "S",
-              "Same change in"
+              "Shares places with"
             ],
             [
               "T",
-              "Go to places"
+              "Same change in"
             ],
             [
               "U",
-              "Back to Start here"
+              "Go to places"
             ],
             [
               "V",
+              "Back to Start here"
+            ],
+            [
+              "W",
               "Fix id"
+            ],
+            [
+              "X",
+              "Task id"
             ]
           ],
           [
@@ -3223,47 +3754,55 @@
               "First"
             ],
             [
-              "H",
-              "Use the shared query builder in src/db.rs."
+              "D",
+              "No shared cause found"
             ],
             [
               "I",
-              "High"
+              "Use the shared query builder in src/db.rs."
             ],
             [
               "J",
+              "High"
+            ],
+            [
+              "K",
               "One change, covers 1 place"
             ],
             [
-              "L",
+              "M",
               "1"
             ],
             [
-              "M",
+              "N",
               "Other"
             ],
             [
-              "N",
+              "O",
               "Sec (SEC-1)"
             ],
             [
-              "O",
+              "P",
               "src (1)"
             ],
             [
-              "P",
+              "Q",
               "1 engine verified"
             ],
             [
-              "Q",
+              "R",
               "Open"
             ],
             [
-              "T",
+              "U",
               "1 place"
             ],
             [
-              "V",
+              "W",
+              "ec3a42e3e5d0"
+            ],
+            [
+              "X",
               "ec3a42e3e5d0"
             ]
           ]
@@ -4690,6 +5229,17 @@
           },
           "accepted": 0
         },
+        "tasks": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
+        },
         "other": {
           "files_scanned": 10,
           "repositories": 1,
@@ -4709,11 +5259,12 @@
           "Cover",
           "Contents",
           "Executive summary",
+          "Key terms",
           "If you only do three things this week",
           "Area scorecard",
           "Severity by effort matrix",
           "The most serious problems",
-          "The other fixes",
+          "Tasks",
           "Your conventions",
           "What is healthy",
           "Dependencies",
@@ -4769,7 +5320,58 @@
         "failed_passes_cap": 5,
         "failed_passes_more": "more, listed on the Not checked sheet",
         "details_intro": "Every row behind this report is in the workbook, one tab for each question below. The Start here sheet is the place to start.",
-        "patterns_across_services": "Patterns across services"
+        "patterns_across_services": "Patterns across services",
+        "key_terms": [
+          {
+            "term": "Task",
+            "meaning": "One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each Task is one ticket."
+          },
+          {
+            "term": "Fix",
+            "meaning": "One change that clears a set of problems with the same cause in one repo."
+          },
+          {
+            "term": "Problem",
+            "meaning": "Something wrong that we found at one place in your code."
+          },
+          {
+            "term": "Place",
+            "meaning": "One file and line, or one whole file, where a problem was seen."
+          },
+          {
+            "term": "Rule",
+            "meaning": "One thing we looked for in your code."
+          },
+          {
+            "term": "Severity",
+            "meaning": "How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low."
+          },
+          {
+            "term": "Fix order",
+            "meaning": "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."
+          },
+          {
+            "term": "Needs a decision",
+            "meaning": "A person who reviews the report must decide whether this is a real problem before you act on it."
+          },
+          {
+            "term": "Ruled out",
+            "meaning": "Looked at and found not to be a problem. The reason is written down."
+          },
+          {
+            "term": "Dependency advisory",
+            "meaning": "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."
+          },
+          {
+            "term": "Development-only",
+            "meaning": "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."
+          },
+          {
+            "term": "Confidence",
+            "meaning": "How sure the review is that a problem is real."
+          }
+        ],
+        "key_terms_intro": "The few words to know first, in plain language. The Glossary sheet of the workbook defines every term and every column."
       },
       "escalations": {
         "sentence": "",
@@ -4779,26 +5381,33 @@
         "intro": "For review in person, worst first. Each entry is one place, whatever the number of rules it breaks. Every place is on the All problems sheet.",
         "review_line": "No place was reviewed in person. The review budget for this inspection is 20 places. The other places were checked by the engine against the code, so their Reviewed in person cell is blank."
       },
-      "other_fixes": {
+      "tasks": {
+        "cover_line": "The 1 Task covers the 1 Fix of the Fix plan sheet. It is one ticket in csv/tickets.csv.",
+        "intro": "One line for each critical or high Task, grouped by area and in the order to do them. The Tasks sheet opens each Task to its Fixes, and the Fix plan and All problems sheets hold the text and the places of each Fix.",
         "groups": [
           {
             "area": "Other",
             "lines": [
               {
-                "fix_id": "ec3a42e3e5d0",
-                "name": "No shared cause found",
+                "task_id": "ec3a42e3e5d0",
+                "title": "No shared cause found",
                 "severity": "High",
-                "places": "1 place",
-                "covers": "One change, covers 1 place",
-                "effort": "",
+                "area": "Other",
+                "fixes": 1,
+                "repos": [
+                  "owner/repo"
+                ],
+                "covers": "1 Fix, 1 place in owner/repo",
                 "fix_order": "First"
               }
             ]
           }
         ],
-        "intro": "One line for each other fix, grouped by area and in the order to do them. Each fix's text and places are on the Fix plan and All problems sheets.",
         "shown": 1,
-        "more_line": ""
+        "more_line": "",
+        "rolled_up": 0,
+        "rollup_intro": "",
+        "rollup": []
       },
       "conventions": {
         "any": false,
@@ -4838,7 +5447,9 @@
             "src (1)"
           ],
           "sequence": "First",
-          "pointer": "1 place, see the All problems sheet, filter Fix id = ec3a42e3e5d0"
+          "pointer": "1 place, see the All problems sheet, filter Fix id = ec3a42e3e5d0",
+          "repo": "owner/repo",
+          "task_id": "ec3a42e3e5d0"
         }
       ],
       "sub_group_patterns_note": "",
@@ -4893,7 +5504,7 @@
           "accepted": 0,
           "dependency_advisories": 0
         },
-        "strip": "1 Fix: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
+        "strip": "1 Task: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
         "incremental_note": null
       },
       "brand_mark": false,
@@ -4902,7 +5513,7 @@
         "handling_note": "This report is confidential. Please do not forward it without the written consent of <prepared by>."
       },
       "executive_summary": {
-        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Fix (1 high). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
+        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Task (1 high), covering 1 Fix. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity.",
         "is_override": false,
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -4959,7 +5570,7 @@
             "clean_rules": 0
           }
         ],
-        "footnote": "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Fixes: one change, however many places it covers."
+        "footnote": "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Tasks: one thing to do, however many places it covers."
       },
       "disclaimer": "This report is an advisory architectural and security assessment based on static analysis of the repository state identified on the cover page. It is not a certification, warranty or guarantee of security. Findings reflect evidence present in the inspected code at scan time and may not represent the live production system. All remediation should be validated by the client's engineering team against the live environment. The preparing reviewer accepts no liability for actions taken on the basis of this report.",
       "priority_grid": {
@@ -5092,11 +5703,11 @@
           "accepted": 0,
           "dependency_advisories": 0
         },
-        "strip": "1 Fix: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
+        "strip": "1 Task: 0 critical · 1 high · 0 medium · 0 low · 0 dependency advisories",
         "incremental_note": null
       },
       "summary": {
-        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Fix (1 high). A Fix is one change and counts once, at the severity of the highest problem or advisory it covers, so one package upgrade that covers many advisories is one Fix.",
+        "narrative": "This is a draft export: no problem in this run has had a human review. The engine analyzed 10 files and found 1 problem. 1 is for action (1 First, 0 Next, 0 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 1 Task (1 high), covering 1 Fix. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity.",
         "is_override": false,
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -5160,6 +5771,17 @@
             "low": 0
           },
           "accepted": 0
+        },
+        "tasks": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
         },
         "other": {
           "files_scanned": 10,
@@ -5308,6 +5930,21 @@
             "SEC-1"
           ]
         }
+      ],
+      "tasks": [
+        {
+          "id": "ec3a42e3e5d0",
+          "title": "No shared cause found",
+          "kind": "one_fix",
+          "fix_ids": [
+            "ec3a42e3e5d0"
+          ],
+          "severity": "high",
+          "places": 1,
+          "repos": [
+            "owner/repo"
+          ]
+        }
       ]
     },
     "workbook": [
@@ -5373,13 +6010,27 @@
             ],
             [
               "C",
-              "138"
+              "158"
             ]
           ],
           [
             [
               "A",
               "What to fix"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Tasks"
+            ],
+            [
+              "B",
+              "One row per Task: one thing a developer needs to do, with the fixes it covers. One ticket each."
+            ],
+            [
+              "C",
+              "1"
             ]
           ],
           [
@@ -5565,14 +6216,10 @@
           [
             [
               "A",
-              "Fixes by severity"
+              "Tasks by severity"
             ]
           ],
           [
-            [
-              "A",
-              "Fix"
-            ],
             [
               "B",
               "Critical"
@@ -5592,6 +6239,32 @@
             [
               "F",
               "Total"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Tasks"
+            ],
+            [
+              "B",
+              "0"
+            ],
+            [
+              "C",
+              "1"
+            ],
+            [
+              "D",
+              "0"
+            ],
+            [
+              "E",
+              "0"
+            ],
+            [
+              "F",
+              "1"
             ]
           ],
           [
@@ -5623,7 +6296,7 @@
           [
             [
               "A",
-              "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
+              "A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repositories. The Tasks sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
             ]
           ],
           [
@@ -5822,6 +6495,184 @@
           [
             [
               "A",
+              "Key terms"
+            ],
+            [
+              "B",
+              "The few words to know first, in plain language. Every term and every column is defined in the rows below them."
+            ]
+          ],
+          [
+            [
+              "A",
+              "Task"
+            ],
+            [
+              "B",
+              "One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each Task is one ticket."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix"
+            ],
+            [
+              "B",
+              "One change that clears a set of problems with the same cause in one repo."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Problem"
+            ],
+            [
+              "B",
+              "Something wrong that we found at one place in your code."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Place"
+            ],
+            [
+              "B",
+              "One file and line, or one whole file, where a problem was seen."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Rule"
+            ],
+            [
+              "B",
+              "One thing we looked for in your code."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Severity"
+            ],
+            [
+              "B",
+              "How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix order"
+            ],
+            [
+              "B",
+              "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Needs a decision"
+            ],
+            [
+              "B",
+              "A person who reviews the report must decide whether this is a real problem before you act on it."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Ruled out"
+            ],
+            [
+              "B",
+              "Looked at and found not to be a problem. The reason is written down."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Dependency advisory"
+            ],
+            [
+              "B",
+              "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Development-only"
+            ],
+            [
+              "B",
+              "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Confidence"
+            ],
+            [
+              "B",
+              "How sure the review is that a problem is real."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
               "Fix"
             ],
             [
@@ -5901,6 +6752,90 @@
             [
               "C",
               "Fix plan; the tickets file"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Task"
+            ],
+            [
+              "B",
+              "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repositories. Counted once, at its highest severity. A Task is one ticket in csv/tickets.csv."
+            ],
+            [
+              "C",
+              "The Tasks sheet; the Tasks row on Start here; the Task column of Fix plan; the tickets file; the PDF"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Tasks"
+            ],
+            [
+              "B",
+              "One row for each Task, with the Fixes it covers, how many they are and their highest severity. The tickets file has the same rows."
+            ],
+            [
+              "C",
+              "The What to fix tabs"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Task id"
+            ],
+            [
+              "B",
+              "A code that names one Task. It matches a row of the Tasks sheet and one ticket. A Task of one Fix has the Fix id of that Fix."
+            ],
+            [
+              "C",
+              "The technical columns; the tickets file"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix ids"
+            ],
+            [
+              "B",
+              "The Fix id of every Fix a Task covers, one to a line."
+            ],
+            [
+              "C",
+              "The technical columns of Tasks; the tickets file"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fix list"
+            ],
+            [
+              "B",
+              "The Fixes a Task covers, one to a line, each with its severity and its places."
+            ],
+            [
+              "C",
+              "Tasks"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Fixes"
+            ],
+            [
+              "B",
+              "How many Fixes a Task covers."
+            ],
+            [
+              "C",
+              "Tasks; the Fixes row on Start here"
             ]
           ],
           [
@@ -6429,6 +7364,20 @@
             [
               "B",
               "A published vulnerability in a package you depend on."
+            ],
+            [
+              "C",
+              "The Dependencies sheet"
+            ]
+          ],
+          [
+            [
+              "A",
+              "Development-only"
+            ],
+            [
+              "B",
+              "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is lowered only where the lockfile confirms the package runs no install script, which is an npm lockfile of version 2 or 3. A Yarn, Cargo, npm version 1 or pub lockfile cannot confirm it, so those advisories keep their full severity. It is never lowered for a malware advisory or an advisory known to be exploited. When no rating is published for the advisory, there is nothing to lower and it stays as it is."
             ],
             [
               "C",
@@ -7142,11 +8091,11 @@
             ],
             [
               "B",
-              "A link to the fix for the rule's problems, or to the problems when no fix covers them."
+              "A link to a row of the Fix plan: the fix for a rule's problems (or the problems when no fix covers them), or the first fix of a Task."
             ],
             [
               "C",
-              "Rules checked"
+              "Rules checked; Tasks"
             ]
           ],
           [
@@ -7754,6 +8703,119 @@
         ]
       },
       {
+        "name": "Tasks",
+        "rows": [
+          [
+            [
+              "A",
+              "Order"
+            ],
+            [
+              "B",
+              "Task"
+            ],
+            [
+              "C",
+              "Fix order"
+            ],
+            [
+              "D",
+              "Severity"
+            ],
+            [
+              "E",
+              "Fixes"
+            ],
+            [
+              "F",
+              "Places"
+            ],
+            [
+              "G",
+              "Repo"
+            ],
+            [
+              "H",
+              "Area"
+            ],
+            [
+              "I",
+              "What to do"
+            ],
+            [
+              "J",
+              "Fix list"
+            ],
+            [
+              "K",
+              "Go to fix"
+            ],
+            [
+              "L",
+              "Back to Start here"
+            ],
+            [
+              "M",
+              "Task id"
+            ],
+            [
+              "N",
+              "Fix ids"
+            ]
+          ],
+          [
+            [
+              "A",
+              "1"
+            ],
+            [
+              "B",
+              "No shared cause found"
+            ],
+            [
+              "C",
+              "First"
+            ],
+            [
+              "D",
+              "High"
+            ],
+            [
+              "E",
+              "1"
+            ],
+            [
+              "F",
+              "1"
+            ],
+            [
+              "G",
+              "owner/repo"
+            ],
+            [
+              "H",
+              "Other"
+            ],
+            [
+              "J",
+              "No shared cause found (ec3a42e3e5d0): High, 1 place"
+            ],
+            [
+              "K",
+              "1 Fix"
+            ],
+            [
+              "M",
+              "ec3a42e3e5d0"
+            ],
+            [
+              "N",
+              "ec3a42e3e5d0"
+            ]
+          ]
+        ]
+      },
+      {
         "name": "Fix plan",
         "rows": [
           [
@@ -7771,79 +8833,87 @@
             ],
             [
               "D",
-              "What is wrong"
+              "Task"
             ],
             [
               "E",
-              "Why it matters to the business"
+              "What is wrong"
             ],
             [
               "F",
-              "Why it matters technically"
+              "Why it matters to the business"
             ],
             [
               "G",
-              "What to do"
+              "Why it matters technically"
             ],
             [
               "H",
-              "Example from your code"
+              "What to do"
             ],
             [
               "I",
-              "Severity"
+              "Example from your code"
             ],
             [
               "J",
-              "Covers"
+              "Severity"
             ],
             [
               "K",
-              "Effort"
+              "Covers"
             ],
             [
               "L",
-              "Places"
+              "Effort"
             ],
             [
               "M",
-              "Areas"
+              "Places"
             ],
             [
               "N",
-              "Rules"
+              "Areas"
             ],
             [
               "O",
-              "Folders"
+              "Rules"
             ],
             [
               "P",
-              "Reviewed by"
+              "Folders"
             ],
             [
               "Q",
-              "Decision so far"
+              "Reviewed by"
             ],
             [
               "R",
-              "Shares places with"
+              "Decision so far"
             ],
             [
               "S",
-              "Same change in"
+              "Shares places with"
             ],
             [
               "T",
-              "Go to places"
+              "Same change in"
             ],
             [
               "U",
-              "Back to Start here"
+              "Go to places"
             ],
             [
               "V",
+              "Back to Start here"
+            ],
+            [
+              "W",
               "Fix id"
+            ],
+            [
+              "X",
+              "Task id"
             ]
           ],
           [
@@ -7860,43 +8930,51 @@
               "First"
             ],
             [
-              "I",
-              "High"
+              "D",
+              "No shared cause found"
             ],
             [
               "J",
+              "High"
+            ],
+            [
+              "K",
               "One change, covers 1 place"
             ],
             [
-              "L",
+              "M",
               "1"
             ],
             [
-              "M",
+              "N",
               "Other"
             ],
             [
-              "N",
+              "O",
               "Sec (SEC-1)"
             ],
             [
-              "O",
+              "P",
               "src (1)"
             ],
             [
-              "P",
+              "Q",
               "1 engine verified"
             ],
             [
-              "Q",
+              "R",
               "Open"
             ],
             [
-              "T",
+              "U",
               "1 place"
             ],
             [
-              "V",
+              "W",
+              "ec3a42e3e5d0"
+            ],
+            [
+              "X",
               "ec3a42e3e5d0"
             ]
           ]

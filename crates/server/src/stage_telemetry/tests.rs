@@ -631,7 +631,7 @@ fn each_stage_counts_its_calls_by_the_effort_they_were_sent_at() {
     assert_eq!(efforts(Stage::ScanPass), map(&[("high", 2)]));
     assert_eq!(
         efforts(Stage::Calibration),
-        map(&[("default", 1), ("medium", 1)])
+        map(&[("cli_default", 1), ("medium", 1)])
     );
     assert_eq!(efforts(Stage::FixGeneration), map(&[("low", 1)]));
     assert_eq!(
@@ -670,11 +670,39 @@ fn the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it() {
                     "{stage:?} {model} {backend}"
                 );
             }
-            assert_eq!(effort_key_of(stage, model, "cli"), EFFORT_DEFAULT);
+            // The CLI takes no effort from the request and the run cannot know its own setting
+            // (PO ruling on #584, 2026-12-01: "the Claude CLI's default").
+            assert_eq!(effort_key_of(stage, model, "cli"), EFFORT_CLI_DEFAULT);
             assert_eq!(
                 effort_key_of(stage, model, "openrouter/api"),
                 EFFORT_DEFAULT
             );
         }
     }
+}
+
+/// A reply that did not say which model answered: its body's effort cannot be named from the
+/// model, so the call is counted under no effort (the client list then names the effort of the
+/// calls it can name, never "high and default").
+#[test]
+fn a_reply_with_no_model_id_is_counted_under_no_effort() {
+    let meter = StageMeter::default();
+    let on = |model: &str| {
+        let mut r = resp(10, 1, 0, 0, None);
+        r.model = model.to_string();
+        r
+    };
+    meter.record(Stage::ScanPass, &on("claude-opus-5-5"));
+    meter.record(Stage::ScanPass, &on(""));
+    let snap = meter.snapshot(0);
+    let scan = snap
+        .stages
+        .iter()
+        .find(|s| s.stage == Stage::ScanPass)
+        .unwrap();
+    assert_eq!(scan.usage.calls, 2);
+    assert_eq!(
+        scan.usage.efforts,
+        std::collections::BTreeMap::from([("high".to_string(), 1)])
+    );
 }

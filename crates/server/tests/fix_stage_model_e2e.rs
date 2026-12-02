@@ -439,8 +439,8 @@ async fn the_scan_records_each_stage_s_model_for_the_client_report() {
         .gave_up;
     let tail = match fell_back {
         0 => String::new(),
-        1 => " 1 finding uses the rule's standard fix.".to_string(),
-        n => format!(" {n} findings use the rule's standard fix."),
+        1 => " 1 problem uses the rule's standard fix.".to_string(),
+        n => format!(" {n} problems use the rule's standard fix."),
     };
     assert_eq!(
         fix_line,

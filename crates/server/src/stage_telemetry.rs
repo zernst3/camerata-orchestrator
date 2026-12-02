@@ -220,22 +220,39 @@ pub fn mode_key_of(backend: &str) -> &'static str {
 /// `output_config.effort`: the model ran at its own default effort.
 pub const EFFORT_DEFAULT: &str = "default";
 
+/// The key a call through the Claude CLI is counted under in [`StageUsage::efforts`]: the CLI
+/// takes no effort from the request, and the run cannot know the CLI's own setting (PO ruling on
+/// #584, 2026-12-01: the report says "the Claude CLI's default", never a guessed level).
+pub const EFFORT_CLI_DEFAULT: &str = "cli_default";
+
 /// The key a call of `stage` on `model`, served by `backend`, is counted under in
 /// [`StageUsage::efforts`]: the effort its body carried. An inspection stage asks for a fixed
 /// effort ([`crate::ai_audit::stage_effort`], never chosen per call), and the Anthropic wire
 /// sends it, or the model's own default, by one rule ([`crate::llm::sent_effort`]); the agentic
-/// finder's wire sends no request effort, only that default. Every other backend (the CLI, which
-/// takes no effort from the request, and OpenRouter) sends none: [`EFFORT_DEFAULT`].
+/// finder's wire sends no request effort, only that default. The CLI takes no effort from the
+/// request: [`EFFORT_CLI_DEFAULT`]. Every other backend (OpenRouter) sends none:
+/// [`EFFORT_DEFAULT`].
 pub fn effort_key_of(stage: Stage, model: &str, backend: &str) -> String {
     let sent = match backend {
         "api" | BATCH_BACKEND => {
             crate::llm::sent_effort(model, crate::ai_audit::stage_effort(stage))
         }
         AGENTIC_BACKEND => crate::llm::sent_effort(model, None),
+        CLI_BACKEND => return EFFORT_CLI_DEFAULT.to_string(),
         _ => None,
     };
     sent.unwrap_or_else(|| EFFORT_DEFAULT.to_string())
 }
+
+/// [`effort_key_of`] for one call, or `None` for a reply that did not say which model answered:
+/// the effort its body carried depends on the model, so it is left unsaid rather than counted as
+/// the default.
+pub fn call_effort_key(stage: Stage, model: &str, backend: &str) -> Option<String> {
+    (!model.trim().is_empty()).then(|| effort_key_of(stage, model, backend))
+}
+
+/// The backend name a Claude CLI reply carries (`camerata_llm`'s CLI runner).
+const CLI_BACKEND: &str = "cli";
 
 /// The backend name the agentic finder's Anthropic turns carry (`api_agent_driver`'s wire).
 const AGENTIC_BACKEND: &str = "anthropic/api/agentic";
@@ -269,7 +286,7 @@ impl StageUsage {
         self.cost_reported_calls == self.calls
     }
 
-    fn fold(&mut self, r: &LlmResponse, ended_unix_ms: u64, effort: String) {
+    fn fold(&mut self, r: &LlmResponse, ended_unix_ms: u64, effort: Option<String>) {
         self.calls += 1;
         self.input_tokens += r.input_tokens.unwrap_or(0);
         self.output_tokens += r.output_tokens.unwrap_or(0);
@@ -281,7 +298,9 @@ impl StageUsage {
         }
         *self.models.entry(model_key(r)).or_default() += 1;
         *self.modes.entry(mode_key(r).to_string()).or_default() += 1;
-        *self.efforts.entry(effort).or_default() += 1;
+        if let Some(effort) = effort {
+            *self.efforts.entry(effort).or_default() += 1;
+        }
         if let Some(ms) = r.elapsed_ms {
             self.busy_ms = self.busy_ms.saturating_add(ms);
             let started = ended_unix_ms.saturating_sub(ms);
@@ -695,7 +714,7 @@ impl StageMeter {
 
     /// [`Self::record`] with the call's end time given (Unix ms), so a test can state it.
     pub fn record_at(&self, stage: Stage, r: &LlmResponse, ended_unix_ms: u64) {
-        let effort = effort_key_of(stage, &r.model, &r.backend);
+        let effort = call_effort_key(stage, &r.model, &r.backend);
         self.with_stage(stage, |u| u.fold(r, ended_unix_ms, effort));
     }
 

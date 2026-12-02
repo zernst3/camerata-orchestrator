@@ -168,15 +168,16 @@ pub(super) fn workbook_stage_rows(bytes: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
-const STAGE_LABELS: [&str; 10] = [
+const STAGE_LABELS: [&str; 11] = [
     "Finder",
     "Finder and the checks across repositories",
+    "Rule matching",
     "Group review",
     "Duplicate check",
     "Clone check",
     "Fix text",
     "Calibration",
-    "Finding detail",
+    "Problem detail",
     "Alternative options",
     "Deep compliance and security review",
 ];
@@ -191,8 +192,8 @@ fn a_run_whose_stages_used_different_models_prints_each_one_in_the_pdf_data() {
             "Group review: acme-review-model, default reasoning effort, live.",
             "Duplicate check: acme-small-model, default reasoning effort, batch.",
             "Clone check: acme-small-model, default reasoning effort, live.",
-            "Fix text: acme-fix-model, default reasoning effort, batch. 2 findings use the rule's standard fix.",
-            "Calibration: acme-cal-model (requested), default reasoning effort, live.",
+            "Fix text: acme-fix-model, default reasoning effort, batch. 2 problems use the rule's standard fix.",
+            "Calibration: acme-cal-model (requested), the Claude CLI's default reasoning effort, live.",
         ]
     );
     assert_eq!(json.cover.model_stages.note, None);
@@ -208,9 +209,9 @@ fn a_run_whose_stages_used_different_models_prints_each_one_in_the_workbook() {
         ("Clone check", "acme-small-model, default reasoning effort, live"),
         (
             "Fix text",
-            "acme-fix-model, default reasoning effort, batch. 2 findings use the rule's standard fix",
+            "acme-fix-model, default reasoning effort, batch. 2 problems use the rule's standard fix",
         ),
-        ("Calibration", "acme-cal-model (requested), default reasoning effort, live"),
+        ("Calibration", "acme-cal-model (requested), the Claude CLI's default reasoning effort, live"),
     ]
     .iter()
     .map(|(a, b)| (a.to_string(), b.to_string()))
@@ -295,7 +296,7 @@ fn a_run_with_no_model_call_lists_no_stage() {
     assert!(json.cover.model_stages.stages.is_empty());
     assert_eq!(
         json.cover.model_stages.note.as_deref(),
-        Some("No model was used in this inspection.")
+        Some("No model was called in this inspection.")
     );
 }
 
@@ -438,11 +439,11 @@ fn an_older_saved_run_is_re_exported_from_its_own_record() {
     assert_eq!(
         lines(&json.cover.model_stages),
         vec![
-            "Finder: acme-old-scan-model.",
-            "Group review: acme-old-review-model.",
-            "Duplicate check: model not recorded.",
-            "Fix text: model not recorded.",
-            "Calibration: acme-old-cal-model.",
+            "Finder: acme-old-scan-model, effort not recorded.",
+            "Group review: acme-old-review-model, effort not recorded.",
+            "Duplicate check: model and effort not recorded.",
+            "Fix text: model and effort not recorded.",
+            "Calibration: acme-old-cal-model, effort not recorded.",
         ]
     );
     assert_eq!(
@@ -458,7 +459,10 @@ fn an_older_saved_run_is_re_exported_from_its_own_record() {
     let rows = workbook_stage_rows(&workbook(&stored));
     assert_eq!(
         rows[3],
-        ("Fix text".to_string(), "model not recorded".to_string())
+        (
+            "Fix text".to_string(),
+            "model and effort not recorded".to_string()
+        )
     );
     assert_eq!(rows.len(), 5);
 }
@@ -480,7 +484,7 @@ fn an_older_run_with_no_model_lists_no_stage() {
     assert!(stages.stages.is_empty(), "{:?}", lines(&stages));
     assert_eq!(
         stages.note.as_deref(),
-        Some("No model was used in this inspection.")
+        Some("No model was called in this inspection.")
     );
 }
 
@@ -499,9 +503,9 @@ fn an_older_run_lists_calibration_and_group_review_only_when_they_ran() {
     assert_eq!(
         lines(&model_stages(&report)),
         vec![
-            "Finder: acme-old-scan-model.",
-            "Duplicate check: model not recorded.",
-            "Fix text: model not recorded.",
+            "Finder: acme-old-scan-model, effort not recorded.",
+            "Duplicate check: model and effort not recorded.",
+            "Fix text: model and effort not recorded.",
         ]
     );
     let mut value = older_run_json();
@@ -601,11 +605,11 @@ fn an_older_run_names_a_stage_a_newer_build_ran_later() {
     assert_eq!(
         lines(&stages),
         vec![
-            "Finder: acme-old-scan-model.",
-            "Group review: acme-old-review-model.",
+            "Finder: acme-old-scan-model, effort not recorded.",
+            "Group review: acme-old-review-model, effort not recorded.",
             "Duplicate check: acme-dup-model, default reasoning effort, live.",
-            "Fix text: model not recorded.",
-            "Calibration: acme-old-cal-model.",
+            "Fix text: model and effort not recorded.",
+            "Calibration: acme-old-cal-model, effort not recorded.",
         ]
     );
     assert_eq!(stages.note.as_deref(), Some(OLDER_RUN_NOTE));
@@ -649,7 +653,7 @@ fn a_client_stage_of_a_batch_and_a_live_stage_reads_batch_and_live() {
 }
 
 /// A response that did not say which model answered (an empty model id) never prints as an
-/// empty name: a stage with no named model reads "model not recorded", and a stage with one
+/// empty name: a stage with no named model reads "model and effort not recorded", and a stage with one
 /// lists only the named one.
 #[test]
 fn an_empty_model_id_is_never_printed() {
@@ -665,7 +669,7 @@ fn an_empty_model_id_is_never_printed() {
     assert_eq!(
         lines(&stages),
         vec![
-            "Finder: model not recorded.",
+            "Finder: model and effort not recorded.",
             "Calibration: acme-cal-model, default reasoning effort, live.",
         ]
     );

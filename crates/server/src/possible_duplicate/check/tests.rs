@@ -793,7 +793,10 @@ async fn the_duplicate_check_of_an_older_run_names_its_model_in_the_client_repor
         lines.contains(&"Duplicate check: acme-dup-model, default reasoning effort, live."),
         "{lines:?}"
     );
-    assert!(lines.contains(&"Finder: acme-old-scan-model."), "{lines:?}");
+    assert!(
+        lines.contains(&"Finder: acme-old-scan-model, effort not recorded."),
+        "{lines:?}"
+    );
     assert_eq!(
         listed.note.as_deref(),
         Some(crate::report_export::model_stages::OLDER_RUN_NOTE)

@@ -53,7 +53,8 @@ fn the_record_copies_each_stage_s_models_and_modes_and_the_fix_fallbacks() {
                 stage: Stage::FixGeneration,
                 models: map(&[("acme-fix (requested)", 1)]),
                 modes: map(&[("live", 1)]),
-                efforts: map(&[("default", 1)]),
+                // The Claude CLI takes no effort from the request.
+                efforts: map(&[("cli_default", 1)]),
             },
         ]
     );
@@ -237,13 +238,13 @@ fn the_record_keeps_each_stage_s_effort_beside_its_model() {
     );
     assert_eq!(
         record.stage(Stage::CloneJudge).unwrap().efforts,
-        map(&[("default", 1)])
+        map(&[("cli_default", 1)])
     );
 
     record.add_calls(Stage::CloneJudge, "claude-opus-5-5", "live", "high", 2);
     assert_eq!(
         record.stage(Stage::CloneJudge).unwrap().efforts,
-        map(&[("default", 1), ("high", 2)])
+        map(&[("cli_default", 1), ("high", 2)])
     );
 
     let later = StageMeter::default();

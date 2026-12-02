@@ -1,5 +1,6 @@
 //! #584 done-when: an export of a saved run made by this build differs from the export the build
-//! before the model stages list made of the same run ONLY by the new section.
+//! before the model stages list made of the same run ONLY by the new section, and by the one Key
+//! terms row the PO allowed with it (2026-12-01): "Model stages", which points to the list.
 //!
 //! `saved_runs.json` holds two synthetic saved runs (`report.json` as a run folder stores it): an
 //! older run with no stage record, and a run whose stages were recorded. `before_export.json` is
@@ -12,7 +13,7 @@ use serde_json::Value;
 use super::export_surfaces::export_surfaces;
 use super::{model_stages, ModelStagesJson};
 use crate::onboard::ScanReport;
-use crate::xlsx_export::vocabulary::{P_MODELS_BY_STAGE, START_HERE};
+use crate::xlsx_export::vocabulary::{GLOSSARY, MODEL_STAGES, P_MODELS_BY_STAGE, START_HERE};
 
 const SAVED_RUNS: &str =
     include_str!("../../tests/fixtures/model_stages_before_after/saved_runs.json");
@@ -51,6 +52,15 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .as_object_mut()
             .and_then(|c| c.remove("model_stages"));
         assert_eq!(added.as_ref(), Some(&list), "{name}: the PDF data");
+        // The one Key terms row the PO allowed: last on the PDF's Key terms page.
+        let terms = after["pdf"]["words"]["key_terms"]
+            .as_array_mut()
+            .expect("the PDF's key terms");
+        let last = terms.pop().expect("a key term");
+        assert_eq!(
+            last["term"], MODEL_STAGES,
+            "{name}: the new key term is last"
+        );
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -62,6 +72,34 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             after["inspection"], was["inspection"],
             "{name}: the rest of json/inspection.json"
         );
+
+        // The one Key terms row on the Glossary sheet: in its Key terms block and in the full
+        // list, so the Glossary's row count on Start here grows by two.
+        let sheets = after["workbook"].as_array_mut().expect("sheets");
+        let glossary = sheets
+            .iter_mut()
+            .find(|s| s["name"] == GLOSSARY)
+            .expect("a Glossary sheet");
+        let rows = glossary["rows"].as_array_mut().expect("rows");
+        let before_len = rows.len();
+        rows.retain(|r| r[0] != serde_json::json!(["A", MODEL_STAGES]));
+        assert_eq!(before_len - rows.len(), 2, "{name}: two Glossary rows");
+        let start = sheets
+            .iter_mut()
+            .find(|s| s["name"] == START_HERE)
+            .expect("a Start here sheet");
+        let count = start["rows"]
+            .as_array_mut()
+            .expect("rows")
+            .iter_mut()
+            .find(|r| r[0] == serde_json::json!(["A", GLOSSARY]))
+            .expect("the Glossary's row on Start here");
+        let n: usize = count[2][1]
+            .as_str()
+            .expect("a count")
+            .parse()
+            .expect("a number");
+        count[2][1] = Value::String((n - 2).to_string());
 
         // The workbook's Start here sheet gains the section's rows; every other row and sheet
         // is as it was.

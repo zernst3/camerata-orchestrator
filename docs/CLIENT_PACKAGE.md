@@ -111,7 +111,7 @@ The PDF is a summary. Its outline has sixteen sections, in this order:
 12. **Dependencies.** The most serious dependency advisories, at most five, with the rest on the Dependencies sheet.
 13. **Next steps.**
 14. **Where the details are.** Which sheet answers which question, using the exact tab names.
-15. **How this was done and its limits.** The method and what it cannot show, with every model stage the run used, the model each ran on and its reasoning effort, read from the run's own record. Each stage keeps a fixed reasoning effort, for example "Finder: acme-scan-model, high reasoning effort, batch and live." A stage that set none reads "default reasoning effort". A run saved before the effort was recorded says nothing about it.
+15. **How this was done and its limits.** The method and what it cannot show, with every model stage the run used, the model each ran on and its reasoning effort, read from the run's own record. Each stage keeps a fixed reasoning effort, for example "Finder: acme-scan-model, high reasoning effort, batch and live." A stage whose model takes no effort setting reads "default reasoning effort". A run saved before the effort was recorded says "effort not recorded" for each stage, never a guessed level. The rule fit judge reads "Rule matching". A client package never lists a stage that ran through the Claude CLI: client projects run on the API alone, so such a package is refused at release, and only an internal export says "the Claude CLI's default reasoning effort". The Key term "Model stages" points to this list.
 16. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
 
 A report that no human reviewer has signed off carries a draft banner on every page.
@@ -179,6 +179,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Dependency advisory | A dependency is a package your code uses. An advisory is a published warning about a weakness in one. |
 | Development-only | An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change. |
 | Confidence | How sure the review is that a problem is real. |
+| Model stages | The stages of the inspection that called a model. Each names the model it ran on and its reasoning effort. The list is in How this was done and on the Start here sheet. |
 
 **Every term.**
 
@@ -213,6 +214,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Effort | A rough size of the change for one place: low, medium or high. | Fix plan; All problems |
 | Estimated hours | The range of hours the effort stands for, for one place. | All problems |
 | Confidence | How sure the review is that the problem is real: High, Low or Disputed. Low has three causes. One is that the review marked the problem unsure. Another is that no published standard backs it. The third is that it reads as a convention to consider. Only the first means the review was unsure, and only those problems are always read in person. Disputed means the review judged it probably not a real problem. A Low problem waits on Needs a decision. | All problems; Needs a decision |
+| Model stages | The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repositories on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep compliance and security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded. | Start here (Inspection models by stage); How this was done in the report |
 | Needs a decision | A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do. | The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan |
 | Ruled out | Looked at and not a problem. The reason is on the Ruled out sheet. | The Ruled out sheet |
 | Convention | A habit your code already follows consistently. | Your conventions; Departures |

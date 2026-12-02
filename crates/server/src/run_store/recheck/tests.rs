@@ -1504,7 +1504,7 @@ async fn a_re_asked_clone_check_part_on_an_older_run_is_listed_with_its_model() 
     assert_eq!(
         clone_check_line(&done.report),
         Some(format!(
-            "Clone check: {key}, default reasoning effort, live."
+            "Clone check: {key}, the Claude CLI's default reasoning effort, live."
         ))
     );
     // The operator telemetry names the call the same way.

@@ -119,7 +119,9 @@ impl RecordedStageModels {
     /// Add `calls` calls of `stage` on the model keyed `model` (named as
     /// [`crate::stage_telemetry::model_key_of`] names it) in `mode` at `effort` (keyed as
     /// [`crate::stage_telemetry::effort_key_of`] keys it): a call counted outside the stage
-    /// meter, such as a recheck's re-asked part. Adds to what the stage already holds.
+    /// meter, such as a recheck's re-asked part. Adds to what the stage already holds. An empty
+    /// `effort` (a reply that named no model, [`crate::stage_telemetry::call_effort_key`]) is not
+    /// counted.
     pub fn add_calls(&mut self, stage: Stage, model: &str, mode: &str, effort: &str, calls: u64) {
         if calls == 0 {
             return;
@@ -137,7 +139,9 @@ impl RecordedStageModels {
         if let Some(record) = self.stages.iter_mut().find(|s| s.stage == stage) {
             *record.models.entry(model.to_string()).or_default() += calls;
             *record.modes.entry(mode.to_string()).or_default() += calls;
-            *record.efforts.entry(effort.to_string()).or_default() += calls;
+            if !effort.is_empty() {
+                *record.efforts.entry(effort.to_string()).or_default() += calls;
+            }
         }
     }
 
