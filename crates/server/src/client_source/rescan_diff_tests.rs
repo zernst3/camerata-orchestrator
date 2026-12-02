@@ -270,3 +270,151 @@ async fn an_untracked_nested_repository_is_an_error_never_a_folder_path() {
         "an untracked nested repository gave a list: {got:?}"
     );
 }
+
+/// The repository's own settings can tell a status to look away from a submodule: `ignore` in
+/// `.gitmodules` (`dirty` hides an edit inside it, `all` hides everything) or
+/// `diff.ignoreSubmodules` in its config. The list must never follow them: an edit inside the
+/// submodule is an error (a full rescan) whatever they say.
+async fn an_edit_inside_a_submodule_is_an_error_whatever_the_repository_says(
+    test: &str,
+    hide: impl FnOnce(&Path),
+) {
+    if skipped_without_git(test) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (app, _lib, _) = app_with_a_submodule(tmp.path());
+    hide(&app);
+    system(&app, &["add", "-A"]);
+    system(&app, &["commit", "-q", "--allow-empty", "-m", "settings"]);
+    let head = text(system(&app, &["rev-parse", "HEAD"]));
+    write(
+        &app.join("libs/acme-lib"),
+        "src/lib.rs",
+        b"pub fn acme() { 4 }\n",
+    );
+
+    let got = changed_paths(&app, &head, &head).await;
+    assert!(
+        got.is_err(),
+        "{test}: an edit inside a submodule the repository hides gave a list: {got:?}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_submodule_marked_ignore_dirty_is_still_an_error() {
+    an_edit_inside_a_submodule_is_an_error_whatever_the_repository_says(
+        "a_submodule_marked_ignore_dirty_is_still_an_error",
+        |app| {
+            system(
+                app,
+                &[
+                    "config",
+                    "-f",
+                    ".gitmodules",
+                    "submodule.libs/acme-lib.ignore",
+                    "dirty",
+                ],
+            );
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_submodule_marked_ignore_all_is_still_an_error() {
+    an_edit_inside_a_submodule_is_an_error_whatever_the_repository_says(
+        "a_submodule_marked_ignore_all_is_still_an_error",
+        |app| {
+            system(
+                app,
+                &[
+                    "config",
+                    "-f",
+                    ".gitmodules",
+                    "submodule.libs/acme-lib.ignore",
+                    "all",
+                ],
+            );
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_repository_set_to_ignore_submodules_is_still_an_error() {
+    an_edit_inside_a_submodule_is_an_error_whatever_the_repository_says(
+        "a_repository_set_to_ignore_submodules_is_still_an_error",
+        |app| {
+            system(app, &["config", "diff.ignoreSubmodules", "all"]);
+        },
+    )
+    .await;
+}
+
+/// A submodule replaced by a plain file between the two commits: the old side was a submodule,
+/// so the tree comparison refuses (its files cannot be listed).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_submodule_replaced_by_a_file_is_an_error() {
+    if skipped_without_git("a_submodule_replaced_by_a_file_is_an_error") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (app, _lib, from) = app_with_a_submodule(tmp.path());
+    system(&app, &["rm", "-q", "libs/acme-lib"]);
+    write(&app, "libs/acme-lib", b"now a file\n");
+    system(&app, &["add", "-A"]);
+    system(&app, &["commit", "-q", "-m", "the submodule is a file now"]);
+    let to = text(system(&app, &["rev-parse", "HEAD"]));
+
+    let got = changed_paths(&app, &from, &to).await;
+    assert!(
+        got.is_err(),
+        "a submodule replaced by a file gave a list: {got:?}"
+    );
+}
+
+/// A submodule removed and the removal only staged: the index has no submodule left, and the
+/// change shows only between HEAD's tree and the index. It is still an error.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_staged_submodule_removal_is_an_error() {
+    if skipped_without_git("a_staged_submodule_removal_is_an_error") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (app, _lib, head) = app_with_a_submodule(tmp.path());
+    system(&app, &["rm", "-q", "libs/acme-lib"]);
+
+    let got = changed_paths(&app, &head, &head).await;
+    assert!(
+        got.is_err(),
+        "a staged submodule removal gave a list: {got:?}"
+    );
+}
+
+/// A pointer moved inside the submodule and staged, not committed: an error.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_staged_submodule_pointer_move_is_an_error() {
+    if skipped_without_git("a_staged_submodule_pointer_move_is_an_error") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (app, _lib, head) = app_with_a_submodule(tmp.path());
+    let inner = app.join("libs/acme-lib");
+    write(&inner, "src/lib.rs", b"pub fn acme() { 5 }\n");
+    system(&inner, &["commit", "-q", "-am", "lib five"]);
+    system(&app, &["add", "libs/acme-lib"]);
+
+    let got = changed_paths(&app, &head, &head).await;
+    assert!(got.is_err(), "a staged pointer move gave a list: {got:?}");
+}

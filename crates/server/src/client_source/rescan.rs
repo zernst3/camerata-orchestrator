@@ -180,10 +180,11 @@ pub(super) fn repo_delta(
 ///
 /// Renames are not paired: a rename is its deletion plus its addition, which names the same two
 /// paths `-M` does. `Err` when the diff cannot be made, or meets a case it does not handle: a
-/// rewrite it was told not to track, a submodule whose pointer or working tree changed, or an
-/// untracked folder or nested repository (each is one folder path to git, while the scan reads
-/// every file under it, so a list naming the folder would leave those files counted as
-/// unchanged). The caller then rescans the repository in full, never in part. A dropped future stops it at its next check.
+/// rewrite it was told not to track, a submodule that changed between the commits or is in the
+/// index at all, or an untracked folder or nested repository (each is one folder path to git,
+/// while the scan reads every file under it, so a list naming the folder would leave those files
+/// counted as unchanged; and a repository's own settings can hide an edit inside a submodule
+/// from any status). The caller then rescans the repository in full, never in part. A dropped future stops it at its next check.
 pub(super) async fn changed_paths(
     dir: &Path,
     from: &str,
@@ -246,6 +247,20 @@ fn changed_paths_blocking(
     }
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("the comparison stopped".to_string());
+    }
+    // A submodule in the index is refused before the status is read. The status follows the
+    // repository's own settings (`ignore` in `.gitmodules`, `diff.ignoreSubmodules`), which can
+    // hide an edit inside a submodule, and a nested submodule is read with its own settings, so
+    // no status can vouch that a submodule's files are unchanged. The scan reads them all.
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| format!("the index could not be read: {e:?}"))?;
+    if let Some(entry) = index.entries().iter().find(|e| e.mode.is_submodule()) {
+        return Err(format!(
+            "the repository has a submodule at {}, and the files in it cannot be listed one by \
+             one",
+            entry.path(&index)
+        ));
     }
     // Uncommitted edits and new files count as changed too: the scan reads the working tree.
     let status = repo
