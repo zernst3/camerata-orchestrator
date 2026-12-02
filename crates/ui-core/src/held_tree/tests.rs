@@ -225,3 +225,60 @@ fn a_rows_button_opens_the_row_and_an_engine_check_hold_opens_its_card() {
         })
     );
 }
+
+/// #696 / #616: a row the finder filed under a name of its own that was fitted to a library rule
+/// is named, and grouped when it has no rule group, by the library rule: the counted rule every
+/// other surface names it by. The finder's own name stays as detail.
+#[test]
+fn a_fitted_row_is_named_by_its_counted_rule() {
+    let mut g = ExportGateView {
+        held: vec![
+            held(
+                "k7",
+                "AI-0042",
+                "",
+                "src/sql.rs",
+                3,
+                HoldReason::JunkContent,
+            ),
+            held(
+                "k1",
+                "SEC-1",
+                "sub:SEC-1/0",
+                "src/db.rs",
+                10,
+                HoldReason::EvidenceUnverified,
+            ),
+        ],
+        ..ExportGateView::default()
+    };
+    g.fitted_rules.insert("k7".to_string(), "SEC-1".to_string());
+    let t = held_tree(&g, &tree());
+    let mut rows = Vec::new();
+    fn walk<'a>(n: &'a HeldNode, path: Vec<&'a str>, out: &mut Vec<(Vec<&'a str>, &'a HeldNode)>) {
+        let mut here = path.clone();
+        here.push(n.label.as_str());
+        if n.level == HeldLevel::Row {
+            out.push((here, n));
+            return;
+        }
+        for c in &n.children {
+            walk(c, here.clone(), out);
+        }
+    }
+    for n in &t {
+        walk(n, Vec::new(), &mut rows);
+    }
+    let (path, k7) = rows
+        .iter()
+        .find(|(_, r)| r.id == "k7")
+        .expect("the fitted row");
+    assert_eq!(k7.label, "SEC-1 (filed by the finder as AI-0042)");
+    assert!(
+        path.contains(&"SEC-1"),
+        "with no rule group it sits under its counted rule, not its own name: {path:?}"
+    );
+    assert!(!path.iter().any(|p| *p == "AI-0042"), "{path:?}");
+    let (_, k1) = rows.iter().find(|(_, r)| r.id == "k1").unwrap();
+    assert_eq!(k1.label, "SEC-1", "a row with no fit keeps its own rule");
+}

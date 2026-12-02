@@ -2,6 +2,9 @@
 //! Rule group, Fix, place, row, with the count of held rows at each level, so the reviewer works
 //! Fix by Fix.
 //!
+//! Rows are named by their counted rule (#616, #696): the library rule a row was fitted to
+//! (`ExportGateView::fitted_rules`), else its own.
+//!
 //! Pure: it reads the rows the gate holds ([`ExportGateView`]) and the review tree's nodes
 //! ([`TreeView`]) for the Area, Rule and Rule group above each row. Nothing is recomputed about
 //! which rows are held: the rows are exactly the gate's. A row the gate refuses twice is one row
@@ -130,6 +133,15 @@ fn door_of(row: &HeldRow, reasons: &[HoldReason]) -> Door {
     }
 }
 
+/// A row's name: its counted rule, with the finder's own name as detail when the row was fitted to
+/// a library rule (the workbook's wording, `xlsx_export::vocabulary::fitted_rule_ids`).
+fn row_label(own: &str, fitted: Option<&str>) -> String {
+    match fitted {
+        Some(library) if library != own => format!("{library} (filed by the finder as {own})"),
+        _ => own.to_string(),
+    }
+}
+
 fn place_text(row: &HeldRow) -> String {
     if row.line == 0 {
         format!("{} (whole file)", row.path)
@@ -161,9 +173,15 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
             .filter(|n| n.level == TreeLevel::Category);
         let (area_id, area_label) =
             area.map_or(("", NOT_PLACED), |n| (n.id.as_str(), n.label.as_str()));
+        // The counted rule (#616, #696): the library rule the row was fitted to, else its own.
+        let fitted = gate
+            .fitted_rules
+            .get(&row.key)
+            .filter(|r| !r.trim().is_empty());
+        let counted = fitted.map_or(row.rule_id.as_str(), String::as_str);
         let (rule_id, rule_label) = match rule {
             Some(n) => (n.id.clone(), n.label.clone()),
-            None => (format!("rule:{}", row.rule_id), row.rule_id.clone()),
+            None => (format!("rule:{counted}"), counted.to_string()),
         };
         let (sub_id, sub_label) =
             sub.map_or(("", NOT_PLACED), |n| (n.id.as_str(), n.label.as_str()));
@@ -178,7 +196,7 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
         let leaf = HeldNode {
             level: HeldLevel::Row,
             id: row.key.clone(),
-            label: row.rule_id.clone(),
+            label: row_label(&row.rule_id, fitted.map(String::as_str)),
             count: 1,
             children: Vec::new(),
             reason: words.join("; "),

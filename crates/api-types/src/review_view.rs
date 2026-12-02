@@ -1029,6 +1029,10 @@ pub struct ExportGateView {
     /// the panel lists held work Fix by Fix (#613). A rule group in no Fix is absent.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub fixes: std::collections::BTreeMap<String, String>,
+    /// The library rule each held row was fitted to (#616, #696), by site key: the counted rule
+    /// every surface names and counts such a row by. A row with no fit is absent.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fitted_rules: std::collections::BTreeMap<String, String>,
 }
 
 /// A rule the release gate holds because it is split with no decision.
@@ -1236,6 +1240,7 @@ mod tests {
             needs_own_decision: Vec::new(),
             corpus_problem: None,
             fixes: Default::default(),
+            fitted_rules: Default::default(),
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
     }

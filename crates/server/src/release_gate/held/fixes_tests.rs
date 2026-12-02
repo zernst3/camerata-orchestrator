@@ -46,3 +46,41 @@ fn the_gate_view_names_the_fix_of_each_held_rows_rule_group() {
         "the sealed tree has Fixes, and the view names them: {view:?}"
     );
 }
+
+/// #696: the gate view names the library rule a held row was fitted to (the counted rule, read
+/// from the one source `rule_fit::fitted_rule`), by site key, so the panel names the row by it.
+#[test]
+fn the_gate_view_names_the_counted_rule_of_a_fitted_held_row() {
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    let mut fitted = critical("src/a.rs", 3);
+    fitted.rule_id = "AI-0042".to_string();
+    fitted.captures.insert(
+        crate::rule_fit::RULE_FIT_CAPTURE.to_string(),
+        "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+    );
+    report.findings = vec![fitted, critical("src/b.rs", 9)];
+    let sealed = report.seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let view = holds::gate_holds(&reviewed);
+    let ai = sealed
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "AI-0042")
+        .expect("the fitted row")
+        .site_key
+        .clone();
+    assert!(
+        view.held.iter().any(|h| h.key == ai),
+        "it is held: {view:?}"
+    );
+    assert_eq!(
+        view.fitted_rules.get(&ai).map(String::as_str),
+        Some("SEC-NO-RAW-SQL-CONCAT-1")
+    );
+    assert_eq!(
+        view.fitted_rules.len(),
+        1,
+        "a row with no fit is not listed"
+    );
+}

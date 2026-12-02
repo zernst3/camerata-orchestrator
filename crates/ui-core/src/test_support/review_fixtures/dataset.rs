@@ -1785,6 +1785,7 @@ fn assemble(
         split_rules: Vec::new(),
         needs_own_decision: Vec::new(),
         corpus_problem: None,
+        fitted_rules: Default::default(),
         // The Fix of each held row's rule group, as the server sends it (#613).
         fixes: held_rows
             .iter()

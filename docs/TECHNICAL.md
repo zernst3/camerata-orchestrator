@@ -5624,7 +5624,11 @@ drawn by `cockpit/export_gate.rs::HeldWorkTree`). The rows are exactly the gate'
 `merged_without_decision`, one per site key, a row two checks refuse naming both reasons). Area, Rule
 and Rule group come from the review tree (`GET .../review/tree`, read by the panel only while the gate
 refuses); the Fix comes from `ExportGateView.fixes`, the Fix (`fix:<id>`) of each held row's rule group,
-filled by `release_gate::holds::gate_holds_with_shown` from the sealed tree. Areas, rules and rule groups
+filled by `release_gate::holds::gate_holds_with_shown` from the sealed tree. A row is named by its
+counted rule (#616, #696): `ExportGateView.fitted_rules` gives the library rule each held row was fitted
+to, from `rule_fit::fitted_rule`, the one source the workbook and the counts read, and the row reads
+"<library rule> (filed by the finder as <own name>)"; a fitted row with no rule group sits under its
+library rule. Areas, rules and rule groups
 keep the tree's order; the Fixes of a rule group come most held first. A Fix's **Open Fix** door is
 `Door::Node { id: fix:<id> }`; a row's **Go to row** is the row (`Door::Site`), or its Engine Check card
 when an uncorrected Engine Check No is its only hold. The tree is folded under "Held work by Fix (N)",

@@ -333,7 +333,24 @@ pub fn gate_holds_with_shown(
                 .collect()
         })
         .unwrap_or_default();
+    // The counted rule of each held row fitted to a library rule (#616, #696), from the one source
+    // every surface reads (`rule_fit::fitted_rule`), so the panel names the row by it.
+    let fitted_rules: std::collections::BTreeMap<String, String> = {
+        let held: std::collections::HashSet<&str> = rows
+            .iter()
+            .chain(&merged_without_decision)
+            .map(|r| r.key.as_str())
+            .collect();
+        findings
+            .iter()
+            .filter(|f| held.contains(f.site_key.as_str()))
+            .filter_map(|f| {
+                crate::rule_fit::fitted_rule(f).map(|r| (f.site_key.clone(), r.to_string()))
+            })
+            .collect()
+    };
     ExportGateView {
+        fitted_rules,
         fixes,
         held: rows,
         merged_without_decision,

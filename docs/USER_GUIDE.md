@@ -1325,7 +1325,9 @@ wording or location is not a decision. When the gate refuses an export, the expo
 line ("Export blocked: N held rows need a decision.") with **Show them** and **Open Review**, and under
 it **Held work by Fix (N)**, the held rows as ONE tree: Area, Rule, Rule group, Fix, place, row. Each
 level shows how many held rows are under it ("3 held"), and the Fixes of a rule group come most held
-first, so you can work Fix by Fix. **Open Fix** opens that Fix in Review, where one decision on the Fix
+first, so you can work Fix by Fix. A row is named by the rule it is counted under everywhere else: a
+row the finder filed under a name of its own and that was fitted to a library rule reads "<rule> (filed
+by the finder as <its name>)". **Open Fix** opens that Fix in Review, where one decision on the Fix
 covers its critical and unsure rows; **Go to row** opens the row itself (a row held only for an Engine
 Check No opens its Engine Check card). A rule group in no Fix shows "No Fix", and a row with no rule
 group sits under "Not in a rule group". A group decision that is missing records for some of its sites
