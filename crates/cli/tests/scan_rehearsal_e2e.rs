@@ -145,10 +145,19 @@ const SMALL_FAULTS: Faults = Faults {
     limit_usd: Some(0.6),
 };
 
+/// The limit for the work that remains after attempt A, from this rig's own figures (#587).
+///
+/// The previews run the rig's quiet fixture tools, never the machine's own: before #587 a machine
+/// with `ruff` and `eslint` on its PATH added about 4,150 lint findings, the group review was
+/// priced at about $7.10 from them, and a $4.00 limit paused the resume before it. On the rig
+/// alone (deterministic): attempt A counts $3.29; the resume spends $1.30 (the rest of the
+/// finder, the fixes and the clone judge) before the group review, which is priced at $1.36
+/// (79 findings, 225 rules, batched). A limit between $1.30 and $2.66 lets the resume do that
+/// work and pauses it before the group review, as before; $2.00 sits about $0.70 from each edge.
 const FULL_FAULTS: Faults = Faults {
     finder_credit_after: Some(150),
     batch_credit_row: false,
-    limit_usd: Some(4.0),
+    limit_usd: Some(2.0),
 };
 
 const FULL: Scale = Scale {
