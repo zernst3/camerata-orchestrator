@@ -971,32 +971,49 @@ async fn send_openrouter(
     Ok((status, text))
 }
 
+/// [`is_retryable_for_chain`] for an error that may carry the real HTTP status: a typed failure's
+/// status decides auth (401, 403: never), quota and rate limit (402, 429) and 5xx (always), and
+/// only an error without one is read by its text.
+pub fn is_retryable_for_chain_error(e: &anyhow::Error, text: &str) -> bool {
+    if let Some((status, _)) = crate::failure::call_failure_of(e).and_then(|f| f.http.as_ref()) {
+        match *status {
+            401 | 403 => return false,
+            402 | 429 | 500..=599 => return true,
+            _ => {}
+        }
+    }
+    is_retryable_for_chain(text)
+}
+
 /// Classify an error string to decide whether to advance the fallback chain.
 ///
 /// Returns `true` when the next model should be tried; `false` when the error
 /// should be surfaced immediately (auth, generic bad-request, etc.).
 pub fn is_retryable_for_chain(err_msg: &str) -> bool {
     let lower = err_msg.to_ascii_lowercase();
+    // A status counts only as a whole number outside a URL: a random port or a request id that
+    // contains "403" is not an auth error (#732).
+    let status = |code: &str| crate::failure::mentions_code(&lower, code);
     // Never retry auth errors.
-    if lower.contains("401")
-        || lower.contains("403")
+    if status("401")
+        || status("403")
         || lower.contains("unauthorized")
         || lower.contains("forbidden")
     {
         return false;
     }
     // Rate limit / quota → retryable.
-    if lower.contains("429") || lower.contains("rate limit") || lower.contains("rate_limit") {
+    if status("429") || lower.contains("rate limit") || lower.contains("rate_limit") {
         return true;
     }
-    if lower.contains("402") || lower.contains("quota") || lower.contains("insufficient") {
+    if status("402") || lower.contains("quota") || lower.contains("insufficient") {
         return true;
     }
     // 5xx → retryable (provider down).
-    if lower.contains("500")
-        || lower.contains("502")
-        || lower.contains("503")
-        || lower.contains("504")
+    if status("500")
+        || status("502")
+        || status("503")
+        || status("504")
         || lower.contains("internal server error")
         || lower.contains("bad gateway")
         || lower.contains("service unavailable")
@@ -1067,7 +1084,7 @@ pub async fn call_with_fallback(
                 // The whole chain: a typed transport error's cause ("operation timed out") is
                 // in its source, not in the outer context.
                 let msg = format!("{e:#}");
-                if is_retryable_for_chain(&msg) {
+                if is_retryable_for_chain_error(&e, &msg) {
                     last_err = anyhow::anyhow!(
                         "model `{model_id}` retryable error (advancing chain): {msg}"
                     );
@@ -1117,3 +1134,6 @@ mod part_c_tests;
 /// loses the "timed out").
 #[cfg(test)]
 mod openrouter_timeout_tests;
+// A status code in error text counts only as a whole number outside a URL (#732).
+#[cfg(test)]
+mod status_code_tests;
