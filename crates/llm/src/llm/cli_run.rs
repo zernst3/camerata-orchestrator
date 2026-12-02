@@ -111,6 +111,22 @@ pub(super) fn build_cli_command(
 /// Start a call built by [`build_cli_command`] and feed it the prompt on stdin. The write runs
 /// on its own task (see [`camerata_api_types::claude_cli::PromptWriter`]); the caller reads how it
 /// ended, and dropping it aborts it.
+/// Why a retryable CLI failure is retried: an overload (the word, or a whole-number 529 or 503
+/// outside a URL) or a plain network failure.
+pub(crate) fn retry_reason_of(message: &str) -> crate::retry::RetryReason {
+    use crate::retry::RetryReason;
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("overloaded")
+        || ["529", "503"]
+            .iter()
+            .any(|c| crate::failure::mentions_code(&lower, c))
+    {
+        RetryReason::Overloaded
+    } else {
+        RetryReason::Network
+    }
+}
+
 fn spawn_cli(
     call: CliCall,
 ) -> std::io::Result<(
@@ -926,7 +942,7 @@ impl Llm {
         model: &str,
         on_delta: &mut (dyn FnMut(&str) + Send),
     ) -> crate::retry::Step<LlmResponse, anyhow::Error> {
-        use crate::retry::{RetryReason, Step};
+        use crate::retry::Step;
         // Tag the call with an id of OUR choosing and record it BEFORE the spawn: a call that
         // times out or is killed has still written (part of) a session file, and "delete the
         // client's source" must be able to find it. Every attempt is its own session.
@@ -1031,16 +1047,7 @@ impl Llm {
                     record.model = model.to_string();
                 }
                 if failure.retryable {
-                    let lower = failure.message.to_ascii_lowercase();
-                    let reason = if lower.contains("overloaded")
-                        || ["529", "503"]
-                            .iter()
-                            .any(|c| crate::failure::mentions_code(&lower, c))
-                    {
-                        RetryReason::Overloaded
-                    } else {
-                        RetryReason::Network
-                    };
+                    let reason = retry_reason_of(&failure.message);
                     Step::Retry {
                         reason,
                         retry_after: None,

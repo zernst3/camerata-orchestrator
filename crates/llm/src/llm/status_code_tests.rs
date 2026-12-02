@@ -130,3 +130,21 @@ fn a_stalled_peer_error_classifies_the_same_on_every_port() {
         }
     }
 }
+
+#[test]
+fn the_cli_retry_reason_reads_words_and_whole_number_statuses_only() {
+    use crate::llm::cli_run::retry_reason_of;
+    use crate::retry::RetryReason::{Network, Overloaded};
+    assert_eq!(
+        retry_reason_of("API Error: 529 overloaded_error"),
+        Overloaded
+    );
+    assert_eq!(retry_reason_of("Overloaded"), Overloaded);
+    assert_eq!(retry_reason_of("HTTP 503 from upstream"), Overloaded);
+    assert_eq!(
+        retry_reason_of("connect to http://127.0.0.1:50329/ refused"),
+        Network
+    );
+    assert_eq!(retry_reason_of("request 15031 reset"), Network);
+    assert_eq!(retry_reason_of("connection reset"), Network);
+}

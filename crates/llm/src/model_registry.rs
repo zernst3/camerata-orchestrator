@@ -1496,6 +1496,7 @@ mod tests {
             // The port is random: the answer must not depend on it.
             for code in ["401", "402", "403", "429", "500", "502", "503", "504"] {
                 let on_port = text.replace(&url, &format!("http://127.0.0.1:{code}/"));
+                assert_ne!(on_port, text, "the sweep must change the port");
                 assert!(crate::llm::is_retryable_for_chain(&on_port), "{on_port}");
             }
             drop(listener);

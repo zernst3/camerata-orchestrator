@@ -427,9 +427,18 @@ pub fn without_urls(text: &str) -> String {
         out.push_str(&rest[..start]);
         out.push(' ');
         let url = &rest[start..];
-        let end = url
-            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>'))
-            .unwrap_or(url.len());
+        // An IPv6 host (`http://[::1]:8080/`) keeps its brackets: skip past the `]` first.
+        let scheme = if url.starts_with("https://") { 8 } else { 7 };
+        let host_from = if url[scheme..].starts_with('[') {
+            url.find(']').map_or(scheme, |i| i + 1)
+        } else {
+            scheme
+        };
+        let end = url[host_from..]
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>' | '"' | '\'' | ',')
+            })
+            .map_or(url.len(), |i| host_from + i);
         rest = &url[end..];
     }
     out.push_str(rest);
@@ -448,7 +457,25 @@ fn mentions_whole_number(text: &str, code: &str) -> bool {
     text.match_indices(code).any(|(i, _)| {
         let before = i.checked_sub(1).map(|j| bytes[j]);
         let after = bytes.get(i + code.len()).copied();
-        !before.is_some_and(|b| b.is_ascii_digit()) && !after.is_some_and(|b| b.is_ascii_digit())
+        if before.is_some_and(|b| b.is_ascii_digit()) || after.is_some_and(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        // A decimal ("took 1.403s", "403.5") or a measured count ("after 401 ms") is not a status.
+        let digit_at =
+            |j: Option<usize>| j.and_then(|j| bytes.get(j)).is_some_and(u8::is_ascii_digit);
+        if before == Some(b'.') && digit_at(i.checked_sub(2)) {
+            return false;
+        }
+        let tail = &text[i + code.len()..];
+        if tail.starts_with('.') && digit_at(Some(i + code.len() + 1)) {
+            return false;
+        }
+        let unit = tail.trim_start_matches(' ');
+        let word_end = |w: &str| {
+            unit.strip_prefix(w)
+                .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        };
+        !(word_end("ms") || word_end("s"))
     })
 }
 
@@ -575,6 +602,8 @@ pub fn attempts_of(e: &anyhow::Error) -> Vec<AttemptRecord> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_code_counts_only_as_a_whole_number_outside_a_url() {
         assert!(mentions_code("http 403", "403"));
@@ -588,7 +617,46 @@ mod tests {
         assert_eq!(without_urls("a http://h:1/x b"), "a   b");
     }
 
-    use super::*;
+    #[test]
+    fn a_url_in_a_json_body_ends_at_its_quote_or_comma() {
+        for code in ["403", "429"] {
+            let body = format!(r#"{{"url":"https://x/y","status":{code}}}"#);
+            assert!(mentions_code(&body, code), "{body}");
+            let body = format!("{{'url':'http://x/y','status':{code}}}");
+            assert!(mentions_code(&body, code), "{body}");
+            let body = format!("see http://x/y, then {code}");
+            assert!(mentions_code(&body, code), "{body}");
+        }
+    }
+
+    #[test]
+    fn an_ipv6_url_is_one_url_with_its_path() {
+        assert!(!mentions_code("failed http://[::1]:8080/v1/403 now", "403"));
+        assert!(!mentions_code("failed (http://[::1]:403/) now", "403"));
+        assert!(mentions_code("failed http://[::1]:8080/ with 403", "403"));
+    }
+
+    #[test]
+    fn a_decimal_or_a_measured_count_is_not_a_status() {
+        for t in [
+            "took 1.403s",
+            "took 403.5 s",
+            "after 401 ms",
+            "after 429ms",
+            "waited 503 s",
+        ] {
+            let code = t
+                .chars()
+                .filter(char::is_ascii_digit)
+                .take(3)
+                .collect::<String>();
+            assert!(!mentions_code(t, &code), "{t}");
+        }
+        assert!(mentions_code("HTTP 403 seen", "403"));
+        assert!(mentions_code("status 503 sorry", "503"));
+        assert!(mentions_code("error 429.", "429"));
+        assert!(mentions_code("got 403 so stop", "403"));
+    }
 
     #[test]
     fn classes_serialize_as_snake_case_and_default_to_content() {
