@@ -743,3 +743,21 @@ fn a_damaged_index_is_an_error_never_an_empty_answer() {
         "{problems:?}"
     );
 }
+
+/// Every way the dirty flag can come out: no change is clean, a change is dirty, and a status that
+/// fails to start or fails on its first change is dirty with its reason, never clean.
+#[test]
+fn an_unreadable_dirty_flag_is_never_clean() {
+    use super::dirty_from_first_change as dirty;
+    let mut problems = Vec::new();
+    assert!(!dirty(Ok(None), &mut problems));
+    assert!(dirty(Ok(Some(Ok(()))), &mut problems));
+    assert!(problems.is_empty());
+    assert!(dirty(
+        Ok(Some(Err("acme entry".to_string()))),
+        &mut problems
+    ));
+    assert!(dirty(Err("acme start".to_string()), &mut problems));
+    assert_eq!(problems.len(), 2);
+    assert!(problems[0].contains("acme entry") && problems[1].contains("acme start"));
+}

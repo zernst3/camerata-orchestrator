@@ -4627,24 +4627,16 @@ fn audited_ref_blocking(spec: &str, dir: &std::path::Path) -> (AuditedRef, Vec<S
              commit stamp for this repository."
         )),
     }
-    // Unknown is never clean: a tree whose changes cannot be read is marked as having them.
-    stamp.dirty = match repo
+    let first_change = repo
         .status(gix::progress::Discard)
         .and_then(|status| status.into_iter(None))
-    {
-        Ok(mut items) => match items.next() {
-            None => false,
-            Some(Ok(_)) => true,
-            Some(Err(e)) => {
-                problems.push(uncommitted_unreadable(&e.to_string()));
-                true
-            }
-        },
-        Err(e) => {
-            problems.push(uncommitted_unreadable(&e.to_string()));
-            true
-        }
-    };
+        .map_err(|e| e.to_string())
+        .map(|mut items| {
+            items
+                .next()
+                .map(|item| item.map(|_| ()).map_err(|e| e.to_string()))
+        });
+    stamp.dirty = dirty_from_first_change(first_change, &mut problems);
     // The origin URL goes into the deletion record and the delivered provenance, so credentials a
     // hand-made clone may carry in it are scrubbed here, at the one capture point.
     match crate::client_source::git::origin_url_blocking(dir) {
@@ -4669,6 +4661,23 @@ fn audited_ref_blocking(spec: &str, dir: &std::path::Path) -> (AuditedRef, Vec<S
             gix::refs::TargetRef::Object(_) => None,
         });
     (stamp, problems)
+}
+
+/// The dirty flag from the status's first change: none is clean, one is dirty. Unknown is never
+/// clean: a status that could not start, or whose first change could not be read, marks the
+/// tree as having changes and adds the reason to `problems`.
+fn dirty_from_first_change(
+    first: Result<Option<Result<(), String>>, String>,
+    problems: &mut Vec<String>,
+) -> bool {
+    match first {
+        Ok(None) => false,
+        Ok(Some(Ok(()))) => true,
+        Ok(Some(Err(why))) | Err(why) => {
+            problems.push(uncommitted_unreadable(&why));
+            true
+        }
+    }
 }
 
 /// The note when the dirty flag cannot be read.
