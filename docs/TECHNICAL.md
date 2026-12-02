@@ -6280,7 +6280,8 @@ which includes a run left running by a killed recheck of it (below). The rules:
 - **An app export records the release.** The package route calls `run_store::record_release_from_app`
   after the gate passes (client projects), which sets `released_seal` to the saved report's seal, as
   `commit_recheck` does for the command's own export. A later recheck of a held version then makes
-  the next number.
+  the next number. It records on the run named by the exported report (`report.run_id`), not the
+  newest inspection entry. The PDF-only route records no release: the released package is the zip.
 - **The sign-off date.** The sign-off block prints `cover.version_dated`, the same field as the cover's
   "dated" line and the manifest's `report_version_dated`, on every version. The reviewer's sign-off is
   not recorded separately with a date of its own, so there is no other date to print.

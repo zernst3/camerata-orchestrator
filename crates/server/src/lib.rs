@@ -4249,6 +4249,8 @@ async fn export_audit_report(
         Ok(gated) => gated,
         Err(response) => return response,
     };
+    // A lone PDF records no release on the run, on purpose (#646): the released package is the
+    // zip, and only the package route, which returns it, records the release.
     let stem = gated.released.stem;
     let pdf_bytes = gated.pdf;
 
@@ -4593,9 +4595,11 @@ async fn export_product(
     }
     // A client package released from a saved run is recorded on that run (#646), as the command
     // line records its own export, so a later recheck seals the next version, not this one again.
+    // The run is the one the exported report came from (`report.run_id`), never the newest
+    // inspection entry: that entry's id is an inspection id and names no run folder.
     if !req.options.internal {
-        if let Some(run) = state.inspections.latest(&id) {
-            if let Err(e) = crate::run_store::record_release_from_app(&run.id) {
+        if let Some(run_id) = report.run_id.as_deref() {
+            if let Err(e) = crate::run_store::record_release_from_app(run_id) {
                 tracing::warn!(project = %id, "could not record the release on the run: {e}");
             }
         }
