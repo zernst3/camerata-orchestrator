@@ -1327,3 +1327,49 @@ fn batch_item_serialises_to_expected_shape() {
     assert!(v["params"]["messages"].is_array());
     assert_eq!(v["params"]["max_tokens"], 512);
 }
+
+/// #584/#661: the effort a call's record names is the effort its wire body carried. For every
+/// model of the catalog (and one it does not know) and every effort a stage asks for (or none),
+/// [`sent_effort`] equals `output_config.effort` of the real-time body and of the batch item.
+#[test]
+fn the_sent_effort_is_the_effort_the_wire_body_carries() {
+    let models = [
+        "claude-fable-5-2",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-fable-5-1",
+        "claude-haiku-4-5-20251001",
+        "claude-unheard-of-9",
+    ];
+    for model in models {
+        for requested in [None, Some("low"), Some("medium"), Some("high"), Some("  ")] {
+            let mut req = LlmRequest::new("detail");
+            if let Some(e) = requested {
+                req = req.with_effort(e);
+            }
+            let body = messages_request_body(&req, model, CacheTtl::FiveMinutes);
+            let wire = body["output_config"]["effort"].as_str().map(str::to_string);
+            assert_eq!(sent_effort(model, requested), wire, "{model} {requested:?}");
+            let batch =
+                serde_json::to_value(build_batch_item("c0-b0", &req, model, BATCH_CACHE_TTL))
+                    .unwrap();
+            let batch_wire = batch["params"]["output_config"]["effort"]
+                .as_str()
+                .map(str::to_string);
+            assert_eq!(sent_effort(model, requested), batch_wire, "{model} batch");
+        }
+    }
+    // Two concrete values, so the agreement above is not an agreement on nothing.
+    assert_eq!(
+        sent_effort("claude-opus-5-5", Some("medium")).as_deref(),
+        Some("medium")
+    );
+    assert_eq!(
+        sent_effort("claude-opus-5-5", None).as_deref(),
+        Some("high")
+    );
+    assert_eq!(sent_effort("claude-haiku-4-5-20251001", Some("high")), None);
+}

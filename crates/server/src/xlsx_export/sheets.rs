@@ -65,14 +65,26 @@ pub(super) fn place_rows(rows: &[FindingRow]) -> Vec<PlaceRows<'_>> {
         let mut members = p.members;
         // The row that stands for the place is the one the engine ranks first (D2): the row the
         // others name in `carried_by`, so All problems, the review and the machine files agree
-        // on who carries what. A place with no carrier keeps its first row. The place is as
+        // on who carries what. A place with no carrier is stood for by its first row with no
+        // closing ruling (#333: an Ignored row ruled out by name hands the place to the next
+        // rule, as the review and the machine files do), else its first row. The place is as
         // severe as its worst row whichever row carries it.
-        let carrier = members.iter().position(|r| {
-            r.facts.carried_by.is_empty()
-                && members
-                    .iter()
-                    .any(|o| o.facts.carried_by == r.facts.site_id)
-        });
+        let carrier = members
+            .iter()
+            .position(|r| {
+                r.facts.carried_by.is_empty()
+                    && members
+                        .iter()
+                        .any(|o| o.facts.carried_by == r.facts.site_id)
+            })
+            .or_else(|| {
+                members.iter().position(|r| {
+                    !matches!(
+                        r.disposition_kind,
+                        Some(crate::report_export::Disposition::Ignored)
+                    )
+                })
+            });
         if let Some(at) = carrier {
             let head = members.remove(at);
             members.insert(0, head);
@@ -1916,6 +1928,9 @@ pub(super) struct StartFacts<'a> {
     pub totals: &'a crate::report_export::ReportCounts,
     /// The one line that says what the rules checked came to.
     pub coverage_summary: String,
+    /// Every model stage of the run and its model: the same list the PDF data and
+    /// `json/inspection.json` carry ([`crate::report_export::model_stages()`]).
+    pub model_stages: &'a crate::report_export::ModelStagesJson,
     /// On an internal workbook: the rows flagged as possible false positives and how many of
     /// them are decided. `None` on a client workbook, which never mentions the flag.
     pub possible_false_positives: Option<(usize, usize)>,
@@ -2227,6 +2242,18 @@ pub(super) fn write_start_here(
         crate::report_export::generated_at_label(&report.provenance),
     )?;
     r += 1;
+    // #584: each model stage and the model it ran on, the PDF's list, one row a stage. The note
+    // (no model used, or an older run) sits beside the heading.
+    ws.write_text(r, 0, v::P_MODELS_BY_STAGE)?;
+    if let Some(note) = &facts.model_stages.note {
+        ws.write_text(r, 1, note)?;
+    }
+    r += 1;
+    for stage in &facts.model_stages.stages {
+        ws.write_text(r, 0, &stage.label)?;
+        ws.write_text(r, 1, &stage.detail)?;
+        r += 1;
+    }
     ws.write_text(r, 0, v::P_WHAT_WE_CHECKED)?;
     ws.write_text(r, 1, &facts.coverage_summary)?;
     r += 1;

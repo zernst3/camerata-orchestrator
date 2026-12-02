@@ -246,7 +246,9 @@ impl ReviewedReport {
         if unfold && !ruled_out.is_empty() {
             self.report = self.report.overlaid(|r| {
                 let unfolded = super::unfold::unfold_ruled_out(r, &|f| {
-                    ruled_out.contains(&super::finding_key(f))
+                    ruled_out
+                        .contains(&super::finding_key(f))
+                        .then_some(super::unfold::RuledOut::Legacy)
                 });
                 if unfolded > 0 {
                     r.attach_tree();
@@ -368,13 +370,31 @@ pub fn apply_overlay_with_standards(
         superseded = taken;
         // A ruling on a row does not rule out the places of other rules it carries: each becomes
         // a row of its own, held, before edits and merges so a reviewer can work on it.
-        let ruled_out: HashSet<String> = effective_by_key(&records)
+        // A record that says what it is about rules out that and nothing else (False positive or
+        // Ignored); a record from before the field existed is read as it always was (False
+        // positive only, every carried rule unfolded).
+        let ruled_out: HashMap<String, super::unfold::RuledOut> = effective_by_key(&records)
             .into_iter()
-            .filter(|(_, d)| d.state == DecisionState::FalsePositive)
-            .map(|(key, _)| key.to_string())
+            .filter_map(|(key, d)| {
+                use super::unfold::RuledOut;
+                use camerata_api_types::decisions::RulingScope;
+                let mode = match (&d.state, d.ruling_scope) {
+                    (DecisionState::FalsePositive, None) => RuledOut::Legacy,
+                    (
+                        DecisionState::FalsePositive | DecisionState::Ignored,
+                        Some(RulingScope::ThisRule),
+                    ) => RuledOut::ThisRule,
+                    (
+                        DecisionState::FalsePositive | DecisionState::Ignored,
+                        Some(RulingScope::WholePlace),
+                    ) => RuledOut::WholePlace,
+                    _ => return None,
+                };
+                Some((key.to_string(), mode))
+            })
             .collect();
         let unfolded =
-            super::unfold::unfold_ruled_out(r, &|f| ruled_out.contains(&super::finding_key(f)));
+            super::unfold::unfold_ruled_out(r, &|f| ruled_out.get(&super::finding_key(f)).copied());
 
         let outcome = apply_edits(&mut r.findings, &edits);
         applied = outcome.applied;

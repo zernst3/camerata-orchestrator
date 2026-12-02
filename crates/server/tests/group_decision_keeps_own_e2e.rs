@@ -77,6 +77,7 @@ async fn call(
 
 fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
+        ruling_scope: None,
         scope,
         key: key.to_string(),
         state,

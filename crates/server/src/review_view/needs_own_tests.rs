@@ -19,6 +19,7 @@ fn record(
     applies_to: &[&str],
 ) -> Decision {
     Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state: DecisionState::Confirmed,

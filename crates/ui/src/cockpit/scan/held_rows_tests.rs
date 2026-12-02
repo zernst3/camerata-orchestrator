@@ -781,6 +781,7 @@ impl wiremock::Respond for DecisionPost {
         }
         wiremock::ResponseTemplate::new(200).set_body_json(DecisionRecorded {
             decision: Decision {
+                ruling_scope: None,
                 id: "d1".to_string(),
                 key,
                 state: DecisionState::Confirmed,

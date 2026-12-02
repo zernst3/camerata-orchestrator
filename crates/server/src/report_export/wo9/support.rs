@@ -60,6 +60,7 @@ pub fn with_critical_and_unsure_decided(
 
 pub fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
     Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state,

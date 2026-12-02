@@ -129,6 +129,7 @@ async fn a_decision_on_a_dependency_fix_covers_its_advisories_and_no_other_upgra
         &app,
         &format!("/api/projects/{}/decisions", project.id),
         serde_json::to_value(NewDecisionReq {
+            ruling_scope: None,
             scope: Scope::Node(fix_node),
             key: String::new(),
             state: DecisionState::Confirmed,

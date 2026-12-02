@@ -50,6 +50,28 @@ pub struct DecisionRowJson {
     /// A ruling that set a standard: the option's label. Empty otherwise.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub option_label: String,
+    /// A closing ruling (False positive or Ignored): what it was about. `this_rule` closes only
+    /// the rule it names, so other rules at its place stay open; `whole_place` says nothing is
+    /// wrong at the place for any rule. Absent on a record that closes nothing and on one written
+    /// before the field existed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ruling_scope: String,
+    /// A closing ruling on a place (`place:<id>`): the [`site_id`] of the row that headed the
+    /// place when the ruling was made (the stored carrier, or the promoted row once the carrier
+    /// was ruled out by name: [`crate::review_tree::PlaceNode::head_when`], the head the decision
+    /// route checked the ruling against). The gate reads it to check that no whole-place ruling
+    /// was made at a place headed by a rule rated High or Critical. Empty on every other record.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub carrier: String,
+}
+
+/// The name of a ruling scope in the file.
+pub fn ruling_scope_name(scope: camerata_api_types::decisions::RulingScope) -> &'static str {
+    use camerata_api_types::decisions::RulingScope;
+    match scope {
+        RulingScope::ThisRule => "this_rule",
+        RulingScope::WholePlace => "whole_place",
+    }
 }
 
 /// The state of a ruling that set the convention of a rule.
@@ -106,6 +128,13 @@ fn row_of(d: &Decision) -> DecisionRowJson {
         revoked: !d.is_active(),
         rule_id: String::new(),
         option_label: String::new(),
+        ruling_scope: d
+            .ruling_scope
+            .filter(|_| d.state.is_closing())
+            .map(ruling_scope_name)
+            .unwrap_or_default()
+            .to_string(),
+        carrier: String::new(),
     }
 }
 
@@ -163,7 +192,27 @@ fn severity_edit_row(n: usize, e: &super::AppliedEdit) -> DecisionRowJson {
 /// written, then one record per severity edit the reviewer made on a row: the edit is that row's
 /// decision (Zach, 2026-11-20), so the package says so. The reason stays in the store.
 pub fn decision_rows(reviewed: &ReviewedReport) -> Vec<DecisionRowJson> {
-    let mut rows: Vec<DecisionRowJson> = reviewed.all_records().iter().map(row_of).collect();
+    let tree = reviewed.report().tree.as_ref();
+    let history = reviewed.all_records();
+    let mut rows: Vec<DecisionRowJson> = history
+        .iter()
+        .enumerate()
+        .map(|(at, d)| {
+            let mut row = row_of(d);
+            if let (Scope::Node(node), true, Some(tree)) = (&d.scope, d.state.is_closing(), tree) {
+                if let Some(place) = tree
+                    .place(node)
+                    .filter(|_| node.starts_with(crate::review_tree::PLACE_PREFIX))
+                {
+                    // The row that headed the place when the ruling was made: the head the
+                    // decision route checked it against (`PlaceNode::head_when`), the stored
+                    // carrier or, once that was ruled out by name, the promoted row.
+                    row.carrier = site_id(place.head_when(history, at));
+                }
+            }
+            row
+        })
+        .collect();
     rows.extend(
         reviewed
             .applied_edits()

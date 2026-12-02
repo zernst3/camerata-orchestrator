@@ -542,6 +542,15 @@ impl Stack {
         stack
     }
 
+    /// Load the page again, as a reviewer who reloads the app would: everything on screen is
+    /// read from the server again.
+    pub fn reload(&self) {
+        self.tab.navigate_to(&self.page).expect("the page loads");
+        self.tab.wait_until_navigated().expect("the page loaded");
+        self.install_helpers();
+        self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
+    }
+
     /// The page's own helper functions (`T.*`), installed after every navigation.
     fn install_helpers(&self) {
         self.tab

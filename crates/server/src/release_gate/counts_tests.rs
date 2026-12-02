@@ -2006,6 +2006,7 @@ fn decided_before_the_split() -> (
     let former = format!("fix:{}", tree.fixes[0].split_from);
     let keys: Vec<String> = sealed.findings.iter().map(|f| f.site_key.clone()).collect();
     let record = |id: &str, key: &str, scope: Scope, parent: Option<&str>| Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state: DecisionState::Confirmed,

@@ -992,6 +992,7 @@ impl Seeding {
             }
         };
         let req = NewDecisionReq {
+            ruling_scope: None,
             scope,
             key,
             state: d.state.clone(),

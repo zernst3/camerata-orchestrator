@@ -140,6 +140,7 @@ pub mod scan_tools;
 pub mod scope_registration;
 pub mod seed;
 pub mod severity_bounds;
+pub mod stage_models;
 pub mod stage_telemetry;
 pub mod stall_sweep;
 #[cfg(any(test, feature = "test-support"))]
@@ -2974,6 +2975,7 @@ async fn onboard_audit(
                 Some((&state.transcripts, SCAN_AUDIT_KEY)),
             )
             .await;
+            crate::rule_fit::mark_app_run(&mut report);
             crate::ai_audit::group_review::review_scan_report(
                 &mut report,
                 &llm,
@@ -3866,6 +3868,9 @@ pub(crate) async fn start_audit_job(
                             Some((&transcripts, SCAN_AUDIT_KEY)),
                         )
                         .await;
+                        // An app run's hold names the resume, not the command line's recheck
+                        // (#712).
+                        crate::rule_fit::mark_app_run(&mut report);
                         crate::ai_audit::group_review::review_scan_report(
                             &mut report,
                             model_seam,
