@@ -526,12 +526,71 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    A pattern that removed nothing is not a file: Coverage counts it in its own
    sentence ("1 pattern is excluded by agreement; nothing here is read by default.").
 
-   **Scan tools auto-install on first use.** Camerata auto-provisions Semgrep and ESLint into its
-   own cache directory (`~/Library/Application Support/camerata/tooling/` on macOS;
-   `~/.local/share/camerata/tooling/` on Linux) the first time a scan needs them. The bundled
-   Semgrep ruleset runs fully offline after the one-time install. If `python3` or `npm` is not on
-   the PATH, Camerata degrades gracefully; the operator gets a coverage note explaining the gap, and the
-   rest of the scan continues unaffected.
+   **Camerata installs every scan tool itself, before the inspection spends anything.** Camerata is
+   self-contained: every scan tool and every runtime a tool needs is downloaded on first use into
+   Camerata's own tooling folder, at a pinned version, and checked against a SHA-256 pinned in
+   Camerata before it is unpacked. Nothing comes from your `PATH` or a global install (no Homebrew
+   `ruff` or `typst`, no system `python3`, no `node` of your own), and nothing is installed onto them.
+   Tools you installed yourself are left exactly as they are.
+
+   - **The folder:** `~/Library/Application Support/camerata/tooling/` on macOS
+     (`~/.local/share/camerata/tooling/` on Linux). Each download lives under `pinned/<tool>-<version>/`;
+     the eslint packages live under `eslint/`. Deleting the folder is safe: the next inspection installs
+     again.
+   - **The pinned versions and where they come from** (each project's official release location only):
+
+     | Tool | Version | Runs on | Downloaded from |
+     |---|---|---|---|
+     | ruff | 0.17.5 | itself | github.com/astral-sh/ruff releases |
+     | eslint (with its plugins) | 9.39.5 | Node.js v24.22.3 | nodejs.org/dist, then the npm registry from Camerata's lockfile |
+     | semgrep | 1.185.0 | CPython 3.12.16 (python-build-standalone 20261110) | python-build-standalone releases on GitHub, then PyPI by hash |
+     | osv-scanner | v1.9.2 | itself | github.com/google/osv-scanner releases |
+     | typst (renders the PDF report) | 0.15.0 | itself | github.com/typst/typst releases |
+
+     Builds are pinned for Apple silicon Macs (macOS arm64), the only Mac Camerata supports. **Intel Macs
+     are not supported:** an inspection or a plan on one is refused before any model call with one line,
+     "Intel Macs are not supported: Camerata runs on Apple silicon Macs." Linux builds are pinned too,
+     because Camerata's tests and CI run on Linux.
+   - **When:** the moment an inspection is started. Camerata works out the tool set from the stacks it
+     detects and the rules it selected (a Python repo needs ruff; a JavaScript or TypeScript repo needs
+     eslint; every inspection needs typst for its PDF). It prints the list and installs what is missing;
+     only then does it make its first model call. A PDF exported later (from the app) uses the same
+     pinned typst, installed on first use if it is not there yet. The first inspection on a new machine downloads about 200 MB; later ones reuse the folder.
+   - **The list** (`camerata inspect --plan-only` and the pre-flight both show it under `== TOOLS ==`):
+     each tool with its version and state: `ready`, `will be installed` or `cannot be provisioned`, plus
+     the folder. `--plan-only` only reads the folder; it never downloads or installs.
+   - **Refusals:** a client inspection is refused before any model call when a tool it needs cannot be
+     provisioned on this machine. Any inspection is refused when a download fails or a checksum does not
+     match ("this client inspection did not start: ruff 0.17.5 could not be provisioned: ... Nothing was
+     sent to a model."). Fix the network and start again.
+   - **During a run:** if a tool has to be installed again mid-run (the folder was deleted) and that
+     fails, the inspection stops. It is never reported as a coverage note.
+   - **A damaged install is installed again, never run.** Each install records the SHA-256 of the files
+     it runs, and a tool is used only while they still match. A changed or damaged file means the tool
+     is downloaded and checked again (offline, it is a refusal). A download or archive that is cut short
+     is refused with the tool's name, and nothing is installed.
+   - **Two runs at once:** a run that needs a tool another Camerata run is installing prints "Waiting for
+     another Camerata run to finish installing ruff." (with that tool's name) and waits up to 30 minutes.
+   - **Licences:** [`docs/THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every tool, runtime and
+     package Camerata downloads, with its version, licence and source.
+   - **Another folder, or no downloads at all:** `CAMERATA_TOOLING_DIR=<folder>` puts the tooling folder
+     somewhere else. `CAMERATA_OFFLINE=1` makes Camerata download nothing: a tool that is not already in the
+     folder is a refusal ("ruff is not installed in ... and Camerata is offline (CAMERATA_OFFLINE=1), so
+     nothing was downloaded"). Every Camerata test runs this way; no test downloads anything.
+   - **Isolated installs:** eslint installs with `npm ci --ignore-scripts` from the lockfile built into
+     Camerata, with npm's own config files and cache in the tooling folder (your `~/.npmrc` and
+     `npm_config_*` variables are ignored). semgrep installs with pip reading no configuration file and none
+     of your `PIP_*` variables. Every download is HTTPS only and capped at 256 MB.
+   - Two programs are the machine's own, and the list shows each as "not provisioned": `cargo clippy`
+     builds the repository with this machine's own Rust toolchain, and in a client inspection it only
+     runs with **Run client tooling**; `claude` is this machine's own Claude Code install and sign-in,
+     which an AI review through Claude Code starts (a run with an API key does not start it).
+   - **A clean machine is enough.** CI runs an inspection, PDF included, inside a bare Ubuntu image that
+     has no `python3`, `node`, `git`, `typst` or `ruff` (the "Clean container inspection" job).
+   - **First run on a clean Mac (for the owner):** `cargo test -p camerata-server --lib
+     real_first_run_provision -- --ignored --nocapture` downloads every tool for real into a temporary
+     folder, checks every checksum (typst included) and runs each tool once. It needs the network;
+     nothing else runs it.
 
    Pick the **model** and the **scan mode** (the select's exact options are in §3c; Camerata
    auto-selects a recommended one by the codebase's size):
@@ -1139,6 +1198,38 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
 - **Held rows** are always left out ("N held rows are always excluded").
 - **Merged rows** are left out.
 - **Critical and unsure rows** are covered by a decision on a Fix or a rule group, because the screen shows each one before the decision. A critical or unsure outlier is always left out, and a rule, an area or a place decision leaves every such row for its own decision.
+- **A ruling closes only the rule it names.** A False positive or an Ignored on a row that carries
+  other rules at its place asks one question first, **What are you ruling out?**, in the Queue and in
+  the tree alike. **Only this rule here** is the default: the problem stays open under the other
+  rules. **Nothing is wrong at this place, for any rule** closes every rule at the place that is not
+  rated High or Critical, and asks "Why is this code not a problem at all?". It is not offered when
+  the row heading the place is itself rated High or Critical: the prompt says so, and each rule there
+  is decided on its own. The row heading the place is the one the screen shows at its head: once a
+  High row is ruled out by name, the promoted row heads the place, and a whole-place ruling made
+  from it is checked against it (the package records that row, and the release gate checks the same
+  one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
+  **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
+  says so. The plan line names the rules a ruling about one rule leaves "Still open,
+  each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
+  ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
+  rule already ruled out at the place keeps its ruling when you rule on the place again. The server
+  refuses a closing place ruling over several rules that does not say it is about the whole place, a
+  whole-place ruling over a High or Critical rule or at a place headed by one (the refusal names the
+  rule and its severity) and a whole-place ruling made on anything but a place; the release gate
+  refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
+  positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
+  own keeps its own decision (decide it by name to change it). Confirm and
+  Tech debt are not closing and still cover every ticked rule.
+- **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
+  there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's
+  own order heads the place, with "+N also match" for the others, which now say "carried by" that
+  row. A rule ruled out at the place is carried by nothing. Rule the promoted row out by name in turn
+  and the next one is promoted. In the exports a rule the ruled-out row only cited at its place
+  becomes that one promoted row too, with the problem's headline, held for a decision, instead of one
+  empty row per rule. A whole-place record on a High or Critical row closes nothing it carries. The
+  package agrees with the screen: a rule ruled out by name, a False positive or an Ignored, carries
+  nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
+  problems sheet.
 - **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
@@ -2616,7 +2707,8 @@ pre-linted at dev time across all seven languages.
 
 > Each language uses its own pinned tooling: Rust via `cargo`, JS/TS via the lockfile-detected
 > package manager (`npm`/`pnpm`/`yarn`), Python in an isolated venv from `requirements.txt`/
-> `pyproject.toml`, Go via `go.mod`, **Ruby** via `Gemfile.lock` + bundler (`bundle exec rubocop` +
+> `pyproject.toml` (with `ruff` the pinned one Camerata installs in its tooling folder, not the venv's),
+> Go via `go.mod`, **Ruby** via `Gemfile.lock` + bundler (`bundle exec rubocop` +
 > `rspec`/`rake test`), **Java** via the repo's `./mvnw verify` / `./gradlew check` wrapper, and
 > **C#** via `dotnet format`/`build`/`test` (SDK pinned by `global.json`). This matches the seven
 > languages the rule corpus ships rules for; the layer-2 language gap is closed.
@@ -2933,6 +3025,49 @@ client's name does not travel in a backup, and a project imported from an export
 name, so a report is never marked for the wrong client. The name is at most 100 characters, and shorter
 when it holds many "&" signs, because the workbook footer has room for 255 characters and writes each
 "&" twice; a name that does not fit is refused with a message saying so.
+
+**Which model ran each stage.** The PDF's "How this was done" page lists, under **Inspection
+models by stage**, every stage of the run that called a model and the model it ran on: the finder
+(with the checks across repositories on a project of several repos), rule matching (the rule fit
+judge, which decides whether a problem the finder named itself matches a library rule), the group
+review, the duplicate check, the clone check, the fix text, calibration, the problem detail, the
+alternative options and the deep compliance and security review. Every stage of the pipeline has a
+place on the list; a test fails if a new one is added without one. Each line names the reasoning
+effort the stage's calls were sent at next to its model, for example "Finder: acme-scan-model, high
+reasoning effort, batch and live." An inspection keeps a fixed effort for each stage; it never
+changes on its own. A call to a model that takes no effort setting ran at the model's own default
+and reads "default reasoning effort". A call through the CLI backend reads "the Claude CLI's
+default reasoning effort": the CLI takes no effort from the request, and the run cannot know its own
+setting. Client projects run on the API alone, so only an internal export prints such a line: the
+release gate refuses a client package that lists a stage run through the CLI. A run saved before
+the effort was recorded says "effort not recorded" once for each stage, never a guessed level.
+Each line also says whether the stage ran as a batch or live. A stage that sent any request through
+the batch API reads batch, even when it also sent one request live to warm the prompt cache or
+tried a failed row again live, so a resumed run reads like the same run uninterrupted; the finder
+reads batch and live when its scan passes ran in batch and its agent turns live. A response that
+did not say which model answered is never printed as a name and its effort is left unsaid: a stage
+with no named model reads "model and effort not recorded". The fix text line says how many
+problems use the rule's standard fix instead of a fix written for the codebase. A model the CLI
+backend was asked for is marked "(requested)", because the CLI does not confirm which model
+answered. A stage that made no model call is left off; a run that called no model says "No model
+was called in this inspection." An incremental run that carried problems the models found in an
+earlier inspection never says that: when it called no model it says those problems were carried
+from an earlier inspection, whose models are not listed, and when it called some it says the list
+names only the models this inspection called. The workbook's Start here sheet prints the same list
+under the same heading, one row per stage, and `json/inspection.json` carries it as
+`provenance.model_stages`. The Glossary's Key terms open with the words to know first; the last of
+them, "Model stages", points to this list. The list is read from the run's own record, never from
+the current settings, so re-exporting a saved run names the models that run used. A run saved
+before this record existed (before #584) names the finder, rule matching and clone check models it
+saved, and the calibration and group review models only when its stage record shows those stages
+made calls (the saved run names the configured model even when the stage never ran). It shows
+"model and effort not recorded" for the fix text, the duplicate check and the deep review when the
+run shows they ran, and says the run was saved before the model and reasoning effort of each stage
+were recorded. A stage a newer build runs on such a run later (the duplicate check, the group
+review, rule matching or a clone check part that `camerata inspect --recheck-saved` asks again)
+names the model it ran on. The app's rescan of alternatives on a saved run adds its calls to the
+stages it ran (scan passes, alternatives, calibration, detail), beside the models the first
+inspection used. Re-exporting such a run makes no model call.
 
 Useful flags: `--backend api|cli` (the same API-vs-CLI compliance setting a project carries; `api`, the
 Anthropic API, is the default and uses the Anthropic key the operator saved in the app (Settings), with the
@@ -3331,9 +3466,13 @@ its answer cannot be read, those names are marked **not judged**: nothing is gue
 stay as found. A name not judged holds the run, however it came about (a failed call, a recheck
 without the flag, a run saved before rule fit existed): the run is incomplete, its status and the
 report say "N problem name(s) the finder made up were not compared with the rule library" and name
-the command below, an internal export is marked incomplete, and a client export is refused. A failed
-call is also a failed part, so the failure report names it ("rule fit"). Run the recheck below with
-`--judge-rule-fits`: it asks about the names left not judged, and only those. `camerata run import`
+the way on, an internal export is marked incomplete, and a client export is refused. A failed
+call is also a failed part, so the failure report names it ("rule fit"). The way on depends on where
+the inspection ran. An inspection run from the app is resumed from the app: choose "Run what
+remains", which shows its estimate before anything runs and asks the judge again for the names left
+not judged, and only those. The recheck below refuses an inspection run from the app. For an
+inspection run from the command line, run the recheck below with `--judge-rule-fits`: it asks about
+the names left not judged, and only those. `camerata run import`
 of a run saved before rule fit existed records its names not judged, so the app reads the inspection
 as held until such a recheck.
 
@@ -4191,6 +4330,10 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
 - **Carried by** / **Also matches**: a rule that fires at a place where another row already stands;
   the other row carries it.
+- **Promoted row**: after the row heading a place is ruled out by name, the next open rule at the
+  place, which now heads it and carries the rest. **Ruling on the whole place**: a False positive or
+  Ignored that says nothing is wrong at the place for any rule; never over a rule rated High or
+  Critical, and never at a place whose heading row is so rated.
 - **Possible false positive** and **Possible duplicate**: the two review-aid flags (§3a).
 - **Engine Check**: the internal quality control sample. **Second look**: its check on rows the
   operator ruled out while they were flagged. **Verdict**: one Yes or No.

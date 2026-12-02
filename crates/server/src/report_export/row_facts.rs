@@ -153,18 +153,20 @@ impl<'a> RowFactsIndex<'a> {
             .map(|f| (f.site_key.as_str(), site_id(&f.site_key)))
             .collect();
         // The places: the rows at one (repo, file, line), the best-ranked row carrying the rest.
-        // A false positive is not a problem, so it neither carries nor is carried.
+        // A row under a closing ruling (False positive or Ignored) is not an open problem, so it
+        // neither carries nor is carried: the next open row heads the place, the promoted row the
+        // app shows (#333, `PlaceNode::head`).
         let dispositions = reviewed.dispositions();
-        let is_fp = |f: &Finding| {
+        let is_closed = |f: &Finding| {
             dispositions
                 .get(&super::finding_key(f))
-                .is_some_and(|d| d.state == "FalsePositive")
+                .is_some_and(|d| d.state == "FalsePositive" || d.state == "Ignored")
         };
         let no_tree = crate::review_tree::ReviewTree::default();
         let places = crate::review_tree::merge_places_where(
             report.tree.as_ref().unwrap_or(&no_tree),
             &report.findings,
-            &is_fp,
+            &is_closed,
         );
         let rule_of: HashMap<&str, &str> = report
             .findings

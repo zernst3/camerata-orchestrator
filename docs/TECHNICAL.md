@@ -524,9 +524,12 @@ runner's shape (one runner per supported language):
   scripts. Both failures map to `LAYER2-JS-CHECKS-1`.
 - `PythonCheckRunner` — isolates deps in a `.camerata-venv` (`python3 -m venv`),
   installs from the repo's manifest (`pip install -r requirements.txt`, or
-  `pip install -e .` for `pyproject.toml`/`setup.py`), then runs the venv-local
-  `ruff check .` and `pytest`. Failures map to `LAYER2-PY-CHECKS-1`. (A
-  `Pipfile`-only tree fails closed: pipenv is not auto-invoked.)
+  `pip install -e .` for `pyproject.toml`/`setup.py`), then runs Camerata's pinned
+  `ruff check .` (by absolute path, from the provider the server registers with
+  `multilang::set_ruff_provider`, #587) and the venv-local `pytest`. Failures map to
+  `LAYER2-PY-CHECKS-1`. (A `Pipfile`-only tree fails closed: pipenv is not
+  auto-invoked. With no ruff provider, or a ruff that cannot be provisioned, the check
+  fails closed too.)
 - `GoCheckRunner` — `gofmt -l .` (non-empty stdout = unformatted), `go vet
   ./...`, `go test ./...`. Failures map to `LAYER2-GO-CHECKS-1`.
 - `RubyCheckRunner` (manifest `Gemfile`) — `bundle install` + `bundle exec rubocop`
@@ -545,10 +548,13 @@ Python, Go, Ruby, Java, C#). See
 
 **Repo-pinned toolchain.** Linter/test versions come from the REPO's
 lockfile/manifest, never baked into Camerata: `npm run lint` resolves the repo's
-`node_modules` binaries, `ruff`/`pytest` are the venv-local ones, Go and Rust are
+`node_modules` binaries, `pytest` is the venv-local one, Go and Rust are
 pinned by `go.mod` / `rust-toolchain`. The effect is that layer-2 runs the SAME
 toolchain as the repo's CI (layer-4). See
-`docs/decisions/2026-06-21_layer2_repo_pinned_toolchain.md`.
+`docs/decisions/2026-06-21_layer2_repo_pinned_toolchain.md`. The one exception is
+`ruff` (#587, owner ruling): Camerata provisions every scan tool itself, so the
+Python check runs the pinned ruff from the tooling folder, never the venv's or one
+on `PATH`.
 
 **Polyglot composition.** `runner_for_worktree(worktree)` is the single
 injection point the fleet and po-demo use in place of the old hardcoded
@@ -2356,14 +2362,14 @@ Mechanism:
 > indistinguishable from a clean one; and the bundled config loads the parser and
 > every plugin by BARE SPECIFIER, which cannot express either path mistake.
 
-**Auto-provisioning (semgrep and eslint).** `crates/server/src/tool_provisioning.rs`
-auto-provisions semgrep and eslint into `<dirs::data_dir()>/camerata/tooling/` on
-first scan use:
+**Auto-provisioning.** Every preview tool except clippy is provisioned by Camerata
+itself at a pinned, checksummed version (see "Tool provisioning" below for the pins,
+the sources and the tool set). The eslint workspace in detail:
 
-- **semgrep** — requires `python3` on PATH; creates a venv
-  (`<tooling>/semgrep-venv/`), installs via pip. Health probe: `semgrep
+- **semgrep**: a venv made from the pinned CPython (`<tooling>/semgrep-venv/`), pip
+  `--require-hashes` from `assets/semgrep/requirements.txt`. Health probe: `semgrep
   --version` exit 0. Idempotent (probe short-circuits on subsequent calls).
-- **eslint** — requires `npm` on PATH; creates `<tooling>/eslint/` with an exact-version
+- **eslint**: runs on the pinned Node.js; creates `<tooling>/eslint/` with an exact-version
   `package.json` and the committed `assets/eslint/package-lock.json`, and runs
   `npm ci --prefer-offline`, so the whole tree (not just the majors) is the same on every
   machine; installs every package in `ESLINT_NPM_PACKAGES` (exact versions, `eslint`,
@@ -2392,12 +2398,12 @@ The **eslint config** is bundled at
 `crates/server/assets/eslint/camerata.config.mjs` (ESLint v9 flat config; enables
 corpus-cited rules, configures `@typescript-eslint/parser` for TS files).
 
-**Fail-soft when `python3` / `node` is absent.** Provisioning returns
-`Result<PathBuf, ProvisionError>` — never panics. `run_one_tool` maps `Err` to an
-`anyhow::Error` which `run_scan_tools` catches and converts to a `CoverageNote`
-(not a findings row); the scan continues with other tools unaffected. Ruff and
-Clippy are not provisioned (ruff is a common static binary; clippy ships with the
-Rust toolchain).
+**A provisioning failure stops the run.** No tool needs a `python3` or `node` of the
+machine's. Provisioning returns `Result<PathBuf, ProvisionError>` and never panics; a
+failure before the run refuses it before any model call, and a failure mid-run stops
+it (`scan_tools::ToolProvisioningStop`, #582). It is never a coverage note. Clippy is
+the one preview tool not provisioned (it builds with the repository's own Rust
+toolchain).
 
 The `Finding` shape has two `#[serde(default)]` back-compatible fields: `preview:
 bool` and `preview_tool: Option<String>`. A preview finding is **deterministic but
@@ -2714,6 +2720,96 @@ same parser, so a double-backtick span is grounded like a single one. Tests in
 `report_export/fix_text_tests.rs`: `plain_and_segments_agree_on_every_case` (parity over
 `backtick_cases`) and `the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases` (every
 rule-library remediation and fixture fix text, parsed by the pre-change parser and this one).
+
+#### Model stages in the client report (#584)
+
+Every client export lists each model stage the run used, the model it ran on and its reasoning
+effort. One builder,
+`report_export::model_stages(&ScanReport) -> ModelStagesJson`, feeds `CoverJson.model_stages` (the
+PDF data), `FindingsExport.provenance.model_stages` (`json/inspection.json`) and the workbook's
+Start here rows, so the three cannot disagree. It reads only the run's own record and never the
+current defaults.
+
+- **The record.** `ScanLedger.model_stages` (`stage_models::RecordedStageModels`) is a client-facing
+  copy of the operator telemetry (`StageUsage.models` and `StageUsage.modes` per stage, plus the fix
+  stage's standard-fix fallbacks) with no cost, token or timing figure. `onboard.rs` writes it at the
+  end of a scan (`from_telemetry`). The group review, the duplicate check and the rule fit judge
+  (`rule_fit::judge`, #616) replace their own stage (`absorb`). A recheck's re-asked clone check part adds its calls (`add_calls`), and the app's rescan
+  of alternatives (`routes/projects.rs`) adds every stage it ran (`with_later_calls`), so the first
+  build's models stay listed. A newer build working on a run saved before the record existed starts a
+  `partial` record.
+- **Client stages.** The finder is `ScanPass` and `Finder` together (the joint checks across
+  repositories are finder turns); every other pipeline `Stage` maps to one client stage. The map
+  is an exhaustive match (`ClientStage::of`), so a new `Stage` does not compile until it has a
+  place, and `every_pipeline_stage_is_part_of_exactly_one_client_stage` walks `Stage::ALL`. The rule
+  fit judge reads "Rule matching" (PO ruling on #584, 2026-12-01), after the finder; on an older
+  run it is read from the run's own `rule_fit` block (its calls and model). A stage with no call is
+  left off.
+- **Mode.** Each pipeline stage has one mode: `batch` when any of its calls was a Message Batches
+  row (backend `api/batch`), else `live` (`stage_mode`). A batch stage's live calls (the prompt cache
+  warm call, a live second try) are part of its batch work, because a resumed run skips the warm
+  call and its export must equal the uninterrupted run's (`inspect_resume_e2e`). A client stage of
+  a batch and a live pipeline stage reads `batch and live`. The per-call counts stay in the operator
+  telemetry.
+- **Effort (#661).** `StageUsage.efforts` counts each call under the reasoning effort its body
+  carried: `stage_telemetry::effort_key_of(stage, model, backend)`. An inspection stage asks for a
+  fixed effort (`ai_audit::stage_effort`, never chosen per call); on the `api` and `api/batch`
+  backends the key is `camerata_llm::llm::sent_effort(model, stage_effort(stage))`, which runs the
+  same two steps every Messages body goes through (`apply_request_effort`, then
+  `conform_messages_body`) on an empty body, so it names the conformer's `high` default too. The
+  agentic finder's wire sends no request effort, only that default. The CLI takes no effort from
+  the request: key `cli_default` ("the Claude CLI's default", PO ruling on #584, 2026-12-01).
+  OpenRouter sends none: key `default`. A reply with an empty model id is counted under no effort
+  (`call_effort_key`): what its body carried depends on the model. `StageModelRecord.efforts` copies the
+  counts (serde default, so an older run loads with none), `add_calls` and `with_later_calls` add
+  theirs, and the recheck's re-asked clone check part keys its calls the same way. The report
+  names a client stage's efforts (`ModelStageJson.efforts`, lowest first, then `default` and
+  `cli_default`; printed as "high reasoning effort", "low and default reasoning effort") only when
+  every call that names a model, in each of its pipeline stages, recorded one (`effort_complete`);
+  otherwise, and on an older run, it says "effort not recorded" once, never a guessed level (PO
+  ruling on #584, 2026-12-01). "Reasoning effort", because the client package's "Effort" is the size
+  of a change. A stage on several models at several efforts prints the two lists side by side,
+  unpaired ("acme-a and acme-b, low and high reasoning effort"): which model ran at which effort is
+  in the operator telemetry only. The Glossary's "Model stages" entry, the last Key term, explains
+  the list and names every stage; the before and after test allows exactly that one added term.
+  The effort is derived from the stage's fixed effort and the served model, which is true only while
+  `stage_effort` is fixed in code: before #673 makes it editable per project, the response must
+  carry the effort it was sent at and the meter must record that (a blocker on #673). Tests:
+  `report_export/model_stages_effort_tests.rs`,
+  `stage_telemetry/tests.rs` (`each_stage_counts_its_calls_by_the_effort_they_were_sent_at`,
+  `the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it`), `stage_models/tests.rs`,
+  `run_store/recheck/tests.rs` and `camerata_llm`'s
+  `the_sent_effort_is_the_effort_the_wire_body_carries`.
+- **Model names.** An empty model id (a response that did not say which model answered) is dropped;
+  a stage left with no named model reads "model and effort not recorded". A CLI backend id carries
+  " (requested)" (`stage_telemetry::model_key_of`).
+- **The client lock.** A stage with a CLI call is marked `ModelStageJson.cli` (an older run's every
+  stage is, when it has CLI model sessions). Client projects run on the API alone, so the release
+  gate refuses a client package whose `json/inspection.json` lists such a stage
+  (`release_gate::cli_stage_problems`, recorded under the manifest check beside the incomplete run
+  refusal, so the README's check list is unchanged); an internal package prints it. Tests:
+  `release_gate/cli_stage_tests.rs`.
+- **Words.** Every string the list prints passes the #690 retired-word check (the finding detail
+  stage reads "Problem detail", the fix text counts problems) and says "called" for a model call
+  (`model_stages_rule_matching_tests.rs`).
+- **Older runs.** With no record (or a `partial` one), the list comes from that run's
+  `ScanProvenance`: the finder and clone check models, rule matching from the `rule_fit` block,
+  calibration and group review only when the run's stage telemetry shows their calls, and "model
+  and effort not recorded" for the fix text, duplicate check and deep review when the run shows
+  they ran. Each named stage reads "effort not recorded". A note says the run predates the record.
+- **Carried findings.** An incremental run that carried model findings never says no model was
+  called; its note says the carried problems' models are not listed.
+
+Tests: `report_export/model_stages_tests.rs` (the three surfaces agree, mixed and non-default
+models, older runs, carried notes, the client text rules, the mode and empty-model rules),
+`stage_models/tests.rs`, `run_store/recheck/tests.rs` and `tests/fix_stage_model_e2e.rs`.
+`report_export/model_stages_before_after_tests.rs` exports two synthetic saved runs
+(`tests/fixtures/model_stages_before_after/saved_runs.json`) and compares them with what the build
+before #584 exported (`before_export.json`, made by `model_stages_export_surfaces::export_surfaces`
+on that build): the PDF data, `json/inspection.json` and every workbook row are unchanged apart
+from the new section and the one "Model stages" Key term (the PDF's Key terms page, two Glossary
+rows and the Glossary's row count on Start here). To regenerate the fixture, run that function over
+the saved runs on the base build (last made on `feat/audit-report-export` at 6982894a).
 
 ### The report seal
 
@@ -3657,8 +3753,14 @@ thing:
 
 - **The PDF** is the SUMMARY. It does not need every row, and omitting rows is not
   a PDF fault. `report_export::build_report_json` produces `AuditReportJson`;
-  `compile_pdf` shells `typst compile` over
-  `crates/server/templates/audit_report.typ`. No model call is made in the export
+  `compile_pdf` runs `typst compile` over
+  `crates/server/templates/audit_report.typ`, with the pinned Typst 0.15.0 from the
+  tooling folder by its absolute path and the child `PATH` (#587,
+  `pinned_tools::typst_for_report`), provisioned on first use; never a `typst` on the
+  user's `PATH`. Only a test build (`cfg(test)` or the `test-support` feature, which only
+  dev-dependencies enable) has a fallback: in a cargo test process with no pinned Typst
+  installed the in-process export runs the test machine's own `typst`, because a test may
+  not download. A product build does not contain that branch. No model call is made in the export
   path, so it is deterministic and reproducible. Styling follows the W27 brand guide
   (`docs/design/2026-10-27_pdf-brand-guide.md`): the colour, type and size tokens sit
   at the top of the template. The fonts (Inter for text, JetBrains Mono for code, SIL
@@ -4432,22 +4534,59 @@ call about several findings (detail regeneration and fix generation) resumes fin
 `resume_held`, because the new run need not build the same calls. A rerun (section 6k) reads no
 checkpoint but the finder's.
 
-### Tool provisioning (`tool_provisioning.rs`)
+### Tool provisioning (`pinned_tools.rs`, `tool_provisioning.rs`)
 
-The preview tools (section 6, "Scan-time deterministic preview") are provisioned lazily into
-`<data dir>/camerata/tooling/` and reused. A provisioning failure becomes a coverage note and the scan
-goes on without that tool's findings (never "clean"). What is pinned and what is not:
+Camerata is self-contained (#587): every scan tool, every runtime a tool needs and Typst are
+downloaded on first use into `<data dir>/camerata/tooling/` (`CAMERATA_TOOLING_DIR` overrides it),
+each at a pinned version, checked against a SHA-256 built into Camerata before it is unpacked, and
+started by absolute path with `ToolEnv::child_path` (Camerata's runtime folders, then
+`/usr/bin:/bin:/usr/sbin:/sbin`). Nothing is taken from or added to the user's `PATH`.
 
-| Tool | How it is obtained | Pinned? |
-|---|---|---|
-| `semgrep` | `pip install semgrep` into a private virtualenv | no: whichever version the package index serves on the day it is first needed |
-| `eslint` | `npm ci` against a committed lock file (`ESLINT_NPM_PACKAGES`, `assets/eslint/package-lock.json`), the whole tree is built in a staging folder and published with one atomic rename | yes, exact versions |
-| `osv-scanner` | the one on `PATH`, else the cached copy, else the prebuilt release from the project's GitHub releases page, else `go install` | the version is pinned (`OSV_SCANNER_VERSION`, v1.9.2); the downloaded file is **not** checked against a checksum or a signature |
-| `ruff`, `cargo clippy` | the ones on `PATH`; nothing is downloaded | not under Camerata's control |
+| Component | Version | How it is obtained | Pinned by |
+|---|---|---|---|
+| `ruff` | 0.17.5 | release archive from github.com/astral-sh/ruff | SHA-256 per platform (`pins.rs`) |
+| Node.js (for `eslint`) | v24.22.3 | release archive from nodejs.org/dist | SHA-256 per platform |
+| `eslint` and plugins | 9.39.5 | `npm ci --ignore-scripts` from the embedded `assets/eslint/package-lock.json`, staged and published with one rename | npm integrity hashes in the lockfile |
+| CPython (for `semgrep`) | 3.12.16 (python-build-standalone 20261110) | release archive from github.com/astral-sh/python-build-standalone | SHA-256 per platform |
+| `semgrep` | 1.185.0 | pip `--require-hashes` from `assets/semgrep/requirements.txt` (68 packages), pypi.org | a hash for every package |
+| `osv-scanner` | v1.9.2 | release binary from github.com/google/osv-scanner | SHA-256 per platform |
+| `typst` | 0.15.0 | `.tar.xz` release archive from github.com/typst/typst, unpacked in process (`lzma-rs`) | SHA-256 per platform; typst publishes no checksum file, so each value is the hash of the official download, and the Linux x86_64 one equals the value `scripts/ci-install-typst.sh` already pinned |
+| `cargo clippy` | the machine's | not provisioned: builds with the repository's own Rust toolchain | |
+| `claude` | the machine's | not provisioned: an AI review through Claude Code uses the machine's install and sign-in | |
 
-A provisioner takes a per-tool file lock, so only one runs at a time, and a test process refuses to
-provision into the real tooling folder. Whether to pin semgrep and to verify the osv-scanner download is
-an open decision; until it is made this section and `DATA_HANDLING.md` state the facts above.
+Platforms: macOS arm64, Linux x86_64 and Linux arm64. Intel Macs are refused before any model
+call. **The tool set** (`pinned_tools::required_tool_set`) is derived from the stacks detected and
+the rules selected; Typst is in every inspection's set (the PDF), and `cargo clippy` and `claude`
+are listed as "not provisioned". `camerata inspect --plan-only` and the pre-flight print it under
+`== TOOLS ==` with each component's state (`tool_set_report`, which reads the disk only). The run
+provisions it before its first model call (`provision_tool_set`); a client run that needs a
+component with no build for this machine, or any run whose download or checksum fails, is refused
+before any model call. A provisioning failure mid-run stops the run (#582). The report export
+provisions Typst on first use as well (`pinned_tools::typst_for_report`), and the dev loop's
+Python check runs the pinned ruff through the provider the server's router registers
+(`register_ruff_for_layer2_checks`).
+
+Downloads are HTTPS only, from each artifact's official location only (`fetch::is_official_url`),
+capped at 256 MB. An install goes verify, stage, record, marker, rename, under a per-tool lock; a stale
+staging folder is swept. The record (`.camerata-files.sha256`) holds the SHA-256 of every file the pin
+lists, and `fetch::is_installed` requires each file to still match it (hashes are cached per process
+by path, size and modification time), so a corrupted install is reinstalled, or refused offline,
+never run. A run that finds another run holding a tool's lock prints "Waiting for another Camerata
+run to finish installing <tool>." once. The first-run harness's source
+(`OfficialReleaseSource::for_the_first_run_harness`) exists only in test builds. Every downloaded
+program and package is listed in `docs/THIRD_PARTY_NOTICES.md`, which
+`pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements. `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and
+a cargo test process can neither reach the official fetcher nor provision into the real tooling
+folder (`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve
+fake archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
+`camerata` binary reads offline (with a copy of the test machine's Typst, so its PDFs are real).
+
+**Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
+utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean
+container inspection" (`scripts/ci-clean-container-inspection.sh`) runs it in a bare `ubuntu:24.04`
+image with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
+release installed through its real pin. The real first-run download and checksum check is the
+on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
 ### The engine finder (`ai_audit::audit_repo`, `audit_run.rs`)
 
@@ -6476,6 +6615,79 @@ one line is six rows under six rule nodes. `merge_places` makes the place the ke
   carried. No row is removed, hidden or re-rated, and no `merged_into` decision is written: the
   reviewer's place decision is `place:<id>`.
 
+### Rulings at a place (#333)
+
+A closing ruling (False positive or Ignored) closes only the rule it names. The record says what it is
+about in `Decision::ruling_scope` (`RulingScope::ThisRule` or `WholePlace`, `api-types/src/decisions.rs`).
+The store writes `this_rule` when a closing request names none and no scope for any other state
+(`decisions.rs::stored_scope`). A record with no scope is a legacy record and is read as before.
+
+**The head of a place, one meaning everywhere** (round 3). The row that heads a place is the stored
+carrier while it is open, else the first member, in the place's own order (best first), with no
+closing ruling: the ONE promoted row (`review_tree/places.rs::PlaceNode::head`). A ruling is judged
+against the head as it stands when the ruling is made, and the package records that same row:
+
+- the decision route asks `PlaceNode::head` over the live records when it checks a place ruling;
+- the review view asks it over the decisions as they stand (`review_view.rs::head_of`), so the app
+  shows and offers what the route will accept;
+- the package's `carrier` on a closing place record is `PlaceNode::head_when(history, at)`: the head
+  under the records written before the ruling, each as it stood then (a record revoked later was
+  still live; revocation times are kept to the second, so a record revoked in the same second as the
+  ruling is read as still live then, which an undo right after a ruling needs);
+- the gate reads that `carrier`.
+
+So High A ruled out by name, then the whole place ruled on from the promoted Medium B, is accepted by
+the route and released by the gate, with `carrier` naming B on the second record (A on the first).
+`decisions/place_head_tests.rs` goes from the route through the real export to the real gate.
+
+- **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
+  whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
+  member whose live record already closes it (a rule ruled out by name keeps its ruling). Over what
+  the decision WRITES (not left out, not kept as decided alone), `place_ruling_refusal` refuses a
+  ruling that is not `whole_place` and writes more than one rule (`409 whole_place_required`), and a
+  `whole_place` ruling when the place's head or any written row is rated High or Critical (`409
+  whole_place_high_severity`, owner ruling 2026-11-30; the message names each such rule with its
+  severity as in `SEC-1 (High)` and says to decide each rule on its own). The one predicate is
+  `camerata_api_types::decisions::whole_place_blocked`, and `whole_place_blockers` reads the severity
+  from the reviewed report (edits applied), the severity the app shows and the gate reads.
+- **Apply to kept**: a closing place ruling is never applied to a row decided on its own (it would
+  close that rule under another rule's ruling, or a High rule under a whole-place ruling).
+  `kept_own_applicable` offers none, and `POST .../apply-to-kept` on one is refused (`409
+  closing_place_ruling`) before anything is written.
+- **Review view** (`review_view.rs::head_of`, `carried_now`): once promoted, the head carries only the
+  open members and a closed one is carried by nothing. While the stored carrier heads the place it
+  carries every other member, a rule ruled out alone included ("+N also match" counts it). The queue
+  row, the carrier's `carries` and the carried rows' `carried_by` all read it, so the queue, the
+  tree's sites and the site detail agree. `review_view/promoted_tests.rs` pins the queue's answer in
+  `tests/fixtures/promoted_place_queue.json` (rewrite with `UPDATE_PROMOTED_QUEUE=1`), the file the
+  app's queue test (`cockpit/queue/ruling_tests.rs`) drives.
+- **Exports** (`report_export/row_facts.rs`, `xlsx_export/sheets.rs::place_rows`): a row under a
+  closing ruling (False positive or Ignored) neither carries nor is carried, so the next open row
+  heads the place in `carried_by` and stands for it on All problems, the row the app promotes.
+  `report_export/unfold.rs` (read by the overlay): a `this_rule` host promotes ONE row for the rules
+  it cited at its own place: the next rule by `primary_rank`, with the host's headline, detail,
+  snippet and severity, the remaining rules as Also matches, held (`needs_review`). Ruling the
+  promoted row out by name promotes the next (the unfold loops over the rows it added). A
+  `whole_place` host promotes nothing at its place, unless the host is rated High or Critical: then
+  the record is read as `this_rule`. Places at other lines (`also_locations`) and folded sources at
+  other lines unfold in every mode; in the two scoped modes they take the host's headline when they
+  recorded none. A legacy record unfolds one row per rule as before.
+- **Package** (`report_export/decisions_file.rs`): each closing record prints `ruling_scope`, and a
+  closing place record prints `carrier`, the site id of the row that headed the place when the ruling
+  was made (above). The workbook's Reviewer decisions sheet does not print them yet.
+- **Gate** (`release_gate/held/ruling_scope.rs`, run with the merge check): a live `this_rule` place
+  record that covers more than one row, and a `whole_place` place record that covers a High or
+  Critical row or names such a `carrier`, are problems. Severities are read from
+  `json/inspection.json` and `json/false-positives.json`.
+- **App** (`ui-core/src/tree/place.rs`): `place_ruling` makes the plan and the question of a closing
+  decision on a place (`RulingChoice`, shared by the queue and the tree prompts and drawn by
+  `cockpit/queue.rs::RulingQuestionView`). A ruling about one rule leaves every carried rule out; a
+  whole-place ruling leaves out the High and Critical ones whatever the ticks, and is not offered when
+  the head is High or Critical (`may_rule_whole_place`, over `whole_place_blocked`). "Only this rule
+  here" on a head a place decision leaves out (one that is held, needs a decision of its own or was
+  decided on the row itself) is written on that row by name (`BatchPlan::by_name`: a site decision, the ruling its
+  hold needs), not as a place record that would write nothing.
+
 ### Site key (`crates/api-types/src/site_key.rs`)
 
 A row's id is its site key, built by `site_key(repo, path, rule_id, snippet, ordinal)`:
@@ -6729,11 +6941,19 @@ a bad list is not a fit, and that `null` is always safe.
   listed as rule candidates marked not judged.
 * **A not judged id holds the run** (PO ruling 1 on #695). While any finder-named id of the report
   is recorded not judged (`rule_fit::not_judged_ids`), `ScanReport::incomplete_reasons` carries one
-  hold (`rule_fit::hold_reason`): "N problem name(s) the finder made up were not compared with the
-  rule library, so the findings under them may belong to a library rule; run `camerata inspect
-  --recheck-saved <RUN> --judge-rule-fits` to compare them". So the run's status and its record
-  name it, an internal export is marked incomplete with it, and a client export and the release gate
-  refuse it. The hold reaches an internal package's cover, so it is worded without the operator's
+  hold (`rule_fit::hold_reason_for`): "N problem name(s) the finder made up were not compared with
+  the rule library, so the findings under them may belong to a library rule; " and then the remedy
+  of the kind of run (#712). A run started from the command line gets "run `camerata inspect
+  --recheck-saved <RUN> --judge-rule-fits` to compare them" (`hold_reason`). That command refuses an
+  app run (`RunOrigin::Cockpit`), so an app run gets "resume this inspection from the app (Run what
+  remains), which asks the judge again for them and shows its estimate before it runs": the resume
+  runs the same stage again, which asks only about the ids left not judged, and the app's plan
+  (`preview_resume`, `ResumeEstimate`) shows the estimate before it starts. The app's scan job sets
+  `RuleFitBlock::app_run` after the stage (`rule_fit::mark_app_run`), and `incomplete_reasons`
+  reads it, so the text follows the run through its record, exports and the release gate. A test
+  pins each text to its kind of run, and one resumes an app run to a cleared hold. So the run's
+  status and its record name it, an internal export is marked incomplete with it, and a client
+  export and the release gate refuse it. The hold reaches an internal package's cover, so it is worded without the operator's
   rule fit terms. Why the id was not judged makes no difference: a failed call, a recheck without
   the flag, a rerun with no stored reply, or a run saved before rule fit existed (`camerata run
   import` records such ids not judged as the run comes in, `rule_fit::mark_undecided`).

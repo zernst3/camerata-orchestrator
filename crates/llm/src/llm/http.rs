@@ -448,6 +448,21 @@ pub(super) fn apply_request_effort(req: &LlmRequest, model: &str, body: &mut ser
     }
 }
 
+/// The `output_config.effort` an Anthropic Messages body for `model` carries when its request
+/// asks for `requested`: the request's own effort where the model takes one
+/// ([`apply_request_effort`]), else the default the conformer fills
+/// ([`crate::model_registry::conform_messages_body`]). The same two steps every real-time and
+/// batch body goes through, run on an empty body, so a record of a call's effort names what its
+/// body carried. `None`: the body carries no effort and the model runs at its own default.
+pub fn sent_effort(model: &str, requested: Option<&str>) -> Option<String> {
+    let mut req = LlmRequest::new(String::new());
+    req.effort = requested.map(str::to_string);
+    let mut body = serde_json::json!({ "messages": [] });
+    apply_request_effort(&req, model, &mut body);
+    crate::model_registry::conform_messages_body(model, &mut body);
+    body["output_config"]["effort"].as_str().map(str::to_string)
+}
+
 /// Set one key of `body.output_config`, keeping whatever else is already there (the effort and
 /// the response format share the object).
 fn set_output_config(body: &mut serde_json::Value, key: &str, value: serde_json::Value) {

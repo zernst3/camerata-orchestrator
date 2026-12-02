@@ -55,6 +55,10 @@ pub struct BatchPlan {
     /// A node decision only: rows of the node that another row at their place carries. The
     /// batch still covers them; the sentence says so.
     pub carried_elsewhere: usize,
+    /// A place decision only, for a closing state: what the ruling is about. The request carries
+    /// it, and the server refuses a closing place ruling over several rules without
+    /// `whole_place`.
+    pub ruling_scope: Option<camerata_api_types::decisions::RulingScope>,
     /// A Fix or rule group decision only: how many of the rows it writes are critical or unsure
     /// rows with no decision of their own yet. The decision covers them (#611), and the sentence
     /// says so, because the reviewer is deciding them with the group.
@@ -62,6 +66,11 @@ pub struct BatchPlan {
     /// Rows the gate needs a decision on that the reviewer already decided on the row itself: a
     /// group decision leaves them as they are, as the server does.
     pub decided_alone: Vec<String>,
+    /// A place ruling about one rule only (#333): the site key of the row that heads the place
+    /// when that row is one a place decision leaves out (held, needing a decision of its own, or
+    /// decided on the row itself). The ruling is then written on that row by name, as a site
+    /// decision, which is the ruling its hold needs; a place record would write nothing.
+    pub by_name: Option<String>,
 }
 
 /// Whether a Fix or rule group decision covers a row the gate needs a decision on: not one the
@@ -78,6 +87,13 @@ pub fn row_is_covered(row: &SiteRow) -> bool {
 /// the reviewer's own decision.
 pub fn offers_apply(row: &SiteRow, covers: bool) -> bool {
     !row.needs_own_decision || (covers && !is_outlier(row))
+}
+
+/// Whether the bar after a group decision offers **Apply to them too** for the rows that kept
+/// their own decision: when the record names some, and never for a closing ruling on a place
+/// (#333): that ruling is about the rules it names, so the server applies it to none of them.
+pub fn offers_apply_after(decision: &camerata_api_types::decisions::Decision) -> bool {
+    !decision.kept_own.is_empty() && !decision.is_closing_place_ruling()
 }
 
 /// Whether a decision on `node` is made on a Fix or a rule group, the nodes whose critical and
@@ -168,8 +184,10 @@ pub fn batch_plan(
         left_out: Vec::new(),
         excluded_unticked: Vec::new(),
         carried_elsewhere: rows.iter().filter(|r| r.carried_by.is_some()).count(),
+        ruling_scope: None,
         covers_needing_decision: 0,
         decided_alone: Vec::new(),
+        by_name: None,
     };
     let covers = covers_needing_decision(node);
     for row in rows {
@@ -348,7 +366,15 @@ pub fn decision_request(
     if plan.is_empty() {
         return Err(BatchError::NothingToWrite);
     }
+    // A ruling about one rule whose row a place decision would leave out: the ruling by name.
+    if let Some(key) = &plan.by_name {
+        return Ok(NewDecisionReq {
+            ruling_scope: plan.ruling_scope,
+            ..site_decision_request(key, plan.state.clone(), reason, run_id)
+        });
+    }
     Ok(NewDecisionReq {
+        ruling_scope: plan.ruling_scope,
         scope: Scope::Node(plan.node.clone()),
         key: String::new(),
         state: plan.state.clone(),
@@ -370,6 +396,7 @@ pub fn site_decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
+        ruling_scope: None,
         scope: Scope::Site,
         key: key.to_string(),
         state,

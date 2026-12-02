@@ -72,6 +72,7 @@ fn edit(n: usize, f: &Finding, field: EditField, old: &str, new: &str) -> Edit {
 
 fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
     Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state,
@@ -908,6 +909,7 @@ mod standards {
         let first = apply_overlay_with_standards(&sealed, &[], &[], &[], &rulings);
         let key = departures(&first)[0].site_key.clone();
         let mut d = Decision {
+            ruling_scope: None,
             id: "dec-000001".into(),
             key: key.clone(),
             state: DecisionState::Confirmed,

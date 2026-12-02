@@ -612,6 +612,7 @@ impl Workspace {
                 resume: None,
                 llm: Some(llm),
                 preflight_sink: &|_| {},
+                tools: None,
             },
             control,
         )
@@ -635,6 +636,7 @@ impl Workspace {
                 resume: None,
                 llm: Some(llm),
                 preflight_sink: &|_| {},
+                tools: None,
             },
         )
         .await
@@ -1274,7 +1276,7 @@ async fn an_auth_failure_stops_the_run_without_waiting_for_the_network() {
     assert_eq!(llm.calls_of(Stage::GroupReview), 0);
 }
 
-/// The batch path (#582 review): a long drop while the fix stage's batches are submitted stops the
+/// The batch path (#582): a long drop while the fix stage's batches are submitted stops the
 /// run, and once it stopped no batch is submitted. Polls and fetches are not billed and may go on.
 #[tokio::test]
 #[serial_test::serial(process_env)]

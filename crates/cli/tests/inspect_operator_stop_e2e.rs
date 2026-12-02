@@ -281,6 +281,7 @@ fn seams(seam: &BatchSeam) -> Seams<'_> {
         resume: None,
         llm: Some(seam),
         preflight_sink: &noop,
+        tools: None,
     }
 }
 

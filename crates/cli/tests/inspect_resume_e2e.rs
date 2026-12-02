@@ -172,7 +172,9 @@ impl Scripted {
             elapsed_ms: None,
             text,
             model: req.model.clone(),
-            backend: "stub".to_string(),
+            // The inspection runs on the API backend, so a live answer comes back as the API
+            // client labels it (#661: the run records each stage's effort from that label).
+            backend: "api".to_string(),
             cost_usd: Some(0.01),
             input_tokens: Some(1_000),
             output_tokens: Some(100),
@@ -383,6 +385,7 @@ fn seams<'a>(llm: &'a Scripted, sink: &'a Mutex<Vec<String>>) -> Seams<'a> {
         preflight_sink: Box::leak(Box::new(move |text: &str| {
             sink.lock().unwrap().push(text.to_string());
         })),
+        tools: None,
     }
 }
 
@@ -1213,9 +1216,14 @@ mod batch {
             items
                 .iter()
                 .map(|item| {
+                    // A row as the Message Batches client parses it: the batch backend, and the
+                    // model that answered (the one the item asked for).
+                    let mut response = self.0.model.answer(&request_of(item))?;
+                    response.model.clone_from(&item.params.model);
+                    response.backend = "api/batch".to_string();
                     Ok(BatchResultRow {
                         custom_id: item.custom_id.clone(),
-                        response: Some(self.0.model.answer(&request_of(item))?),
+                        response: Some(response),
                         error: None,
                         billed: None,
                     })
@@ -1248,6 +1256,7 @@ mod batch {
                 preflight_sink: Box::leak(Box::new(|text: &str| {
                     sink.lock().unwrap().push(text.to_string());
                 })),
+                tools: None,
             },
         )
         .await
@@ -1315,6 +1324,7 @@ mod batch {
                 preflight_sink: Box::leak(Box::new(|text: &str| {
                     sink.lock().unwrap().push(text.to_string());
                 })),
+                tools: None,
             },
         )
         .await

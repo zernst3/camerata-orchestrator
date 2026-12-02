@@ -441,7 +441,12 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     t.leaves(
         "ledger.rule_fit",
-        &[("calls", Number), ("model", ModelId), ("effort", Text)],
+        &[
+            ("calls", Number),
+            ("model", ModelId),
+            ("effort", Text),
+            ("app_run", Bool),
+        ],
     );
 
     // ── FailureReport ──

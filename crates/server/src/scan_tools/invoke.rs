@@ -43,6 +43,62 @@ pub(super) fn tool_not_run(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(ToolNotRun(message.into()))
 }
 
+/// A scan tool that could not be provisioned DURING a run (#587, the run-integrity rule of #582).
+///
+/// The tool set is provisioned before the first model call
+/// ([`crate::pinned_tools::provision_tool_set`]), so at scan time each tool is only verified.
+/// When that verification has to provision and the provisioning fails (the tooling folder was
+/// removed mid-run, a download fails, a checksum does not match), the run STOPS: the result is
+/// this error, never a coverage note, so a missing tool can never read as a clean scope limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolProvisioningStop {
+    pub repo: String,
+    pub tool: &'static str,
+    pub reason: String,
+}
+
+impl std::fmt::Display for ToolProvisioningStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the inspection stopped: {} could not be provisioned while inspecting {}: {}",
+            self.tool, self.repo, self.reason
+        )
+    }
+}
+
+impl std::error::Error for ToolProvisioningStop {}
+
+/// The error [`run_one_tool`] returns when provisioning its tool failed. A provisioning error
+/// that says Camerata has no build of the tool for this machine is instead a [`ToolNotRun`]: it
+/// was known, and listed, before the run started. So is the test-process guard
+/// ([`tool_provisioning::ProvisionError::RealToolingProtected`]), which only a cargo test binary
+/// can hit.
+#[derive(Debug)]
+pub(super) struct ProvisioningFailed(String);
+
+impl std::fmt::Display for ProvisioningFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ProvisioningFailed {}
+
+fn provisioning_error(tool: ScanTool, e: tool_provisioning::ProvisionError) -> anyhow::Error {
+    use tool_provisioning::ProvisionError as P;
+    match e {
+        // Known before the run (no build for this machine), or the guard that keeps a cargo
+        // test binary out of the real per-user tooling folder (never the product).
+        P::UnsupportedPlatform { .. }
+        | P::NoArtifactForPlatform { .. }
+        | P::RealToolingProtected { .. } => {
+            tool_not_run(format!("{} provisioning: {e}", tool.name()))
+        }
+        other => anyhow::Error::new(ProvisioningFailed(other.to_string())),
+    }
+}
+
 /// True when `error` came from a tool that was INVOKED and then failed, as opposed to one that
 /// was not run (see [`ToolNotRun`]). A program that cannot be started because it is not on the
 /// machine (`NotFound`) was never run, so it is the absence case.
@@ -295,6 +351,7 @@ pub(super) fn tool_process_env(
     cmd
 }
 
+#[cfg(test)]
 pub(super) async fn run_capture_stdout(
     dir: &Path,
     program: &str,
@@ -480,7 +537,12 @@ pub(super) async fn run_one_tool<'r>(
     rules: &[&SelectedRule],
     lookup: &(dyn Fn(&str) -> Option<&'r Rule> + Send + Sync),
     on_progress: Option<HeartbeatFn>,
+    tools: &crate::pinned_tools::ToolEnv,
 ) -> anyhow::Result<(Vec<Finding>, Vec<CoverageNote>)> {
+    // Every provisioned tool starts with Camerata's own runtimes first on `PATH`, then the
+    // operating system's base folders: never the user's `PATH` (see `crate::pinned_tools`).
+    let child_path = PathBuf::from(tools.child_path());
+    let path_env: [(&str, &Path); 1] = [("PATH", child_path.as_path())];
     // Start the build-dir mtime probe for the duration of this tool run.
     // Targets the `target/` subdirectory of the repo root (cargo's default output
     // dir). The probe is best-effort: if `target/` doesn't exist (non-Rust repo),
@@ -520,19 +582,20 @@ pub(super) async fn run_one_tool<'r>(
             // auto-provisions semgrep into a stable venv so the user never
             // needs to install it manually.  The preview runs against the
             // bundled offline ruleset (no network call to the semgrep registry).
-            let tooling_dir = tool_provisioning::tooling_dir().ok_or_else(|| {
-                tool_not_run("could not resolve Camerata data dir for tool provisioning")
-            })?;
-            let semgrep_bin = tool_provisioning::ensure_semgrep(&tooling_dir)
+            let semgrep_bin = crate::pinned_tools::ensure_semgrep(tools)
                 .await
-                .map_err(|e| tool_not_run(format!("semgrep provisioning: {e}")))?;
-            let rules_dir = tool_provisioning::bundled_semgrep_rules_dir();
+                .map_err(|e| provisioning_error(ScanTool::Semgrep, e))?;
+            // The embedded rules, written into the tooling folder (never read from the
+            // source tree, which an installed Camerata does not have).
+            let rules_dir = tool_provisioning::semgrep_rules_dir(&tools.tooling)
+                .map_err(|e| provisioning_error(ScanTool::Semgrep, e.into()))?;
             let rules_str = rules_dir.to_string_lossy().into_owned();
             let bin_str = semgrep_bin.to_string_lossy().into_owned();
             let args = semgrep_args(&rules_str);
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
             let (stdout, _ok, stderr) =
-                run_capture_stdout(dir, &bin_str, &arg_refs, on_progress.as_ref()).await?;
+                run_capture_stdout_env(dir, &bin_str, &arg_refs, &path_env, on_progress.as_ref())
+                    .await?;
             match parse_sarif(repo, ScanTool::Semgrep, &stdout) {
                 Ok(fs) => Ok((fs, Vec::new())),
                 Err(e) => Err(tool_output_error(
@@ -549,11 +612,20 @@ pub(super) async fn run_one_tool<'r>(
                     "no ruff rule codes derived from the selection",
                 ));
             }
+            // The pinned ruff from Camerata's tooling folder, provisioned now if it is somehow
+            // not there yet (it was provisioned before the first model call): never a `ruff`
+            // from the user's `PATH`, which is how #587's inspection lost its ruff pass.
+            let ruff = tools
+                .ensure_ruff()
+                .await
+                .map_err(|e| provisioning_error(ScanTool::Ruff, e))?;
+            let ruff = ruff.to_string_lossy().into_owned();
             let select = selectors.join(",");
             let args = ruff_args(&select);
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
             let (stdout, _ok, stderr) =
-                run_capture_stdout(dir, "ruff", &arg_refs, on_progress.as_ref()).await?;
+                run_capture_stdout_env(dir, &ruff, &arg_refs, &path_env, on_progress.as_ref())
+                    .await?;
             match parse_ruff_json(repo, &stdout) {
                 Ok(fs) => Ok((fs, Vec::new())),
                 Err(e) => Err(tool_output_error(
@@ -615,19 +687,25 @@ pub(super) async fn run_one_tool<'r>(
             // previous `--format @microsoft/eslint-formatter-sarif` could never
             // resolve and aborted every run with an empty stdout. See
             // [`parse_eslint_json`]'s doc comment for the full C11 post-mortem.
-            let tooling_dir = tool_provisioning::tooling_dir().ok_or_else(|| {
-                tool_not_run("could not resolve Camerata data dir for tool provisioning")
-            })?;
-            tool_provisioning::ensure_eslint(&tooling_dir)
+            // eslint runs on the pinned Node.js, and its packages install with that Node.js's npm.
+            let node = tools
+                .ensure_node()
                 .await
-                .map_err(|e| tool_not_run(format!("eslint provisioning: {e}")))?;
+                .map_err(|e| provisioning_error(ScanTool::Eslint, e))?;
+            tool_provisioning::ensure_eslint_with(&tools.tooling, &tools.npm_command(&node))
+                .await
+                .map_err(|e| provisioning_error(ScanTool::Eslint, e))?;
+            let tooling_dir = tools.tooling.clone();
             // Resolve the `eslint` symlink ONCE to the concrete generation directory and run
             // from those paths, so a re-provision swapping the link mid-run cannot affect us.
             let run_paths = tool_provisioning::eslint_run_paths(&tooling_dir)
                 .await
                 .map_err(|e| tool_not_run(format!("eslint workspace: {e}")))?;
             let workspace = run_paths.workspace;
-            let bin_str = run_paths.bin.to_string_lossy().into_owned();
+            // `node <eslint.js>`, not the `.bin/eslint` launcher: the launcher finds `node`
+            // through `PATH`; this names the pinned one.
+            let node_str = node.node.to_string_lossy().into_owned();
+            let script_str = run_paths.script.to_string_lossy().into_owned();
             let config_str = run_paths.config.to_string_lossy().into_owned();
 
             // Withhold any selector whose plugin package is absent — handing one
@@ -667,9 +745,12 @@ pub(super) async fn run_one_tool<'r>(
                 )));
             }
             let args = eslint_args_ignoring_links(&config_str, &runnable, &links);
-            let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            let arg_refs: Vec<&str> = std::iter::once(script_str.as_str())
+                .chain(args.iter().map(|s| s.as_str()))
+                .collect();
             let (stdout, _ok, stderr) =
-                run_capture_stdout(dir, &bin_str, &arg_refs, on_progress.as_ref()).await?;
+                run_capture_stdout_env(dir, &node_str, &arg_refs, &path_env, on_progress.as_ref())
+                    .await?;
             match parse_eslint_json(repo, &stdout) {
                 Ok((fs, shape)) => {
                     // "Read every file and could not parse a single one" is a
