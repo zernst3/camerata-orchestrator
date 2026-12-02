@@ -564,7 +564,8 @@ pub async fn fit_invented_rules_in_scan(
         )]);
         return FitSummary::of(report, 0, None);
     }
-    fit_invented_rules(
+    // Boxed: the judge's future is large, and a caller's poll frame would hold a copy of it.
+    Box::pin(fit_invented_rules(
         report,
         llm,
         controls,
@@ -574,7 +575,7 @@ pub async fn fit_invented_rules_in_scan(
         batch,
         job,
         feedback,
-    )
+    ))
     .await
 }
 

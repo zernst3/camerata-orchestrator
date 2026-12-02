@@ -3244,17 +3244,18 @@ pub(crate) async fn start_audit_job(
     // A test's stand-in finder agent, read here and carried into the job's own task (production
     // sets none).
     let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
-    let job_body = async move {
-        // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
-        // rationale): everything below runs the entire AI + deterministic pipeline in this
-        // detached background task. `body_jobs` / `body_jid` are clones moved into the
-        // body itself so it can report progress and its own terminal state; the outer
-        // `jobs` / `jid` stay behind for the guard to fail the job on a panic the body
-        // never got to handle.
-        let body_jobs = jobs.clone();
-        let body_jid = jid.clone();
-        let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
-        run_job_body_with_panic_guard(&jobs, &jid, async move {
+    let job_body =
+        async move {
+            // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
+            // rationale): everything below runs the entire AI + deterministic pipeline in this
+            // detached background task. `body_jobs` / `body_jid` are clones moved into the
+            // body itself so it can report progress and its own terminal state; the outer
+            // `jobs` / `jid` stay behind for the guard to fail the job on a panic the body
+            // never got to handle.
+            let body_jobs = jobs.clone();
+            let body_jid = jid.clone();
+            let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
+            run_job_body_with_panic_guard(&jobs, &jid, async move {
             // Held to the end of the body (normal end, cancel, panic): closes any row left running.
             let _sweep = sweep;
             if sources.is_empty() {
@@ -3661,13 +3662,15 @@ pub(crate) async fn start_audit_job(
             }
             // The run's control is in scope, so the meters the audit makes link the run's outage
             // stop to it: a call that is waiting out the network never sends after the stop.
+            // Boxed from the inside out: a future built by value inside another is copied through
+            // each wrapper's poll frame, and the job runs on a runtime worker's 2 MiB stack.
             let audit = Box::pin(crate::operator_stop::with_run_control(
                 run_control.clone(),
                 Box::pin(crate::checkpoint::with_run_checkpoints(
                     run_store.as_ref().map(|s| s.checkpoint_dir()),
                     crate::prompt_frame::with_seed(
                         token_seed,
-                        crate::onboard::audit_repos_with_llm_controlled(
+                        Box::pin(crate::onboard::audit_repos_with_llm_controlled(
                             model_seam,
                             &sources,
                             &selected,
@@ -3687,7 +3690,7 @@ pub(crate) async fn start_audit_job(
                             corpus.as_ref(),
                             &chosen_options,
                             run_controls,
-                        ),
+                        )),
                     ),
                 )),
             ));
@@ -3864,11 +3867,11 @@ pub(crate) async fn start_audit_job(
                     run_control.clone(),
                     Box::pin(crate::checkpoint::with_run_checkpoints(
                         run_store.as_ref().map(|s| s.checkpoint_dir()),
-                        crate::prompt_frame::with_seed(token_seed, async {
+                        crate::prompt_frame::with_seed(token_seed, Box::pin(async {
                             // Rule fit (#616), before the group reviewer so a fitted finding is
                             // read with its library rule's group. A failed judge call is a failed
                             // part, and an id left not judged holds the run.
-                            crate::rule_fit::judge::fit_invented_rules_in_scan(
+                            Box::pin(crate::rule_fit::judge::fit_invented_rules_in_scan(
                                 &mut report,
                                 model_seam,
                                 &review_controls,
@@ -3878,12 +3881,12 @@ pub(crate) async fn start_audit_job(
                                 mode == crate::ai_audit::ScanMode::Batch,
                                 Some((&body_jobs, &body_jid)),
                                 Some((&transcripts, SCAN_AUDIT_KEY)),
-                            )
+                            ))
                             .await;
                             // An app run's hold names the resume, not the command line's recheck
                             // (#712).
                             crate::rule_fit::mark_app_run(&mut report);
-                            crate::ai_audit::group_review::review_scan_report(
+                            Box::pin(crate::ai_audit::group_review::review_scan_report(
                                 &mut report,
                                 model_seam,
                                 &review_controls,
@@ -3893,11 +3896,11 @@ pub(crate) async fn start_audit_job(
                                 Some((&body_jobs, &body_jid)),
                                 Some((&transcripts, SCAN_AUDIT_KEY)),
                                 corpus.as_ref(),
-                            )
+                            ))
                             .await;
                             // The possible-duplicate check reads the Fix ids the group reviewer
                             // just made; a failure of it is a note, never a failed part.
-                            crate::possible_duplicate::check::check_possible_duplicates(
+                            Box::pin(crate::possible_duplicate::check::check_possible_duplicates(
                                 &mut report,
                                 model_seam,
                                 &review_controls,
@@ -3905,9 +3908,9 @@ pub(crate) async fn start_audit_job(
                                 mode == crate::ai_audit::ScanMode::Batch,
                                 Some((&body_jobs, &body_jid)),
                                 Some((&transcripts, SCAN_AUDIT_KEY)),
-                            )
+                            ))
                             .await;
-                        }),
+                        })),
                     )),
                 )
                 .await;
@@ -4024,7 +4027,7 @@ pub(crate) async fn start_audit_job(
             body_jobs.finish(&body_jid, report);
         })
         .await;
-    };
+        };
     tokio::spawn(
         crate::ai_audit::agent_finder::run::with_carried_agent_override(agent_override, job_body),
     );

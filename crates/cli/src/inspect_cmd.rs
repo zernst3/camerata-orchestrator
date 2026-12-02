@@ -1682,13 +1682,16 @@ async fn run_inspect_pipeline_as(
     };
     let no_chosen_options: HashMap<String, String> = HashMap::new();
     let (mut report, manifest) = {
+        // Every layer is boxed from the inside out: a future built by value inside another is
+        // copied through each wrapper's poll frame, and a debug build keeps a slot for every copy,
+        // so the audit boxed only on the outside overflowed a 2 MiB thread stack.
         let audit = Box::pin(camerata_server::checkpoint::with_rerun_scope(
             rerun,
             camerata_server::checkpoint::with_run_checkpoints(
                 store.as_ref().map(|s| s.checkpoint_dir()),
                 camerata_server::prompt_frame::with_seed(
                     token_seed,
-                    camerata_server::onboard::audit_repos_with_llm_controlled(
+                    Box::pin(camerata_server::onboard::audit_repos_with_llm_controlled(
                         model_seam,
                         &sources,
                         &selected,
@@ -1708,7 +1711,7 @@ async fn run_inspect_pipeline_as(
                         corpus.as_ref(),
                         &no_chosen_options,
                         controls.clone(),
-                    ),
+                    )),
                 ),
             ),
         ));
@@ -1822,47 +1825,56 @@ async fn run_inspect_pipeline_as(
             rerun,
             camerata_server::checkpoint::with_run_checkpoints(
                 store.as_ref().map(|s| s.checkpoint_dir()),
-                camerata_server::prompt_frame::with_seed(token_seed, async {
-                    // Rule fit (#616), before the group reviewer so a fitted finding is read with
-                    // its library rule's group. A failed judge call is a failed part, and an id left
-                    // not judged holds the run until a recheck has had it judged.
-                    camerata_server::rule_fit::judge::fit_invented_rules_in_scan(
-                        &mut report,
-                        model_seam,
-                        &controls,
-                        corpus.as_ref(),
-                        &selected,
-                        llm_backend == camerata_server::llm::Backend::Cli,
-                        batch,
-                        None,
-                        None,
-                    )
-                    .await;
-                    camerata_server::ai_audit::group_review::review_scan_report(
-                        &mut report,
-                        model_seam,
-                        &controls,
-                        &rules,
-                        llm_backend == camerata_server::llm::Backend::Cli,
-                        batch,
-                        None,
-                        None,
-                        corpus.as_ref(),
-                    )
-                    .await;
-                    // The possible-duplicate check reads the Fix ids the group reviewer just
-                    // made; a failure of it is a note, never a failed part.
-                    camerata_server::possible_duplicate::check::check_possible_duplicates(
-                        &mut report,
-                        model_seam,
-                        &controls,
-                        llm_backend == camerata_server::llm::Backend::Cli,
-                        batch,
-                        None,
-                        None,
-                    )
-                    .await;
-                }),
+                // Boxed from the inside out, as the audit is: each stage future is copied through
+                // every wrapper's poll frame otherwise.
+                camerata_server::prompt_frame::with_seed(
+                    token_seed,
+                    Box::pin(async {
+                        // Rule fit (#616), before the group reviewer so a fitted finding is read
+                        // with its library rule's group. A failed judge call is a failed part, and
+                        // an id left not judged holds the run until a recheck has had it judged.
+                        Box::pin(
+                            camerata_server::rule_fit::judge::fit_invented_rules_in_scan(
+                                &mut report,
+                                model_seam,
+                                &controls,
+                                corpus.as_ref(),
+                                &selected,
+                                llm_backend == camerata_server::llm::Backend::Cli,
+                                batch,
+                                None,
+                                None,
+                            ),
+                        )
+                        .await;
+                        Box::pin(camerata_server::ai_audit::group_review::review_scan_report(
+                            &mut report,
+                            model_seam,
+                            &controls,
+                            &rules,
+                            llm_backend == camerata_server::llm::Backend::Cli,
+                            batch,
+                            None,
+                            None,
+                            corpus.as_ref(),
+                        ))
+                        .await;
+                        // The possible-duplicate check reads the Fix ids the group reviewer just
+                        // made; a failure of it is a note, never a failed part.
+                        Box::pin(
+                            camerata_server::possible_duplicate::check::check_possible_duplicates(
+                                &mut report,
+                                model_seam,
+                                &controls,
+                                llm_backend == camerata_server::llm::Backend::Cli,
+                                batch,
+                                None,
+                                None,
+                            ),
+                        )
+                        .await;
+                    }),
+                ),
             ),
         )
         .await;

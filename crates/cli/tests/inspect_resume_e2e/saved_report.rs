@@ -127,6 +127,12 @@ async fn the_saved_report_reloads_and_renders_the_export_the_run_wrote() {
     if !typst_available("the_saved_report_reloads_and_renders") {
         return;
     }
+    reload_and_render().await;
+}
+
+/// A fresh run, the reload of its saved report and the export rendered from it, compared with the
+/// export the run wrote.
+async fn reload_and_render() {
     let _env = env();
     let repo = tempfile::tempdir().unwrap();
     stage_fixture(repo.path());
@@ -362,4 +368,34 @@ async fn an_internal_run_with_no_run_folder_saves_its_report_beside_the_ledger()
     );
     let report: ScanReport = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
     assert_eq!(report.findings.len(), outcome.findings_count);
+}
+
+/// The default stack of a spawned Rust thread, and of the thread the test harness runs a test on.
+const DEFAULT_THREAD_STACK: usize = 2 * 1024 * 1024;
+
+/// A run, the reload of its saved report and the export rendered from it fit the default 2 MiB
+/// thread stack in a debug build. The run's model stages are deep chains of futures, and a future
+/// built by value inside another is copied through every poll frame on the way down; the stages
+/// box their futures so that a test thread (or a runtime worker) never needs more than the
+/// default. Run on an explicit 2 MiB thread, so the result does not depend on how the harness
+/// picks its threads.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_reload_and_render_fit_the_default_thread_stack() {
+    if !typst_available("the_reload_and_render_fit_the_default_thread_stack") {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("default-stack".to_string())
+        .stack_size(DEFAULT_THREAD_STACK)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(reload_and_render());
+        })
+        .unwrap()
+        .join()
+        .expect("the run, the reload and the render finish on a 2 MiB thread");
 }
