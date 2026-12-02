@@ -8,7 +8,7 @@
 use super::*;
 use crate::cockpit::export_gate::HeldRows;
 use crate::cockpit::tree::{DoorRequest, ShellRefresh};
-use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason};
+use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason, TreeView};
 use camerata_ui::review_io::{RecordingWrites, ReviewApi};
 use camerata_ui::review_source::{
     FixtureReviewSource, ReviewSource, ReviewSourceError, SourceFuture, SourceWindow,
@@ -162,6 +162,8 @@ thread_local! {
     static WITH_TABLE: Cell<bool> = const { Cell::new(true) };
     /// Every event listener the screen has drawn, by render batch, in order.
     static LISTENERS: RefCell<Vec<Vec<(String, ElementId)>>> = const { RefCell::new(Vec::new()) };
+    /// The element each dynamic `id` attribute landed on, newest last.
+    static IDS: RefCell<Vec<(String, ElementId)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The export panel over the table, as the results screen mounts them: one provider line for the
@@ -232,6 +234,41 @@ fn note_listeners(m: &dioxus::dioxus_core::Mutations) {
     if !batch.is_empty() {
         LISTENERS.with(|l| l.borrow_mut().push(batch));
     }
+    IDS.with(|ids| {
+        let mut ids = ids.borrow_mut();
+        for e in &m.edits {
+            if let Mutation::SetAttribute {
+                name: "id",
+                value: dioxus::dioxus_core::AttributeValue::Text(text),
+                id,
+                ..
+            } = e
+            {
+                ids.push((text.clone(), *id));
+            }
+        }
+    });
+}
+
+/// The element the dynamic `id` landed on most recently.
+fn element(dom_id: &str) -> ElementId {
+    IDS.with(|ids| {
+        ids.borrow()
+            .iter()
+            .rev()
+            .find(|(t, _)| t == dom_id)
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("no element with id {dom_id}"))
+    })
+}
+
+fn press(vdom: &VirtualDom, dom_id: &str) {
+    send(
+        vdom,
+        "click",
+        element(dom_id),
+        Box::new(dioxus::html::SerializedMouseData::default()),
+    );
 }
 
 fn mount(gate: ExportGateView, with_table: bool) -> (VirtualDom, Server) {
@@ -243,6 +280,7 @@ fn mount(gate: ExportGateView, with_table: bool) -> (VirtualDom, Server) {
     SERVER.with(|s| *s.borrow_mut() = Some(server.clone()));
     WITH_TABLE.with(|w| w.set(with_table));
     LISTENERS.with(|l| l.borrow_mut().clear());
+    IDS.with(|l| l.borrow_mut().clear());
     let mut vdom = VirtualDom::new(app);
     note_listeners(&vdom.rebuild_to_vec());
     (vdom, server)
@@ -284,6 +322,14 @@ fn send(vdom: &VirtualDom, name: &str, id: ElementId, data: Box<dyn std::any::An
 /// The listeners drawn in the first render batch after the first one that has any of `name`: for
 /// the export line that is its buttons, in document order ("Show them", then "Open Review").
 fn line_buttons() -> Vec<ElementId> {
+    // The held work tree's fold button (#613) is drawn under the line, not in it.
+    let fold: Option<ElementId> = IDS.with(|ids| {
+        ids.borrow()
+            .iter()
+            .rev()
+            .find(|(t, _)| t == crate::cockpit::export_gate::HELD_FOLD_ID)
+            .map(|(_, id)| *id)
+    });
     LISTENERS.with(|l| {
         l.borrow()
             .iter()
@@ -292,7 +338,7 @@ fn line_buttons() -> Vec<ElementId> {
             .map(|batch| {
                 batch
                     .iter()
-                    .filter(|(n, _)| n == "click")
+                    .filter(|(n, id)| n == "click" && Some(*id) != fold)
                     .map(|(_, id)| *id)
                     .collect()
             })
@@ -1291,9 +1337,9 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
 
 // ── #613: the held work as one tree, Fix by Fix ────────────────────────────────────────────
 
-/// A gate holding rows in two rule groups of one rule of the fixture's tree, the first group in a
-/// Fix, and the rule group and Fix ids it names.
-async fn gate_in_the_tree() -> (ExportGateView, String, String, String, String) {
+/// A gate holding rows in two rule groups of one rule of the fixture's tree, all three in one Fix
+/// (keyed by site key), and that rule's label and the two rule group ids.
+async fn gate_in_the_tree() -> (ExportGateView, TreeView, String, String, String) {
     use camerata_api_types::review_view::TreeLevel;
     let tree = FixtureReviewSource::base()
         .tree()
@@ -1311,7 +1357,8 @@ async fn gate_in_the_tree() -> (ExportGateView, String, String, String, String) 
                     .count()
                     >= 2
         })
-        .expect("a rule with two rule groups");
+        .expect("a rule with two rule groups")
+        .clone();
     let subs: Vec<String> = tree
         .nodes
         .iter()
@@ -1320,48 +1367,49 @@ async fn gate_in_the_tree() -> (ExportGateView, String, String, String, String) 
         .take(2)
         .collect();
     let mut gate = ExportGateView::default();
+    let fix = "fix:0123456789ab".to_string();
     for (i, sub) in [&subs[0], &subs[0], &subs[1]].into_iter().enumerate() {
         let mut row = held_row(format!("acme-held-{i}"), i);
         row.node_id = sub.clone();
+        gate.fixes.insert(row.key.clone(), fix.clone());
         gate.held.push(row);
     }
-    let fix = "fix:0123456789ab".to_string();
-    gate.fixes.insert(subs[0].clone(), fix.clone());
-    (
-        gate,
-        rule.label.clone(),
-        subs[0].clone(),
-        subs[1].clone(),
-        fix,
-    )
+    (gate, tree, subs[0].clone(), subs[1].clone(), fix)
 }
 
-/// The tree's buttons in document order, each with its click listener: the listeners of the
-/// render batch that drew the open tree, paired with the tree's buttons in the page.
-fn tree_buttons(html: &str, batch: &[(String, ElementId)]) -> Vec<(String, ElementId)> {
-    let classes: Vec<String> = html
-        .match_indices("<button class=\"btn-edit-sm held-tree-")
-        .map(|(i, _)| {
-            let rest = &html[i + "<button class=\"".len()..];
-            rest[..rest.find('"').unwrap_or(0)].to_string()
-        })
-        .collect();
-    let ids: Vec<ElementId> = batch
-        .iter()
-        .filter(|(n, _)| n == "click")
-        .map(|(_, id)| *id)
-        .collect();
-    assert_eq!(
-        classes.len(),
-        ids.len(),
-        "one listener per tree button: {classes:?}"
-    );
-    classes.into_iter().zip(ids).collect()
+/// Press every collapsed node's expand button until the whole tree is drawn, as a reviewer opening
+/// each level would.
+async fn expand_everything(vdom: &mut VirtualDom, nodes: &[camerata_ui_core::held_tree::HeldNode]) {
+    fn paths(
+        nodes: &[camerata_ui_core::held_tree::HeldNode],
+        parent: Option<&str>,
+        out: &mut Vec<String>,
+    ) {
+        for n in nodes {
+            if n.level == camerata_ui_core::held_tree::HeldLevel::Row {
+                continue;
+            }
+            let path = parent.map_or_else(|| n.id.clone(), |p| format!("{p}\u{1f}{}", n.id));
+            out.push(path.clone());
+            paths(&n.children, Some(&path), out);
+        }
+    }
+    let mut all = Vec::new();
+    paths(nodes, None, &mut all);
+    for path in all {
+        press(
+            vdom,
+            &crate::cockpit::export_gate::held_button_id("toggle", &path),
+        );
+        pump(vdom, 20).await;
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn the_panel_lists_held_work_as_one_tree_and_each_fix_and_row_opens_in_review() {
-    let (gate, rule_label, group, other_group, fix) = gate_in_the_tree().await;
+    use camerata_ui_core::held_tree::held_tree;
+    let (gate, tree, group, other_group, fix) = gate_in_the_tree().await;
+    let nodes = held_tree(&gate, &tree);
     let (mut vdom, _) = mount(gate, false);
     pump(&mut vdom, 150).await;
     let html = rendered(&vdom);
@@ -1372,75 +1420,75 @@ async fn the_panel_lists_held_work_as_one_tree_and_each_fix_and_row_opens_in_rev
         "the held work tree: {html}"
     );
     assert!(html.contains("Held work by Fix (3)"), "{html}");
-    assert!(!html.contains("held-tree-go"), "folded: {html}");
+    assert!(!html.contains("held-tree-node"), "folded: {html}");
 
-    // The reviewer opens it (the real toggle of the disclosure).
-    let toggle = LISTENERS
-        .with(|l| {
-            l.borrow()
-                .iter()
-                .flatten()
-                .find(|(n, _)| n == "toggle")
-                .map(|(_, id)| *id)
-        })
-        .expect("the tree's disclosure");
-    let before = LISTENERS.with(|l| l.borrow().len());
-    send(
-        &vdom,
-        "toggle",
-        toggle,
-        Box::new(dioxus::html::SerializedToggleData {}),
-    );
+    // The reviewer opens it with its button: the Areas appear, and nothing below them yet.
+    press(&vdom, crate::cockpit::export_gate::HELD_FOLD_ID);
     pump(&mut vdom, 50).await;
     let html = rendered(&vdom);
-    let drawn: Vec<(String, ElementId)> =
-        LISTENERS.with(|l| l.borrow()[before..].iter().flatten().cloned().collect());
-    for level in ["Area: ", "Rule: ", "Rule group: ", "Fix: ", "Place: "] {
+    assert!(html.contains("Area: "), "{html}");
+    assert!(
+        !html.contains("Fix: "),
+        "a level below is drawn only once expanded: {html}"
+    );
+
+    // Every level, opened one by one: Area, Fix, Rule group, place, rows, with their counts.
+    expand_everything(&mut vdom, &nodes).await;
+    let html = rendered(&vdom);
+    for level in ["Area: ", "Fix: ", "Rule group: ", "Place: "] {
         assert!(html.contains(level), "the {level} level: {html}");
     }
     assert!(
-        html.contains(&format!(
-            "{rule_label}</span><span class=\"held-tree-count\"> (3 held)"
-        )),
-        "the rule counts its three held rows: {html}"
+        html.contains("Fix 0123456789ab</span><span class=\"held-tree-count\">3 held"),
+        "the Fix counts all three rows once, across its two rule groups: {html}"
     );
     assert!(
-        html.contains("Fix 0123456789ab</span><span class=\"held-tree-count\"> (2 held)"),
-        "{html}"
-    );
-    assert!(
-        html.contains("No Fix</span><span class=\"held-tree-count\"> (1 held)"),
-        "{html}"
+        !html.contains("Rule: "),
+        "no Rule level in the PO's order: {html}"
     );
     assert!(
         !html.contains("sub-group"),
         "the level is a Rule group: {html}"
     );
 
-    // The real buttons: every one the open tree drew is pressed, and each opens its place in
-    // Review: Open Fix the Fix, each Go to row its row.
-    let buttons = tree_buttons(&html, &drawn);
-    assert_eq!(
-        buttons.len(),
-        4,
-        "one Open Fix and three Go to row: {buttons:?}"
+    // Open Fix opens the first of its rule groups in Review; each Go to row opens its row.
+    let fix_path = format!("{}\u{1f}{fix}", nodes[0].id);
+    press(
+        &vdom,
+        &crate::cockpit::export_gate::held_button_id("openfix", &fix_path),
     );
-    let mut opened: Vec<Door> = Vec::new();
-    for (_, id) in &buttons {
+    pump(&mut vdom, 30).await;
+    assert_eq!(
+        probe().door.peek().clone(),
+        Some(Door::Node { id: group.clone() })
+    );
+    let mut opened = Vec::new();
+    fn rows(
+        nodes: &[camerata_ui_core::held_tree::HeldNode],
+        parent: Option<&str>,
+        out: &mut Vec<String>,
+    ) {
+        for n in nodes {
+            let path = parent.map_or_else(|| n.id.clone(), |p| format!("{p}\u{1f}{}", n.id));
+            if n.level == camerata_ui_core::held_tree::HeldLevel::Row {
+                out.push(path);
+            } else {
+                rows(&n.children, Some(&path), out);
+            }
+        }
+    }
+    let mut row_paths = Vec::new();
+    rows(&nodes, None, &mut row_paths);
+    assert_eq!(row_paths.len(), 3);
+    for path in &row_paths {
         poke(&vdom, || probe().door.set(None));
-        send(
+        press(
             &vdom,
-            "click",
-            *id,
-            Box::new(dioxus::html::SerializedMouseData::default()),
+            &crate::cockpit::export_gate::held_button_id("go", path),
         );
         pump(&mut vdom, 30).await;
         opened.extend(probe().door.peek().clone());
     }
-    assert!(
-        opened.contains(&Door::Node { id: fix.clone() }),
-        "{opened:?}"
-    );
     for (i, node) in [&group, &group, &other_group].into_iter().enumerate() {
         assert!(
             opened.contains(&Door::Site {
@@ -1451,5 +1499,10 @@ async fn the_panel_lists_held_work_as_one_tree_and_each_fix_and_row_opens_in_rev
             "row {i}: {opened:?}"
         );
     }
-    assert_eq!(opened.len(), 4, "every button opened one place: {opened:?}");
+
+    // Folding it again removes the levels.
+    press(&vdom, crate::cockpit::export_gate::HELD_FOLD_ID);
+    pump(&mut vdom, 50).await;
+    let html = rendered(&vdom);
+    assert!(!html.contains("held-tree-node"), "folded again: {html}");
 }

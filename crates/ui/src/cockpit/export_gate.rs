@@ -81,14 +81,23 @@ pub(crate) fn ExportGate(
     #[props(default)] on_open: Callback<Door>,
     children: Element,
 ) -> Element {
+    // A run that did not complete is refused as a client package whatever its rows (#582).
+    let incomplete = (!gate.incomplete_run.is_empty()).then(|| {
+        format!(
+            "This inspection did not run to completion, so a client package cannot be built: {}. \
+             Run it again.",
+            gate.incomplete_run.join("; ")
+        )
+    });
     let Some(line) = blocked_line(&gate, table_keys.as_ref()) else {
-        return rsx! { div { class: "export-clear", {children} } };
+        return rsx! {
+            if let Some(text) = incomplete {
+                p { class: "export-incomplete", role: "alert", "{text}" }
+            }
+            div { class: "export-clear", {children} }
+        };
     };
     let door = line.review_door.clone();
-    let held = tree
-        .as_ref()
-        .map(|t| held_tree(&gate, t))
-        .unwrap_or_default();
     rsx! {
         div { class: "export-blocked", role: "alert",
             p { class: "export-blocked-head", "{line.text}" }
@@ -107,36 +116,66 @@ pub(crate) fn ExportGate(
                 }
             }
         }
-        if !held.is_empty() {
-            HeldWorkTree { nodes: held, open: tree_open, on_open }
+        if let Some(text) = incomplete {
+            p { class: "export-incomplete", role: "alert", "{text}" }
+        }
+        if let Some(tree) = tree {
+            HeldWorkTree { gate, tree, open: tree_open, on_open }
         }
     }
 }
 
-/// The held work as ONE tree (#613): Area, Rule, Rule group, Fix, place, row, each with the count
-/// of held rows under it, so the reviewer works Fix by Fix. Folded under one summary line, so the
-/// panel stays one line until the reviewer opens it: the levels are drawn only once it is open.
-/// A Fix opens in Review; so does each row.
+/// The element id of the fold button of the held work tree.
+pub(crate) const HELD_FOLD_ID: &str = "held-work-fold";
+
+/// The element id of a node's expand button, a Fix's Open Fix button or a row's Go to row button.
+/// `path` is the node's own path in the tree (its ancestors' ids and its own), so ids are unique.
+pub(crate) fn held_button_id(kind: &str, path: &str) -> String {
+    format!("held-{kind}-{}", camerata_ui_core::tree::dom_token(path))
+}
+
+/// The held work as ONE tree (#613), in the PO's order: Area, Fix, Rule group, place, rows, each
+/// with the count of held rows under it, so the reviewer works Fix by Fix. Folded under one button
+/// so the panel stays one line until the reviewer opens it. The tree is built only while it is
+/// open (and again only when the gate or the review tree changes), and each node draws its
+/// children only once it is expanded, so a run of 30,000 held rows draws a handful of lines.
 #[component]
-fn HeldWorkTree(nodes: Vec<HeldNode>, open: bool, on_open: Callback<Door>) -> Element {
-    let total: usize = nodes.iter().map(|n| n.count).sum();
+fn HeldWorkTree(
+    gate: ExportGateView,
+    tree: TreeView,
+    open: bool,
+    on_open: Callback<Door>,
+) -> Element {
+    // The fold's state is the panel's own, set only by its button.
     let mut shown = use_signal(|| open);
+    let total = camerata_ui_core::tree::export::held_keys(&gate).len()
+        + gate.node_decisions_missing_members.len()
+        + gate.split_rules.len();
+    let nodes = use_memo(use_reactive((&gate, &tree), move |(gate, tree)| {
+        if shown() {
+            held_tree(&gate, &tree)
+        } else {
+            Vec::new()
+        }
+    }));
+    if total == 0 {
+        return rsx! {};
+    }
+    let is_open = shown();
+    let arrow = if is_open { "\u{25be}" } else { "\u{25b8}" };
     rsx! {
-        details {
-            class: "held-work-tree",
-            "data-test": "held-work-tree",
-            open: shown(),
-            ontoggle: move |_| {
-                let now = !*shown.peek();
-                shown.set(now);
-            },
-            summary { class: "held-work-summary",
-                "Held work by Fix ({camerata_ui_core::tree::thousands(total)})"
+        div { class: "held-work-tree", "data-test": "held-work-tree",
+            button {
+                class: "btn-edit-sm held-work-fold",
+                id: "{HELD_FOLD_ID}",
+                "aria-expanded": "{is_open}",
+                onclick: move |_| shown.set(!is_open),
+                "{arrow} Held work by Fix ({camerata_ui_core::tree::thousands(total)})"
             }
-            if shown() {
-                ul { class: "held-tree-level",
-                    for n in nodes {
-                        HeldTreeNode { node: n, on_open }
+            if is_open {
+                ul { class: "held-tree-level held-tree-top",
+                    for n in nodes() {
+                        HeldTreeNode { key: "{n.id}", path: n.id.clone(), node: n, expanded: open, on_open }
                     }
                 }
             }
@@ -145,7 +184,15 @@ fn HeldWorkTree(nodes: Vec<HeldNode>, open: bool, on_open: Callback<Door>) -> El
 }
 
 #[component]
-fn HeldTreeNode(node: HeldNode, on_open: Callback<Door>) -> Element {
+fn HeldTreeNode(
+    node: HeldNode,
+    /// The node's ancestors' ids and its own, joined: unique in the tree.
+    path: String,
+    /// Draw the node's children from the start (the gallery).
+    expanded: bool,
+    on_open: Callback<Door>,
+) -> Element {
+    let mut open = use_signal(|| expanded);
     let level = node.level.name();
     let class = format!(
         "held-tree-node held-tree-{}",
@@ -156,10 +203,11 @@ fn HeldTreeNode(node: HeldNode, on_open: Callback<Door>) -> Element {
         return rsx! {
             li { class: "{class}", "data-site": "{camerata_ui_core::tree::dom_token(&node.id)}",
                 span { class: "held-tree-label", "{node.label}" }
-                span { class: "held-tree-reason", " {node.reason} " }
+                span { class: "held-tree-reason", "{node.reason}" }
                 if let Some(door) = door {
                     button {
                         class: "btn-edit-sm held-tree-go",
+                        id: "{held_button_id(\"go\", &path)}",
                         onclick: move |_| on_open.call(door.clone()),
                         "Go to row"
                     }
@@ -167,25 +215,47 @@ fn HeldTreeNode(node: HeldNode, on_open: Callback<Door>) -> Element {
             }
         };
     }
-    let fix_door = (node.level == HeldLevel::Fix && !node.id.is_empty()).then(|| Door::Node {
-        id: node.id.clone(),
-    });
+    let is_open = open();
+    let arrow = if is_open { "\u{25be}" } else { "\u{25b8}" };
+    let fix_door = (node.level == HeldLevel::Fix)
+        .then(|| node.door.clone())
+        .flatten();
+    let also = (!node.also_areas.is_empty()).then(|| node.also_areas.join(", "));
     rsx! {
         li { class: "{class}",
+            button {
+                class: "btn-edit-sm held-tree-toggle",
+                id: "{held_button_id(\"toggle\", &path)}",
+                "aria-expanded": "{is_open}",
+                onclick: move |_| open.set(!is_open),
+                "{arrow}"
+            }
             span { class: "held-tree-level-name", "{level}: " }
             span { class: "held-tree-label", "{node.label}" }
-            span { class: "held-tree-count", " ({node.count_text()})" }
+            span { class: "held-tree-count", "{node.count_text()}" }
+            if let Some(also) = also {
+                span { class: "held-tree-also", "also in {also}" }
+            }
             if let Some(door) = fix_door {
-                " "
                 button {
                     class: "btn-edit-sm held-tree-open-fix",
+                    id: "{held_button_id(\"openfix\", &path)}",
+                    title: "{node.reason}",
                     onclick: move |_| on_open.call(door.clone()),
                     "Open Fix"
                 }
             }
-            ul { class: "held-tree-level",
-                for c in node.children {
-                    HeldTreeNode { node: c, on_open }
+            if is_open {
+                ul { class: "held-tree-level",
+                    for c in node.children {
+                        HeldTreeNode {
+                            key: "{c.id}",
+                            path: format!("{path}\u{1f}{}", c.id),
+                            node: c,
+                            expanded,
+                            on_open,
+                        }
+                    }
                 }
             }
         }

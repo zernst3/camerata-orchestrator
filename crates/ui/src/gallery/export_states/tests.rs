@@ -225,23 +225,26 @@ fn every_export_state_shows_the_help_button() {
     }
 }
 
-/// #613: the blocked states list the held work under the line as one tree, Fix by Fix, with the
-/// count of held rows at every level.
+/// #613: the blocked states list the held work under the line as one tree, in the PO's order (Area,
+/// Fix, Rule group, place, rows), with the count of held rows at every level. The gallery draws it
+/// open, every level expanded.
 #[test]
 fn export_blocked_lists_the_held_work_as_one_tree_by_fix() {
     let ds = dataset_base();
     let html = page("export/blocked");
     assert!(html.contains("data-test=\"held-work-tree\""), "{html}");
     let rows = camerata_ui_core::tree::export::held_keys(&ds.gate).len();
+    let others = ds.gate.node_decisions_missing_members.len() + ds.gate.split_rules.len();
     assert!(
-        html.contains(&format!("Held work by Fix ({rows})")),
-        "the tree counts every held row once: {html}"
+        html.contains(&format!("Held work by Fix ({})", rows + others)),
+        "the tree counts every hold once: {html}"
     );
-    for level in ["Area: ", "Rule: ", "Rule group: ", "Fix: ", "Place: "] {
+    for level in ["Area: ", "Fix: ", "Rule group: ", "Place: "] {
         assert!(html.contains(level), "{level}: {html}");
     }
     assert_eq!(
         html.matches("class=\"btn-edit-sm held-tree-go\"").count(),
-        rows
+        rows + others,
+        "one Go to row per held row and per other hold"
     );
 }
