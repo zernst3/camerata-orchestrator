@@ -14,7 +14,7 @@
 //! here we add:
 //!
 //! - [`JsCheckRunner`]   — lockfile-pinned `npm`/`pnpm`/`yarn` install + `npm run lint` + `npm run test`.
-//! - [`PythonCheckRunner`] — `.camerata-venv` isolation + lockfile-pinned `ruff check` + `pytest`.
+//! - [`PythonCheckRunner`]: `.camerata-venv` isolation + Camerata's pinned `ruff check` + `pytest`.
 //! - [`GoCheckRunner`]   — `gofmt -l` + `go vet` + `go test ./...`.
 //! - [`RubyCheckRunner`] — `Gemfile.lock`-pinned `bundle install` + `bundle exec rubocop` + `bundle exec rspec`/`rake test`.
 //! - [`JavaCheckRunner`] — wrapper-pinned `./mvnw -q verify` (Maven) or `./gradlew check` (Gradle).
@@ -65,6 +65,9 @@ use camerata_liveness::HeartbeatFn;
 
 use crate::diagnostics_for;
 use crate::subprocess::{run_command, CommandOutput};
+
+mod ruff_provider;
+pub use ruff_provider::{set_ruff_provider, RuffFuture, RuffProvider, NO_RUFF_PROVIDER};
 
 /// Directory names pruned while walking a worktree for manifests. These are
 /// build outputs, vendored deps, VCS metadata, and virtualenvs — scanning them
@@ -389,12 +392,15 @@ impl CheckRunner for JsCheckRunner {
 ///    - `requirements.txt` → `.camerata-venv/bin/pip install -r requirements.txt`
 ///    - `pyproject.toml` or `setup.py` → `.camerata-venv/bin/pip install -e .`
 ///    - No manifest → `Err` (fail closed; nothing to install)
-/// 3. Runs ruff from the venv: `.camerata-venv/bin/ruff check .`
+/// 3. Runs Camerata's pinned ruff by its absolute path (#587, [`set_ruff_provider`]):
+///    `<tooling>/.../ruff check .`
 /// 4. Runs pytest from the venv: `.camerata-venv/bin/pytest`
 ///
-/// If venv creation or install fails, returns `Err` (fail closed).
+/// If venv creation or install fails, or ruff cannot be provisioned, returns `Err` (fail closed).
 ///
-/// No global `ruff` or `pytest` binary is used — only the venv-local ones.
+/// No global `ruff` or `pytest` binary is used: ruff is Camerata's provisioned one and pytest
+/// the venv-local one. A `ruff` the repository's own dependencies install into the venv is not
+/// run.
 ///
 /// # Liveness / heartbeat (Phase 1b)
 ///
@@ -558,9 +564,13 @@ impl CheckRunner for PythonCheckRunner {
         // Step 3: install deps from the repo's manifest into the venv.
         self.install_deps(worktree, &manifest).await?;
 
-        // Step 4: run ruff + pytest from the venv's bin/ — NEVER the global ones.
+        // Step 4: run Camerata's provisioned ruff (#587) and the venv's pytest, NEVER the global
+        // ones.
         let venv_bin = worktree.join(".camerata-venv").join("bin");
-        let ruff = venv_bin.join("ruff").to_string_lossy().into_owned();
+        let ruff = ruff_provider::provisioned_ruff()
+            .await?
+            .to_string_lossy()
+            .into_owned();
         let pytest = venv_bin.join("pytest").to_string_lossy().into_owned();
 
         let mut outcome = CheckOutcome::clean();

@@ -147,7 +147,9 @@ pub async fn run_scan_tools<'r>(
     // True when the scan covers more than one repo. The job's tool progress is then keyed by
     // repo and tool, so one repo's result for a tool is never written over another's.
     multi_repo: bool,
-) -> (Vec<Finding>, Vec<CoverageNote>, HashSet<&'static str>) {
+    // Where the pinned tools live and where a missing one is downloaded from.
+    tools: &crate::pinned_tools::ToolEnv,
+) -> Result<ScanToolsOutcome, ToolProvisioningStop> {
     let progress_key = |tool: &str| crate::jobs::progress_tool_key(repo, tool, multi_repo);
     let (by_tool, ungrouped) = group_by_tool(selected, lookup, present_languages);
     let attempted: HashSet<&'static str> = by_tool.keys().map(|t| t.name()).collect();
@@ -205,8 +207,16 @@ pub async fn run_scan_tools<'r>(
         if let Some((jstore, jid)) = progress {
             jstore.det_tool_running(jid, &progress_key(tool.name()));
         }
-        let produced = match run_one_tool(repo, dir, tool, &rules, lookup, on_progress.clone())
-            .await
+        let produced = match run_one_tool(
+            repo,
+            dir,
+            tool,
+            &rules,
+            lookup,
+            on_progress.clone(),
+            tools,
+        )
+        .await
         {
             Ok((mut fs, mut gaps)) => {
                 let n = fs.len();
@@ -217,6 +227,16 @@ pub async fn run_scan_tools<'r>(
                 // `run_one_tool`'s doc comment.
                 coverage_notes.append(&mut gaps);
                 n
+            }
+            Err(e) if e.downcast_ref::<ProvisioningFailed>().is_some() => {
+                if let Some((jstore, jid)) = progress {
+                    jstore.det_tool_done(jid, &progress_key(tool.name()), 0);
+                }
+                return Err(ToolProvisioningStop {
+                    repo: repo.to_string(),
+                    tool: tool.name(),
+                    reason: e.to_string(),
+                });
             }
             Err(e) => {
                 coverage_notes.push(CoverageNote {
@@ -245,9 +265,14 @@ pub async fn run_scan_tools<'r>(
         }
     }
 
-    (findings, coverage_notes, attempted)
+    Ok((findings, coverage_notes, attempted))
 }
 
+/// What [`run_scan_tools`] returns for one repo: `(findings, coverage_notes, attempted_tools)`.
+pub type ScanToolsOutcome = (Vec<Finding>, Vec<CoverageNote>, HashSet<&'static str>);
+
+#[cfg(test)]
+mod provisioned_tools_tests;
 #[cfg(test)]
 mod redaction_tests;
 

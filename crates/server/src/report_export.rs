@@ -2787,14 +2787,20 @@ tokio::task_local! {
     pub(crate) static TYPST_PROGRAM: std::path::PathBuf;
 }
 
-/// The `typst` executable to run: the task-local test override if one is scoped, else `typst`
-/// from `PATH`.
-fn typst_program() -> std::ffi::OsString {
+/// The `typst` to run: the task-local test override if one is scoped, else the pinned Typst
+/// Camerata provisions into its tooling folder, by its absolute path (#587,
+/// [`crate::pinned_tools::typst`]). Never a `typst` from the user's `PATH`.
+async fn typst_program() -> anyhow::Result<crate::pinned_tools::TypstCommand> {
     #[cfg(test)]
     if let Ok(p) = TYPST_PROGRAM.try_with(|p| p.clone()) {
-        return p.into_os_string();
+        return Ok(crate::pinned_tools::TypstCommand {
+            program: p.into_os_string(),
+            path_env: None,
+        });
     }
-    "typst".into()
+    crate::pinned_tools::typst_for_report()
+        .await
+        .map_err(anyhow::Error::msg)
 }
 
 /// The files the template reads besides `data.json`, written next to it for every compile: the
@@ -2854,8 +2860,8 @@ enum FontSources {
 /// Compile `data_json` (from [`render_data_json`]) into a PDF via a bundled Typst template.
 /// Self-contained: the template
 /// text is embedded in the binary (`include_str!`), so no external file needs to ship
-/// alongside the server. Fails soft with an actionable message when `typst` isn't on PATH
-/// (matches the dep-audit coverage-note tone: name the tool, name the fix).
+/// alongside the server. Typst itself is the pinned one Camerata provisions (#587); when it cannot
+/// be provisioned the compile fails with the reason, naming the tool.
 ///
 /// Runs `typst compile report.typ report.pdf --root <tmpdir>` in a scratch temp dir (RAII
 /// cleanup on drop) with a time budget that scales with the report (see [`typst_timeout`]),
@@ -2964,7 +2970,11 @@ async fn run_typst_within(
             .with_context(|| format!("could not write {name}"))?;
     }
 
-    let mut cmd = tokio::process::Command::new(typst_program());
+    let typst = typst_program().await?;
+    let mut cmd = tokio::process::Command::new(&typst.program);
+    if let Some(path) = &typst.path_env {
+        cmd.env("PATH", path);
+    }
     cmd.current_dir(tmp.path())
         .arg("compile")
         .arg("report.typ")
@@ -3005,7 +3015,10 @@ async fn run_typst_within(
     let output = match tokio::time::timeout(allowed, cmd.output()).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            anyhow::bail!("Install Typst: brew install typst");
+            anyhow::bail!(
+                "could not start Typst ({}): it was not found",
+                std::path::Path::new(&typst.program).display()
+            );
         }
         Ok(Err(e)) => return Err(anyhow::Error::new(e).context("could not run typst")),
         Err(_elapsed) => anyhow::bail!(typst_timeout_message(pdf_site_count(data_json), allowed)),
