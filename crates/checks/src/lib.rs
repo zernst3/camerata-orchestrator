@@ -59,6 +59,9 @@
 /// `camerata_server::onboard::audit_repos` and the Layer-2 gate by [`NativeArchCheckRunner`].
 pub mod arch_checker;
 
+/// A repository path made safe for gitoxide when the process's current folder is gone (#587).
+pub mod repo_path;
+
 /// `.camerata/architecture.toml` — the operator-authored boundary-map config (Pass 4b-1, D1).
 /// Schema + loader (both worktree-path and `RepoView`-file-slice variants) + layer
 /// classification + static config diagnostics. See

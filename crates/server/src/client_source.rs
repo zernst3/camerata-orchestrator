@@ -32,6 +32,7 @@ use axum::Json;
 pub mod delete;
 pub mod delete_project;
 pub mod git;
+pub mod git_requirement;
 pub mod guard;
 pub mod handlers;
 pub mod ops;
@@ -45,6 +46,8 @@ pub mod resolution;
 pub mod status;
 pub mod storage;
 
+#[cfg(test)]
+mod current_folder_tests;
 #[cfg(test)]
 mod delete_tests;
 #[cfg(test)]
@@ -60,7 +63,11 @@ mod read_tests;
 #[cfg(test)]
 mod readiness_tests;
 #[cfg(test)]
+mod refetch_no_git_tests;
+#[cfg(test)]
 mod refetch_tests;
+#[cfg(test)]
+mod rescan_diff_tests;
 #[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]

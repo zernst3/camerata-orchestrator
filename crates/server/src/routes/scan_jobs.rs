@@ -809,7 +809,7 @@ pub(crate) fn staged_for_scan(
         Ok(ex) => {
             let langs = crate::scan_tools::languages_from_files(&ex.files);
             let staged = crate::scan_mirror::code_tool_paths(&ex, dir, scope);
-            (langs, ex.files, Ok(staged))
+            (langs, ex.files, staged)
         }
         Err(e) => (
             Default::default(),

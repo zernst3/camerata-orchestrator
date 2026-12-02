@@ -701,18 +701,14 @@ impl std::fmt::Display for OriginError {
 /// The GitHub `owner/repo` of a local checkout's `origin` remote, with a typed reason on
 /// failure. [`detect_remote_repo`] is this with the error rendered to its message.
 pub async fn detect_origin(path: &Path) -> Result<String, OriginError> {
-    let out = git(Some(path), &["config", "--get", "remote.origin.url"])
-        .await
-        .map_err(|e| OriginError::GitUnavailable(e.to_string()))?;
-    if !out.status.success() {
-        let stderr = stderr_of(&out);
-        return Err(if stderr.is_empty() {
-            OriginError::NoRemote
-        } else {
-            OriginError::Git(stderr)
-        });
-    }
-    let url = String::from_utf8_lossy(&out.stdout);
+    // Read in process through gitoxide, so no system git is needed (#587).
+    let dir = path.to_path_buf();
+    let url =
+        tokio::task::spawn_blocking(move || crate::client_source::git::origin_url_blocking(&dir))
+            .await
+            .map_err(|e| OriginError::Git(format!("the origin read stopped: {e}")))?
+            .map_err(OriginError::Git)?
+            .ok_or(OriginError::NoRemote)?;
     parse_owner_repo(&url).ok_or_else(|| OriginError::NotGithub {
         url: url.trim().to_string(),
     })

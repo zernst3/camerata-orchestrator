@@ -62,6 +62,14 @@ tar = "0.4"
 # unpacking the pinned Typst needs no `xz` program on the machine.
 lzma-rs = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+# The re-fetch's clone, remote probe and commit fetch run through gitoxide, so they need no git on
+# the user's machine (#587; client_source/remote.rs). Its HTTPS client is reqwest 0.13 (gix pins
+# that major), built with rustls and NO crypto provider of its own: remote.rs installs rustls'
+# ring provider, the one the 0.12 client above already compiles, so no second TLS stack (and no
+# aws-lc C build) comes in. Certificates are checked against the operating system's trust store.
+gix = { workspace = true, features = ["blocking-http-transport-reqwest", "worktree-mutation"] }
+reqwest-gix = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # Arm: the GitHub Contents API requires file content base64-encoded.
 base64 = "0.22"
 # Timestamps for suppression/baseline provenance (accepted_at).

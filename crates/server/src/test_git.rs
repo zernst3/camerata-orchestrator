@@ -114,6 +114,35 @@ pub fn clone_as(url: &str, dest: &Path, origin_url: &str) -> String {
     git(dest, &["rev-parse", "HEAD"])
 }
 
+/// Git configuration isolated for an agreement test (#587): gitoxide in this process and every
+/// system git the test starts read no system or global configuration (no identity, no global
+/// excludes file, no filter the machine set up), so the comparison gives the same answer on
+/// every machine. Hold the returned guards for the test's length; the test must be
+/// `#[serial_test::serial(process_env)]`.
+#[cfg(test)]
+pub fn isolated_git_config() -> (tempfile::TempDir, Vec<camerata_test_env::EnvGuard>) {
+    use camerata_test_env::EnvGuard;
+    let home = tempfile::TempDir::new().expect("an empty home");
+    let mut guards = vec![
+        EnvGuard::set("HOME", home.path()),
+        EnvGuard::set("XDG_CONFIG_HOME", home.path().join(".config")),
+        EnvGuard::set("GIT_CONFIG_NOSYSTEM", "1"),
+        EnvGuard::set("GIT_CONFIG_GLOBAL", home.path().join(".gitconfig")),
+    ];
+    for (key, _) in std::env::vars_os() {
+        let key = key.to_string_lossy().into_owned();
+        if key.starts_with("GIT_CONFIG_COUNT")
+            || key.starts_with("GIT_CONFIG_KEY_")
+            || key.starts_with("GIT_CONFIG_VALUE_")
+            || key.starts_with("GIT_AUTHOR_")
+            || key.starts_with("GIT_COMMITTER_")
+        {
+            guards.push(EnvGuard::remove(&key));
+        }
+    }
+    (home, guards)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
