@@ -2062,6 +2062,8 @@ pub fn build_report_json_with_counts(
             Vec::new()
         },
     });
+    // The version and both dates, from the one source the README and the manifest read (#720).
+    let dates = version_dates(report);
     let cover = CoverJson {
         repos: report.repos.clone(),
         files_scanned: report.files_scanned,
@@ -2085,8 +2087,9 @@ pub fn build_report_json_with_counts(
             .scanned_with
             .as_ref()
             .and_then(crate::onboard::ScanBuild::pdf_sentence),
-        // The SCAN time, not the wall clock at serialization — see `generated_at_label`.
-        generated_at: generated_at_label(&report.provenance),
+        // The SCAN time, not the wall clock at serialization (see `generated_at_label`). The
+        // cover prints it as the inspection date (#720).
+        generated_at: dates.inspection_date.clone(),
         client_name: clean_client_name(&opts.client_name),
         project_title: opts.project_title.clone(),
         // `build_report_json` stays pure/no-I/O (per its own doc comment): it does NOT read
@@ -2103,6 +2106,13 @@ pub fn build_report_json_with_counts(
         strip: counts_prose::cover_strip(counts),
         incremental_note: report.ledger.incremental().map(incremental_cover_note),
         internal_incomplete: internal_incomplete_marking(report, opts),
+        replaces_note: report
+            .ledger
+            .rerun()
+            .and_then(|r| r.version.as_ref())
+            .map(replaces_cover_note),
+        report_version: dates.number,
+        version_dated: dates.dated,
     };
 
     // ── Methodology (M4: ported from the better sample copy, no dashes per S12) ────────
@@ -3129,6 +3139,9 @@ mod method_truth_tests;
 
 #[cfg(test)]
 mod fn_batch_c_incremental_tests;
+
+#[cfg(test)]
+mod report_version_tests;
 
 #[cfg(test)]
 mod fn_batch_c_sites_tests;

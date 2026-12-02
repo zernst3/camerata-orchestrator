@@ -851,6 +851,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         engine_version: engine_version(),
         pin: None,
         reruns: Vec::new(),
+        released_seal: None,
         restarted_from: None,
         project_key: project.to_string(),
         repos: vec![RepoRecord {
@@ -3504,6 +3505,35 @@ fn pinned_record() -> (
     let id = store.run_id();
     drop(store);
     (s, g, repo, read_record(&id).unwrap())
+}
+
+/// #646 round 3: a run that released a package (its `released_seal` is set) is neither resumed
+/// nor rerun, whatever state it ended in, so an export can never write over the released file.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_that_released_a_package_is_neither_resumed_nor_rerun() {
+    let (_s, _g, _repo, mut record) = pinned_record();
+    record.released_seal = Some("a".repeat(64));
+    let now = record.pin.as_ref().unwrap().build.clone();
+    for rerun in [false, true] {
+        let check = ResumeCheck {
+            record: &record,
+            ai_scan_key: &record.ai_scan_key,
+            models: &record.models,
+            trees: Vec::new(),
+            build: &now,
+            corpus_version: None,
+        };
+        let why = match if rerun {
+            check_rerun(&check)
+        } else {
+            check_resume(&check)
+        } {
+            Err(RunStoreError::Refused(why)) => why,
+            other => panic!("rerun={rerun}: expected a refusal, got {other:?}"),
+        };
+        assert!(why.contains("--recheck-saved"), "{why}");
+    }
 }
 
 #[test]
