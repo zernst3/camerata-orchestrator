@@ -696,6 +696,64 @@ async fn the_judge_fits_what_the_engine_could_not_and_records_reason_model_and_e
     assert!(report.failed_passes.is_empty());
 }
 
+/// #584: the judge's calls join the run's record of model stages, the one the client list reads,
+/// beside the scan's own stages.
+#[tokio::test]
+async fn the_judge_adds_its_model_to_the_runs_model_stages() {
+    let mut report = report_of(judged_rows());
+    let scan = crate::stage_models::RecordedStageModels::from_telemetry(&{
+        let meter = crate::stage_telemetry::StageMeter::default();
+        meter.record(
+            crate::stage_telemetry::Stage::ScanPass,
+            &LlmResponse {
+                reported_model: None,
+                cli_cost_usd: None,
+                elapsed_ms: Some(10),
+                text: String::new(),
+                model: "claude-opus-5-5".to_string(),
+                backend: "api".to_string(),
+                cost_usd: Some(0.01),
+                input_tokens: Some(100),
+                output_tokens: Some(10),
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+                or_cache_discount: None,
+                truncated: false,
+            },
+        );
+        meter.snapshot(400)
+    });
+    report.ledger.record_model_stages(scan);
+    let llm = Scripted::fitting("ARCH-UNBOUNDED-QUERY-1");
+    judge(&mut report, &llm, &standard_library(), &[]).await;
+    let recorded = report.ledger.model_stages().expect("the run's record");
+    assert!(!recorded.partial);
+    let fit = recorded
+        .stage(crate::stage_telemetry::Stage::RuleFit)
+        .expect("the rule fit judge is recorded");
+    assert_eq!(fit.models.get("claude-sonnet-5-5").copied(), Some(1));
+    assert!(recorded
+        .stage(crate::stage_telemetry::Stage::ScanPass)
+        .is_some());
+}
+
+/// A run saved before the record existed gets a partial one, holding the judge's stage.
+#[tokio::test]
+async fn the_judge_on_an_older_run_starts_a_partial_record() {
+    let mut report = report_of(judged_rows());
+    assert!(report.ledger.model_stages().is_none());
+    let llm = Scripted::fitting("ARCH-UNBOUNDED-QUERY-1");
+    judge(&mut report, &llm, &standard_library(), &[]).await;
+    let recorded = report.ledger.model_stages().expect("a partial record");
+    assert!(recorded.partial);
+    assert_eq!(
+        recorded
+            .stage(crate::stage_telemetry::Stage::RuleFit)
+            .map(|s| s.models.get("claude-sonnet-5-5").copied()),
+        Some(Some(1))
+    );
+}
+
 /// Recorded decisions, a no fit included, are reused: a second run asks nothing.
 #[tokio::test]
 async fn recorded_decisions_are_reused_with_zero_calls() {

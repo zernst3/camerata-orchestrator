@@ -507,6 +507,7 @@ fn audit_zip_with_home(
     let mut manifest_problems = verify_manifest(&entries);
     if !allow_incomplete {
         manifest_problems.extend(incomplete_run_problems(&entries));
+        manifest_problems.extend(cli_stage_problems(&entries));
     }
     report.record(CheckId::Manifest, manifest_problems);
     report.record(
@@ -574,6 +575,42 @@ fn incomplete_run_problems(entries: &std::collections::BTreeMap<String, Vec<u8>>
         }
     }
     problems
+}
+
+/// The client lock over the run's model stages (#584, PO ruling 2026-12-01): client projects
+/// run on the Anthropic API alone, so a client package never lists a stage that ran through the
+/// Claude CLI. One that would records a run that broke the lock: it is refused and the line is
+/// never printed for a client. Only an internal package may carry such a stage. Reads the stage
+/// list in `json/inspection.json` (`provenance.model_stages`), the same list the PDF and the
+/// workbook print.
+fn cli_stage_problems(entries: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<Problem> {
+    let Some(findings) = entries
+        .get(INSPECTION_JSON)
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+    else {
+        return Vec::new();
+    };
+    let stages = findings["provenance"]["model_stages"]["stages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    stages
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s["cli"].as_bool() == Some(true))
+        .map(|(i, s)| {
+            Problem::new(
+                INSPECTION_JSON,
+                format!("provenance.model_stages.stages[{i}]"),
+                format!(
+                    "the {} stage ran through the Claude CLI; a client engagement runs on the \
+                     Anthropic API alone (client lock), so this package is not for a client",
+                    s["label"].as_str().unwrap_or("unnamed")
+                ),
+                None,
+            )
+        })
+        .collect()
 }
 
 /// The secrets check over every archive member, by kind, and over the member NAMES.
@@ -1034,3 +1071,6 @@ pub(crate) fn cover_version_problems(
         .unwrap_or(serde_json::Value::Null);
     version_date_problems(data_json, &manifest)
 }
+
+#[cfg(test)]
+mod cli_stage_tests;

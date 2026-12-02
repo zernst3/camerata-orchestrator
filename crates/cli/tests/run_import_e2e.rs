@@ -32,6 +32,8 @@ fn folders() -> Folders {
 
 fn camerata(f: &Folders, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_camerata"))
+        // No test downloads (#587): every Camerata binary a test starts runs offline.
+        .env("CAMERATA_OFFLINE", "1")
         .current_dir(f.state.parent().unwrap())
         .env("CAMERATA_STATE_DIR", &f.state)
         .env("CAMERATA_DATA_DIR", &f.data)

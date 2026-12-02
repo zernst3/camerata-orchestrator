@@ -1,0 +1,552 @@
+{
+  "older_run": {
+    "repos": [
+      "owner/repo"
+    ],
+    "stacks": [],
+    "files_scanned": 10,
+    "test_file_count": 0,
+    "files_excluded": 2,
+    "excluded_noise_lines": null,
+    "code_chars": 5000,
+    "code_lines": 400,
+    "code_lines_by_language": [
+      {
+        "language": "TypeScript",
+        "lines": 300
+      },
+      {
+        "language": "Rust",
+        "lines": 100
+      }
+    ],
+    "excluded_mechanical_rules": [],
+    "findings": [
+      {
+        "repo": "owner/repo",
+        "path": "src/db.rs",
+        "line": 3,
+        "rule_id": "SEC-1",
+        "severity": "high",
+        "snippet": "snippet-3",
+        "detail": "detail for SEC-1",
+        "status": "active",
+        "also_matches": [],
+        "preview": false,
+        "preview_tool": null,
+        "in_test": false,
+        "needs_review": false,
+        "confidence": null,
+        "effort": null,
+        "category": null,
+        "located": true,
+        "captures": {},
+        "evaluated_option_id": null,
+        "also_locations": [],
+        "fix_specific": "Use the shared query builder in src/db.rs.",
+        "calibration_rationale": null,
+        "could_be_intentional": false,
+        "site_key": ""
+      }
+    ],
+    "proposed_rules": [],
+    "gated": false,
+    "blocked": false,
+    "ai_blocked_reason": null,
+    "ai_error": null,
+    "message": null,
+    "actual_usage": null,
+    "deep": null,
+    "coverage_notes": [],
+    "provenance": {
+      "audited_refs": [
+        {
+          "repo": "owner/repo",
+          "sha": "abcdef1234567890",
+          "branch": "main",
+          "dirty": false,
+          "origin_url": null,
+          "default_branch": null
+        }
+      ],
+      "audit_model": "acme-old-scan-model",
+      "calibration_model": "acme-old-cal-model",
+      "group_review_model": "acme-old-review-model",
+      "clone_judge_model": null,
+      "mode": "parallel",
+      "thorough": false,
+      "deep": false,
+      "rules_fingerprint": "fp",
+      "audited_rule_ids": [
+        "SEC-1"
+      ],
+      "camerata_version": "0.0.0-test",
+      "osv_scanner_version": "1.9.0",
+      "vulnerability_data": null,
+      "started_at": "2026-07-23T00:00:00Z",
+      "finished_at": "2026-07-23T00:05:00Z",
+      "model_sessions": []
+    },
+    "recommendations": {},
+    "recommendations_by_repo": [],
+    "conventions": [],
+    "patterns_across_services": {
+      "repos": [],
+      "rows": [],
+      "themes": []
+    },
+    "volume_by_repo": [],
+    "repos_not_inspected": [],
+    "failed_passes": [],
+    "run_id": null,
+    "tree": null,
+    "discarded": [],
+    "ledger": {
+      "rules": [],
+      "stages": [],
+      "not_a_problem_notes": [],
+      "input": {
+        "files_scanned": 0,
+        "files_excluded": 0,
+        "code_chars": 0,
+        "engine_artifacts_admitted": 0,
+        "audit_model": null,
+        "skipped_files": [],
+        "skipped_beyond_cap_total": 0,
+        "skipped_totals": {
+          "oversize": 0,
+          "beyond_file_cap": 0,
+          "not_text": 0,
+          "excluded_by_agreement": 0,
+          "long_line": 0,
+          "generated": 0,
+          "generated_unsearched": 0,
+          "not_inspected_type": 0,
+          "not_inspected_versions_only": 0,
+          "symlink": 0,
+          "name_not_text": 0,
+          "excluded_never_read": 0,
+          "secret_search_ran": false,
+          "secret_searched": 0,
+          "secret_over_ceiling": 0,
+          "secret_oversize_not_text": 0,
+          "secret_over_budget": 0
+        },
+        "file_cap_hits": []
+      },
+      "path_hygiene": {
+        "rows_total": 0,
+        "absolute": 0,
+        "backslash": 0,
+        "prose": 0,
+        "worst_example": null,
+        "offending_rows": 0
+      },
+      "evidence": {
+        "checked": 0,
+        "verified": 0,
+        "unverified": 0,
+        "exempt": 0,
+        "site_checked": 0,
+        "site_exempt": 0,
+        "site_verified": 0,
+        "site_unverified": 0
+      },
+      "content": {
+        "rows_seen": 0,
+        "held": 0,
+        "wording_flags": 0
+      },
+      "discarded": {
+        "by_reason": {}
+      },
+      "escalation": null,
+      "fix_merge": null,
+      "group_review": null,
+      "stage_telemetry": {
+        "counted_lines": 400,
+        "stages": [
+          {
+            "stage": "calibration",
+            "usage": {
+              "calls": 1,
+              "input_tokens": 100,
+              "output_tokens": 10,
+              "cache_read_input_tokens": 0,
+              "cache_creation_input_tokens": 0,
+              "cost_usd": 0.01,
+              "cost_reported_calls": 1,
+              "wasted_calls": 0,
+              "wasted_input_tokens": 0,
+              "wasted_output_tokens": 0,
+              "wasted_cost_usd": 0.0,
+              "models": {
+                "acme-old-cal-model": 1
+              },
+              "cache_miss_turns": 0,
+              "busy_ms": 10,
+              "wasted_busy_ms": 0,
+              "first_call_unix_ms": 1796069133315,
+              "last_call_unix_ms": 1796069133325,
+              "batch_wait_ms": 0,
+              "failed_busy_ms": 0
+            }
+          },
+          {
+            "stage": "group_review",
+            "usage": {
+              "calls": 1,
+              "input_tokens": 100,
+              "output_tokens": 10,
+              "cache_read_input_tokens": 0,
+              "cache_creation_input_tokens": 0,
+              "cost_usd": 0.01,
+              "cost_reported_calls": 1,
+              "wasted_calls": 0,
+              "wasted_input_tokens": 0,
+              "wasted_output_tokens": 0,
+              "wasted_cost_usd": 0.0,
+              "models": {
+                "acme-old-review-model": 1
+              },
+              "cache_miss_turns": 0,
+              "busy_ms": 10,
+              "wasted_busy_ms": 0,
+              "first_call_unix_ms": 1796069133315,
+              "last_call_unix_ms": 1796069133325,
+              "batch_wait_ms": 0,
+              "failed_busy_ms": 0
+            }
+          },
+          {
+            "stage": "fix_generation",
+            "usage": {
+              "calls": 1,
+              "input_tokens": 100,
+              "output_tokens": 10,
+              "cache_read_input_tokens": 0,
+              "cache_creation_input_tokens": 0,
+              "cost_usd": 0.01,
+              "cost_reported_calls": 1,
+              "wasted_calls": 0,
+              "wasted_input_tokens": 0,
+              "wasted_output_tokens": 0,
+              "wasted_cost_usd": 0.0,
+              "models": {
+                "acme-old-fix-model": 1
+              },
+              "cache_miss_turns": 0,
+              "busy_ms": 10,
+              "wasted_busy_ms": 0,
+              "first_call_unix_ms": 1796069133315,
+              "last_call_unix_ms": 1796069133325,
+              "batch_wait_ms": 0,
+              "failed_busy_ms": 0
+            }
+          },
+          {
+            "stage": "finder",
+            "usage": {
+              "calls": 1,
+              "input_tokens": 100,
+              "output_tokens": 10,
+              "cache_read_input_tokens": 0,
+              "cache_creation_input_tokens": 0,
+              "cost_usd": 0.01,
+              "cost_reported_calls": 1,
+              "wasted_calls": 0,
+              "wasted_input_tokens": 0,
+              "wasted_output_tokens": 0,
+              "wasted_cost_usd": 0.0,
+              "models": {
+                "acme-old-scan-model": 1
+              },
+              "cache_miss_turns": 0,
+              "busy_ms": 10,
+              "wasted_busy_ms": 0,
+              "first_call_unix_ms": 1796069133314,
+              "last_call_unix_ms": 1796069133324,
+              "batch_wait_ms": 0,
+              "failed_busy_ms": 0
+            }
+          }
+        ],
+        "efficiency": null,
+        "fix_outcome": null,
+        "routing": null,
+        "candidates": null,
+        "detail_rejections": null,
+        "review_flags": null,
+        "repo_maps": null
+      },
+      "ai_key": null,
+      "efficiency": null,
+      "cost_cap": null,
+      "outage": null,
+      "engagement": null,
+      "audited_dependency_files": [],
+      "incremental": null,
+      "client_suppressions_found": 0,
+      "rule_scopes": {},
+      "runner_notes": [],
+      "duplicate_checks": {
+        "pairs": [
+          {
+            "key_a": "a",
+            "key_b": "b",
+            "fix_a": "F1",
+            "fix_b": "F2",
+            "verdict": "different",
+            "reason": "two different flaws",
+            "model": "acme-old-small-model"
+          }
+        ]
+      }
+    }
+  },
+  "recorded_run": {
+    "repos": [
+      "owner/repo"
+    ],
+    "stacks": [],
+    "files_scanned": 10,
+    "test_file_count": 0,
+    "files_excluded": 2,
+    "excluded_noise_lines": null,
+    "code_chars": 5000,
+    "code_lines": 400,
+    "code_lines_by_language": [
+      {
+        "language": "TypeScript",
+        "lines": 300
+      },
+      {
+        "language": "Rust",
+        "lines": 100
+      }
+    ],
+    "excluded_mechanical_rules": [],
+    "findings": [
+      {
+        "repo": "owner/repo",
+        "path": "src/db.rs",
+        "line": 3,
+        "rule_id": "SEC-1",
+        "severity": "high",
+        "snippet": "snippet-3",
+        "detail": "detail for SEC-1",
+        "status": "active",
+        "also_matches": [],
+        "preview": false,
+        "preview_tool": null,
+        "in_test": false,
+        "needs_review": false,
+        "confidence": null,
+        "effort": null,
+        "category": null,
+        "located": true,
+        "captures": {},
+        "evaluated_option_id": null,
+        "also_locations": [],
+        "fix_specific": null,
+        "calibration_rationale": null,
+        "could_be_intentional": false,
+        "site_key": ""
+      }
+    ],
+    "proposed_rules": [],
+    "gated": false,
+    "blocked": false,
+    "ai_blocked_reason": null,
+    "ai_error": null,
+    "message": null,
+    "actual_usage": null,
+    "deep": null,
+    "coverage_notes": [],
+    "provenance": {
+      "audited_refs": [
+        {
+          "repo": "owner/repo",
+          "sha": "abcdef1234567890",
+          "branch": "main",
+          "dirty": false,
+          "origin_url": null,
+          "default_branch": null
+        }
+      ],
+      "audit_model": "test-model",
+      "calibration_model": "test-cal-model",
+      "group_review_model": null,
+      "clone_judge_model": null,
+      "mode": "parallel",
+      "thorough": false,
+      "deep": false,
+      "rules_fingerprint": "fp",
+      "audited_rule_ids": [
+        "SEC-1"
+      ],
+      "camerata_version": "0.0.0-test",
+      "osv_scanner_version": "1.9.0",
+      "vulnerability_data": null,
+      "started_at": "2026-07-23T00:00:00Z",
+      "finished_at": "2026-07-23T00:05:00Z",
+      "model_sessions": []
+    },
+    "recommendations": {},
+    "recommendations_by_repo": [],
+    "conventions": [],
+    "patterns_across_services": {
+      "repos": [],
+      "rows": [],
+      "themes": []
+    },
+    "volume_by_repo": [],
+    "repos_not_inspected": [],
+    "failed_passes": [],
+    "run_id": null,
+    "tree": null,
+    "discarded": [],
+    "ledger": {
+      "rules": [],
+      "stages": [],
+      "not_a_problem_notes": [],
+      "input": {
+        "files_scanned": 0,
+        "files_excluded": 0,
+        "code_chars": 0,
+        "engine_artifacts_admitted": 0,
+        "audit_model": null,
+        "skipped_files": [],
+        "skipped_beyond_cap_total": 0,
+        "skipped_totals": {
+          "oversize": 0,
+          "beyond_file_cap": 0,
+          "not_text": 0,
+          "excluded_by_agreement": 0,
+          "long_line": 0,
+          "generated": 0,
+          "generated_unsearched": 0,
+          "not_inspected_type": 0,
+          "not_inspected_versions_only": 0,
+          "symlink": 0,
+          "name_not_text": 0,
+          "excluded_never_read": 0,
+          "secret_search_ran": false,
+          "secret_searched": 0,
+          "secret_over_ceiling": 0,
+          "secret_oversize_not_text": 0,
+          "secret_over_budget": 0
+        },
+        "file_cap_hits": []
+      },
+      "path_hygiene": {
+        "rows_total": 0,
+        "absolute": 0,
+        "backslash": 0,
+        "prose": 0,
+        "worst_example": null,
+        "offending_rows": 0
+      },
+      "evidence": {
+        "checked": 0,
+        "verified": 0,
+        "unverified": 0,
+        "exempt": 0,
+        "site_checked": 0,
+        "site_exempt": 0,
+        "site_verified": 0,
+        "site_unverified": 0
+      },
+      "content": {
+        "rows_seen": 0,
+        "held": 0,
+        "wording_flags": 0
+      },
+      "discarded": {
+        "by_reason": {}
+      },
+      "escalation": null,
+      "fix_merge": null,
+      "group_review": null,
+      "stage_telemetry": null,
+      "model_stages": {
+        "stages": [
+          {
+            "stage": "scan_pass",
+            "models": {
+              "acme-scan-model": 2
+            },
+            "modes": {
+              "batch": 2
+            }
+          },
+          {
+            "stage": "calibration",
+            "models": {
+              "acme-cal-model (requested)": 1
+            },
+            "modes": {
+              "live": 1
+            }
+          },
+          {
+            "stage": "group_review",
+            "models": {
+              "acme-review-model": 1
+            },
+            "modes": {
+              "live": 1
+            }
+          },
+          {
+            "stage": "fix_generation",
+            "models": {
+              "acme-fix-model": 1
+            },
+            "modes": {
+              "batch": 1
+            }
+          },
+          {
+            "stage": "clone_judge",
+            "models": {
+              "acme-small-model": 1
+            },
+            "modes": {
+              "live": 1
+            }
+          },
+          {
+            "stage": "finder",
+            "models": {
+              "acme-scan-model": 1
+            },
+            "modes": {
+              "live": 1
+            }
+          },
+          {
+            "stage": "duplicate_check",
+            "models": {
+              "acme-small-model": 1
+            },
+            "modes": {
+              "batch": 1
+            }
+          }
+        ],
+        "standard_fix_fallbacks": 2
+      },
+      "ai_key": null,
+      "efficiency": null,
+      "cost_cap": null,
+      "outage": null,
+      "engagement": null,
+      "audited_dependency_files": [],
+      "incremental": null,
+      "client_suppressions_found": 0,
+      "rule_scopes": {},
+      "runner_notes": []
+    }
+  }
+}

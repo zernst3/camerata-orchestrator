@@ -76,6 +76,7 @@ async fn run_scan_tools_reports_semgrep_as_attempted_even_when_it_fails() {
     )];
     let lookup = lookup_over(&rules);
     let dir = tempfile::tempdir().expect("tempdir");
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
     let (findings, notes, attempted) = run_scan_tools(
         "me/api",
         dir.path(),
@@ -85,8 +86,10 @@ async fn run_scan_tools_reports_semgrep_as_attempted_even_when_it_fails() {
         None,
         crate::client_lock::ClientTooling::INTERNAL,
         false,
+        &tools.env,
     )
-    .await;
+    .await
+    .expect("no provisioning stop");
 
     assert!(
         findings.is_empty(),
@@ -146,6 +149,7 @@ async fn a_client_engagement_skips_clippy_without_running_the_build_script() {
     let marker = marks.path().join("built");
     crate_that_marks_when_built(repo.path(), &marker);
 
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
     let (findings, notes, attempted) = run_scan_tools(
         "me/api",
         repo.path(),
@@ -155,8 +159,10 @@ async fn a_client_engagement_skips_clippy_without_running_the_build_script() {
         None,
         crate::client_lock::ClientTooling::new(true, false),
         false,
+        &tools.env,
     )
-    .await;
+    .await
+    .expect("no provisioning stop");
 
     assert!(!marker.exists(), "the client's build script must not run");
     assert!(!repo.path().join("target").exists(), "nothing was compiled");
@@ -205,6 +211,7 @@ async fn an_opted_in_client_engagement_runs_clippy_and_says_so() {
     let marker = marks.path().join("built");
     crate_that_marks_when_built(repo.path(), &marker);
 
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
     let (_findings, notes, _attempted) = run_scan_tools(
         "me/api",
         repo.path(),
@@ -214,8 +221,10 @@ async fn an_opted_in_client_engagement_runs_clippy_and_says_so() {
         None,
         crate::client_lock::ClientTooling::new(true, true),
         false,
+        &tools.env,
     )
-    .await;
+    .await
+    .expect("no provisioning stop");
 
     assert!(marker.exists(), "opted in: clippy built the crate");
     assert!(
@@ -244,6 +253,7 @@ async fn missing_tool_emits_note_not_clean() {
     // A non-existent dir + (almost certainly) absent `ruff` on the test host:
     // the pass must emit a coverage NOTE, NOT an empty (clean) result and NOT a finding.
     let dir = std::path::Path::new("/nonexistent-camerata-scan-preview-dir");
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
     let (findings, notes, attempted) = run_scan_tools(
         "me/api",
         dir,
@@ -253,8 +263,10 @@ async fn missing_tool_emits_note_not_clean() {
         None,
         crate::client_lock::ClientTooling::INTERNAL,
         false,
+        &tools.env,
     )
-    .await;
+    .await
+    .expect("no provisioning stop");
     assert!(
         findings.is_empty(),
         "missing tool must yield no finding rows"
@@ -299,6 +311,7 @@ async fn a_tool_that_is_not_on_the_machine_leaves_a_note_that_is_not_a_failure()
     )];
     let lookup = lookup_over(&rules);
     let dir = std::path::Path::new("/nonexistent-camerata-scan-preview-dir");
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
     let (_, notes, _) = run_scan_tools(
         "me/api",
         dir,
@@ -308,8 +321,10 @@ async fn a_tool_that_is_not_on_the_machine_leaves_a_note_that_is_not_a_failure()
         None,
         crate::client_lock::ClientTooling::INTERNAL,
         false,
+        &tools.env,
     )
-    .await;
+    .await
+    .expect("no provisioning stop");
     assert!(!notes.is_empty());
     assert!(notes.iter().all(|n| !n.tool_failed), "{notes:?}");
 }
@@ -324,6 +339,7 @@ async fn missing_tool_emits_coverage_note_not_finding() {
     )];
     let lookup = lookup_over(&rules);
     let dir = std::path::Path::new("/nonexistent-camerata-scan-preview-dir");
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
     let (findings, notes, attempted) = run_scan_tools(
         "me/api",
         dir,
@@ -333,8 +349,10 @@ async fn missing_tool_emits_coverage_note_not_finding() {
         None,
         crate::client_lock::ClientTooling::INTERNAL,
         false,
+        &tools.env,
     )
-    .await;
+    .await
+    .expect("no provisioning stop");
     assert!(
         findings.is_empty(),
         "a missing tool must yield NO finding row"
@@ -537,7 +555,7 @@ def get_user_safe_constant():
 "#;
     std::fs::write(dir.path().join("t1.py"), src).expect("write fixture");
 
-    let rules_dir = crate::tool_provisioning::bundled_semgrep_rules_dir();
+    let rules_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/semgrep-rules");
     let config = rules_dir.join("taint-security.yml");
     assert!(
         config.exists(),
@@ -584,11 +602,17 @@ def get_user_safe_constant():
     }
 }
 
+/// The product's tool environment under the name the fixture uses (`tools.env`), for the live
+/// tests that run the real pinned tools.
+struct LiveTools {
+    env: crate::pinned_tools::ToolEnv,
+}
+
 /// Whether a Camerata-managed eslint workspace, with `eslint-plugin-react-hooks`
 /// already installed inside it, is cached on THIS machine from a prior real
 /// provisioning run. Mirrors `which_semgrep`'s role above: gates the live test on
 /// tool presence WITHOUT triggering a network `npm install` at test time (which would
-/// make this test flaky/slow/offline-hostile — `ensure_eslint`'s probe-first design
+/// make this test flaky/slow/offline-hostile — `ensure_eslint_with`'s probe-first design
 /// means this check and the live test below never provision anything new). A bare
 /// `eslint` binary on PATH is not enough here (unlike `which_semgrep`, which only
 /// needs semgrep itself): the assertion below needs `eslint-plugin-react-hooks`
@@ -601,7 +625,17 @@ def get_user_safe_constant():
 /// `tool_provisioning::refuse_real_tooling_in_test_process`); this probe is what keeps the
 /// skip decision honest instead of letting the refusal surface as a confusing test failure.
 async fn cached_eslint_workspace_with_react_hooks_plugin() -> Option<std::path::PathBuf> {
-    let tooling = tool_provisioning::tooling_dir()?;
+    let tools = crate::pinned_tools::ToolEnv::product().ok()?;
+    // eslint runs on the pinned Node.js (#587): without it the live test skips, and says so.
+    if !tools.is_installed(crate::pinned_tools::Artifact::Node) {
+        eprintln!(
+            "skipping a live eslint test: the pinned Node.js {} is not installed in {}",
+            crate::pinned_tools::pins::NODE_VERSION,
+            tools.tooling.display()
+        );
+        return None;
+    }
+    let tooling = tools.tooling;
     let workspace = tool_provisioning::eslint_workspace_dir(&tooling);
     if !tool_provisioning::eslint_is_provisioned(&workspace).await {
         return None;
@@ -659,6 +693,9 @@ export function Thing({ id }) {
     let lookup = lookup_over(&rules);
     let selection = vec![selected("JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1")];
 
+    // The real pinned tools, read only: the skip above made sure they are installed.
+    let tools = crate::pinned_tools::ToolEnv::product().expect("checked above");
+    let tools = LiveTools { env: tools };
     let (findings, notes, attempted) = run_scan_tools(
         "me/web",
         dir.path(),
@@ -668,8 +705,10 @@ export function Thing({ id }) {
         None,
         crate::client_lock::ClientTooling::INTERNAL,
         false,
+        &tools.env,
     )
-    .await;
+    .await
+    .expect("no provisioning stop");
 
     assert!(
         attempted.contains("eslint"),
@@ -739,6 +778,9 @@ async fn live_eslint_reports_a_conditional_hook_and_a_missing_dependency_once_an
         .map(selected)
         .collect();
     let lookup = |id: &str| corpus.get_by_id(id);
+    // The real pinned tools, read only: the skip above made sure they are installed.
+    let tools = crate::pinned_tools::ToolEnv::product().expect("checked above");
+    let tools = LiveTools { env: tools };
     let (findings, notes, attempted) = run_scan_tools(
         "me/web",
         dir.path(),
@@ -748,8 +790,10 @@ async fn live_eslint_reports_a_conditional_hook_and_a_missing_dependency_once_an
         None,
         crate::client_lock::ClientTooling::INTERNAL,
         false,
+        &tools.env,
     )
-    .await;
+    .await
+    .expect("no provisioning stop");
     assert!(attempted.contains("eslint"), "notes={notes:?}");
     assert!(
         notes.iter().all(|n| !n.message.contains(HOOKS_LINT_RULE)),
@@ -806,7 +850,17 @@ async fn live_eslint_reports_a_conditional_hook_and_a_missing_dependency_once_an
 /// probe, so a stale or half-installed workspace makes the live test skip instead of
 /// triggering (or racing) a re-provision of the shared tree.
 async fn cached_eslint_workspace() -> Option<std::path::PathBuf> {
-    let tooling = tool_provisioning::tooling_dir()?;
+    let tools = crate::pinned_tools::ToolEnv::product().ok()?;
+    // eslint runs on the pinned Node.js (#587): without it the live test skips, and says so.
+    if !tools.is_installed(crate::pinned_tools::Artifact::Node) {
+        eprintln!(
+            "skipping a live eslint test: the pinned Node.js {} is not installed in {}",
+            crate::pinned_tools::pins::NODE_VERSION,
+            tools.tooling.display()
+        );
+        return None;
+    }
+    let tooling = tools.tooling;
     let workspace = tool_provisioning::eslint_workspace_dir(&tooling);
     if !tool_provisioning::eslint_is_provisioned(&workspace).await {
         return None;
@@ -1229,7 +1283,7 @@ async fn live_semgrep_does_not_follow_links_out_of_the_repo() {
     let Some(tooling) = tool_provisioning::tooling_dir() else {
         return;
     };
-    let bin = tool_provisioning::semgrep_bin(&tool_provisioning::semgrep_venv_dir(&tooling));
+    let bin = crate::pinned_tools::semgrep_bin(&tooling);
     if !bin.exists() {
         eprintln!("skipping: no cached Camerata semgrep on this machine");
         return;

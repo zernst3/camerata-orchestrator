@@ -4084,10 +4084,16 @@ pub async fn audit_repos_with_llm_controlled(
     // total `camerata count` prints (it comes from the same file filter). Lives on the ledger,
     // never on a client export. Skipped when no model ran, so a deterministic-only scan carries
     // no empty record.
+    let telemetry = meter.stage_telemetry(code_lines_total);
+    // #584: which model each stage ran on, for the client report, recorded on every run: an empty
+    // record says no model ran, where a missing one means a run saved before the record existed.
+    report
+        .ledger
+        .record_model_stages(crate::stage_models::RecordedStageModels::from_telemetry(
+            &telemetry,
+        ));
     if report.actual_usage.as_ref().is_some_and(|u| u.calls > 0) {
-        report
-            .ledger
-            .record_stage_telemetry(meter.stage_telemetry(code_lines_total));
+        report.ledger.record_stage_telemetry(telemetry);
     }
     // W6: never a silent omission — surface every failed/timed-out pass so the export's
     // methodology and summary can disclose it explicitly instead of shipping quietly
@@ -4118,7 +4124,7 @@ pub async fn audit_repos_with_llm_controlled(
     }
     // Provenance (P1): stamp exactly what was audited, so the report is board-forwardable
     // without an asterisk. `osv_scanner_version` is the PINNED version Camerata provisions
-    // (`tool_provisioning::OSV_SCANNER_VERSION`) — the dep-audit pass itself runs AFTER this
+    // (`pinned_tools::pins::OSV_SCANNER_VERSION`) — the dep-audit pass itself runs AFTER this
     // function returns (in the caller), gated on the same `run_deterministic` flag.
     // W19: hand the integrity gate what this scan was actually FED. Recorded at the same
     // point provenance is stamped, because that is where the file totals and the resolved
@@ -4175,7 +4181,7 @@ pub async fn audit_repos_with_llm_controlled(
         audited_rule_ids,
         camerata_version: env!("CARGO_PKG_VERSION").to_string(),
         osv_scanner_version: run_deterministic
-            .then(|| crate::tool_provisioning::OSV_SCANNER_VERSION.to_string()),
+            .then(|| crate::pinned_tools::pins::OSV_SCANNER_VERSION.to_string()),
         vulnerability_data: None,
         started_at,
         finished_at: chrono::Utc::now().to_rfc3339(),
@@ -6995,7 +7001,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn deterministic_only_runs_floor_and_skips_ai() {
         // Disable the always-on dep-audit pass so this test does not trigger
-        // `ensure_osv_scanner` → `download_osv_scanner` (live network request).
+        // the pinned osv-scanner provisioning (a live download).
         // This test exercises the deterministic floor + scan-mode selector logic,
         // not dep-audit. See `crate::dep_audit::DISABLE_ENV_VAR`.
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
@@ -7043,7 +7049,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn deterministic_off_skips_floor() {
         // Disable the always-on dep-audit pass so this test does not trigger
-        // `ensure_osv_scanner` → `download_osv_scanner` (live network request).
+        // the pinned osv-scanner provisioning (a live download).
         // This test exercises the scan-mode selector (deterministic gate), not dep-audit.
         // See `crate::dep_audit::DISABLE_ENV_VAR`.
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");

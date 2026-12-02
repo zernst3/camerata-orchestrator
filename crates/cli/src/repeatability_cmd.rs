@@ -91,6 +91,9 @@ pub struct Seams<'a> {
     pub preflight_sink: &'a (dyn Fn(&str) + Sync),
     /// Called with the run number (1 or 2) just before that run starts.
     pub on_run_start: &'a (dyn Fn(usize) + Sync),
+    /// The tool environment whose machine the command checks before anything else (#587: Intel
+    /// Macs are refused). `None` is the product's: this machine.
+    pub tools: Option<&'a camerata_server::pinned_tools::ToolEnv>,
 }
 
 /// One run's headline facts.
@@ -282,6 +285,7 @@ pub async fn run_repeatability(args: RepeatabilityArgs) -> Result<RepeatabilityO
             llm: None,
             preflight_sink: &|text| print!("{text}"),
             on_run_start: &|run| eprintln!("camerata repeatability: starting run {run} of 2"),
+            tools: None,
         },
     )
     .await
@@ -299,6 +303,11 @@ pub async fn run_repeatability_with(
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
 ) -> Result<RepeatabilityOutcome, String> {
+    // Intel Macs are not supported (the owner's ruling on #587): one plain line, before anything
+    // else, so before the estimate and any model call.
+    if let Some(line) = camerata_server::pinned_tools::platform::run_machine_refusal(seams.tools) {
+        return Err(line.to_string());
+    }
     if !args.repo.is_dir() {
         return Err(format!(
             "--repo {} does not exist or is not a directory",
