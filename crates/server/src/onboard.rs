@@ -4367,8 +4367,8 @@ pub(crate) struct HistoryCount {
 fn history_status(count: &HistoryCount) -> String {
     match (count.partial, count.commits) {
         (false, n) if n > 1 => format!(
-            "also present in {} earlier commit(s) in this repository's history — \
-             removing it from the current tree alone will not remove it from history",
+            "also present in {} earlier commit(s) in this repository's history. Removing it \
+             from the current tree alone will not remove it from history",
             n - 1
         ),
         (false, _) => "committed once so far in this repository's history".to_string(),

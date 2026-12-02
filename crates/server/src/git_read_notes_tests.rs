@@ -65,6 +65,17 @@ fn with_a_damaged_index() -> Fixture {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn a_repository_git_cannot_read_is_named_in_the_report_never_silent() {
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!(
+            "SKIPPED a_repository_git_cannot_read_is_named_in_the_report_never_silent: it needs \
+             a system git to build its fixture, and none is installed"
+        );
+        return;
+    }
     let fx = with_a_damaged_index();
     let req: AuditReq = serde_json::from_value(serde_json::json!({
         "repos": ["acme/one"],

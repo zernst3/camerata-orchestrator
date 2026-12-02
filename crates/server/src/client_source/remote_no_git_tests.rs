@@ -31,6 +31,8 @@ pub(crate) fn delegated_to_empty_path_child(name: &str) -> bool {
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join(".config"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // The child's own state folder, so it can never resolve the real one of the machine.
+        .env("CAMERATA_STATE_DIR", home.path().join("state"))
         .env(EMPTY_PATH_CHILD, "1");
     for (key, _) in std::env::vars_os() {
         let key_text = key.to_string_lossy();

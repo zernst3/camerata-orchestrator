@@ -826,6 +826,17 @@ async fn the_synchronous_path_drops_a_linter_result_in_an_excluded_file() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_diff_that_cannot_be_made_rescans_the_repository_in_full_and_says_so() {
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!(
+            "SKIPPED a_diff_that_cannot_be_made_rescans_the_repository_in_full_and_says_so: it \
+             needs a system git to build its fixture, and none is installed"
+        );
+        return;
+    }
     let rig = rig();
     let sha = git(&rig.fx.checkout, &["rev-parse", "HEAD"]);
     let mut report = super::test_support::report_at(REPO, &sha);

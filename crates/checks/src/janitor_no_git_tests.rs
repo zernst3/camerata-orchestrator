@@ -26,12 +26,17 @@ fn tmpdir(label: &str) -> PathBuf {
 /// is empty. Returns the child's output; the caller asserts on it.
 fn rerun_with_empty_path(name: &str) -> std::process::Output {
     let exe = std::env::current_exe().unwrap();
-    std::process::Command::new(exe)
+    // The child's own state folder, so it can never resolve the real one of the machine.
+    let state = tmpdir("state");
+    let out = std::process::Command::new(exe)
         .args([name, "--exact", "--test-threads=1", "--nocapture"])
         .env("PATH", "")
+        .env("CAMERATA_STATE_DIR", &state)
         .env(EMPTY_PATH_CHILD, "1")
         .output()
-        .unwrap()
+        .unwrap();
+    let _ = fs::remove_dir_all(&state);
+    out
 }
 
 /// In the parent: start the child and require that it ran exactly the one test and passed.
