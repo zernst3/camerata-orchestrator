@@ -48,3 +48,50 @@ fn the_focused_layer_carries_the_focused_context_and_the_explanation_modes() {
     assert!(layer4.contains("Never rule for the reviewer"), "{layer4}");
     assert!(!layer4.contains('\u{2014}'), "no em dash: {layer4}");
 }
+
+/// A read answers ONE ask: an answer for another row, or for an earlier ask of the same row, is
+/// never taken for the row asked about now. It reads as still reading (Send stays blocked),
+/// never as ready (another row's context sent) or failed (another ask's failure shown).
+#[test]
+fn a_focused_read_for_another_row_or_another_ask_is_still_reading() {
+    let asked = FindingContext {
+        site_key: "acme/app\u{0}src/handler.rs\u{0}00000000000000aa\u{0}0".to_string(),
+        serial: 2,
+        ..focused_finding()
+    };
+    let answer = |key: &str, serial: u64, result: Result<String, String>| FocusFetch {
+        site_key: key.to_string(),
+        serial,
+        result,
+    };
+    let other_row = "acme/app\u{0}src/other.rs\u{0}00000000000000bb\u{0}0";
+    let ok = || Ok("FOCUSED-CONTEXT".to_string());
+    assert_eq!(
+        focus_read(Some(&asked), Some(&answer(&asked.site_key, 2, ok()))),
+        FocusRead::Ready("FOCUSED-CONTEXT".to_string()),
+        "the answer for this ask is used"
+    );
+    assert_eq!(
+        focus_read(Some(&asked), Some(&answer(other_row, 2, ok()))),
+        FocusRead::Reading,
+        "another row's answer"
+    );
+    assert_eq!(
+        focus_read(Some(&asked), Some(&answer(&asked.site_key, 1, ok()))),
+        FocusRead::Reading,
+        "an earlier ask of the same row"
+    );
+    assert_eq!(
+        focus_read(
+            Some(&asked),
+            Some(&answer(other_row, 1, Err("gone".to_string())))
+        ),
+        FocusRead::Reading,
+        "another ask's failure"
+    );
+    assert_eq!(
+        focus_read(Some(&asked), None),
+        FocusRead::Reading,
+        "nothing answered yet"
+    );
+}
