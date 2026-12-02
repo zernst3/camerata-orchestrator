@@ -2335,6 +2335,7 @@ fn record_ledger(
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect(),
+            over_budget_set_recorded: true,
             unplaced: outcome.unplaced.clone(),
             rules_reviewed: outcome.rules_reviewed,
             rules_failed: outcome.rules_failed,

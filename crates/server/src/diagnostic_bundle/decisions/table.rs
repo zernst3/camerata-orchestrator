@@ -265,6 +265,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("over_budget", Number),
             ("total_sites", Number),
             ("share_escalated", Number),
+            ("over_budget_set_recorded", Bool),
             ("rules_reviewed", Number),
             ("rules_failed", Number),
         ],

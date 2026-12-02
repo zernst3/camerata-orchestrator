@@ -1544,12 +1544,15 @@ fn the_line_marked_again_from_the_runs_rules_lifts_an_uncited_ai_row_and_without
     assert_ne!(state_of(None), EscalationState::Escalated);
 }
 
-#[test]
-fn the_ledger_counts_rows_held_over_budget_under_the_set_the_line_is_marked_with() {
-    // The scan recorded the default set. The project's set is narrower now (data loss only), so
-    // the line is marked with that set; the ledger's block is worked out under it too.
-    let (tree, mut rows) = plain_fixture();
+/// A report whose row at index 1 is held (`needs_review`) with the candidates of
+/// [`plain_fixture`] marked once, and a ledger block recorded at scan time under the default set.
+fn held_report_with_a_recorded_ledger() -> crate::onboard::ScanReport {
+    let (mut tree, mut rows) = plain_fixture();
     rows[1].needs_review = true;
+    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    tree.budget = ranked.budget;
+    tree.candidates = ranked.candidates;
+    tree.budget.counted_lines = 0;
     tree.sync_rows(&mut rows);
     let mut report = crate::release_gate::test_scan_report();
     report.code_lines = 0;
@@ -1562,21 +1565,84 @@ fn the_ledger_counts_rows_held_over_budget_under_the_set_the_line_is_marked_with
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect(),
+            over_budget_set_recorded: true,
             ..Default::default()
         });
+    report
+}
+
+#[test]
+fn the_ledger_counts_rows_held_over_budget_under_the_set_the_line_is_marked_with() {
+    // The scan recorded the default set. The project's set is narrower now (data loss only), so
+    // the line is marked with that set; the ledger's block is worked out under it too, and the
+    // held row (high, unauthenticated reach) is counted as risen on its hold alone.
+    let report = held_report_with_a_recorded_ledger();
     let narrowed = camerata_api_types::project::ReviewSettings {
         escalation_floor: 2,
         over_budget_reasons: vec![EscalationReason::DataLoss],
         ..Default::default()
     };
     let loaded = crate::report_export::re_mark_line(&report.seal(), &narrowed, None);
+    let block = loaded
+        .as_scan_report()
+        .ledger
+        .escalation()
+        .cloned()
+        .unwrap();
     assert_eq!(
-        loaded
-            .as_scan_report()
-            .ledger
-            .escalation()
-            .map(|b| b.over_budget_reasons.clone()),
-        Some(vec!["data_loss".to_string()]),
+        block.over_budget_reasons,
+        vec!["data_loss".to_string()],
         "the ledger records the set the line was marked with"
+    );
+    let reviewed = crate::report_export::apply_overlay(&loaded, &[], &[], &[]);
+    let derived = reviewed
+        .report()
+        .as_scan_report()
+        .ledger
+        .escalation()
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        derived.over_budget_held,
+        std::collections::BTreeMap::from([("unauthenticated_reach".to_string(), 1)])
+    );
+}
+
+#[test]
+fn an_empty_over_budget_set_is_recorded_as_empty_and_not_read_as_the_default() {
+    // Nothing may pass the budget for its reason: a held critical secret exposure past the full
+    // budget rises on its hold alone. Read as the default set it would pass for its reason and
+    // be counted as nothing.
+    let (mut tree, mut rows) = plain_fixture();
+    rows[0].needs_review = true;
+    let ranked = rank_candidates(&tree.nodes, &rows, &settings(1));
+    tree.budget = ranked.budget;
+    tree.candidates = ranked.candidates;
+    tree.budget.counted_lines = 0;
+    tree.sync_rows(&mut rows);
+    let mut report = crate::release_gate::test_scan_report();
+    report.code_lines = 0;
+    report.findings = rows;
+    report.tree = Some(tree);
+    report
+        .ledger
+        .record_escalation(crate::scan_ledger::EscalationBlock::default());
+    let none_allowed = camerata_api_types::project::ReviewSettings {
+        escalation_floor: 1,
+        over_budget_reasons: Vec::new(),
+        ..Default::default()
+    };
+    let loaded = crate::report_export::re_mark_line(&report.seal(), &none_allowed, None);
+    let reviewed = crate::report_export::apply_overlay(&loaded, &[], &[], &[]);
+    let derived = reviewed
+        .report()
+        .as_scan_report()
+        .ledger
+        .escalation()
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        derived.over_budget_held,
+        std::collections::BTreeMap::from([("secret_exposure".to_string(), 1)])
     );
 }

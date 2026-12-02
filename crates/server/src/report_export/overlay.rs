@@ -279,10 +279,12 @@ impl ReviewerDecisions for ReviewedReport {
 /// candidates' marks and the rows' escalation columns are rewritten on the copy
 /// ([`crate::review_tree::ReviewTree::re_mark`]); the stored inspection is untouched.
 ///
-/// This is THE place the line moves. The review screens and every export load the report through
-/// it (`review_of` and `reviewed_for_export`, before [`apply_overlay`]), so the queue the reviewer
-/// works from and the escalations, review levels and PDF a client receives are marked by the same
-/// line. `rules` are the rules the inspection ran with, which the line needs to read an uncited
+/// This is THE place the line moves. The review screens, every export of the app and the command
+/// line's export and recheck pass the report through it (`review_of`, `reviewed_for_export`,
+/// `release_product_export`, before [`apply_overlay`]), so the queue the reviewer works from and
+/// the escalations, review levels and PDF a client receives are marked by the same line.
+///
+/// `rules` are the rules the inspection ran with, which the line needs to read an uncited
 /// AI finding or a missing fix as a hold; without them only the hold a row carries by itself is
 /// read. A report with no tree is returned as it is.
 pub fn re_mark_line(
@@ -321,6 +323,7 @@ pub fn re_mark_line(
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect();
+            block.over_budget_set_recorded = true;
             report.ledger.record_escalation(block);
         }
     })

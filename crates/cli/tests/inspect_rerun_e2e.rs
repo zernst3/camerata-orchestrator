@@ -921,6 +921,51 @@ fn a_recheck_of_a_saved_run_passes_the_gate_with_zero_calls_and_names_both_build
     })
 }
 
+/// A recheck marks the escalation line again from the run's rules and settings before it builds
+/// the package, as the app's exports do. The saved line was marked under a budget of twenty and
+/// escalated the one row it nominated; the run's settings now give a budget of nothing, so the
+/// rechecked client machine file carries no escalated row.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_marks_the_escalation_line_again_before_it_exports() {
+    on_a_big_stack(async {
+        if !typst_available("a_recheck_marks_the_escalation_line_again") {
+            return;
+        }
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let escalated_in = |zip: &[u8]| {
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip.to_vec())).unwrap();
+            let mut file = archive.by_name("json/all-findings.json").unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut file, &mut text).unwrap();
+            let rows: Value = serde_json::from_str(&text).unwrap();
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["escalated"] == Value::Bool(true))
+                .count()
+        };
+        let first = std::fs::read(saved.out.path().join("first.zip")).unwrap();
+        assert_eq!(
+            escalated_in(&first),
+            1,
+            "the first export carries the row the line nominated"
+        );
+        patch_saved_run(&saved.run_id, |v| {
+            v["args"]["escalation_floor"] = json!(0);
+            v["args"]["escalation_rate"] = json!(0.0);
+        });
+        let export = saved.out.path().join("recheck.zip");
+        let (result, _calls) = recheck(&saved, &export).await;
+        result.expect("the recheck passes the gate");
+        assert_eq!(
+            escalated_in(&std::fs::read(&export).unwrap()),
+            0,
+            "the rechecked export is marked with the run's settings, not the saved line"
+        );
+    })
+}
+
 /// If the release gate refuses for a reason that is NOT a missing reviewer decision (here a key in
 /// a file name), the command exits with its refusal and writes no export, and the finished work is
 /// saved: the rechecked report and ledger replace the saved ones and the run ends incomplete with

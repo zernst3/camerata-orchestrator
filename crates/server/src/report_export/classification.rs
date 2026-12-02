@@ -649,9 +649,12 @@ pub struct HoldContext<'a> {
 /// ([`effective_bucket_with`]) reads, before any disposition is applied: the escalation line reads
 /// it when it is marked (it marks the sealed rows, with no decision overlaid). The three sources
 /// are the row's own hold ([`row_has_a_hold_of_its_own`]), an uncited AI finding at medium or
-/// higher, and an action row missing a fix. The line and the bucket agree at the seal; a row the
-/// reviewer decides later keeps the escalation it was marked with, which is extra review and
-/// nothing more.
+/// higher, and an action row missing a fix. The line and the bucket agree at the seal, when no
+/// decision is laid over the rows and no rule option is chosen: the line reads a missing fix with
+/// no chosen options, while the bucket reads the project's, so a row whose fix the project's
+/// choice supplies can be escalated by the line and not held by the bucket. That can only
+/// over-escalate. A row the reviewer decides later keeps the escalation it was marked with, which
+/// is extra review and nothing more.
 pub(crate) fn row_carries_a_hold(finding: &Finding, ctx: HoldContext<'_>) -> bool {
     if row_has_a_hold_of_its_own(finding) {
         return true;

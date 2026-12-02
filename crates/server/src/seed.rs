@@ -851,6 +851,7 @@ impl Seeding {
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect(),
+            over_budget_set_recorded: true,
             unplaced: Vec::new(),
             rules_reviewed: tree
                 .nodes

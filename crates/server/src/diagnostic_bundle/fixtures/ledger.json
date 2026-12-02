@@ -132,6 +132,7 @@
     "over_budget_by_reason": {"high severity": 1},
     "over_budget_held": {"high severity": 1},
     "over_budget_reasons": ["high severity over budget"],
+    "over_budget_set_recorded": true,
     "unplaced": ["acme-web:src/billing/charge.ts:41:RUST-DOMAIN-2"],
     "rules_reviewed": 4,
     "rules_failed": 0

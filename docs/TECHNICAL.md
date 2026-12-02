@@ -5492,17 +5492,21 @@ row's own hold (`row_has_a_hold_of_its_own`, which `is_held_for_review` reads on
 uncited AI finding at medium or higher, and an action row missing a fix. The last two need the rules
 the inspection ran with (`HoldContext`: the run's rule snapshot and its test-file count, read the
 same way the export reads them); with no rules, only the row's own hold is read. The line and the
-held bucket agree at the seal. The line is marked on the sealed rows, before the reviewer's
-decisions: a row the reviewer later decides keeps the escalation it was marked with, which is extra
+held bucket agree at the seal, when no decision is laid over the rows and no rule option is
+chosen: the line reads a missing fix with no chosen options and the bucket reads the project's, so
+the line can escalate a row whose fix the project's choice supplies, never the reverse. The line is
+marked on the sealed rows, before the reviewer's decisions: a row the reviewer later decides keeps the escalation it was marked with, which is extra
 review and nothing more. Each candidate stores the result as `held`, written from its row every
 time the line is marked (`review_tree::write_held`, from `rank_candidates_with` and
 `ReviewTree::re_mark_with`), never by a model. A run saved before the field existed loads with `held`
 false, and loading marks the line again (`re_mark_line`), so its held rows rise on load and on
 replay. Marking the line again also records the over-budget set it used on the ledger's escalation
 block, so the ledger counts the rows that only their hold lifted (`EscalationBlock::over_budget_held`)
-under the same set the marks were made with, not the set the scan recorded. The scan itself marks
-the line before the run's rules are at hand to it and reads only a row's own hold; the next load
-marks it again with them. The over-budget sentence names those rows as "rows held for a decision at high or critical with a
+under the same set the marks were made with, not the set the scan recorded. An empty set is
+recorded as empty (`over_budget_set_recorded`), not read as the default. The scan itself marks
+the line before the run's rules are at hand to it and reads only a row's own hold; the app's loads
+and exports, and the command line's export and recheck (`release_product_export`, with the run's
+rules and settings), mark it again with them. The over-budget sentence names those rows as "rows held for a decision at high or critical with a
 security reason" instead of claiming their reason at a severity they do not have.
 
 ### How it runs

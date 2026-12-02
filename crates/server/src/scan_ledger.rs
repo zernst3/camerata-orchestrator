@@ -769,6 +769,11 @@ pub struct EscalationBlock {
     /// the project's effective set, so a set the engine upgraded on load is on record.
     #[serde(default)]
     pub over_budget_reasons: Vec<String>,
+    /// The list above is the set the line was marked with, whatever it holds: an empty list then
+    /// means no reason may pass the budget, and not the default set. False in a block saved
+    /// before the set was recorded, whose empty list reads as the default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub over_budget_set_recorded: bool,
     /// Sites the group reviewer's sub-groups did not name; they sit in the rule's `unplaced`
     /// sub-group, and are listed by site key.
     #[serde(default)]
@@ -840,6 +845,7 @@ impl EscalationBlock {
                 &self.allowed_reasons(),
             ),
             over_budget_reasons: self.over_budget_reasons.clone(),
+            over_budget_set_recorded: self.over_budget_set_recorded,
             unplaced: self
                 .unplaced
                 .iter()
@@ -895,7 +901,7 @@ impl EscalationBlock {
     /// [`Self::over_budget_reasons`] read back as reasons; a name that is not one is left out.
     /// A block saved before the set was recorded (an empty list) reads as the default set.
     fn allowed_reasons(&self) -> Vec<camerata_api_types::review::EscalationReason> {
-        if self.over_budget_reasons.is_empty() {
+        if self.over_budget_reasons.is_empty() && !self.over_budget_set_recorded {
             return camerata_api_types::review::EscalationReason::default_over_budget_set();
         }
         self.over_budget_reasons

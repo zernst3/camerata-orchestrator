@@ -420,6 +420,7 @@ pub async fn recheck_saved_inspect(
     let released = match release_product_export(
         &report,
         corpus.as_ref(),
+        &controls.review,
         Some(model_record),
         &args.client,
         !args.client_engagement,
