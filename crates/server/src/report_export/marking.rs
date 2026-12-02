@@ -448,7 +448,8 @@ pub struct RunIncomplete {
     pub message: String,
     /// Why the run is incomplete (see [`crate::onboard::ScanReport::incomplete_reasons`]).
     pub reasons: Vec<String>,
-    /// True when an outage stop is among the reasons (the CLI exits 5 rather than 6).
+    /// True when an outage stop is among the reasons (the CLI exits 6 either way; the stop reason
+    /// is in run.json).
     pub outage: bool,
     /// True when the spend limit stopped the run (the CLI exits 4 rather than 6, so a script that
     /// raises the limit and runs again keeps working).
@@ -490,7 +491,13 @@ pub fn require_complete_run(
     })
 }
 
-/// The cover line of an internal export of a run that did not complete; `None` for a complete run.
+/// The marking of an internal export of a run that did not complete; `None` for a complete run.
+///
+/// PO ruling on #582 (2026-12-01): an internal export of an incomplete run is still written for
+/// the operator, and it says it is incomplete on its first page (the PDF's cover prints this line)
+/// and on every sheet (the workbook's first row of each sheet prints it), and it names the failed
+/// parts, so it can never be mistaken for a finished run. Every part that failed or did not run
+/// is named by repository and part, none left out.
 pub fn internal_incomplete_marking(
     report: &crate::onboard::ScanReport,
     opts: &ReportOptions,
@@ -502,8 +509,21 @@ pub fn internal_incomplete_marking(
     if reasons.is_empty() {
         return None;
     }
+    let mut parts: Vec<String> = Vec::new();
+    for f in report.failed_passes.iter().filter(|f| !f.scope_note) {
+        let part = format!("{}, {}", f.repo, f.pass);
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    }
+    let named = if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" Parts that failed or did not run: {}.", parts.join("; "))
+    };
     Some(format!(
-        "INTERNAL INCOMPLETE. This inspection did not run to completion and is not for a client: {}.",
+        "INTERNAL INCOMPLETE. This inspection did not run to completion and is not for a client: \
+         {}.{named}",
         reasons.join("; ")
     ))
 }

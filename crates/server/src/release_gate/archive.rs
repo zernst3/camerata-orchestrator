@@ -290,8 +290,22 @@ pub fn xlsx_sheet_grid(xlsx: &[u8], sheet_name: &str) -> Result<Vec<Vec<String>>
     for cell in cells {
         grid[cell.row][cell.col] = cell.text;
     }
+    // The INTERNAL INCOMPLETE marking an internal export of an incomplete run prints above each
+    // sheet (PO ruling on #582) is the operator's warning, not the sheet's content: every check
+    // reads the sheet below it, exactly as it reads an unmarked one.
+    if grid.first().is_some_and(|row| {
+        row.first()
+            .is_some_and(|c| c.starts_with(INTERNAL_INCOMPLETE_MARK))
+            && row.iter().skip(1).all(String::is_empty)
+    }) {
+        grid.remove(0);
+    }
     Ok(grid)
 }
+
+/// How the marking of an internal export of an incomplete run begins
+/// ([`crate::report_export::internal_incomplete_marking`]).
+pub const INTERNAL_INCOMPLETE_MARK: &str = "INTERNAL INCOMPLETE.";
 
 /// One worksheet's header or footer, decoded into its three sections (Excel's `&L`, `&C`,
 /// `&R`) as the text a reader sees: `&&` becomes `&`, and the field and formatting codes

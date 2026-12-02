@@ -1231,12 +1231,8 @@ fn report_inspect_result(
             // A run the spend limit cut short wrote an export (marked incomplete) but is not a
             // success: a script must not read it as one.
             if outcome.outage_stopped() {
-                eprintln!(
-                    "camerata inspect: STOPPED BY AN OUTAGE; the model provider could not be \
-                     reached. The export is INCOMPLETE (see the passes listed as NOT RUN above). \
-                     Run it again when the provider is back."
-                );
-                std::process::exit(inspect_cmd::EXIT_OUTAGE_STOPPED);
+                eprintln!("{}", inspect_cmd::outage_stop_line(&outcome));
+                std::process::exit(inspect_cmd::EXIT_INCOMPLETE_RUN);
             }
             if outcome.cost_capped() {
                 eprintln!(

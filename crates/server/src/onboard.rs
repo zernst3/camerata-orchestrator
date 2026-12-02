@@ -101,6 +101,22 @@ pub const AUDIT_RULES: &[&str] = &[
     "SEC-NO-UNSAFE-DESERIALIZATION-1",
 ];
 
+/// Whether `f` is a failed part a recheck of the saved run redoes (`camerata inspect
+/// --recheck-saved`): a rule fit judge call that failed without stopping the run (the recheck
+/// asks again with `--judge-rule-fits`), or a clone check part whose reply could not be used (the
+/// recheck reads the stored reply again, or asks again with `--reask-failed-judge`). Neither is
+/// missing work of a repository, so neither holds back a stage that reads across repos
+/// ([`ScanReport::cross_repo_stage_refusal`]). An outage or a spend limit stop of either is the
+/// run's stop and is not one of these.
+pub fn is_redone_by_a_recheck(f: &crate::ai_audit::FailedPass) -> bool {
+    use crate::ai_audit::FailureClass;
+    if matches!(f.class, FailureClass::OutageStop | FailureClass::SpendLimit) {
+        return false;
+    }
+    crate::rule_fit::judge::is_failed_pass(f)
+        || (f.pass == clone_advisory::FAILED_PASS_NAME && f.class == FailureClass::Content)
+}
+
 /// The `Finding::captures` key recording which kind of producer made a finding: `semantic` for
 /// the language-model review, `deterministic` for the content floor. The incremental delta rescan
 /// carries the model's findings forward for unchanged files and recomputes the deterministic ones,
@@ -1242,6 +1258,15 @@ impl ScanReport {
     /// is a failed part and is still counted here; a caller that redoes it leaves it out of
     /// `failed_passes` first.
     pub fn incomplete_reasons_besides_rule_fit(&self) -> Vec<String> {
+        self.incomplete_reasons_over(|_| true)
+    }
+
+    /// [`Self::incomplete_reasons_besides_rule_fit`], counting only the failed parts `counts`
+    /// keeps.
+    fn incomplete_reasons_over(
+        &self,
+        counts: impl Fn(&crate::ai_audit::FailedPass) -> bool,
+    ) -> Vec<String> {
         use crate::ai_audit::FailureClass;
         let mut out: Vec<String> = Vec::new();
         if let Some(e) = &self.ai_error {
@@ -1265,7 +1290,11 @@ impl ScanReport {
             ));
         }
         // A disclosed limit of the scope (a tool not run by policy) is not a failed part.
-        let parts = || self.failed_passes.iter().filter(|f| !f.scope_note);
+        let parts = || {
+            self.failed_passes
+                .iter()
+                .filter(|f| !f.scope_note && counts(f))
+        };
         let did_not_run = parts()
             .filter(|f| matches!(f.class, FailureClass::SpendLimit | FailureClass::OutageStop))
             .count();
@@ -1289,8 +1318,14 @@ impl ScanReport {
             ));
         }
         if did_not_run > 0 || self.ledger.is_outage_stopped() || self.ledger.is_cost_capped() {
-            let cause = if self.ledger.is_outage_stopped() {
-                "the run stopped because the model provider could not be reached"
+            // The stop record's own cause (a rate limit, billing, the network), the same words
+            // the stop line prints.
+            let outage_cause = self
+                .ledger
+                .outage()
+                .map(|o| format!("the run stopped because {}", o.trigger.phrase()));
+            let cause = if let Some(outage_cause) = &outage_cause {
+                outage_cause.as_str()
             } else if self.ledger.is_cost_capped() {
                 match self.ledger.cost_cap() {
                     Some(c) if c.cost_unknown => {
@@ -1312,6 +1347,63 @@ impl ScanReport {
             ));
         }
         out
+    }
+
+    /// The operator note for one of the scan's deterministic merges (the preview checks, the
+    /// runtime pass, the dependency audit) when it must not run on this report; `None` when it
+    /// may. After an outage stop nothing later runs (#582 lists "the merges"): a merge would add
+    /// rows to an inspection that is exported to nobody, and the dependency audit and the runtime
+    /// pass reach out to the network. A resume runs them over the whole inspection. Every caller
+    /// (the command line, the app's job, the synchronous endpoint) asks this one function.
+    pub fn scan_merges_refusal(&self, what: &str) -> Option<String> {
+        let outage = self.ledger.outage()?;
+        Some(format!(
+            "{what}: not run, because the run stopped ({}); a resume runs it",
+            outage.trigger.phrase()
+        ))
+    }
+
+    /// Record `note` once among the run notes.
+    pub fn note_once(&mut self, note: String) {
+        if !self.ledger.runner_notes().contains(&note) {
+            self.ledger.record_runner_notes(vec![note]);
+        }
+    }
+
+    /// Why a stage that reads across repos (the group reviewer, the possible-duplicate check) must
+    /// not start on this report, in plain words for the operator; `None` when it may.
+    ///
+    /// Owner ruling (#582): "A failure stops/pauses the scan, period." Such a stage reads every
+    /// repo's rows and fix text at once, so over a partial row set it would spend on a review
+    /// that the resume has to throw away and redo, and its output would describe an inspection
+    /// that never happened. It refuses while any part failed or did not run
+    /// ([`Self::incomplete_reasons`]) and while the run is outage-stopped. The outage stop is
+    /// named on its own although `incomplete_reasons` already counts it: the stage must never
+    /// start after a stop, whatever a later change to that list does.
+    ///
+    /// A failed part a recheck of the saved run redoes ([`is_redone_by_a_recheck`]) does not hold
+    /// such a stage back: it is not missing work of a repository, the stage reads the rows either
+    /// way, and a recheck that finishes the run must find the stage's work there. Held back by it,
+    /// the stage would never run, and the recheck would finish a run without it.
+    pub fn cross_repo_stage_refusal(&self) -> Option<String> {
+        // A pipeline integrity disclosure is the final checks' finding about the run's own
+        // bookkeeping, not missing work: every repository's findings are there, and a recheck on
+        // a newer build replaces it (#588). It does not hold back a stage that spans repos.
+        let reasons = self.incomplete_reasons_over(|f| {
+            !f.pass
+                .starts_with(crate::scan_ledger::INTEGRITY_PASS_PREFIX)
+                && !is_redone_by_a_recheck(f)
+        });
+        if !reasons.is_empty() {
+            return Some(reasons.join("; "));
+        }
+        if let Some(outage) = self.ledger.outage() {
+            return Some(format!(
+                "the run stopped because {}",
+                outage.trigger.phrase()
+            ));
+        }
+        None
     }
 
     /// Record a repo the scan was asked to inspect and could not (a folder that is gone, files
@@ -4295,9 +4387,10 @@ fn fold_spend_records(
     if let Some(outage) = meter.outage_record() {
         all_failed_passes.extend(outage.failed_passes());
         notes.push(format!(
-            "INCOMPLETE: the run stopped because the model provider could not be reached; {} \
-             scan pass(es) and {} stage(s) were never sent (see the list of passes that did not \
-             run). Run it again when the provider is back.",
+            "INCOMPLETE: the run stopped because {}; {} scan pass(es) and {} stage(s) were never \
+             sent (see the list of passes that did not run). Run it again when the provider is \
+             back.",
+            outage.trigger.phrase(),
             outage.not_run_passes.len(),
             outage.not_run_stages.len()
         ));

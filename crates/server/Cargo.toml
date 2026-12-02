@@ -145,8 +145,9 @@ pdf-extract = "0.12"
 sha2 = { workspace = true }
 
 [features]
-# Test seams (the outage-span override). Enabled only from dev-dependencies; never in production.
-test-support = []
+# Test seams (the outage-span override, the process sleeper the network wait sleeps through).
+# Enabled only from dev-dependencies; never in production.
+test-support = ["camerata-llm/test-support"]
 
 [dev-dependencies]
 # The crate's own integration tests (tests/*.rs) build it with its test seams, as the CLI's and the

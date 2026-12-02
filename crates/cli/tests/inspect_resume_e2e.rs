@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use camerata::inspect_cmd::{
     resume_inspect, run_inspect_pipeline_with, InspectArgs, InspectError, InspectOutcome, Seams,
-    EXIT_INCOMPLETE_RUN, EXIT_OUTAGE_STOPPED, EXIT_RELEASE_BLOCKED,
+    EXIT_INCOMPLETE_RUN, EXIT_RELEASE_BLOCKED,
 };
 use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
 use camerata_server::run_store::journal::classify;
@@ -390,7 +390,15 @@ fn seams<'a>(llm: &'a Scripted, sink: &'a Mutex<Vec<String>>) -> Seams<'a> {
 }
 
 fn store() -> camerata_server::credentials::MemoryCredentialStore {
+    instant_network_waits();
     camerata_server::credentials::MemoryCredentialStore::new()
+}
+
+/// Every wait of the run's long network wait (#582) returns at once in this file: its scripted
+/// outages decide which part does not run, and a real wait would only make the test take minutes.
+fn instant_network_waits() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| std::mem::forget(camerata_server::network_wait::InstantWaits::install()));
 }
 
 /// The decompressed entries of a zip by name.
@@ -783,7 +791,7 @@ async fn a_resume_after_a_failed_sub_pass_equals_the_uninterrupted_run() {
         .await
         .expect_err("a client export of a run with a failed part is refused");
     // The fix calls fail like an unreachable provider, three in a row: the outage stop.
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN);
     assert!(!export.exists(), "no zip is written for a client");
     let run_id = the_run_id(&err);
     let record = camerata_server::run_store::read_record(&run_id).unwrap();
@@ -866,10 +874,26 @@ async fn a_resume_after_a_failed_sub_pass_equals_the_uninterrupted_run() {
         after.entries.iter().all(|e| e.resolved_at.is_some()) && !after.entries.is_empty(),
         "the failures stay as history with the time they were resolved"
     );
+    // The attempt history is kept: each resolved entry holds the very attempts the interrupted
+    // run recorded. (An exhausted network wait now stops the run at its first failed call, #582,
+    // so the end-of-run second try that used to add a second attempt never runs.)
     assert!(
-        after.entries.iter().any(|e| e.attempts.len() >= 2),
+        after.entries.iter().any(|e| !e.attempts.is_empty()),
         "the attempt history is kept"
     );
+    for e in &after.entries {
+        let earlier = before
+            .entries
+            .iter()
+            .find(|b| b.repo == e.repo && b.part == e.part && b.class == e.class)
+            .unwrap_or_else(|| panic!("{e:?} was on record before the resume"));
+        assert_eq!(
+            e.attempts.len(),
+            earlier.attempts.len(),
+            "the attempt history is kept: {e:?}"
+        );
+        assert_eq!(e.first_at, earlier.first_at, "{e:?}");
+    }
     let done = camerata_server::run_store::read_record(&run_id).unwrap();
     assert_eq!(done.status, camerata_server::run_store::RunStatus::Complete);
     assert!(done.attempt >= 2);
@@ -933,7 +957,7 @@ async fn a_resume_after_a_failed_scan_pass_equals_the_uninterrupted_run() {
     let err = run(&flaky, &[repo.path()], &["acme/one"], &export)
         .await
         .expect_err("refused");
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN);
     assert!(!export.exists());
     let run_id = the_run_id(&err);
     flaky.set(Outage::default());
@@ -978,7 +1002,7 @@ async fn a_resume_of_two_repos_with_a_failure_in_each_equals_the_uninterrupted_r
     let err = run(&flaky, &[c.path(), d.path()], &names, &export)
         .await
         .expect_err("refused");
-    assert_eq!(err.exit_code(), EXIT_OUTAGE_STOPPED);
+    assert_eq!(err.exit_code(), EXIT_INCOMPLETE_RUN);
     let run_id = the_run_id(&err);
     flaky.set(Outage::default());
     let outcome = resume(&flaky, &run_id, Some(export.clone()))
