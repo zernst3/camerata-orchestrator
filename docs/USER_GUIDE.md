@@ -568,13 +568,14 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Git is not installed by Camerata, and an inspection does not need it.** Camerata never downloads
    git. An inspection of a folder that is a git repository (the commit, branch and uncommitted
-   changes recorded in the report, the list of committed files and how many commits touched a file
-   with a secret in it), re-fetching a repository from GitHub (the clone, the check of the remote's
-   default branch, the fetch of one commit and checking that commit out) and the clean-up of old
-   build folders all run inside Camerata itself. The one
-   step that still uses the git installed on this computer is copying a repository from a folder on
-   this computer instead of from GitHub. When a step needs git and it is not installed, Camerata stops
-   before any model call with one line:
+   changes recorded in the report, the list of committed files, the dependency files checked for
+   known vulnerabilities and how many commits touched a file with a secret in it), "Rescan changes"
+   (the list of files changed since the inspected commit), re-fetching a repository from GitHub
+   (the clone, the check of the remote's default branch, the fetch of one commit and checking that
+   commit out) and the clean-up of old build folders all run inside Camerata itself. The one step
+   that still needs the git installed on this computer is copying a repository from a folder on
+   this computer instead of from GitHub. When a step needs git and it is not installed, Camerata
+   stops before any model call with one line:
 
    > This needs git, which is not installed on this computer. Camerata uses git only for copying a
    > repository from a folder on this computer. Install git and start it again. Nothing was sent to a
@@ -582,9 +583,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    Every inspection runs the same check when it starts, in the app and on the command line, and
    `camerata inspect --plan-only` refuses with the same line. An inspection of a folder needs nothing
-   from git, so none is refused for it. Other parts of the app (the connected repository's branches,
-   commits and pushes, and deleting a repository's source from disk) still use the git on this
-   computer. Without git, deleting a source is refused and nothing is removed.
+   from git, so none is refused for it.
+
+   When the folder is a git repository that Camerata cannot read (a damaged index, for example),
+   the report says so under Coverage ("git read"), naming what could not be read: it never shows
+   an empty answer as if the folder had no history. A folder whose uncommitted changes cannot be
+   read is shown as having them. A copy cloned with a depth limit holds only part of its history,
+   and a finding's history line says so. If "Rescan changes" cannot list the changed files of a
+   repository, it rescans that repository in full and says so; it never rescans only part of it.
+
+   Other parts of the app still use the git on this computer when it is there: the connected
+   repository's branches, commits and pushes, deleting a repository's source from disk, the code
+   view of a finding at the inspected commit, the references to a symbol beside a finding and the
+   check that a resumed command-line run is on the same tree. Without git, deleting a source is
+   refused and nothing is removed, the code view shows the stored snippet, the references are not
+   shown and a run cannot be resumed (run it again instead).
 
    Pick the **model** and the **scan mode** (the select's exact options are in §3c; Camerata
    auto-selects a recommended one by the codebase's size):

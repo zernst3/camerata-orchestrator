@@ -1080,7 +1080,8 @@ impl ExtractedRepo {
 /// that is committed but unignored (e.g. a tracked `.env`) is still scanned — which is
 /// exactly correct. The noise denylist (`is_noise_path`) is applied on top as belt-and-
 /// suspenders for any project that has not gitignored its build artefacts yet. The walk is
-/// then UNIONED with `git ls-files` (see `git_tracked_files`) so a file that is committed but
+/// then UNIONED with the tracked file list, read from the index (see `git_tracked_files`), so
+/// a file that is committed but
 /// LATER added to `.gitignore` — a common real-world mistake, and the highest-value case of
 /// all, since it's an already-leaked secret whose owner is actively (if unknowingly) hiding
 /// the fix — is still scanned; the `ignore` crate has no concept of the git index, so on its
@@ -1201,7 +1202,7 @@ impl AdmittedSink {
 }
 
 /// Everything a walk collects, and the ONE place a walked file is classified. The three walk
-/// bodies (gitignore walk, `git ls-files` union, non-git DFS) each call [`WalkSink::classify`]
+/// bodies (gitignore walk, tracked-file union, non-git DFS) each call [`WalkSink::classify`]
 /// for every file they reach, so a rule about which files are read lives here and nowhere else.
 struct WalkSink {
     extra_dirs: Vec<String>,
@@ -1776,7 +1777,7 @@ fn read_local_repo_files_noise_denylist(
                 // Generated folders are descended: their files are reference text. Build output
                 // and dependency folders are not: a folder that is not a git checkout cannot say
                 // which of them is committed and which is only installed, so the secret search
-                // over them ([`super::secret_only`]) is for git checkouts, where `git ls-files`
+                // over them ([`super::secret_only`]) is for git checkouts, where the index
                 // names exactly what is committed.
                 if !is_noise_path(&rel, extra_dirs) || is_generated_only_noise(&rel, extra_dirs) {
                     stack.push(p);
