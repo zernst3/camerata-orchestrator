@@ -1493,6 +1493,11 @@ mod tests {
             assert!(err.is_timeout(), "{err:?}");
             let text = format!("{:#}", anyhow::Error::from(err));
             assert!(crate::llm::is_retryable_for_chain(&text), "{text}");
+            // The port is random: the answer must not depend on it.
+            for code in ["401", "402", "403", "429", "500", "502", "503", "504"] {
+                let on_port = text.replace(&url, &format!("http://127.0.0.1:{code}/"));
+                assert!(crate::llm::is_retryable_for_chain(&on_port), "{on_port}");
+            }
             drop(listener);
         })
         .await

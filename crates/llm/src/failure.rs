@@ -328,7 +328,7 @@ pub fn is_overloaded(e: &anyhow::Error) -> bool {
 
 fn text_says_overloaded(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower.contains("overloaded") || lower.contains("529")
+    lower.contains("overloaded") || mentions_code(&lower, "529")
 }
 
 /// The text the provider put in an error response body: `(error type, message)`.
@@ -410,9 +410,52 @@ pub fn classify_http(status: u16, error_type: Option<&str>, message: &str) -> (F
     (FailureClass::Content, false)
 }
 
+/// `text` with every URL (`http://` or `https://` up to the next whitespace or closing bracket)
+/// blanked out, so a port or a path in a URL is never read as an HTTP status.
+pub fn without_urls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let http = rest.find("http://");
+        let https = rest.find("https://");
+        let start = match (http, https) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => break,
+        };
+        out.push_str(&rest[..start]);
+        out.push(' ');
+        let url = &rest[start..];
+        let end = url
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>'))
+            .unwrap_or(url.len());
+        rest = &url[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether `text` carries `code` as a whole number outside every URL: no ASCII digit right before
+/// or after it. A port (`:40311`), a request id or a byte count that merely contains the digits
+/// is not a status. Case is the caller's business (the digits have none).
+pub fn mentions_code(text: &str, code: &str) -> bool {
+    mentions_whole_number(&without_urls(text), code)
+}
+
+fn mentions_whole_number(text: &str, code: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices(code).any(|(i, _)| {
+        let before = i.checked_sub(1).map(|j| bytes[j]);
+        let after = bytes.get(i + code.len()).copied();
+        !before.is_some_and(|b| b.is_ascii_digit()) && !after.is_some_and(|b| b.is_ascii_digit())
+    })
+}
+
 /// Whether `lower` carries one of `codes` as an HTTP status: after "http", "status" or "error",
 /// or followed by a reason phrase. A bare number in the text (a token count, an id) does not count.
 fn mentions_status(lower: &str, codes: &[&str]) -> bool {
+    let lower = &without_urls(lower);
     const PREFIXES: [&str; 6] = [
         "http ",
         "status ",
@@ -432,8 +475,14 @@ fn mentions_status(lower: &str, codes: &[&str]) -> bool {
         " rate limit",
     ];
     codes.iter().any(|c| {
-        PREFIXES.iter().any(|p| lower.contains(&format!("{p}{c}")))
-            || PHRASES.iter().any(|p| lower.contains(&format!("{c}{p}")))
+        // The digits sit at one end of each needle, so the digit check on the whole needle
+        // is the check on the code itself; the other end is a letter or a space.
+        PREFIXES
+            .iter()
+            .any(|p| mentions_whole_number(lower, &format!("{p}{c}")))
+            || PHRASES
+                .iter()
+                .any(|p| mentions_whole_number(lower, &format!("{c}{p}")))
     })
 }
 
@@ -526,6 +575,19 @@ pub fn attempts_of(e: &anyhow::Error) -> Vec<AttemptRecord> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_code_counts_only_as_a_whole_number_outside_a_url() {
+        assert!(mentions_code("http 403", "403"));
+        assert!(mentions_code("403", "403"));
+        assert!(mentions_code("(403)", "403"));
+        assert!(!mentions_code("port 40311", "403"));
+        assert!(!mentions_code("id 1403", "403"));
+        assert!(!mentions_code("see http://127.0.0.1:403/x here", "403"));
+        assert!(!mentions_code("see (https://h/403) here", "403"));
+        assert!(mentions_code("see http://h/x then 403", "403"));
+        assert_eq!(without_urls("a http://h:1/x b"), "a   b");
+    }
+
     use super::*;
 
     #[test]

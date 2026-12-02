@@ -1032,9 +1032,10 @@ impl Llm {
                 }
                 if failure.retryable {
                     let lower = failure.message.to_ascii_lowercase();
-                    let reason = if ["overloaded", "529", "503"]
-                        .iter()
-                        .any(|p| lower.contains(p))
+                    let reason = if lower.contains("overloaded")
+                        || ["529", "503"]
+                            .iter()
+                            .any(|c| crate::failure::mentions_code(&lower, c))
                     {
                         RetryReason::Overloaded
                     } else {
