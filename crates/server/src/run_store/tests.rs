@@ -3996,7 +3996,7 @@ async fn a_rerun_serves_the_good_reply_before_a_bad_one_stored_under_the_same_ke
     .await;
 }
 
-/// One source of truth for "the provider answered" (#582 review): a reply the run's journal
+/// One source of truth for "the provider answered" (#582): a reply the run's journal
 /// replays from an earlier attempt is recorded on the meter like any reply, and it is not a
 /// provider answer: it neither counts as a success nor clears the outage streak. A real answer
 /// through the same seam does.

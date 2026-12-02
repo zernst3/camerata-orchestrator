@@ -1248,7 +1248,7 @@ mod tests {
         }
     }
 
-    // ── #582 review: a send the provider never saw, read by kind ───────────────────────────
+    // ── #582: a send the provider never saw, read by kind ───────────────────────────
 
     #[tokio::test]
     async fn a_refused_connection_is_recorded_as_never_sent() {

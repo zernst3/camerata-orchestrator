@@ -439,7 +439,7 @@ impl LlmPort for DownExceptReplays {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_replayed_reply_during_the_wait_does_not_keep_a_dead_network_running() {
-    // One source of truth (#582 review): only a real call that succeeded (the run's health
+    // One source of truth (#582): only a real call that succeeded (the run's health
     // record) proves the network is up. A reply the journal replays answers through the seam
     // without the network, so it must not keep the run going while every real call fails.
     let _waits = InstantWaits::install();

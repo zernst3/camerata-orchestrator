@@ -417,9 +417,8 @@ pub async fn check_possible_duplicates(
             None => report.ledger.record_cost_cap(cap),
         }
     }
-    // An outage that tripped during the check is the run's stop, not a failure of the check
-    //: it is folded into the report and ledger exactly as the group review
-    // folds its own (`fold_spend_into_report`), so the export is held, the run exits 6 with the
+    // An outage that tripped during the check is the run's stop, not a failure of the check: it
+    // is folded into the report and ledger exactly as the group review folds its own (`fold_spend_into_report`), so the export is held, the run exits 6 with the
     // reason in run.json, and a resume runs the check once over the whole set. What it left
     // unsent is listed as parts that did not run.
     if let Some(outage) = meter.outage_record() {
