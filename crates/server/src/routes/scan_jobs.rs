@@ -837,6 +837,7 @@ pub(crate) fn staged_for_scan(
 /// `pub`: also called directly by `camerata inspect` (the headless CLI), so the SAME
 /// preview-linter pass the interactive `onboard_audit` handler runs also runs headlessly —
 /// see `crates/cli/src/inspect_cmd.rs`.
+#[allow(clippy::too_many_arguments)] // one preview pass's inputs, in the order the pass uses them
 pub async fn merge_scan_preview(
     report: &mut crate::onboard::ScanReport,
     sources: &[(String, std::path::PathBuf)],
@@ -851,7 +852,10 @@ pub async fn merge_scan_preview(
     tooling: crate::client_lock::ClientTooling,
     // The project's exclusion list: a preview finding in a file it names is dropped.
     scope: &crate::onboard::scope::ScanScope,
-) {
+    // Where the pinned scan tools live (#587). They were provisioned before the first model call;
+    // here each is only verified.
+    tools: &crate::pinned_tools::ToolEnv,
+) -> Result<(), crate::scan_tools::ToolProvisioningStop> {
     // Every tool NAME this call actually attempted to invoke, across every repo in `sources`
     // (regardless of whether each attempt then succeeded or failed) — fed to
     // `reconcile_external_tool_ledger` so it can tell "the tool ran and found nothing" apart
@@ -926,7 +930,7 @@ pub async fn merge_scan_preview(
                     }
                 };
                 let copy_failed = mirror.copy_failed.clone();
-                let (previews, mut notes, attempted) = crate::scan_tools::run_scan_tools(
+                let ran = crate::scan_tools::run_scan_tools(
                     spec,
                     mirror.path(),
                     &for_repo,
@@ -935,8 +939,18 @@ pub async fn merge_scan_preview(
                     job,
                     tooling,
                     sources.len() > 1,
+                    tools,
                 )
                 .await;
+                // A tool that could not be provisioned mid-run stops the run (#587, #582): the
+                // mirror is removed, nothing more is merged, and the caller ends the run.
+                let (previews, mut notes, attempted) = match ran {
+                    Ok(outcome) => outcome,
+                    Err(stop) => {
+                        mirror.finish().await;
+                        return Err(stop);
+                    }
+                };
                 // A tool's message must not name the private copy's folder.
                 for note in &mut notes {
                     note.message =
@@ -993,6 +1007,7 @@ pub async fn merge_scan_preview(
     // that actually runs the tool) executed at all. See `reconcile_external_tool_ledger`'s doc
     // comment for why this correction can't happen earlier.
     reconcile_external_tool_ledger(report, &tools_attempted, corpus);
+    Ok(())
 }
 
 /// Join one repo's external-tool preview rows to the report: collapse those that overlap rows
@@ -1508,8 +1523,13 @@ pub(crate) async fn list_saved_inspections(
         .as_deref()
         .and_then(|id| state.projects.get(id))
         .or_else(|| state.projects.active());
+    let state_folder = tokio::task::spawn_blocking(state_folder_notice)
+        .await
+        .unwrap_or_else(|_| serde_json::json!({ "runs_moved": 0, "runs_in_both": [] }));
     let Some(project) = project else {
-        return Json(serde_json::json!({ "project_id": null, "inspections": [] }));
+        return Json(serde_json::json!({
+            "project_id": null, "inspections": [], "state_folder": state_folder
+        }));
     };
     let sets = project_repo_sets(&state);
     let project_id = project.id.clone();
@@ -1521,7 +1541,43 @@ pub(crate) async fn list_saved_inspections(
     })
     .await
     .unwrap_or_default();
-    Json(serde_json::json!({ "project_id": project_id, "inspections": listed }))
+    Json(serde_json::json!({
+        "project_id": project_id, "inspections": listed, "state_folder": state_folder
+    }))
+}
+
+/// How long the scan screen says how many saved runs the move brought over.
+const MOVED_NOTICE_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// The move of saved runs out of the cache folder (issue 342), for the scan screen: how many runs
+/// moved in the last 7 days, and the runs in both folders, which need a person (PO ruling
+/// 2026-12-01: neither copy is touched, the app names both locations).
+fn state_folder_notice() -> serde_json::Value {
+    state_folder_json(
+        camerata_api_types::state_dir::runs_moved_within(MOVED_NOTICE_SECS),
+        &camerata_api_types::state_dir::runs_in_both(),
+    )
+}
+
+/// The wire shape of [`state_folder_notice`].
+pub(crate) fn state_folder_json(
+    runs_moved: usize,
+    in_both: &[camerata_api_types::state_dir::RunInBoth],
+) -> serde_json::Value {
+    let runs_in_both: Vec<serde_json::Value> = in_both
+        .iter()
+        .map(|run| {
+            serde_json::json!({
+                "run_id": run.run_id,
+                "locations": run
+                    .locations
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::json!({ "runs_moved": runs_moved, "runs_in_both": runs_in_both })
 }
 
 /// What "Run what remains" would do for a saved run: the parts that remain, what they should
@@ -1555,6 +1611,30 @@ pub(crate) async fn run_resume_plan(
             Json(serde_json::json!({ "error": e.to_string() })),
         )
             .into_response(),
+    }
+}
+
+/// `GET /api/inspections/:id/figures`: the run figures only the saved run's folder holds (the
+/// sessions' wall clock and each batch stage's batch status), for the app's operator-only Run
+/// figures panel (GitHub #293). Metrics only: no batch id, path or repository name. Read-only, and
+/// nothing the client package is built from is read or written. 404 for an id that names no saved
+/// run (or is not a run id at all), with no path in the answer.
+pub(crate) async fn inspection_figures(Path(id): Path<String>) -> impl IntoResponse {
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "no saved run with this id" })),
+        )
+            .into_response()
+    };
+    if !crate::run_store::figures::is_run_id(&id) {
+        return not_found();
+    }
+    let dir = crate::run_store::runs_dir().join(&id);
+    match tokio::task::spawn_blocking(move || crate::run_store::figures::record_figures(&dir)).await
+    {
+        Ok(Ok(figures)) => (StatusCode::OK, Json(figures)).into_response(),
+        _ => not_found(),
     }
 }
 
@@ -1635,6 +1715,18 @@ pub(crate) async fn run_resume_start(
         )
             .into_response();
     }
+    // A run another build started is refused here, before any job exists: the build that starts
+    // an inspection must finish it. The app offers "Start again on this build" instead.
+    if let Some(why) = crate::run_store::engine_pin::other_build_refusal(
+        record.pin.as_ref(),
+        &crate::run_store::engine_pin::BuildId::current(),
+    ) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": why, "other_build": true })),
+        )
+            .into_response();
+    }
     let req: AuditReq =
         match serde_json::from_value(record.args) {
             Ok(r) => r,
@@ -1663,11 +1755,88 @@ pub(crate) async fn run_resume_start(
         .into_response()
 }
 
+/// `POST /api/inspections/:id/restart`: start the saved cockpit inspection `id` again, from
+/// scratch, on this build ("Start again on this build", offered for an inspection another build
+/// started). The same job the scan button starts, with the request the inspection was saved with,
+/// as a NEW run that records `restarted_from`. It reuses no stored reply: the new run has its own
+/// journal, and the project's incremental cache is not read (its replies may come from the other
+/// build). Refused, with no job, for a run of another project or one not started from the app.
+pub(crate) async fn run_restart_start(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let record = match crate::run_store::read_record(&id) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        }
+    };
+    if let Some(why) = resume_project_refusal(&state, &record) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": why })),
+        )
+            .into_response();
+    }
+    if record.origin != crate::run_store::RunOrigin::Cockpit {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "this inspection was started from the command line, so the app cannot \
+                          start it again; run camerata inspect again instead"
+            })),
+        )
+            .into_response();
+    }
+    let mut req: AuditReq = match serde_json::from_value(record.args) {
+        Ok(r) => r,
+        Err(_) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": "this inspection was not started from the app, so the app cannot \
+                              start it again"
+                })),
+            )
+                .into_response()
+        }
+    };
+    // From scratch: no baseline from the incremental cache, whichever build left it.
+    req.incremental = false;
+    let job_id = start_audit_job(
+        &state,
+        req,
+        AuditJobOptions {
+            restarted_from: Some(id),
+            ..AuditJobOptions::default()
+        },
+    )
+    .await;
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({ "job_id": job_id })),
+    )
+        .into_response()
+}
+
 pub(crate) async fn onboard_audit_start(
     State(state): State<AppState>,
     Json(req): Json<AuditReq>,
 ) -> Json<serde_json::Value> {
-    let job_id = start_audit_job(&state, req, AuditJobOptions::default()).await;
+    // A fresh start from the scan screen makes the spend checks (#564).
+    let job_id = start_audit_job(
+        &state,
+        req,
+        AuditJobOptions {
+            spend_checks: true,
+            ..AuditJobOptions::default()
+        },
+    )
+    .await;
     Json(serde_json::json!({ "job_id": job_id }))
 }
 
@@ -1753,6 +1922,14 @@ pub(crate) struct AuditJobOptions {
     /// The saved run to resume instead of starting a new one ("Run what remains"). The job then
     /// runs only the parts that are not done, through [`crate::run_store::open_for_resume`].
     pub resume_run: Option<String>,
+    /// Make the spend checks of a fresh start (#564): a client inspection needs a spend limit,
+    /// and a limit under the projection refuses ([`start_spend_refusal`]). Checked right after
+    /// the client lock, before any repository is located. Set by [`onboard_audit_start`] only.
+    pub spend_checks: bool,
+    /// The saved run this job starts again from scratch ("Start again on this build"), recorded
+    /// on the new run ([`crate::run_store::RunRecord::restarted_from`]). Never set with
+    /// `resume_run`.
+    pub restarted_from: Option<String>,
 }
 
 /// The commits a delta retest ran between.
@@ -1765,6 +1942,32 @@ pub(crate) struct DeltaRetest {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 342: a run in both state folders reaches the scan screen with both locations, and
+    /// the count of moved runs with it, in the shape the app reads.
+    #[test]
+    fn the_state_folder_notice_names_a_run_in_both_folders_with_both_locations() {
+        let run = camerata_api_types::state_dir::RunInBoth {
+            run_id: "r-1".to_string(),
+            locations: vec![
+                std::path::PathBuf::from("/Users/auditor/data/camerata/runs/r-1"),
+                std::path::PathBuf::from("/Users/auditor/cache/camerata/runs/r-1"),
+            ],
+        };
+        let body = super::state_folder_json(2, &[run]);
+        let read: camerata_ui_core::saved_inspections::StateFolder =
+            serde_json::from_value(body).unwrap();
+        assert_eq!(read.runs_moved, 2);
+        assert_eq!(read.runs_in_both.len(), 1);
+        assert_eq!(read.runs_in_both[0].run_id, "r-1");
+        assert_eq!(
+            read.runs_in_both[0].locations,
+            [
+                "/Users/auditor/data/camerata/runs/r-1",
+                "/Users/auditor/cache/camerata/runs/r-1"
+            ]
+        );
+    }
+
     /// What one repository's code tools are given in production: the admitted set plus the Cargo
     /// files a build needs, never another repo's lockfile or a vendored dependency file.
     #[test]

@@ -987,7 +987,15 @@ pub struct ScanProvenance {
     /// previously persisted report still loads.
     #[serde(default)]
     pub model_sessions: Vec<crate::llm::ModelSession>,
+    /// The build this inspection was scanned with: version, commit, dirty flag and rule library,
+    /// filled from the run's pin at scan time (issue #341). An export made later, by a newer
+    /// build, states it as saved and never recomputes it. `None` for a report saved before it was
+    /// recorded; the package then says "Scanned with: not recorded".
+    #[serde(default)]
+    pub scanned_with: Option<ScanBuild>,
 }
+
+pub use crate::run_store::engine_pin::ScanBuild;
 
 /// The full scan result across one or more repos. Brownfield onboarding treats a
 /// SET of inter-related repos (e.g. a .NET API + a Python worker + a React app) as
@@ -1207,7 +1215,25 @@ impl ScanReport {
     /// every part that did not run (spend limit or outage stop), a fatal AI error and any repo
     /// not inspected. Files left out as scope (vendored, generated, binary, over the size limit)
     /// are not failures and are not counted here.
+    ///
+    /// A finder-named id recorded not judged counts too (#616, PO ruling on #695): the findings
+    /// under it may belong to a library rule, and nothing ships to a client until a recheck has
+    /// had them judged ([`crate::rule_fit::hold_reason_for`] names the way: the app's resume for an
+    /// app run, the command line's recheck otherwise).
     pub fn incomplete_reasons(&self) -> Vec<String> {
+        let mut out = self.incomplete_reasons_besides_rule_fit();
+        out.extend(crate::rule_fit::hold_reason_for(
+            crate::rule_fit::not_judged_ids(self).len(),
+            self.ledger.rule_fit().app_run,
+        ));
+        out
+    }
+
+    /// [`Self::incomplete_reasons`] without the hold for finder-named ids not judged: what would
+    /// still be unfinished once a recheck has had every id judged. A failed rule fit judge call
+    /// is a failed part and is still counted here; a caller that redoes it leaves it out of
+    /// `failed_passes` first.
+    pub fn incomplete_reasons_besides_rule_fit(&self) -> Vec<String> {
         use crate::ai_audit::FailureClass;
         let mut out: Vec<String> = Vec::new();
         if let Some(e) = &self.ai_error {
@@ -4058,10 +4084,16 @@ pub async fn audit_repos_with_llm_controlled(
     // total `camerata count` prints (it comes from the same file filter). Lives on the ledger,
     // never on a client export. Skipped when no model ran, so a deterministic-only scan carries
     // no empty record.
+    let telemetry = meter.stage_telemetry(code_lines_total);
+    // #584: which model each stage ran on, for the client report, recorded on every run: an empty
+    // record says no model ran, where a missing one means a run saved before the record existed.
+    report
+        .ledger
+        .record_model_stages(crate::stage_models::RecordedStageModels::from_telemetry(
+            &telemetry,
+        ));
     if report.actual_usage.as_ref().is_some_and(|u| u.calls > 0) {
-        report
-            .ledger
-            .record_stage_telemetry(meter.stage_telemetry(code_lines_total));
+        report.ledger.record_stage_telemetry(telemetry);
     }
     // W6: never a silent omission — surface every failed/timed-out pass so the export's
     // methodology and summary can disclose it explicitly instead of shipping quietly
@@ -4092,7 +4124,7 @@ pub async fn audit_repos_with_llm_controlled(
     }
     // Provenance (P1): stamp exactly what was audited, so the report is board-forwardable
     // without an asterisk. `osv_scanner_version` is the PINNED version Camerata provisions
-    // (`tool_provisioning::OSV_SCANNER_VERSION`) — the dep-audit pass itself runs AFTER this
+    // (`pinned_tools::pins::OSV_SCANNER_VERSION`) — the dep-audit pass itself runs AFTER this
     // function returns (in the caller), gated on the same `run_deterministic` flag.
     // W19: hand the integrity gate what this scan was actually FED. Recorded at the same
     // point provenance is stamped, because that is where the file totals and the resolved
@@ -4149,13 +4181,16 @@ pub async fn audit_repos_with_llm_controlled(
         audited_rule_ids,
         camerata_version: env!("CARGO_PKG_VERSION").to_string(),
         osv_scanner_version: run_deterministic
-            .then(|| crate::tool_provisioning::OSV_SCANNER_VERSION.to_string()),
+            .then(|| crate::pinned_tools::pins::OSV_SCANNER_VERSION.to_string()),
         vulnerability_data: None,
         started_at,
         finished_at: chrono::Utc::now().to_rfc3339(),
         // Filled by [`audit_repos`], the one place that builds a real CLI `Llm`; an injected
         // [`crate::llm::LlmPort`] has no Claude Code sessions to report.
         model_sessions: Vec::new(),
+        // Filled by the caller from the run's pin (the cockpit job, the synchronous route and
+        // `camerata inspect`), which knows the build and the rule library the run started on.
+        scanned_with: None,
     };
     // Stamp `ai_covered` exactly here, not earlier: `run_ai_review` may have been forced false
     // above (the `Blocked` gate), and `report.ai_error` (from `first_ai_error`) only reaches its
@@ -6966,7 +7001,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn deterministic_only_runs_floor_and_skips_ai() {
         // Disable the always-on dep-audit pass so this test does not trigger
-        // `ensure_osv_scanner` → `download_osv_scanner` (live network request).
+        // the pinned osv-scanner provisioning (a live download).
         // This test exercises the deterministic floor + scan-mode selector logic,
         // not dep-audit. See `crate::dep_audit::DISABLE_ENV_VAR`.
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
@@ -7014,7 +7049,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn deterministic_off_skips_floor() {
         // Disable the always-on dep-audit pass so this test does not trigger
-        // `ensure_osv_scanner` → `download_osv_scanner` (live network request).
+        // the pinned osv-scanner provisioning (a live download).
         // This test exercises the scan-mode selector (deterministic gate), not dep-audit.
         // See `crate::dep_audit::DISABLE_ENV_VAR`.
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
@@ -8415,6 +8450,7 @@ mod tests {
                 cwd: "/work/me/api".to_string(),
                 created_at: "2026-07-23T00:01:00Z".to_string(),
             }],
+            scanned_with: None,
         };
         let json = serde_json::to_string(&prov).unwrap();
         let back: ScanProvenance = serde_json::from_str(&json).unwrap();

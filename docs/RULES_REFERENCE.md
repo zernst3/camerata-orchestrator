@@ -115,7 +115,7 @@ fastest way to predict what changing it does.
    `default_option`'s, else the rule `summary`/`title`
    (`inspect_cmd.rs:171-181`, `server/src/lib.rs:8663-8676`, `server/src/lib.rs:15083-15088`).
 
-4. **Scan passes** (`ai_audit.rs`, `onboard/audit.rs`, `scan_tools.rs`,
+4. **Scan passes** (`ai_audit.rs`, `onboard/audit.rs`, `scan_tools.rs` and `scan_tools/`,
    `onboard/architectural.rs`). Deterministic floor checks, external-tool previews
    (`enforcement = "mechanical"` + a routable `[[sources]].linter`, minus `layer3_only`), the
    architectural checkers, the semantic AI pass (EVERY selected code-auditable rule, as of W4,
@@ -233,6 +233,8 @@ fastest way to predict what changing it does.
     in `report_export::is_informational`, `report_export.rs:2928-2945`). This is gotcha 7.
   - `AI-` prefixed ids are invented by the model for novel findings (`ai_audit.rs:642`);
     they never resolve in the corpus and ride the P3 citation-class fallback instead.
+    Rule fit (#616, `docs/TECHNICAL.md` section 6p) may group such a row under a library rule
+    it genuinely fits; the row keeps its `AI-` id and still resolves as above.
 - **Client-facing?** Yes: rule ids appear in every artifact (PDF citations, xlsx columns,
   `json/inspection.json`).
 
@@ -254,7 +256,7 @@ fastest way to predict what changing it does.
 - **What the engine does with it, per consumer:**
   - **Scan-time preview.** Only `Mechanical` rules are grouped to an external preview tool;
     `Architectural` is explicitly skipped ("no off-the-shelf linter") and `layer3_only` is
-    skipped (`scan_tools.rs:487-520`, the check at `scan_tools.rs:503`).
+    skipped (`scan_tools/routing.rs:311-348`, the check at `scan_tools/routing.rs:331`).
   - **Alternatives-pass eligibility.** `is_ci_enforced()` (`Mechanical` or `Architectural`,
     `lib.rs:108-113`) EXCLUDES a rule from the alternatives pass regardless of option count
     (`onboard/audit.rs:407-414`): a deterministic detector answers one behavior, so a wording
@@ -700,11 +702,11 @@ role.
   - **Preview-tool wiring.** `sources[].linter` is how a mechanical rule gets a scan-time
     preview tool: `tool_for_rule` maps the first routable `linter` string through
     `tool_for_linter` (clippy/ruff/eslint-family/semgrep), with a fallback that claims Semgrep
-    coverage by rule id even with no `linter` source (`scan_tools.rs:118-128, 148-192`).
+    coverage by rule id even with no `linter` source (`scan_tools/routing.rs:69-79, 152-196`).
     `selector_for_linter` derives the exact `--rule`/`--select` argument from the text after
-    the colon (`scan_tools.rs:210+`). A `linter` string that is a prose description rather
+    the colon (`scan_tools/routing.rs:214+`). A `linter` string that is a prose description rather
     than a real rule id (e.g. `jest: testMatch default glob`) is deliberately not routed
-    (`looks_like_lint_rule_id`, `scan_tools.rs:140-144`).
+    (`looks_like_lint_rule_id`, `scan_tools/routing.rs:144-148`).
   - **Detector-channel accounting.** A linter source that `tool_for_linter` recognizes is
     channel 4 of `detector_channel` (`mechanical_gate.rs:58-110`), which decides whether a
     `mechanical` rule counts as having a wired detector for the build gate and the scan
@@ -773,8 +775,8 @@ role.
 - **Type / default.** Boolean, absent -> `false` (`lib.rs:585-590`). 6 rules on 2026-10-11.
 - **What the engine does with it.** Marks a CI-tier rule too heavy to run at scan time or
   layer 2 (e.g. CodeQL's whole-program DB build). Consumed by `group_by_tool`, which drops
-  the rule from the scan-time preview pass (`scan_tools.rs:503`; re-checked defensively in
-  `run_scan_tools`, `scan_tools.rs:1196`). It does NOT affect selection, the semantic prompt,
+  the rule from the scan-time preview pass (`scan_tools/routing.rs:331`; re-checked defensively in
+  `run_scan_tools`, `scan_tools.rs:152`). It does NOT affect selection, the semantic prompt,
   or export.
 - **Honest caveat.** The intended "layer-3 runner" consumer ("Part B", `lib.rs:928-930`) is
   carried-for-the-future; today the flag's only executed effect is the preview exclusion.
@@ -1340,7 +1342,7 @@ exports as the explicit `"unspecified"` tag, never silently as `"defect"`
 
 | Kind | Who produces it | Severity behavior | Where it renders |
 |---|---|---|---|
-| `defect` | Parse-time default for every model-reported fault (`ai_audit.rs:626-630`); every deterministic producer (floor checks `onboard/audit.rs:274, 332`, architectural checkers `onboard/architectural.rs:123`, previews `scan_tools.rs:934`, dep audit `dep_audit.rs:207`); the violates-option emission (`ai_audit.rs:6327`) | Unconstrained apart from floor/ceilings | Findings sheet / action buckets |
+| `defect` | Parse-time default for every model-reported fault (`ai_audit.rs:626-630`); every deterministic producer (floor checks `onboard/audit.rs:274, 332`, architectural checkers `onboard/architectural.rs:123`, previews `scan_tools/parsers.rs:415`, dep audit `dep_audit.rs:207`); the violates-option emission (`ai_audit.rs:6327`) | Unconstrained apart from floor/ceilings | Findings sheet / action buckets |
 | `deviation` | `assign_deviation_kinds` reclassifies every surviving row under a rule whose DECIDED option is genuine (non-violates) (`ai_audit.rs:6355-6425`). Payload: structurally counted numerator, model denominator only when >= numerator, authored option id + label | Capped at `deviation_ceiling` else `"medium"` (section 3.17); floor applies (accusing kind) | Findings sheet; Deviations summary |
 | `convention_observed` | One row per rule the scan decided a genuine option for with ZERO trace of violation anywhere in the final row set (`ai_audit.rs:6427-6513`) | Emitted at `info`; informational by kind; never floored | Conventions sheet; informational appendix. Ships in the product (A5.5: the derived decision set) |
 | `no_convention` | Exactly ONE row per rule whose recommendation honestly said "no convention adopted" - available only to `decision`-kind rules, with the per-site violation path severed structurally in three layers (`ai_audit.rs:6515-6568, 6791-6806`) | `info`; informational by kind | Conventions sheet; informational appendix |

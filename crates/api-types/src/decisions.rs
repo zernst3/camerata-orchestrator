@@ -62,6 +62,20 @@ pub enum RulingScope {
     WholePlace,
 }
 
+/// The id prefix of a decision on a place (`place:<id>`), the rows of several rules at one line.
+pub const PLACE_PREFIX: &str = "place:";
+
+/// Whether a row rated `severity` stops a ruling on the whole place (#333): a ruling on the whole
+/// place never closes a rule rated High or Critical, and is never made at a place headed by one
+/// (owner ruling 2026-11-30: each rule at such a place is decided on its own). The one home of
+/// this ruling: the decision route, the app, the export and the release gate all ask it.
+pub fn whole_place_blocked(severity: &str) -> bool {
+    matches!(
+        severity.trim().to_ascii_lowercase().as_str(),
+        "high" | "critical"
+    )
+}
+
 /// Whether a decision was made on one site or at a tree node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -198,6 +212,13 @@ impl Decision {
     pub fn is_node_record(&self) -> bool {
         matches!(self.scope, Scope::Node(_))
     }
+
+    /// A closing ruling (False positive or Ignored) made on a place (#333). It is about the rules
+    /// it names, so it is never applied to a rule the reviewer decided on its own.
+    pub fn is_closing_place_ruling(&self) -> bool {
+        matches!(&self.scope, Scope::Node(node) if node.starts_with(PLACE_PREFIX))
+            && self.state.is_closing()
+    }
 }
 
 /// Every live site-level record of each site key, oldest first: records not revoked and not
@@ -237,7 +258,13 @@ pub fn live_by_key(decisions: &[Decision]) -> HashMap<&str, Vec<&Decision>> {
 /// record is older than the group decision (the reviewer has not decided the row again since), and
 /// it is not a merge or a restore (those stand on their own). The tree counts these, the offer
 /// names them, and the server applies to no others, so the three always agree.
+///
+/// A closing ruling on a place applies to none of them (#333): it is about the rules it names, so
+/// "apply to kept" would close another rule under its ruling.
 pub fn kept_own_applicable(decisions: &[Decision], node: &Decision) -> Vec<String> {
+    if node.is_closing_place_ruling() {
+        return Vec::new();
+    }
     let node_at = decisions.iter().position(|d| d.id == node.id);
     let live = live_by_key(decisions);
     node.kept_own

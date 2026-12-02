@@ -115,6 +115,11 @@ pub struct InspectArgs {
     /// Never the environment.
     #[serde(default)]
     pub dup_check_model: Option<String>,
+    /// `--rule-fit-model`: the rule fit judge's model (#616). `None`/blank = the built-in default,
+    /// Sonnet 5.5 (`camerata_server::rule_fit::judge::resolve_rule_fit_model`). Never the
+    /// environment.
+    #[serde(default)]
+    pub rule_fit_model: Option<String>,
     /// `--escalation-rate`: escalations per 1,000 counted lines. `None` = 1.0.
     #[serde(default)]
     pub escalation_rate: Option<f32>,
@@ -310,8 +315,10 @@ impl InspectArgs {
                 dup_check_model: self.dup_check_model.clone().unwrap_or_default(),
                 finder_model: String::new(),
                 clone_judge_model: String::new(),
+                rule_fit_model: self.rule_fit_model.clone().unwrap_or_default(),
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
+                finder_moved_to_agent: false,
             },
             efficiency,
             max_cost_usd,
@@ -986,6 +993,7 @@ async fn run_inspect_pipeline(
             resume: None,
             llm: None,
             preflight_sink: &|text| print!("{text}"),
+            tools: None,
         },
     )
     .await
@@ -1000,6 +1008,65 @@ pub struct Seams<'a> {
     pub preflight_sink: &'a (dyn Fn(&str) + Sync),
     /// The id of a saved run to resume instead of starting a new one (see [`resume_inspect`]).
     pub resume: Option<String>,
+    /// Where the pinned scan tools live and where a missing one downloads from (#587). `None`
+    /// is the product's: the per-user tooling folder and the official release locations. Tests
+    /// pass a temporary folder and a source that serves fake archives.
+    pub tools: Option<&'a camerata_server::pinned_tools::ToolEnv>,
+}
+
+/// The one line a paid run refuses with on a machine Camerata does not run on (an Intel Mac: the
+/// owner's ruling on #587), from the run's tool environment or, when it has none, this machine.
+pub fn machine_refusal(
+    tools: Option<&camerata_server::pinned_tools::ToolEnv>,
+) -> Option<&'static str> {
+    camerata_server::pinned_tools::platform::run_machine_refusal(tools)
+}
+
+/// The tool list's heading in the pre-start output and in `--plan-only`.
+pub const TOOLS_HEADING: &str = "== TOOLS ==";
+
+/// Decide this run's tool set from the stacks it detected and the rules it previews, print the
+/// list to `sink`, then provision every missing tool, before the first model call (#587). The
+/// same server functions the app's pre-flight calls
+/// ([`camerata_server::pinned_tools::required_tool_set`], `provision_tool_set`).
+///
+/// A client run is refused when a tool cannot be provisioned on this machine; any run is refused
+/// when provisioning a tool fails. The refusal says nothing was sent to a model, because nothing
+/// was.
+pub async fn provision_run_tools(
+    tools: &camerata_server::pinned_tools::ToolEnv,
+    sources: &[(String, PathBuf)],
+    preview_rules: &[camerata_server::onboard::SelectedRule],
+    corpus: Option<&camerata_rules::RuleSet>,
+    scope: &camerata_server::onboard::scope::ScanScope,
+    client_engagement: bool,
+    sink: &(dyn Fn(&str) + Sync),
+) -> Result<camerata_server::pinned_tools::ToolSetReport, InspectError> {
+    // Intel Macs are not supported (the owner's ruling): one plain line, before anything else.
+    if let Some(line) = tools.machine_refusal() {
+        return Err(InspectError::Failed(line.to_string()));
+    }
+    let required = camerata_server::pinned_tools::required_tool_set(
+        sources,
+        preview_rules,
+        corpus,
+        scope,
+        true,
+    );
+    let before = camerata_server::pinned_tools::tool_set_report(tools, &required);
+    sink(&format!("{TOOLS_HEADING}\n{}", before.render()));
+    camerata_server::pinned_tools::provision_tool_set(tools, &required, client_engagement)
+        .await
+        .map_err(|refusal| {
+            let who = if client_engagement {
+                "this client inspection"
+            } else {
+                "this inspection"
+            };
+            InspectError::Failed(format!(
+                "{who} did not start: {refusal}. Nothing was sent to a model."
+            ))
+        })
 }
 
 /// [`run_inspect_pipeline`] with its seams explicit.
@@ -1207,6 +1274,10 @@ async fn run_inspect_pipeline_as(
         if let Some(line) = store.hold_clone_judge_model(&mut controls) {
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
+        // So does the rule fit judge (#616).
+        if let Some(line) = store.hold_rule_fit_model(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
         // An agent finder run finishes its remaining pieces on the finder model it started with.
         if let Some(line) = store
             .hold_finder_model(&mut controls)
@@ -1284,6 +1355,30 @@ async fn run_inspect_pipeline_as(
             return Err(InspectError::Failed(why));
         }
     }
+
+    // ── Tools: every scan tool and runtime this run needs, provisioned BEFORE the first model
+    // call (#587). The list is printed first (what is ready, what will be installed, what cannot
+    // be), then each missing one is installed. A tool set that cannot be provisioned refuses the
+    // run here, with nothing spent.
+    let product_tools;
+    let tools: &camerata_server::pinned_tools::ToolEnv = match seams.tools {
+        Some(t) => t,
+        None => {
+            product_tools =
+                camerata_server::pinned_tools::ToolEnv::product().map_err(InspectError::Failed)?;
+            &product_tools
+        }
+    };
+    provision_run_tools(
+        tools,
+        &sources,
+        &preview_rules,
+        corpus.as_ref(),
+        &controls.scope,
+        args.client_engagement,
+        seams.preflight_sink,
+    )
+    .await?;
 
     // ── Pre-flight: the estimate, printed BEFORE the first model call ──────────────────────
     // Skipped when no model call will be made (the compliance gate blocked the AI review).
@@ -1373,38 +1468,30 @@ async fn run_inspect_pipeline_as(
             terse_output: controls.efficiency.terse_output,
             consensus: controls.consensus,
         };
-        // The agent finder is priced by its own formula, never by the engine's scan passes.
+        // The agent finder is priced by its own formula, never by the engine's scan passes, for
+        // the model its finder runs.
+        let finder_model = camerata_server::ai_audit::agent_finder::finder_model_for(&controls);
         let pf = if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent
         {
-            preflight::build_agent_finder(&preflight_inputs, controls.finder_force_pieces)
+            preflight::build_agent_finder(
+                &preflight_inputs,
+                controls.finder_force_pieces,
+                &finder_model,
+            )
         } else {
             preflight::build(&preflight_inputs)
         };
         (seams.preflight_sink)(&pf.text);
         controls.estimate_hint_usd = pf.estimate_usd;
-        // The cost checkpoint's pre-flight figures for the agent finder: the cost of one piece,
-        // from the finder's own estimate, and the joints call that follows the pieces. The estimate
-        // prices the finder stage only, so the later stages (group review, fix) have no figure yet.
+        // The cost checkpoint's pre-flight figures for the agent finder (`--plan-only` builds the
+        // same plan with the same function).
         if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            let parts: Vec<_> = facts
-                .iter()
-                .map(|r| {
-                    camerata_server::preflight::agent_finder_estimate(
-                        r,
-                        controls.finder_force_pieces,
-                    )
-                })
-                .collect();
-            let total = camerata_ui_core::scan::sum_agent_finder(&parts);
-            if total.pieces > 0 {
-                let joints = total.joints_calls as f64
-                    * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL;
-                controls.checkpoint.plan = Some(camerata_server::cost_checkpoint::CheckpointPlan {
-                    pieces: total.pieces,
-                    per_piece_usd: ((total.expected_usd - joints) / total.pieces as f64).max(0.0),
-                    joints_usd: joints,
-                    ..camerata_server::cost_checkpoint::CheckpointPlan::default()
-                });
+            if let Some(plan) = preflight::agent_finder_checkpoint_plan(
+                &facts,
+                controls.finder_force_pieces,
+                &finder_model,
+            ) {
+                controls.checkpoint.plan = Some(plan);
             }
         }
         preflight_text = Some(pf.text);
@@ -1430,8 +1517,10 @@ async fn run_inspect_pipeline_as(
                 estimate_usd: controls.estimate_hint_usd,
                 include_alternatives: corpus.is_some(),
                 origin: camerata_server::run_store::RunOrigin::Cli,
+                restarted_from: None,
                 project_id: None,
                 pin: engine_pin.clone(),
+                rules: corpus.as_ref(),
             }) {
                 Ok(store) => {
                     if let Some(prior) = &incremental_prior {
@@ -1466,13 +1555,10 @@ async fn run_inspect_pipeline_as(
         }
     };
     // The cost checkpoint records into the run's folder and prints each line as the run goes.
+    // A resume has no pre-flight estimate: it starts from what the earlier attempt recorded (the
+    // app's scan job arms it through the same function).
     if let Some(s) = &store {
-        // A resume has no pre-flight estimate: it starts from what the earlier attempt recorded.
-        if controls.checkpoint.plan.is_none() {
-            controls.checkpoint.plan =
-                camerata_server::cost_checkpoint::CheckpointPlan::from_stored(s.dir());
-        }
-        controls.checkpoint.run_folder = Some(s.dir().to_path_buf());
+        s.arm_checkpoint(&mut controls);
     }
     controls.checkpoint.sink = camerata_server::cost_checkpoint::CheckpointSink::new(|cp| {
         println!("{}", cp.operator_text());
@@ -1599,6 +1685,8 @@ async fn run_inspect_pipeline_as(
     camerata_server::record_corpus_load_failures(&mut report, &corpus_load_failures);
 
     // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes `onboard_audit` runs ──
+    // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule
+    // of #582): no report is written, and the stop is never a coverage note.
     camerata_server::merge_scan_preview(
         &mut report,
         &sources,
@@ -1607,8 +1695,10 @@ async fn run_inspect_pipeline_as(
         None,
         args.client_tooling(),
         &controls.scope,
+        tools,
     )
-    .await;
+    .await
+    .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
     // Pass-1 W1 seal fix: one ledger stage entry for this loop's net additions — mirrors
     // `onboard_audit`'s synchronous path in `camerata_server::lib` exactly (see
     // `camerata_server::scan_ledger::record_addition_stage`'s doc comment).
@@ -1623,8 +1713,10 @@ async fn run_inspect_pipeline_as(
             spec,
             dir,
             &controls.scope.for_repo(spec),
+            tools,
         )
-        .await;
+        .await
+        .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
         osv_runs.push(camerata_server::vuln_intel::OsvRun::from_note(
             spec,
             dep_note.as_ref(),
@@ -1681,6 +1773,21 @@ async fn run_inspect_pipeline_as(
             camerata_server::checkpoint::with_run_checkpoints(
                 store.as_ref().map(|s| s.checkpoint_dir()),
                 camerata_server::prompt_frame::with_seed(token_seed, async {
+                    // Rule fit (#616), before the group reviewer so a fitted finding is read with
+                    // its library rule's group. A failed judge call is a failed part, and an id left
+                    // not judged holds the run until a recheck has had it judged.
+                    camerata_server::rule_fit::judge::fit_invented_rules(
+                        &mut report,
+                        model_seam,
+                        &controls,
+                        corpus.as_ref(),
+                        &selected,
+                        llm_backend == camerata_server::llm::Backend::Cli,
+                        batch,
+                        None,
+                        None,
+                    )
+                    .await;
                     camerata_server::ai_audit::group_review::review_scan_report(
                         &mut report,
                         model_seam,
@@ -1793,6 +1900,12 @@ async fn run_inspect_pipeline_as(
     // `&ScanReport` (see `ScanReport::seal`'s doc comment for the compile-time guarantee this
     // establishes).
     report.run_id.clone_from(&run_id);
+    // The build this inspection was scanned with (issue #341): the saved run's pin, which a resume
+    // keeps, else the pin this run computed. An export by any later build states it as it was.
+    report.provenance.scanned_with = Some(store.as_ref().and_then(|s| s.record().pin).map_or_else(
+        || camerata_server::run_store::engine_pin::ScanBuild::from_pin(&engine_pin),
+        |pin| camerata_server::run_store::engine_pin::ScanBuild::from_pin(&pin),
+    ));
     let report = report.seal();
 
     // The sealed report, saved in the run's own folder (never in the export) so the app can
@@ -1880,11 +1993,43 @@ async fn run_inspect_pipeline_as(
         };
 
     // ── Phase 5: export — the exact `export_product` HTTP handler's assembly ───────────
+    // The rules the package carries are the run's own snapshot, read back from the run's folder
+    // and verified against its pin exactly as any later export reads them (#560), never the
+    // library loaded above. An internal run that could not create its run folder (it goes on, and
+    // keeps its report beside the ledger, #561) keeps its snapshot beside the ledger too and reads
+    // it back the same verified way; a client run never gets here without a run folder.
+    let rules = match store.as_ref().map_or_else(
+        || {
+            if args.client_engagement {
+                Err(
+                    camerata_server::run_store::rule_snapshot::SnapshotRefusal::new(
+                        None,
+                        camerata_server::run_store::rule_snapshot::RefusalKind::NoRun,
+                    ),
+                )
+            } else {
+                snapshot_beside_ledger(&ledger_file, corpus.as_ref(), &engine_pin.corpus_version)
+            }
+        },
+        |s| camerata_server::run_store::rule_snapshot::read_run_dir(s.dir()),
+    ) {
+        Ok(snapshot) => snapshot.rules,
+        Err(refusal) => {
+            // The run is incomplete for this reason, recorded with it (never read as held).
+            let _ = finish_run(
+                store.as_ref(),
+                &report,
+                false,
+                ExportRefusal::Other(refusal.to_string()),
+            );
+            return Err(InspectError::Failed(refusal.to_string()));
+        }
+    };
     // `release_product_export` is the release gate: it returns bytes only when every check
     // passed, and `std::fs::write` below runs only on `Ok`, so a blocked export is never on disk.
     let released = match release_product_export(
         &report,
-        corpus.as_ref(),
+        Some(&rules),
         Some(model_record),
         &args.client,
         !args.client_engagement,
@@ -1941,7 +2086,7 @@ async fn run_inspect_pipeline_as(
             .ok()
             .as_deref(),
     ) {
-        match write_triage_log_beside_zip(&report, corpus.as_ref(), &args.export) {
+        match write_triage_log_beside_zip(&report, Some(&rules), &args.export) {
             Ok(path) => eprintln!(
                 "camerata inspect: triage log (internal, not part of the client package): {}",
                 path.display()
@@ -2011,6 +2156,45 @@ fn open_for_resume(
             other => InspectError::Failed(other.to_string()),
         },
     )
+}
+
+/// The rule snapshot of an internal run with no run folder: written beside the ledger
+/// (`<state>/rules/sha256-<hex>.json`, content addressed like a run's own) from the rules the
+/// run loaded, then read back and verified against the run's pinned digest exactly as an export
+/// of a saved run reads its snapshot.
+fn snapshot_beside_ledger(
+    ledger_file: &Path,
+    loaded: Option<&camerata_rules::RuleSet>,
+    pinned: &str,
+) -> Result<
+    camerata_server::run_store::rule_snapshot::RunSnapshot,
+    camerata_server::run_store::rule_snapshot::SnapshotRefusal,
+> {
+    use camerata_server::run_store::rule_snapshot::{self as snap, RefusalKind, SnapshotRefusal};
+    let refuse = |kind| SnapshotRefusal::new(None, kind);
+    let Some(loaded) = loaded.filter(|_| !pinned.trim().is_empty()) else {
+        return Err(refuse(RefusalKind::NoRules));
+    };
+    let dir = ledger_file.parent().unwrap_or_else(|| Path::new("."));
+    let written =
+        snap::write_in(dir, loaded).map_err(|e| refuse(RefusalKind::Unreadable(e.to_string())))?;
+    if written != pinned {
+        return Err(refuse(RefusalKind::Unreadable(format!(
+            "the rules this run loaded ({written}) are not the rules its build recorded ({pinned})"
+        ))));
+    }
+    let path = snap::path_in(dir, pinned).ok_or_else(|| {
+        refuse(RefusalKind::Unreadable(format!(
+            "the run recorded the rule digest `{pinned}`, which is not a sha256 digest"
+        )))
+    })?;
+    let bytes = std::fs::read(&path).map_err(|e| refuse(RefusalKind::Unreadable(e.to_string())))?;
+    let rules = snap::decode(&bytes, pinned).map_err(refuse)?;
+    Ok(snap::RunSnapshot {
+        rules,
+        digest: pinned.to_string(),
+        bytes,
+    })
 }
 
 /// Where the sealed report goes for a run with no run folder (its store could not be created):
@@ -2169,6 +2353,7 @@ pub async fn run_resume(
             resume: None,
             llm: None,
             preflight_sink: &|text| print!("{text}"),
+            tools: None,
         },
     )
     .await
@@ -2251,6 +2436,7 @@ pub async fn run_rerun_deterministic(
             resume: None,
             llm: None,
             preflight_sink: &|text| print!("{text}"),
+            tools: None,
         },
     )
     .await
@@ -2968,6 +3154,7 @@ mod tests {
             clone_judge_model: None,
             group_review_model: None,
             dup_check_model: None,
+            rule_fit_model: None,
             escalation_rate: None,
             escalation_floor: None,
             full: false,
@@ -3775,7 +3962,7 @@ mod tests {
     /// that stops it being written there at all, so a client running an audit does not find
     /// two unexplained vendor-named files in their `git status` afterwards.
     ///
-    /// The state dir is process environment (`CAMERATA_STATE_DIR`, `HOME`, `XDG_CACHE_HOME`),
+    /// The state dir is process environment (`CAMERATA_STATE_DIR`, `HOME`, `XDG_DATA_HOME`),
     /// and the `redaction_tests` in this same binary mutate `HOME`. The test therefore takes the
     /// workspace `process_env` key and pins the state dir with an `EnvGuard`, so the three
     /// `state_dir::dir()` reads below can never straddle another test's mutation (it flaked

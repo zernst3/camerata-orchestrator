@@ -145,10 +145,19 @@ const SMALL_FAULTS: Faults = Faults {
     limit_usd: Some(0.6),
 };
 
+/// The limit for the work that remains after attempt A, from this rig's own figures (#587).
+///
+/// The previews run the rig's quiet fixture tools, never the machine's own: before #587 a machine
+/// with `ruff` and `eslint` on its PATH added about 4,150 lint findings, the group review was
+/// priced at about $7.10 from them, and a $4.00 limit paused the resume before it. On the rig
+/// alone (deterministic): attempt A counts $3.29; the resume spends $1.30 (the rest of the
+/// finder, the fixes and the clone judge) before the group review, which is priced at $1.36
+/// (79 findings, 225 rules, batched). A limit between $1.30 and $2.66 lets the resume do that
+/// work and pauses it before the group review, as before; $2.00 sits about $0.70 from each edge.
 const FULL_FAULTS: Faults = Faults {
     finder_credit_after: Some(150),
     batch_credit_row: false,
-    limit_usd: Some(4.0),
+    limit_usd: Some(2.0),
 };
 
 const FULL: Scale = Scale {
@@ -652,6 +661,10 @@ impl Model {
 #[async_trait]
 impl LlmPort for Model {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.spend.add(REALTIME_CALL_MICRO);
         Ok(self.answer(&req, REALTIME_CALL_MICRO))
     }
@@ -660,6 +673,10 @@ impl LlmPort for Model {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -1284,6 +1301,7 @@ fn inspect_args(fx: &Fixture, export: &Path, scale: &Scale) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -1362,6 +1380,8 @@ fn zero_token_env(state: &Path) -> Vec<camerata_test_env::EnvGuard> {
         camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_SEMGREP", "1"),
         camerata_test_env::EnvGuard::set("CAMERATA_BATCH_POLL_SECS", "1"),
         camerata_test_env::EnvGuard::set(camerata_server::credentials::NO_KEYCHAIN_ENV, "1"),
+        // No download, ever (#587): the tools come from the rig's fixture source.
+        camerata_test_env::EnvGuard::set(camerata_server::pinned_tools::OFFLINE_ENV, "1"),
         camerata_test_env::EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
         camerata_test_env::EnvGuard::set("HTTP_PROXY", "http://127.0.0.1:9"),
         camerata_test_env::EnvGuard::set("ALL_PROXY", "http://127.0.0.1:9"),
@@ -1377,6 +1397,8 @@ struct Rig {
     seam: BatchSeam,
     factory: AgentFactoryOverride,
     export: PathBuf,
+    /// The scan tools, served from memory as fakes (#587): the previews run offline.
+    tools: camerata_server::pinned_tools::fixtures::FakeTools,
     _work: tempfile::TempDir,
     _out: tempfile::TempDir,
 }
@@ -1433,6 +1455,7 @@ impl Rig {
             seam,
             factory,
             export,
+            tools: camerata_server::pinned_tools::fixtures::FakeTools::quiet(),
             _work: work,
             _out: out,
         }
@@ -1443,6 +1466,7 @@ impl Rig {
             resume: None,
             llm: Some(&self.seam),
             preflight_sink: &|_| {},
+            tools: Some(&self.tools.env),
         }
     }
 
@@ -1498,6 +1522,28 @@ async fn rehearse(scale: Scale, faults: Faults) {
     // ---- Attempt A: the 429 burst and the slow batch, then the credit runs out ----
     let a_began = Instant::now();
     let a = rig.start(&scale).await;
+    // The previews really ran, offline, on the fixture tools (#587): never turned into not-run
+    // notes for want of a tool.
+    {
+        use camerata_server::pinned_tools::fixtures::FakeTools;
+        use camerata_server::pinned_tools::Artifact;
+        let ruff = FakeTools::runs_of(&rig.tools.entry(Artifact::Ruff));
+        let eslint = FakeTools::recorded(&rig.tools.entry(Artifact::Node), "eslint-runs");
+        assert!(!ruff.is_empty(), "the ruff preview ran on the fake ruff");
+        assert!(
+            eslint.lines().count() > 0,
+            "the eslint preview ran on the fake Node.js"
+        );
+        assert!(
+            rig.tools
+                .source
+                .fetched()
+                .iter()
+                .all(|u| u.starts_with("https://fixture.invalid/")),
+            "only the fixture source was asked: {:?}",
+            rig.tools.source.fetched()
+        );
+    }
     eprintln!(
         "[rehearsal:{}] attempt A took {:.1}s: outage stop {}, incomplete {:?}",
         scale.name,
@@ -1531,7 +1577,11 @@ async fn rehearse(scale: Scale, faults: Faults) {
     let a_finished = a.incomplete_reasons.is_empty() && !a.outage_stopped() && !a.cost_capped();
     if let (Some(limit), false) = (faults.limit_usd, a_finished) {
         let b_began = Instant::now();
-        let b = rig.resume(&run_id, Some(limit)).await;
+        // `--max-cost-usd` counts the whole run, stored replies included (#567: the agent
+        // finder's stored pieces count too), so the resume's limit is what attempt A already
+        // counted plus `limit` for the work that remains.
+        let counted_after_a = a.actual_usage.as_ref().map_or(0.0, |u| u.cost_usd);
+        let b = rig.resume(&run_id, Some(counted_after_a + limit)).await;
         spend_after_b = spend.micro();
         eprintln!(
             "[rehearsal:{}] attempt B took {:.1}s: spend limit ${limit:.2} for the work that remains, \

@@ -24,6 +24,10 @@
 //! the next build sweeps stale run folders. Removal only ever touches a folder under the run's
 //! own folder ([`remove_mirror_dir`] refuses anything else).
 //!
+//! Each run folder names the repository it copies in a `source-path` file ([`SOURCE_FILE`]),
+//! written before any file is copied, so deleting a client's source finds and removes the mirrors
+//! of that client's checkout ([`mirror_runs_of`]), wherever an interrupted scan left them.
+//!
 //! # Paths
 //!
 //! The layout is identical to the repository's, so a tool run with the mirror as its working
@@ -391,31 +395,118 @@ pub fn remove_mirror_dir(run_root: &Path, path: &Path) -> io::Result<()> {
 }
 
 /// Folder name, under the state dir, that holds every run's mirrors.
-const MIRRORS_DIR: &str = "scan-mirrors";
+pub(crate) const MIRRORS_DIR: &str = "scan-mirrors";
+
+/// The file in a mirror's run folder that holds the canonical path of the repository it copies.
+pub(crate) const SOURCE_FILE: &str = "source-path";
+
+/// One run folder found under a `scan-mirrors` folder by [`mirror_runs_of`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MirrorRun {
+    pub path: PathBuf,
+    /// Its [`SOURCE_FILE`] names a checkout; `false` for a mirror that names no repository (an
+    /// earlier version's, or one whose name was never written), which cannot be traced to a client.
+    pub named: bool,
+    /// Why the purge must not remove it (it is a link, or it resolves outside the state folder).
+    pub refused: Option<String>,
+}
+
+/// The run folders under `mirrors_dir` (a `scan-mirrors` folder) that hold a copy of one of
+/// `checkouts` (canonical paths): their [`SOURCE_FILE`] names the checkout or a folder inside it.
+/// A run folder with no readable or an empty [`SOURCE_FILE`] was made by an earlier version (or
+/// cut short), whose owner is unknown; it can only hold client source, so it is listed too, as
+/// not `named`. Links are never followed: a `mirrors_dir` that is not a real folder yields one
+/// refused entry for itself, and a run folder whose real path is not inside `state_root` (the
+/// state folder the mirrors folder belongs to) is listed as refused.
+pub(crate) fn mirror_runs_of(
+    mirrors_dir: &Path,
+    checkouts: &[PathBuf],
+    state_root: &Path,
+) -> Vec<MirrorRun> {
+    match std::fs::symlink_metadata(mirrors_dir) {
+        Ok(md) if md.file_type().is_symlink() => {
+            return vec![MirrorRun {
+                path: mirrors_dir.to_path_buf(),
+                named: false,
+                refused: Some("a link, not a folder: not followed".to_string()),
+            }];
+        }
+        Ok(md) if md.is_dir() => {}
+        _ => return Vec::new(),
+    }
+    let Ok(read) = std::fs::read_dir(mirrors_dir) else {
+        return Vec::new();
+    };
+    let real_state = state_root.canonicalize().ok();
+    let mut out: Vec<MirrorRun> = read
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(RUN_PREFIX))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .filter_map(|run| {
+            let named = match std::fs::read_to_string(run.join(SOURCE_FILE)) {
+                Ok(source) if !source.trim().is_empty() => {
+                    let source = Path::new(source.trim_end_matches('\n'));
+                    if !checkouts.iter().any(|c| source.starts_with(c)) {
+                        return None;
+                    }
+                    true
+                }
+                _ => false,
+            };
+            let inside = match (run.canonicalize().ok(), &real_state) {
+                (Some(real), Some(state)) => real.starts_with(state),
+                _ => false,
+            };
+            let refused =
+                (!inside).then(|| "resolves outside the state folder: not removed".to_string());
+            Some(MirrorRun {
+                path: run,
+                named,
+                refused,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
 
 /// Where mirrors are made: `<state dir>/scan-mirrors`, the state dir being the one
-/// `CAMERATA_STATE_DIR` controls. A test process that resolved to the REAL per-user state dir is
-/// sent to a temp folder instead, so no test ever writes under it.
+/// `CAMERATA_STATE_DIR` controls. A test process whose state dir is either REAL per-user default
+/// folder (the app data folder, or the cache folder every earlier version used, issue 342) is
+/// sent to a temp folder instead, so no test ever writes under either.
 pub fn mirrors_root() -> PathBuf {
+    use camerata_api_types::state_dir::{cache_dir_for, default_dir_for, Platform};
     let state = crate::scan_cache::state_dir::dir();
-    let real = crate::scan_cache::state_dir::dir_from(
-        None,
-        std::env::var_os("HOME").as_deref(),
-        std::env::var_os("XDG_CACHE_HOME").as_deref(),
-    );
+    let home = std::env::var_os("HOME");
+    let platform = Platform::current();
+    let real = [
+        default_dir_for(
+            platform,
+            None,
+            home.as_deref(),
+            std::env::var_os("XDG_DATA_HOME").as_deref(),
+        ),
+        cache_dir_for(
+            platform,
+            None,
+            home.as_deref(),
+            std::env::var_os("XDG_CACHE_HOME").as_deref(),
+        ),
+    ];
     let test_process = std::env::current_exe()
         .ok()
         .is_some_and(|exe| crate::tool_provisioning::is_cargo_test_binary(&exe));
     mirrors_root_for(&state, &real, test_process)
 }
 
-/// The pure decision behind [`mirrors_root`].
-pub fn mirrors_root_for(state: &Path, real_state: &Path, test_process: bool) -> PathBuf {
-    let same = state == real_state
-        || matches!(
-            (state.canonicalize(), real_state.canonicalize()),
-            (Ok(a), Ok(b)) if a == b
-        );
+/// The pure decision behind [`mirrors_root`]. `real_states` are the default folders; only `state`
+/// is resolved on disk (a real folder is never read).
+pub fn mirrors_root_for(state: &Path, real_states: &[PathBuf], test_process: bool) -> PathBuf {
+    let resolved = state.canonicalize().ok();
+    let same = real_states
+        .iter()
+        .any(|real| state == real || resolved.as_deref() == Some(real.as_path()));
     if test_process && same {
         return std::env::temp_dir().join("camerata-test").join(MIRRORS_DIR);
     }
@@ -449,13 +540,14 @@ pub fn sweep_stale(runs_root: &Path, max_age: Duration) {
         for sub in ["mirror", "mirror-target"] {
             let _ = remove_mirror_dir(&run_root, &run_root.join(sub));
         }
+        let _ = std::fs::remove_file(run_root.join(SOURCE_FILE));
         let _ = std::fs::remove_dir(&run_root);
     }
 }
 
 /// True when the process that made run folder `name` (`scan-<pid>-...`) is still running, so its
 /// mirror is in use and must not be swept.
-fn owner_is_alive(name: &str) -> bool {
+pub(crate) fn owner_is_alive(name: &str) -> bool {
     let Some(pid) = name
         .strip_prefix(RUN_PREFIX)
         .and_then(|rest| rest.split('-').next())
@@ -709,6 +801,13 @@ impl Mirror {
                 });
             }
         }
+        // Which repository this is a copy of, before any of it is copied, so source deletion
+        // finds the mirror even if this process is killed part way.
+        let source = real.canonicalize().unwrap_or_else(|_| real.to_path_buf());
+        std::fs::write(
+            run_root.join(SOURCE_FILE),
+            format!("{}\n", source.to_string_lossy()),
+        )?;
         let mut mirror = mirror;
         mirror.copy_failed = stage(copier, real, &plan, &root)?;
         Ok(mirror)
@@ -730,6 +829,7 @@ impl Mirror {
         }
         remove_mirror_dir(&self.run_root, &self.root)?;
         remove_mirror_dir(&self.run_root, &self.target)?;
+        let _ = std::fs::remove_file(self.run_root.join(SOURCE_FILE));
         for dir in [
             self.run_root.join("mirror"),
             self.run_root.join("mirror-target"),
@@ -1209,32 +1309,124 @@ mod tests {
         assert_eq!(git_ceiling_for(Path::new("/work/app")), None);
     }
 
-    /// No test process builds a mirror under the real per-user state dir.
+    /// Issue 342: neither default state folder (the app data folder nor the cache folder every
+    /// earlier version used) gets a test's mirrors. The home is a fake one OUTSIDE the temp dir
+    /// (the temp dir is moved beside it), as a real home is, so nothing real is read or written.
     #[test]
-    fn a_test_process_never_gets_a_mirror_root_under_the_real_state_dir() {
-        let real = crate::scan_cache::state_dir::dir_from(
-            None,
-            std::env::var_os("HOME").as_deref(),
-            std::env::var_os("XDG_CACHE_HOME").as_deref(),
-        );
-        // The live resolution, in this very test process.
-        assert!(
-            !mirrors_root().starts_with(&real),
-            "{:?} is under the real state dir {real:?}",
-            mirrors_root()
-        );
-        // The pure rule: a test process on the real dir is redirected, an explicit seam is honoured,
-        // and a non-test process uses the state dir.
-        let redirected = mirrors_root_for(&real, &real, true);
-        assert!(!redirected.starts_with(&real), "{redirected:?}");
+    #[serial_test::serial(process_env)]
+    fn a_test_process_gets_no_mirror_root_under_either_default_state_folder() {
+        use camerata_test_env::EnvGuard;
+        let root = tempfile::tempdir().unwrap();
+        let (home, tmp) = (root.path().join("home"), root.path().join("tmp"));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let _env = [
+            EnvGuard::remove(crate::scan_cache::state_dir::STATE_DIR_ENV),
+            EnvGuard::remove("XDG_DATA_HOME"),
+            EnvGuard::remove("XDG_CACHE_HOME"),
+            EnvGuard::set("HOME", &home),
+            EnvGuard::set("TMPDIR", &tmp),
+        ];
+        let platform = camerata_api_types::state_dir::Platform::current();
+        let defaults = [
+            camerata_api_types::state_dir::default_dir_for(
+                platform,
+                None,
+                Some(home.as_os_str()),
+                None,
+            ),
+            camerata_api_types::state_dir::cache_dir_for(
+                platform,
+                None,
+                Some(home.as_os_str()),
+                None,
+            ),
+        ];
+        let mirrors = mirrors_root();
+        for default in &defaults {
+            assert!(
+                !mirrors.starts_with(default),
+                "{mirrors:?} is under the default state folder {default:?}"
+            );
+        }
+    }
+
+    /// The pure rule: a test process on either default folder is redirected, an explicit seam is
+    /// honored, and a non-test process uses the state dir. Made-up paths: nothing real is read.
+    #[test]
+    fn a_test_process_on_either_default_folder_is_redirected() {
+        let real = [
+            PathBuf::from("/Users/auditor/Library/Application Support/camerata"),
+            PathBuf::from("/Users/auditor/Library/Caches/camerata"),
+        ];
+        for state in &real {
+            let redirected = mirrors_root_for(state, &real, true);
+            assert!(
+                real.iter().all(|r| !redirected.starts_with(r)),
+                "{redirected:?}"
+            );
+            assert_eq!(
+                mirrors_root_for(state, &real, false),
+                state.join("scan-mirrors")
+            );
+        }
         let seam = tempfile::tempdir().unwrap();
         assert_eq!(
             mirrors_root_for(seam.path(), &real, true),
             seam.path().join("scan-mirrors")
         );
+    }
+
+    /// Issue 717: each run folder names the repository it copies, so source deletion finds a
+    /// mirror a killed scan left, and the name goes with the mirror.
+    #[test]
+    fn a_mirror_names_the_repository_it_copies_and_deletion_finds_only_its_own() {
+        let (_outside, repo) = fixture();
+        let mirrors = tempfile::tempdir().unwrap();
+        let run_root = mirrors.path().join("scan-1-1-0");
+        let mut m = Mirror::build_blocking(
+            repo.path(),
+            &staged_for(repo.path()),
+            &run_root,
+            "acme/web",
+            &plenty,
+        )
+        .expect("build");
+        let canonical = repo.path().canonicalize().unwrap();
         assert_eq!(
-            mirrors_root_for(&real, &real, false),
-            real.join("scan-mirrors")
+            std::fs::read_to_string(m.run_root().join(SOURCE_FILE)).unwrap(),
+            format!("{}\n", canonical.display())
+        );
+        // An earlier version's run folder names nothing: its owner is unknown, so it is found.
+        std::fs::create_dir_all(mirrors.path().join("scan-2-2-0/mirror/acme_web")).unwrap();
+        // Another repository's.
+        std::fs::create_dir_all(mirrors.path().join("scan-3-3-0")).unwrap();
+        std::fs::write(
+            mirrors.path().join("scan-3-3-0").join(SOURCE_FILE),
+            "/elsewhere\n",
+        )
+        .unwrap();
+        let found = mirror_runs_of(mirrors.path(), &[canonical], mirrors.path());
+        let names: Vec<(String, bool)> = found
+            .iter()
+            .map(|r| {
+                assert!(r.refused.is_none(), "{r:?}");
+                (
+                    r.path.file_name().unwrap().to_string_lossy().into_owned(),
+                    r.named,
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("scan-1-1-0".to_string(), true),
+                ("scan-2-2-0".to_string(), false)
+            ]
+        );
+        m.remove_now().unwrap();
+        assert!(
+            !run_root.exists(),
+            "the run folder and its name file are removed"
         );
     }
 

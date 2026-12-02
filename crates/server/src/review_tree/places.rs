@@ -27,9 +27,10 @@ use serde::{Deserialize, Serialize};
 use super::{is_thrown_out_id, ReviewTree};
 use crate::ai_audit::primary_rank;
 use crate::onboard::Finding;
+use camerata_api_types::decisions::Decision;
 
 /// The id prefix of a node-scope decision on a place (`place:<id>`).
-pub const PLACE_PREFIX: &str = "place:";
+pub const PLACE_PREFIX: &str = camerata_api_types::decisions::PLACE_PREFIX;
 
 /// The ledger stage name of the carrying.
 pub const PLACE_MERGE_STAGE: &str = "place-merge";
@@ -64,6 +65,63 @@ impl PlaceNode {
     /// The site keys the place carries (every member but the carrier).
     pub fn carried(&self) -> impl Iterator<Item = &str> {
         self.members.iter().skip(1).map(String::as_str)
+    }
+
+    /// The row that heads the place (#333), the ONE meaning every surface reads: the stored
+    /// carrier while it is open, else the first member, in the place's own order (best first),
+    /// with no closing ruling (the promoted row). When every member is closed the stored carrier
+    /// heads it. `is_closed` says whether a member stands under a closing ruling (False positive
+    /// or Ignored).
+    ///
+    /// The review view asks it about the decisions as they stand, the decision route asks it when
+    /// a ruling is made, and the package records the answer the route got as the ruling's
+    /// `carrier` ([`Self::head_when`]), which the release gate reads.
+    pub fn head(&self, is_closed: &dyn Fn(&str) -> bool) -> &str {
+        if !is_closed(&self.carrier) {
+            return &self.carrier;
+        }
+        self.members
+            .iter()
+            .find(|m| !is_closed(m))
+            .unwrap_or(&self.carrier)
+    }
+
+    /// [`Self::head`] under `records`, every decision record of the project in the order they
+    /// were written: a member is closed when its latest live site-level record closes it.
+    pub fn head_under(&self, records: &[Decision]) -> &str {
+        let live = camerata_api_types::decisions::live_by_key(records);
+        self.head(&|m: &str| {
+            live.get(m)
+                .and_then(|list| list.last())
+                .is_some_and(|d| d.state.is_closing())
+        })
+    }
+
+    /// The row that headed the place when `history[at]` was written: [`Self::head_under`] the
+    /// records written before it, each as it stood then (a record revoked later was still live).
+    /// `history` is every record, revoked ones included, in the order they were written.
+    ///
+    /// Revocation times are kept to the second, so a record revoked in the same second as the
+    /// ruling is read as still live then: an undo right after a ruling is far more common than an
+    /// undo in the second before one, and reading it the other way would make the gate refuse a
+    /// ruling the route accepted (it reads the head as the row the undo reopened).
+    pub fn head_when(&self, history: &[Decision], at: usize) -> &str {
+        let Some(ruling) = history.get(at) else {
+            return self.head_under(history);
+        };
+        let then: Vec<Decision> = history[..at]
+            .iter()
+            .filter(|d| {
+                d.revoked_at
+                    .as_deref()
+                    .is_none_or(|t| t >= ruling.decided_at.as_str())
+            })
+            .map(|d| Decision {
+                revoked_at: None,
+                ..d.clone()
+            })
+            .collect();
+        self.head_under(&then)
     }
 }
 

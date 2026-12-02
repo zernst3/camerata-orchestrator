@@ -197,6 +197,8 @@ fn ruling_the_promoted_row_out_by_name_promotes_the_last_rule() {
 fn a_whole_place_ruling_closes_the_rules_at_the_place_but_not_another_place() {
     let mut r = report();
     let mut h = host();
+    // A Medium host: a whole-place ruling may close what it cites (owner ruling 2026-11-30).
+    h.severity = "medium".to_string();
     h.also_locations = vec![MergedLocation::site(
         API,
         "src/query.ts",
@@ -250,4 +252,34 @@ fn a_legacy_record_still_unfolds_one_row_per_rule() {
         .collect();
     rules.sort_unstable();
     assert_eq!(rules, vec![RULE_C, RULE_B]);
+}
+
+/// Owner ruling 2026-11-30: no ruling on the whole place when the row heading it is rated High or
+/// Critical. A whole-place record on such a host (one written before the server refused it, or
+/// brought in from elsewhere) never closes the rules it cites: they unfold as ONE promoted row, as
+/// a ruling on the host's own rule would.
+#[test]
+fn a_whole_place_record_on_a_high_or_critical_host_closes_nothing_it_carries() {
+    for severity in ["high", "critical"] {
+        let mut r = report();
+        let mut h = host();
+        h.severity = severity.to_string();
+        r.findings.push(h);
+        let sealed = r.seal();
+        let key = host_key(&sealed);
+        let reviewed = apply_overlay(
+            &sealed,
+            &[ruling(
+                &key,
+                DecisionState::Ignored,
+                Some(RulingScope::WholePlace),
+            )],
+            &[],
+            &[],
+        );
+        let rows = added(&reviewed);
+        assert_eq!(rows.len(), 1, "{severity}: one promoted row: {rows:#?}");
+        assert_eq!((rows[0].path.as_str(), rows[0].line), ("src/admin.ts", 40));
+        assert!(rows[0].needs_review, "held for a decision");
+    }
 }

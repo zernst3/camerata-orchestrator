@@ -66,6 +66,7 @@ fn args(repos: &[(&Path, &str)], export: &Path, cap: Option<f64>) -> InspectArgs
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: false,
@@ -258,7 +259,7 @@ fn the_binary_exits_zero_with_figures_makes_no_connection_and_refuses_under_a_sm
     let before = snapshot(state.path());
     let repo_before = snapshot(&repo);
     let run = |extra: &[&str]| {
-        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_camerata"));
+        let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
         cmd.args([
             "inspect",
             "--plan-only",
@@ -274,6 +275,9 @@ fn the_binary_exits_zero_with_figures_makes_no_connection_and_refuses_under_a_sm
         .env("CAMERATA_STATE_DIR", state.path())
         .env("CAMERATA_NO_KEYCHAIN", "1")
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
+        // A plan never downloads; offline it could not even try (#587).
+        .env("CAMERATA_OFFLINE", "1")
+        .env("CAMERATA_TOOLING_DIR", state.path().join("tooling"))
         .env("ANTHROPIC_API_KEY", "dummy-key-not-a-real-credential")
         .env_remove("NO_PROXY")
         .env_remove("no_proxy");
@@ -458,6 +462,10 @@ struct Quiet;
 #[async_trait]
 impl LlmPort for Quiet {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
@@ -479,6 +487,10 @@ impl LlmPort for Quiet {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -552,6 +564,7 @@ async fn real_run(repo: &Path, cap: Option<f64>) -> (Vec<String>, Vec<PieceSeen>
                 resume: None,
                 llm: Some(&Quiet),
                 preflight_sink: &|t| printed.lock().unwrap().push(t.to_string()),
+                tools: None,
             },
         ),
     ))
@@ -666,4 +679,50 @@ fn camerata_n(v: usize) -> String {
         out.push(c);
     }
     out
+}
+
+/// The plan carries the full-scan estimate `camerata count --estimate` prints for the same repo,
+/// word for word: the point figure, the range and the suggested spend limit, on the same counted
+/// lines. The app's pre-flight shows this plan, so the suggested limit is the same on both.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_carries_the_count_estimate_and_its_suggested_limit() {
+    let state = tempfile::tempdir().unwrap();
+    let _state =
+        camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path().to_str().unwrap());
+    let _no_keychain = camerata_test_env::EnvGuard::set("CAMERATA_NO_KEYCHAIN", "1");
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("api");
+    stage_repo(&repo, 40);
+    let out = tempfile::tempdir().unwrap();
+
+    let (text, result) = plan(args(
+        &[(&repo, "acme/api")],
+        &out.path().join("inspect.zip"),
+        None,
+    ))
+    .await;
+    result.expect("nothing blocks, so plan-only succeeds");
+
+    let counted = camerata::count_cmd::run_count_with_estimate(
+        &camerata::count_cmd::CountArgs {
+            repo: repo.clone(),
+            json: false,
+            exclude: Vec::new(),
+            repo_name: Some("acme/api".to_string()),
+        },
+        camerata::count_cmd::EstimateArgs {
+            estimate: true,
+            cost_per_1k_usd: None,
+        },
+    )
+    .unwrap();
+    let estimate = &counted[counted
+        .find("Full-scan estimate:")
+        .expect("count prints its estimate")..];
+    assert!(
+        text.contains(estimate),
+        "the plan does not carry count's estimate {estimate:?}:\n{text}"
+    );
+    assert!(text.contains("Suggested spend limit: $"), "{text}");
 }

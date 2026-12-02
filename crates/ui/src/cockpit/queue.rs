@@ -91,16 +91,7 @@ pub(crate) struct QueuePrompt {
     pub ruling: Option<RulingChoice>,
 }
 
-/// The question a closing ruling at a place asks, and the plan the other answer would make. The
-/// prompt's `plan` is always the plan of the answer picked now.
-#[derive(Clone, PartialEq, Debug)]
-pub(crate) struct RulingChoice {
-    pub question: camerata_ui_core::tree::place::RulingQuestion,
-    /// The plan of the answer that is not picked.
-    pub other_plan: camerata_ui_core::tree::batch::BatchPlan,
-    /// `true`: "nothing is wrong at this place, for any rule" is picked.
-    pub whole_place: bool,
-}
+pub(crate) use camerata_ui_core::tree::place::RulingChoice;
 
 impl QueuePrompt {
     /// Pick the answer to "What are you ruling out?". The plan, and with it the request the
@@ -109,9 +100,44 @@ impl QueuePrompt {
         let (Some(ruling), Some(plan)) = (self.ruling.as_mut(), self.plan.as_mut()) else {
             return;
         };
-        if ruling.whole_place != whole_place {
-            std::mem::swap(plan, &mut ruling.other_plan);
-            ruling.whole_place = whole_place;
+        ruling.pick(plan, whole_place);
+    }
+}
+
+/// The ruling question of a closing decision on a place, with its answers, as every lane that
+/// decides a place draws it (#333): "only this rule here", and "nothing is wrong at this place"
+/// only when it is offered; a High or Critical carrier says why it is not.
+#[component]
+pub(crate) fn RulingQuestionView(choice: RulingChoice, on_scope: Callback<bool>) -> Element {
+    let q = choice.question;
+    rsx! {
+        fieldset { class: "ruling-question", "data-test": "ruling-question",
+            legend { "{q.heading}" }
+            label { class: "ruling-choice",
+                input {
+                    r#type: "radio",
+                    name: "ruling-scope",
+                    "data-test": "ruling-this-rule",
+                    checked: !choice.whole_place,
+                    onclick: move |_| on_scope.call(false),
+                }
+                " {q.this_rule}"
+            }
+            if let Some(whole) = q.whole_place {
+                label { class: "ruling-choice",
+                    input {
+                        r#type: "radio",
+                        name: "ruling-scope",
+                        "data-test": "ruling-whole-place",
+                        checked: choice.whole_place,
+                        onclick: move |_| on_scope.call(true),
+                    }
+                    " {whole}"
+                }
+            }
+            if let Some(note) = q.not_offered {
+                p { class: "ruling-not-offered", "data-test": "ruling-not-offered", "{note}" }
+            }
         }
     }
 }
@@ -761,29 +787,7 @@ fn QueuePromptView(
     rsx! {
         div { class: "queue-reason-prompt",
             if let Some(r) = ruling {
-                fieldset { class: "ruling-question", "data-test": "ruling-question",
-                    legend { "{r.question.heading}" }
-                    label { class: "ruling-choice",
-                        input {
-                            r#type: "radio",
-                            name: "ruling-scope",
-                            "data-test": "ruling-this-rule",
-                            checked: !r.whole_place,
-                            onclick: move |_| on_scope.call(false),
-                        }
-                        " {r.question.this_rule}"
-                    }
-                    label { class: "ruling-choice",
-                        input {
-                            r#type: "radio",
-                            name: "ruling-scope",
-                            "data-test": "ruling-whole-place",
-                            checked: r.whole_place,
-                            onclick: move |_| on_scope.call(true),
-                        }
-                        " {r.question.whole_place}"
-                    }
-                }
+                RulingQuestionView { choice: r, on_scope }
             }
             label { class: "rule-modal-label", "{reason_label}" }
             if let Some(sentence) = sentence {
@@ -837,21 +841,7 @@ pub(crate) async fn read_queue(
             camerata_api_types::review_view::QUEUE_BELOW_PAGE_SIZE,
         )
         .await
-        .map(promoted)
         .map_err(|e| e.message)
-}
-
-/// The view with each place whose carrier was ruled out by name headed by its promoted row
-/// (#333): the rules left open there show as one row, not as rows carried by a closed one.
-fn promoted(mut view: QueueView) -> QueueView {
-    let mut sites: Vec<&mut SiteRow> = view
-        .escalated
-        .iter_mut()
-        .chain(view.below.iter_mut())
-        .map(|r| &mut r.site)
-        .collect();
-    camerata_ui_core::tree::place::promote_after_ruling(&mut sites);
-    view
 }
 
 /// The next page of candidates below the line, appended to `view` (a read, never a write).
@@ -869,12 +859,12 @@ pub(crate) async fn read_more_below(
         .map_err(|e| e.message)?;
     if page.run_id != view.run_id {
         // The run changed under the reader: start from the new run's first page.
-        return Ok(promoted(page));
+        return Ok(page);
     }
     let mut merged = view.clone();
     merged.below.extend(page.below);
     merged.below_total = page.below_total;
-    Ok(promoted(merged))
+    Ok(merged)
 }
 
 /// The queue lane with its signals and its I/O.
@@ -1096,18 +1086,8 @@ pub(crate) fn QueueHost(
             // A closing ruling is about one rule unless the reviewer says otherwise: the carried
             // rules start unticked, and the prompt asks the one question.
             let ticks = place_unticked.peek().clone();
-            let plan =
-                camerata_ui_core::tree::place::place_plan_ruling(&site, &decision, &ticks, false);
-            let ruling =
-                camerata_ui_core::tree::place::ruling_question(&site, &decision).map(|question| {
-                    RulingChoice {
-                        question,
-                        other_plan: camerata_ui_core::tree::place::place_plan_ruling(
-                            &site, &decision, &ticks, true,
-                        ),
-                        whole_place: false,
-                    }
-                });
+            let (plan, ruling) =
+                camerata_ui_core::tree::place::place_ruling(&site, &decision, &ticks);
             prompt.set(Some(QueuePrompt {
                 key,
                 state: st,

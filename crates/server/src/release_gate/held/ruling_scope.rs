@@ -2,14 +2,13 @@
 //!
 //! Read from the package's own files: the place records of `json/decisions.json` (their
 //! `ruling_scope`, `applies_to` and `carrier`) and the severities of the rows in
-//! `json/inspection.json` and `json/false_positives.json`.
+//! `json/inspection.json` and `json/false-positives.json`.
 //!
 //! * A `this_rule` ruling on a place closes only the rule it names: a record of one that covers
 //!   more than one row is a problem.
-//! * A `whole_place` ruling may not close a carried rule rated High or Critical: a record that
-//!   covers such a row, other than the place's carrier, is a problem. A record that names no
-//!   carrier (written before the field) is a problem when it covers two or more such rows, since
-//!   at least one of them was carried.
+//! * A `whole_place` ruling is never made over a rule rated High or Critical, the head included
+//!   (owner ruling 2026-11-30): a record that covers such a row, or names such a head, is a
+//!   problem.
 //!
 //! A legacy record (no `ruling_scope`) and a ruling that closes nothing are not checked here.
 
@@ -52,10 +51,7 @@ fn severities(entries: &BTreeMap<String, Vec<u8>>) -> HashMap<String, String> {
 }
 
 fn is_high_or_critical(severity: &str) -> bool {
-    matches!(
-        severity.trim().to_ascii_lowercase().as_str(),
-        "high" | "critical"
-    )
+    crate::decisions::routes::whole_place_blocked(severity)
 }
 
 /// One problem per live closing place ruling that closed more than it says it was about.
@@ -89,28 +85,30 @@ pub(super) fn place_ruling_problems(
                 None,
             )),
             "whole_place" => {
-                let high: Vec<&String> = r
+                // Owner ruling 2026-11-30: never a ruling on the whole place that closes a rule
+                // rated High or Critical, nor one at a place whose carrier is so rated.
+                let mut blocked: Vec<&String> = r
                     .applies_to
                     .iter()
                     .filter(|id| severity.get(*id).is_some_and(|s| is_high_or_critical(s)))
                     .collect();
-                let carried_high: Vec<&String> = if r.carrier.is_empty() {
-                    if high.len() > 1 {
-                        high
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    high.into_iter().filter(|id| **id != r.carrier).collect()
-                };
-                if !carried_high.is_empty() {
+                if !r.carrier.is_empty()
+                    && !blocked.contains(&&r.carrier)
+                    && severity
+                        .get(&r.carrier)
+                        .is_some_and(|s| is_high_or_critical(s))
+                {
+                    blocked.push(&r.carrier);
+                }
+                if !blocked.is_empty() {
                     problems.push(Problem::new(
                         DECISIONS_FILE,
                         &location,
                         format!(
-                            "a ruling on the whole place closed a carried rule rated High or \
-                             Critical ({}). Rule each of those out by name",
-                            carried_high
+                            "a ruling on the whole place is never made over a rule rated High or \
+                             Critical, the carrier included ({}). Decide each of those rules on \
+                             its own",
+                            blocked
                                 .iter()
                                 .map(|s| s.as_str())
                                 .collect::<Vec<_>>()

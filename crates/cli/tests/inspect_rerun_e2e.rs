@@ -37,6 +37,10 @@ struct Scripted {
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(LlmResponse {
             reported_model: None,
@@ -74,6 +78,10 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -294,6 +302,7 @@ fn args(repo: &Path, export: &Path, client_engagement: bool) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -373,6 +382,7 @@ async fn saved_run_full(accepted_fixes: bool, clones: bool) -> Saved {
                     resume: None,
                     llm: Some(&llm),
                     preflight_sink: &|_| {},
+                    tools: None,
                 },
             ),
         ))
@@ -435,6 +445,7 @@ async fn rerun(saved: &Saved) -> Rerun {
                 resume: None,
                 llm: Some(&llm),
                 preflight_sink: &|_| {},
+                tools: None,
             },
         ),
     ))
@@ -664,6 +675,7 @@ fn a_normal_resume_on_a_different_build_is_still_refused() {
                 resume: None,
                 llm: Some(&llm),
                 preflight_sink: &|_| {},
+                tools: None,
             },
         )
         .await
@@ -768,6 +780,7 @@ fn a_refused_rerun_then_a_resume_on_the_original_build_claims_no_rerun() {
                     resume: None,
                     llm: Some(&llm),
                     preflight_sink: &|_| {},
+                    tools: None,
                 },
             ),
         ))
@@ -850,11 +863,13 @@ async fn recheck(
         Some(export.to_path_buf()),
         None,
         Some(5),
+        false,
         &camerata_server::credentials::MemoryCredentialStore::new(),
         Seams {
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|_| {},
+            tools: None,
         },
     ))
     .await;
@@ -999,6 +1014,7 @@ fn a_held_run_refuses_a_resume_with_the_held_message_and_is_rechecked_to_complet
                 resume: None,
                 llm: Some(&llm),
                 preflight_sink: &|_| {},
+                tools: None,
             },
         )
         .await
@@ -1092,6 +1108,7 @@ fn a_normal_inspection_the_gate_blocks_for_a_key_or_whose_zip_is_not_written_is_
                 calls: AtomicUsize::new(0),
                 fixes: false,
             };
+            let fakes = camerata_server::pinned_tools::fixtures::FakeTools::new();
             let result = Box::pin(with_agent_override(
                 agent,
                 run_inspect_pipeline_with(
@@ -1102,6 +1119,7 @@ fn a_normal_inspection_the_gate_blocks_for_a_key_or_whose_zip_is_not_written_is_
                         resume: None,
                         llm: Some(&llm),
                         preflight_sink: &|_| {},
+                        tools: Some(&fakes.env),
                     },
                 ),
             ))
@@ -1258,6 +1276,85 @@ fn a_recheck_that_confirms_clone_rows_passes_the_release_gate_with_zero_calls() 
     })
 }
 
+/// The saved-run recheck runs no tool preview, so it never provisions or downloads a tool (#587):
+/// with a fixture source that fails every fetch handed in, an empty tooling folder named by
+/// `CAMERATA_TOOLING_DIR` and Camerata offline, nothing is fetched and nothing is installed,
+/// whatever the recheck's outcome.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_never_provisions_or_downloads_a_tool() {
+    on_a_big_stack(async {
+        if !typst_available("a_recheck_never_provisions_or_downloads_a_tool") {
+            return;
+        }
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let empty = tempfile::tempdir().unwrap();
+        let _tooling = camerata_test_env::EnvGuard::set("CAMERATA_TOOLING_DIR", empty.path());
+        let _offline = camerata_test_env::EnvGuard::set("CAMERATA_OFFLINE", "1");
+        let fakes = camerata_server::pinned_tools::fixtures::FakeTools::new();
+        fakes
+            .source
+            .fail_everything("the recheck must not fetch (fixture)");
+        let llm = Scripted {
+            calls: AtomicUsize::new(0),
+            fixes: false,
+        };
+        let export = saved.out.path().join("recheck-tools.zip");
+        let _ = Box::pin(camerata::inspect_cmd::recheck_saved_inspect(
+            &saved.run_id,
+            &[saved.repo.path().to_path_buf()],
+            Some(export),
+            None,
+            None,
+            false,
+            &camerata_server::credentials::MemoryCredentialStore::new(),
+            Seams {
+                resume: None,
+                llm: Some(&llm),
+                preflight_sink: &|_| {},
+                tools: Some(&fakes.env),
+            },
+        ))
+        .await;
+        assert!(fakes.source.fetched().is_empty(), "nothing was fetched");
+        assert!(!fakes.tooling().exists(), "nothing was installed");
+        assert_eq!(
+            std::fs::read_dir(empty.path()).unwrap().count(),
+            0,
+            "the tooling folder stayed empty"
+        );
+    })
+}
+
+/// The same, structurally, on every machine (the behavioural test above needs Typst): the
+/// recheck's code names no provisioning or tool-running function.
+#[test]
+fn the_recheck_code_names_no_provisioning_or_tool_run() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let files = [
+        root.join("cli/src/inspect_cmd/recheck.rs"),
+        root.join("server/src/run_store/recheck.rs"),
+    ];
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for forbidden in [
+            "provision_run_tools",
+            "provision_tool_set",
+            "merge_scan_preview",
+            "run_scan_tools",
+            "run_dep_audit",
+            "pinned_tools",
+            "ensure_eslint_with",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{} names `{forbidden}`: the recheck must not run or provision a tool",
+                file.display()
+            );
+        }
+    }
+}
+
 // ── #604: a recheck that makes no model call never reads a credential ───────────────────────────
 
 /// A credential store that counts every question it is asked.
@@ -1306,6 +1403,7 @@ fn a_recheck_that_makes_no_call_never_asks_the_credential_store() {
                 Some(export),
                 None,
                 reask,
+                false,
             ))
             .await
             .expect("the recheck passes with no key anywhere");
@@ -1324,6 +1422,7 @@ fn a_recheck_that_makes_no_call_never_asks_the_credential_store() {
                 Some(saved.out.path().join("direct.zip")),
                 None,
                 reask,
+                false,
             ))
             .await;
             camerata_server::credentials::forbid_reads_for_tests(false);
@@ -1401,6 +1500,10 @@ struct JudgeScript {
 #[async_trait]
 impl LlmPort for JudgeScript {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let ids = judge_ids(&req);
         if ids.is_empty() {
             return self.inner.complete(req).await;
@@ -1430,6 +1533,10 @@ impl LlmPort for JudgeScript {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -1448,6 +1555,10 @@ struct ReaskModel {
 #[async_trait]
 impl LlmPort for ReaskModel {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let ids = judge_ids(&req);
         self.asked.lock().unwrap().push(ids.clone());
         Ok(LlmResponse {
@@ -1471,6 +1582,10 @@ impl LlmPort for ReaskModel {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -1564,6 +1679,7 @@ async fn saved_run_three_batches() -> ThreeBatchRun {
                     resume: None,
                     llm: Some(&llm),
                     preflight_sink: &|_| {},
+                    tools: None,
                 },
             ),
         ))
@@ -1621,11 +1737,13 @@ async fn recheck_with(
         Some(export.to_path_buf()),
         None,
         reask,
+        false,
         &camerata_server::credentials::MemoryCredentialStore::new(),
         Seams {
             resume: None,
             llm,
             preflight_sink: &|_| {},
+            tools: None,
         },
     ))
     .await
@@ -1777,6 +1895,7 @@ fn the_recheck_plan_is_read_only_and_prints_counts_only() {
             &run.saved.run_id,
             &[run.saved.repo.path().to_path_buf()],
             Some(5),
+            false,
         ))
         .await;
         camerata_server::credentials::forbid_reads_for_tests(false);

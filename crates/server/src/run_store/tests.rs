@@ -136,6 +136,7 @@ fn key() -> AiScanKey {
 fn new_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
     RunStore::create(NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "proj-1".to_string(),
         repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
         models: models(),
@@ -144,6 +145,7 @@ fn new_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
         estimate_usd: Some(10.0),
         include_alternatives: true,
         origin: RunOrigin::Cli,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap()
@@ -164,6 +166,37 @@ fn reopen(store: Arc<RunStore>) -> Arc<RunStore> {
     let id = store.run_id();
     drop(store);
     RunStore::open(&id).unwrap()
+}
+
+/// A run saved before the Agent finder's rate was refit (#693) keeps the estimate it stored: the
+/// store never recomputes it from the current constants, so the saved run still loads and reads
+/// back the same figure.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_saved_before_a_refit_keeps_its_stored_estimate_and_still_loads() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = RunStore::create(NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
+        project_key: "proj-1".to_string(),
+        repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
+        models: models(),
+        ai_scan_key: key(),
+        args: serde_json::json!({"client": "x"}),
+        // A figure no formula over the current constants gives for this run.
+        estimate_usd: Some(13.10),
+        include_alternatives: true,
+        origin: RunOrigin::Cli,
+        restarted_from: None,
+        project_id: None,
+    })
+    .unwrap();
+    let id = store.run_id();
+    drop(store);
+    let reopened = RunStore::open(&id).unwrap();
+    assert_eq!(reopened.run_id(), id);
+    assert_eq!(read_record(&id).unwrap().estimate_usd, Some(13.10));
 }
 
 #[test]
@@ -818,6 +851,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         engine_version: engine_version(),
         pin: None,
         reruns: Vec::new(),
+        restarted_from: None,
         project_key: project.to_string(),
         repos: vec![RepoRecord {
             name: "a/b".to_string(),
@@ -1190,6 +1224,11 @@ mod batches {
         omitted: std::sync::Mutex<Vec<String>>,
         fetches: AtomicUsize,
         realtime: Option<Scripted>,
+        /// Batch ids the provider no longer has: every poll and fetch answers 404.
+        gone: std::sync::Mutex<Vec<String>>,
+        /// Batch ids that ended with every request expired and whose results cannot be fetched.
+        expired_empty: std::sync::Mutex<Vec<String>>,
+        polls: AtomicUsize,
     }
 
     impl Ledger {
@@ -1236,7 +1275,20 @@ mod batches {
             sent.push(items.into_iter().map(|i| i.custom_id).collect());
             Ok(format!("msgbatch_{}", sent.len()))
         }
-        async fn poll(&self, _id: &str) -> anyhow::Result<BatchStatus> {
+        async fn poll(&self, id: &str) -> anyhow::Result<BatchStatus> {
+            self.polls.fetch_add(1, Ordering::SeqCst);
+            if self.gone.lock().unwrap().iter().any(|g| g == id) {
+                return Err(not_found());
+            }
+            if self.expired_empty.lock().unwrap().iter().any(|g| g == id) {
+                return Ok(BatchStatus {
+                    processing_status: "ended".to_string(),
+                    request_counts: BatchRequestCounts {
+                        expired: 1,
+                        ..BatchRequestCounts::default()
+                    },
+                });
+            }
             Ok(BatchStatus {
                 processing_status: "ended".to_string(),
                 request_counts: BatchRequestCounts::default(),
@@ -1244,6 +1296,12 @@ mod batches {
         }
         async fn fetch(&self, id: &str, _ttl: CacheTtl) -> anyhow::Result<Vec<BatchResultRow>> {
             self.fetches.fetch_add(1, Ordering::SeqCst);
+            if self.gone.lock().unwrap().iter().any(|g| g == id) {
+                return Err(not_found());
+            }
+            if self.expired_empty.lock().unwrap().iter().any(|g| g == id) {
+                anyhow::bail!("Message Batches API HTTP 503: results unavailable");
+            }
             let which: usize = id.trim_start_matches("msgbatch_").parse().unwrap();
             let ids = self.sent.lock().unwrap()[which - 1].clone();
             let failing = self.credit_fail.lock().unwrap().clone();
@@ -1284,6 +1342,22 @@ mod batches {
                 .collect())
         }
     }
+
+    /// The provider's answer for a batch it no longer has (its results expired, or it is gone).
+    fn not_found() -> anyhow::Error {
+        use camerata_llm::failure::{FailureClass, LlmCallFailure};
+        let body =
+            r#"{"type":"error","error":{"type":"not_found_error","message":"batch not found"}}"#;
+        let mut f = LlmCallFailure::new(
+            FailureClass::Content,
+            format!("batch results HTTP 404 Not Found: {body}"),
+        );
+        f.http = Some((404, body.to_string()));
+        anyhow::Error::new(f)
+    }
+
+    /// #356: a batch that expired or is gone before it was fetched, and resend chains.
+    mod gone_batch;
 
     fn named(cid: &str) -> BatchItem {
         let mut i = item();
@@ -1709,6 +1783,7 @@ fn the_preview_says_what_remains_and_why_a_resume_cannot_start() {
 fn cockpit_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
     RunStore::create(NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "proj-1".to_string(),
         repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
         models: models(),
@@ -1717,6 +1792,7 @@ fn cockpit_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
         estimate_usd: Some(10.0),
         include_alternatives: false,
         origin: RunOrigin::Cockpit,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap()
@@ -1812,6 +1888,7 @@ fn the_listing_holds_only_the_runs_the_caller_says_belong_to_the_project() {
     drop(cockpit_run(&repo));
     let stranger = RunStore::create(NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "proj-2".to_string(),
         repos: vec![("acme/other".to_string(), other.path().to_path_buf())],
         models: models(),
@@ -1820,6 +1897,7 @@ fn the_listing_holds_only_the_runs_the_caller_says_belong_to_the_project() {
         estimate_usd: None,
         include_alternatives: false,
         origin: RunOrigin::Cockpit,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap();
@@ -3616,6 +3694,7 @@ fn a_changed_clone_judge_pick_is_put_back_to_the_saved_one_with_a_note() {
         build: engine_pin::BuildId::clean_test_build(),
         corpus_version: String::new(),
         clone_judge_model: "judge-a".to_string(),
+        rule_fit_model: String::new(),
     };
     let mut none = crate::cost_cap::RunControls::default();
     assert!(pin.hold_clone_judge_model(&mut none).is_some());
@@ -3898,6 +3977,70 @@ async fn a_rerun_serves_the_good_reply_before_a_bad_one_stored_under_the_same_ke
     .await;
 }
 
+/// The agent finder keeps each finished piece in its stage checkpoint (`finder_<repo>`), not in
+/// `calls/`, and a resume replays it onto the meter as resumed usage. The stored spend counts it
+/// too (the last line of each key, as the replay reads it), or a resume would take a finished
+/// piece's dollars off the limit and the limit would no longer count the whole run (#567). Another
+/// stage's checkpoint lines are not added: their replies are already under `calls/` or
+/// `batches/`.
+#[test]
+fn the_stored_spend_counts_the_agent_finders_stored_pieces_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkpoints = crate::checkpoint::checkpoint_dir_of(dir.path());
+    std::fs::create_dir_all(&checkpoints).unwrap();
+    let line = |key: &str, cost: Option<f64>| crate::checkpoint::AbsorbedLine {
+        key: key.to_string(),
+        model: "claude-opus-5-5".to_string(),
+        backend: "api".to_string(),
+        cost_usd: cost,
+        input_tokens: Some(1_000),
+        output_tokens: Some(100),
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        text: "{}".to_string(),
+        members: Vec::new(),
+        batch_id: None,
+    };
+    let finder = crate::checkpoint::StageCheckpoint::new(&checkpoints, "finder_acme/three");
+    finder.record_absorbed(&line("alpha", Some(1.0))).unwrap();
+    // A later line for the same key replaces the earlier one, as the replay reads it.
+    finder.record_absorbed(&line("alpha", Some(2.0))).unwrap();
+    finder
+        .record_absorbed(&line("joints:abc", Some(0.5)))
+        .unwrap();
+    let other = crate::checkpoint::StageCheckpoint::new(&checkpoints, "calibration_acme/three");
+    other.record_absorbed(&line("site-1", Some(7.0))).unwrap();
+    assert!(
+        (journal::stored_spend(dir.path()) - 2.5).abs() < 1e-9,
+        "{}",
+        journal::stored_spend(dir.path())
+    );
+
+    // A line with no cost recorded is priced from its tokens, as the replay prices it.
+    finder.record_absorbed(&line("beta", None)).unwrap();
+    let priced = crate::llm::usage_cost_usd(
+        "claude-opus-5-5",
+        &crate::llm::CallUsage {
+            input: Some(1_000),
+            output: Some(100),
+            cache_read: 0,
+            cache_creation: 0,
+            cache_creation_1h: None,
+        },
+        crate::llm::PriceBasis::realtime(),
+    )
+    .expect("the model is priced");
+    assert!(
+        (journal::stored_spend(dir.path()) - (2.5 + priced)).abs() < 1e-9,
+        "{}",
+        journal::stored_spend(dir.path())
+    );
+}
+/// Issue #341, steps B and C: the build a saved run was started on, as the app lists it and as
+/// the package states it.
+#[path = "build_listing_tests.rs"]
+mod build_listing;
+
 // ── The held export (every part done, only the client release gate refused) ──────────────────
 
 fn finished_outcome(held: bool) -> FinishOutcome {
@@ -4055,3 +4198,8 @@ fn cleanup_never_treats_a_held_run_as_complete() {
     assert!(deleted.is_empty(), "held is not complete: {deleted:?}");
     assert!(root.join("20261001").exists());
 }
+
+/// Issue 342: saved runs move out of the platform cache folder into the app data folder, and a
+/// run saved in the old place still resumes from the new one.
+#[path = "tests/state_dir_migration.rs"]
+mod state_dir_migration;

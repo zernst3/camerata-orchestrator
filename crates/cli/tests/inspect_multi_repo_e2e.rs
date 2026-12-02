@@ -19,6 +19,10 @@ struct Scripted {
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(LlmResponse {
             reported_model: None,
@@ -42,6 +46,10 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -90,6 +98,7 @@ fn args(a: &Path, b: &Path, export: &Path) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: false,
@@ -148,6 +157,7 @@ async fn two_repos_with_the_same_path_are_one_project_one_report_one_cache() {
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|_| {},
+            tools: None,
         },
     )
     .await
@@ -251,6 +261,7 @@ async fn several_repos_without_names_are_refused_before_anything_runs() {
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|_| panic!("no estimate before the arguments are valid"),
+            tools: None,
         },
     )
     .await

@@ -1810,6 +1810,15 @@ fn assemble(
             merged,
             held: held_rows.len(),
         },
+        // Three Fixes to do (one critical, two high) and one accepted: what the report states.
+        fixes: camerata_api_types::review_view::FixHeadline {
+            to_do: 3,
+            critical: 1,
+            high: 2,
+            medium: 0,
+            low: 0,
+            accepted: 1,
+        },
         budget,
         lanes: LaneCounts {
             tree_undecided: unresolved,
@@ -1882,6 +1891,7 @@ pub fn settings_for(p: &Params, budget: &EscalationBudget) -> ReviewSettingsView
             group_review: "claude-fable-5-2".to_string(),
             fix: "claude-sonnet-5-5".to_string(),
             finder_model: String::new(),
+            rule_fit: String::new(),
             duplicate_check: String::new(),
             clone_judge: String::new(),
             finder: "engine".to_string(),

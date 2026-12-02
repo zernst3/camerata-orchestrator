@@ -8,10 +8,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use camerata_api_types::decisions::{DecisionState, RulingScope, Scope};
-use camerata_api_types::review_view::{CarriedByView, CarriedRuleView, DecisionView, QueueView};
+use camerata_api_types::review_view::QueueView;
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::{FixtureReviewSource, ReviewSource, SourceFuture, SourceWindow};
-use camerata_ui_core::test_support::review_fixtures::dataset_base;
 use dioxus::dioxus_core::{ElementId, Mutation, Mutations};
 use dioxus::html::{
     Code, Key, Location, Modifiers, SerializedFocusData, SerializedFormData, SerializedKeyboardData,
@@ -20,8 +19,6 @@ use dioxus::prelude::*;
 
 use super::QueueHost;
 use crate::cockpit::tree::ShellRefresh;
-
-const PLACE: &str = "place:0123456789ab";
 
 /// A review source whose queue is the stub's; every other read is the fixture's.
 struct QueueSource {
@@ -152,61 +149,27 @@ fn key(vdom: &VirtualDom, id: ElementId, pressed: &str) {
     send(vdom, "keydown", id, Box::new(data));
 }
 
-fn carried_rule(site: &camerata_api_types::review_view::SiteRow) -> CarriedRuleView {
-    CarriedRuleView {
-        rule_id: site.rule_id.clone(),
-        site_key: site.site_key.clone(),
-        node_id: site.group_path.get(2).cloned().unwrap_or_default(),
-        severity: site.severity.clone(),
-        kind: site.kind.clone(),
-        held: None,
-        stage1_real: "yes".to_string(),
-        escalation_reason: None,
-        escalation_rank: None,
-        decision: None,
-        needs_own_decision: false,
-        decided_alone: false,
-    }
+/// The server's real answers for one place of three rules (SEC-A carrying SEC-B and SEC-C), before
+/// and after SEC-A is ruled out by name: written by the server's own test
+/// (`review_view::promoted_tests::the_apps_queue_fixture_is_the_servers_real_answer`), which
+/// fails if the server's answer drifts from this file.
+fn server_queues() -> (QueueView, QueueView) {
+    let raw: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../server/tests/fixtures/promoted_place_queue.json"
+    ))
+    .expect("the server's queue fixture");
+    (
+        serde_json::from_value(raw["before"].clone()).expect("the queue before"),
+        serde_json::from_value(raw["after"].clone()).expect("the queue after"),
+    )
 }
 
-/// The queue with its first three rows at one place: the first carries the other two.
-fn place_queue() -> QueueView {
-    let mut view = dataset_base().queue(false, 0, 100);
-    let rules = ["SEC-CARRIER-1", "SEC-NEXT-2", "SEC-LAST-3"];
-    for (i, rule) in rules.iter().enumerate() {
-        let s = &mut view.escalated[i].site;
-        s.rule_id = (*rule).to_string();
-        s.decision = None;
-        s.held = None;
-        s.needs_own_decision = false;
-        s.place_id = PLACE.to_string();
-        s.repo = "acme/app".to_string();
-        s.path = "src/place.rs".to_string();
-        s.line = 9;
-        s.carries.clear();
-        s.carried_by = None;
-    }
-    let carried: Vec<CarriedRuleView> = view.escalated[1..3]
+fn rows(view: &QueueView) -> Vec<&camerata_api_types::review_view::SiteRow> {
+    view.escalated
         .iter()
-        .map(|r| carried_rule(&r.site))
-        .collect();
-    let by = CarriedByView {
-        site_key: view.escalated[0].site.site_key.clone(),
-        node_id: view.escalated[0]
-            .site
-            .group_path
-            .get(2)
-            .cloned()
-            .unwrap_or_default(),
-        rule_id: rules[0].to_string(),
-        path: "src/place.rs".to_string(),
-        line: 9,
-        decided: false,
-    };
-    view.escalated[0].site.carries = carried;
-    view.escalated[1].site.carried_by = Some(by.clone());
-    view.escalated[2].site.carried_by = Some(by);
-    view
+        .chain(&view.below)
+        .map(|r| &r.site)
+        .collect()
 }
 
 /// The table row of the site with this key.
@@ -222,31 +185,27 @@ fn row_html<'a>(html: &'a str, key: &str) -> &'a str {
 #[tokio::test(flavor = "current_thread")]
 async fn ruling_out_the_carrier_by_name_writes_only_its_rule_and_promotes_the_next_rule() {
     dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-    let view = place_queue();
-    let carrier = view.escalated[0].site.site_key.clone();
-    let next = view.escalated[1].site.site_key.clone();
-    let last = view.escalated[2].site.site_key.clone();
-    // What the server answers once the ruling is stored: the carrier holds it, nothing else does.
-    let mut decided = view.clone();
-    {
-        let q = &mut decided;
-        q.escalated[0].site.decision = Some(DecisionView {
-            id: "dec-000001.00000".to_string(),
-            state: DecisionState::FalsePositive,
-            reason: "the input is a constant".to_string(),
-            scope: Scope::Site,
-            inherited_from: Some("dec-000001".to_string()),
-            decided_by: "auditor".to_string(),
-            decided_at: "2026-11-30T09:00:00Z".to_string(),
-            needed_me: None,
-            confirmed_by_client: None,
-        });
-        for row in q.escalated[1..3].iter_mut() {
-            if let Some(by) = row.site.carried_by.as_mut() {
-                by.decided = true;
-            }
-        }
-    }
+    let (view, decided) = server_queues();
+    let before: Vec<camerata_api_types::review_view::SiteRow> =
+        rows(&view).into_iter().cloned().collect();
+    assert_eq!(before.len(), 1, "the server sends one row for the place");
+    let carrier = before[0].site_key.clone();
+    let carried: Vec<String> = before[0]
+        .carries
+        .iter()
+        .map(|c| c.site_key.clone())
+        .collect();
+    assert_eq!(carried.len(), 2, "it carries the other two rules");
+    let (next, last) = (carried[0].clone(), carried[1].clone());
+    let view_candidate = view
+        .escalated
+        .iter()
+        .chain(&view.below)
+        .next()
+        .unwrap()
+        .candidate
+        .key
+        .clone();
     let writes = Rc::new(RecordingWrites::default());
     QUEUE.with(|q| *q.borrow_mut() = Some((view, decided)));
     WRITES.with(|w| *w.borrow_mut() = Some(writes.clone()));
@@ -311,31 +270,31 @@ async fn ruling_out_the_carrier_by_name_writes_only_its_rule_and_promotes_the_ne
         .collect();
     assert_eq!(written.len(), 1, "one ruling: {written:?}");
     let req = &written[0];
-    assert_eq!(req.scope, Scope::Node(PLACE.to_string()));
+    assert_eq!(req.scope, Scope::Node(before[0].place_id.clone()));
     assert_eq!(req.state, DecisionState::FalsePositive);
     assert_eq!(req.ruling_scope, Some(RulingScope::ThisRule));
     let mut left_out = req.except.clone();
     left_out.sort();
-    let mut want = vec![next.clone(), last.clone()];
+    let mut want = carried.clone();
     want.sort();
     assert_eq!(left_out, want, "the other rules are left open");
 
     // The queue reads the server again after the write: it now holds the carrier's ruling.
     pump(&mut vdom, 100).await;
     let html = dioxus_ssr::render(&vdom);
+    // One row still stands for the place (its id is the place's best-ranked candidate); what it
+    // shows is the promoted rule, carrying the last one, not the ruled-out carrier.
+    let place_rows = html.matches("id=\"queue-row-").count();
+    assert_eq!(place_rows, 1, "one row for the place: {html}");
+    let row = row_html(&html, &view_candidate);
     assert!(
-        !row_html(&html, &carrier).contains("mark-also"),
-        "the ruled-out carrier carries nothing now: {}",
-        row_html(&html, &carrier)
+        row.contains("+1 also match") && row.contains("SEC-C") && !row.contains("+2 also match"),
+        "the next rule is the ONE promoted row, carrying the last: {row}"
     );
-    let promoted = row_html(&html, &next);
+    let detail = &html[html.find("site-detail").unwrap_or(0)..];
     assert!(
-        promoted.contains("+1 also match") && promoted.contains("SEC-LAST-3"),
-        "the next rule is the ONE promoted row, carrying the last: {promoted}"
+        detail.contains("SEC-B"),
+        "the detail shows the promoted rule: {detail}"
     );
-    assert!(
-        !row_html(&html, &last).contains("mark-also"),
-        "the last rule is carried by the promoted row: {}",
-        row_html(&html, &last)
-    );
+    let _ = (&carrier, &next, &last);
 }

@@ -883,7 +883,14 @@ fn apply_field(f: &mut Finding, field: EditField, new: &str) {
                 f.captures.remove(super::FIX_SOURCE_CAPTURE);
             }
         }
-        EditField::Severity => f.severity = new.to_ascii_lowercase(),
+        EditField::Severity => {
+            f.severity = new.to_ascii_lowercase();
+            // A dependency row lowered for a development-only package says so in its detail;
+            // the reviewer's severity replaces that one, so the sentence would no longer be true.
+            if f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
+                crate::dep_scope::drop_lowered_sentence(f);
+            }
+        }
         EditField::RuleId => f.rule_id = new.to_string(),
         EditField::Kind => {
             if let Some(kind) = crate::edits::parse_kind(new) {

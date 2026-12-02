@@ -1393,7 +1393,15 @@ pub fn build_report_json_with_counts(
         matched_rule_ids_by_category
             .entry(category_for_finding(f, corpus))
             .or_default()
-            .insert(f.rule_id.clone());
+            .insert(crate::rule_fit::grouping_rule_id(f).to_string());
+        // A row fitted to a library rule counts that rule in the rule's OWN area too, which is
+        // not the area of the finder's made-up name: the rule's clean count reads that area.
+        if let Some(lib) = crate::rule_fit::fitted_rule(f) {
+            matched_rule_ids_by_category
+                .entry(category_for(lib, corpus))
+                .or_default()
+                .insert(lib.to_string());
+        }
         for also_id in &f.also_matches {
             matched_rule_ids_by_category
                 .entry(category_for(also_id, corpus))
@@ -1416,6 +1424,7 @@ pub fn build_report_json_with_counts(
     let crate::xlsx_export::PdfSections {
         escalated: escalated_items,
         patterns: sub_group_patterns,
+        tasks: task_lines,
         fixes: fix_facts,
         conventions,
         problem_counts,
@@ -1431,7 +1440,7 @@ pub fn build_report_json_with_counts(
             let f = entry.0;
             let disposition = entry.1;
             let severity = entry.3.as_str();
-            rule_ids_with_findings.insert(f.rule_id.clone());
+            rule_ids_with_findings.insert(crate::rule_fit::grouping_rule_id(f).to_string());
             // `Confirmed` is still open: the auditor has established that the finding is real,
             // which is the opposite of it having been dealt with. Omitting it here would let a
             // fully-reviewed scan of real criticals report its category as "Clean".
@@ -1543,7 +1552,7 @@ pub fn build_report_json_with_counts(
     let rule_ids_with_any_finding: std::collections::HashSet<String> = code_findings
         .iter()
         .flat_map(|(f, _, _, _)| {
-            std::iter::once(f.rule_id.clone())
+            std::iter::once(crate::rule_fit::grouping_rule_id(f).to_string())
                 .chain(f.also_matches.iter().cloned())
                 .chain(f.also_locations.iter().map(|l| l.rule_id.clone()))
                 // A source collapsed into the row fired under its own rule at this place, and a
@@ -1980,7 +1989,7 @@ pub fn build_report_json_with_counts(
                 place: format!(
                     "{} ({})",
                     crate::xlsx_export::vocabulary::place_text(&f.repo, &f.path, f.line),
-                    f.rule_id
+                    f.counted_rule_id
                 ),
                 rule_id: f.rule_id.clone(),
                 severity: f.severity.clone(),
@@ -1990,7 +1999,7 @@ pub fn build_report_json_with_counts(
                 impact: fix
                     .map(|x| x.why_business.clone())
                     .filter(|t| !t.is_empty())
-                    .or_else(|| business_impact_for_rule(&f.rule_id).map(str::to_string)),
+                    .or_else(|| business_impact_for_rule(&f.counted_rule_id).map(str::to_string)),
             }
         })
         .collect();
@@ -2024,11 +2033,13 @@ pub fn build_report_json_with_counts(
         })
         .collect();
     let stats = CoverStatsJson {
-        critical: counts.problems.by_severity.critical,
-        high: counts.problems.by_severity.high,
-        medium: counts.problems.by_severity.medium,
-        low: counts.problems.by_severity.low,
-        accepted: counts.problems.accepted,
+        // The Tasks by severity (#690), not the Fixes and not the rows: the dependency upgrades
+        // of a repository are one Task, at the worst severity among them.
+        critical: counts.tasks.by_severity.critical,
+        high: counts.tasks.by_severity.high,
+        medium: counts.tasks.by_severity.medium,
+        low: counts.tasks.by_severity.low,
+        accepted: counts.fixes.accepted,
         dependency_advisories: counts.rows.dependency,
     };
     // P6: hide the "Code volume" row entirely rather than ever render "0 characters"/"0
@@ -2060,6 +2071,7 @@ pub fn build_report_json_with_counts(
         audited_refs,
         audit_model: report.provenance.audit_model.clone(),
         calibration_model: report.provenance.calibration_model.clone(),
+        model_stages: model_stages(report),
         model_backend: opts
             .model
             .as_ref()
@@ -2067,6 +2079,12 @@ pub fn build_report_json_with_counts(
         camerata_version: report.provenance.camerata_version.clone(),
         engine_commit: crate::ENGINE_COMMIT.map(str::to_string),
         corpus_version: corpus.map(camerata_rules::corpus_version),
+        scanned_with: report.provenance.scanned_with.clone(),
+        inspected_with: report
+            .provenance
+            .scanned_with
+            .as_ref()
+            .and_then(crate::onboard::ScanBuild::pdf_sentence),
         // The SCAN time, not the wall clock at serialization — see `generated_at_label`.
         generated_at: generated_at_label(&report.provenance),
         client_name: clean_client_name(&opts.client_name),
@@ -2189,7 +2207,7 @@ pub fn build_report_json_with_counts(
     } else {
         String::new()
     };
-    let other_fixes = other_fixes_of(&sub_group_patterns, &escalated_items, escalation_cap);
+    let tasks = tasks_section_of(task_lines, counts);
 
     AuditReportJson {
         counts: counts.clone(),
@@ -2213,7 +2231,7 @@ pub fn build_report_json_with_counts(
             ),
             review_line: crate::xlsx_export::vocabulary::review_line(&counts.review),
         },
-        other_fixes,
+        tasks,
         conventions,
         sub_group_patterns,
         sub_group_patterns_note: crate::xlsx_export::no_tree_note(reviewed).to_string(),
@@ -2225,7 +2243,7 @@ pub fn build_report_json_with_counts(
         three_things,
         scorecard: ScorecardJson {
             rows: scorecard_rows,
-            footnote: "A place with rules from several areas is counted in each; the cover counts each place once.".to_string(),
+            footnote: crate::xlsx_export::vocabulary::scorecard_footnote(),
         },
         matrix,
         priority_grid,
@@ -2581,60 +2599,108 @@ fn cut_segments(
     out
 }
 
-/// "The other fixes": a line for each Fix that is not one of the entries "The most serious
-/// problems" prints, grouped by area in the order the areas first appear, at most
-/// [`PDF_MAX_OTHER_FIXES`] lines. The Fixes are in plan order (First, then Next, then Later).
-fn other_fixes_of(
-    patterns: &[PatternJson],
-    escalated: &[EscalatedSiteJson],
-    escalation_cap: usize,
-) -> OtherFixesJson {
-    let printed: std::collections::HashSet<&str> = escalated
-        .iter()
-        .take(escalation_cap)
-        .map(|e| e.fix_id.as_str())
-        .collect();
-    let remaining: Vec<&PatternJson> = patterns
-        .iter()
-        .filter(|p| p.open_sites > 0 && !printed.contains(p.group.as_str()))
-        .collect();
-    let mut groups: Vec<OtherFixGroupJson> = Vec::new();
-    for p in remaining.iter().take(PDF_MAX_OTHER_FIXES) {
-        let line = OtherFixLineJson {
-            fix_id: p.group.clone(),
-            name: p.name.clone(),
-            severity: p.severity.clone(),
-            places: crate::xlsx_export::vocabulary::places_count(p.open_sites),
-            effort: p.effort.clone(),
-            fix_order: p.sequence.clone(),
-        };
-        match groups.iter_mut().find(|g| g.area == p.area) {
+/// The PDF's Tasks section (#690), from the Tasks in plan order:
+///
+/// * a line for each critical or high Task, grouped by area in the order the areas first appear,
+///   at most [`PDF_MAX_TASK_LINES`] lines;
+/// * a roll-up of the medium and low Tasks, counted by repo and area. No such Task has a line:
+///   each is a row of the Tasks sheet and a ticket.
+pub(crate) fn tasks_section_of(tasks: Vec<TaskLineJson>, counts: &ReportCounts) -> TasksJson {
+    use crate::xlsx_export::vocabulary as v;
+    let rank = |t: &TaskLineJson| counts::tier_rank(&t.severity.to_ascii_lowercase());
+    let (listed, rest): (Vec<TaskLineJson>, Vec<TaskLineJson>) =
+        tasks.into_iter().partition(|t| rank(t) <= 1);
+    let total_lines = listed.len();
+    // Over the cap, the least severe are cut, never a critical Task before a high one. The Tasks
+    // kept stay in plan order.
+    let kept: std::collections::HashSet<usize> = {
+        let mut by_severity: Vec<usize> = (0..listed.len()).collect();
+        by_severity.sort_by_key(|i| (rank(&listed[*i]), *i));
+        by_severity.into_iter().take(PDF_MAX_TASK_LINES).collect()
+    };
+    let mut groups: Vec<TaskGroupJson> = Vec::new();
+    for line in listed
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| kept.contains(i))
+        .map(|(_, l)| l)
+    {
+        match groups.iter_mut().find(|g| g.area == line.area) {
             Some(g) => g.lines.push(line),
-            None => groups.push(OtherFixGroupJson {
-                area: p.area.clone(),
+            None => groups.push(TaskGroupJson {
+                area: line.area.clone(),
                 lines: vec![line],
             }),
         }
     }
-    let shown = remaining.len().min(PDF_MAX_OTHER_FIXES);
-    let more_line = if remaining.len() > shown {
-        crate::xlsx_export::vocabulary::more_in_sheet(
-            remaining.len() - shown,
-            crate::xlsx_export::vocabulary::FIX_PLAN,
-        )
+    let shown = total_lines.min(PDF_MAX_TASK_LINES);
+    let more_line = if total_lines > shown {
+        v::more_in_sheet(total_lines - shown, v::TASKS)
     } else {
         String::new()
     };
-    OtherFixesJson {
+
+    let mut rollup: Vec<RollupRepoJson> = Vec::new();
+    let rolled_up = rest.len();
+    for t in &rest {
+        // A Task counts once: under its repo, or apart when its Fixes are in several.
+        let repo = match t.repos.as_slice() {
+            [one] => one.as_str(),
+            _ => v::ROLLUP_SEVERAL_REPOS,
+        };
+        let at = match rollup.iter().position(|r| r.repo == repo) {
+            Some(at) => at,
+            None => {
+                rollup.push(RollupRepoJson {
+                    repo: repo.to_string(),
+                    ..RollupRepoJson::default()
+                });
+                rollup.len() - 1
+            }
+        };
+        let entry = &mut rollup[at];
+        entry.tasks += 1;
+        let at = match entry.areas.iter().position(|a| a.area == t.area) {
+            Some(at) => at,
+            None => {
+                entry.areas.push(RollupAreaJson {
+                    area: t.area.clone(),
+                    ..RollupAreaJson::default()
+                });
+                entry.areas.len() - 1
+            }
+        };
+        if rank(t) == 2 {
+            entry.areas[at].medium += 1;
+        } else {
+            entry.areas[at].low += 1;
+        }
+    }
+    // The repos by name, the Tasks of several repos last.
+    rollup.sort_by(|a, b| {
+        (a.repo == v::ROLLUP_SEVERAL_REPOS, &a.repo)
+            .cmp(&(b.repo == v::ROLLUP_SEVERAL_REPOS, &b.repo))
+    });
+    for area in rollup.iter_mut().flat_map(|r| r.areas.iter_mut()) {
+        area.line = v::rollup_area_line(&area.area, area.medium, area.low);
+    }
+    TasksJson {
+        cover_line: if counts.tasks.total == 0 {
+            String::new()
+        } else {
+            v::tasks_cover_fixes(counts.tasks.total, counts.fixes.to_do)
+        },
+        intro: v::task_lines_intro(),
         groups,
-        intro: format!(
-            "One line for each other fix, grouped by area and in the order to do them. Each fix's \
-             text and places are on the {} and {} sheets.",
-            crate::xlsx_export::vocabulary::FIX_PLAN,
-            crate::xlsx_export::vocabulary::ALL_PROBLEMS
-        ),
         shown,
         more_line,
+        rolled_up,
+        rollup_intro: if rolled_up == 0 {
+            String::new()
+        } else {
+            v::rollup_intro(rolled_up, shown)
+        },
+        rollup,
     }
 }
 
@@ -2721,14 +2787,20 @@ tokio::task_local! {
     pub(crate) static TYPST_PROGRAM: std::path::PathBuf;
 }
 
-/// The `typst` executable to run: the task-local test override if one is scoped, else `typst`
-/// from `PATH`.
-fn typst_program() -> std::ffi::OsString {
+/// The `typst` to run: the task-local test override if one is scoped, else the pinned Typst
+/// Camerata provisions into its tooling folder, by its absolute path (#587,
+/// [`crate::pinned_tools::typst`]). Never a `typst` from the user's `PATH`.
+async fn typst_program() -> anyhow::Result<crate::pinned_tools::TypstCommand> {
     #[cfg(test)]
     if let Ok(p) = TYPST_PROGRAM.try_with(|p| p.clone()) {
-        return p.into_os_string();
+        return Ok(crate::pinned_tools::TypstCommand {
+            program: p.into_os_string(),
+            path_env: None,
+        });
     }
-    "typst".into()
+    crate::pinned_tools::typst_for_report()
+        .await
+        .map_err(anyhow::Error::msg)
 }
 
 /// The files the template reads besides `data.json`, written next to it for every compile: the
@@ -2788,8 +2860,8 @@ enum FontSources {
 /// Compile `data_json` (from [`render_data_json`]) into a PDF via a bundled Typst template.
 /// Self-contained: the template
 /// text is embedded in the binary (`include_str!`), so no external file needs to ship
-/// alongside the server. Fails soft with an actionable message when `typst` isn't on PATH
-/// (matches the dep-audit coverage-note tone: name the tool, name the fix).
+/// alongside the server. Typst itself is the pinned one Camerata provisions (#587); when it cannot
+/// be provisioned the compile fails with the reason, naming the tool.
 ///
 /// Runs `typst compile report.typ report.pdf --root <tmpdir>` in a scratch temp dir (RAII
 /// cleanup on drop) with a time budget that scales with the report (see [`typst_timeout`]),
@@ -2898,7 +2970,11 @@ async fn run_typst_within(
             .with_context(|| format!("could not write {name}"))?;
     }
 
-    let mut cmd = tokio::process::Command::new(typst_program());
+    let typst = typst_program().await?;
+    let mut cmd = tokio::process::Command::new(&typst.program);
+    if let Some(path) = &typst.path_env {
+        cmd.env("PATH", path);
+    }
     cmd.current_dir(tmp.path())
         .arg("compile")
         .arg("report.typ")
@@ -2939,7 +3015,10 @@ async fn run_typst_within(
     let output = match tokio::time::timeout(allowed, cmd.output()).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            anyhow::bail!("Install Typst: brew install typst");
+            anyhow::bail!(
+                "could not start Typst ({}): it was not found",
+                std::path::Path::new(&typst.program).display()
+            );
         }
         Ok(Err(e)) => return Err(anyhow::Error::new(e).context("could not run typst")),
         Err(_elapsed) => anyhow::bail!(typst_timeout_message(pdf_site_count(data_json), allowed)),
@@ -2961,6 +3040,8 @@ pub(crate) mod fix_text;
 pub use coverage_gaps::{CoverageGapsJson, SkippedFileJson};
 
 pub mod decisions_file;
+pub mod model_stages;
+pub use model_stages::{model_stages, ModelStageJson, ModelStagesJson};
 pub mod overlay;
 pub mod prose_checks;
 pub mod row_facts;

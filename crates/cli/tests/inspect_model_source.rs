@@ -32,6 +32,10 @@ struct Recorder {
 #[async_trait]
 impl LlmPort for Recorder {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.requested.lock().unwrap().push(req.model.clone());
         Ok(LlmResponse {
             reported_model: None,
@@ -55,6 +59,10 @@ impl LlmPort for Recorder {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -106,6 +114,7 @@ fn args(
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -154,6 +163,7 @@ async fn run(
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|_| {},
+            tools: None,
         },
     )
     .await

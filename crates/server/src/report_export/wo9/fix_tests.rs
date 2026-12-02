@@ -125,7 +125,11 @@ fn six_rules_at_one_line_and_the_file_are_one_fix_everywhere() {
     // The ticket: one, listing all seven rules and their citations.
     let t = tickets(&reviewed);
     assert_eq!(t.len() - 1, 1, "one ticket: {t:?}");
-    assert_eq!(t[0][5], v::H_FIX_ID, "the ticket column is the Fix id");
+    // A ticket is one Task (#690): it carries the Task id, then the Fix ids it covers. This Task
+    // is the one Fix, so both name it.
+    assert_eq!(t[0][5], v::H_TASK_ID, "the ticket's own id is the Task id");
+    assert_eq!(t[0][6], v::H_FIX_IDS, "the ticket names its Fixes");
+    assert_eq!(t[1][5], t[1][6], "a Task of one Fix has that Fix's id");
     let description = &t[1][col(&t, "Description")];
     for rule in RULES_AT_LINE.iter().chain(&[FILE_RULE]) {
         assert!(

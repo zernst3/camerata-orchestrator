@@ -28,6 +28,10 @@ struct Scripted {
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.log.lock().unwrap().push("model call".to_string());
         Ok(LlmResponse {
@@ -52,6 +56,10 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -118,6 +126,7 @@ fn args(repo: &Path, export: &Path, cap: Option<f64>) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -153,6 +162,8 @@ async fn run(
         calls: AtomicUsize::new(0),
     };
     let sink_log = log.clone();
+    // The run's tools come from a fixture source, so nothing is downloaded (#587).
+    let fakes = camerata_server::pinned_tools::fixtures::FakeTools::new();
     let outcome = run_inspect_pipeline_with(
         args(repo.path(), &export, cap),
         true,
@@ -161,9 +172,15 @@ async fn run(
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|text| {
+                // The tool list comes through the same sink, before the estimate (#587); it is
+                // not the estimate, so it is not logged as one. Every other text is the estimate.
+                if text.starts_with(camerata::inspect_cmd::TOOLS_HEADING) {
+                    return;
+                }
                 assert!(text.contains("PRE-FLIGHT ESTIMATE"), "{text}");
                 sink_log.lock().unwrap().push("preflight".to_string());
             },
+            tools: Some(&fakes.env),
         },
     )
     .await
@@ -321,6 +338,7 @@ async fn a_spend_limit_with_an_unpriced_model_is_refused_before_the_estimate_and
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|_| sink_log.lock().unwrap().push("preflight".to_string()),
+            tools: None,
         },
     )
     .await

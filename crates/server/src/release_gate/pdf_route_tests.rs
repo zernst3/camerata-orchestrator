@@ -60,6 +60,7 @@ fn state_with(report: ScanReport) -> (crate::AppState, String) {
         })
         .expect("project exists");
     state.set_last_scan(project.id.clone(), report);
+    crate::export_rules::test_support::attach_bundled_rules(&state, &project.id);
     (state, project.id)
 }
 
@@ -678,11 +679,11 @@ const OPERATOR_ONLY_LABEL: &str = "Internal working notes, not reviewed, not for
 /// is not gated. `(site, reason)`.
 const NOT_CLIENT_FILES: [(&str, &str); 5] = [
     (
-        "server/src/api_agent_driver.rs::post_anthropic_body_to",
+        "server/src/api_agent_driver/anthropic_wire.rs::post_anthropic_body_to",
         "an outbound request header to the model API, never a served file",
     ),
     (
-        "server/src/api_agent_driver.rs::call_openrouter_with_tools",
+        "server/src/api_agent_driver/anthropic_wire.rs::call_openrouter_with_tools",
         "an outbound request header to the model API, never a served file",
     ),
     (
@@ -892,6 +893,7 @@ async fn the_triage_log_route_says_it_is_internal_on_its_first_line_and_in_its_f
         project.id.clone(),
         crate::onboard::ScanReport::gated(&["acme/portal".to_string()]),
     );
+    crate::export_rules::test_support::attach_bundled_rules(&state, &project.id);
     let resp =
         crate::export_triage_log(axum::extract::State(state), axum::extract::Path(project.id))
             .await;

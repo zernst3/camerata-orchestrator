@@ -1301,6 +1301,11 @@ html, body {
 .review-stats-total { margin: 4px 0; font-variant-numeric: tabular-nums; }
 .review-stats-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .review-stats-table th, .review-stats-table td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); }
+/* The Run figures panel (#293): one table, view buttons above it, Copy below. */
+.run-figures-views { display: flex; gap: 6px; margin: 10px 0 6px; flex-wrap: wrap; }
+.run-figures-table td:first-child { color: var(--ink); font-weight: 600; }
+.run-figures-empty td { color: var(--ink-faint); font-weight: 400; }
+.run-figures .cost-panel-actions { margin-top: 10px; align-items: center; }
 .pane-snippet {
   margin: 0 0 8px; padding: 6px 8px; overflow-x: auto;
   border: 1px solid var(--line); border-radius: 3px;
@@ -1987,6 +1992,7 @@ html, body {
 .audit-cost-val { font-size: 22px; font-weight: 800; color: var(--ink); }
 .audit-cost-meta { font-size: 12px; color: var(--ink-faint); }
 .audit-cost-note { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-faint); }
+.audit-cost-basis { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-faint); }
 /* Deep-tier callout inside the cost note: amber + bold so the priciest option reads as a
    deliberate, expensive choice that's already baked into the figure above it. */
 .audit-cost-deep-note { color: #854d0e; font-weight: 600; }
@@ -7125,6 +7131,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-shell .triage-tab[disabled] { opacity: .55; cursor: default; }
 .lane-note { font-size: 11px; color: var(--ink-faint); margin-left: 4px; }
 .review-strip { margin: 0 0 10px; }
+.strip-fixes { font-weight: 600; }
 .strip-held { color: var(--danger-color); font-weight: 700; }
 .strip-held-zero { color: var(--ink-faint); }
 .review-loading { color: var(--ink-faint); font-size: 13px; margin: 6px 0 10px; }

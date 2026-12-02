@@ -52,8 +52,8 @@ pub struct AuditedRefJson {
 
 /// Cover-page stat strip (nice-to-have): a one-line severity/disposition summary so the
 /// story starts on page 1 instead of the cover being ~60% dead space until "Executive
-/// summary". Counts are over `code_findings` (matches the scorecard's own severity totals)
-/// plus the dependency-snapshot row count.
+/// summary". `critical` to `low` count Fixes by the severity of the highest row each covers
+/// (#626); `accepted` counts Fixes accepted as risk; `dependency_advisories` counts advisory rows.
 #[derive(Debug, Clone, Serialize)]
 pub struct CoverStatsJson {
     pub critical: usize,
@@ -108,6 +108,10 @@ pub struct CoverJson {
     pub audited_refs: Vec<AuditedRefJson>,
     pub audit_model: Option<String>,
     pub calibration_model: Option<String>,
+    /// Every model stage the run used and the model each ran on, from the run's own record
+    /// ([`super::model_stages()`]). The PDF's "How this was done" prints it, the workbook's
+    /// Start here prints the same list and `json/inspection.json`'s `provenance` carries it.
+    pub model_stages: super::ModelStagesJson,
     /// The model backend (`api` / `cli`) and provider that ran the inspection, e.g.
     /// `api (anthropic)`, from [`ReportOptions::model`]. `None` when the caller recorded none.
     pub model_backend: Option<String>,
@@ -121,6 +125,15 @@ pub struct CoverJson {
     /// same value as `manifest.json`'s `inspection.corpus_version` and the README's "Corpus
     /// version" line. `None` when the export ran without a loaded corpus.
     pub corpus_version: Option<String>,
+    /// The build the inspection was SCANNED with, as the scan saved it
+    /// ([`crate::onboard::ScanProvenance::scanned_with`]); `None` for a report saved before it
+    /// was recorded. [`Self::engine_commit`] and [`Self::corpus_version`] keep meaning the
+    /// exporting build. Carried into `json/inspection.json` and `manifest.json`.
+    pub scanned_with: Option<crate::onboard::ScanBuild>,
+    /// The client PDF's one last-page sentence about the build (owner ruling Q2), from
+    /// [`Self::scanned_with`] ([`crate::onboard::ScanBuild::pdf_sentence`]); `None` (no
+    /// sentence) when the scanning build is not recorded or recorded no commit.
+    pub inspected_with: Option<String>,
     /// `%Y-%m-%d %H:%M UTC` (M5) — of when this PDF was generated (NOT the scan time —
     /// that's `audited_refs`/provenance; this is "as-of" for the export itself).
     pub generated_at: String,
@@ -294,6 +307,10 @@ pub struct FindingRefJson {
     /// The Fix the row's sub-group is in (empty for a report with no review tree).
     pub fix_id: String,
     pub rule_id: String,
+    /// The rule the row counts under: the library rule it was fitted to (#616, #696), else its
+    /// own. Read by the "three things" place; never part of the serialized report.
+    #[serde(skip)]
+    pub counted_rule_id: String,
     pub repo: String,
     pub path: String,
     pub line: usize,
@@ -1106,6 +1123,18 @@ pub struct PdfWordsJson {
     /// The sentence that opens "Where the details are".
     pub details_intro: String,
     pub patterns_across_services: String,
+    /// The key terms, in reading order, with their plain wording: the page after the executive
+    /// summary. The same list heads the workbook's Glossary sheet.
+    pub key_terms: Vec<KeyTermJson>,
+    /// The line under the heading of that page.
+    pub key_terms_intro: String,
+}
+
+/// One key term of the short glossary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyTermJson {
+    pub term: String,
+    pub meaning: String,
 }
 
 impl PdfWordsJson {
@@ -1134,6 +1163,14 @@ impl PdfWordsJson {
                 v::START_HERE
             ),
             patterns_across_services: v::PATTERNS_ACROSS_SERVICES.to_string(),
+            key_terms: v::key_terms()
+                .into_iter()
+                .map(|(term, meaning)| KeyTermJson {
+                    term: term.to_string(),
+                    meaning: meaning.to_string(),
+                })
+                .collect(),
+            key_terms_intro: v::KEY_TERMS_INTRO.to_string(),
             failed_passes_cap: PDF_MAX_FAILED_PASS_NOTES,
             failed_passes_more: format!("more, listed on the {} sheet", v::NOT_CHECKED),
             skipped_files_cap: PDF_MAX_SKIPPED_FILES,
@@ -1164,12 +1201,12 @@ pub struct AuditReportJson {
     pub words: PdfWordsJson,
     /// The places the group reviewer escalated, with their decisions.
     pub escalations: EscalationsJson,
-    /// "The other fixes": one line for each Fix that is not one of the most serious problems.
-    pub other_fixes: OtherFixesJson,
+    /// The Tasks section (#690): the critical and high Tasks one by one, the rest rolled up.
+    pub tasks: TasksJson,
     /// "Your conventions": counts and short lines.
     pub conventions: ConventionsSummaryJson,
     /// One entry for each Fix: its summary, cause, fix once and a worked example. The workbook
-    /// and the tickets read it; the PDF prints [`Self::other_fixes`] and the escalations.
+    /// and the tickets read it; the PDF prints [`Self::tasks`] and the escalations.
     pub sub_group_patterns: Vec<PatternJson>,
     /// Said in the Patterns section when the report has findings and no review tree (so no
     /// pattern), empty otherwise.

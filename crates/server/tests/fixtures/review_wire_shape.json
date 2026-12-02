@@ -677,6 +677,7 @@
       "finder_model": "string",
       "fix": "string",
       "group_review": "string",
+      "rule_fit": "string",
       "scan": "string"
     }
   },
@@ -741,6 +742,14 @@
       "split_rules": [
         "empty"
       ]
+    },
+    "fixes": {
+      "accepted": "number",
+      "critical": "number",
+      "high": "number",
+      "low": "number",
+      "medium": "number",
+      "to_do": "number"
     },
     "group_reviewed": "bool",
     "lanes": {

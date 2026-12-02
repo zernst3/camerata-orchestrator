@@ -65,6 +65,7 @@ pub mod engine_check;
 pub mod escalation;
 pub mod eval;
 pub mod evidence;
+pub(crate) mod export_rules;
 pub mod feature_flags;
 pub mod finding_status;
 pub mod fix;
@@ -99,6 +100,7 @@ pub mod onboard;
 /// functional turn (real LLM + real governed execution seam). See the module doc.
 pub mod orchestrator_message;
 pub mod ownership;
+pub mod pinned_tools;
 pub mod pr;
 pub mod pr_resolve_run;
 pub mod preflight;
@@ -126,6 +128,7 @@ pub mod routine;
 pub mod run;
 pub mod run_health;
 pub mod run_import;
+pub mod run_plan;
 pub mod run_store;
 mod run_target;
 pub mod runtime_audit;
@@ -137,6 +140,7 @@ pub mod scan_tools;
 pub mod scope_registration;
 pub mod seed;
 pub mod severity_bounds;
+pub mod stage_models;
 pub mod stage_telemetry;
 pub mod stall_sweep;
 #[cfg(any(test, feature = "test-support"))]
@@ -153,6 +157,7 @@ pub use camerata_app_core::schedule;
 /// from the built-in language gate commands + manifest checks. See
 /// `docs/decisions/2026-06-22_check_manifest_single_source_of_truth.md`.
 pub mod credentials;
+pub mod dep_scope;
 pub mod dep_upgrade_groups;
 /// A10: a finding the engine throws out is kept, marked and left out of the client export, never
 /// deleted. See the module doc comment.
@@ -182,6 +187,7 @@ pub mod provider_policy;
 pub mod rate_limit;
 pub mod release_gate;
 pub mod review_flags;
+pub mod rule_fit;
 /// W1: the pipeline-integrity ledger — per-rule "did it actually run" tracking and
 /// per-stage row-accounting, so a rule that never ran can never be reported as
 /// "verified clean" and a row that vanishes between pipeline stages can never go
@@ -298,6 +304,10 @@ pub struct AppState {
     /// state built by `new()` can touch nothing outside a checkout; only `from_env()` installs
     /// the real ones. See [`crate::client_source::storage`].
     storage_roots: Arc<crate::client_source::storage::StorageRoots>,
+    /// Where the scan tools are provisioned and downloaded from (#587). `None` is the product's
+    /// ([`crate::pinned_tools::ToolEnv::product`]); a test installs fake tools with
+    /// [`AppState::with_tool_env`].
+    tool_env: Option<crate::pinned_tools::ToolEnv>,
     /// Per-project last completed scan report. Written the instant any scan handler finishes
     /// (both the synchronous `onboard_audit` path and the async job path). Read by
     /// `active_project_context` as the authoritative source for grounding, with the
@@ -420,6 +430,7 @@ impl AppState {
             source_ops: crate::client_source::ops::SourceOps::new(),
             git_remotes: crate::client_source::remote::GitRemotes::default(),
             storage_roots: Arc::new(crate::client_source::storage::StorageRoots::default()),
+            tool_env: None,
             last_scan: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             recent_scan: std::sync::Arc::new(std::sync::Mutex::new(None)),
             artifacts: None,
@@ -1091,6 +1102,36 @@ impl AppState {
         }
     }
 
+    /// Copy the rules the run `run_id` kept (verified against its pin) beside the inspection
+    /// store, so the inspection keeps them after the run's folder is gone, and return their
+    /// digest. `None` (logged) when the run kept none or they do not verify: every export of the
+    /// inspection then refuses with the reason ([`crate::export_rules`]).
+    fn keep_run_rule_snapshot(&self, project_id: &str, run_id: Option<&str>) -> Option<String> {
+        let run_id = run_id?;
+        let snapshot = match crate::run_store::rule_snapshot::read_run(run_id) {
+            Ok(snapshot) => snapshot,
+            Err(refusal) => {
+                tracing::warn!(project = project_id, run = run_id, "{refusal}");
+                return None;
+            }
+        };
+        match self
+            .inspections
+            .keep_rule_snapshot(&snapshot.digest, &snapshot.bytes)
+        {
+            Ok(()) => Some(snapshot.digest),
+            Err(e) => {
+                tracing::warn!(
+                    project = project_id,
+                    run = run_id,
+                    error = %e,
+                    "could not keep the rules this inspection ran with beside it"
+                );
+                None
+            }
+        }
+    }
+
     /// [`Self::record_inspection`] that hands back a failed write instead of logging it:
     /// `Ok(None)` when `report` is not a real inspection (the connect-GitHub gate, a compliance
     /// block, no audited repo), `Ok(Some(entry))` once the entry is stored. The one place an
@@ -1109,7 +1150,10 @@ impl AppState {
         // anything reaches the file.
         let mut sealed = report.clone();
         sealed.sweep_secrets_before_seal();
-        let entry = crate::inspections::InspectionEntry::from_report(project_id, sealed, kind);
+        let mut entry = crate::inspections::InspectionEntry::from_report(project_id, sealed, kind);
+        // The rules the run kept, copied beside the inspection (#560): an imported run (#562)
+        // keeps them the same way as an app scan.
+        entry.rule_digest = self.keep_run_rule_snapshot(project_id, report.run_id.as_deref());
         self.inspections.append(entry).map(Some)
     }
 
@@ -1252,6 +1296,29 @@ impl AppState {
     ) -> Self {
         self.storage_roots = Arc::new(roots);
         self
+    }
+
+    /// Replace where the scan tools are provisioned and downloaded from. The test seam that
+    /// serves fake tools from memory; production never calls this.
+    #[must_use]
+    pub fn with_tool_env(mut self, tools: crate::pinned_tools::ToolEnv) -> Self {
+        self.tool_env = Some(tools);
+        self
+    }
+
+    /// Why Camerata does not run on this machine (an Intel Mac: the owner's ruling on #587), from
+    /// this state's tool environment or, when it has none, this machine. Every app route that
+    /// asks a model checks it first.
+    pub fn machine_refusal(&self) -> Option<&'static str> {
+        crate::pinned_tools::platform::run_machine_refusal(self.tool_env.as_ref())
+    }
+
+    /// The scan tool environment this state's scans use.
+    pub fn scan_tool_env(&self) -> Result<crate::pinned_tools::ToolEnv, String> {
+        match &self.tool_env {
+            Some(tools) => Ok(tools.clone()),
+            None => crate::pinned_tools::ToolEnv::product(),
+        }
     }
 
     /// Open every JSON-file-backed store under `dir`. The single list of those stores: both
@@ -1487,6 +1554,8 @@ pub struct RuleDto {
 /// Build the router for a given state. Separated from [`serve`] so it can be
 /// exercised in tests without binding a socket.
 pub fn router(state: AppState) -> Router {
+    // The dev loop's Python check runs Camerata's pinned ruff (#587).
+    crate::pinned_tools::register_ruff_for_layer2_checks();
     // The operations that scan or write into a repo's source answer `409 source_deleted` when a
     // repo in their scope had its source deleted, before any handler tries to read the folder.
     let source_gate = axum::middleware::from_fn_with_state(
@@ -1642,6 +1711,10 @@ pub fn router(state: AppState) -> Router {
             "/api/onboard/preflight",
             post(preflight::onboard_preflight).layer(source_gate.clone()),
         )
+        .route(
+            "/api/onboard/plan",
+            post(onboard_plan).layer(source_gate.clone()),
+        )
         .route("/api/onboard/audit/job/:id", get(onboard_audit_job))
         .route("/api/onboard/audit/job/:id/cancel", post(cancel_audit_job))
         // Saved inspections: one namespace, distinct from the agent runs under /api/runs. The two
@@ -1708,8 +1781,10 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/:id/reviewed-report",
             get(crate::edits::routes::get_reviewed_report),
         )
+        .route("/api/inspections/:id/figures", get(inspection_figures))
         .route("/api/inspections/:id/plan", get(run_resume_plan))
         .route("/api/inspections/:id/resume", post(run_resume_start))
+        .route("/api/inspections/:id/restart", post(run_restart_start))
         .route("/api/runs/:id/plan", get(run_resume_plan))
         .route("/api/runs/:id/resume", post(run_resume_start))
         .route("/api/onboard/finding-context", get(onboard_finding_context))
@@ -2072,6 +2147,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::routes::review_routes())
         // The operator's rewrite advisory (internal only): `routes/rewrite_advisory_route.rs`.
         .merge(crate::routes::rewrite_advisory_routes())
+        // The diagnostic bundle of a saved inspection: `routes/diagnostic_bundle_route.rs`.
+        .merge(crate::routes::diagnostic_bundle_routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::native_units::unknown_native_unit_gate,
@@ -2424,6 +2501,9 @@ async fn onboard_audit(
     State(state): State<AppState>,
     Json(req): Json<AuditReq>,
 ) -> Json<crate::onboard::ScanReport> {
+    // The spend checks of a start (#564) need the whole request; they run after the client lock
+    // and the build check below, before any repository is located.
+    let spend_req = req.clone();
     let run_controls = req.run_controls_for(&state);
     let scan_scope = run_controls.scope.clone();
     let repos: Vec<String> = req
@@ -2482,6 +2562,12 @@ async fn onboard_audit(
             &crate::run_store::engine_pin::BuildId::current(),
         )
     }) {
+        return Json(client_lock_blocked_report(&repos, why));
+    }
+    // A client inspection needs a spend limit, and a limit under the projection refuses (#564).
+    if let Some(why) =
+        start_spend_refusal(&state, state.projects.active().as_ref(), &spend_req).await
+    {
         return Json(client_lock_blocked_report(&repos, why));
     }
     // Local-first: the audit reads the repos' local working trees, not GitHub.
@@ -2650,11 +2736,53 @@ async fn onboard_audit(
             return Json(r);
         }
     };
+    // Every scan tool and runtime this scan needs is provisioned now, before the first model call
+    // (#587). A tool set that cannot be provisioned refuses the scan here, with nothing spent.
+    let tools = match state.scan_tool_env() {
+        Ok(tools) => tools,
+        Err(why) => {
+            let mut r = crate::onboard::ScanReport::gated(&repos);
+            r.gated = false;
+            r.ai_error = Some(why.clone());
+            r.message = Some(why);
+            return Json(r);
+        }
+    };
+    // Intel Macs are not supported (the owner's ruling): one plain line, before any model call.
+    if let Some(line) = tools.machine_refusal() {
+        let mut r = crate::onboard::ScanReport::gated(&repos);
+        r.gated = false;
+        r.ai_error = Some(line.to_string());
+        r.message = Some(line.to_string());
+        return Json(r);
+    }
+    // Typst for the PDF report is required even with only the AI review on.
+    let required = crate::pinned_tools::required_tool_set_for_run(
+        &sources,
+        &preview_rules,
+        corpus.as_ref(),
+        &scan_scope,
+        run_deterministic,
+    );
+    let client = active_project.as_ref().is_none_or(|p| p.client_engagement);
+    if let Err(refusal) = crate::pinned_tools::provision_tool_set(&tools, &required, client).await {
+        let why = format!("this inspection did not start: {refusal}. Nothing was sent to a model.");
+        let mut r = crate::onboard::ScanReport::gated(&repos);
+        r.gated = false;
+        r.ai_error = Some(why.clone());
+        r.message = Some(why);
+        return Json(r);
+    }
     let outcome = std::panic::AssertUnwindSafe(async move {
         let chosen_options = active_project
             .as_ref()
             .map(project_chosen_options)
             .unwrap_or_default();
+        // The build this scan runs on, as the package will state it (issue #341). This route
+        // saves no run, so the pin is the running binary's and the rules it loaded.
+        let scanned_with = crate::run_store::engine_pin::ScanBuild::from_pin(
+            &crate::run_store::engine_pin::EnginePin::for_run(corpus.as_ref(), &run_controls),
+        );
         let audit = Box::pin(crate::onboard::audit_repos_controlled(
             state.credential_store.as_ref(),
             &sources,
@@ -2689,6 +2817,7 @@ async fn onboard_audit(
             &selected,
             corpus.as_ref(),
         );
+        report.provenance.scanned_with = Some(scanned_with);
         // Persist the fresh manifest (even after a forced full scan) so the NEXT scan can be
         // incremental. Only when there's an active project to key it to.
         if let Some(id) = &project_id {
@@ -2709,7 +2838,9 @@ async fn onboard_audit(
         // Gated on the deterministic selection — deselecting deterministic scans skips it too.
         // (No job here, so no live deterministic progress on the synchronous path.)
         if run_deterministic {
-            merge_scan_preview(
+            // A tool that could not be provisioned mid-run makes the run incomplete (#587): the
+            // reason is the run's error, so the report says the run did not finish.
+            if let Err(stop) = merge_scan_preview(
                 &mut report,
                 &sources,
                 &preview_rules,
@@ -2717,16 +2848,23 @@ async fn onboard_audit(
                 None,
                 project_client_tooling(active_project.as_ref()),
                 &scan_scope,
+                &tools,
             )
-            .await;
+            .await
+            {
+                report.ai_error = Some(stop.to_string());
+                report.message = Some(stop.to_string());
+                return report;
+            }
         }
 
         // ── Always-on dep-audit (osv-scanner) — runs LAST, hard-bounded ──────────────
         // Runs after preview linters so a slow osv-scanner never blocks them.
-        // Hard 60-second total timeout (provisioning + scan); fail-soft on timeout.
+        // osv-scanner is provisioned first, outside the bound; a provisioning failure stops the
+        // run (#587). Only the scan is bounded, at 60 s; a scan past it is a disclosed note.
         // Gated on run_deterministic; CAMERATA_DISABLE_DEP_AUDIT bypasses for test isolation.
         if run_deterministic {
-            use tokio::time::{timeout, Duration};
+            use tokio::time::Duration;
             let dep_audit_timeout = Duration::from_secs(60);
             // Pass-1 W1 seal fix: snapshotted so the whole loop's net additions get ONE ledger
             // stage entry (a no-op when every repo's dep-audit found nothing new) — see
@@ -2741,23 +2879,23 @@ async fn onboard_audit(
             for (spec, dir) in &sources {
                 let spec = spec.as_str();
                 let repo_scope = scan_scope.for_repo(spec);
-                let run = crate::dep_audit::run_dep_audit_listed(spec, dir, &repo_scope);
-                let (dep_findings, dep_note, dep_files) =
-                    match timeout(dep_audit_timeout, run).await {
-                        Ok(result) => result,
-                        Err(_elapsed) => (
-                            Vec::new(),
-                            Some(crate::onboard::CoverageNote {
-                                tool_failed: false,
-                                repo: None,
-                                tool: "osv-scanner".to_string(),
-                                message: format!(
-                                "dependency audit (osv-scanner) timed out after 60 s for {spec}"
-                            ),
-                            }),
-                            Vec::new(),
-                        ),
-                    };
+                // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
+                // (#587, the run-integrity rule). Only the scan is bounded.
+                let run = crate::dep_audit::run_dep_audit_bounded(
+                    spec,
+                    dir,
+                    &repo_scope,
+                    &tools,
+                    dep_audit_timeout,
+                );
+                let (dep_findings, dep_note, dep_files) = match run.await {
+                    Ok(result) => result,
+                    Err(stop) => {
+                        report.ai_error = Some(stop.to_string());
+                        report.message = Some(stop.to_string());
+                        return report;
+                    }
+                };
                 let dep_note = dep_note.map(|mut note| {
                     note.repo.get_or_insert_with(|| spec.to_string());
                     note
@@ -2813,6 +2951,22 @@ async fn onboard_audit(
                 review_backend,
                 Some(state.usage_ledger.clone()),
             );
+            // Rule fit (#616), before the group reviewer so a fitted finding is read with its
+            // library rule's group. A failed judge call is a failed part, and an id left not
+            // judged holds the run until a recheck has had it judged.
+            crate::rule_fit::judge::fit_invented_rules(
+                &mut report,
+                &llm,
+                &review_controls,
+                corpus.as_ref(),
+                &selected,
+                review_backend == crate::llm::Backend::Cli,
+                false,
+                None,
+                Some((&state.transcripts, SCAN_AUDIT_KEY)),
+            )
+            .await;
+            crate::rule_fit::mark_app_run(&mut report);
             crate::ai_audit::group_review::review_scan_report(
                 &mut report,
                 &llm,
@@ -2840,6 +2994,8 @@ async fn onboard_audit(
         }
         // The tool causes are decided after the group reviewer, which re-sorts the rows of a rule.
         settle_tool_causes(&mut report, corpus.as_ref());
+        // A development-only advisory is lowered before the Fixes are grouped (#692).
+        dep_scope::settle_dependency_scopes(&mut report, &sources);
         dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
         // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
@@ -2910,9 +3066,12 @@ pub(crate) async fn start_audit_job(
         .or_else(|| state.projects.active());
     let mut run_controls = req.run_controls_for_project(active_project.as_ref());
     let scan_scope = run_controls.scope.clone();
+    // The request as given, for the spend checks after the client lock (#564).
+    let spend_req = options.spend_checks.then(|| req.clone());
     // What the run was asked, saved with the run so it can be resumed with the same request.
     let request_json = serde_json::to_value(&req).unwrap_or(serde_json::Value::Null);
     let resume_run = options.resume_run.clone();
+    let restarted_from = options.restarted_from.clone();
     let repos: Vec<String> = req
         .repos
         .into_iter()
@@ -2983,6 +3142,15 @@ pub(crate) async fn start_audit_job(
         let job_id = state.jobs.create("audit", project_id);
         state.jobs.fail(&job_id, why);
         return job_id;
+    }
+    // A fresh start's spend checks (#564): a client inspection needs a spend limit, and a limit
+    // under the projection refuses as the command line's does.
+    if let Some(spend_req) = &spend_req {
+        if let Some(why) = start_spend_refusal(&state, active_project.as_ref(), spend_req).await {
+            let job_id = state.jobs.create("audit", project_id);
+            state.jobs.fail(&job_id, why);
+            return job_id;
+        }
     }
     // Local-first: resolve each repo's local working tree up front (the spawned job owns them).
     let LocalSources {
@@ -3058,6 +3226,8 @@ pub(crate) async fn start_audit_job(
         }
     });
     let scan_cache = state.scan_cache.clone();
+    // Resolved now, before the job starts: where its scan tools live (#587).
+    let tool_env = state.scan_tool_env();
     let soc2_enabled = state.feature_flags.soc2;
     // Captured for the spawned task so the async audit's model calls feed the cumulative meter.
     let usage_ledger = state.usage_ledger.clone();
@@ -3065,7 +3235,10 @@ pub(crate) async fn start_audit_job(
     // project-agnostic recent_scan fallback, and the persisted inspection entry) through the
     // ONE shared writer, `AppState::set_last_scan`, the instant the report is final.
     let scan_state = state.clone();
-    tokio::spawn(async move {
+    // A test's stand-in finder agent, read here and carried into the job's own task (production
+    // sets none).
+    let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
+    let job_body = async move {
         // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
         // rationale): everything below runs the entire AI + deterministic pipeline in this
         // detached background task. `body_jobs` / `body_jid` are clones moved into the
@@ -3227,6 +3400,9 @@ pub(crate) async fn start_audit_job(
             // The build and the rule library this run starts on (or must still be on to resume),
             // read from the running binary and the rules it loaded.
             let engine_pin = rs::engine_pin::EnginePin::for_run(corpus.as_ref(), &run_controls);
+            // The scanning build as the package will state it, from this pin (a resume keeps the
+            // saved run's own, see below).
+            let pin_scanned_with = rs::engine_pin::ScanBuild::from_pin(&engine_pin);
             if resume_run.is_none() {
                 let client_engagement = engagement_project
                     .as_ref()
@@ -3259,6 +3435,10 @@ pub(crate) async fn start_audit_job(
                         // The clone judge stays on the model the run started with, whatever the
                         // project's setting is now.
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
+                        // So does the rule fit judge (#616).
+                        if let Some(notice) = store.hold_rule_fit_model(&mut run_controls) {
                             store.add_note(&notice);
                         }
                         // The group reviewer stays on the model the run started with.
@@ -3346,8 +3526,10 @@ pub(crate) async fn start_audit_job(
                     estimate_usd: None,
                     include_alternatives: corpus.is_some(),
                     origin: rs::RunOrigin::Cockpit,
+                    restarted_from: restarted_from.clone(),
                     project_id: project_id.clone(),
                     pin: engine_pin,
+                    rules: corpus.as_ref(),
                 }) {
                     Ok(store) => {
                         if let Some(p) = &prior {
@@ -3365,6 +3547,11 @@ pub(crate) async fn start_audit_job(
                     }
                 },
             };
+            // The cost checkpoint records into the run's folder, and a resume starts its projection
+            // from the checkpoint the earlier attempt left there, as on the command line.
+            if let Some(store) = &run_store {
+                store.arm_checkpoint(&mut run_controls);
+            }
             // The run's own delimiter seed, carried with the audit future below (never global).
             let token_seed = run_store.as_ref().map(|s| s.nonce_seed());
             let sessions = crate::llm::SessionSink::new();
@@ -3421,6 +3608,43 @@ pub(crate) async fn start_audit_job(
                     return;
                 }
             };
+            // Every scan tool and runtime this scan needs is provisioned now, before the first
+            // model call (#587). A tool set that cannot be provisioned fails the job here.
+            let tools = match tool_env {
+                Ok(tools) => tools,
+                Err(why) => {
+                    body_jobs.fail(&body_jid, why);
+                    return;
+                }
+            };
+            // Intel Macs are not supported (the owner's ruling): fail the job in one plain line,
+            // before any model call.
+            if let Some(line) = tools.machine_refusal() {
+                body_jobs.fail(&body_jid, line.to_string());
+                return;
+            }
+            // Typst for the PDF report is required even with only the AI review on.
+            let required = crate::pinned_tools::required_tool_set_for_run(
+                &sources,
+                &preview_rules,
+                corpus.as_ref(),
+                &scan_scope,
+                run_deterministic,
+            );
+            let client = engagement_project
+                .as_ref()
+                .is_none_or(|p| p.client_engagement);
+            if let Err(refusal) =
+                crate::pinned_tools::provision_tool_set(&tools, &required, client).await
+            {
+                body_jobs.fail(
+                    &body_jid,
+                    format!(
+                        "this inspection did not start: {refusal}. Nothing was sent to a model."
+                    ),
+                );
+                return;
+            }
             let audit = Box::pin(crate::checkpoint::with_run_checkpoints(
                 run_store.as_ref().map(|s| s.checkpoint_dir()),
                 crate::prompt_frame::with_seed(
@@ -3478,7 +3702,8 @@ pub(crate) async fn start_audit_job(
             // the deterministic selection; reports per-tool progress into the job so the cockpit's
             // deterministic progress view shows each preview tool start/run/done live.
             if run_deterministic {
-                merge_scan_preview(
+                // A tool that could not be provisioned mid-run stops the run (#587, #582).
+                if let Err(stop) = Box::pin(merge_scan_preview(
                     &mut report,
                     &sources,
                     &preview_rules,
@@ -3486,49 +3711,58 @@ pub(crate) async fn start_audit_job(
                     Some((&body_jobs, &body_jid)),
                     client_tooling,
                     &scan_scope,
-                )
-                .await;
+                    &tools,
+                ))
+                .await
+                {
+                    body_jobs.fail(&body_jid, stop.to_string());
+                    return;
+                }
             }
 
             // ── Always-on dep-audit (osv-scanner) — runs LAST, hard-bounded ──────────
             //
-            // dep-audit runs AFTER the floor AND the preview linters so a slow osv-scanner
-            // provisioning or scan never blocks them.  A single 60-second hard
-            // tokio::time::timeout wraps the ENTIRE call (provisioning + scan); on timeout
-            // the step fails soft and the scan completes without dep-audit findings.
+            // dep-audit runs AFTER the floor AND the preview linters so a slow osv-scanner never
+            // blocks them. osv-scanner is provisioned first, outside the bound; a provisioning
+            // failure fails the job (#587). Only the scan is bounded, at 60 s; a scan past it
+            // is a disclosed note and the scan completes without dep-audit findings.
             //
             // Gated on `run_deterministic` (dep-audit is part of the deterministic floor);
             // CAMERATA_DISABLE_DEP_AUDIT bypasses it entirely for test isolation.
             if run_deterministic {
-                use tokio::time::{timeout, Duration};
+                use tokio::time::Duration;
                 let dep_audit_timeout = Duration::from_secs(60);
                 // Pass-1 W1 seal fix: see the identical comment in `onboard_audit`'s synchronous
                 // path — one ledger stage entry for the whole loop's net additions.
                 // Runtime end of life and runtime vulnerabilities (see `onboard_audit`).
                 let runtime_rows_in = report.findings.len();
-                crate::runtime_audit::run_runtime_audit(&mut report, &sources, &scan_scope).await;
+                Box::pin(crate::runtime_audit::run_runtime_audit(
+                    &mut report,
+                    &sources,
+                    &scan_scope,
+                ))
+                .await;
                 let dep_audit_rows_in = report.findings.len();
                 let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
                 for (spec, dir) in &sources {
                     let spec = spec.as_str();
                     let repo_scope = scan_scope.for_repo(spec);
-                    let run = crate::dep_audit::run_dep_audit_listed(spec, dir, &repo_scope);
-                    let (dep_findings, dep_note, dep_files) =
-                        match timeout(dep_audit_timeout, run).await {
-                            Ok(result) => result,
-                            Err(_elapsed) => (
-                                Vec::new(),
-                                Some(crate::onboard::CoverageNote {
-                                    tool_failed: false,
-                                    repo: None,
-                                    tool: "osv-scanner".to_string(),
-                                    message: format!(
-                                    "dependency audit (osv-scanner) timed out after 60 s for {spec}"
-                                ),
-                                }),
-                                Vec::new(),
-                            ),
-                        };
+                    // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
+                    // (#587, the run-integrity rule). Only the scan is bounded.
+                    let run = Box::pin(crate::dep_audit::run_dep_audit_bounded(
+                        spec,
+                        dir,
+                        &repo_scope,
+                        &tools,
+                        dep_audit_timeout,
+                    ));
+                    let (dep_findings, dep_note, dep_files) = match run.await {
+                        Ok(result) => result,
+                        Err(stop) => {
+                            body_jobs.fail(&body_jid, stop.to_string());
+                            return;
+                        }
+                    };
                     let dep_note = dep_note.map(|mut note| {
                         note.repo.get_or_insert_with(|| spec.to_string());
                         note
@@ -3599,9 +3833,29 @@ pub(crate) async fn start_audit_job(
                     .collect();
                 // With the run's own delimiter seed in scope, like the audit above, so a resumed
                 // run asks the group reviewer the same questions and its stored replies match.
-                crate::checkpoint::with_run_checkpoints(
+                // Boxed, like the audit: the job's own future stays small enough for the stack
+                // of the thread that polls it.
+                Box::pin(crate::checkpoint::with_run_checkpoints(
                     run_store.as_ref().map(|s| s.checkpoint_dir()),
                     crate::prompt_frame::with_seed(token_seed, async {
+                        // Rule fit (#616), before the group reviewer so a fitted finding is
+                        // read with its library rule's group. A failed judge call is a failed
+                        // part, and an id left not judged holds the run.
+                        crate::rule_fit::judge::fit_invented_rules(
+                            &mut report,
+                            model_seam,
+                            &review_controls,
+                            corpus.as_ref(),
+                            &selected,
+                            llm_backend == crate::llm::Backend::Cli,
+                            mode == crate::ai_audit::ScanMode::Batch,
+                            Some((&body_jobs, &body_jid)),
+                            Some((&transcripts, SCAN_AUDIT_KEY)),
+                        )
+                        .await;
+                        // An app run's hold names the resume, not the command line's recheck
+                        // (#712).
+                        crate::rule_fit::mark_app_run(&mut report);
                         crate::ai_audit::group_review::review_scan_report(
                             &mut report,
                             model_seam,
@@ -3627,16 +3881,29 @@ pub(crate) async fn start_audit_job(
                         )
                         .await;
                     }),
-                )
+                ))
                 .await;
             }
             // The tool causes are decided after the group reviewer, which re-sorts the rows of a
             // rule.
             settle_tool_causes(&mut report, corpus.as_ref());
+            // A development-only advisory is lowered before the Fixes are grouped (#692).
+            dep_scope::settle_dependency_scopes(&mut report, &sources);
             dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
 
             // The run is complete when no part failed or was left out; a scan that is not can be
             // resumed with "Run what remains". The export is the operator's own later step.
+            // The build this inspection was scanned with, saved with the report so an export by
+            // any later build states it as it was (issue #341): the saved run's pin, which a
+            // resume keeps, else the pin this job computed.
+            report.provenance.scanned_with = Some(
+                run_store
+                    .as_ref()
+                    .and_then(|store| store.record().pin)
+                    .map_or(pin_scanned_with, |pin| {
+                        rs::engine_pin::ScanBuild::from_pin(&pin)
+                    }),
+            );
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
                 if let Err(e) = crate::run_store::finish_run(
@@ -3729,7 +3996,10 @@ pub(crate) async fn start_audit_job(
             body_jobs.finish(&body_jid, report);
         })
         .await;
-    });
+    };
+    tokio::spawn(
+        crate::ai_audit::agent_finder::run::with_carried_agent_override(agent_override, job_body),
+    );
 
     job_id
 }
@@ -3913,16 +4183,15 @@ async fn export_triage_log(State(state): State<AppState>, Path(id): Path<String>
     let report = report.seal_with_restored(&crate::decisions::restored_keys_of(
         &state.decisions.active(&id),
     ));
-    let corpus_path = camerata_rules::corpus_path();
-    let corpus = if corpus_path.exists() {
-        Some(camerata_rules::load_corpus_lenient(&corpus_path).await.0)
-    } else {
-        None
+    // The rules the inspection ran with, never the live library (#560).
+    let rules = match crate::export_rules::rules_for_export(&state, &id, &report) {
+        Ok(rules) => rules,
+        Err(refusal) => return crate::export_rules::refusal_response(&refusal),
     };
     let reviewed = reviewed_for_export(&state, &id, &report, &std::collections::HashMap::new());
     let csv = match xlsx_export::triage_log::operator_csv(
         &reviewed,
-        corpus.as_ref(),
+        Some(&rules),
         &project_chosen_options(&project),
     ) {
         Ok(csv) => csv,
@@ -4076,16 +4345,12 @@ async fn export_audit_report(
         &state.decisions.active(&id),
     ));
 
-    // Best-effort corpus load for the citation join (§4.4) — mirrors `split_scannable_rules`'
-    // own fallback: a missing/unreadable corpus degrades every citation to "AI-advisory,
-    // model-inferred." rather than failing the export.
-    let corpus_path = camerata_rules::corpus_path();
-    let corpus = if corpus_path.exists() {
-        let (set, errs) = camerata_rules::load_corpus_lenient(&corpus_path).await;
-        crate::log_corpus_load_errors("rule citations", &errs);
-        Some(set)
-    } else {
-        None
+    // The rules the inspection ran with (rule text, fix text, citations, severities, sources),
+    // read from its run's snapshot and verified against the run's pin. Never the live library,
+    // and no fallback: a missing or damaged snapshot refuses the export (#560).
+    let rules = match crate::export_rules::rules_for_export(&state, &id, &report) {
+        Ok(rules) => rules,
+        Err(refusal) => return crate::export_rules::refusal_response(&refusal),
     };
 
     // The same options, set the same way, as the package route: the PDF is the one the package
@@ -4100,7 +4365,7 @@ async fn export_audit_report(
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
     // the PDF exactly as it refuses the zip. Only the PDF is returned.
-    let gated = match gated_release(&reviewed, corpus.as_ref(), &req.options).await {
+    let gated = match gated_release(&reviewed, &rules, &req.options).await {
         Ok(gated) => gated,
         Err(response) => return response,
     };
@@ -4176,16 +4441,18 @@ struct GatedExport {
 /// review). `Ok` only when every check passed; every refusal is already the 422 the routes
 /// return (`{ ok: false, gate, message, ... }`, problems naming each site), and any other failure
 /// is a 500. A pinned test lists the routes that write client files and asserts each one calls
-/// this.
+/// this. `rules` are the inspection's own, from its run's snapshot
+/// ([`crate::export_rules::rules_for_export`]), never the live library.
 async fn gated_release(
     reviewed: &crate::report_export::ReviewedReport,
-    corpus: Option<&camerata_rules::RuleSet>,
+    rules: &camerata_rules::RuleSet,
     options: &crate::report_export::ReportOptions,
 ) -> Result<GatedExport, Response> {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
 
-    let package = match crate::release_gate::build_product_package(reviewed, corpus, options).await
+    let package = match crate::release_gate::build_product_package(reviewed, Some(rules), options)
+        .await
     {
         Ok(package) => package,
         Err(e) => {
@@ -4413,13 +4680,11 @@ async fn export_product(
         &state.decisions.active(&id),
     ));
 
-    let corpus_path = camerata_rules::corpus_path();
-    let corpus = if corpus_path.exists() {
-        let (set, errs) = camerata_rules::load_corpus_lenient(&corpus_path).await;
-        crate::log_corpus_load_errors("rule citations", &errs);
-        Some(set)
-    } else {
-        None
+    // The rules the inspection ran with, from its run's snapshot; a missing or damaged one
+    // refuses the export (#560).
+    let rules = match crate::export_rules::rules_for_export(&state, &id, &report) {
+        Ok(rules) => rules,
+        Err(refusal) => return crate::export_rules::refusal_response(&refusal),
     };
 
     // The same options, set the same way, as the PDF route (`prepare_export_options`).
@@ -4432,7 +4697,7 @@ async fn export_product(
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
     let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
-    let released = match gated_release(&reviewed, corpus.as_ref(), &req.options).await {
+    let released = match gated_release(&reviewed, &rules, &req.options).await {
         Ok(gated) => gated.released,
         Err(response) => return response,
     };
@@ -4573,7 +4838,7 @@ pub fn product_export_readme(
 
     // Every sheet the README names is spelled from the vocabulary, so a renamed sheet renames
     // the README with it.
-    let [title, description, priority, labels, estimate, group_id, places, place_list] =
+    let [title, description, priority, labels, estimate, task_id, fix_ids, places, place_list] =
         TICKET_HEADERS;
     // A project of several repos gets one more paragraph: where the services differ on a rule.
     let patterns = if provenance.repos.len() > 1 {
@@ -4607,7 +4872,8 @@ pub fn product_export_readme(
          \x20 The complete working list for the engineers doing the fixes. Open the {start} sheet\n\
          \x20 first: it lists the sheets and says what each one holds, and the {glossary} sheet says\n\
          \x20 what every word and column means. The {fix_plan} sheet has one row for each fix, in the\n\
-         \x20 order to do them. The {all_problems} sheet has every problem once, as a row to\n\
+         \x20 order to do them. The {tasks} sheet has one row for each {task}: one thing to do, the\n\
+         \x20 fixes it addresses and one ticket. The {all_problems} sheet has every problem once, as a row to\n\
          \x20 sort and filter, with the place it was seen and what to do there. The {needs} sheet\n\
          \x20 holds the problems a reviewer must rule on before anyone acts on them. {conventions},\n\
          \x20 {departures} and {dependencies} say what the code already does consistently,\n\
@@ -4641,22 +4907,28 @@ pub fn product_export_readme(
          \x20 level because it describes the whole ZIP.\n\
          \n\
          {tickets_csv}\n\
-         \x20 One ticket for each fix (one kind of problem with one cause) that still has places to\n\
-         \x20 change. A place ruled out or accepted as a risk is on no ticket.\n\
-         \x20 Columns: {title}, {description}, {priority}, {labels}, {estimate}, {group_id}, {places}\n\
-         \x20 and {place_list}. {places} counts the places of the ticket and {place_list} names the\n\
-         \x20 first {INLINE_SITES}, then points to the {all_problems} sheet. {group_id} is the {fix_id}\n\
-         \x20 of the {all_problems} sheet. To import the file:\n\
+         \x20 One ticket for each {task}: one thing to do that addresses one or more fixes that still\n\
+         \x20 have places to change. Most tickets are one fix (one kind of problem with one cause).\n\
+         \x20 One step that makes several fixes, such as one run of a linter's automatic fix, is\n\
+         \x20 one ticket that lists each of them. Every fix of the {fix_plan} sheet is on exactly\n\
+         \x20 one ticket. A place ruled out or accepted as a risk is on no ticket.\n\
+         \x20 Columns: {title}, {description}, {priority}, {labels}, {estimate}, {task_id}, {fix_ids},\n\
+         \x20 {places} and {place_list}. {places} counts the places of the ticket and {place_list}\n\
+         \x20 names the first {INLINE_SITES}, then points to the {all_problems} sheet. {task_id}\n\
+         \x20 names the ticket's row on the {tasks} sheet. {fix_ids} lists the {fix_id} of each fix\n\
+         \x20 the ticket addresses, one to a line. To import the file:\n\
          \x20 - Jira: map {title} to Summary, {description} to Description, {priority} to Priority\n\
          \x20   (Highest, High, Medium or Low), {labels} to Labels (split on commas) and {place_list} to\n\
-         \x20   any text field. {estimate} is text, not a duration.\n\
+         \x20   any text field. {estimate} is text, not a duration: for one fix it is the estimate\n\
+         \x20   for one place, and for a ticket of several fixes it is the total: each fix's\n\
+         \x20   estimate for one place times its places, added up.\n\
          \x20 - Linear: {title}, {description} and {labels} map to the fields of the same name.\n\
          \x20   {priority} maps as Highest to Urgent, High to High, Medium to Medium and Low to\n\
          \x20   Low.\n\
          \x20 - GitHub Issues: map {title} to Title, {description} to Body and {labels} to Labels\n\
          \x20   (comma separated). {priority} and {estimate} have no field there, so put them in\n\
          \x20   the body or drop them.\n\
-         \x20 Keep {group_id} in a custom field or in the body: it is the {fix_id} to filter the\n\
+         \x20 Keep {fix_ids} in a custom field or in the body: each is a {fix_id} to filter the\n\
          \x20{tickets_end}\n",
         start = v::START_HERE,
         glossary = v::GLOSSARY,
@@ -4673,6 +4945,8 @@ pub fn product_export_readme(
         decisions = v::REVIEWER_DECISIONS,
         grouped = v::HOW_PROBLEMS_WERE_GROUPED,
         fix_id = v::H_FIX_ID,
+        task = v::TASK,
+        tasks = v::TASKS,
         pdf = package_paths::pdf_name(stem),
         workbook = package_paths::workbook_name(stem),
         inspection = package_paths::INSPECTION_JSON,
@@ -4859,7 +5133,14 @@ pub struct ManifestProvenance {
     /// only on an internal package: the release gate refuses a package that records any, and a
     /// complete run's manifest and README are unchanged.
     pub incomplete: Vec<String>,
+    /// The build the inspection was scanned with, as the scan saved it (from the cover,
+    /// [`crate::report_export::CoverJson::scanned_with`]); `None` for an inspection saved before
+    /// it was recorded. The package build is the running binary ([`Self::package_built_with`]).
+    pub scanned_with: Option<crate::onboard::ScanBuild>,
 }
+
+/// The README's words for an inspection saved before its scanning build was recorded.
+pub const SCANNED_WITH_NOT_RECORDED: &str = "not recorded";
 
 impl ManifestProvenance {
     /// The report cover's repos and generated-at, with each repo's commit taken from the cover's
@@ -4886,8 +5167,19 @@ impl ManifestProvenance {
         Self {
             repos,
             generated_at: cover.generated_at.clone(),
+            scanned_with: cover.scanned_with.clone(),
             ..Self::default()
         }
+    }
+
+    /// The build making this package: the running binary, never supplied by a caller.
+    pub fn package_built_with(&self) -> crate::onboard::ScanBuild {
+        crate::onboard::ScanBuild::package_build()
+    }
+
+    /// The README's build lines (issue #341), see [`render_build_lines`].
+    pub fn build_lines(&self) -> String {
+        render_build_lines(self.scanned_with.as_ref(), &self.package_built_with())
     }
 
     /// Camerata's own version as the manifest and README both state it, so a finding can always
@@ -4919,7 +5211,11 @@ impl ManifestProvenance {
             .collect();
         let mut inspection = serde_json::json!({
             "repos": repos,
+            // Kept for readers of packages made before the two builds below were recorded: the
+            // build that made this package, with its full commit.
             "engine_version": self.engine_version(),
+            "scanned_with": self.scanned_with.as_ref().map(|b| b.manifest_json(true)),
+            "package_built_with": self.package_built_with().manifest_json(false),
             "corpus_version": self.corpus_version,
             "rules_last_reviewed": self.rules_last_reviewed,
             "model_backend": self.model.as_ref().map(|m| &m.backend),
@@ -4985,7 +5281,7 @@ impl ManifestProvenance {
                 out.push_str(&format!("Commit ({}): {commit}{note}\n", repo.name));
             }
         }
-        out.push_str(&format!("Engine version: {}\n", self.engine_version()));
+        out.push_str(&self.build_lines());
         if let Some(corpus) = &self.corpus_version {
             out.push_str(&format!("Corpus version: {corpus}\n"));
         }
@@ -5055,6 +5351,38 @@ pub const ENGINE_DIRTY: bool = match option_env!("CAMERATA_GIT_DIRTY") {
     None => false,
 };
 
+/// The README's build lines (issue #341): one line when the scanning build and the package build
+/// are the same build, two when they differ, and "Scanned with: not recorded" before the package
+/// line for an inspection saved before the scanning build was recorded. Each line ends with a
+/// newline. The README renders it from the provenance and the release gate from the manifest's
+/// `scanned_with` and `package_built_with`, so the two must agree.
+pub fn render_build_lines(
+    scanned: Option<&crate::onboard::ScanBuild>,
+    package: &crate::onboard::ScanBuild,
+) -> String {
+    match scanned {
+        Some(scanned) if scanned.same_build(package) => {
+            format!("{BUILD_LINE_SAME}{}\n", scanned.readme_label())
+        }
+        Some(scanned) => format!(
+            "{BUILD_LINE_SCANNED}{}\n{BUILD_LINE_PACKAGE}{}\n",
+            scanned.readme_label(),
+            package.readme_label()
+        ),
+        None => format!(
+            "{BUILD_LINE_SCANNED}{SCANNED_WITH_NOT_RECORDED}\n{BUILD_LINE_PACKAGE}{}\n",
+            package.readme_label()
+        ),
+    }
+}
+
+/// The README build line when the inspection was scanned with the build that made the package.
+pub const BUILD_LINE_SAME: &str = "Scanned with and package built with: ";
+/// The README line of the scanning build when it is not the package build (or not recorded).
+pub const BUILD_LINE_SCANNED: &str = "Scanned with: ";
+/// The README line of the package build when it is not the scanning build.
+pub const BUILD_LINE_PACKAGE: &str = "Package built with: ";
+
 /// The README line of an internal package made from a run that did not complete.
 pub const INTERNAL_INCOMPLETE_README_LINE: &str = "INTERNAL INCOMPLETE: this inspection did not \
      run to completion and is not for a client.";
@@ -5085,7 +5413,7 @@ fn manifest_file_facts(path: &str) -> (String, Option<String>) {
     } else if path == DECISIONS_JSON {
         "Every decision record the report was reviewed with, for tools."
     } else if path == TICKETS_CSV {
-        "One ticket for each fix, for a Jira, Linear or GitHub Issues importer."
+        xlsx_export::vocabulary::TICKETS_FILE_PURPOSE
     } else if path == ALL_FINDINGS_CSV {
         concat!(
             "Every row that was not ruled out, the same rows as ",
@@ -5113,7 +5441,17 @@ fn manifest_file_facts(path: &str) -> (String, Option<String>) {
         || path == DECISIONS_JSON
     {
         let dataset = base.trim_end_matches(".csv").trim_end_matches(".json");
-        Some(format!("{dataset}/1.0"))
+        // #690: the inspection file gained the `tasks` list and `counts.tasks` (an addition,
+        // 1.1), and the tickets file is one row for each Task with Task id and Fix ids columns
+        // where it had Fix id (a breaking column change, 2.0).
+        let version = if path == INSPECTION_JSON {
+            "1.1"
+        } else if path == TICKETS_CSV {
+            "2.0"
+        } else {
+            "1.0"
+        };
+        Some(format!("{dataset}/{version}"))
     } else {
         None
     };
@@ -5376,11 +5714,18 @@ mod preview_evidence_tests;
 mod cockpit_resume_tests;
 
 #[cfg(test)]
+mod cockpit_stop_resume_tests;
+
+#[cfg(test)]
 mod greenfield_lock_tests;
 
 #[cfg(test)]
 mod model_input_chat_tests;
 
+#[cfg(test)]
+mod ai_only_tool_set_tests;
+#[cfg(test)]
+mod intel_refusal_tests;
 #[cfg(test)]
 mod site_key_paths_tests;
 

@@ -28,10 +28,10 @@ pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
     })
 }
 
-/// Non-blank lines in `content`: the one definition of "a counted line", shared by the
-/// inspection's volume figures and `camerata count`.
+/// Non-blank lines in `content`: a counted line, as [`super::count::counted_lines`] (the one
+/// implementation) counts it, shared by the inspection's volume figures and `camerata count`.
 pub(crate) fn non_blank_lines(content: &str) -> usize {
-    content.lines().filter(|l| !l.trim().is_empty()).count()
+    super::count::counted_lines(content)
 }
 
 /// Non-blank source lines in `files`, split by language via [`lang_for_ext`], plus the grand

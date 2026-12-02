@@ -80,6 +80,10 @@ impl Scripted {
     }
 
     fn answer(&self, req: &LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits", on the batch path too.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(req) {
+            return Ok(reply);
+        }
         let (kind, _repo, files) = classify(req);
         let down = *self.down.lock().unwrap();
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -168,7 +172,9 @@ impl Scripted {
             elapsed_ms: None,
             text,
             model: req.model.clone(),
-            backend: "stub".to_string(),
+            // The inspection runs on the API backend, so a live answer comes back as the API
+            // client labels it (#661: the run records each stage's effort from that label).
+            backend: "api".to_string(),
             cost_usd: Some(0.01),
             input_tokens: Some(1_000),
             output_tokens: Some(100),
@@ -215,6 +221,10 @@ fn first_lines_of_framed_files(prompt: &str) -> BTreeMap<String, (usize, String)
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.answer(&req)
     }
     async fn complete_streaming(
@@ -222,6 +232,10 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.answer(&req)?;
         on_delta(&r.text);
         Ok(r)
@@ -345,6 +359,7 @@ fn args(repos: &[&Path], names: &[&str], export: &Path) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -370,6 +385,7 @@ fn seams<'a>(llm: &'a Scripted, sink: &'a Mutex<Vec<String>>) -> Seams<'a> {
         preflight_sink: Box::leak(Box::new(move |text: &str| {
             sink.lock().unwrap().push(text.to_string());
         })),
+        tools: None,
     }
 }
 
@@ -1176,9 +1192,14 @@ mod batch {
             items
                 .iter()
                 .map(|item| {
+                    // A row as the Message Batches client parses it: the batch backend, and the
+                    // model that answered (the one the item asked for).
+                    let mut response = self.0.model.answer(&request_of(item))?;
+                    response.model.clone_from(&item.params.model);
+                    response.backend = "api/batch".to_string();
                     Ok(BatchResultRow {
                         custom_id: item.custom_id.clone(),
-                        response: Some(self.0.model.answer(&request_of(item))?),
+                        response: Some(response),
                         error: None,
                         billed: None,
                     })
@@ -1211,6 +1232,7 @@ mod batch {
                 preflight_sink: Box::leak(Box::new(|text: &str| {
                     sink.lock().unwrap().push(text.to_string());
                 })),
+                tools: None,
             },
         )
         .await
@@ -1278,6 +1300,7 @@ mod batch {
                 preflight_sink: Box::leak(Box::new(|text: &str| {
                     sink.lock().unwrap().push(text.to_string());
                 })),
+                tools: None,
             },
         )
         .await
@@ -1366,6 +1389,7 @@ async fn a_cockpit_run_is_refused_by_the_command_line_with_words_naming_the_cock
                 None,
                 &Default::default(),
             ),
+            rules: None,
             project_key: camerata_server::scan_cache::state_dir::repo_state_key(repo.path()),
             repos: vec![("acme/one".to_string(), repo.path().to_path_buf())],
             models: rs::ModelsRecord {
@@ -1390,6 +1414,7 @@ async fn a_cockpit_run_is_refused_by_the_command_line_with_words_naming_the_cock
             estimate_usd: None,
             include_alternatives: false,
             origin: rs::RunOrigin::Cockpit,
+            restarted_from: None,
             project_id: None,
         })
         .unwrap();
@@ -1737,6 +1762,7 @@ fn the_client_start_check_refuses_a_dirty_or_commitless_build_and_never_an_inter
         dirty,
         prompt_schema: 1,
         clone_prompt_schema: 1,
+        built_from: None,
     };
     let sha = "a".repeat(40);
     assert!(check(true, &build(Some(&sha), false)).is_ok());

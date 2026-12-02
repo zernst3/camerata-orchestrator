@@ -881,7 +881,13 @@ async fn a_client_engagement_audit_is_refused_before_any_repository_is_read() {
     // (a new project's default) does not use it.
     state
         .projects
-        .set_review_settings(&p.id, camerata_api_types::project::ReviewSettings::legacy())
+        .set_review_settings(
+            &p.id,
+            camerata_api_types::project::ReviewSettings {
+                finder: camerata_api_types::project::ProjectFinder::Engine,
+                ..camerata_api_types::project::ReviewSettings::default()
+            },
+        )
         .unwrap()
         .unwrap();
     let req = |model: Option<&str>| AuditReq {
@@ -1433,6 +1439,13 @@ async fn the_client_lock_checks_the_finder_duplicate_check_and_clone_judge_model
             "the duplicate check",
             ReviewSettings {
                 dup_check_model: "other-vendor/x".to_string(),
+                ..base.clone()
+            },
+        ),
+        (
+            "the rule fit judge",
+            ReviewSettings {
+                rule_fit_model: "other-vendor/x".to_string(),
                 ..base.clone()
             },
         ),

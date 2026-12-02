@@ -56,11 +56,14 @@ pub enum Stage {
     /// The possible-duplicate check: one model call per file of candidate pairs
     /// (`possible_duplicate::check`).
     DuplicateCheck,
+    /// The rule fit judge: one model call for every ten finder-named ids the engine could not
+    /// match to a library rule (`rule_fit::judge`).
+    RuleFit,
 }
 
 impl Stage {
     /// Every stage, in pipeline order (the order the table prints).
-    pub const ALL: [Stage; 10] = [
+    pub const ALL: [Stage; 11] = [
         Stage::ScanPass,
         Stage::Alternatives,
         Stage::DetailRegeneration,
@@ -71,6 +74,7 @@ impl Stage {
         Stage::CloneJudge,
         Stage::Finder,
         Stage::DuplicateCheck,
+        Stage::RuleFit,
     ];
 
     /// The short name the table and the logs use.
@@ -86,6 +90,7 @@ impl Stage {
             Stage::CloneJudge => "clone-judge",
             Stage::Finder => "finder",
             Stage::DuplicateCheck => "duplicate-check",
+            Stage::RuleFit => "rule-fit",
         }
     }
 }
@@ -120,6 +125,18 @@ pub struct StageUsage {
     /// written before this existed.
     #[serde(default)]
     pub models: BTreeMap<String, u64>,
+    /// Calls per mode: `batch` for a Message Batches row (backend `api/batch`), `live` for every
+    /// other call. Sums to `calls`. Empty for a record written before this existed, which is how
+    /// the client report tells "mode not recorded" from a stage that ran live.
+    #[serde(default)]
+    pub modes: BTreeMap<String, u64>,
+    /// Calls per reasoning effort (#661): the `output_config.effort` the call's body carried
+    /// (`low`, `medium`, `high`, ...), or [`EFFORT_DEFAULT`] when it carried none and the model
+    /// ran at its own default (see [`effort_key_of`]). Sums to `calls`. Empty for a record
+    /// written before this existed, which is how the client report tells "effort not recorded"
+    /// from a stage that ran at the model's default.
+    #[serde(default)]
+    pub efforts: BTreeMap<String, u64>,
     /// Sum of the calls' `elapsed_ms`: the time the stage's calls were in flight, added up. With
     /// calls running in parallel this exceeds the stage's wall-clock span (see
     /// `first_call_unix_ms` / `last_call_unix_ms`). A call with no timing (a record replayed from
@@ -170,12 +187,82 @@ pub fn now_unix_ms() -> u64 {
 /// backend reports it (the API does), else the requested id marked `(requested)` (the CLI
 /// backend echoes the id it was asked for and never says what served the call).
 fn model_key(r: &LlmResponse) -> String {
-    if r.backend == "cli" {
-        format!("{} (requested)", r.model)
+    model_key_of(&r.model, &r.backend)
+}
+
+/// [`model_key`] for a call known by its model id and backend name: the one naming every record of
+/// a call's model uses, so a call counted outside [`StageMeter`] (a recheck's re-asked part) is
+/// named as the meter names it.
+pub fn model_key_of(model: &str, backend: &str) -> String {
+    if backend == "cli" {
+        format!("{model} (requested)")
     } else {
-        r.model.clone()
+        model.to_string()
     }
 }
+
+/// The key a call is counted under in [`StageUsage::modes`]: `batch` for a Message Batches row,
+/// `live` for every other call.
+fn mode_key(r: &LlmResponse) -> &'static str {
+    mode_key_of(&r.backend)
+}
+
+/// [`mode_key`] for a call known by its backend name.
+pub fn mode_key_of(backend: &str) -> &'static str {
+    if backend == BATCH_BACKEND {
+        MODE_BATCH
+    } else {
+        MODE_LIVE
+    }
+}
+
+/// The key a call is counted under in [`StageUsage::efforts`] when its body carried no
+/// `output_config.effort`: the model ran at its own default effort.
+pub const EFFORT_DEFAULT: &str = "default";
+
+/// The key a call through the Claude CLI is counted under in [`StageUsage::efforts`]: the CLI
+/// takes no effort from the request, and the run cannot know the CLI's own setting (PO ruling on
+/// #584, 2026-12-01: the report says "the Claude CLI's default", never a guessed level).
+pub const EFFORT_CLI_DEFAULT: &str = "cli_default";
+
+/// The key a call of `stage` on `model`, served by `backend`, is counted under in
+/// [`StageUsage::efforts`]: the effort its body carried. An inspection stage asks for a fixed
+/// effort ([`crate::ai_audit::stage_effort`], never chosen per call), and the Anthropic wire
+/// sends it, or the model's own default, by one rule ([`crate::llm::sent_effort`]); the agentic
+/// finder's wire sends no request effort, only that default. The CLI takes no effort from the
+/// request: [`EFFORT_CLI_DEFAULT`]. Every other backend (OpenRouter) sends none:
+/// [`EFFORT_DEFAULT`].
+pub fn effort_key_of(stage: Stage, model: &str, backend: &str) -> String {
+    let sent = match backend {
+        "api" | BATCH_BACKEND => {
+            crate::llm::sent_effort(model, crate::ai_audit::stage_effort(stage))
+        }
+        AGENTIC_BACKEND => crate::llm::sent_effort(model, None),
+        CLI_BACKEND => return EFFORT_CLI_DEFAULT.to_string(),
+        _ => None,
+    };
+    sent.unwrap_or_else(|| EFFORT_DEFAULT.to_string())
+}
+
+/// [`effort_key_of`] for one call, or `None` for a reply that did not say which model answered:
+/// the effort its body carried depends on the model, so it is left unsaid rather than counted as
+/// the default.
+pub fn call_effort_key(stage: Stage, model: &str, backend: &str) -> Option<String> {
+    (!model.trim().is_empty()).then(|| effort_key_of(stage, model, backend))
+}
+
+/// The backend name a Claude CLI reply carries (`camerata_llm`'s CLI runner).
+const CLI_BACKEND: &str = "cli";
+
+/// The backend name the agentic finder's Anthropic turns carry (`api_agent_driver`'s wire).
+const AGENTIC_BACKEND: &str = "anthropic/api/agentic";
+
+/// The backend name a Message Batches row carries (`camerata_llm`'s batch parser).
+const BATCH_BACKEND: &str = "api/batch";
+/// [`StageUsage::modes`] key of a Message Batches call.
+pub const MODE_BATCH: &str = "batch";
+/// [`StageUsage::modes`] key of every other call.
+pub const MODE_LIVE: &str = "live";
 
 impl StageUsage {
     /// The share of billed input tokens that were cache reads: `cache_read_input_tokens /
@@ -199,7 +286,7 @@ impl StageUsage {
         self.cost_reported_calls == self.calls
     }
 
-    fn fold(&mut self, r: &LlmResponse, ended_unix_ms: u64) {
+    fn fold(&mut self, r: &LlmResponse, ended_unix_ms: u64, effort: Option<String>) {
         self.calls += 1;
         self.input_tokens += r.input_tokens.unwrap_or(0);
         self.output_tokens += r.output_tokens.unwrap_or(0);
@@ -210,6 +297,10 @@ impl StageUsage {
             self.cost_reported_calls += 1;
         }
         *self.models.entry(model_key(r)).or_default() += 1;
+        *self.modes.entry(mode_key(r).to_string()).or_default() += 1;
+        if let Some(effort) = effort {
+            *self.efforts.entry(effort).or_default() += 1;
+        }
         if let Some(ms) = r.elapsed_ms {
             self.busy_ms = self.busy_ms.saturating_add(ms);
             let started = ended_unix_ms.saturating_sub(ms);
@@ -246,6 +337,12 @@ impl StageUsage {
         self.wasted_cost_usd += other.wasted_cost_usd;
         for (model, calls) in &other.models {
             *self.models.entry(model.clone()).or_default() += calls;
+        }
+        for (mode, calls) in &other.modes {
+            *self.modes.entry(mode.clone()).or_default() += calls;
+        }
+        for (effort, calls) in &other.efforts {
+            *self.efforts.entry(effort.clone()).or_default() += calls;
         }
         self.busy_ms = self.busy_ms.saturating_add(other.busy_ms);
         self.wasted_busy_ms = self.wasted_busy_ms.saturating_add(other.wasted_busy_ms);
@@ -617,7 +714,8 @@ impl StageMeter {
 
     /// [`Self::record`] with the call's end time given (Unix ms), so a test can state it.
     pub fn record_at(&self, stage: Stage, r: &LlmResponse, ended_unix_ms: u64) {
-        self.with_stage(stage, |u| u.fold(r, ended_unix_ms));
+        let effort = call_effort_key(stage, &r.model, &r.backend);
+        self.with_stage(stage, |u| u.fold(r, ended_unix_ms, effort));
     }
 
     /// A call of `stage` failed after `elapsed_ms` with no reply to bill: adds the wait to

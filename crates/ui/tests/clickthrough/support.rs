@@ -51,6 +51,7 @@ fn binaries() -> &'static (PathBuf, PathBuf) {
         // The variables `cargo test` sets for this test (the package, the manifest, the jobserver)
         // are not the build's: left in, they make the inner build disagree with a build from a
         // shell about what is up to date, and it recompiles the world every time.
+        // not a Camerata binary: cargo itself.
         let mut build = Command::new(cargo);
         build
             .args(["build", "-p", "camerata", "-p", "camerata-server"])
@@ -357,6 +358,11 @@ impl Stack {
             let dir = data_dir.join("camerata/inspections");
             for entry in std::fs::read_dir(&dir).expect("the inspections folder") {
                 let path = entry.expect("an entry").path();
+                // The store also keeps folders here (rule-snapshots/, #560); only the saved
+                // inspection files carry a commit to clear.
+                if path.is_dir() {
+                    continue;
+                }
                 let mut json: Value =
                     serde_json::from_str(&std::fs::read_to_string(&path).expect("readable"))
                         .expect("json");
@@ -373,8 +379,11 @@ impl Stack {
         let data = tempfile::tempdir().expect("a data folder");
         let logs = tempfile::tempdir().expect("a log folder");
         let data_dir = data.path().join("seed");
+        let state_dir = data.path().join("state");
 
         let seeded = Command::new(camerata)
+            // No test downloads (#587): every Camerata binary a test starts runs offline.
+            .env("CAMERATA_OFFLINE", "1")
             .args(["seed-review"])
             .arg(fixture_dir())
             .arg("--data-dir")
@@ -382,6 +391,9 @@ impl Stack {
             .args(["--variant", seed.arg()])
             .current_dir(work.path())
             .env("CAMERATA_NO_KEYCHAIN", "1")
+            // Every spawned binary gets a temp state folder: it never resolves (or moves) the
+            // real state folders of the machine running the tests (issue 342).
+            .env("CAMERATA_STATE_DIR", &state_dir)
             .output()
             .expect("the seed command runs");
         let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
@@ -399,12 +411,30 @@ impl Stack {
 
         prepare(&data_dir);
 
-        // The server: no model credentials, no keychain, the seeded folder, a free port.
+        // The server: no model credentials, no keychain, the seeded folder, a free port. Offline
+        // over a tooling folder seeded with the pinned tools (#587): its PDF export runs the
+        // pinned Typst there, never one on PATH, and nothing is downloaded.
+        let tooling = data.path().join("tooling");
+        {
+            let tooling = tooling.clone();
+            std::thread::spawn(move || {
+                tokio::runtime::Runtime::new().expect("a runtime").block_on(
+                    camerata_server::pinned_tools::fixtures::seed_fakes_under_the_real_pins(
+                        &tooling,
+                    ),
+                );
+            })
+            .join()
+            .expect("the tooling folder is seeded");
+        }
         let server_port = free_port();
         let server_log = File::create(logs.path().join("server.log")).expect("a log file");
         let server_child = Command::new(server_bin)
+            .env("CAMERATA_OFFLINE", "1")
+            .env("CAMERATA_TOOLING_DIR", &tooling)
             .env("CAMERATA_NO_KEYCHAIN", "1")
             .env("CAMERATA_DATA_DIR", &data_dir)
+            .env("CAMERATA_STATE_DIR", &state_dir)
             .env("CAMERATA_SERVER_ADDR", format!("127.0.0.1:{server_port}"))
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENROUTER_API_KEY")
@@ -433,12 +463,15 @@ impl Stack {
         let lv_log = File::create(logs.path().join("liveview.log")).expect("a log file");
         let lv_err = File::create(logs.path().join("liveview.err")).expect("a log file");
         let lv_child = Command::new(liveview_binary())
+            .env("CAMERATA_OFFLINE", "1")
             .args(["liveview", "--project", &project, "--port", "0"])
             .env(
                 "CAMERATA_BFF_URL",
                 format!("http://127.0.0.1:{}", proxy.port),
             )
             .env("CAMERATA_NO_KEYCHAIN", "1")
+            // The same state folder as the server, so the app's folder check agrees with it.
+            .env("CAMERATA_STATE_DIR", &state_dir)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENROUTER_API_KEY")
             .current_dir(work.path())
@@ -507,6 +540,15 @@ impl Stack {
         stack.install_helpers();
         stack.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
         stack
+    }
+
+    /// Load the page again, as a reviewer who reloads the app would: everything on screen is
+    /// read from the server again.
+    pub fn reload(&self) {
+        self.tab.navigate_to(&self.page).expect("the page loads");
+        self.tab.wait_until_navigated().expect("the page loaded");
+        self.install_helpers();
+        self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
     }
 
     /// The page's own helper functions (`T.*`), installed after every navigation.

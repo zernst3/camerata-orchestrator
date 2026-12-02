@@ -6,8 +6,9 @@
 //! The model is a fake `claude` on PATH (the CLI backend, `--internal`), so the real binary, its
 //! real transport and the real run store are all exercised with no network and no spend. The fake
 //! answers each request as a pure function of the request, logs every call, and can be slowed so a
-//! kill lands part way. A fake `typst` in front of the real one lets the second test kill the
-//! process during the export.
+//! kill lands part way. A fake `typst` in place of the pinned one in the tooling folder (the binary
+//! runs only that one, #587), which then runs the real one, lets the second test kill the process
+//! during the export.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -76,6 +77,10 @@ elif "architect's first reader of this rule group" in system:
     out = {"summary": "The fixture's sites share one cause.",
            "subgroups": [{"label": "All", "cause": "one shared cause", "summary": "One cause.", "members": idx}],
            "outliers": [], "escalations": [], "disagreements": []}
+elif "You sort findings from a code audit" in system:
+    # The rule fit judge (#616): no listed rule fits any item.
+    out = {"items": [{"n": int(n), "rule": None, "reason": "no listed rule fits"}
+                     for n in re.findall(r'^Item (\d+)$', prompt, re.M)]}
 elif "ONE concrete, codebase-specific fix" in system:
     out = {"fixes": [{"id": l[len("finding "):], "fix": "Check the input before it is used."}
                      for l in labels if l.startswith("finding ")]}
@@ -88,7 +93,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": json.dumps(out)
                   "usage": {"input_tokens": 1000, "output_tokens": 100}}))
 "#;
 
-/// In front of the real `typst`: announces that the export began, then waits a while (so a kill
+/// In place of the pinned `typst`: announces that the export began, then waits a while (so a kill
 /// lands during the export), then runs the real one.
 const FAKE_TYPST: &str = r#"#!/bin/sh
 if [ -n "$TYPST_MARK" ]; then
@@ -150,6 +155,21 @@ struct World {
     state: PathBuf,
     repo: PathBuf,
     log: PathBuf,
+    /// A tooling folder seeded with fake tools under the real pins (#587): with
+    /// `CAMERATA_OFFLINE=1` the binary finds every tool ready and downloads nothing.
+    tooling: PathBuf,
+}
+
+/// Seed `tooling` with the fake tools, on a runtime of its own (callers may be inside one).
+fn seed_tooling(tooling: &Path) {
+    let tooling = tooling.to_path_buf();
+    std::thread::spawn(move || {
+        tokio::runtime::Runtime::new().unwrap().block_on(
+            camerata_server::pinned_tools::fixtures::seed_fakes_under_the_real_pins(&tooling),
+        );
+    })
+    .join()
+    .unwrap();
 }
 
 fn world(root: &tempfile::TempDir, name: &str) -> World {
@@ -157,11 +177,14 @@ fn world(root: &tempfile::TempDir, name: &str) -> World {
     let bin_dir = base.join("bin");
     let state = base.join("state");
     let repo = base.join("repo");
+    let tooling = base.join("tooling");
+    seed_tooling(&tooling);
     for d in [&bin_dir, &state, &repo] {
         std::fs::create_dir_all(d).unwrap();
     }
     write_script(&bin_dir, "claude", FAKE_CLAUDE);
     // Warm both fakes once: the OS checks a new executable the first time it runs.
+    // not a Camerata binary: the fake model CLI.
     let _ = Command::new(bin_dir.join("claude"))
         .env("CAMERATA_FAKE_WARM", "1")
         .status();
@@ -172,11 +195,12 @@ fn world(root: &tempfile::TempDir, name: &str) -> World {
         bin_dir,
         state,
         repo,
+        tooling,
     }
 }
 
 fn inspect(w: &World, export: &Path, extra: &[&str], envs: &[(&str, &str)]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_camerata"));
+    let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
     cmd.args([
         "inspect",
         "--internal",
@@ -208,6 +232,8 @@ fn inspect(w: &World, export: &Path, extra: &[&str], envs: &[(&str, &str)]) -> C
         .env("CAMERATA_STATE_DIR", &w.state)
         .env(NO_KEYCHAIN, "1")
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
+        .env("CAMERATA_OFFLINE", "1")
+        .env("CAMERATA_TOOLING_DIR", &w.tooling)
         .env("FAKE_LOG", &w.log)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -218,7 +244,7 @@ fn inspect(w: &World, export: &Path, extra: &[&str], envs: &[(&str, &str)]) -> C
 }
 
 fn resume_cmd(w: &World, export: &Path, envs: &[(&str, &str)]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_camerata"));
+    let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
     cmd.args(["inspect", "--resume", "latest", "--export"])
         .arg(export);
     let path = format!(
@@ -230,6 +256,8 @@ fn resume_cmd(w: &World, export: &Path, envs: &[(&str, &str)]) -> Command {
         .env("CAMERATA_STATE_DIR", &w.state)
         .env(NO_KEYCHAIN, "1")
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
+        .env("CAMERATA_OFFLINE", "1")
+        .env("CAMERATA_TOOLING_DIR", &w.tooling)
         .env("FAKE_LOG", &w.log)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -498,7 +526,13 @@ fn a_run_killed_during_the_export_resumes_without_a_single_model_call() {
     let baseline = baseline_export(&root);
 
     let w = world(&root, "killed-in-export");
-    write_script(&w.bin_dir, "typst", FAKE_TYPST);
+    // The binary runs the pinned Typst in its tooling folder, never one on PATH (#587): the fake
+    // takes the seeded pinned Typst's place, with its hash recorded so the install still verifies.
+    camerata_server::pinned_tools::fixtures::replace_installed_program(
+        &w.tooling,
+        camerata_server::pinned_tools::Artifact::Typst,
+        FAKE_TYPST,
+    );
     let mark = root.path().join("export-began");
     let export = root.path().join("resumed.zip");
     let mut child = inspect(

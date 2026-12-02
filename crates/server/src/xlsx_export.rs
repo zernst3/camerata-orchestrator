@@ -113,6 +113,13 @@ pub struct FindingRow {
     path: String,
     line: usize,
     rule_id: String,
+    /// #616 and #696: the library rule this row's finder-named rule id was fitted to, empty for
+    /// every other row (and so absent from the file). The row keeps its own `rule_id`; every
+    /// surface that names or counts a row's rule (the Rules columns, a Fix's rules, its ticket,
+    /// the rules with problems and the release gate's recount of them) reads
+    /// [`Self::counted_rule_id`], so a fitted row counts under its library rule everywhere.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    fitted_rule_id: String,
     /// The package of a dependency advisory row (empty for any other row): part of the place key.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     place_subject: String,
@@ -552,7 +559,19 @@ fn partition_rows_for(
         // entry of its own gets its real semantic category and, when the P3 class fallback
         // grounds its citation, a human-readable title too — see those functions' doc comments.
         let category = category_for_finding(f, corpus);
-        let title = title_for_finding(f, corpus);
+        // #696: a finding fitted to a library rule is named by that rule, as it counts under it.
+        let fitted_rule_id = crate::rule_fit::fitted_rule(f)
+            .unwrap_or_default()
+            .to_string();
+        let title = if fitted_rule_id.is_empty() {
+            title_for_finding(f, corpus)
+        } else {
+            // The title the library rule's own rows print (`title_for_finding` of a corpus rule).
+            corpus
+                .and_then(|c| c.get_by_id(&fitted_rule_id))
+                .map(|r| r.title.clone())
+                .unwrap_or_else(|| crate::client_text::plain_rule_name(&fitted_rule_id))
+        };
         let chosen_option_for_rule = chosen_options
             .get(&f.rule_id.to_ascii_uppercase())
             .map(String::as_str);
@@ -678,6 +697,7 @@ fn partition_rows_for(
             path: f.path.clone(),
             line: f.line,
             rule_id: f.rule_id.clone(),
+            fitted_rule_id,
             place_subject: crate::review_tree::place_subject(f).to_string(),
             category,
             bucket,
@@ -1299,6 +1319,23 @@ enum KindSheet {
     Coverage,
 }
 
+impl FindingRow {
+    /// The rule this row is named by and counts under: the library rule it was fitted to (#616,
+    /// #696), else its own. The ONE reading for every surface that lists or counts a row's rule.
+    pub(crate) fn counted_rule_id(&self) -> &str {
+        if self.fitted_rule_id.is_empty() {
+            &self.rule_id
+        } else {
+            &self.fitted_rule_id
+        }
+    }
+
+    /// The finder's own name for a row fitted to a library rule; `None` for any other row.
+    pub(crate) fn fitted_from(&self) -> Option<&str> {
+        (!self.fitted_rule_id.is_empty()).then_some(self.rule_id.as_str())
+    }
+}
+
 impl crate::review_tree::PlaceRow for FindingRow {
     fn place_subject(&self) -> &str {
         &self.place_subject
@@ -1347,7 +1384,21 @@ pub(crate) struct CountRow {
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
     pub rule_id: String,
+    /// The library rule the row was fitted to (#696), empty for any other row: see
+    /// [`Self::counted_rule_id`]. The place key keeps the row's own `rule_id`.
+    pub fitted_rule_id: String,
     pub place_subject: String,
+}
+
+impl CountRow {
+    /// The rule the row counts under, as [`FindingRow::counted_rule_id`].
+    pub fn counted_rule_id(&self) -> &str {
+        if self.fitted_rule_id.is_empty() {
+            &self.rule_id
+        } else {
+            &self.fitted_rule_id
+        }
+    }
 }
 
 impl crate::review_tree::PlaceRow for CountRow {
@@ -1385,6 +1436,16 @@ pub(crate) struct CountingView {
     pub open_beside_ruled_out: Vec<OpenSiteJson>,
     /// Fixes with a place still to change: the Fix plan rows and the tickets.
     pub fix_ids_to_do: std::collections::HashSet<String>,
+    /// The severity rank of each of those Fixes (0 critical to 3 low), by the one Fix severity
+    /// rule ([`subgroups::fix_severity_rank`]) the plan prints (#626).
+    pub fix_severities_to_do: Vec<usize>,
+    /// Fixes with problems and nothing left to do: every problem accepted as risk or covered by a
+    /// baseline record or a waiver.
+    pub fixes_accepted: usize,
+    /// The Tasks of the plan, one entry for each (#690): how many Fixes it covers and the rank of
+    /// its severity (0 critical to 3 low), the highest among those Fixes. The Fixes add up to the
+    /// Fixes to do.
+    pub tasks: Vec<(usize, usize)>,
 }
 
 /// The counting view of `reviewed`: ONE partition pass, shared with every other consumer's
@@ -1396,13 +1457,48 @@ pub(crate) fn counting_view(
     internal: bool,
 ) -> CountingView {
     let (all_rows, dep_rows) = partition_rows_for(reviewed, corpus, chosen_options, internal);
-    // The Fixes of the plan: those with a place still to change (not ruled out, not accepted).
-    // The Fix plan sheet and the ticket file are this same list.
-    let fix_ids_to_do: std::collections::HashSet<String> =
-        subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus)
-            .into_iter()
-            .map(|g| g.id)
-            .collect();
+    // The Fixes of the plan: those with a place still to change (not ruled out, not accepted),
+    // including those that wait for a decision. The Fix plan sheet and the ticket file are this
+    // same list. One fold of the Fixes serves the plan's set, its severities and the Fixes with
+    // nothing left to do.
+    let to_do = sheets::fixes_with_problems(&all_rows, &dep_rows);
+    let has_problem: std::collections::HashSet<String> = all_rows
+        .iter()
+        .filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings)
+        .map(|r| r.facts.fix_id.clone())
+        .chain(dep_rows.iter().map(|d| d.facts.fix_id.clone()))
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut fix_severities_to_do: Vec<usize> = Vec::new();
+    let mut fix_ids_to_do: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut fixes_accepted = 0;
+    let all_fixes = subgroups::fix_facts(reviewed, &all_rows, &dep_rows, corpus, true);
+    for g in &all_fixes {
+        if to_do.contains(&g.id) {
+            fix_severities_to_do.push(crate::report_export::counts::tier_rank(
+                &g.severity.to_ascii_lowercase(),
+            ));
+            fix_ids_to_do.insert(g.id.clone());
+        } else if has_problem.contains(&g.id) {
+            fixes_accepted += 1;
+        }
+    }
+    // The Tasks of the plan: the one rule ([`tasks::tasks_of`]) over the Fixes to do. Which Fixes
+    // share a Task does not depend on their order.
+    // It reads the one list of Fixes of the plan ([`subgroups::plan_facts`]) the tickets, the
+    // Tasks sheet and inspection.json read, so every surface draws the same Tasks: a Fix whose
+    // worst rule group is fully accepted has another main rule in the other list.
+    let plan_list = subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus);
+    let plan: Vec<&subgroups::FixFacts> = plan_list.iter().collect();
+    let task_facts: Vec<(usize, usize)> = tasks::tasks_of(&plan)
+        .iter()
+        .map(|t| {
+            (
+                t.fixes.len(),
+                crate::report_export::counts::tier_rank(&t.severity.to_ascii_lowercase()),
+            )
+        })
+        .collect();
     let rows = all_rows
         .iter()
         .map(|r| CountRow {
@@ -1421,6 +1517,7 @@ pub(crate) fn counting_view(
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             rule_id: r.rule_id.clone(),
+            fitted_rule_id: r.fitted_rule_id.clone(),
             place_subject: r.place_subject.clone(),
         })
         .collect();
@@ -1429,6 +1526,9 @@ pub(crate) fn counting_view(
         rows,
         dependency_rows: dep_rows.len(),
         fix_ids_to_do,
+        fix_severities_to_do,
+        fixes_accepted,
+        tasks: task_facts,
     }
 }
 
@@ -2153,7 +2253,15 @@ fn build_coverage_rows(
                 .flat_map(|f| f.also_locations.iter())
                 .filter(|l| &l.rule_id == rid)
                 .count();
-            let mut findings_count = primary_rows + absorbed_sites;
+            // #616: a finding the finder named itself that was fitted to this rule is grouped
+            // under it, so the rule found it: it can never read "Clean" beside that finding.
+            let fitted_rows = report
+                .findings
+                .iter()
+                .filter(|f| crate::rule_fit::fitted_rule(f) == Some(rid.as_str()))
+                .filter(|f| !crate::report_export::is_ruled_out(dispositions, f))
+                .count();
+            let mut findings_count = primary_rows + absorbed_sites + fitted_rows;
             if findings_count == 0 {
                 findings_count = report
                     .findings
@@ -2462,6 +2570,7 @@ pub fn build_workbook_with_counts(
     // Every table, in reading order.
     let mut tables: Vec<tables::Table> = vec![
         sheets::glossary_table(opts.internal),
+        sheets::tasks_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::fix_plan_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::all_problems_table(&lay),
         sheets::needs_a_decision_table(&lay),
@@ -2543,7 +2652,9 @@ pub fn build_workbook_with_counts(
         (v::START_HERE.to_string(), 0),
         (
             v::GLOSSARY.to_string(),
-            v::GLOSSARY_ENTRIES.len()
+            // The Key terms block first (its heading and each key term), then every term.
+            sheets::key_term_rows().len()
+                + v::GLOSSARY_ENTRIES.len()
                 + if opts.internal {
                     v::INTERNAL_GLOSSARY_ENTRIES.len()
                 } else {
@@ -2564,6 +2675,7 @@ pub fn build_workbook_with_counts(
             n if n == v::ALL_PROBLEMS => report_counts.problems.total,
             n if n == v::NEEDS_A_DECISION => report_counts.problems.needs_decision,
             n if n == v::FIX_PLAN => report_counts.fixes.to_do,
+            n if n == v::TASKS => report_counts.tasks.total,
             n if n == v::DEPENDENCIES => report_counts.rows.dependency,
             n if n == v::YOUR_CONVENTIONS => report_counts.rows.convention,
             _ => t.rows.len(),
@@ -2593,6 +2705,7 @@ pub fn build_workbook_with_counts(
         }
     }
     let fmts = Formats::new();
+    let model_stages = crate::report_export::model_stages(report);
 
     sheets::write_start_here(
         &mut wb,
@@ -2609,6 +2722,7 @@ pub fn build_workbook_with_counts(
                 report_counts.rows.not_checked,
                 multi_repo,
             ),
+            model_stages: &model_stages,
             possible_false_positives: opts.internal.then(|| possible_false_positive_counts(&rows)),
             possible_duplicates: opts.internal.then(|| possible_duplicate_counts(&rows)),
         },
@@ -2693,6 +2807,9 @@ pub struct FindingsExport {
     /// The Fixes: the rule groups whose places are one change, with every place and rule of each
     /// (item #1). Every row's `fix_id` names one of these.
     pub fixes: Vec<crate::review_tree::FixNode>,
+    /// The Tasks (#690): one thing a developer needs to do, covering one or more Fixes, and one
+    /// ticket of `csv/tickets.csv`. Every Fix to do is in exactly one, named by its id in `fix_ids`.
+    pub tasks: Vec<tasks::TaskJson>,
 }
 
 /// The Place ids of the rows shown at critical severity once the rule corpus's own bounds are
@@ -2867,11 +2984,17 @@ pub fn build_findings_export(
     report_json: &crate::report_export::AuditReportJson,
     chosen_options: &HashMap<String, String>,
 ) -> FindingsExport {
-    let (rows, _dep_rows) =
+    let (rows, dep_rows) =
         partition_rows_for(reviewed, corpus, chosen_options, report_json.internal);
     let open_beside_ruled_out = open_beside_ruled_out(reviewed);
+    let tasks = {
+        let plan = subgroups::plan_facts(reviewed, &rows, &dep_rows, corpus);
+        let plan: Vec<&subgroups::FixFacts> = plan.iter().collect();
+        tasks::tasks_json(&plan, &tasks::tasks_of(&plan))
+    };
     let findings: Vec<FindingRow> = rows.into_iter().filter(|r| !r.is_fp).collect();
     FindingsExport {
+        tasks,
         open_beside_ruled_out,
         provenance: report_json.cover.clone(),
         summary: FindingsSummary::of(&report_json.executive_summary, &report_json.counts),
@@ -3063,6 +3186,7 @@ mod subgroups;
 mod tables;
 pub mod vocabulary;
 pub(crate) use subgroups::{effort_majority, no_tree_note, pdf_sections, PdfSections};
+pub mod tasks;
 pub mod tickets;
 pub mod triage_log;
 
@@ -3146,6 +3270,7 @@ mod tests {
                 started_at: "2026-07-23T00:00:00Z".to_string(),
                 finished_at: "2026-07-23T00:05:00Z".to_string(),
                 model_sessions: Vec::new(),
+                scanned_with: None,
             },
             recommendations: std::collections::HashMap::new(),
             failed_passes: Vec::new(),

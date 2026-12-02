@@ -56,9 +56,11 @@ pub struct DecisionRowJson {
     /// before the field existed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ruling_scope: String,
-    /// A closing ruling on a place (`place:<id>`): the [`site_id`] of the row that heads the
-    /// place. The gate reads it to check that a whole-place ruling closed no other rule rated
-    /// High or Critical. Empty on every other record.
+    /// A closing ruling on a place (`place:<id>`): the [`site_id`] of the row that headed the
+    /// place when the ruling was made (the stored carrier, or the promoted row once the carrier
+    /// was ruled out by name: [`crate::review_tree::PlaceNode::head_when`], the head the decision
+    /// route checked the ruling against). The gate reads it to check that no whole-place ruling
+    /// was made at a place headed by a rule rated High or Critical. Empty on every other record.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub carrier: String,
 }
@@ -191,17 +193,21 @@ fn severity_edit_row(n: usize, e: &super::AppliedEdit) -> DecisionRowJson {
 /// decision (Zach, 2026-11-20), so the package says so. The reason stays in the store.
 pub fn decision_rows(reviewed: &ReviewedReport) -> Vec<DecisionRowJson> {
     let tree = reviewed.report().tree.as_ref();
-    let mut rows: Vec<DecisionRowJson> = reviewed
-        .all_records()
+    let history = reviewed.all_records();
+    let mut rows: Vec<DecisionRowJson> = history
         .iter()
-        .map(|d| {
+        .enumerate()
+        .map(|(at, d)| {
             let mut row = row_of(d);
             if let (Scope::Node(node), true, Some(tree)) = (&d.scope, d.state.is_closing(), tree) {
                 if let Some(place) = tree
                     .place(node)
                     .filter(|_| node.starts_with(crate::review_tree::PLACE_PREFIX))
                 {
-                    row.carrier = site_id(&place.carrier);
+                    // The row that headed the place when the ruling was made: the head the
+                    // decision route checked it against (`PlaceNode::head_when`), the stored
+                    // carrier or, once that was ruled out by name, the promoted row.
+                    row.carrier = site_id(place.head_when(history, at));
                 }
             }
             row
