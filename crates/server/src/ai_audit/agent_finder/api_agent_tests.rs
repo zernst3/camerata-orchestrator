@@ -3028,7 +3028,7 @@ async fn a_finder_turn_is_the_providers_own_answer_on_a_meter_that_counts_only_t
     );
 }
 
-/// A stop wakes the agent finder in the middle of a network-wait step (EM review round 2): the
+/// A stop wakes the agent finder in the middle of a network-wait step: the
 /// step does not run out first, and no request follows the stop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_wakes_the_finder_asleep_in_a_network_step() {

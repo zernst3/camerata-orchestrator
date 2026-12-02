@@ -450,7 +450,7 @@ pub fn merge_history(previous: &FailureReport, current: &FailureReport) -> Failu
         judged_not_a_problem: current.judged_not_a_problem.clone(),
         // A stop stays on record while the run is still incomplete: a batch it could not cancel
         // was billed whatever came after. Once a later run completes (no failure left), it is
-        // cleared, or every later report would list it for ever (EM review round 2).
+        // cleared, or every later report would list it for ever.
         operator_stop: current.operator_stop.clone().or_else(|| {
             if current.unresolved().next().is_some() {
                 previous.operator_stop.clone()
@@ -563,7 +563,7 @@ mod tests {
     }
 
     /// The stop's record (a batch it could not cancel) stays while the run is still incomplete,
-    /// and goes once a later run completes (EM review round 2): kept for ever, it would list a
+    /// and goes once a later run completes: kept for ever, it would list a
     /// batch on every report the project ever writes.
     #[test]
     fn a_stop_with_an_uncanceled_batch_is_kept_until_a_later_run_completes() {

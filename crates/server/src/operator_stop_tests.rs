@@ -432,7 +432,7 @@ async fn after_a_stop_polls_and_fetches_are_read_but_no_batch_is_submitted() {
 
 /// The command line's stop goes through [`run_until_stopped`]: the run keeps being polled while
 /// the stop cancels, so a submit that was on its way when the signal came lands, and the batch the
-/// provider accepted is canceled and named in the stop report (EM review round 2). The run's
+/// provider accepted is canceled and named in the stop report. The run's
 /// releaser stands for the provider answering the submit after the stop began.
 async fn stopped_during_a_submit(provider: Arc<HeldSubmit>) -> StopReport {
     let control = Arc::new(RunControl::new());
@@ -496,7 +496,7 @@ async fn a_batch_accepted_while_the_command_line_stop_runs_and_not_canceled_is_l
 }
 
 /// A stop the health record trips for a rate limit that would not clear refuses later parts in
-/// those words, never as the provider "could not be reached" (EM review round 2).
+/// those words, never as the provider "could not be reached".
 #[tokio::test]
 async fn a_rate_limit_stop_refuses_later_parts_naming_the_rate_limit() {
     let control = Arc::new(RunControl::new());

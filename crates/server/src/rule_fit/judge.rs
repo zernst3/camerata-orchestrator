@@ -533,8 +533,8 @@ pub async fn fit_invented_rules(
 
 /// [`fit_invented_rules`] as a scan's run-wide stage. The judge reads finder-named ids across
 /// every repo's rows, like the group reviewer: over an incomplete or stopped scan it does not
-/// start and sends nothing, and a resume runs it once over the whole set (#582, round 3
-/// confirmation review). The ids stay not judged, which holds the run anyway.
+/// start and sends nothing, and a resume runs it once over the whole set (#582). The
+/// ids stay not judged, which holds the run anyway.
 #[allow(clippy::too_many_arguments)]
 pub async fn fit_invented_rules_in_scan(
     report: &mut ScanReport,

@@ -125,7 +125,7 @@ impl UsageMeter {
             // Both links are weak: the run's folder holds the hook, the meter's health holds the
             // trip, and the control holds the folder. A strong link either way is a loop that
             // keeps the folder's lock after the run ended, and every resume then reads the run
-            // as being worked on (review round 3).
+            // as being worked on.
             if let Some(store) = control.store() {
                 meter.health.link_provider_answers();
                 let health = std::sync::Arc::downgrade(&meter.health);

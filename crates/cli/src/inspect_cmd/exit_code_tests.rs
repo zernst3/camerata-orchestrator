@@ -176,7 +176,7 @@ fn the_stops_cancels_fit_inside_the_ten_second_exit_window() {
     );
 }
 
-/// EM review round 2: the stop line on stderr names the stop's own reason. A rate-limit or billing
+/// The stop line on stderr names the stop's own reason. A rate-limit or billing
 /// stop is not "could not be reached".
 #[test]
 fn the_stop_line_names_a_rate_limit_or_billing_stop_and_never_an_unreachable_provider() {

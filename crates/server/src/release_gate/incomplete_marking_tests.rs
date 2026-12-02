@@ -84,7 +84,7 @@ fn every_sheet_of_an_internal_incomplete_workbook_says_incomplete_and_names_the_
         .into_iter()
         .collect();
     assert!(names.len() > 3, "anti-vacuity: the workbook has its sheets");
-    // What feat added after the ruling is marked like the rest (round 3 confirmation review):
+    // What feat added after the ruling is marked like the rest:
     // the Tasks sheet, and the Key terms block, which opens the Glossary sheet.
     use crate::xlsx_export::vocabulary as v;
     assert!(

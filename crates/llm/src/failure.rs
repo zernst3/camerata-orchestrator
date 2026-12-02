@@ -552,7 +552,7 @@ pub fn classify_error(e: &anyhow::Error) -> FailureClass {
 /// True when `e` is a dropped connection: the last attempt failed to connect or lost its
 /// connection, with no HTTP answer, and it was neither a stream that stalled nor a reply that
 /// timed out after sending (both reached the provider and may be billed). The one test the long
-/// network wait asks before it sends a request again (#582, EM review round 2). Read by kind:
+/// network wait asks before it sends a request again (#582). Read by kind:
 /// the typed failure's last attempt record, else a `reqwest` error in the chain; an error with
 /// neither (a CLI backend failure, an untyped reset) is read as a dropped connection.
 pub fn is_dropped_connection(e: &anyhow::Error) -> bool {

@@ -487,7 +487,7 @@ async fn an_exhausted_wait_does_not_stop_a_run_whose_other_calls_succeeded_meanw
     );
 }
 
-/// A run's folder, and the lock on it, goes with the run's last handle (#582, review round 3). A
+/// A run's folder, and the lock on it, goes with the run's last handle (#582). A
 /// meter made inside the run links the run's journal to its health (provider answers) and its
 /// health to the run's control (the outage stop), and the control holds the run's folder. None of
 /// those links may own the thing it points back to: a loop keeps the folder's lock after the run

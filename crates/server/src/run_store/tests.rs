@@ -1374,7 +1374,7 @@ mod batches {
     /// #356: a batch that expired or is gone before it was fetched, and resend chains.
     mod gone_batch;
 
-    /// #583 review round 2: a run folder an older build wrote, which resent a canceled or expired
+    /// #583: a run folder an older build wrote, which resent a canceled or expired
     /// row in the same process.
     mod older_build_resend;
 

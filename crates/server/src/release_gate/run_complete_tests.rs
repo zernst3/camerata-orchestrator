@@ -314,7 +314,7 @@ fn the_pdf_template_carries_no_failure_wording_over_the_disclosed_passes() {
     }
 }
 
-/// Round 3 confirmation review: the reason run.json records for an outage stop names the stop's
+/// The reason run.json records for an outage stop names the stop's
 /// own cause. A rate limit or a billing refusal is not "could not be reached".
 #[test]
 fn an_outage_stop_reason_names_a_rate_limit_or_billing_stop() {

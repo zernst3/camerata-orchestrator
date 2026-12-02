@@ -140,7 +140,7 @@ impl NetworkWait {
     /// nothing more.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
-        // A call already asleep in a step wakes at once (EM review round 2): a stopped run never
+        // A call already asleep in a step wakes at once: a stopped run never
         // sits out the rest of an 8 minute step.
         self.wake.notify_waiters();
     }
@@ -195,7 +195,7 @@ impl NetworkWait {
                 _ => return Err(e),
             }
             // Only a dropped connection waits: a stalled stream or a reply that timed out may
-            // be billed, and an HTTP answer is the provider answering (EM review round 2).
+            // be billed, and an HTTP answer is the provider answering.
             if !crate::failure::is_dropped_connection(&e) {
                 return Err(e);
             }
@@ -526,7 +526,7 @@ mod tests {
         (sends.load(Ordering::SeqCst), waits)
     }
 
-    /// Only a dropped connection waits for the network (EM review round 2): a stalled stream and
+    /// Only a dropped connection waits for the network: a stalled stream and
     /// a reply that timed out reached the provider and may be billed, and the transport already
     /// retried a stall once, so neither is sent again here; an HTTP answer (a 5xx) is the
     /// provider answering, not the network being gone.
@@ -596,7 +596,7 @@ mod tests {
     }
 
     /// A stop (or an auth failure elsewhere) wakes a call already asleep in a network step, so
-    /// a stopped run never sits out the rest of an 8 minute step (EM review round 2).
+    /// a stopped run never sits out the rest of an 8 minute step.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stop_wakes_a_call_already_asleep_in_a_network_step() {
         let _g = SERIAL.lock().await;

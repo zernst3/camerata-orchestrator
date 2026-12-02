@@ -1954,7 +1954,7 @@ async fn run_inspect_pipeline_as(
 
     // ── After the operator's stop, nothing is exported (#583) ───────────────────────────
     // The command line's stop keeps the run polled for up to `STOP_DRAIN` (7 s) so a batch submit
-    // on its way is canceled (EM review round 2). A run can finish inside that window: it must
+    // on its way is canceled. A run can finish inside that window: it must
     // write no export, internal or for a client, because the operator stopped it. The run is
     // saved as incomplete and `--resume` finishes it.
     if control.is_stopped() {
@@ -1973,7 +1973,7 @@ async fn run_inspect_pipeline_as(
 
     // ── After an outage stop, nothing is exported (#582) ─────────────────────────────────
     // Issue #582: once the outage stop fires, no later stage runs, the export included, and no
-    // ruling allows an `--internal` one (EM review round 2). The run is saved as incomplete with
+    // ruling allows an `--internal` one. The run is saved as incomplete with
     // the stop reason, nothing is written, and the outcome says so: an outage-stopped outcome
     // never has an export (`InspectOutcome::export_zip_bytes` is 0). It exits 6 and `--resume`
     // finishes it. A client run is refused below as before (exit 6, nothing written).
@@ -2891,7 +2891,7 @@ async fn run_inspect_with_store_controlled(
 /// how to resume it.
 pub fn outage_stop_line(outcome: &InspectOutcome) -> String {
     // The stop record's own reason: a rate limit or a billing refusal is not "could not be
-    // reached" (EM review round 2).
+    // reached".
     let why = outcome
         .outage
         .as_ref()

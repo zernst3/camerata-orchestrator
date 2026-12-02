@@ -140,7 +140,7 @@ impl RunControl {
 
     /// [`Self::note_outage_stop`], naming why (the health record's own clause: a rate limit that
     /// would not clear, a billing refusal, the provider not reached), so a part refused after it
-    /// says the right thing (EM review round 2).
+    /// says the right thing.
     pub fn note_outage_stop_because(&self, phrase: &'static str) {
         *self
             .stop_phrase
@@ -400,7 +400,7 @@ pub enum Ended<T> {
 
 /// Drive `run` until it finishes or `stop` resolves (the operator's signal), whichever comes
 /// first. On a stop, [`RunControl::stop`] refuses every new send and cancels every live batch,
-/// and the run is KEPT POLLED alongside it (EM review round 2): a batch submit that was on its way
+/// and the run is KEPT POLLED alongside it: a batch submit that was on its way
 /// when the signal came gets its answer, and the batch the provider accepted is canceled by the
 /// submit itself. While such a submit is still on its way the run is polled a little longer, at
 /// most [`STOP_DRAIN`] from the signal. Then the run is dropped where it stood; everything it

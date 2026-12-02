@@ -237,7 +237,7 @@ async fn a_client_run_with_a_failed_part_is_refused_with_exit_6_and_writes_no_zi
 }
 
 /// An `--internal` run whose provider cannot be reached stops like a client run: no export is
-/// written after the outage stop (#582, EM review round 2), and the operator's failure report is
+/// written after the outage stop (#582), and the operator's failure report is
 /// still beside the ledger, never in a zip.
 #[tokio::test]
 #[serial_test::serial(process_env)]

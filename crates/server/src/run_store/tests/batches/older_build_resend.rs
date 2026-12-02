@@ -1,4 +1,4 @@
-//! A run folder an older build wrote (#583 review round 2). Before this build the stage sent a
+//! A run folder an older build wrote (#583). Before this build the stage sent a
 //! canceled or expired batch row again in the same process, as a batch of its own stored under its
 //! own hash. Such a folder holds the canceled row AND the later reply. The journal now resends a
 //! canceled or expired row on a resume, so it must find that reply first: a resume never pays for

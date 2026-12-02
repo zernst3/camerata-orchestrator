@@ -774,8 +774,7 @@ async fn a_long_drop_stops_the_run_and_a_resume_reviews_every_repo_once(from: St
     a_long_drop_case(from, test, false).await;
 }
 
-/// The end of a run the outage stop ended (#582): nothing is exported, internal or not (EM review
-/// round 2), it exits 6 with the outage named, and it is saved for `--resume`. Its run id.
+/// The end of a run the outage stop ended (#582): nothing is exported, internal or not, it exits 6 with the outage named, and it is saved for `--resume`. Its run id.
 fn stopped_without_export(result: Result<InspectOutcome, InspectError>, export: &Path) -> String {
     assert!(
         !export.exists(),
@@ -922,7 +921,7 @@ fn plant_a_candidate_pair(ws: &Workspace) {
 }
 
 /// A long drop that starts in a run-wide stage, the group review or the possible-duplicate check
-/// (EM review round 2): the stop is folded into the report and ledger, so nothing is exported, the
+///: the stop is folded into the report and ledger, so nothing is exported, the
 /// run exits 6 with the reason in run.json, and a resume finishes it like an uninterrupted run.
 async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
     if !typst(test) {
@@ -1056,7 +1055,7 @@ async fn a_long_drop_in_a_run_wide_stage_case(from: Stage, test: &str) {
     assert_eq!(findings_of(&resumed_export), want);
 }
 
-/// A stop before the rule fit judge (#582, round 3 confirmation review): the judge is a run-wide
+/// A stop before the rule fit judge (#582): the judge is a run-wide
 /// stage, so after a long drop in the fix stage it sends nothing and leaves one note.
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -1132,8 +1131,8 @@ async fn a_long_drop_during_the_duplicate_check_stops_the_run_with_no_export() {
     .await;
 }
 
-/// Issue #582: once the outage stop fires, no later stage runs, the export included (EM review
-/// round 2: no ruling allows an `--internal` export after a stop). The run is saved, nothing is
+/// Issue #582: once the outage stop fires, no later stage runs, the export included (no
+/// ruling allows an `--internal` export after a stop). The run is saved, nothing is
 /// exported, internal or not, the command exits 6 and `--resume` finishes it.
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -1208,7 +1207,7 @@ async fn after_an_outage_stop_a_client_export_is_refused() {
 
 // ── A run that finishes while the operator's stop runs ──────────────────────────────────────
 
-/// EM review round 2: the command line's stop keeps the run polled for up to 7 s, so a run can
+/// The command line's stop keeps the run polled for up to 7 s, so a run can
 /// finish after Ctrl+C. Nothing may be exported then, internal or for a client: the operator
 /// stopped the run. The provider stops the run's control as it answers the group review, the last
 /// model stage of a one-repo run, and the pipeline runs on to its end.

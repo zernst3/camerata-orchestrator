@@ -422,7 +422,7 @@ impl ApiPieceAgent {
             }
         };
         // A stop (the operator's, or the run's outage stop) wakes the wait mid-step, so a
-        // stopped run never sits out an 8 minute step (EM review round 2). The caller checks the
+        // stopped run never sits out an 8 minute step. The caller checks the
         // stop right after and sends nothing more.
         match &self.control {
             Some(control) => {

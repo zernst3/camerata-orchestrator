@@ -1259,8 +1259,8 @@ fn merged_rows(chain: &[(String, usize, BatchFile)]) -> Option<Vec<StoredRow>> {
     Some(merged)
 }
 
-/// `chain` with every stored answer an older build left for its rows linked onto it (#583 review
-/// round 2). Before this build the stage sent a canceled or expired row again in the same process,
+/// `chain` with every stored answer an older build left for its rows linked onto it (#583).
+/// Before this build the stage sent a canceled or expired row again in the same process,
 /// as a batch of its own stored under its own hash and linked to nothing, so a run folder it wrote
 /// can hold both the row and its later reply. This build resends such a row on a resume
 /// ([`StoredRow::needs_resend`]); without this the resume would pay for it twice, and a store-only

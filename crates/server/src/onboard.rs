@@ -1293,7 +1293,7 @@ impl ScanReport {
         }
         if did_not_run > 0 || self.ledger.is_outage_stopped() || self.ledger.is_cost_capped() {
             // The stop record's own cause (a rate limit, billing, the network), the same words
-            // the stop line prints (round 3 confirmation review).
+            // the stop line prints.
             let outage_cause = self
                 .ledger
                 .outage()

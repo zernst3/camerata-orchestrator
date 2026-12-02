@@ -2482,8 +2482,8 @@ async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_mo
                 }
                 let (jobs, id) = job.get().unwrap();
                 // Long enough for the Stop to reach the run's control; from here no send may go.
-                // Marked from a task of its own: the Stop now wakes this very wait (EM review
-                // round 2), which drops this future before a sleep in it could end.
+                // Marked from a task of its own: the Stop now wakes this very wait, which
+                // drops this future before a sleep in it could end.
                 tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                     settled.store(true, Ordering::SeqCst);

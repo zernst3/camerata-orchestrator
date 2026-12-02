@@ -418,7 +418,7 @@ pub async fn check_possible_duplicates(
         }
     }
     // An outage that tripped during the check is the run's stop, not a failure of the check
-    // (EM review round 2): it is folded into the report and ledger exactly as the group review
+    //: it is folded into the report and ledger exactly as the group review
     // folds its own (`fold_spend_into_report`), so the export is held, the run exits 6 with the
     // reason in run.json, and a resume runs the check once over the whole set. What it left
     // unsent is listed as parts that did not run.

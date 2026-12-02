@@ -2514,7 +2514,7 @@ fn outage_stopped_report() -> ScanReport {
     report
 }
 
-/// EM review round 2: once the outage stop fired, the runtime pass is not run (nothing after the
+/// Once the outage stop fired, the runtime pass is not run (nothing after the
 /// stop is, #582); a resume runs it over the whole inspection.
 #[tokio::test]
 #[serial_test::serial(process_env)]
