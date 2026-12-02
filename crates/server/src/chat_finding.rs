@@ -18,10 +18,13 @@
 //!
 //! The code is read from the project's own clone and nowhere else: the repo must be one of the
 //! project's repositories, and the path a plain relative path inside it ([`read_refusal`]; the
-//! reader then refuses anything that resolves outside the clone). It is read only, and it goes
-//! through the model-input checkpoint ([`crate::onboard::redact::files_for_model`]) before it is
-//! part of any text, so a secret value in the file never reaches the model. A file the project's
-//! exclusion list names is not read.
+//! reader then refuses anything that resolves outside the clone, a symlink out of it included).
+//! It is read only, and it goes through the model-input checkpoint
+//! ([`crate::onboard::redact::files_for_model_with`], redaction forced on) before it is part of
+//! any text, so a secret value in the file never reaches the model. A file the project's
+//! exclusion list names is not read. The whole focused text then passes the checkpoint again,
+//! forced on whatever the feature flag says, so nothing the reviewer typed into the review (an
+//! added finding's snippet, a decision's reason) reaches the model raw either.
 
 use std::collections::BTreeMap;
 
@@ -99,7 +102,8 @@ pub(crate) fn wide_window(path: &str, source: &str, line: usize) -> Option<CodeW
 }
 
 /// Why a repository read is refused, or `None` when it may go ahead: the repo must be one of the
-/// project's, and the path a plain relative path (no root, no drive, no `..`, no NUL).
+/// project's, and the path a plain relative path (no root, no drive, no `..`, no NUL). A `:`
+/// elsewhere in the path is allowed.
 pub(crate) fn read_refusal(
     project_repos: &[String],
     repo: &str,
@@ -108,11 +112,15 @@ pub(crate) fn read_refusal(
     if !project_repos.iter().any(|r| r == repo) {
         return Some("not_in_project");
     }
+    // A `:` is an ordinary file-name character inside a relative path; only a drive prefix
+    // (`C:`) makes the path a root. The reader's jail still resolves the path inside the clone.
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
     let plain = !path.is_empty()
         && !path.contains('\0')
         && !path.starts_with('/')
         && !path.starts_with('\\')
-        && !path.contains(':')
+        && !drive
         && path
             .split(['/', '\\'])
             .all(|part| part != ".." && part != ".");
@@ -174,7 +182,8 @@ fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -> String {
 
 /// The focused context of the row with site key `key`, or `None` when the report has no such row.
 /// `rule` is the row's rule from the corpus, `decisions` every live decision record of the
-/// project, `window` the code around the cited line (already redacted).
+/// project, `window` the code around the cited line. The text is NOT redacted here: the route
+/// passes all of it through the model-input checkpoint ([`finding_route`]).
 pub(crate) fn focused_context(
     reviewed: &ReviewedReport,
     key: &str,
@@ -361,6 +370,12 @@ pub(crate) async fn finding_route(
             "The latest inspection has no such row.",
         );
     };
+    // The WHOLE focused text goes through the model-input checkpoint with redaction forced on,
+    // whatever the feature flag says: the row's text, evidence and fix, earlier decision reasons
+    // and merged rows come from the overlay applied after the seal (a reviewer-added finding's
+    // snippet and a decision's reason are stored as typed), and the code window. Idempotent on
+    // text already redacted.
+    let text = crate::onboard::redact::redact_visible(&text).into_owned();
     axum::Json(FocusedFinding {
         key: q.key,
         text,
