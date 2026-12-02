@@ -88,6 +88,8 @@ fn gate_of(held: &[usize], review_only: usize) -> ExportGateView {
 struct Server {
     gate: Rc<RefCell<ExportGateView>>,
     fail: Rc<Cell<bool>>,
+    /// Reading the review tree fails (#613: the line stands alone).
+    tree_fails: Rc<Cell<bool>>,
 }
 
 /// A review source whose export gate is the stub's; every other read is the fixture's.
@@ -101,6 +103,11 @@ impl ReviewSource for GateSource {
         self.inner.shell()
     }
     fn tree(&self) -> SourceFuture<'_, camerata_api_types::review_view::TreeView> {
+        if self.server.tree_fails.get() {
+            return Box::pin(std::future::ready(Err(ReviewSourceError {
+                message: "the tree could not be read".to_string(),
+            })));
+        }
         self.inner.tree()
     }
     fn sites_page<'a>(
@@ -276,6 +283,7 @@ fn mount(gate: ExportGateView, with_table: bool) -> (VirtualDom, Server) {
     let server = Server {
         gate: Rc::new(RefCell::new(gate)),
         fail: Rc::new(Cell::new(false)),
+        tree_fails: Rc::new(Cell::new(false)),
     };
     SERVER.with(|s| *s.borrow_mut() = Some(server.clone()));
     WITH_TABLE.with(|w| w.set(with_table));
@@ -733,6 +741,7 @@ async fn when_the_gate_cannot_be_read_the_export_button_shows_and_no_line_does()
     let server = Server {
         gate: Rc::new(RefCell::new(gate_of(&all_held(), 0))),
         fail: Rc::new(Cell::new(true)),
+        tree_fails: Rc::new(Cell::new(false)),
     };
     SERVER.with(|s| *s.borrow_mut() = Some(server));
     WITH_TABLE.with(|w| w.set(true));
@@ -1505,4 +1514,88 @@ async fn the_panel_lists_held_work_as_one_tree_and_each_fix_and_row_opens_in_rev
     pump(&mut vdom, 50).await;
     let html = rendered(&vdom);
     assert!(!html.contains("held-tree-node"), "folded again: {html}");
+}
+
+/// A failed read of the review tree leaves the one line and no tree (the gate itself still
+/// refuses at export; the tree is only a way into the rows).
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_tree_read_leaves_the_line_and_no_tree() {
+    let (gate, _, _, _, _) = gate_in_the_tree().await;
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let server = Server {
+        gate: Rc::new(RefCell::new(gate)),
+        fail: Rc::new(Cell::new(false)),
+        tree_fails: Rc::new(Cell::new(true)),
+    };
+    SERVER.with(|s| *s.borrow_mut() = Some(server));
+    WITH_TABLE.with(|w| w.set(false));
+    LISTENERS.with(|l| l.borrow_mut().clear());
+    IDS.with(|l| l.borrow_mut().clear());
+    let mut vdom = VirtualDom::new(app);
+    note_listeners(&vdom.rebuild_to_vec());
+    pump(&mut vdom, 150).await;
+    let html = rendered(&vdom);
+    assert!(
+        html.contains("Export blocked: 3 held rows need a decision"),
+        "{html}"
+    );
+    assert!(
+        !html.contains("held-work-tree"),
+        "no tree without the review tree: {html}"
+    );
+}
+
+/// The rendered panel names a fitted row by its counted rule (#696), and two held rules at one
+/// place (#333) are two rows at that place; ruling one (the gate's next read, after the shell's
+/// refresh) leaves the other, and the counts fall at once.
+#[tokio::test(flavor = "current_thread")]
+async fn the_panel_names_a_fitted_row_and_ruling_one_of_two_rules_at_a_place_leaves_the_other() {
+    use camerata_ui_core::held_tree::held_tree;
+    let (mut gate, tree, group, other_group, _) = gate_in_the_tree().await;
+    // Rows 0 and 1 share a place (src/h00.ts:10); row 1 was filed as AI-0042 and fitted.
+    gate.held[1].path = gate.held[0].path.clone();
+    gate.held[1].line = gate.held[0].line;
+    gate.held[1].rule_id = "AI-0042".to_string();
+    gate.fitted_rules.insert(
+        gate.held[1].key.clone(),
+        "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+    );
+    let _ = (&group, &other_group);
+    let nodes = held_tree(&gate, &tree);
+    let (mut vdom, server) = mount(gate.clone(), false);
+    pump(&mut vdom, 150).await;
+    press(&vdom, crate::cockpit::export_gate::HELD_FOLD_ID);
+    pump(&mut vdom, 40).await;
+    expand_everything(&mut vdom, &nodes).await;
+    let html = rendered(&vdom);
+    assert!(
+        html.contains("SEC-NO-RAW-SQL-CONCAT-1 (filed by the finder as AI-0042)"),
+        "the fitted row is named by its counted rule: {html}"
+    );
+    assert_eq!(
+        html.matches("src/h00.ts:10</span>").count(),
+        1,
+        "the two rules at one place sit under that one place: {html}"
+    );
+    assert!(html.contains("Held work by Fix (3)"), "{html}");
+
+    // Rule one of them: the gate's next read no longer holds it, and the shell refreshes.
+    let ruled = gate.held.remove(1);
+    gate.fitted_rules.remove(&ruled.key);
+    *server.gate.borrow_mut() = gate;
+    poke(&vdom, || {
+        let mut r = probe().refresh;
+        r += 1;
+    });
+    pump(&mut vdom, 150).await;
+    let html = rendered(&vdom);
+    assert!(
+        html.contains("Held work by Fix (2)"),
+        "the count falls at once: {html}"
+    );
+    assert!(!html.contains("filed by the finder as AI-0042"), "{html}");
+    assert!(
+        html.contains("src/h00.ts:10"),
+        "the other rule at the place is still listed: {html}"
+    );
 }
