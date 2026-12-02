@@ -1229,7 +1229,7 @@ async fn a_whole_place_ruling_never_closes_a_carried_high_or_critical_rule() {
     assert!(state.decisions.active(&pid).is_empty());
 
     // A Medium carrier with a carried Low rule: the whole place closes, and every record says so.
-    // (A High carrier may not be ruled on as a whole place at all: owner ruling 2026-12-01,
+    // (A High carrier may not be ruled on as a whole place at all: owner ruling 2026-11-30,
     // `a_whole_place_ruling_is_refused_on_a_high_or_critical_carrier`.)
     let (state, app, pid, entry, place) = place_project(place_rows_rated("medium", "low"));
     let mut body = node_req(
@@ -1264,7 +1264,7 @@ async fn a_whole_place_ruling_never_closes_a_carried_high_or_critical_rule() {
     assert_eq!(node.carrier, crate::report_export::site_id(carrier));
 }
 
-/// Owner ruling 2026-12-01 (#333): no ruling on the whole place when the CARRIER itself is rated
+/// Owner ruling 2026-11-30 (#333): no ruling on the whole place when the CARRIER itself is rated
 /// High or Critical; each rule at that place is decided on its own.
 #[tokio::test]
 async fn a_whole_place_ruling_is_refused_on_a_high_or_critical_carrier() {

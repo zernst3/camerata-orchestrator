@@ -162,7 +162,7 @@ fn the_rulings_the_design_allows_pass() {
     assert!(ruling_problems(&confirm).is_empty());
 }
 
-/// Owner ruling 2026-12-01: no ruling on the whole place when the carrier itself is rated High or
+/// Owner ruling 2026-11-30: no ruling on the whole place when the carrier itself is rated High or
 /// Critical, whatever it carries.
 #[test]
 fn a_whole_place_ruling_at_a_high_or_critical_carrier_is_refused() {

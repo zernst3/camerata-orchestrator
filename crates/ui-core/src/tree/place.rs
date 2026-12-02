@@ -820,7 +820,7 @@ mod tests {
         );
     }
 
-    /// Owner ruling 2026-12-01 (#333): no ruling on the whole place when the carrier itself is
+    /// Owner ruling 2026-11-30 (#333): no ruling on the whole place when the carrier itself is
     /// rated High or Critical; each rule there is decided on its own. Otherwise both answers are
     /// offered, and the whole-place answer counts only the rules it may close.
     #[test]

@@ -6,8 +6,8 @@
 //!
 //! * A `this_rule` ruling on a place closes only the rule it names: a record of one that covers
 //!   more than one row is a problem.
-//! * A `whole_place` ruling is never made over a rule rated High or Critical, the carrier included
-//!   (owner ruling 2026-12-01): a record that covers such a row, or names such a carrier, is a
+//! * A `whole_place` ruling is never made over a rule rated High or Critical, the head included
+//!   (owner ruling 2026-11-30): a record that covers such a row, or names such a head, is a
 //!   problem.
 //!
 //! A legacy record (no `ruling_scope`) and a ruling that closes nothing are not checked here.
@@ -85,7 +85,7 @@ pub(super) fn place_ruling_problems(
                 None,
             )),
             "whole_place" => {
-                // Owner ruling 2026-12-01: never a ruling on the whole place that closes a rule
+                // Owner ruling 2026-11-30: never a ruling on the whole place that closes a rule
                 // rated High or Critical, nor one at a place whose carrier is so rated.
                 let mut blocked: Vec<&String> = r
                     .applies_to

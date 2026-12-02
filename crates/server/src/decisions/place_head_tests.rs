@@ -339,3 +339,40 @@ async fn an_ignored_carrier_ruled_out_by_name_hands_the_place_to_the_next_rule_i
         "the place's one row is the open rule's"
     );
 }
+
+/// Review round 3, minor 2: the head of a place is Critical, so the gate holds it for its own
+/// decision and a place decision leaves it out. "Only this rule here" is then written on that row
+/// by name, as a site decision with `this_rule`. The route accepts it, and the gate no longer
+/// holds the row: the held head's own ruling is the decision its hold needs.
+#[tokio::test]
+async fn a_by_name_ruling_on_a_held_head_is_accepted_by_the_route_and_clears_the_hold() {
+    let mut rows = three_rule_place();
+    rows[0].severity = "critical".to_string();
+    let (state, app, pid, entry, _place) = place_project(rows);
+    let head = key_of_rule(&entry, "SEC-1");
+    assert_eq!(entry.report.tree.as_ref().unwrap().places[0].carrier, head);
+
+    // Before the ruling the gate holds the Critical head for a decision of its own.
+    let problems = released(&state, &pid, &entry).expect_err("the Critical head is held");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.to_lowercase().contains("critical")),
+        "{problems:#?}"
+    );
+
+    let mut body = req(&head, DecisionState::FalsePositive, "test fixture code");
+    body.ruling_scope = Some(RulingScope::ThisRule);
+    let (status, value) = post_decision(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(done.decision.key, head);
+    assert_eq!(done.decision.ruling_scope, Some(RulingScope::ThisRule));
+
+    let released_ok = released(&state, &pid, &entry);
+    assert!(
+        released_ok.is_ok(),
+        "the by-name ruling must clear the hold: {:#?}",
+        released_ok.err()
+    );
+}

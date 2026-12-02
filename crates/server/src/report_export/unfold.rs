@@ -35,7 +35,7 @@
 //! ruling on it by name promotes the next one (the loop below runs again over the rows it added).
 //! A [`RuledOut::WholePlace`] record says nothing is wrong at the place for any rule: nothing is
 //! promoted and the carried rules close with the host, unless the host is rated High or Critical
-//! (owner ruling 2026-12-01): then it is read as a ruling on the host's own rule. A record with no scope
+//! (owner ruling 2026-11-30): then it is read as a ruling on the host's own rule. A record with no scope
 //! ([`RuledOut::Legacy`]) is read exactly as before. Places at other lines (`also_locations`)
 //! unfold in every mode, and in the two new modes inherit the host's headline when they recorded
 //! none.
@@ -129,7 +129,7 @@ pub(crate) fn unfold_ruled_out(
         for i in hosts {
             let host = &mut report.findings[i];
             let mut mode = ruled_out(host).unwrap_or(RuledOut::Legacy);
-            // Owner ruling 2026-12-01: no ruling on the whole place when the row heading it is
+            // Owner ruling 2026-11-30: no ruling on the whole place when the row heading it is
             // rated High or Critical. Such a record closes the host's own rule and nothing it
             // carries: the rest is promoted, as a ruling on that rule alone would.
             if mode == RuledOut::WholePlace

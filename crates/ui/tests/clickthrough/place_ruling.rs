@@ -192,9 +192,11 @@ fn the_whole_place_pick_closes_every_rule_at_a_medium_place() {
         sentence.contains(carrier_rule) && sentence.contains(carried_rule),
         "{sentence}"
     );
+    // The label is drawn in capitals (`text-transform`), which `innerText` reads as drawn.
     assert!(stack
         .page_text()
-        .contains("Why is this code not a problem at all?"));
+        .to_lowercase()
+        .contains("why is this code not a problem at all?"));
     let reason = "the whole handler is test scaffolding";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", reason);
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
