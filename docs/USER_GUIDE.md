@@ -616,7 +616,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    an empty answer as if the folder had no history. A folder whose uncommitted changes cannot be
    read is shown as having them. A copy cloned with a depth limit holds only part of its history,
    and a finding's history line says so. If "Rescan changes" cannot list the changed files of a
-   repository, it rescans that repository in full and says so; it never rescans only part of it.
+   repository (a submodule changed, or a new folder holds its own repository, for example), it
+   rescans that repository in full and says so; it never rescans only part of it.
 
    Other parts of the app still use the git on this computer when it is there: the connected
    repository's branches, commits and pushes, deleting a repository's source from disk, the code
