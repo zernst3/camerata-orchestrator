@@ -22,29 +22,34 @@ fn critical(path: &str, line: usize) -> Finding {
     }
 }
 
+/// The Fix of each held row, by site key, from the one source the package reads
+/// (`FixIndex::fix_id_of`). A rule group with rows in two repositories is in one Fix for each
+/// (#612): each row is named under its own repository's Fix, never the first one.
 #[test]
-fn the_gate_view_names_the_fix_of_each_held_rows_rule_group() {
-    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+fn the_gate_view_names_each_held_rows_own_fix_even_when_its_rule_group_spans_repositories() {
+    let repos = ["acme/app".to_string(), "acme/web".to_string()];
+    let mut report = ScanReport::gated(&repos);
     report.gated = false;
-    report.findings = vec![critical("src/a.rs", 3), critical("src/b.rs", 9)];
+    let mut web = critical("src/b.rs", 9);
+    web.repo = "acme/web".to_string();
+    report.findings = vec![critical("src/a.rs", 3), web];
     let sealed = report.seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
     let view = holds::gate_holds(&reviewed);
-    assert!(
-        !view.held.is_empty(),
-        "critical rows with no decision are held"
-    );
-    let tree = sealed.tree.as_ref().expect("a sealed tree");
-    let mut named = 0;
-    for row in &view.held {
-        let want = tree.fix_of(&row.node_id).map(|f| f.node_id());
-        assert_eq!(view.fixes.get(&row.node_id).cloned(), want, "{row:?}");
-        named += usize::from(want.is_some());
+    assert_eq!(view.held.len(), 2, "both critical rows are held: {view:?}");
+    let index = crate::review_tree::FixIndex::new(sealed.tree.as_ref(), &sealed.findings);
+    let mut fixes = Vec::new();
+    for f in &sealed.findings {
+        let want = format!("fix:{}", index.fix_id_of(f));
+        assert_eq!(
+            view.fixes.get(&f.site_key),
+            Some(&want),
+            "{}: the row's own Fix",
+            f.repo
+        );
+        fixes.push(want);
     }
-    assert!(
-        named > 0,
-        "the sealed tree has Fixes, and the view names them: {view:?}"
-    );
+    assert_ne!(fixes[0], fixes[1], "one Fix per repository (#612)");
 }
 
 /// #696: the gate view names the library rule a held row was fitted to (the counted rule, read
@@ -82,5 +87,33 @@ fn the_gate_view_names_the_counted_rule_of_a_fitted_held_row() {
         view.fitted_rules.len(),
         1,
         "a row with no fit is not listed"
+    );
+}
+
+/// #582: a run that did not complete is refused as a client package whatever its rows; the gate
+/// view carries why, so the panel can say so in one line. A complete run carries nothing.
+#[test]
+fn the_gate_view_says_why_a_run_did_not_complete() {
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    report.findings = vec![critical("src/a.rs", 3)];
+    let complete = report.clone().seal();
+    let view = holds::gate_holds(&crate::report_export::ReviewedReport::unreviewed(
+        &complete,
+        &HashMap::new(),
+    ));
+    assert!(view.incomplete_run.is_empty(), "{:?}", view.incomplete_run);
+    report.ai_error = Some("the provider stopped answering".to_string());
+    let stopped = report.seal();
+    let view = holds::gate_holds(&crate::report_export::ReviewedReport::unreviewed(
+        &stopped,
+        &HashMap::new(),
+    ));
+    assert!(
+        view.incomplete_run
+            .iter()
+            .any(|r| r.contains("the provider stopped answering")),
+        "{:?}",
+        view.incomplete_run
     );
 }

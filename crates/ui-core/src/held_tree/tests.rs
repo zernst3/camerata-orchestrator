@@ -127,9 +127,11 @@ fn gate() -> ExportGateView {
                 HoldReason::EvidenceUnverified,
             ),
         ],
+        // By site key (#612): k1 and k2 in rule group 0, k3 in rule group 1, all one Fix.
         fixes: [
-            ("sub:SEC-1/0".to_string(), "fix:aaaaaaaaaaaa".to_string()),
-            ("sub:SEC-1/1".to_string(), "fix:aaaaaaaaaaaa".to_string()),
+            ("k1".to_string(), "fix:aaaaaaaaaaaa".to_string()),
+            ("k2".to_string(), "fix:aaaaaaaaaaaa".to_string()),
+            ("k3".to_string(), "fix:aaaaaaaaaaaa".to_string()),
         ]
         .into(),
         ..ExportGateView::default()
@@ -137,48 +139,60 @@ fn gate() -> ExportGateView {
 }
 
 #[test]
-fn held_rows_are_one_tree_area_rule_rule_group_fix_place_row_with_counts() {
+fn held_rows_are_one_tree_area_fix_rule_group_place_row_with_counts() {
     let t = held_tree(&gate(), &tree());
     let areas: Vec<(&str, usize)> = t.iter().map(|n| (n.label.as_str(), n.count)).collect();
     assert_eq!(areas, [("Security", 4), (NOT_PLACED, 1)]);
     let security = &t[0];
     assert_eq!(security.level, HeldLevel::Area);
-    let rules: Vec<(&str, usize)> = security
+    // Under the Area, the Fixes, most held first: the Fix of three rows, then "No Fix" (the .env
+    // row, whose rule group is in no Fix).
+    let fixes: Vec<(&str, usize)> = security
         .children
         .iter()
         .map(|n| (n.label.as_str(), n.count))
         .collect();
-    assert_eq!(rules, [("SEC-1: Raw SQL", 3), ("SEC-2: Secrets", 1)]);
-    let groups = &security.children[0].children;
-    assert_eq!(groups.len(), 2);
-    assert_eq!(groups[0].level, HeldLevel::RuleGroup);
-    assert_eq!(
-        (groups[0].label.as_str(), groups[0].count),
-        ("Query helpers", 2)
-    );
-    let fix = &groups[0].children[0];
+    assert_eq!(fixes, [("Fix aaaaaaaaaaaa", 3), (NO_FIX, 1)]);
+    let fix = &security.children[0];
     assert_eq!(fix.level, HeldLevel::Fix);
-    assert_eq!((fix.label.as_str(), fix.count), ("Fix aaaaaaaaaaaa", 2));
-    let place = &fix.children[0];
+    assert_eq!(
+        fix.door,
+        Some(Door::Node {
+            id: "sub:SEC-1/0".to_string()
+        }),
+        "Open Fix lands on its first rule group in the review tree"
+    );
+    let groups: Vec<(&str, usize)> = fix
+        .children
+        .iter()
+        .map(|n| (n.label.as_str(), n.count))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("Query helpers (SEC-1: Raw SQL)", 2),
+            ("Report builders (SEC-1: Raw SQL)", 1)
+        ]
+    );
+    let place = &fix.children[0].children[0];
     assert_eq!(place.level, HeldLevel::Place);
     assert_eq!((place.label.as_str(), place.count), ("src/db.rs:10", 2));
-    assert_eq!(place.children.len(), 2, "two rows at the place");
+    assert_eq!(place.children.len(), 2, "rows stay grouped by place");
     assert!(place
         .children
         .iter()
         .all(|r| r.level == HeldLevel::Row && r.count == 1));
     // The twice-refused row is one row naming both reasons.
-    let report = &groups[1].children[0].children[0].children;
+    let report = &fix.children[1].children[0].children;
     assert_eq!(report.len(), 1);
     assert!(
         report[0].reason.contains("evidence unverified"),
         "{}",
         report[0].reason
     );
-    // A rule group in no Fix, and a whole file.
-    let secrets = &security.children[1].children[0].children[0];
-    assert_eq!(secrets.label, NO_FIX);
-    assert_eq!(secrets.children[0].label, ".env (whole file)");
+    // A whole file.
+    let no_fix = &security.children[1];
+    assert_eq!(no_fix.children[0].children[0].label, ".env (whole file)");
     // The count at the top is every held row once.
     assert_eq!(t.iter().map(|n| n.count).sum::<usize>(), 5);
     assert_eq!(security.count_text(), "4 held");
@@ -281,4 +295,179 @@ fn a_fitted_row_is_named_by_its_counted_rule() {
     assert!(!path.contains(&"AI-0042"), "{path:?}");
     let (_, k1) = rows.iter().find(|(_, r)| r.id == "k1").unwrap();
     assert_eq!(k1.label, "SEC-1", "a row with no fit keeps its own rule");
+}
+
+// ── Round 2: the PO's order (Area, Fix, Rule group, place, rows), counts never partial ──────
+
+/// Every node of `level` anywhere in `nodes`.
+fn all_at<'a>(nodes: &'a [HeldNode], level: HeldLevel, out: &mut Vec<&'a HeldNode>) {
+    for n in nodes {
+        if n.level == level {
+            out.push(n);
+        }
+        all_at(&n.children, level, out);
+    }
+}
+
+fn two_area_tree() -> TreeView {
+    let mut t = tree();
+    t.nodes
+        .push(node("cat:data", TreeLevel::Category, None, "Data"));
+    t.nodes.push(node(
+        "rule:DATA-1",
+        TreeLevel::Rule,
+        Some("cat:data"),
+        "DATA-1: Unbounded query",
+    ));
+    t.nodes.push(node(
+        "sub:DATA-1/0",
+        TreeLevel::Subgroup,
+        Some("rule:DATA-1"),
+        "Report queries",
+    ));
+    t
+}
+
+/// A Fix that covers two rule groups is ONE node with the summed count, directly under its Area,
+/// and its rule groups sit under it.
+#[test]
+fn a_fix_across_two_rule_groups_shows_once_with_the_summed_count() {
+    let mut g = gate();
+    g.fixes = [
+        ("k1", "fix:aaaaaaaaaaaa"),
+        ("k2", "fix:aaaaaaaaaaaa"),
+        ("k3", "fix:aaaaaaaaaaaa"),
+    ]
+    .into_iter()
+    .map(|(k, f)| (k.to_string(), f.to_string()))
+    .collect();
+    let t = held_tree(&g, &tree());
+    let mut fixes = Vec::new();
+    all_at(&t, HeldLevel::Fix, &mut fixes);
+    let ours: Vec<&&HeldNode> = fixes
+        .iter()
+        .filter(|f| f.label == "Fix aaaaaaaaaaaa")
+        .collect();
+    assert_eq!(ours.len(), 1, "the Fix shows once: {t:#?}");
+    assert_eq!(ours[0].count, 3, "with every held row of both rule groups");
+    let security = t.iter().find(|a| a.label == "Security").unwrap();
+    assert!(
+        security
+            .children
+            .iter()
+            .any(|c| c.level == HeldLevel::Fix && c.label == "Fix aaaaaaaaaaaa"),
+        "the Fix sits right under its Area: {security:#?}"
+    );
+    let groups: Vec<&str> = ours[0].children.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(groups.len(), 2, "its two rule groups under it: {groups:?}");
+}
+
+/// A Fix with places in two Areas shows ONCE, under the Area of its first place, and names the
+/// other Area; its count is never split.
+#[test]
+fn a_fix_across_two_areas_shows_once_under_its_first_places_area() {
+    let mut g = gate();
+    g.held.push(held(
+        "k8",
+        "DATA-1",
+        "sub:DATA-1/0",
+        "src/report.rs",
+        40,
+        HoldReason::JunkContent,
+    ));
+    g.fixes = [("k3", "fix:bbbbbbbbbbbb"), ("k8", "fix:bbbbbbbbbbbb")]
+        .into_iter()
+        .map(|(k, f)| (k.to_string(), f.to_string()))
+        .collect();
+    let t = held_tree(&g, &two_area_tree());
+    let mut fixes = Vec::new();
+    all_at(&t, HeldLevel::Fix, &mut fixes);
+    let ours: Vec<&&HeldNode> = fixes
+        .iter()
+        .filter(|f| f.label == "Fix bbbbbbbbbbbb")
+        .collect();
+    assert_eq!(ours.len(), 1, "the Fix shows once: {t:#?}");
+    assert_eq!(ours[0].count, 2, "the count is never partial");
+    // Its first place is src/report.rs:4 (Security), before src/report.rs:40 (Data).
+    let security = t.iter().find(|a| a.label == "Security").unwrap();
+    assert!(security
+        .children
+        .iter()
+        .any(|c| c.label == "Fix bbbbbbbbbbbb"));
+    // The Data row is counted with its Fix, under Security; no other Area lists the Fix, and the
+    // Fix names the other Area it reaches.
+    assert!(
+        t.iter()
+            .filter(|a| a.label != "Security")
+            .all(|a| !a.children.iter().any(|c| c.label == "Fix bbbbbbbbbbbb")),
+        "{t:#?}"
+    );
+    assert_eq!(
+        ours[0].also_areas,
+        ["Data"],
+        "the other Area is named on the Fix"
+    );
+}
+
+/// What else blocks the export is in the tree too: a group decision missing records, and a rule
+/// split between options with no ruling.
+#[test]
+fn group_decisions_missing_records_and_split_rules_are_in_the_tree() {
+    let mut g = gate();
+    g.node_decisions_missing_members = vec![camerata_api_types::review_view::NodeDecisionGap {
+        decision_id: "dec-000004".to_string(),
+        node_id: "sub:SEC-1/0".to_string(),
+        missing: vec!["k1".to_string(), "k2".to_string()],
+    }];
+    g.split_rules = vec![camerata_api_types::review_view::SplitRuleHold {
+        repo: "acme/app".to_string(),
+        rule_id: "API-VERSIONING-1".to_string(),
+    }];
+    let t = held_tree(&g, &tree());
+    let text = format!("{t:?}");
+    assert!(text.contains("no record for 2 places"), "{text}");
+    assert!(text.contains("API-VERSIONING-1"), "{text}");
+}
+
+/// At the scale of a large run (the 30,000 site fixture, every row held), the tree is built in
+/// time linear in the rows: well under a second even in a debug build. The old builder scanned
+/// every row it had placed for each new one, which is quadratic.
+#[test]
+fn the_tree_of_thirty_thousand_held_rows_is_built_quickly() {
+    let ds = crate::test_support::review_fixtures::dataset_30k();
+    let gate = ExportGateView {
+        held: ds
+            .rows
+            .iter()
+            .map(|r| HeldRow {
+                key: r.site_key.clone(),
+                path: r.path.clone(),
+                line: r.line,
+                rule_id: r.rule_id.clone(),
+                reason: HoldReason::CriticalWithoutDecision,
+                detail: String::new(),
+                node_id: r.group_path.get(2).cloned().unwrap_or_default(),
+            })
+            .collect(),
+        fixes: ds
+            .rows
+            .iter()
+            .filter(|r| !r.fix_id.is_empty())
+            .map(|r| (r.site_key.clone(), r.fix_id.clone()))
+            .collect(),
+        ..ExportGateView::default()
+    };
+    assert!(gate.held.len() >= 30_000, "{}", gate.held.len());
+    let start = std::time::Instant::now();
+    let t = held_tree(&gate, &ds.tree);
+    let took = start.elapsed();
+    assert_eq!(
+        t.iter().map(|a| a.count).sum::<usize>(),
+        gate.held.len(),
+        "every row once"
+    );
+    assert!(
+        took < std::time::Duration::from_millis(1500),
+        "30,000 held rows took {took:?}"
+    );
 }

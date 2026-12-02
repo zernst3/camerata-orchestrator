@@ -318,38 +318,45 @@ pub fn gate_holds_with_shown(
         }
     }
 
-    // The Fix of each held row's rule group, so the panel lists held work Fix by Fix (#613).
-    let fixes: std::collections::BTreeMap<String, String> = reviewed
-        .report()
-        .tree
-        .as_ref()
-        .map(|tree| {
-            rows.iter()
-                .chain(&merged_without_decision)
-                .filter_map(|r| {
-                    let fix = tree.fix_of(&r.node_id)?;
-                    Some((r.node_id.clone(), fix.node_id()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    // The counted rule of each held row fitted to a library rule (#616, #696), from the one source
-    // every surface reads (`rule_fit::fitted_rule`), so the panel names the row by it.
-    let fitted_rules: std::collections::BTreeMap<String, String> = {
-        let held: std::collections::HashSet<&str> = rows
-            .iter()
-            .chain(&merged_without_decision)
-            .map(|r| r.key.as_str())
-            .collect();
-        findings
-            .iter()
-            .filter(|f| held.contains(f.site_key.as_str()))
-            .filter_map(|f| {
-                crate::rule_fit::fitted_rule(f).map(|r| (f.site_key.clone(), r.to_string()))
+    // What the panel names each held row by (#613), from the sources the package reads: its own
+    // Fix (`FixIndex::fix_id_of`, by row, so a rule group split by repository under #612 names the
+    // row's repository's Fix), and the library rule it was fitted to (`rule_fit::fitted_rule`,
+    // #616, #696). Read over the kept rows and the rows the engine threw out (an Engine Check No
+    // on a thrown-out row is held too).
+    let held_keys: std::collections::HashSet<&str> = rows
+        .iter()
+        .chain(&merged_without_decision)
+        .map(|r| r.key.as_str())
+        .collect();
+    let held_findings: Vec<&Finding> = findings
+        .iter()
+        .chain(discarded.iter())
+        .filter(|f| held_keys.contains(f.site_key.as_str()))
+        .collect();
+    let fix_index = crate::review_tree::FixIndex::new(reviewed.report().tree.as_ref(), findings);
+    let fixes: std::collections::BTreeMap<String, String> = held_findings
+        .iter()
+        .filter_map(|f| {
+            let id = fix_index.fix_id_of(f);
+            (!id.is_empty()).then(|| {
+                (
+                    f.site_key.clone(),
+                    format!("{}{id}", crate::review_tree::FIX_PREFIX),
+                )
             })
-            .collect()
-    };
+        })
+        .collect();
+    let fitted_rules: std::collections::BTreeMap<String, String> = held_findings
+        .iter()
+        .filter_map(|f| {
+            crate::rule_fit::fitted_rule(f).map(|r| (f.site_key.clone(), r.to_string()))
+        })
+        .collect();
+    // A run that did not complete is refused as a client package whatever its rows (#582): the
+    // panel says so in one line.
+    let incomplete_run = reviewed.report().incomplete_reasons();
     ExportGateView {
+        incomplete_run,
         fitted_rules,
         fixes,
         held: rows,

@@ -1786,11 +1786,12 @@ fn assemble(
         needs_own_decision: Vec::new(),
         corpus_problem: None,
         fitted_rules: Default::default(),
-        // The Fix of each held row's rule group, as the server sends it (#613).
+        incomplete_run: Vec::new(),
+        // The Fix of each held row, by site key, as the server sends it (#613).
         fixes: held_rows
             .iter()
             .filter(|r| !r.fix_id.is_empty())
-            .filter_map(|r| Some((r.group_path.get(2)?.clone(), r.fix_id.clone())))
+            .map(|r| (r.site_key.clone(), r.fix_id.clone()))
             .collect(),
     };
 
