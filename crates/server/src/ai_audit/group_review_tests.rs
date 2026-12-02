@@ -3498,12 +3498,14 @@ async fn a_group_reviewer_that_does_not_start_still_leaves_the_tree_and_its_ledg
     let controls = crate::cost_cap::RunControls::default();
     let rules = vec![(SQL.to_string(), "Never concatenate SQL.".to_string())];
     let mut report = report_of(&[(SQL, 3)]);
+    // A part that failed after its retries holds the reviewer back (a clone check part whose
+    // reply could not be read no longer does: a recheck redoes it).
     report.failed_passes.push(crate::ai_audit::FailedPass {
         repo: "acme/app".to_string(),
-        pass: "clone-candidate judgment".to_string(),
-        reason: "the clone judge's reply could not be read".to_string(),
+        pass: "fix stage".to_string(),
+        reason: "Anthropic API HTTP 529: overloaded".to_string(),
         files_not_reviewed: 0,
-        class: crate::ai_audit::FailureClass::Content,
+        class: crate::ai_audit::FailureClass::Transport,
         files: Vec::new(),
         attempts: Vec::new(),
         scope_note: false,
