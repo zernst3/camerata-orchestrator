@@ -1771,7 +1771,9 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   reached").
 - **Once a run is incomplete or stopped, no later stage starts.** The group reviewer and the
   possible-duplicate check read every repository at once, so they wait until every repository's
-  finder and fix text are complete; a resume runs them once, over all of them. **After an outage
+  finder and fix text are complete; a resume runs them once, over all of them. Two failures do
+  not hold them back, because `--recheck-saved` finishes them later: a rule fit judge call that
+  failed (not an outage) and a clone check part whose reply could not be read. **After an outage
   stop nothing is exported**, not even with `--internal`: the run is saved, the command exits 6 and
   says "nothing exported", and `--resume` finishes it. This holds wherever the stop comes, the group
   review and the possible-duplicate check included. Nothing else runs after the stop either: the

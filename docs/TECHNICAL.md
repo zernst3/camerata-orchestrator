@@ -4556,7 +4556,13 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
 * Once the run is incomplete or stopped, no run-wide stage starts
   (`ScanReport::cross_repo_stage_refusal`): the group reviewer and the possible-duplicate check
   refuse unless every repository's finder and fix text are complete, and so does the rule fit judge
-  (`rule_fit::judge::fit_invented_rules_in_scan`; a recheck calls the judge directly). After an
+  (`rule_fit::judge::fit_invented_rules_in_scan`; a recheck calls the judge directly). Two failed
+  parts do not hold these stages back, because a recheck of the saved run redoes them and they
+  are not missing work of a repository (`onboard::is_redone_by_a_recheck`): a rule fit judge call
+  that failed without stopping the run, and a clone check part whose reply could not be used.
+  Held back by them, the stages would never run and a recheck could finish the run without them.
+  A group reviewer that does not start is a failed part of its own, `group review`, of the class
+  of what held it back, so the run stays incomplete until a resume runs it. After an
   outage stop no export is written at all, `--internal` included (issue #582): the pipeline
   saves the run as incomplete before the export phase and returns an outcome with nothing exported
   (`export_zip_bytes` 0, the summary says "nothing exported"), exit 6; a client run is refused as
