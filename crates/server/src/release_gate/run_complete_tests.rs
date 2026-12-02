@@ -20,7 +20,7 @@ use crate::report_export::{build_report_json, render_data_json, RunIncomplete};
 const STEM: &str = "acme-inspection";
 const STAND_IN_PDF: &[u8] = b"%PDF-1.7 stand-in for the gate tests";
 
-fn failed(class: FailureClass) -> FailedPass {
+pub(super) fn failed(class: FailureClass) -> FailedPass {
     FailedPass {
         repo: "acme/portal".to_string(),
         pass: "audit pass[rust] 1/2 \u{b7} rules 1/1".to_string(),
@@ -40,7 +40,7 @@ fn incomplete_report() -> crate::onboard::ScanReport {
 }
 
 /// A package from `report` and `options` through the production assembly, around a stand-in PDF.
-fn package_from(
+pub(super) fn package_from(
     report: crate::onboard::ScanReport,
     options: &ReportOptions,
 ) -> anyhow::Result<ProductPackage> {
@@ -65,7 +65,7 @@ pub(super) fn internal_incomplete_package() -> ProductPackage {
     package_from(incomplete_report(), &internal_options()).expect("internal may export")
 }
 
-fn internal_options() -> ReportOptions {
+pub(super) fn internal_options() -> ReportOptions {
     ReportOptions {
         internal: true,
         ..client_options()
@@ -311,5 +311,61 @@ fn the_pdf_template_carries_no_failure_wording_over_the_disclosed_passes() {
             !template.contains(banned),
             "the PDF template prints {banned:?} to a client"
         );
+    }
+}
+
+/// The reason run.json records for an outage stop names the stop's
+/// own cause. A rate limit or a billing refusal is not "could not be reached".
+#[test]
+fn an_outage_stop_reason_names_a_rate_limit_or_billing_stop() {
+    use crate::run_health::{
+        OutageRecord, OutageTrigger, STOP_PHRASE_BILLING, STOP_PHRASE_RATE_LIMIT,
+        STOP_PHRASE_UNREACHABLE,
+    };
+    for (class, detail, phrase) in [
+        (
+            FailureClass::RateLimited,
+            "Anthropic API HTTP 429: rate_limit_error",
+            STOP_PHRASE_RATE_LIMIT,
+        ),
+        (
+            FailureClass::AuthOrBilling,
+            "Anthropic API HTTP 400: Your credit balance is too low to access the Anthropic API",
+            STOP_PHRASE_BILLING,
+        ),
+        (
+            FailureClass::Transport,
+            "3 model calls in a row could not reach the provider",
+            STOP_PHRASE_UNREACHABLE,
+        ),
+    ] {
+        let mut report = scan_report();
+        let trigger = OutageTrigger {
+            class,
+            detail: detail.to_string(),
+            at: "2026-12-01T10:00:00Z".to_string(),
+        };
+        assert_eq!(trigger.phrase(), phrase, "the fixture's own cause");
+        report.ledger.record_outage(OutageRecord {
+            trigger,
+            not_run_passes: Vec::new(),
+            not_run_stages: Vec::new(),
+            repos_not_finished: Vec::new(),
+        });
+        let reasons = report.incomplete_reasons().join("; ");
+        assert!(
+            reasons.contains(&format!("the run stopped because {phrase}")),
+            "the run.json reason does not name the stop's cause {phrase:?}: {reasons}"
+        );
+        if phrase != STOP_PHRASE_UNREACHABLE {
+            assert!(
+                !reasons.contains("could not be reached"),
+                "a {class:?} stop is recorded as an unreachable provider: {reasons}"
+            );
+        }
+        let refusal = report
+            .cross_repo_stage_refusal()
+            .expect("a stopped run refuses");
+        assert!(refusal.contains(phrase), "{refusal}");
     }
 }

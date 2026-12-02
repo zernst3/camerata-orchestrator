@@ -39,7 +39,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub mod finder;
+pub mod operator_stop;
 pub mod plan_only;
+pub use operator_stop::{StopSignal, EXIT_INTERRUPTED, EXIT_TERMINATED};
 pub mod recheck;
 pub use recheck::{
     plan_saved_inspect, recheck_saved_inspect, run_recheck_saved, run_recheck_saved_with_store,
@@ -410,11 +412,12 @@ impl InspectOutcome {
         self.outage.is_some()
     }
 
-    /// The process exit code this outcome calls for: [`EXIT_OUTAGE_STOPPED`] when an outage
-    /// stopped the run, [`EXIT_COST_CAPPED`] when the spend limit did, else 0.
+    /// The process exit code this outcome calls for: [`EXIT_INCOMPLETE_RUN`] when an outage
+    /// stopped the run (the stop reason is in run.json), [`EXIT_COST_CAPPED`] when the spend limit
+    /// did, [`EXIT_INCOMPLETE_RUN`] for any other incomplete run, else 0.
     pub fn exit_code(&self) -> i32 {
         if self.outage_stopped() {
-            EXIT_OUTAGE_STOPPED
+            EXIT_INCOMPLETE_RUN
         } else if self.cost_capped() {
             EXIT_COST_CAPPED
         } else if !self.incomplete_reasons.is_empty() {
@@ -440,24 +443,22 @@ pub const EXIT_RELEASE_BLOCKED: i32 = 3;
 /// refused and nothing is written; an `--internal` export is written, marked incomplete.
 pub const EXIT_COST_CAPPED: i32 = 4;
 
-/// The exit code when the run stopped because the model provider could not be reached (three
-/// transport failures in a row after retries, or one auth or billing failure). Every part that
-/// was never sent is on the ledger as not run with class `outage_stop`, and the run can be
-/// triggered again when the provider is back. A client export is refused for such a run; an
-/// `--internal` export is written, marked INTERNAL INCOMPLETE. Distinct from 3 (release gate
-/// refused) and 4 (spend limit).
-pub const EXIT_OUTAGE_STOPPED: i32 = 5;
-
-/// The exit code when a CLIENT export was refused, or an internal one was marked, because the
-/// run did not complete for a reason other than the two above (a part failed after its retries
-/// and its second try). Nothing was written for a client. Distinct from 3, 4 and 5.
+/// The exit code of an incomplete run that `--resume` finishes ("incomplete, resume me"): a part
+/// failed after its retries and its second try, or the run stopped because the model provider
+/// could not be reached (a dropped connection still down after the whole network wait, three
+/// transport failures in a row, or one auth or billing failure). The stop reason is written in
+/// run.json (`incomplete_reasons`), and every part an outage left unsent is on the ledger as not
+/// run with class `outage_stop`. Nothing was written for a client; an `--internal` export is
+/// written, marked INTERNAL INCOMPLETE. Owner's binding answer (2026-11-30): an outage stop has
+/// no code of its own. Distinct from 3 (release gate refused) and 4 (spend limit).
 pub const EXIT_INCOMPLETE_RUN: i32 = 6;
 
-/// The exit code for an incomplete run: the outage code when an outage stopped it, the spend-limit
-/// code when the limit did, else the plain incomplete code.
+/// The exit code for an incomplete run: the plain incomplete code when an outage stopped it (an
+/// outage outranks the spend limit), the spend-limit code when the limit did, else the plain
+/// incomplete code.
 fn incomplete_exit_code(outage: bool, cost_capped: bool) -> i32 {
     if outage {
-        EXIT_OUTAGE_STOPPED
+        EXIT_INCOMPLETE_RUN
     } else if cost_capped {
         EXIT_COST_CAPPED
     } else {
@@ -480,6 +481,9 @@ pub enum InspectError {
     IncompleteRun(Box<IncompleteRun>),
     /// `--resume` was given a run that is already complete: nothing to do, and it says so.
     AlreadyComplete(String),
+    /// The operator stopped the run (Ctrl+C or SIGTERM, #583): nothing more was sent, the live
+    /// batches were canceled, and `--resume` runs what remains.
+    StoppedByOperator(Box<operator_stop::OperatorStopped>),
 }
 
 /// A client export refused because the run did not complete, with the run's own account.
@@ -512,6 +516,7 @@ impl InspectError {
                 incomplete_exit_code(run.refusal.outage, run.refusal.cost_capped)
             }
             InspectError::AlreadyComplete(_) => 0,
+            InspectError::StoppedByOperator(stopped) => stopped.signal.exit_code(),
         }
     }
 }
@@ -558,6 +563,7 @@ impl std::fmt::Display for InspectError {
                 run.ledger_path.display()
             ),
             InspectError::AlreadyComplete(message) => write!(f, "{message}"),
+            InspectError::StoppedByOperator(stopped) => write!(f, "{stopped}"),
         }
     }
 }
@@ -973,6 +979,7 @@ pub async fn run_inspect_with_key_presence(
         args,
         has_api_key,
         &camerata_server::credentials::MemoryCredentialStore::new(),
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
     )
     .await
 }
@@ -984,8 +991,9 @@ async fn run_inspect_pipeline(
     args: InspectArgs,
     has_api_key: bool,
     creds: &dyn camerata_server::credentials::CredentialStore,
+    control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
-    run_inspect_pipeline_with(
+    run_inspect_pipeline_controlled(
         args,
         has_api_key,
         creds,
@@ -995,6 +1003,7 @@ async fn run_inspect_pipeline(
             preflight_sink: &|text| print!("{text}"),
             tools: None,
         },
+        control,
     )
     .await
 }
@@ -1076,28 +1085,60 @@ pub async fn run_inspect_pipeline_with(
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
 ) -> Result<InspectOutcome, InspectError> {
+    run_inspect_pipeline_controlled(
+        args,
+        has_api_key,
+        creds,
+        seams,
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
+    )
+    .await
+}
+
+/// [`run_inspect_pipeline_with`] on the run control `control`: the handle the operator's stop
+/// ([`operator_stop::run_stoppable`]) holds, carried into the run's model seam so a stop reaches
+/// every send and every live batch.
+pub async fn run_inspect_pipeline_controlled(
+    args: InspectArgs,
+    has_api_key: bool,
+    creds: &dyn camerata_server::credentials::CredentialStore,
+    seams: Seams<'_>,
+    control: Arc<camerata_server::operator_stop::RunControl>,
+) -> Result<InspectOutcome, InspectError> {
     // Boxed: the pipeline is one very large future, and callers (a test thread, the command line)
     // hold this one on a small stack. The box keeps theirs a pointer.
-    Box::pin(run_inspect_pipeline_as(
+    // The pipeline is boxed before it is handed on, so only the box moves.
+    let pipeline = Box::pin(run_inspect_pipeline_as(
         args,
         has_api_key,
         creds,
         seams,
         false,
+        control.clone(),
+    ));
+    let out = Box::pin(camerata_server::operator_stop::with_run_control(
+        control.clone(),
+        pipeline,
     ))
-    .await
+    .await;
+    // The run's folder is let go when the pipeline ends, whoever still holds the control, so a
+    // resume (even in this same process) can open it.
+    control.release_store();
+    out
 }
 
 /// The one pipeline, as a new run or a resume (`rerun` false) or as a rerun of a saved run's
 /// deterministic stages on this build (`rerun` true, #588). A rerun is a resume whose model seam
 /// has no client behind it: every stage runs again from the saved inputs, every model reply comes
-/// from the run's store, and a reply the store does not hold refuses the whole rerun.
+/// from the run's store, and a reply the store does not hold refuses the whole rerun. `control`
+/// is the run's stop handle (#583).
 async fn run_inspect_pipeline_as(
     args: InspectArgs,
     has_api_key: bool,
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
     rerun: bool,
+    control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
     validate_args(&args, has_api_key)?;
     let mut controls = args.run_controls()?;
@@ -1130,6 +1171,8 @@ async fn run_inspect_pipeline_as(
     }
     write_start_warnings(&mut std::io::stderr(), &warnings);
     let (manifest_path, ledger_file) = args.state_paths();
+    // The operator's stop records itself in the failure report beside this ledger.
+    control.set_ledger_file(ledger_file.clone());
     // A multi-repo run's one cache and one ledger cover several folders; record which, so that
     // deleting any one of them can find and remove the files (see `project_files_covering`).
     // Written before anything is spent: a cache that deletion could not find must not exist.
@@ -1606,13 +1649,20 @@ async fn run_inspect_pipeline_as(
                 ))
             }
         };
-    let journaled = store
-        .as_ref()
-        .map(|s| camerata_server::run_store::journal::wrap(base, s.clone()));
-    let model_seam: &dyn camerata_server::llm::LlmPort = match &journaled {
-        Some(j) => j.as_ref(),
-        None => base,
+    // The run's seam: journaled into the run folder, and with the long network wait around every
+    // send, so a short blip costs minutes and not the run (#582). The app builds its seam with the
+    // same function. A rerun's store-only seam has no network behind it, so it never waits.
+    let run_seam: Option<Box<dyn camerata_server::llm::LlmPort + '_>> = if store_only_seam.is_some()
+    {
+        camerata_server::network_wait::rerun_model_seam(base, store.clone())
+    } else {
+        Some(camerata_server::network_wait::run_model_seam(
+            base,
+            store.clone(),
+            control.clone(),
+        ))
     };
+    let model_seam: &dyn camerata_server::llm::LlmPort = run_seam.as_deref().unwrap_or(base);
     // The agent finder's setup: one value, built once here and carried into the audit. The run
     // builds the agent from it on its own shared meter. A test that already stands an agent in
     // (`with_agent_override`) keeps its own. A missing key stops the run before the first call.
@@ -1632,13 +1682,16 @@ async fn run_inspect_pipeline_as(
     };
     let no_chosen_options: HashMap<String, String> = HashMap::new();
     let (mut report, manifest) = {
+        // Every layer is boxed from the inside out: a future built by value inside another is
+        // copied through each wrapper's poll frame, and a debug build keeps a slot for every copy,
+        // so the audit boxed only on the outside overflowed a 2 MiB thread stack.
         let audit = Box::pin(camerata_server::checkpoint::with_rerun_scope(
             rerun,
             camerata_server::checkpoint::with_run_checkpoints(
                 store.as_ref().map(|s| s.checkpoint_dir()),
                 camerata_server::prompt_frame::with_seed(
                     token_seed,
-                    camerata_server::onboard::audit_repos_with_llm_controlled(
+                    Box::pin(camerata_server::onboard::audit_repos_with_llm_controlled(
                         model_seam,
                         &sources,
                         &selected,
@@ -1658,7 +1711,7 @@ async fn run_inspect_pipeline_as(
                         corpus.as_ref(),
                         &no_chosen_options,
                         controls.clone(),
-                    ),
+                    )),
                 ),
             ),
         ));
@@ -1708,7 +1761,7 @@ async fn run_inspect_pipeline_as(
     camerata_server::runtime_audit::run_runtime_audit(&mut report, &sources, &controls.scope).await;
     let dep_audit_rows_in = report.findings.len();
     let mut osv_runs: Vec<camerata_server::vuln_intel::OsvRun> = Vec::new();
-    for (spec, dir) in &sources {
+    for (spec, dir) in camerata_server::dep_audit::sources_to_audit(&mut report, &sources) {
         let (dep_findings, dep_note, dep_files) = camerata_server::dep_audit::run_dep_audit_listed(
             spec,
             dir,
@@ -1772,47 +1825,56 @@ async fn run_inspect_pipeline_as(
             rerun,
             camerata_server::checkpoint::with_run_checkpoints(
                 store.as_ref().map(|s| s.checkpoint_dir()),
-                camerata_server::prompt_frame::with_seed(token_seed, async {
-                    // Rule fit (#616), before the group reviewer so a fitted finding is read with
-                    // its library rule's group. A failed judge call is a failed part, and an id left
-                    // not judged holds the run until a recheck has had it judged.
-                    camerata_server::rule_fit::judge::fit_invented_rules(
-                        &mut report,
-                        model_seam,
-                        &controls,
-                        corpus.as_ref(),
-                        &selected,
-                        llm_backend == camerata_server::llm::Backend::Cli,
-                        batch,
-                        None,
-                        None,
-                    )
-                    .await;
-                    camerata_server::ai_audit::group_review::review_scan_report(
-                        &mut report,
-                        model_seam,
-                        &controls,
-                        &rules,
-                        llm_backend == camerata_server::llm::Backend::Cli,
-                        batch,
-                        None,
-                        None,
-                        corpus.as_ref(),
-                    )
-                    .await;
-                    // The possible-duplicate check reads the Fix ids the group reviewer just
-                    // made; a failure of it is a note, never a failed part.
-                    camerata_server::possible_duplicate::check::check_possible_duplicates(
-                        &mut report,
-                        model_seam,
-                        &controls,
-                        llm_backend == camerata_server::llm::Backend::Cli,
-                        batch,
-                        None,
-                        None,
-                    )
-                    .await;
-                }),
+                // Boxed from the inside out, as the audit is: each stage future is copied through
+                // every wrapper's poll frame otherwise.
+                camerata_server::prompt_frame::with_seed(
+                    token_seed,
+                    Box::pin(async {
+                        // Rule fit (#616), before the group reviewer so a fitted finding is read
+                        // with its library rule's group. A failed judge call is a failed part, and
+                        // an id left not judged holds the run until a recheck has had it judged.
+                        Box::pin(
+                            camerata_server::rule_fit::judge::fit_invented_rules_in_scan(
+                                &mut report,
+                                model_seam,
+                                &controls,
+                                corpus.as_ref(),
+                                &selected,
+                                llm_backend == camerata_server::llm::Backend::Cli,
+                                batch,
+                                None,
+                                None,
+                            ),
+                        )
+                        .await;
+                        Box::pin(camerata_server::ai_audit::group_review::review_scan_report(
+                            &mut report,
+                            model_seam,
+                            &controls,
+                            &rules,
+                            llm_backend == camerata_server::llm::Backend::Cli,
+                            batch,
+                            None,
+                            None,
+                            corpus.as_ref(),
+                        ))
+                        .await;
+                        // The possible-duplicate check reads the Fix ids the group reviewer just
+                        // made; a failure of it is a note, never a failed part.
+                        Box::pin(
+                            camerata_server::possible_duplicate::check::check_possible_duplicates(
+                                &mut report,
+                                model_seam,
+                                &controls,
+                                llm_backend == camerata_server::llm::Backend::Cli,
+                                batch,
+                                None,
+                                None,
+                            ),
+                        )
+                        .await;
+                    }),
+                ),
             ),
         )
         .await;
@@ -1991,6 +2053,64 @@ async fn run_inspect_pipeline_as(
         } else {
             ledger_summary
         };
+
+    // ── After the operator's stop, nothing is exported (#583) ───────────────────────────
+    // The command line's stop keeps the run polled for up to `STOP_DRAIN` (7 s) so a batch submit
+    // on its way is canceled. A run can finish inside that window: it must
+    // write no export, internal or for a client, because the operator stopped it. The run is
+    // saved as incomplete and `--resume` finishes it.
+    if control.is_stopped() {
+        let _ = finish_run(
+            store.as_ref(),
+            &report,
+            false,
+            ExportRefusal::Other(
+                "the operator stopped the run, so nothing was exported".to_string(),
+            ),
+        );
+        return Err(InspectError::Failed(
+            "the operator stopped the run before its export; nothing was exported".to_string(),
+        ));
+    }
+
+    // ── After an outage stop, nothing is exported (#582) ─────────────────────────────────
+    // Issue #582: once the outage stop fires, no later stage runs, the export included, and no
+    // ruling allows an `--internal` one. The run is saved as incomplete with
+    // the stop reason, nothing is written, and the outcome says so: an outage-stopped outcome
+    // never has an export (`InspectOutcome::export_zip_bytes` is 0). It exits 6 and `--resume`
+    // finishes it. A client run is refused below as before (exit 6, nothing written).
+    if report.ledger.is_outage_stopped() && !args.client_engagement {
+        let run_notes = finish_run(
+            store.as_ref(),
+            &report,
+            false,
+            ExportRefusal::Other(
+                "the run stopped because the model provider could not be reached, so nothing \
+                 was exported"
+                    .to_string(),
+            ),
+        );
+        return Ok(InspectOutcome {
+            export_path: args.export,
+            export_zip_bytes: 0,
+            backend: args.backend,
+            batch,
+            actual_usage: report.actual_usage.clone(),
+            findings_count: report.findings.len(),
+            ledger_summary,
+            ledger_path: ledger_file,
+            release_gate: "release gate: not run (nothing was exported)".to_string(),
+            stage_telemetry: report.ledger.stage_telemetry().cloned(),
+            preflight: preflight_text,
+            efficiency: controls.efficiency,
+            cost_cap: report.ledger.cost_cap().cloned(),
+            outage: report.ledger.outage().cloned(),
+            incomplete_reasons: report.incomplete_reasons(),
+            failure_lines,
+            run_id,
+            run_notes,
+        });
+    }
 
     // ── Phase 5: export — the exact `export_product` HTTP handler's assembly ───────────
     // The rules the package carries are the run's own snapshot, read back from the run's folder
@@ -2342,20 +2462,24 @@ pub async fn run_resume(
 ) -> Result<InspectOutcome, InspectError> {
     let store = &camerata_server::credentials::KeyringCredentialStore;
     let has_api_key = api_key_present(store);
-    resume_inspect(
-        run,
-        repos,
-        export,
-        max_cost_usd,
-        has_api_key,
-        store,
-        Seams {
-            resume: None,
-            llm: None,
-            preflight_sink: &|text| print!("{text}"),
-            tools: None,
-        },
-    )
+    // Ctrl+C and SIGTERM stop the resume as they stop a run (#583).
+    operator_stop::run_stoppable(operator_stop::spawn_stop_listener(), |control| {
+        resume_inspect_controlled(
+            run,
+            repos,
+            export,
+            max_cost_usd,
+            has_api_key,
+            store,
+            Seams {
+                resume: None,
+                llm: None,
+                preflight_sink: &|text| print!("{text}"),
+                tools: None,
+            },
+            control,
+        )
+    })
     .await
 }
 
@@ -2370,6 +2494,31 @@ pub async fn resume_inspect(
     has_api_key: bool,
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
+) -> Result<InspectOutcome, InspectError> {
+    resume_inspect_controlled(
+        run,
+        repos,
+        export,
+        max_cost_usd,
+        has_api_key,
+        creds,
+        seams,
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
+    )
+    .await
+}
+
+/// [`resume_inspect`] on the run control `control` (see [`run_inspect_pipeline_controlled`]).
+#[allow(clippy::too_many_arguments)]
+pub async fn resume_inspect_controlled(
+    run: &str,
+    repos: &[PathBuf],
+    export: Option<PathBuf>,
+    max_cost_usd: Option<f64>,
+    has_api_key: bool,
+    creds: &dyn camerata_server::credentials::CredentialStore,
+    seams: Seams<'_>,
+    control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
     use camerata_server::run_store as rs;
     let project_key = match repos {
@@ -2405,7 +2554,7 @@ pub async fn resume_inspect(
     if seams.llm.is_none() {
         require_api_key_for_client_inspection(args.backend, has_api_key)?;
     }
-    run_inspect_pipeline_with(
+    run_inspect_pipeline_controlled(
         args,
         has_api_key,
         creds,
@@ -2413,6 +2562,7 @@ pub async fn resume_inspect(
             resume: Some(run_id),
             ..seams
         },
+        control,
     )
     .await
 }
@@ -2485,6 +2635,8 @@ pub async fn rerun_deterministic_inspect(
             ..seams
         },
         true,
+        // A rerun makes no model call: there is nothing for an operator's stop to cancel.
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
     ))
     .await
 }
@@ -2795,7 +2947,15 @@ pub fn refuse_unfit_build_for_client(
 /// Settings writes), with `ANTHROPIC_API_KEY` as the fallback, then runs
 /// [`run_inspect_with_store`].
 pub async fn run_inspect(args: InspectArgs) -> Result<InspectOutcome, InspectError> {
-    run_inspect_with_store(args, &camerata_server::credentials::KeyringCredentialStore).await
+    // Ctrl+C and SIGTERM stop the run the way the app's stop does (#583).
+    operator_stop::run_stoppable(operator_stop::spawn_stop_listener(), |control| {
+        run_inspect_with_store_controlled(
+            args,
+            &camerata_server::credentials::KeyringCredentialStore,
+            control,
+        )
+    })
+    .await
 }
 
 /// [`run_inspect`] with the credential store injected (tests pass an in-memory one so nothing
@@ -2808,13 +2968,45 @@ pub async fn run_inspect_with_store(
     args: InspectArgs,
     store: &dyn camerata_server::credentials::CredentialStore,
 ) -> Result<InspectOutcome, InspectError> {
+    run_inspect_with_store_controlled(
+        args,
+        store,
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
+    )
+    .await
+}
+
+/// [`run_inspect_with_store`] on the run control `control`.
+async fn run_inspect_with_store_controlled(
+    args: InspectArgs,
+    store: &dyn camerata_server::credentials::CredentialStore,
+    control: Arc<camerata_server::operator_stop::RunControl>,
+) -> Result<InspectOutcome, InspectError> {
     let has_api_key = api_key_present(store);
     require_api_key_for_client_inspection(args.backend, has_api_key)?;
     refuse_unfit_build_for_client(
         args.client_engagement,
         &camerata_server::run_store::engine_pin::BuildId::current(),
     )?;
-    run_inspect_pipeline(args, has_api_key, store).await
+    run_inspect_pipeline(args, has_api_key, store, control).await
+}
+
+/// The stderr line for a run its outage stop ended: why it stopped, that nothing was exported and
+/// how to resume it.
+pub fn outage_stop_line(outcome: &InspectOutcome) -> String {
+    // The stop record's own reason: a rate limit or a billing refusal is not "could not be
+    // reached".
+    let why = outcome
+        .outage
+        .as_ref()
+        .map_or(camerata_server::run_health::STOP_PHRASE_UNREACHABLE, |o| {
+            o.trigger.phrase()
+        });
+    format!(
+        "camerata inspect: THE RUN STOPPED because {why}. Nothing was exported, internal or for a \
+         client (see the passes listed as NOT RUN above). Resume it when the provider is back \
+         (camerata inspect --resume); the stop reason is in the run's run.json."
+    )
 }
 
 /// Format the final report block `main.rs` prints after a successful run.
@@ -2846,10 +3038,18 @@ pub fn format_outcome_report(outcome: &InspectOutcome) -> String {
         .map(|note| format!("run note: {note}\n"))
         .collect();
     format!(
-        "camerata inspect: wrote {} ({} bytes) — backend: {backend_label}, findings: {}\n\
+        "camerata inspect: {} — backend: {backend_label}, findings: {}\n\
          {}\nintegrity ledger: {}\n{}\nefficiency measures: {}\n{cap}{notes}\n{}{telemetry}",
-        outcome.export_path.display(),
-        outcome.export_zip_bytes,
+        // An outage-stopped run exports nothing (#582).
+        if outcome.outage_stopped() {
+            "nothing exported (the run stopped; resume it to finish)".to_string()
+        } else {
+            format!(
+                "wrote {} ({} bytes)",
+                outcome.export_path.display(),
+                outcome.export_zip_bytes
+            )
+        },
         outcome.findings_count,
         outcome.release_gate,
         outcome.ledger_path.display(),
@@ -2863,8 +3063,8 @@ pub fn format_outcome_report(outcome: &InspectOutcome) -> String {
 fn render_outage(outage: &camerata_server::run_health::OutageRecord) -> String {
     format!(
         "RUN STOPPED: {} ({}). This inspection is INCOMPLETE: {} scan pass(es) and {} stage(s) \
-         were never sent (listed under FAILED PASSES as NOT RUN). Run it again when the provider \
-         is reachable.\n",
+         were never sent (listed under FAILED PASSES as NOT RUN), and nothing was exported. Resume \
+         it when the provider is reachable.\n",
         outage.trigger.detail,
         outage.trigger.class.as_str(),
         outage.not_run_passes.len(),
