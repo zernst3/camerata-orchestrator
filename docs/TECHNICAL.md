@@ -524,9 +524,12 @@ runner's shape (one runner per supported language):
   scripts. Both failures map to `LAYER2-JS-CHECKS-1`.
 - `PythonCheckRunner` — isolates deps in a `.camerata-venv` (`python3 -m venv`),
   installs from the repo's manifest (`pip install -r requirements.txt`, or
-  `pip install -e .` for `pyproject.toml`/`setup.py`), then runs the venv-local
-  `ruff check .` and `pytest`. Failures map to `LAYER2-PY-CHECKS-1`. (A
-  `Pipfile`-only tree fails closed: pipenv is not auto-invoked.)
+  `pip install -e .` for `pyproject.toml`/`setup.py`), then runs Camerata's pinned
+  `ruff check .` (by absolute path, from the provider the server registers with
+  `multilang::set_ruff_provider`, #587) and the venv-local `pytest`. Failures map to
+  `LAYER2-PY-CHECKS-1`. (A `Pipfile`-only tree fails closed: pipenv is not
+  auto-invoked. With no ruff provider, or a ruff that cannot be provisioned, the check
+  fails closed too.)
 - `GoCheckRunner` — `gofmt -l .` (non-empty stdout = unformatted), `go vet
   ./...`, `go test ./...`. Failures map to `LAYER2-GO-CHECKS-1`.
 - `RubyCheckRunner` (manifest `Gemfile`) — `bundle install` + `bundle exec rubocop`
@@ -545,10 +548,13 @@ Python, Go, Ruby, Java, C#). See
 
 **Repo-pinned toolchain.** Linter/test versions come from the REPO's
 lockfile/manifest, never baked into Camerata: `npm run lint` resolves the repo's
-`node_modules` binaries, `ruff`/`pytest` are the venv-local ones, Go and Rust are
+`node_modules` binaries, `pytest` is the venv-local one, Go and Rust are
 pinned by `go.mod` / `rust-toolchain`. The effect is that layer-2 runs the SAME
 toolchain as the repo's CI (layer-4). See
-`docs/decisions/2026-06-21_layer2_repo_pinned_toolchain.md`.
+`docs/decisions/2026-06-21_layer2_repo_pinned_toolchain.md`. The one exception is
+`ruff` (#587, owner ruling): Camerata provisions every scan tool itself, so the
+Python check runs the pinned ruff from the tooling folder, never the venv's or one
+on `PATH`.
 
 **Polyglot composition.** `runner_for_worktree(worktree)` is the single
 injection point the fleet and po-demo use in place of the old hardcoded
@@ -2356,14 +2362,14 @@ Mechanism:
 > indistinguishable from a clean one; and the bundled config loads the parser and
 > every plugin by BARE SPECIFIER, which cannot express either path mistake.
 
-**Auto-provisioning (semgrep and eslint).** `crates/server/src/tool_provisioning.rs`
-auto-provisions semgrep and eslint into `<dirs::data_dir()>/camerata/tooling/` on
-first scan use:
+**Auto-provisioning.** Every preview tool except clippy is provisioned by Camerata
+itself at a pinned, checksummed version (see "Tool provisioning" below for the pins,
+the sources and the tool set). The eslint workspace in detail:
 
-- **semgrep** — requires `python3` on PATH; creates a venv
-  (`<tooling>/semgrep-venv/`), installs via pip. Health probe: `semgrep
+- **semgrep**: a venv made from the pinned CPython (`<tooling>/semgrep-venv/`), pip
+  `--require-hashes` from `assets/semgrep/requirements.txt`. Health probe: `semgrep
   --version` exit 0. Idempotent (probe short-circuits on subsequent calls).
-- **eslint** — requires `npm` on PATH; creates `<tooling>/eslint/` with an exact-version
+- **eslint**: runs on the pinned Node.js; creates `<tooling>/eslint/` with an exact-version
   `package.json` and the committed `assets/eslint/package-lock.json`, and runs
   `npm ci --prefer-offline`, so the whole tree (not just the majors) is the same on every
   machine; installs every package in `ESLINT_NPM_PACKAGES` (exact versions, `eslint`,
@@ -2392,12 +2398,12 @@ The **eslint config** is bundled at
 `crates/server/assets/eslint/camerata.config.mjs` (ESLint v9 flat config; enables
 corpus-cited rules, configures `@typescript-eslint/parser` for TS files).
 
-**Fail-soft when `python3` / `node` is absent.** Provisioning returns
-`Result<PathBuf, ProvisionError>` — never panics. `run_one_tool` maps `Err` to an
-`anyhow::Error` which `run_scan_tools` catches and converts to a `CoverageNote`
-(not a findings row); the scan continues with other tools unaffected. Ruff and
-Clippy are not provisioned (ruff is a common static binary; clippy ships with the
-Rust toolchain).
+**A provisioning failure stops the run.** No tool needs a `python3` or `node` of the
+machine's. Provisioning returns `Result<PathBuf, ProvisionError>` and never panics; a
+failure before the run refuses it before any model call, and a failure mid-run stops
+it (`scan_tools::ToolProvisioningStop`, #582). It is never a coverage note. Clippy is
+the one preview tool not provisioned (it builds with the repository's own Rust
+toolchain).
 
 The `Finding` shape has two `#[serde(default)]` back-compatible fields: `preview:
 bool` and `preview_tool: Option<String>`. A preview finding is **deterministic but
@@ -3657,8 +3663,14 @@ thing:
 
 - **The PDF** is the SUMMARY. It does not need every row, and omitting rows is not
   a PDF fault. `report_export::build_report_json` produces `AuditReportJson`;
-  `compile_pdf` shells `typst compile` over
-  `crates/server/templates/audit_report.typ`. No model call is made in the export
+  `compile_pdf` runs `typst compile` over
+  `crates/server/templates/audit_report.typ`, with the pinned Typst 0.15.0 from the
+  tooling folder by its absolute path and the child `PATH` (#587,
+  `pinned_tools::typst_for_report`), provisioned on first use; never a `typst` on the
+  user's `PATH`. Only a test build (`cfg(test)` or the `test-support` feature, which only
+  dev-dependencies enable) has a fallback: in a cargo test process with no pinned Typst
+  installed the in-process export runs the test machine's own `typst`, because a test may
+  not download. A product build does not contain that branch. No model call is made in the export
   path, so it is deterministic and reproducible. Styling follows the W27 brand guide
   (`docs/design/2026-10-27_pdf-brand-guide.md`): the colour, type and size tokens sit
   at the top of the template. The fonts (Inter for text, JetBrains Mono for code, SIL
@@ -4432,22 +4444,59 @@ call about several findings (detail regeneration and fix generation) resumes fin
 `resume_held`, because the new run need not build the same calls. A rerun (section 6k) reads no
 checkpoint but the finder's.
 
-### Tool provisioning (`tool_provisioning.rs`)
+### Tool provisioning (`pinned_tools.rs`, `tool_provisioning.rs`)
 
-The preview tools (section 6, "Scan-time deterministic preview") are provisioned lazily into
-`<data dir>/camerata/tooling/` and reused. A provisioning failure becomes a coverage note and the scan
-goes on without that tool's findings (never "clean"). What is pinned and what is not:
+Camerata is self-contained (#587): every scan tool, every runtime a tool needs and Typst are
+downloaded on first use into `<data dir>/camerata/tooling/` (`CAMERATA_TOOLING_DIR` overrides it),
+each at a pinned version, checked against a SHA-256 built into Camerata before it is unpacked, and
+started by absolute path with `ToolEnv::child_path` (Camerata's runtime folders, then
+`/usr/bin:/bin:/usr/sbin:/sbin`). Nothing is taken from or added to the user's `PATH`.
 
-| Tool | How it is obtained | Pinned? |
-|---|---|---|
-| `semgrep` | `pip install semgrep` into a private virtualenv | no: whichever version the package index serves on the day it is first needed |
-| `eslint` | `npm ci` against a committed lock file (`ESLINT_NPM_PACKAGES`, `assets/eslint/package-lock.json`), the whole tree is built in a staging folder and published with one atomic rename | yes, exact versions |
-| `osv-scanner` | the one on `PATH`, else the cached copy, else the prebuilt release from the project's GitHub releases page, else `go install` | the version is pinned (`OSV_SCANNER_VERSION`, v1.9.2); the downloaded file is **not** checked against a checksum or a signature |
-| `ruff`, `cargo clippy` | the ones on `PATH`; nothing is downloaded | not under Camerata's control |
+| Component | Version | How it is obtained | Pinned by |
+|---|---|---|---|
+| `ruff` | 0.17.5 | release archive from github.com/astral-sh/ruff | SHA-256 per platform (`pins.rs`) |
+| Node.js (for `eslint`) | v24.22.3 | release archive from nodejs.org/dist | SHA-256 per platform |
+| `eslint` and plugins | 9.39.5 | `npm ci --ignore-scripts` from the embedded `assets/eslint/package-lock.json`, staged and published with one rename | npm integrity hashes in the lockfile |
+| CPython (for `semgrep`) | 3.12.16 (python-build-standalone 20261110) | release archive from github.com/astral-sh/python-build-standalone | SHA-256 per platform |
+| `semgrep` | 1.185.0 | pip `--require-hashes` from `assets/semgrep/requirements.txt` (68 packages), pypi.org | a hash for every package |
+| `osv-scanner` | v1.9.2 | release binary from github.com/google/osv-scanner | SHA-256 per platform |
+| `typst` | 0.15.0 | `.tar.xz` release archive from github.com/typst/typst, unpacked in process (`lzma-rs`) | SHA-256 per platform; typst publishes no checksum file, so each value is the hash of the official download, and the Linux x86_64 one equals the value `scripts/ci-install-typst.sh` already pinned |
+| `cargo clippy` | the machine's | not provisioned: builds with the repository's own Rust toolchain | |
+| `claude` | the machine's | not provisioned: an AI review through Claude Code uses the machine's install and sign-in | |
 
-A provisioner takes a per-tool file lock, so only one runs at a time, and a test process refuses to
-provision into the real tooling folder. Whether to pin semgrep and to verify the osv-scanner download is
-an open decision; until it is made this section and `DATA_HANDLING.md` state the facts above.
+Platforms: macOS arm64, Linux x86_64 and Linux arm64. Intel Macs are refused before any model
+call. **The tool set** (`pinned_tools::required_tool_set`) is derived from the stacks detected and
+the rules selected; Typst is in every inspection's set (the PDF), and `cargo clippy` and `claude`
+are listed as "not provisioned". `camerata inspect --plan-only` and the pre-flight print it under
+`== TOOLS ==` with each component's state (`tool_set_report`, which reads the disk only). The run
+provisions it before its first model call (`provision_tool_set`); a client run that needs a
+component with no build for this machine, or any run whose download or checksum fails, is refused
+before any model call. A provisioning failure mid-run stops the run (#582). The report export
+provisions Typst on first use as well (`pinned_tools::typst_for_report`), and the dev loop's
+Python check runs the pinned ruff through the provider the server's router registers
+(`register_ruff_for_layer2_checks`).
+
+Downloads are HTTPS only, from each artifact's official location only (`fetch::is_official_url`),
+capped at 256 MB. An install goes verify, stage, record, marker, rename, under a per-tool lock; a stale
+staging folder is swept. The record (`.camerata-files.sha256`) holds the SHA-256 of every file the pin
+lists, and `fetch::is_installed` requires each file to still match it (hashes are cached per process
+by path, size and modification time), so a corrupted install is reinstalled, or refused offline,
+never run. A run that finds another run holding a tool's lock prints "Waiting for another Camerata
+run to finish installing <tool>." once. The first-run harness's source
+(`OfficialReleaseSource::for_the_first_run_harness`) exists only in test builds. Every downloaded
+program and package is listed in `docs/THIRD_PARTY_NOTICES.md`, which
+`pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements. `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and
+a cargo test process can neither reach the official fetcher nor provision into the real tooling
+folder (`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve
+fake archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
+`camerata` binary reads offline (with a copy of the test machine's Typst, so its PDFs are real).
+
+**Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
+utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean
+container inspection" (`scripts/ci-clean-container-inspection.sh`) runs it in a bare `ubuntu:24.04`
+image with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
+release installed through its real pin. The real first-run download and checksum check is the
+on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
 ### The engine finder (`ai_audit::audit_repo`, `audit_run.rs`)
 

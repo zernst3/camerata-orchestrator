@@ -304,6 +304,8 @@ async fn real_run(repos: &[(&Path, &str)]) -> RealRun {
     let out = tempfile::tempdir().unwrap();
     let export = out.path().join("inspect.zip");
     let recorder = Arc::new(Recorder::default());
+    // The run's tools come from a fixture source, so nothing is downloaded (#587).
+    let fakes = camerata_server::pinned_tools::fixtures::FakeTools::new();
     let result = Box::pin(with_agent_override(
         recorder.clone(),
         run_inspect_pipeline_with(
@@ -314,6 +316,7 @@ async fn real_run(repos: &[(&Path, &str)]) -> RealRun {
                 resume: None,
                 llm: Some(&Quiet),
                 preflight_sink: &|_| {},
+                tools: Some(&fakes.env),
             },
         ),
     ))
@@ -645,6 +648,7 @@ fn an_incremental_run_is_refused_under_plan_only_with_the_real_runs_message() {
                 resume: None,
                 llm: Some(&Quiet),
                 preflight_sink: &|_| {},
+                tools: None,
             },
         ))
         .await;

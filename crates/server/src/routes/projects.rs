@@ -1237,6 +1237,11 @@ pub(crate) async fn rescan_alternatives_handler(
     let Some(project) = state.projects.get(&id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
     };
+    // Intel Macs are not supported (the owner's ruling on #587): one plain line, before the
+    // corpus or the source is read and before any model call.
+    if let Some(line) = state.machine_refusal() {
+        return Json(serde_json::json!({ "ok": false, "message": line }));
+    }
     if let Some(why) = state.source_ops.deleting_refusal(&project.id) {
         return Json(serde_json::json!({ "ok": false, "message": why }));
     }

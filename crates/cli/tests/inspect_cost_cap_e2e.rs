@@ -162,6 +162,8 @@ async fn run(
         calls: AtomicUsize::new(0),
     };
     let sink_log = log.clone();
+    // The run's tools come from a fixture source, so nothing is downloaded (#587).
+    let fakes = camerata_server::pinned_tools::fixtures::FakeTools::new();
     let outcome = run_inspect_pipeline_with(
         args(repo.path(), &export, cap),
         true,
@@ -170,9 +172,15 @@ async fn run(
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|text| {
+                // The tool list comes through the same sink, before the estimate (#587); it is
+                // not the estimate, so it is not logged as one. Every other text is the estimate.
+                if text.starts_with(camerata::inspect_cmd::TOOLS_HEADING) {
+                    return;
+                }
                 assert!(text.contains("PRE-FLIGHT ESTIMATE"), "{text}");
                 sink_log.lock().unwrap().push("preflight".to_string());
             },
+            tools: Some(&fakes.env),
         },
     )
     .await
@@ -330,6 +338,7 @@ async fn a_spend_limit_with_an_unpriced_model_is_refused_before_the_estimate_and
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|_| sink_log.lock().unwrap().push("preflight".to_string()),
+            tools: None,
         },
     )
     .await
