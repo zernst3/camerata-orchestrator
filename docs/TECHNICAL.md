@@ -7528,7 +7528,11 @@ need a system git to compare against: where none is installed they print `SKIPPE
 
 **Speed.** `perf_history_and_stamp_beside_the_system_git` in `onboard/git_reads_tests.rs` is an
 on-demand harness (`CAMERATA_PERF_REPO`, `CAMERATA_PERF_PATHS`, `--ignored`) that times the history
-count and the stamp beside the system git on a repository on disk. PERF_NUMBERS
+count and the stamp beside the system git on a repository on disk. On rust-lang/cargo (24,803
+commits, a release build, one run on a 4-core Linux container, 2026-12-02): the history count of
+four paths took 328 ms in one walk against 598 ms for git's four `rev-list` calls, and the stamp
+with its dirty flag 25 ms against 19 ms for git. A debug build is several times slower (2.5 s and
+0.6 s): dependencies are not optimized there.
 
 **Other shell-outs, still on the system git:** `workspace.rs` (clone, fetch, checkout, commit,
 push, pull and the git controls of governed development), `update_branch_run.rs`,

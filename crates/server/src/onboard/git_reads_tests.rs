@@ -659,3 +659,87 @@ async fn a_shallow_copy_counts_to_its_boundary_and_says_the_history_is_partial()
     );
     assert!(!status.contains('\u{2014}'), "no em dash: {status}");
 }
+
+/// On demand only (it needs a large repository on disk): how long the inspection's history count
+/// and stamp take beside the system git's. Run with `CAMERATA_PERF_REPO=<folder>` and
+/// `CAMERATA_PERF_PATHS=<path>,<path>` and `--ignored --nocapture`.
+#[test]
+#[ignore = "perf harness: needs a large repository named by CAMERATA_PERF_REPO"]
+fn perf_history_and_stamp_beside_the_system_git() {
+    let repo = std::path::PathBuf::from(std::env::var("CAMERATA_PERF_REPO").unwrap());
+    let paths: Vec<String> = std::env::var("CAMERATA_PERF_PATHS")
+        .unwrap()
+        .split(',')
+        .map(str::to_string)
+        .collect();
+    let rt = runtime();
+    let started = std::time::Instant::now();
+    let ours = rt
+        .block_on(super::commits_touching_paths(&repo, paths.clone()))
+        .unwrap()
+        .unwrap();
+    let ours_time = started.elapsed();
+    let started = std::time::Instant::now();
+    for path in &paths {
+        let git: usize = system(&repo, &["rev-list", "--all", "--count", "--", path])
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(ours[path].commits, git, "{path}");
+    }
+    let git_time = started.elapsed();
+    let started = std::time::Instant::now();
+    let (stamp, problems) = rt.block_on(capture_audited_ref("acme/perf", &repo));
+    let stamp_time = started.elapsed();
+    let started = std::time::Instant::now();
+    let (_, _, dirty) = git_stamp(&repo);
+    let git_stamp_time = started.elapsed();
+    assert_eq!(stamp.dirty, dirty);
+    assert!(problems.is_empty(), "{problems:?}");
+    eprintln!(
+        "PERF {} paths: gitoxide history {ours_time:?} (one walk), system git {git_time:?} (one \
+         rev-list per path); stamp with dirty flag {stamp_time:?}, system git {git_stamp_time:?}",
+        paths.len()
+    );
+}
+
+/// A repository whose index is damaged is never read as an empty or walked answer: the tracked
+/// list and the dependency files are errors, the stamp names its failure and marks the tree as
+/// having changes. Made with gitoxide alone.
+#[test]
+fn a_damaged_index_is_an_error_never_an_empty_answer() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    crate::client_source::remote::no_git_tests::gix_remote_with_files(
+        &tmp.path().join("remote.git"),
+        &[
+            ("Cargo.lock", "# acme\n"),
+            ("vendor/acme-lib/Cargo.lock", "# acme vendored\n"),
+        ],
+    );
+    let url = serve_smart_http(tmp.path().join("remote.git"), 200);
+    let rt = runtime();
+    let clone = tmp.path().join("acme-app");
+    rt.block_on(crate::client_source::remote::clone_full_from(
+        &url, "acme/app", &clone, "",
+    ))
+    .unwrap();
+    std::fs::write(clone.join(".git").join("index"), b"DIRC acme damaged").unwrap();
+
+    assert!(git_tracked_files(&clone).is_err());
+    let files =
+        crate::scan_mirror::dependency_files(&clone, &crate::onboard::scope::RepoScope::none());
+    assert!(
+        files
+            .as_ref()
+            .is_err_and(|why| why.contains("list of committed files could not be read")),
+        "{files:?}"
+    );
+    let (stamp, problems) = rt.block_on(capture_audited_ref("acme/app", &clone));
+    assert!(stamp.dirty, "unknown is never clean");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("uncommitted changes could not be read")),
+        "{problems:?}"
+    );
+}
