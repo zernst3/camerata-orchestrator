@@ -788,6 +788,13 @@ async fn drive(
             !FakeTools::runs_of(&rig.tools.entry(Artifact::Ruff)).is_empty(),
             "the ruff preview ran on the fake ruff"
         );
+        assert!(
+            FakeTools::recorded(&rig.tools.entry(Artifact::Node), "eslint-runs")
+                .lines()
+                .count()
+                > 0,
+            "the eslint preview ran on the fake Node.js"
+        );
     }
 
     // ---- Coverage: every admitted file reaches a piece, every file left out is named ----
