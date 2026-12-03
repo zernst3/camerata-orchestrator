@@ -405,6 +405,30 @@ impl Drop for InstantWaits {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+tokio::task_local! {
+    static APP_RUN_MODEL: Arc<dyn LlmPort>;
+}
+
+/// TEST SUPPORT: run `fut` with `model` standing in for the model client an inspection the app
+/// starts in it builds (`start_audit_job`): the job's run seam is built over `model` instead of
+/// the real client, journal and network wait included, as the command line's `Seams::llm` is.
+/// The job reads it when it is started, in the request's task, and carries it into its own task
+/// (task-locals do not cross `tokio::spawn`). Never compiled into production.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn with_app_run_model<F: std::future::Future>(
+    model: Arc<dyn LlmPort>,
+    fut: F,
+) -> F::Output {
+    APP_RUN_MODEL.scope(model, fut).await
+}
+
+/// TEST SUPPORT: the model [`with_app_run_model`] put in scope here, if any.
+#[cfg(any(test, feature = "test-support"))]
+pub fn app_run_model_in_scope() -> Option<Arc<dyn LlmPort>> {
+    APP_RUN_MODEL.try_with(Arc::clone).ok()
+}
+
 #[cfg(test)]
 #[path = "network_wait_tests.rs"]
 mod tests;

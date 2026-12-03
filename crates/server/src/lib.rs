@@ -3251,6 +3251,9 @@ pub(crate) async fn start_audit_job(
     // `tokio::spawn`). Production builds have no such seam.
     #[cfg(any(test, feature = "test-support"))]
     let test_agent_factory = crate::ai_audit::agent_finder::run::agent_factory_override_in_scope();
+    // TEST SUPPORT: a test's scripted model client, carried into the job's own task the same way.
+    #[cfg(any(test, feature = "test-support"))]
+    let test_run_model = crate::network_wait::app_run_model_in_scope();
     // A test's stand-in finder agent, read here and carried into the job's own task (production
     // sets none).
     let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
@@ -3582,11 +3585,19 @@ pub(crate) async fn start_audit_job(
                 Some(usage_ledger.clone()),
             )
             .with_session_sink(sessions.clone());
+            // The client the run asks: the real one, or a test's scripted one (TEST SUPPORT).
+            #[cfg(any(test, feature = "test-support"))]
+            let base: &dyn crate::llm::LlmPort = match &test_run_model {
+                Some(model) => model.as_ref(),
+                None => &real,
+            };
+            #[cfg(not(any(test, feature = "test-support")))]
+            let base: &dyn crate::llm::LlmPort = &real;
             // The run's seam, built by the one function the command line uses: journaled into
             // the run folder, with the long network wait around every send (#582).
             let run_control = std::sync::Arc::new(crate::operator_stop::RunControl::new());
             let run_seam =
-                crate::network_wait::run_model_seam(&real, run_store.clone(), run_control.clone());
+                crate::network_wait::run_model_seam(base, run_store.clone(), run_control.clone());
             let model_seam: &dyn crate::llm::LlmPort = run_seam.as_ref();
             // The cockpit's Stop is a flag on the job: it reaches the run's control, so a cancel
             // refuses every later send and ends a network wait with no other send (#583).

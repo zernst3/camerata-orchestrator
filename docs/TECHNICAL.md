@@ -9725,6 +9725,33 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     scan → propose → apply → mark onboarded → development gate → suppressions registry, asserting
     the arm-file set matches the emit-partitioning contract and that a prose-only apply omits the
     CI-tier files.
+  - Two zero-token rehearsals of a whole inspection, on one generated fixture (several repos,
+    files the scan leaves out, scripted problems) with every model call scripted. The kit they
+    share is `crates/cli/tests/rehearsal/mod.rs`: the fixture, the scripted model, the fake
+    Message Batches API, the scripted finder wire and the fault plan (a 429 burst on a batch
+    submit, 429s and 529s with a `retry-after` on the finder, a batch that stays in progress for
+    many polls, a credit error, a spend limit stop and the resumes that finish the run).
+    `crates/cli/tests/scan_rehearsal_e2e.rs` plays it through `camerata inspect`.
+    `crates/cli/tests/app_rehearsal_e2e.rs` plays it through the app's HTTP routes on the real
+    router in process (create the project, pre-flight, plan, start, preview and resume the saved
+    run, review, export gate, export), with the model handed to the app's job through the
+    `test-support` seam `network_wait::with_app_run_model`. Both assert the same invariants:
+    every admitted file reaches a piece, Coverage names every file left out, no problem is lost
+    across the stops and resumes, the spend is exactly the sum of what the scripts reported and
+    the export opens and agrees with the run. Each has a small size in the normal suite and a
+    full size (about 200K lines) behind `--ignored` that prints wall time and peak memory and
+    never asserts them.
+
+    **Parity.** The app rehearsal first runs the command line rehearsal at the same size, then
+    compares the two client packages entry by entry: JSON field by field, the workbook's inner
+    sheets as text and README.txt line by line. Only the fields in the test's `NORMALIZED` list
+    may differ, each with its reason (temp paths, run ids, timestamps, the PDF's bytes and the
+    manifest's hashes of entries that carry those); any other difference fails the test and is
+    written to `app-rehearsal-<size>-parity.txt` in the temp folder. Parity holds the two entry
+    functions to one output until #279 merges them. The app cannot force pieces or start under
+    the plan's projection, so its rehearsal plays the command line's small size without forced
+    pieces and charges each scripted reply a multiple of its base price so the spend limit
+    still stops the run (no money figure is in the export).
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
