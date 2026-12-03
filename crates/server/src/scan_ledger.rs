@@ -778,10 +778,10 @@ pub struct EscalationBlock {
     /// sub-group, and are listed by site key.
     #[serde(default)]
     pub unplaced: Vec<String>,
-    /// Rule groups the group reviewer read.
+    /// Rules the group reviewer read.
     #[serde(default)]
     pub rules_reviewed: usize,
-    /// Rule groups it could not read (each is a failed part of the report).
+    /// Rules it could not read (each is a failed part of the report).
     #[serde(default)]
     pub rules_failed: usize,
 }
@@ -1448,7 +1448,7 @@ pub struct GroupReviewCounts {
     /// The sites stage 2 read (stage 1's, plus the rows the merge, the previews and the evidence
     /// check added).
     pub sites: usize,
-    /// The rule groups stage 2 was asked about: the ones it read and the ones it could not.
+    /// The rules stage 2 was asked about: the ones it read and the ones it could not.
     pub groups: usize,
     /// The rules that ran, the ceiling on the groups.
     pub rules_in_play: usize,

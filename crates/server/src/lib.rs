@@ -2951,7 +2951,7 @@ async fn onboard_audit(
         // path below and `severity_bounds`.
         crate::severity_bounds::apply_scan_severity_bounds(&mut report.findings, corpus.as_ref());
 
-        // ── Stage 2, the group reviewer: the architect's first reader of each rule group ──
+        // ── Stage 2, the group reviewer: the architect's first reader of each rule ──
         // On the final row set, with the run's own controls (see the job path).
         if run_ai_review && !ai_review_blocked {
             let rules: Vec<(String, String)> = selected
@@ -3866,7 +3866,7 @@ pub(crate) async fn start_audit_job(
                 corpus.as_ref(),
             );
 
-            // ── Stage 2, the group reviewer: the architect's first reader of each rule group ──
+            // ── Stage 2, the group reviewer: the architect's first reader of each rule ──
             // Runs on the final row set, so it sees every row the earlier passes added. Its
             // failed parts join the report's before the run is judged complete below.
             if run_ai_review && !ai_review_blocked {

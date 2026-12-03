@@ -131,7 +131,7 @@ impl<'a> RowFactsIndex<'a> {
         let report = reviewed.report();
         // The label and the cause are model prose: every row carries them, so they pass the same
         // checks the plan, the tree, the tickets and the PDF apply (a withheld label reads
-        // "Sub-group", a withheld cause is empty).
+        // "Rule group", a withheld cause is empty).
         let texts = report
             .tree
             .iter()
@@ -142,7 +142,7 @@ impl<'a> RowFactsIndex<'a> {
                 let label = if label.flags.is_empty() {
                     label.text
                 } else {
-                    "Sub-group".to_string()
+                    crate::xlsx_export::vocabulary::LEVEL_RULE_GROUP.to_string()
                 };
                 (n.id.as_str(), (label, cause.text))
             })

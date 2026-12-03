@@ -1983,7 +1983,7 @@ pub(crate) fn pdf_conventions_of(
 /// consistently" and "where have we never decided" in the same table.
 #[derive(Serialize)]
 struct ConventionRow {
-    /// The Place id of the row, for the links from All source rows. Not exported.
+    /// The Row id of the row, for the links from All source rows. Not exported.
     #[serde(skip)]
     place_id: String,
     /// 0 = a convention IS followed consistently, 1 = none adopted. Sorts the "doing well"
@@ -2157,7 +2157,7 @@ fn build_convention_rows(
 /// evaluated must be distinguishable from one that was assessed and found clean.
 #[derive(Serialize)]
 struct NotAssessedRow {
-    /// The Place id of the row, for the links from All source rows. Not exported.
+    /// The Row id of the row, for the links from All source rows. Not exported.
     #[serde(skip)]
     place_id: String,
     /// The service the row is about, set only when the project has several repos (the same
@@ -2829,7 +2829,7 @@ pub struct FindingsExport {
     pub tasks: Vec<tasks::TaskJson>,
 }
 
-/// The Place ids of the rows shown at critical severity once the rule corpus's own bounds are
+/// The Row ids of the rows shown at critical severity once the rule corpus's own bounds are
 /// applied to each row (`corpus`; none loaded applies the bounds that need no rule). The release
 /// gate holds each of these to a decision ([`crate::release_gate::needs_decision`]); a review
 /// screen lists them too. The same bound function the exporters partition with
@@ -2849,7 +2849,7 @@ pub(crate) fn shown_critical_site_ids_of(
     shown
 }
 
-/// The rows shown at critical severity, by Place id (what the gate reads) and by site key (what a
+/// The rows shown at critical severity, by Row id (what the gate reads) and by site key (what a
 /// review screen reads).
 #[derive(Debug, Default)]
 pub(crate) struct ShownCritical {
@@ -2858,7 +2858,7 @@ pub(crate) struct ShownCritical {
 }
 
 impl FindingsExport {
-    /// The Place ids ([`crate::report_export::RowFacts::site_id`]) of the rows shown at critical
+    /// The Row ids ([`crate::report_export::RowFacts::site_id`]) of the rows shown at critical
     /// severity: the severity the PDF and the workbook print, with every bound applied. The release
     /// gate holds each of these to a reviewer's decision
     /// ([`crate::release_gate::needs_decision`]).
@@ -3503,7 +3503,7 @@ mod tests {
         let back = at(v::H_BACK_TO_START);
         assert!(at(v::H_SEVERITY_NOTE) < back);
         for h in [
-            v::H_PLACE_ID,
+            v::H_ROW_ID,
             v::H_FIX_ID,
             v::H_RULE_IDS,
             v::H_KIND,

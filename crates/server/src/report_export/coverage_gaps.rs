@@ -125,7 +125,7 @@ pub(super) fn scope_limited_sentence(rules: &[ScopeLimitedRuleJson]) -> Option<S
     let count = rules.len();
     Some(format!(
         "{count} {} checked only against the files in {} scope, not every file in the \
-         repositories (for example {}: {} of {}). The counts per rule are on the {} sheet and in \
+         repos (for example {}: {} of {}). The counts per rule are on the {} sheet and in \
          {INSPECTION_JSON}.",
         if count == 1 { "rule was" } else { "rules were" },
         if count == 1 { "its" } else { "their" },
@@ -198,7 +198,7 @@ fn evidence_note_sentence(exempt: usize) -> Option<String> {
         };
         format!(
             "{exempt} absorbed {noun} not checked against {pronoun}: they describe an impact \
-             rather than quote code, belong to a summary row, sit in another repository or cite \
+             rather than quote code, belong to a summary row, sit in another repo or cite \
              no line."
         )
     })

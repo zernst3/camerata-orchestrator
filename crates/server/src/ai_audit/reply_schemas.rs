@@ -179,7 +179,7 @@ pub(crate) fn stage1_reply_schema() -> Value {
     )
 }
 
-/// The group reviewer's reply for one rule group, or one chunk of a large one (design 4.2 and A15):
+/// The group reviewer's reply for one rule, or one chunk of a large one (design 4.2 and A15):
 /// the summary the architect reads at the rule, the sub-groups by shared cause (every member index
 /// in exactly one), each with a summary of its own, the sites that do not belong with the rest, the sites he must look at himself
 /// (each with one reason from the closed list) and the points where the group reviewer disagrees
@@ -253,7 +253,7 @@ pub(crate) fn stage2_reply_schema() -> Value {
     )
 }
 
-/// The reply of the rule-level summary call, made when a rule group was read in more than one
+/// The reply of the rule-level summary call, made when a rule was read in more than one
 /// chunk: the one summary the architect reads at the rule node.
 pub(crate) fn rule_summary_reply_schema() -> Value {
     object(&[("summary", string())], &["summary"])

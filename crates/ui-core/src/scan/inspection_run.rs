@@ -166,7 +166,7 @@ pub struct AgentEstimateText {
     /// "about $4.20".
     pub value: String,
     /// "Priced for Claude Opus 5.5 at its API prices." ([`agent_model_line`]), with the sentence
-    /// that the figure is less certain when few recorded runs used that model.
+    /// that the figure is less certain when few recorded inspections used that model.
     pub model_line: String,
     /// "3 pieces, 1 joints call".
     pub calls: String,
@@ -275,15 +275,15 @@ pub fn agent_estimate_view(
 }
 
 /// The inline line that names the model the figure is priced for (GitHub #693, #715): the token
-/// use fitted on recorded runs, priced at that model's API prices. When few recorded runs used the
-/// model (`less_certain`), the figure rests on the runs of every model and the line says it is less
-/// certain.
+/// use fitted on recorded inspections, priced at that model's API prices. When few recorded
+/// inspections used the model (`less_certain`), the figure is fitted on the inspections of every
+/// model and the line says it is less certain. A model with no known prices (`default_prices`) is
+/// always such a model, and its one sentence says both (#614).
 pub fn agent_model_line(finder_model: &str, less_certain: bool, default_prices: bool) -> String {
-    let base = if default_prices {
-        format!("Priced at the default Finder model's API prices (no prices are known for {finder_model}).")
-    } else {
-        format!("Priced for {finder_model} at its API prices.")
-    };
+    if default_prices {
+        return agent_unpriced_line(finder_model);
+    }
+    let base = format!("Priced for {finder_model} at its API prices.");
     if less_certain {
         format!("{base} {AGENT_ESTIMATE_LESS_CERTAIN}")
     } else {
@@ -291,9 +291,21 @@ pub fn agent_model_line(finder_model: &str, less_certain: bool, default_prices: 
     }
 }
 
-/// The sentence the Agent finder's estimate adds when few recorded runs used the Finder model.
+/// The one sentence for a Finder model with no known prices: it has no fit of its own either, so
+/// the figure is the fit of every model's recorded inspections at the default Finder model's
+/// prices.
+pub fn agent_unpriced_line(finder_model: &str) -> String {
+    format!(
+        "No prices are known for {finder_model} and few recorded inspections used it, so this \
+         figure is less certain: it is fitted on the recorded inspections of every model and \
+         priced at the default Finder model's API prices."
+    )
+}
+
+/// The sentence the Agent finder's estimate adds when few recorded inspections used the Finder
+/// model.
 pub const AGENT_ESTIMATE_LESS_CERTAIN: &str =
-    "Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates.";
+    "Less certain for this model: few recorded inspections used it, so the figure is fitted on the recorded inspections of every model.";
 
 /// The Engine finder's scope line under its estimate: what the figure is priced over.
 pub fn engine_scope_line(incremental: bool) -> &'static str {
@@ -393,7 +405,7 @@ mod tests {
         };
         assert_eq!(
             text.model_line,
-            "Priced for Claude Opus 5.5 at its API prices. Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates."
+            "Priced for Claude Opus 5.5 at its API prices. Less certain for this model: few recorded inspections used it, so the figure is fitted on the recorded inspections of every model."
         );
     }
 

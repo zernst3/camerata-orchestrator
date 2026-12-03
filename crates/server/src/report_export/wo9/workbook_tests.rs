@@ -311,7 +311,7 @@ fn the_technical_band_is_collapsed_and_holds_the_ids() {
     );
     let grid = table(&xlsx, v::ALL_PROBLEMS);
     let plain_last = column(&grid, v::H_SEVERITY_NOTE).unwrap();
-    for id in [v::H_PLACE_ID, v::H_FIX_ID, v::H_RULE_IDS, v::H_KIND] {
+    for id in [v::H_ROW_ID, v::H_FIX_ID, v::H_RULE_IDS, v::H_KIND] {
         assert!(
             column(&grid, id).unwrap() > plain_last,
             "{id:?} is not in the technical band"
@@ -419,7 +419,7 @@ fn only_all_source_rows_lists_a_place_more_than_once() {
             continue;
         }
         let grid = table(&xlsx, &name);
-        let Some(col) = column(&grid, v::H_PLACE_ID) else {
+        let Some(col) = column(&grid, v::H_ROW_ID) else {
             continue;
         };
         let mut seen = BTreeSet::new();
@@ -463,7 +463,7 @@ fn every_source_row_names_how_many_ways_its_place_was_found_and_links_to_its_row
         roles.contains("Primary") && roles.contains("Collapsed source"),
         "{roles:?}"
     );
-    let place_col = column(&sources, v::H_PLACE_ID).unwrap();
+    let place_col = column(&sources, v::H_ROW_ID).unwrap();
     let by_place: HashMap<&str, Vec<usize>> =
         (1..sources.len()).fold(HashMap::new(), |mut m, r| {
             m.entry(sources[r][place_col].as_str()).or_default().push(r);
@@ -479,7 +479,7 @@ fn every_source_row_names_how_many_ways_its_place_was_found_and_links_to_its_row
             );
         }
     }
-    // Every link lands on a row of the sheet it names, with the same Place id.
+    // Every link lands on a row of the sheet it names, with the same Row id.
     let represented = col_letter(column(&sources, v::H_REPRESENTED_BY).unwrap());
     let mut resolved = 0;
     for (cell, sheet, target) in links(&xlsx, v::ALL_SOURCE_ROWS) {
@@ -491,7 +491,7 @@ fn every_source_row_names_how_many_ways_its_place_was_found_and_links_to_its_row
         let at = cell[letters.len()..].parse::<usize>().unwrap() - 3;
         let grid = table(&xlsx, &sheet);
         assert_eq!(
-            cell_of(&grid, target - 1, v::H_PLACE_ID),
+            cell_of(&grid, target - 1, v::H_ROW_ID),
             sources[at][place_col],
             "the link in {cell} lands on another place"
         );
@@ -678,7 +678,7 @@ fn every_sheet_name_and_every_shared_header_is_defined_in_the_glossary() {
     }
     // The technical band is defined too.
     for h in [
-        v::H_PLACE_ID,
+        v::H_ROW_ID,
         v::H_FIX_ID,
         v::H_RULE_ID,
         v::H_KIND,

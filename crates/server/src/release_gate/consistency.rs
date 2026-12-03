@@ -2120,7 +2120,7 @@ pub fn fix_archive_problems(entries: &Entries) -> Vec<Problem> {
 /// * every `carried_by` is the `site_id` of a row of `json/inspection.json` at the same repo, file and
 ///   line, and that row is not itself carried;
 /// * the carrier lists the carried row's rule (a rule the carrier shares is not listed twice);
-/// * All problems has one row for each place, and the Place id of that row is the carrier's.
+/// * All problems has one row for each place, and the Row id of that row is the carrier's.
 ///
 /// A package written before the field existed has no `carried_by` on any row and passes.
 pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
@@ -2232,7 +2232,7 @@ pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
     };
     let Some(col) = grid
         .first()
-        .and_then(|h| h.iter().position(|c| c == v::H_PLACE_ID))
+        .and_then(|h| h.iter().position(|c| c == v::H_ROW_ID))
     else {
         return problems;
     };

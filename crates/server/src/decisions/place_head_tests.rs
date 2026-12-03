@@ -324,7 +324,7 @@ async fn an_ignored_carrier_ruled_out_by_name_hands_the_place_to_the_next_rule_i
             .expect("the All problems sheet");
     let col = grid[0]
         .iter()
-        .position(|c| c == crate::xlsx_export::vocabulary::H_PLACE_ID)
+        .position(|c| c == crate::xlsx_export::vocabulary::H_ROW_ID)
         .expect("a place id column");
     let shown: Vec<&str> = grid
         .iter()

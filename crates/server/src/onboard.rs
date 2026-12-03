@@ -455,7 +455,7 @@ pub struct Finding {
     /// What the group reviewer (stage 2) said about this site, as columns: why it is or is not an
     /// escalation candidate and where it stands against the line, why it is an outlier, the
     /// sub-group and cause it was placed in, and any disagreement with stage 1. Internal: no
-    /// client export reads it. Empty until the group reviewer has read the site's rule group.
+    /// client export reads it. Empty until the group reviewer has read the site's rule.
     #[serde(
         default,
         skip_serializing_if = "camerata_api_types::review::SiteReview::is_empty"
@@ -1138,7 +1138,7 @@ pub struct ScanReport {
     pub provenance: ScanProvenance,
     /// Per-rule recommendation for every MULTI-OPTION semantic rule this scan evaluated —
     /// keyed by rule id (uppercased). Surfaced alongside `findings` so the UI can render the
-    /// "Evaluated against: <option> (AI recommended) · Why? · Change" control per rule group,
+    /// "Evaluated against: <option> (AI recommended) · Why? · Change" control per rule,
     /// including rules with zero violations (the review panel lists every multi-option rule
     /// in scope, not just the ones with findings). Populated across ALL scanned repos; when a
     /// project-level rule is scanned in more than one repo the LAST repo processed wins (a

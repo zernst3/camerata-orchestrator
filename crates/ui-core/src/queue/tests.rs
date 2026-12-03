@@ -411,7 +411,7 @@ fn the_cells_read_the_reason_the_node_and_the_door() {
     assert_eq!(
         Some(node_cell(within).as_str()),
         within.node_path.last().map(|c| c.label.as_str()),
-        "the cell is the sub-group; the whole path is its title"
+        "the cell is the rule group; the whole path is its title"
     );
     assert!(node_title(within).contains(" > "), "{}", node_title(within));
     assert_eq!(
@@ -614,7 +614,7 @@ fn the_detail_context_of_a_queue_row_is_read_from_the_queue_it_sits_in() {
                 let n = r.node_path.len();
                 n >= 2 && r.node_path[n - 2].id == *rule_node && r.node_path[n - 1].label == *label
             }),
-            "{label} is a sub-group of the same rule in the queue"
+            "{label} is a rule group of the same rule in the queue"
         );
     }
     let mut seen = ctx.subgroups.clone();

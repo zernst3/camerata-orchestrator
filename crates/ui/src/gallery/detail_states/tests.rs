@@ -233,8 +233,8 @@ fn detail_merge_picker_lists_sites_and_asks_for_a_reason() {
 fn detail_split_picker_offers_the_rules_sub_groups_and_a_new_one() {
     let html = plain_text(&page("detail/split-picker"));
     assert!(html.contains("site-detail-split-form"));
-    assert!(html.contains("Move this site to a sub-group"));
-    assert!(html.contains("New sub-group"));
+    assert!(html.contains("Move this site to a rule group"));
+    assert!(html.contains("New rule group"));
     let ds = dataset_base();
     let row = site_of("detail/split-picker");
     let sibling = ds
@@ -249,7 +249,7 @@ fn detail_split_picker_offers_the_rules_sub_groups_and_a_new_one() {
     if let Some(label) = sibling {
         assert!(
             html.contains(&label),
-            "another sub-group of the rule is listed"
+            "another rule group of the rule is listed"
         );
     }
 }
@@ -363,7 +363,7 @@ fn the_meta_grid_is_two_columns_so_four_items_never_leave_one_alone() {
         .matches("class=\"site-detail-item\"")
         .count();
     assert_eq!(items % 2, 0, "an even number of items fills two columns");
-    assert_eq!(items, 4, "rule, kind, category and sub-group");
+    assert_eq!(items, 4, "rule, kind, category and rule group");
     let css: String = GLOBAL_CSS.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         css.contains(

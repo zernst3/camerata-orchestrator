@@ -351,8 +351,7 @@ fn a_ticket_of_one_rule_names_every_repo_and_lists_each_fixs_own_text() {
         assert!(description.contains(&id), "{id}: {description}");
     }
     assert!(
-        description.contains("Repository: acme/api")
-            && description.contains("Repository: acme/web"),
+        description.contains("Repo: acme/api") && description.contains("Repo: acme/web"),
         "{description}"
     );
     // The same wording is the Task's What to do on the Tasks sheet, and its repos are listed.
@@ -1099,7 +1098,7 @@ fn the_glossary_defines_the_four_words_with_the_owners_meaning_of_a_task() {
     assert_eq!(
         entry(v::TASK).meaning,
         "One thing a developer needs to do. It covers one or more Fixes, sometimes in several \
-         repositories. Counted once, at its highest severity. A Task is one ticket in \
+         repos. Counted once, at its highest severity. A Task is one ticket in \
          csv/tickets.csv."
     );
 }

@@ -174,12 +174,12 @@ pub(super) struct Layout<'a> {
     pub plan: Vec<&'a FixFacts>,
     /// The problems in the order All problems prints them: one for each place.
     pub problems: Vec<&'a FindingRow>,
-    /// Every row at a place, the representative first, by the representative's Place id.
+    /// Every row at a place, the representative first, by the representative's Row id.
     pub place_members: HashMap<String, Vec<&'a FindingRow>>,
-    /// The Fix ids of a place in plan order, by the representative's Place id. More than one only
+    /// The Fix ids of a place in plan order, by the representative's Row id. More than one only
     /// where two fixes share the place.
     pub place_fixes: HashMap<String, Vec<String>>,
-    /// Place id to the sheet and zero-based row that stands for it.
+    /// Row id to the sheet and zero-based row that stands for it.
     pub placement: HashMap<String, (String, u32)>,
     /// Fix id to its zero-based row on Fix plan, and its position in plan order.
     pub fix_at: HashMap<String, (u32, usize)>,
@@ -193,7 +193,7 @@ pub(super) struct Layout<'a> {
     /// Fix id to how many distinct advisories of it are still to fix: an advisory found in two
     /// lockfiles counts once.
     pub open_advisories_of_fix: HashMap<String, usize>,
-    /// Rule id to the Place id of its first convention row, for rules that only hold conventions.
+    /// Rule id to the Row id of its first convention row, for rules that only hold conventions.
     pub convention_place_of_rule: HashMap<String, String>,
     /// Rules that hold rows which could not be completed.
     pub not_checked_rules: std::collections::HashSet<String>,
@@ -607,7 +607,7 @@ fn problem_cols(lay: &Layout, waiting: bool) -> Vec<Col> {
         Col::plain(v::H_SEVERITY_NOTE, 44.0),
     ]);
     cols.extend([
-        Col::technical(v::H_PLACE_ID, 18.0),
+        Col::technical(v::H_ROW_ID, 18.0),
         Col::technical(v::H_FIX_ID, 30.0),
         Col::technical(v::H_RULE_IDS, 30.0),
         Col::technical(v::H_KIND, 18.0),
@@ -685,7 +685,7 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
         .put(v::H_PLACES, Cell::Num(row.site_count as f64))
         .put(v::H_ALSO_FOUND_AT, Cell::wrap(also_found_cell(row)))
         .put(v::H_SEVERITY_NOTE, Cell::wrap(&row.severity_adjustments))
-        .put(v::H_PLACE_ID, Cell::text(&row.facts.site_id))
+        .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
         .put(v::H_FIX_ID, Cell::text(&row.facts.fix_id))
         .put(v::H_RULE_IDS, rule_ids_cell(row))
         .put(v::H_KIND, Cell::text(row.kind.tag()))
@@ -1212,7 +1212,7 @@ pub(super) fn conventions_table(rows: &[ConventionRow], lay: &Layout) -> Table {
         cols.push(Col::plain(v::H_REPO, 30.0));
     }
     cols.extend([
-        Col::technical(v::H_PLACE_ID, 18.0),
+        Col::technical(v::H_ROW_ID, 18.0),
         Col::technical(v::H_RULE_ID, 28.0),
     ]);
     let mut table = Table::new(v::YOUR_CONVENTIONS, cols);
@@ -1240,7 +1240,7 @@ pub(super) fn conventions_table(rows: &[ConventionRow], lay: &Layout) -> Table {
                 Cell::wrap(site_list_cell(&row.also_found_items)),
             )
             .put(v::H_REPO, Cell::text(&row.repo))
-            .put(v::H_PLACE_ID, Cell::text(&row.place_id))
+            .put(v::H_ROW_ID, Cell::text(&row.place_id))
             .put(v::H_RULE_ID, Cell::text(&row.rule_id));
         table.rows.push(c.assemble(&table.cols));
     }
@@ -1337,7 +1337,7 @@ pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>
             Col::plain(v::H_WHAT_TO_DO, 48.0),
             Col::plain(v::H_FILE, 30.0),
             Col::plain(v::H_REVIEWED_IN_PERSON, 12.0),
-            Col::technical(v::H_PLACE_ID, 18.0),
+            Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_FIX_ID, 30.0),
             Col::technical(v::H_REVIEW_LEVEL, 30.0),
             Col::technical(v::H_REVIEWER_EDITED, 10.0),
@@ -1360,7 +1360,7 @@ pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>
                 v::H_REVIEWED_IN_PERSON,
                 yes(row.facts.review_level == "personally_reviewed"),
             )
-            .put(v::H_PLACE_ID, Cell::text(&row.facts.site_id))
+            .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
             .put(v::H_FIX_ID, Cell::text(&row.facts.fix_id))
             .put(v::H_REVIEW_LEVEL, Cell::text(&row.facts.review_level))
             .put(v::H_REVIEWER_EDITED, yes(row.reviewer_edited))
@@ -1600,7 +1600,7 @@ pub(super) fn ruled_out_table(
             Col::plain(v::H_RULE, 40.0),
             Col::plain(v::H_RULED_OUT_BY, 16.0),
             Col::plain(v::H_REASON, 60.0),
-            Col::technical(v::H_PLACE_ID, 18.0),
+            Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_RULE_ID, 28.0),
         ],
     );
@@ -1613,7 +1613,7 @@ pub(super) fn ruled_out_table(
             .put(v::H_RULE, Cell::wrap(&row.rule_title))
             .put(v::H_RULED_OUT_BY, Cell::text(v::REVIEWER))
             .put(v::H_REASON, Cell::wrap(&row.fp_reason))
-            .put(v::H_PLACE_ID, Cell::text(&row.facts.site_id))
+            .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
             .put(v::H_RULE_ID, Cell::text(&row.rule_id));
         table.rows.push(c.assemble(&table.cols));
     }
@@ -1810,7 +1810,7 @@ pub(super) fn source_rows_tables(
                 (SiteParent::Dependency(dep), _) => dep_source_cells(dep),
                 (SiteParent::Problem(_), false) => {
                     let mut lean = RowCells::default();
-                    lean.put(v::H_PLACE_ID, Cell::text(&site.facts.site_id))
+                    lean.put(v::H_ROW_ID, Cell::text(&site.facts.site_id))
                         .put(v::H_FIX_ID, Cell::text(&site.facts.fix_id))
                         .put(v::H_REVIEW_LEVEL, Cell::text(&site.facts.review_level));
                     lean
@@ -1855,7 +1855,7 @@ fn dep_source_cells(dep: &DepRow) -> RowCells {
             v::H_REVIEWED_IN_PERSON,
             yes(dep.facts.review_level == "personally_reviewed"),
         )
-        .put(v::H_PLACE_ID, Cell::text(&dep.facts.site_id))
+        .put(v::H_ROW_ID, Cell::text(&dep.facts.site_id))
         .put(v::H_FIX_ID, Cell::text(&dep.facts.fix_id))
         .put(v::H_REVIEW_LEVEL, Cell::text(&dep.facts.review_level))
         .put(v::H_REVIEWER_EDITED, yes(dep.reviewer_edited))

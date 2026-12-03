@@ -150,7 +150,7 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
                 ProjectBackend::Cli => {
                     "It is at API prices with prompt caching, as on the API backend, never at \
                      the CLI backend's own prices. The CLI backend cannot use the batch \
-                     discount, so the figure is the real time run's price. Switching to the API \
+                     discount, so the figure is the real-time run's price. Switching to the API \
                      backend, with a key configured, lets the default mode use the batch \
                      discount."
                 }
@@ -299,7 +299,7 @@ mod tests {
             assert!(!est.contains("no cross-call caching discount"), "{est}");
         }
         let cli = estimate_topic(ProjectFinder::Engine, ProjectBackend::Cli).body;
-        assert!(cli.contains("real time"), "{cli}");
+        assert!(cli.contains("real-time run"), "{cli}");
         let api = estimate_topic(ProjectFinder::Engine, ProjectBackend::Api).body;
         assert!(api.contains("batch discount"), "{api}");
     }

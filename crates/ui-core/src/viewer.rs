@@ -1075,7 +1075,7 @@ pub fn step_in_file(items: &[FileFinding], current_key: &str, dir: FocusMove) ->
     }
 }
 
-/// The files of one rule group, in the order the table shows them (first appearance in
+/// The files of one rule, in the order the table shows them (first appearance in
 /// `ordered`, which is the table's filtered and sorted rows).
 pub fn files_in_group(ordered: &[FindingView], group_label: &str) -> Vec<(String, String)> {
     let mut seen: HashSet<(String, String)> = HashSet::new();
@@ -1092,7 +1092,7 @@ pub fn files_in_group(ordered: &[FindingView], group_label: &str) -> Vec<(String
     files
 }
 
-/// `}` and `{`: the next or previous file in the current rule group. It moves to the first
+/// `}` and `{`: the next or previous file in the current rule. It moves to the first
 /// undecided finding of that file in the group (the first finding if all are decided), by
 /// line. No wrap.
 pub fn step_file_in_group(

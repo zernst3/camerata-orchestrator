@@ -323,7 +323,7 @@ fn the_cross_repository_checks_are_named_on_a_project_of_several_repos() {
     report.repos = vec!["acme/api".to_string(), "acme/web".to_string()];
     assert_eq!(
         lines(&model_stages(&report))[0],
-        "Finder and the checks across repositories: acme-scan-model, default reasoning effort, batch and live."
+        "Finder and the checks across repos: acme-scan-model, default reasoning effort, batch and live."
     );
 }
 

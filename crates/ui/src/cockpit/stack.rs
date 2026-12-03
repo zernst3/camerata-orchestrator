@@ -1,6 +1,6 @@
 //! The stacked group view, "same fix, many places" (`WORK_ORDER_REVIEW_SPEED.md` B.2).
 //!
-//! A full-window overlay listing every row of one rule group in the current Queue table as a
+//! A full-window overlay listing every row of one rule in the current Queue table as a
 //! card: `path:line`, a severity dot, the stored line with three lines of code either side, the
 //! row's status and a checkbox. The curator reads the pattern once and decides the checked cards
 //! together.

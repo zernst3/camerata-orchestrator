@@ -400,22 +400,24 @@ pub fn build_agent_finder(
     )
     .ok();
     let pricing = crate::preflight::agent_finder_pricing(Some(finder_model));
+    // A model with no known prices has no fit of its own either: one sentence says both, in the
+    // app's words (#614).
+    let priced = if pricing.model.is_none() {
+        camerata_ui_core::scan::inspection_run::agent_unpriced_line(finder_model)
+            .trim_end_matches('.')
+            .to_string()
+    } else {
+        format!("It is priced for {finder_model} at its API prices, from the tokens recorded inspections used")
+    };
     writeln!(
         out,
-        "  the range is {AGENT_FINDER_LOW_FACTOR} to {AGENT_FINDER_HIGH_FACTOR} times the figure. {}, from the tokens recorded runs used",
-        if pricing.model.is_none() {
-            format!("It is priced at the default finder model's API prices (no prices are known for {finder_model})")
-        } else {
-            format!("It is priced for {finder_model} at its API prices")
-        }
+        "  the range is {AGENT_FINDER_LOW_FACTOR} to {AGENT_FINDER_HIGH_FACTOR} times the figure. {priced}"
     )
     .ok();
-    if pricing.less_certain() {
-        writeln!(
-            out,
-            "  less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates"
-        )
-        .ok();
+    if pricing.less_certain() && pricing.model.is_some() {
+        let line = camerata_ui_core::scan::inspection_run::AGENT_ESTIMATE_LESS_CERTAIN
+            .trim_end_matches('.');
+        writeln!(out, "  l{}", line.strip_prefix('L').unwrap_or(line)).ok();
     }
     writeln!(out, "  pieces:").ok();
     for line in agent_finder_table_lines(&total) {
@@ -1113,7 +1115,7 @@ mod tests {
         );
         assert!(
             pooled.text.contains(
-                "less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates"
+                "less certain for this model: few recorded inspections used it, so the figure is fitted on the recorded inspections of every model"
             ),
             "{}",
             pooled.text
@@ -1124,6 +1126,50 @@ mod tests {
         assert!(
             (own.estimate_usd.unwrap() - pooled.estimate_usd.unwrap()).abs() > 0.01,
             "each model is priced at its own prices"
+        );
+    }
+
+    /// #614: for a model with no known prices the command line says, in one sentence and in the
+    /// app's words (the Finder model, the recorded inspections), whose prices and which fit the
+    /// figure uses. It said the default finder model's prices, then "priced at its rates".
+    #[test]
+    fn the_agent_text_for_a_model_with_no_known_prices_is_one_sentence_that_names_the_prices_used()
+    {
+        let repos = [code_repo("acme/api", 8, 3_000)];
+        let unpriced = build_agent_finder(&inputs(&repos, None), None, "acme-unpriced-model");
+        let line = unpriced
+            .text
+            .lines()
+            .find(|l| l.contains("times the figure"))
+            .expect("the pricing line");
+        assert!(
+            line.ends_with(
+                "times the figure. No prices are known for acme-unpriced-model and few recorded \
+                 inspections used it, so this figure is less certain: it is fitted on the recorded \
+                 inspections of every model and priced at the default Finder model's API prices"
+            ),
+            "{line}"
+        );
+        assert!(
+            !unpriced.text.contains("its rates") && !unpriced.text.contains("shared figures"),
+            "{}",
+            unpriced.text
+        );
+        assert!(
+            !unpriced.text.contains("less certain for this model"),
+            "the one sentence already says it: {}",
+            unpriced.text
+        );
+        assert!(
+            !unpriced.text.contains("recorded runs"),
+            "{}",
+            unpriced.text
+        );
+        // Priced at the default Finder model's prices, so the figure is the default's pooled one.
+        let default = build_agent_finder(&inputs(&repos, None), None, FINDER);
+        assert!(
+            (unpriced.estimate_usd.unwrap() - default.estimate_usd.unwrap()).abs() < 1e-9,
+            "the default Finder model's prices"
         );
     }
 }

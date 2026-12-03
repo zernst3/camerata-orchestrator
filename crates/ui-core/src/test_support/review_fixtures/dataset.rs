@@ -370,7 +370,7 @@ const WHYS: [&str; 5] = [
 ];
 
 const OUTLIER_WHYS: [&str; 4] = [
-    "Reads a different object from the other sites in this sub-group.",
+    "Reads a different object from the other sites in this rule group.",
     "The only site in its file; the others sit together.",
     "Lives in test code; the rest are production handlers.",
     "Could be intentional: the route is documented as public.",

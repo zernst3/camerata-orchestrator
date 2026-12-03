@@ -35,9 +35,9 @@
 //!   be exploited, and a row whose severity is only a placeholder because the source gave none.
 //! * **install scripts are checked, or nothing is lowered**: a development-only advisory is
 //!   lowered only where the lockfile lets us confirm the package runs no install script. That is
-//!   an npm lockfile of version 2 or 3 (`hasInstallScript`).
-//!   An npm version 1 lockfile, Yarn, Cargo (`build.rs` is the equivalent) and pub (a build hook
-//!   such as `hook/build.dart`) record none of it, so they cannot confirm it, so the row keeps full severity and says why.
+//!   an npm lockfile of version 2 or 3 (`hasInstallScript`). An npm version 1 lockfile, Yarn,
+//!   Cargo (`build.rs` is the equivalent) and pub (a build hook such as `hook/build.dart`) record
+//!   none of it. They cannot confirm it, so the row keeps full severity and says why.
 //!
 //! The pass reads the inspected folder (a scan, or a recheck of a saved run) and nothing else: no
 //! model, no network. It is repeatable: the original severity is the base every time, so a second

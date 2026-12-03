@@ -105,7 +105,7 @@ fn no_apply_offer_follows_a_closing_place_ruling() {
         );
         assert!(
             offers_apply_after(&record("sub:SEC-1/0", state.clone())),
-            "{state:?} on a sub-group"
+            "{state:?} on a rule group"
         );
     }
     assert!(offers_apply_after(&record(

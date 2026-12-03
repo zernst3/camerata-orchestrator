@@ -1,7 +1,7 @@
 //! The stacked group view, "same fix, many places" (`WORK_ORDER_REVIEW_SPEED.md` B.2), as pure
 //! logic.
 //!
-//! A rule group in the Queue is often one question asked of many places: is this convention
+//! A rule in the Queue is often one question asked of many places: is this convention
 //! real, is this pattern a bug. The stack puts every row of the group on one screen as a card
 //! (`path:line`, severity, the stored line with three lines of code either side, the row's
 //! status and a checkbox), so the curator reads the pattern once and decides the checked cards

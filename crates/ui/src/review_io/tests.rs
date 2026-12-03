@@ -431,7 +431,7 @@ async fn tree_never_requests_more_than_one_sites_page_per_open() {
                 && n.level == camerata_api_types::review_view::TreeLevel::Subgroup
         })
         .max_by_key(|n| n.counts.sites)
-        .expect("a sub-group of more than one page")
+        .expect("a rule group of more than one page")
         .id
         .clone();
     let mut state = TreeState::default();

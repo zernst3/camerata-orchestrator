@@ -188,7 +188,7 @@
           },
           {
             "term": "Development-only",
-            "meaning": "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."
+            "meaning": "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, only when an npm lockfile confirms no install script runs. The original severity is still shown."
           },
           {
             "term": "Confidence",
@@ -442,7 +442,7 @@
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
         "held_for_review": 0,
-        "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem need a reviewer's decision. Second, a retest: the reviewing engineer re-scans the repository once the fixes are in and signs a short addendum confirming each item is closed. Third, ongoing coverage: a monthly delta rescan plus on-call architect availability for anything new the codebase introduces between engagements.",
+        "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem need a reviewer's decision. Second, a retest: the reviewing engineer re-scans the repo once the fixes are in and signs a short addendum confirming each item is closed. Third, ongoing coverage: a monthly delta rescan plus on-call architect availability for anything new the codebase introduces between engagements.",
         "deterministic_note": "Camerata runs a two-tier engine. A deterministic security floor (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level Security) produces findings that either hold or do not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets and by the linters, not billed. Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run. A file of a type not inspected yet is listed under Coverage as not read.",
         "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence items are marked needs-review.",
         "not_done": [
@@ -1120,7 +1120,7 @@
           [
             [
               "A",
-              "A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repositories. The Tasks sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
+              "A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repos. The Tasks sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
             ]
           ],
           [
@@ -1473,7 +1473,7 @@
             ],
             [
               "B",
-              "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."
+              "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, only when an npm lockfile confirms no install script runs. The original severity is still shown."
             ],
             [
               "C",
@@ -1501,7 +1501,7 @@
             ],
             [
               "B",
-              "One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers."
+              "One cause and one change that covers a whole set of problems in one repo. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers."
             ],
             [
               "C",
@@ -1571,7 +1571,7 @@
             ],
             [
               "B",
-              "The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each."
+              "The other fixes that are the same change in another repo: a fix is in one repo, so a change found in several is one fix for each."
             ],
             [
               "C",
@@ -1585,7 +1585,7 @@
             ],
             [
               "B",
-              "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repositories. Counted once, at its highest severity. A Task is one ticket in csv/tickets.csv."
+              "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repos. Counted once, at its highest severity. A Task is one ticket in csv/tickets.csv."
             ],
             [
               "C",
@@ -2225,15 +2225,15 @@
           [
             [
               "A",
-              "Place id"
+              "Row id"
             ],
             [
               "B",
-              "A short code that names one place. It is the same in every file of this package."
+              "A short code that names one source row: one rule at one place. It is the same in every file of this package. A source row behind another row, such as a collapsed source, carries that row's Row id."
             ],
             [
               "C",
-              "The technical columns"
+              "The technical columns; All source rows"
             ]
           ],
           [
@@ -2285,7 +2285,7 @@
             ],
             [
               "B",
-              "The Place id of the problem a reviewer merged this one into."
+              "The Row id of the problem a reviewer merged this one into."
             ],
             [
               "C",
@@ -3013,7 +3013,7 @@
             ],
             [
               "B",
-              "How many source rows share this Place id."
+              "How many source rows share this Row id."
             ],
             [
               "C",
@@ -3922,7 +3922,7 @@
             ],
             [
               "AB",
-              "Place id"
+              "Row id"
             ],
             [
               "AC",
@@ -4183,7 +4183,7 @@
             ],
             [
               "AC",
-              "Place id"
+              "Row id"
             ],
             [
               "AD",
@@ -4276,7 +4276,7 @@
             ],
             [
               "J",
-              "Place id"
+              "Row id"
             ],
             [
               "K",
@@ -4394,7 +4394,7 @@
             ],
             [
               "J",
-              "Place id"
+              "Row id"
             ],
             [
               "K",
@@ -4532,7 +4532,7 @@
             ],
             [
               "H",
-              "Place id"
+              "Row id"
             ],
             [
               "I",
@@ -4734,7 +4734,7 @@
             ],
             [
               "AF",
-              "Place id"
+              "Row id"
             ],
             [
               "AG",
@@ -4931,7 +4931,7 @@
             ],
             [
               "I",
-              "Place id"
+              "Row id"
             ],
             [
               "J",
@@ -5364,7 +5364,7 @@
           },
           {
             "term": "Development-only",
-            "meaning": "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."
+            "meaning": "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, only when an npm lockfile confirms no install script runs. The original severity is still shown."
           },
           {
             "term": "Confidence",
@@ -5618,7 +5618,7 @@
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
         "held_for_review": 0,
-        "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem need a reviewer's decision. Second, a retest: the reviewing engineer re-scans the repository once the fixes are in and signs a short addendum confirming each item is closed. Third, ongoing coverage: a monthly delta rescan plus on-call architect availability for anything new the codebase introduces between engagements.",
+        "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem need a reviewer's decision. Second, a retest: the reviewing engineer re-scans the repo once the fixes are in and signs a short addendum confirming each item is closed. Third, ongoing coverage: a monthly delta rescan plus on-call architect availability for anything new the codebase introduces between engagements.",
         "deterministic_note": "Camerata runs a two-tier engine. A deterministic security floor (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level Security) produces findings that either hold or do not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets and by the linters, not billed. Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run. A file of a type not inspected yet is listed under Coverage as not read.",
         "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence items are marked needs-review.",
         "not_done": [
@@ -6296,7 +6296,7 @@
           [
             [
               "A",
-              "A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repositories. The Tasks sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
+              "A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repos. The Tasks sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
             ]
           ],
           [
@@ -6649,7 +6649,7 @@
             ],
             [
               "B",
-              "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."
+              "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, only when an npm lockfile confirms no install script runs. The original severity is still shown."
             ],
             [
               "C",
@@ -6677,7 +6677,7 @@
             ],
             [
               "B",
-              "One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers."
+              "One cause and one change that covers a whole set of problems in one repo. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers."
             ],
             [
               "C",
@@ -6747,7 +6747,7 @@
             ],
             [
               "B",
-              "The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each."
+              "The other fixes that are the same change in another repo: a fix is in one repo, so a change found in several is one fix for each."
             ],
             [
               "C",
@@ -6761,7 +6761,7 @@
             ],
             [
               "B",
-              "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repositories. Counted once, at its highest severity. A Task is one ticket in csv/tickets.csv."
+              "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repos. Counted once, at its highest severity. A Task is one ticket in csv/tickets.csv."
             ],
             [
               "C",
@@ -7401,15 +7401,15 @@
           [
             [
               "A",
-              "Place id"
+              "Row id"
             ],
             [
               "B",
-              "A short code that names one place. It is the same in every file of this package."
+              "A short code that names one source row: one rule at one place. It is the same in every file of this package. A source row behind another row, such as a collapsed source, carries that row's Row id."
             ],
             [
               "C",
-              "The technical columns"
+              "The technical columns; All source rows"
             ]
           ],
           [
@@ -7461,7 +7461,7 @@
             ],
             [
               "B",
-              "The Place id of the problem a reviewer merged this one into."
+              "The Row id of the problem a reviewer merged this one into."
             ],
             [
               "C",
@@ -8189,7 +8189,7 @@
             ],
             [
               "B",
-              "How many source rows share this Place id."
+              "How many source rows share this Row id."
             ],
             [
               "C",
@@ -9094,7 +9094,7 @@
             ],
             [
               "AB",
-              "Place id"
+              "Row id"
             ],
             [
               "AC",
@@ -9347,7 +9347,7 @@
             ],
             [
               "AC",
-              "Place id"
+              "Row id"
             ],
             [
               "AD",
@@ -9440,7 +9440,7 @@
             ],
             [
               "J",
-              "Place id"
+              "Row id"
             ],
             [
               "K",
@@ -9558,7 +9558,7 @@
             ],
             [
               "J",
-              "Place id"
+              "Row id"
             ],
             [
               "K",
@@ -9696,7 +9696,7 @@
             ],
             [
               "H",
-              "Place id"
+              "Row id"
             ],
             [
               "I",
@@ -9898,7 +9898,7 @@
             ],
             [
               "AF",
-              "Place id"
+              "Row id"
             ],
             [
               "AG",
@@ -10087,7 +10087,7 @@
             ],
             [
               "I",
-              "Place id"
+              "Row id"
             ],
             [
               "J",

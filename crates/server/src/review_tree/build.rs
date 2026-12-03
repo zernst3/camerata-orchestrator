@@ -300,7 +300,7 @@ pub fn build_tree(
             Some(o) => (o.label.clone(), o.cause.clone()),
             None if *ordinal == 0 => (RESIDUAL_LABEL.to_string(), None),
             None if *ordinal == u32::MAX => (UNPLACED_LABEL.to_string(), None),
-            None => (format!("Sub-group {ordinal}"), None),
+            None => (format!("Rule group {ordinal}"), None),
         };
         // The `unplaced` sub-group has no model summary: its summary is a fixed sentence naming
         // how many sites are in it, so it always agrees with the rows (A15).
@@ -638,13 +638,13 @@ fn thrown_out_nodes(
 /// it. The group reviewer never writes it (A15).
 pub fn unplaced_summary(count: usize) -> String {
     if count == 1 {
-        "1 site in this rule group was not placed in a sub-group by the group reviewer; it is kept \
-         here for the architect to review."
+        "1 site of this rule was not placed in a rule group by the group reviewer; it is kept here \
+         for the architect to review."
             .to_string()
     } else {
         format!(
-            "{count} sites in this rule group were not placed in a sub-group by the group \
-             reviewer; they are kept together here for the architect to review."
+            "{count} sites of this rule were not placed in a rule group by the group reviewer; \
+             they are kept together here for the architect to review."
         )
     }
 }

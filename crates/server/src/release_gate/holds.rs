@@ -226,7 +226,7 @@ pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
     gate_holds_with_shown(reviewed, &std::collections::HashSet::new())
 }
 
-/// [`gate_holds`], and also every row the exports SHOW at critical (`shown_critical`, the Place ids
+/// [`gate_holds`], and also every row the exports SHOW at critical (`shown_critical`, the Row ids
 /// of [`crate::xlsx_export::shown_critical_site_ids_of`]) whatever its stored severity says: the
 /// release gate holds those rows to a decision, so the panel and the review screens list them
 /// too (#615).

@@ -599,7 +599,7 @@ mod tests {
             .iter()
             .find(|n| n.level == TreeLevel::Subgroup && !n.thrown_out && n.counts.sites > 3)
             .map(|n| n.id.clone())
-            .expect("a sub-group")
+            .expect("a rule group")
     }
 
     fn fulfil(state: &mut TreeState, req: &SitesRequest) {
@@ -619,7 +619,7 @@ mod tests {
         assert!(st.open_node(&idx, &rule).is_empty());
         assert!(
             st.loaded.is_empty(),
-            "nothing is loaded until a sub-group opens"
+            "nothing is loaded until a rule group opens"
         );
     }
 
@@ -865,7 +865,7 @@ mod tests {
         let reqs = st.open_path(&idx, &sub);
         fulfil(&mut st, &reqs[0]);
         let again = st.reload_under(&idx, &rule);
-        assert_eq!(again.len(), 1, "the one open sub-group asks again");
+        assert_eq!(again.len(), 1, "the one open rule group asks again");
         assert_eq!(again[0].node, sub);
         assert_eq!(again[0].cursor, None);
         st.close_node(&idx, &sub);
@@ -875,7 +875,7 @@ mod tests {
         st2.close_node(&idx, &sub);
         assert!(
             st2.reload_under(&idx, &rule).is_empty(),
-            "a closed sub-group asks for nothing"
+            "a closed rule group asks for nothing"
         );
         assert!(!st2.loaded.contains_key(&sub), "and forgets its stale rows");
     }

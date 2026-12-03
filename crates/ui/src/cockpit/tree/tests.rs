@@ -30,7 +30,7 @@ fn node_with_outlier_and_held() -> String {
                 && n.decision.is_none()
         })
         .map(|n| n.id.clone())
-        .expect("a sub-group with an outlier and a held row")
+        .expect("a rule group with an outlier and a held row")
 }
 
 #[tokio::test]
@@ -387,7 +387,7 @@ fn the_blocks_are_the_top_level_until_something_opens() {
     let sites_at = blocks
         .iter()
         .position(|b| matches!(b, Block::Sites { node, .. } if *node == sub))
-        .expect("the open sub-group shows its sites");
+        .expect("the open rule group shows its sites");
     // The sub-group's own header sits right above its sites, focused.
     assert!(
         matches!(&blocks[sites_at - 1], Block::Node { node, focused: true, open: true } if node.id == sub)
@@ -397,7 +397,7 @@ fn the_blocks_are_the_top_level_until_something_opens() {
         .iter()
         .filter(|b| matches!(b, Block::Node { open: true, .. }))
         .count();
-    assert_eq!(open_count, 3, "category, rule and sub-group");
+    assert_eq!(open_count, 3, "category, rule and rule group");
 }
 
 // ── Screens that the gallery pages do not reach ───────────────────────────────────────────
@@ -776,7 +776,7 @@ mod kept_own {
             .iter()
             .find(|n| n.level == camerata_api_types::review_view::TreeLevel::Subgroup)
             .cloned()
-            .expect("a sub-group");
+            .expect("a rule group");
         node.decision = Some(NodeDecisionSummary {
             id: "dec-000007".to_string(),
             state: DecisionState::Confirmed,

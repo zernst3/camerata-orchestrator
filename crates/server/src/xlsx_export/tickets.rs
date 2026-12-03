@@ -133,7 +133,7 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         description.push(format!("Fix: {}", g.fix));
     }
     if !g.worked_example.is_empty() {
-        description.push(format!("Example from your code: {}", g.worked_example));
+        description.push(format!("{}: {}", v::H_EXAMPLE, g.worked_example));
     }
     if !g.repo.is_empty() {
         description.push(v::repository_line(&g.repo));
@@ -277,7 +277,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             }
             // The example from the client's own code, as the Fix's own ticket gives it.
             if !g.worked_example.is_empty() {
-                line.push_str(&format!("\n  Example from your code: {}", g.worked_example));
+                line.push_str(&format!("\n  {}: {}", v::H_EXAMPLE, g.worked_example));
             }
             // Why it matters, as the Fix's own ticket says it, once for each distinct text.
             for (head, text) in [

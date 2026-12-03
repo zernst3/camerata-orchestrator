@@ -281,7 +281,7 @@ pub struct FindingView {
     /// recommendation, docs/design/2026-09-22_audit-integrated-alternatives.md). `None` for a
     /// single-option rule, or for a finding produced before this field existed. Mirrors
     /// `camerata_server::onboard::Finding::evaluated_option_id`. Used by the scan UI to label
-    /// each multi-option rule group "Evaluated against: <option label>".
+    /// each multi-option rule "Evaluated against: <option label>".
     #[serde(default)]
     pub evaluated_option_id: Option<String>,
     /// WHAT THIS ROW IS — the five-kind taxonomy (A5.6), mirrored verbatim from

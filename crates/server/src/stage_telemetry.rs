@@ -28,10 +28,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::llm::LlmResponse;
 
-/// A pipeline stage that makes model calls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
+/// Declares [`Stage`] and [`Stage::ALL`] from one list of variants, so the list of every stage is
+/// derived from the enum and a new stage is in it without a second edit (#614: it was a hand list
+/// that a forgotten stage could miss).
+macro_rules! stages {
+    ($( $(#[$doc:meta])* $variant:ident, )*) => {
+        /// A pipeline stage that makes model calls.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Stage {
+            $( $(#[$doc])* $variant, )*
+        }
+
+        impl Stage {
+            /// Every stage, in pipeline order (the order the table prints): the order the enum
+            /// declares them in.
+            pub const ALL: [Stage; [$(Stage::$variant),*].len()] = [$(Stage::$variant),*];
+        }
+    };
+}
+
+stages! {
     /// Chunk x rule-batch scan passes (`audit_pass`, batch items included).
     ScanPass,
     /// Alternative-option recommendation for multi-option rules.
@@ -42,7 +59,7 @@ pub enum Stage {
     /// The skeptic pass: verification, severity/confidence calibration and hour estimates
     /// (`verify_findings`).
     Calibration,
-    /// The group reviewer (stage 2): one call per rule group, the architect's first reader
+    /// The group reviewer (stage 2): one call per rule, the architect's first reader
     /// (`ai_audit::group_review`).
     GroupReview,
     /// Codebase-specific fix generation, retries included.
@@ -62,21 +79,6 @@ pub enum Stage {
 }
 
 impl Stage {
-    /// Every stage, in pipeline order (the order the table prints).
-    pub const ALL: [Stage; 11] = [
-        Stage::ScanPass,
-        Stage::Alternatives,
-        Stage::DetailRegeneration,
-        Stage::Calibration,
-        Stage::GroupReview,
-        Stage::FixGeneration,
-        Stage::DeepTier,
-        Stage::CloneJudge,
-        Stage::Finder,
-        Stage::DuplicateCheck,
-        Stage::RuleFit,
-    ];
-
     /// The short name the table and the logs use.
     pub fn label(self) -> &'static str {
         match self {

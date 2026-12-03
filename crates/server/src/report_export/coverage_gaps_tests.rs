@@ -938,7 +938,7 @@ fn coverage_says_how_many_absorbed_sites_were_not_checked() {
         gaps.evidence_note.as_deref(),
         Some(
             "3 absorbed sites were not checked against their files: they describe an impact \
-             rather than quote code, belong to a summary row, sit in another repository or cite \
+             rather than quote code, belong to a summary row, sit in another repo or cite \
              no line."
         )
     );

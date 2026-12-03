@@ -1542,7 +1542,7 @@ fn instantiate_remediation_fills_p4_context_fact_tokens_from_captures_and_generi
     assert_eq!(
         filled,
         "Found a live Stripe secret key in .env, which is not confirmed against this \
-             repository's `.gitignore`."
+             repo's `.gitignore`."
     );
 }
 

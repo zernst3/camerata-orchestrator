@@ -742,7 +742,7 @@ fn QueueSide(
                 if let Some(id) = node_id {
                     button {
                         class: "btn-edit-sm",
-                        title: "Go to this row's sub-group in the tree. Press G while the queue has focus.",
+                        title: "Go to this row's rule group in the tree. Press G while the queue has focus.",
                         onclick: move |_| on_open_node.call(id.clone()),
                         "Go to the node"
                     }

@@ -364,7 +364,7 @@ fn a_one_repo_report_reads_exactly_as_it_always_has() {
     assert!(json
         .methodology
         .next_steps
-        .contains("re-scans the repository once"));
+        .contains("re-scans the repo once"));
     assert!(json
         .methodology
         .not_done
@@ -415,7 +415,7 @@ fn a_multi_repo_report_speaks_of_the_services() {
     assert!(json
         .methodology
         .next_steps
-        .contains("re-scans the repositories once"));
+        .contains("re-scans the repos once"));
     assert!(!json.methodology.next_steps.contains("the repository once"));
 
     let xlsx = workbook(&report);

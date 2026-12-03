@@ -1831,7 +1831,7 @@ async fn run_inspect_pipeline_as(
         corpus.as_ref(),
     );
 
-    // ── Stage 2, the group reviewer: the architect's first reader of each rule group ───────
+    // ── Stage 2, the group reviewer: the architect's first reader of each rule ───────
     // Runs on the final row set (the preview, dependency and evidence-gate rows included) and on
     // a meter that continues the scan's, so `--max-cost-usd` counts the whole run. Never runs
     // where the compliance gate blocked the AI review. Its failed parts join the report's.
@@ -2768,7 +2768,7 @@ pub fn render_ledger_summary(
         if block.rules_failed > 0 {
             writeln!(
                 out,
-                "  !! {} rule group(s) could not be read by the group reviewer (see the failed \
+                "  !! {} rule(s) could not be read by the group reviewer (see the failed \
                  passes)",
                 block.rules_failed
             )

@@ -486,7 +486,7 @@ fn every_choice_opens_a_correction_that_builds_a_request_or_says_what_is_missing
     c.reason = "different table".to_string();
     assert_eq!(
         correction_request(&c, &card, run).unwrap_err(),
-        "The row is already in that sub-group."
+        "The row is already in that rule group."
     );
     c.value = "orders table".to_string();
     let CorrectionRequest::Edit(e) = correction_request(&c, &card, run).unwrap() else {

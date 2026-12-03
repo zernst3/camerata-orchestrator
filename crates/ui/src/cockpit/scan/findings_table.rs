@@ -295,7 +295,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
     /// are two of its doors (the `O` key and the modal's button are the others).
     #[props(default)]
     on_open_code: Callback<()>,
-    /// Open the STACKED GROUP VIEW on the focused finding's rule group (`B`): every row of the
+    /// Open the STACKED GROUP VIEW on the focused finding's rule (`B`): every row of the
     /// group as a card, to decide the same fix in many places from one screen.
     #[props(default)]
     on_open_stack: Callback<()>,
@@ -366,7 +366,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                     if r.stackable {
                         button {
                             class: "btn-edit-sm pane-stack",
-                            title: "Show every row of this rule group as a card with its code, to decide the same fix in many places at once (B).",
+                            title: "Show every row of this rule as a card with its code, to decide the same fix in many places at once (B).",
                             onclick: move |_| on_open_stack.call(()),
                             "Stack"
                         }
@@ -1136,9 +1136,9 @@ pub(in crate::cockpit) fn FindingsTable(
     let pane_context: Option<PaneContext> =
         super::pane_context::use_pane_context(focused_target, project_id.clone());
 
-    // THE REVIEW TIMER's "opened a group": the rule group the cursor is in (INTERNAL, step 7a).
+    // THE REVIEW TIMER's "opened a group": the rule the cursor is in (INTERNAL, step 7a).
     // A memo, so the effect below runs when the GROUP changes and not on every move within it.
-    // Keyed on the rule group (repo and rule id), which does not change when the Queue is re-cut.
+    // Keyed on the rule (repo and rule id), which does not change when the Queue is re-cut.
     let focused_group = use_memo({
         let id_map = id_map.clone();
         let key_to_row_id = key_to_row_id.clone();
@@ -1669,7 +1669,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // ── THE STACKED GROUP VIEW's doors and link (work order B.2) ───────────────────────────
     //
     // Two doors, one function: the pane's `B` and the bulk bar's "Review all N stacked" button
-    // both ask for a rule group by its header line. The rows are every row of that group in
+    // both ask for a rule by its header line. The rows are every row of that group in
     // THIS table, in the table's current order preset; the stack takes them as a snapshot, so a
     // card stays on screen after its row has been decided and has left the table.
     let open_stack = use_callback({
@@ -2325,7 +2325,7 @@ pub(in crate::cockpit) fn FindingsTable(
             filter_enabled: true,
             selection_enabled: true,
             resize_enabled: true,
-            // Grouped by RULE GROUP -> file; the wrapper collapses every group on mount so a
+            // Grouped by RULE -> file; the wrapper collapses every group on mount so a
             // long audit opens collapsed and the architect drills in deliberately.
             //
             // The outer key is `RULE_GROUP_COLUMN`, not the visible "type" column, because the
