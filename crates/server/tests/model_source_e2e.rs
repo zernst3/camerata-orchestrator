@@ -194,10 +194,13 @@ async fn with_no_pick_every_request_names_a_built_in_default_and_never_the_envir
         Some(camerata_server::llm::DEFAULT_MODEL),
         "the provenance records the scan model that ran"
     );
-    // Calibration runs only when there are findings to calibrate; when it ran it followed the
-    // scan model, not the environment.
+    // Calibration runs only when there are findings to calibrate, and the provenance names its
+    // model only then (#568); when it ran it was the stage 1 default, not the environment's.
     if let Some(calibration) = report.provenance.calibration_model.as_deref() {
-        assert_eq!(calibration, camerata_server::llm::DEFAULT_MODEL);
+        assert_eq!(
+            calibration,
+            camerata_api_types::project::STAGE1_DEFAULT_MODEL
+        );
     }
 }
 
@@ -244,10 +247,11 @@ async fn explicit_picks_are_the_only_source_and_the_provenance_records_them() {
         report.provenance.audit_model.as_deref(),
         Some("claude-opus-5-5")
     );
-    assert_eq!(
-        report.provenance.calibration_model.as_deref(),
-        Some("claude-haiku-5-5")
-    );
+    // The scripted scan reports no problem, so calibration had nothing to rate and asked no
+    // model: the provenance names no calibration model, though one was picked. It names only a
+    // model that ran (#568 ruling); a pick that ran is pinned by the command line's
+    // `inspect_resume_e2e::with_no_calibration_pick_the_export_names_the_default_model_calibration_ran_on`.
+    assert_eq!(report.provenance.calibration_model.as_deref(), None);
 }
 
 /// The three resolvers the cockpit and the command line share ignore every removed variable.

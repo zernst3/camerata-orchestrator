@@ -748,6 +748,53 @@ async fn a_client_resume_export_with_an_undecided_critical_is_refused_by_the_gat
     assert!(!export.exists(), "no zip is written");
 }
 
+/// No calibration pick: calibration still asks a model, the built-in stage 1 default, so the
+/// export names that model as the calibration model, in the provenance and in the manifest's list
+/// of models, as the app's export does. It named none before (#568: the app and command line
+/// rehearsals' exports differed on exactly this).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn with_no_calibration_pick_the_export_names_the_default_model_calibration_ran_on() {
+    if !typst_available("with_no_calibration_pick_the_export_names") {
+        return;
+    }
+    let _env = env();
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("inspection.zip");
+    let model = Scripted::new(Outage::default());
+    let outcome = run(&model, &[repo.path()], &["acme/one"], &export)
+        .await
+        .expect("the run completes");
+    assert!(
+        outcome.incomplete_reasons.is_empty(),
+        "{:?}",
+        outcome.incomplete_reasons
+    );
+    assert!(
+        model.sent_of(PartKind::Calibration) > 0,
+        "calibration asked a model"
+    );
+    let default = camerata_api_types::project::STAGE1_DEFAULT_MODEL;
+    let entries = entries(&export);
+    let inspection: serde_json::Value =
+        serde_json::from_slice(&entries["json/inspection.json"]).unwrap();
+    assert_eq!(
+        inspection["provenance"]["calibration_model"], default,
+        "the provenance names the model calibration ran on: {}",
+        inspection["provenance"]
+    );
+    let manifest: serde_json::Value = serde_json::from_slice(&entries["manifest.json"]).unwrap();
+    let models = manifest["inspection"]["models"].as_array().unwrap();
+    assert!(
+        models
+            .iter()
+            .any(|m| m["role"] == "calibration" && m["model"] == default),
+        "the manifest lists the calibration model: {models:?}"
+    );
+}
+
 /// One repo, the fix stage down: the export is refused, nothing is written; after the provider is
 /// back the resume sends only the fix calls and the export is the uninterrupted run's.
 #[tokio::test]

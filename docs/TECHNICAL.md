@@ -5263,6 +5263,15 @@ environment is never a source.
   (`onboard/clone_advisory.rs`). A request that names no model is refused by the transport with an
   error that names the caller as the bug, so the model the pre-flight prices, the ledger records
   and the spend limit checks is the model that runs.
+* The export names the scan and calibration models the run used, resolved, never the caller's raw
+  pick, and each only when its stage asked a model. The calibration model in
+  `ScanProvenance.calibration_model` (and so in the manifest's `models` and the README) comes from
+  the `ai-calibration` stage's record (`ScanLedger::calibration_model_that_ran`): with no pick it
+  names the default that ran, and it is `None` when calibration made no model call (no problem to
+  rate, the spend limit or the agent finder, which rates its own problems). The command line and
+  the app share this code, so their exports agree (#568). Tests:
+  `inspect_resume_e2e.rs` (`with_no_calibration_pick_the_export_names_the_default_model_calibration_ran_on`)
+  and `inspect_model_source.rs` (no call, no model named).
 * On a resume, the group review model is kept at what the run started on (`hold_group_review_model`).
   An explicit different one is refused: "this run's group review is on X, and this resume asks for
   Y. The stored group review replies came from X, so resume it with the same model, or start a new
