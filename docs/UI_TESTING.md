@@ -179,8 +179,11 @@ and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POL
 meter, the health and notification watchers) are logged but never waited on. A click is pressed
 again when the app re-drew its target between the find and the press, or when the page moved under
 the pointer and the press landed on something else: the mark puts a listener on the target, so the
-harness knows whether the target had the press. Never widen `PATIENCE` to get a test through: a
-wait that runs out is a bug to find.
+harness knows whether the target had the press. Wait on what stays, not on a toast: a toast leaves
+after a few seconds and a burst of others pushes it out sooner, so a loaded machine can look for it
+too late. A save or copy is waited on through the platform's call log
+(`Stack::wait_for_platform_call`). Never widen `PATIENCE` to get a test through: a wait that runs
+out is a bug to find.
 
 **Adding a story's seed and screen.** A story extends the harness from its own test file, with no
 change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked example.

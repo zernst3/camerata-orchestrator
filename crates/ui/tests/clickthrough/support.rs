@@ -1312,6 +1312,28 @@ impl Stack {
         }
     }
 
+    /// Wait for the first platform call named `call` after the first `after` calls, and return
+    /// it. The call log keeps what the app asked; a toast saying the same leaves after a few
+    /// seconds, so a loaded machine can look for it too late.
+    pub fn wait_for_platform_call(&self, what: &str, after: usize, call: &str) -> Value {
+        let start = Instant::now();
+        loop {
+            let calls = self.platform_calls();
+            if let Some(found) = calls.iter().skip(after).find(|c| c["call"] == call) {
+                return found.clone();
+            }
+            if start.elapsed() > PATIENCE {
+                panic!(
+                    "timed out waiting for {what} (a {call} call after the first {after}). \
+                     The calls: {calls:?}. The page said:\n{}\n--- liveview log ---\n{}",
+                    self.page_text().chars().take(2500).collect::<String>(),
+                    read_log(self._logs.path(), "liveview.err")
+                );
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// Script the answers to the next dialogs and copies.
     pub fn script_platform(&self, script: &Value) {
         let (status, body) = post_json(&format!("{}/__platform/script", self.page), script);
