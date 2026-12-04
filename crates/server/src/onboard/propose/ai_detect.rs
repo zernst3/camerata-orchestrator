@@ -245,8 +245,9 @@ fn python_requirement_is_ai(requirement: &str) -> bool {
 /// `requirements*.txt`: one requirement per line; `#` starts a comment, option lines start `-`.
 fn requirements(content: &str) -> bool {
     content.lines().any(|line| {
-        let line = line.split('#').next().unwrap_or("");
-        python_requirement_is_ai(line)
+        // Everything from the first `#` on is a comment.
+        let end = line.bytes().position(|b| b == b'#').unwrap_or(line.len());
+        python_requirement_is_ai(&line[..end])
     })
 }
 
