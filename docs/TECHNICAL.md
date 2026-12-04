@@ -8874,11 +8874,17 @@ the branch on its own is one decision, `governed_run_push` in `crates/server/src
 - **Non-client project:** pushes with the GitHub token when one is set, exactly as before; with no
   token the commit stays local.
 
-Each run reads its project again just before the push, so turning Client engagement on during a
-run still holds that run's push. The push itself is `workspace::push_branch`, whose doc comment
+Each run reads its project again just before the push, through `governed_push::run_project`, so
+turning Client engagement on during a run still holds that run's push. The decision keys on the
+project active when the run started (its `project_id`), not on the repository being pushed, the
+same as the client-engagement lock. The push itself is `workspace::push_branch`, whose doc comment
 lists every caller; a test (`the_push_branch_doc_comment_states_what_the_code_does`) pins that list
-and the claim above. The guarded push to a client repository (only the exact commit the operator
-approved) is #408, not built yet.
+and the claim above. Two more pushes do not go through `push_branch`, and both are operator
+actions: `workspace::ship` (the Git settings ship step: push, then open a PR) and the onboarding
+governance branch force push in `workspace::apply_local` (`apply_local_and_push`, only
+`camerata/onboard-governance`). The approval record and the client restriction on the operator's
+push and pull request actions, including the guarded push to a client repository (only the exact
+commit the operator approved), are built in #408.
 
 ### Structured clarifications (auto-saved + resumable)
 

@@ -405,7 +405,7 @@ pub async fn execute_pr_resolve_run(
 
     // #415: push only where `governed_push::governed_run_push` allows it. A client engagement (or
     // a project that cannot be read) never pushes on its own; the push waits for the operator.
-    let push_project = project_id.as_deref().and_then(|id| projects.get(id));
+    let push_project = crate::governed_push::run_project(&projects, project_id.as_deref());
     publish_resolution(
         &runs,
         &uow,
@@ -529,9 +529,9 @@ mod tests {
         assert_eq!(events.len(), 1, "one event on the trail");
         assert_eq!(events[0].verdict, "info");
         assert!(
-            events[0]
-                .detail
-                .contains("pushing `camerata/story-7` waits for the operator's approval"),
+            events[0].detail.contains(
+                "pushing `camerata/story-7` waits for the operator: push it yourself when ready"
+            ),
             "{}",
             events[0].detail
         );
@@ -610,23 +610,6 @@ mod tests {
             events[0].detail
         );
         assert!(history[0].contains("the push waits for the operator"));
-    }
-
-    /// #415: a project removed while the run worked reads as `None` at the push, so the
-    /// run's own read path (`projects.get(project_id)`) fails closed too.
-    #[test]
-    fn a_project_missing_from_the_store_reads_as_unknown() {
-        let projects = crate::project::ProjectStore::default();
-        let read = Some("proj-gone".to_string())
-            .as_deref()
-            .and_then(|id| projects.get(id));
-        assert!(read.is_none());
-        assert_eq!(
-            crate::governed_push::governed_run_push(read.as_ref(), Some("tok")),
-            crate::governed_push::GovernedPush::WaitForOperator(
-                crate::governed_push::HoldReason::EngagementUnknown
-            )
-        );
     }
 
     /// Live-mode-off → the run reports the honest "needs live mode" failure and completes

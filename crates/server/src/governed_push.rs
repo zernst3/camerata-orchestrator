@@ -6,7 +6,9 @@
 //!
 //! # The rule
 //!
-//! Nothing reaches a client repository without the operator's explicit approval.
+//! Nothing reaches a client repository without the operator's explicit approval. The approval
+//! record and the client restriction on the operator's push and pull request actions are built
+//! in #408.
 //!
 //! - **Client engagement.** On a client engagement (`Project::client_engagement`, the same flag
 //!   the client-engagement lock in [`crate::client_lock`] and
@@ -25,7 +27,7 @@
 
 use std::future::Future;
 
-use crate::project::Project;
+use crate::project::{Project, ProjectStore};
 
 /// What a governed run does with its local commit, as [`governed_run_push`] decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +55,7 @@ impl HoldReason {
         match self {
             HoldReason::ClientEngagement => format!(
                 "This is a client engagement, so the run does not push on its own: pushing \
-                 `{branch}` waits for the operator's approval."
+                 `{branch}` waits for the operator: push it yourself when ready."
             ),
             HoldReason::EngagementUnknown => format!(
                 "The project's engagement kind could not be read, so the run treats it as a \
@@ -61,6 +63,14 @@ impl HoldReason {
             ),
         }
     }
+}
+
+/// The run's project as read from `projects` just before the push: the project with id
+/// `project_id`, or `None` when the run has no project id or no project with that id is in the
+/// store (removed while the run worked). Both governed runs read their project through this, so
+/// [`governed_run_push`] sees exactly what the store holds at the push.
+pub fn run_project(projects: &ProjectStore, project_id: Option<&str>) -> Option<Project> {
+    projects.get(project_id?)
 }
 
 /// THE decision: may a governed run on `project` push its branch on its own with `token`?
@@ -186,6 +196,57 @@ mod tests {
         assert_eq!(
             governed_run_push(Some(&client), None),
             GovernedPush::WaitForOperator(HoldReason::ClientEngagement)
+        );
+    }
+
+    /// #415: both runs read their project through `run_project`, against the real store. It
+    /// finds the run's own project (not the active one), and reads a removed project or a run
+    /// with no project id as `None`, which holds the push.
+    #[test]
+    fn the_run_project_is_read_from_the_store_by_the_runs_id() {
+        let projects = ProjectStore::new();
+        let client = projects.create("Acme", Vec::new()).unwrap();
+        let own = projects.create("Acme tools", Vec::new()).unwrap();
+        projects
+            .set_client_engagement(&own.id, false, false)
+            .unwrap();
+        assert_eq!(
+            projects.active().unwrap().id,
+            own.id,
+            "the second project is active"
+        );
+
+        let read = run_project(&projects, Some(&client.id)).expect("the client project is found");
+        assert_eq!(read.id, client.id);
+        assert!(read.client_engagement);
+        assert_eq!(
+            governed_run_push(Some(&read), Some("tok")),
+            GovernedPush::WaitForOperator(HoldReason::ClientEngagement)
+        );
+
+        let read = run_project(&projects, Some(&own.id)).expect("the own project is found");
+        assert_eq!(read.id, own.id);
+        assert!(!read.client_engagement);
+        assert_eq!(
+            governed_run_push(Some(&read), Some("tok")),
+            GovernedPush::Push("tok")
+        );
+
+        let missing = run_project(&projects, Some("proj-gone"));
+        assert!(
+            missing.is_none(),
+            "an id missing from the store reads as unknown"
+        );
+        assert_eq!(
+            governed_run_push(missing.as_ref(), Some("tok")),
+            GovernedPush::WaitForOperator(HoldReason::EngagementUnknown)
+        );
+
+        let none = run_project(&projects, None);
+        assert!(none.is_none(), "a run with no project id reads as unknown");
+        assert_eq!(
+            governed_run_push(none.as_ref(), Some("tok")),
+            GovernedPush::WaitForOperator(HoldReason::EngagementUnknown)
         );
     }
 

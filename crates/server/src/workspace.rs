@@ -2168,8 +2168,13 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 ///   the project cannot be read, whatever tokens are set (the push waits for the operator), and
 ///   on a non-client project only when a GitHub token is set.
 ///
+/// Two more pushes do not go through this function, and both are operator actions: `ship`
+/// (the Git settings ship step, `routes/settings_git.rs`: push, then open a PR) and the
+/// onboarding governance branch force push in `apply_local` (`apply_local_and_push`,
+/// `routes/onboarding.rs`), which touches only `camerata/onboard-governance`.
+///
 /// The guarded push to a client repository (only the exact commit the operator approved) is
-/// #408, not built yet.
+/// #408, not built yet; #408 also adds the client-engagement check to the operator pushes above.
 pub async fn push_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> anyhow::Result<()> {
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;

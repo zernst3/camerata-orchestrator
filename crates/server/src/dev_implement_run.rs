@@ -1211,7 +1211,7 @@ pub fn is_brownfield(worktree: Option<&std::path::Path>) -> bool {
 ///
 /// The run walks: Executing → (agent implements) → server commits → push (non-client
 /// project with a token only) → AwaitingQa. Poll `GET /api/runs/:id` to watch it. Events
-/// surface layer-1 gate decisions, layer-2 check results, StageStarted/Finished, and the
+/// surface layer-1 gate decisions, layer-2 check results, StageStarted/Finished and the
 /// bounce loop.
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_dev_implement_run(
@@ -2391,7 +2391,7 @@ pub async fn execute_dev_implement_run(
     // a project that cannot be read) never pushes on its own; the push waits for the operator.
     // The project is read again here, so a run that started before the operator turned Client
     // engagement on still holds.
-    let push_project = project_id.as_deref().and_then(|id| projects.get(id));
+    let push_project = crate::governed_push::run_project(&projects, project_id.as_deref());
     publish_implementation(
         &runs,
         &uow,
@@ -2532,9 +2532,9 @@ mod tests {
         assert_eq!(events.len(), 1, "one event on the trail");
         assert_eq!(events[0].verdict, "info");
         assert!(
-            events[0]
-                .detail
-                .contains("pushing `camerata/story-7` waits for the operator's approval"),
+            events[0].detail.contains(
+                "pushing `camerata/story-7` waits for the operator: push it yourself when ready"
+            ),
             "{}",
             events[0].detail
         );
