@@ -158,7 +158,10 @@ fn every_spawn_of_a_camerata_binary_in_any_test_runs_offline() {
 /// no-keychain seam, so a binary it starts never blocks on a macOS Keychain prompt.
 #[test]
 fn the_shared_helper_sets_the_offline_switch() {
-    let cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
+    let state = tempfile::tempdir().unwrap();
+    let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
+    // Never started, but held to the state-folder guard like every spawn of a built binary.
+    cmd.env("CAMERATA_STATE_DIR", state.path());
     assert!(
         cmd.get_envs()
             .any(|(k, v)| k == OFFLINE && v == Some(std::ffi::OsStr::new("1"))),
