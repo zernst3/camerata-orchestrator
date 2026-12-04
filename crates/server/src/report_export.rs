@@ -2224,6 +2224,7 @@ pub fn build_report_json_with_counts(
         internal: opts.internal,
         site_total,
         words: PdfWordsJson::new(),
+        key_terms_diagram: KeyTermsDiagramJson::new(counts),
         escalations: EscalationsJson {
             sentence: escalation_sentence,
             items: escalated_items,

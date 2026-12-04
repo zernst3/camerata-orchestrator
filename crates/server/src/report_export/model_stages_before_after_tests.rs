@@ -1,6 +1,8 @@
 //! #584 done-when: an export of a saved run made by this build differs from the export the build
 //! before the model stages list made of the same run ONLY by the new section, and by the one Key
-//! terms row the PO allowed with it (2026-12-01): "Model stages", which points to the list.
+//! terms row the PO allowed with it (2026-12-01): "Model stages", which points to the list. The Key
+//! terms diagram (#743) came after it and is set aside the same way: its PDF data and its Glossary
+//! rows.
 //!
 //! `saved_runs.json` holds two synthetic saved runs (`report.json` as a run folder stores it): an
 //! older run with no stage record, and a run whose stages were recorded. `before_export.json` is
@@ -13,7 +15,9 @@ use serde_json::Value;
 use super::export_surfaces::export_surfaces;
 use super::{model_stages, ModelStagesJson};
 use crate::onboard::ScanReport;
-use crate::xlsx_export::vocabulary::{GLOSSARY, MODEL_STAGES, P_MODELS_BY_STAGE, START_HERE};
+use crate::xlsx_export::vocabulary::{
+    GLOSSARY, KEY_TERMS_DIAGRAM, MODEL_STAGES, P_MODELS_BY_STAGE, START_HERE,
+};
 
 const SAVED_RUNS: &str =
     include_str!("../../tests/fixtures/model_stages_before_after/saved_runs.json");
@@ -75,6 +79,12 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             Some(serde_json::json!("<time>")),
             "{name}: the cover's version date"
         );
+        // #743: the PDF data gains the Key terms diagram, with the run's own counts.
+        let diagram = after["pdf"]
+            .as_object_mut()
+            .and_then(|d| d.remove("key_terms_diagram"))
+            .expect("the Key terms diagram");
+        assert_eq!(diagram["heading"], KEY_TERMS_DIAGRAM, "{name}: the diagram");
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -110,6 +120,26 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .find(|s| s["name"] == GLOSSARY)
             .expect("a Glossary sheet");
         let rows = glossary["rows"].as_array_mut().expect("rows");
+        // #743: the Key terms diagram heads the Glossary sheet: its heading row and every row
+        // that names it in the last column.
+        let diagram_len = rows.len();
+        rows.retain(|r| {
+            !r.as_array().is_some_and(|cells| {
+                cells
+                    .iter()
+                    .any(|c| c[1] == KEY_TERMS_DIAGRAM && (c[0] == "A" || c[0] == "C"))
+            })
+        });
+        let diagram_rows = diagram_len - rows.len();
+        assert_eq!(
+            diagram_rows,
+            // The heading, one row for each box, then the lines on rules and on the shape.
+            1 + crate::xlsx_export::vocabulary::key_terms_diagram()
+                .flatten(0)
+                .len()
+                + 2,
+            "{name}: the diagram's Glossary rows"
+        );
         let before_len = rows.len();
         rows.retain(|r| r[0] != serde_json::json!(["A", MODEL_STAGES]));
         assert_eq!(before_len - rows.len(), 2, "{name}: two Glossary rows");
@@ -128,7 +158,7 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .expect("a count")
             .parse()
             .expect("a number");
-        count[2][1] = Value::String((n - 2).to_string());
+        count[2][1] = Value::String((n - 2 - diagram_rows).to_string());
 
         // The workbook's Start here sheet gains the section's rows; every other row and sheet
         // is as it was.

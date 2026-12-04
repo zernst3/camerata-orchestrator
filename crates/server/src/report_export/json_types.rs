@@ -1203,6 +1203,73 @@ pub struct KeyTermJson {
     pub meaning: String,
 }
 
+/// One box of the Key terms diagram (#743): a key term, its few words and the boxes inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagramBoxJson {
+    pub term: String,
+    pub note: String,
+    pub inside: Vec<DiagramBoxJson>,
+}
+
+impl From<&crate::xlsx_export::vocabulary::DiagramBox> for DiagramBoxJson {
+    fn from(b: &crate::xlsx_export::vocabulary::DiagramBox) -> Self {
+        Self {
+            term: b.term.to_string(),
+            note: b.note.to_string(),
+            inside: b.inside.iter().map(Self::from).collect(),
+        }
+    }
+}
+
+/// The counts the Key terms diagram states, from the counts object the cover prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DiagramCountsJson {
+    /// `counts.tasks.total`: the Tasks of the cover.
+    pub tasks: usize,
+    /// `counts.fixes.to_do`: the Fixes those Tasks cover.
+    pub fixes: usize,
+    /// `counts.problems.total`: every problem of the package.
+    pub problems: usize,
+}
+
+/// The Key terms diagram (#743): how a Task, its Fixes, their problems and each problem's place
+/// nest, drawn on the Key terms page beside those terms, with the package's own counts. The
+/// Glossary sheet draws the same boxes and prints the same `counts_line`
+/// ([`crate::xlsx_export::vocabulary::key_terms_diagram`]); the release gate holds both to its
+/// recount.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyTermsDiagramJson {
+    pub heading: String,
+    /// The key terms the diagram draws, in order: the template prints them beside it.
+    pub terms: Vec<String>,
+    pub diagram: DiagramBoxJson,
+    pub rules_line: String,
+    pub shape_line: String,
+    pub counts: DiagramCountsJson,
+    /// The counts in words ([`super::counts_prose::key_terms_diagram_line`]).
+    pub counts_line: String,
+}
+
+impl KeyTermsDiagramJson {
+    pub(crate) fn new(counts: &super::counts::ReportCounts) -> Self {
+        use crate::xlsx_export::vocabulary as v;
+        let diagram = v::key_terms_diagram();
+        Self {
+            heading: v::KEY_TERMS_DIAGRAM.to_string(),
+            terms: diagram.terms().into_iter().map(str::to_string).collect(),
+            diagram: DiagramBoxJson::from(&diagram),
+            rules_line: v::KEY_TERMS_DIAGRAM_RULES_LINE.to_string(),
+            shape_line: v::KEY_TERMS_DIAGRAM_SHAPE_LINE.to_string(),
+            counts: DiagramCountsJson {
+                tasks: counts.tasks.total,
+                fixes: counts.fixes.to_do,
+                problems: counts.problems.total,
+            },
+            counts_line: super::counts_prose::key_terms_diagram_line(counts),
+        }
+    }
+}
+
 impl PdfWordsJson {
     pub(crate) fn new() -> Self {
         use crate::xlsx_export::vocabulary as v;
@@ -1265,6 +1332,8 @@ pub struct AuditReportJson {
     /// The words the PDF prints that the vocabulary module owns: the section titles, the labels,
     /// the sheet names of "Where the details are".
     pub words: PdfWordsJson,
+    /// The Key terms diagram with the package's own counts (#743).
+    pub key_terms_diagram: KeyTermsDiagramJson,
     /// The places the group reviewer escalated, with their decisions.
     pub escalations: EscalationsJson,
     /// The Tasks section (#690): the critical and high Tasks one by one, the rest rolled up.

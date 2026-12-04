@@ -1884,7 +1884,44 @@ pub(crate) fn key_term_rows() -> Vec<[String; 3]> {
     rows
 }
 
-pub(super) fn glossary_table(internal: bool) -> Table {
+/// The Key terms diagram at the top of the Glossary sheet (#743), drawn in cells: the heading with
+/// the package's own counts (the PDF's `key_terms_diagram.counts_line`), then each box of
+/// [`v::key_terms_diagram`] in reading order, set in by [`v::KEY_TERMS_DIAGRAM_STEP`] for each box that holds
+/// it, then the lines on rules and on the shape it draws. Every row after the heading names the heading in its last
+/// column, as each key term names Key terms, so a filter on that column keeps the picture whole.
+pub(crate) fn key_terms_diagram_rows(
+    counts: &crate::report_export::ReportCounts,
+) -> Vec<Vec<Cell>> {
+    let heading = || Cell::wrap(v::KEY_TERMS_DIAGRAM);
+    let mut rows = vec![vec![
+        heading(),
+        Cell::wrap(crate::report_export::counts_prose::key_terms_diagram_line(
+            counts,
+        )),
+        Cell::Empty,
+    ]];
+    let diagram = v::key_terms_diagram();
+    for (depth, b) in diagram.flatten(0) {
+        rows.push(vec![
+            Cell::wrap(format!(
+                "{}{}",
+                v::KEY_TERMS_DIAGRAM_STEP.repeat(depth),
+                b.term
+            )),
+            Cell::wrap(b.note),
+            heading(),
+        ]);
+    }
+    for line in [
+        v::KEY_TERMS_DIAGRAM_RULES_LINE,
+        v::KEY_TERMS_DIAGRAM_SHAPE_LINE,
+    ] {
+        rows.push(vec![Cell::Empty, Cell::wrap(line), heading()]);
+    }
+    rows
+}
+
+pub(super) fn glossary_table(internal: bool, counts: &crate::report_export::ReportCounts) -> Table {
     let mut table = Table::new(
         v::GLOSSARY,
         vec![
@@ -1898,8 +1935,10 @@ pub(super) fn glossary_table(internal: bool) -> Table {
     } else {
         &[]
     };
-    // The short glossary first: the key terms in plain words, under their heading. The same list
-    // is the PDF's Key terms page.
+    // The Key terms diagram first, with the package's own counts, then the short glossary: the
+    // key terms in plain words, under their heading. The same picture and list are the PDF's Key
+    // terms page.
+    table.rows.extend(key_terms_diagram_rows(counts));
     for row in key_term_rows() {
         table.rows.push(row.into_iter().map(Cell::wrap).collect());
     }
@@ -2289,4 +2328,42 @@ pub(super) fn write_start_here(
         ws.write_text(r, 1, v::possible_duplicate_count_line(hinted, decided))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod key_terms_diagram_tests {
+    use super::*;
+
+    /// #743: the Glossary draws the diagram as an outline, each box set in under the box that
+    /// holds it, so the cells show the same nesting the PDF's boxes do.
+    #[test]
+    fn the_glossary_sets_each_diagram_box_in_under_the_box_that_holds_it() {
+        let rows = key_terms_diagram_rows(&crate::report_export::ReportCounts::default());
+        let terms: Vec<String> = rows
+            .iter()
+            .filter_map(|r| match (&r[0], &r[2]) {
+                (Cell::Wrap(term), Cell::Wrap(_)) => Some(term.clone()),
+                _ => None,
+            })
+            .collect();
+        let at =
+            |depth: usize, term: &str| format!("{}{term}", v::KEY_TERMS_DIAGRAM_STEP.repeat(depth));
+        assert_eq!(
+            terms,
+            vec![
+                at(0, v::TASK),
+                at(1, v::H_FIX),
+                at(2, v::H_PROBLEM),
+                at(3, v::TERM_PLACE),
+                at(2, v::H_PROBLEM),
+                at(3, v::TERM_PLACE),
+                at(1, v::H_FIX),
+                at(2, v::H_PROBLEM),
+                at(3, v::TERM_PLACE),
+            ]
+        );
+        assert!(
+            !v::KEY_TERMS_DIAGRAM_STEP.is_empty() && v::KEY_TERMS_DIAGRAM_STEP.trim().is_empty()
+        );
+    }
 }

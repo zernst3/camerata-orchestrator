@@ -10,8 +10,9 @@
 //! 1. The recount equals the object in `json/inspection.json`, field by field.
 //! 2. The identities hold, on the recount and on the object (restated here, not called).
 //! 3. Every surface equals the object: the PDF data's `counts`, the cover, the grid, the
-//!    methodology fields the template prints as "problems" and "need a decision", the Start here
-//!    row counts, the rows of each sheet and `tickets.csv`.
+//!    methodology fields the template prints as "problems" and "need a decision", the Key terms
+//!    diagram's counts and sentence in the PDF data and on the Glossary sheet (#743), the Start
+//!    here row counts, the rows of each sheet and `tickets.csv`.
 //! 4. Every count sentence in the PDF data equals the sentence rebuilt from the recount.
 //! 5. No stray number: every integer in an executive summary override is a value of the object.
 //! 6. (work order D, flag off, not built: it needs the status words D introduces.)
@@ -520,6 +521,25 @@ fn integers_in(sentence: &str) -> Vec<u64> {
     out
 }
 
+/// The Key terms diagram's sentence read by its own numbers (#743), apart from the formatter that
+/// prints it: the integers in the sentence, in order, are the recount's Tasks, Fixes to do and
+/// problems. The sentence is also compared string for string with the one rebuilt by
+/// `key_terms_diagram_line`, but a formatter that read the wrong field would print and expect the
+/// same wrong number, so the numbers are held to the recount on their own.
+fn diagram_numbers_problem(printed: &str, want: &ReportCounts) -> Option<String> {
+    let wanted = [
+        want.tasks.total as u64,
+        want.fixes.to_do as u64,
+        want.problems.total as u64,
+    ];
+    let stated = integers_in(printed);
+    (stated != wanted).then(|| {
+        format!(
+            "the sentence states the numbers {stated:?} and the counts give {wanted:?} (Tasks, Fixes, problems)"
+        )
+    })
+}
+
 /// The column that is filled in every data row of a sheet (and never holds the note an empty
 /// sheet carries in its first column), found by its header name.
 fn key_header(sheet: &str) -> Option<&'static str> {
@@ -692,6 +712,11 @@ pub(super) fn counts_problems_with(
             report.methodology.reconciliation.clone(),
             counts_prose::methodology_line(want, report.review_state),
         ),
+        (
+            "key_terms_diagram.counts_line",
+            report.key_terms_diagram.counts_line.clone(),
+            counts_prose::key_terms_diagram_line(want),
+        ),
     ] {
         if printed != expected {
             problems.push(problem(
@@ -700,6 +725,13 @@ pub(super) fn counts_problems_with(
                 format!("the PDF data reads {printed:?} and the counts give {expected:?}"),
             ));
         }
+    }
+    if let Some(message) = diagram_numbers_problem(&report.key_terms_diagram.counts_line, want) {
+        problems.push(problem(
+            "PDF data",
+            "key_terms_diagram.counts_line",
+            message,
+        ));
     }
     for (name, printed, w) in [
         (
@@ -723,6 +755,22 @@ pub(super) fn counts_problems_with(
                 "PDF data",
                 &format!("priority_grid.{name}"),
                 format!("the grid states {printed} and the counts give {w}"),
+            ));
+        }
+    }
+    // The Key terms diagram (#743): the Tasks of the cover, the Fixes to do (each in one Task)
+    // and every problem.
+    let diagram = &report.key_terms_diagram.counts;
+    for (name, printed, w) in [
+        ("tasks", diagram.tasks, want.tasks.total),
+        ("fixes", diagram.fixes, want.fixes.to_do),
+        ("problems", diagram.problems, want.problems.total),
+    ] {
+        if printed != w {
+            problems.push(problem(
+                "PDF data",
+                &format!("key_terms_diagram.counts.{name}"),
+                format!("the Key terms diagram states {printed} and the counts give {w}"),
             ));
         }
     }
@@ -1009,6 +1057,9 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
             ),
         )),
     }
+    // The Key terms diagram at the top of the Glossary sheet (#743): its heading row states the
+    // counts in the words rebuilt from the recount.
+    problems.extend(glossary_diagram_problems(xlsx, &xlsx_name, want));
     // The Not checked sheet lists a row for each rule that could not be completed.
     match not_checked_rule_rows(xlsx) {
         Ok(rows) if rows != want.rows.not_checked => problems.push(problem(
@@ -1027,6 +1078,54 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
         )),
     }
     problems
+}
+
+/// The Glossary sheet's Key terms diagram (#743) states the counts rebuilt from the recount. Fail
+/// closed: a Glossary sheet that cannot be read, or one with no diagram, is a problem.
+fn glossary_diagram_problems(xlsx: &[u8], xlsx_name: &str, want: &ReportCounts) -> Vec<Problem> {
+    let location = format!("sheet \"{}\" {}", v::GLOSSARY, v::KEY_TERMS_DIAGRAM);
+    let grid = match super::archive::xlsx_sheet_grid(xlsx, v::GLOSSARY) {
+        Ok(grid) => grid,
+        Err(e) => {
+            return vec![problem(
+                xlsx_name,
+                &location,
+                format!("the {} sheet cannot be read: {e}", v::GLOSSARY),
+            )]
+        }
+    };
+    let expected = counts_prose::key_terms_diagram_line(want);
+    match grid
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::KEY_TERMS_DIAGRAM))
+    {
+        None => vec![problem(
+            xlsx_name,
+            &location,
+            format!(
+                "the {} sheet has no {:?} row to state the counts",
+                v::GLOSSARY,
+                v::KEY_TERMS_DIAGRAM
+            ),
+        )],
+        Some(row) => {
+            let printed = row.get(1).cloned().unwrap_or_default();
+            let mut found = Vec::new();
+            if printed != expected {
+                found.push(problem(
+                    xlsx_name,
+                    &location,
+                    format!(
+                        "the Key terms diagram states {printed:?} and the counts give {expected:?}"
+                    ),
+                ));
+            }
+            if let Some(message) = diagram_numbers_problem(&printed, want) {
+                found.push(problem(xlsx_name, &location, message));
+            }
+            found
+        }
+    }
 }
 
 /// The rows of the Not checked sheet that stand for a rule that could not be completed.

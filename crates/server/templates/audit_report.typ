@@ -290,8 +290,9 @@
 // duplicated page 3's "Three things this week" box without ever delivering the 2-D placement
 // its own heading promised, so the owner approved replacing it with a real severity-rows x
 // effort-columns `table()` (see `d.priority_grid` below) — still a plain Typst table, not a
-// new chart primitive. No OTHER decorative visual gets added beyond this heat-grid and that
-// table: restrained, engineer-made, not marketing. W27: the ramps are brand colours mixed into
+// new chart primitive. No OTHER decorative visual gets added beyond this heat-grid, that
+// table and the Key terms diagram (the owner's ruling on #743, below): restrained,
+// engineer-made, not marketing. W27: the ramps are brand colours mixed into
 // white (vivid for Critical, accent for High, ink for Medium and Low), so the grid keeps its
 // intensity reading without introducing a second saturated hue.
 #let heat_bg(sev, n) = {
@@ -478,12 +479,69 @@
 
 #text(size: 9pt, style: "italic", fill: ink_faint)[#W.key_terms_intro]
 #v(6pt)
-#for entry in W.key_terms [
-  #block(breakable: false, above: 7pt, below: 7pt)[
-    #text(weight: 600, fill: ink)[#entry.term] #linebreak()
-    #text(size: 9.5pt)[#entry.meaning]
-  ]
+// More space above a term than between it and its own meaning, so each heading groups with the
+// meaning under it and not with the meaning above.
+#let key_term(entry) = block(breakable: false, above: 10pt, below: 2pt)[
+  #text(weight: 600, fill: ink)[#entry.term] #linebreak()
+  #text(size: 9.5pt)[#entry.meaning]
 ]
+
+// #743: the Key terms diagram, beside the terms it draws. A Task box holds its Fixes, each Fix
+// holds its problems and each problem names its place. Every word and the counts sentence come
+// from `d.key_terms_diagram` (the vocabulary and the counts object); the template spells none and
+// counts nothing. Grayscale-safe: the depth reads from the stroke (solid, lighter, dashed) and the
+// fill, never from a hue.
+#let KD = d.key_terms_diagram
+#let diagram_box(b, depth) = {
+  if b.inside.len() == 0 {
+    // The innermost term (the place) is a line of its problem, not a box of its own.
+    text(size: 7.5pt, fill: ink_soft)[#text(weight: 600, fill: ink)[#b.term]: #b.note]
+  } else {
+    let stroke = if depth == 0 {
+      1pt + ink
+    } else if depth == 1 {
+      0.75pt + ink_soft
+    } else {
+      (paint: ink_soft, thickness: 0.8pt, dash: "dashed")
+    }
+    let inner = b.inside.map(c => diagram_box(c, depth + 1))
+    block(
+      width: 100%,
+      breakable: false,
+      inset: 5pt,
+      radius: 4pt,
+      stroke: stroke,
+      fill: if depth == 1 { tint } else { white },
+    )[
+      #set par(spacing: 4pt, leading: 0.45em)
+      #text(size: 8.5pt, weight: 700, fill: ink)[#b.term]
+      #linebreak()
+      #text(size: 7.5pt, fill: ink_soft)[#b.note]
+      #if depth == 0 {
+        grid(columns: (1fr,) * inner.len(), column-gutter: 5pt, ..inner)
+      } else {
+        stack(spacing: 4pt, ..inner)
+      }
+    ]
+  }
+}
+#let drawn = W.key_terms.filter(e => KD.terms.contains(e.term))
+#let undrawn = W.key_terms.filter(e => not KD.terms.contains(e.term))
+#grid(
+  columns: (1fr, 1.15fr),
+  column-gutter: 16pt,
+  [#for entry in drawn { key_term(entry) }],
+  block(breakable: false, above: 7pt)[
+    #text(size: 9pt, weight: 600, fill: ink)[#KD.heading]
+    #v(2pt)
+    #diagram_box(KD.diagram, 0)
+    #set par(spacing: 6pt, leading: 0.5em)
+    #text(size: 8pt, fill: ink_soft)[#KD.rules_line #KD.shape_line]
+
+    #text(size: 8.5pt, weight: 600, fill: ink)[#KD.counts_line]
+  ],
+)
+#for entry in undrawn { key_term(entry) }
 
 #pagebreak(weak: true)
 

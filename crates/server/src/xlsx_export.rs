@@ -2585,7 +2585,7 @@ pub fn build_workbook_with_counts(
 
     // Every table, in reading order.
     let mut tables: Vec<tables::Table> = vec![
-        sheets::glossary_table(opts.internal),
+        sheets::glossary_table(opts.internal, report_counts),
         sheets::tasks_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::fix_plan_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::all_problems_table(&lay),
@@ -2668,8 +2668,10 @@ pub fn build_workbook_with_counts(
         (v::START_HERE.to_string(), 0),
         (
             v::GLOSSARY.to_string(),
-            // The Key terms block first (its heading and each key term), then every term.
-            sheets::key_term_rows().len()
+            // The Key terms diagram and the Key terms block first (each heading, each box and
+            // each key term), then every term.
+            sheets::key_terms_diagram_rows(report_counts).len()
+                + sheets::key_term_rows().len()
                 + v::GLOSSARY_ENTRIES.len()
                 + if opts.internal {
                     v::INTERNAL_GLOSSARY_ENTRIES.len()
