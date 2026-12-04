@@ -8,13 +8,13 @@
 //! 1. **A dependency file names an AI library** (#370): model SDKs, agent frameworks, vector
 //!    stores, Hugging Face libraries and the MCP SDKs. Names are matched exactly (or by a stated
 //!    prefix) after the file is parsed, never as substrings, so `openai-notes`, a keyword, a
-//!    comment and a `[source] name` do not arm it. A real inspection hands this module only the
-//!    files its reader admits: `package.json`, `requirements*.txt`, `pyproject.toml`,
-//!    `Cargo.toml`, `pom.xml`, `build.gradle` and `build.gradle.kts`. The parsers for `Pipfile`,
-//!    `go.mod`, `Gemfile`, `build.sbt`, `deno.jsonc`, the .NET project files (`.csproj`,
-//!    `.fsproj`, `.vbproj`) and `Directory.Packages.props` are correct and tested, but the reader
-//!    (`onboard::files::is_admissible_text`) drops those files today, so in a real inspection
-//!    they never arm the family (#370 asks the PO whether the reader should admit them).
+//!    comment and a `[source] name` do not arm it. Every dependency file named here reaches this
+//!    module in a real inspection: the file reader admits `package.json`, `requirements*.txt`,
+//!    `pyproject.toml`, `Cargo.toml`, `pom.xml`, `build.gradle`, `build.gradle.kts` and
+//!    `deno.json`, and names the others (`Pipfile`, `go.mod`, `Gemfile`, `build.sbt`,
+//!    `deno.jsonc`, the .NET project files and `Directory.Packages.props`, which the inspection
+//!    does not read) in `ExtractedRepo::ai_detection_only`, which stack detection opens for this
+//!    module alone (`detect_stack_with_ai_manifests`; never inspected, billed or counted).
 //! 2. **A Deno import names a model SDK** (#723): an `npm:`, `jsr:` or CDN URL specifier in
 //!    source, or in `deno.json` and import maps, where there is no `package.json` entry.
 //! 3. **Code calls a known model provider host** (#723): a string literal in source holds the host
@@ -38,25 +38,9 @@ type Found = (String, AiSignalKind);
 /// lowercased, which the caller already computed for the other detectors. Empty when the file
 /// shows no AI use.
 pub(super) fn ai_signals(path: &str, file: &str, content: &str, lc: &str) -> Vec<AiSignal> {
-    let found = match file {
-        "package.json" => package_json(content),
-        "Pipfile" => pipfile(content),
-        "pyproject.toml" => pyproject(content),
-        "go.mod" => go_mod(content),
-        "Cargo.toml" => cargo_toml(content),
-        "pom.xml" => pom_xml(lc),
-        "build.gradle" | "build.gradle.kts" | "build.sbt" => gradle(content),
-        "Gemfile" => gemfile(content),
-        "Directory.Packages.props" => dotnet_project(content),
-        "deno.json" | "deno.jsonc" | "import_map.json" | "import-map.json" => deno_config(content),
-        _ if file.starts_with("requirements") && file.ends_with(".txt") => requirements(content),
-        _ if file.ends_with(".csproj")
-            || file.ends_with(".fsproj")
-            || file.ends_with(".vbproj") =>
-        {
-            dotnet_project(content)
-        }
-        _ => match source_syntax(path) {
+    let found = match dependency_parser(file) {
+        Some(parse) => parse(content, lc),
+        None => match source_syntax(path) {
             Some(syntax) => source_file(content, lc, syntax),
             None => Vec::new(),
         },
@@ -69,6 +53,41 @@ pub(super) fn ai_signals(path: &str, file: &str, content: &str, lc: &str) -> Vec
             kind,
         })
         .collect()
+}
+
+/// The parser of a dependency file: its text, then the text lowercased.
+type Parser = fn(&str, &str) -> Vec<Found>;
+
+/// The parser for the dependency file named `file` (a basename), or `None` for any other file.
+/// The one list of the dependency files this module reads: the file reader asks it, through
+/// [`is_dependency_file`], which files to name for AI detection.
+fn dependency_parser(file: &str) -> Option<Parser> {
+    let parser: Parser = match file {
+        "package.json" => |c, _| package_json(c),
+        "Pipfile" => |c, _| pipfile(c),
+        "pyproject.toml" => |c, _| pyproject(c),
+        "go.mod" => |c, _| go_mod(c),
+        "Cargo.toml" => |c, _| cargo_toml(c),
+        "pom.xml" => |_, lc| pom_xml(lc),
+        "build.gradle" | "build.gradle.kts" | "build.sbt" => |c, _| gradle(c),
+        "Gemfile" => |c, _| gemfile(c),
+        "Directory.Packages.props" => |c, _| dotnet_project(c),
+        "deno.json" | "deno.jsonc" | "import_map.json" | "import-map.json" => |c, _| deno_config(c),
+        _ if file.starts_with("requirements") && file.ends_with(".txt") => |c, _| requirements(c),
+        _ if file.ends_with(".csproj")
+            || file.ends_with(".fsproj")
+            || file.ends_with(".vbproj") =>
+        {
+            |c, _| dotnet_project(c)
+        }
+        _ => return None,
+    };
+    Some(parser)
+}
+
+/// Whether `file` (a basename) is a dependency file this module parses.
+pub(super) fn is_dependency_file(file: &str) -> bool {
+    dependency_parser(file).is_some()
 }
 
 // ── The reviewed lists ──────────────────────────────────────────────────────────────────────

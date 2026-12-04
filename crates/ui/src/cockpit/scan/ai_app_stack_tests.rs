@@ -1,6 +1,6 @@
 //! The AI app chip and its "Found in" line on the inspection setup (#370, #723, the PO's flow of
 //! 2026-12-04). Each test writes a temp repo, runs the server's real stack detection over it (the
-//! real file reader, then `detect_stack`, the call the scan makes), sends the stack through the
+//! real file reader, then `detect_stack_with_ai_manifests`, the call the scan makes), sends the stack through the
 //! wire the screen reads, mounts the real results screen and reads what the user sees.
 //!
 //! The rule table's `ai-app` group is not asserted here: the corpus has no `ai-app` rule until
@@ -26,7 +26,16 @@ fn detected_stack(files: &[(&str, &str)]) -> serde_json::Value {
         &camerata_server::onboard::scope::RepoScope::none(),
     )
     .expect("the reader reads the temp repo");
-    let stack = camerata_server::onboard::detect_stack("acme/app", &extracted.files);
+    // The dependency files the inspection does not read reach AI detection as in the scan.
+    let ai_manifests = camerata_server::onboard::files::read_for_ai_detection(
+        dir.path(),
+        &extracted.ai_detection_only,
+    );
+    let stack = camerata_server::onboard::detect_stack_with_ai_manifests(
+        "acme/app",
+        &extracted.files,
+        &ai_manifests,
+    );
     serde_json::to_value(stack).unwrap()
 }
 
@@ -97,6 +106,23 @@ fn a_repo_with_an_ai_library_shows_the_chip_and_the_found_in_line() {
     assert!(entry.contains("Found in: package.json (openai)"), "{entry}");
     // The chip is not repeated in the plain framework text.
     assert!(entry.contains("JavaScript · Express"), "{entry}");
+}
+
+#[test]
+fn a_dependency_file_the_inspection_does_not_read_still_shows_the_chip_and_its_line() {
+    let html = screen_for(&[
+        (
+            "go.mod",
+            "module acme/app\n\ngo 1.22\n\nrequire github.com/openai/openai-go v1.0.0\n",
+        ),
+        ("main.go", "package main\n\nfunc main() {}\n"),
+    ]);
+    assert_eq!(chip_count(&html), 1, "{html}");
+    let entry = stack_entry(&html);
+    assert!(
+        entry.contains("Found in: go.mod (github.com/openai/openai-go)"),
+        "{entry}"
+    );
 }
 
 #[test]

@@ -45,7 +45,9 @@ pub use architectural::{arch_violation_to_finding, audit_architectural, ARCH_PRE
 pub use audit::{audit_content, audit_files};
 pub use files::{read_local_repo_files, ExtractedRepo};
 pub use greenfield::{scaffold_greenfield_blocking, GreenfieldResult};
-pub use propose::{detect_stack, propose_corpus_rules, propose_rules};
+pub use propose::{
+    detect_stack, detect_stack_with_ai_manifests, propose_corpus_rules, propose_rules,
+};
 #[allow(unused_imports)]
 pub(crate) use report::csv_escape;
 pub use report::{
@@ -2125,8 +2127,17 @@ pub async fn scan_repos(
         }
         let dir = dir.clone();
         let repo_scope = scope.for_repo(spec);
-        match tokio::task::spawn_blocking(move || read_local_repo_files(&dir, &repo_scope)).await {
-            Ok(Ok(extracted)) => {
+        // The dependency files the walk named for AI detection only are opened in the same
+        // blocking task, for stack detection and nothing else (#370).
+        match tokio::task::spawn_blocking(move || {
+            read_local_repo_files(&dir, &repo_scope).map(|extracted| {
+                let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
+                (extracted, ai_manifests)
+            })
+        })
+        .await
+        {
+            Ok(Ok((extracted, ai_manifests))) => {
                 let ExtractedRepo {
                     files,
                     truncated,
@@ -2141,7 +2152,7 @@ pub async fn scan_repos(
                 for (lang, n) in repo_lang_lines {
                     *lang_lines.entry(lang).or_insert(0) += n;
                 }
-                stacks.push(detect_stack(spec, &files));
+                stacks.push(detect_stack_with_ai_manifests(spec, &files, &ai_manifests));
                 repos_ok.push(spec.to_string());
                 if truncated {
                     notes.push(format!(
@@ -2751,7 +2762,9 @@ pub async fn audit_repos_with_llm_controlled(
             read_local_repo_files(&dir, &repo_scope).map(|extracted| {
                 let noise_lines =
                     count::excluded_noise_lines(&dir, &extracted.excluded_noise_paths);
-                (extracted, noise_lines)
+                // Opened for stack detection only (#370): never read, billed or counted.
+                let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
+                (extracted, noise_lines, ai_manifests)
             })
         })
         .await
@@ -2777,6 +2790,7 @@ pub async fn audit_repos_with_llm_controlled(
                     excluded_by_agreement,
                     generated,
                     not_inspected,
+                    ai_detection_only: _,
                     symlinks,
                     names_not_text,
                     unclassified_types: _,
@@ -2785,6 +2799,7 @@ pub async fn audit_repos_with_llm_controlled(
                     git_read_failure,
                 },
                 noise_lines,
+                ai_manifests,
             )) => {
                 if let Some(why) = git_read_failure {
                     git_read_notes.push((
@@ -3026,7 +3041,7 @@ pub async fn audit_repos_with_llm_controlled(
                 }
                 // Kept as a local (not just pushed into `stacks`) so the stack-exception filter
                 // below (P7) can read `repo_stack.frameworks` for THIS repo specifically.
-                let repo_stack = detect_stack(spec, &files);
+                let repo_stack = detect_stack_with_ai_manifests(spec, &files, &ai_manifests);
                 stacks.push(repo_stack.clone());
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —

@@ -341,6 +341,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    "calls api.openai.com in src/ai.ts". The chip means the AI rules (the `ai-app` domain) apply to
    that repo. A repo with no such signal shows no chip and no line, and a package only named like
    a library (`openai-notes`) does not count. Test files and fixtures count like any other file.
+   Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
+   `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
+   inspected, billed or counted. What Coverage says about them is unchanged.
 
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
    not check out or select a branch for the operator. Switch branches first if the operator wants a different branch

@@ -11,6 +11,8 @@ mod ai_detect_tests;
 #[cfg(test)]
 mod ai_edge_tests;
 #[cfg(test)]
+mod ai_reader_tests;
+#[cfg(test)]
 mod ai_signal_tests;
 
 /// Map a file extension to a language label.
@@ -353,9 +355,23 @@ fn detect_frameworks_and_ai(
     }
 }
 
-/// Detect a repo's stack from its files: languages from extensions, frameworks
-/// from manifests. Pure and deterministic.
-pub fn detect_stack(repo: &str, files: &[(String, String)]) -> RepoStack {
+/// Whether AI detection parses `path` as a dependency file (`package.json`, `Pipfile`, `go.mod`,
+/// a .NET project file and the rest; `ai_detect`). The file reader asks this for a file it does
+/// not inspect, to name it in `ExtractedRepo::ai_detection_only` (#370).
+pub(crate) fn is_ai_dependency_file(path: &str) -> bool {
+    ai_detect::is_dependency_file(path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path))
+}
+
+/// [`detect_stack`] over the files an inspection reads, plus the dependency files it does not
+/// read that the walk named for AI detection only (`ExtractedRepo::ai_detection_only`, opened by
+/// `files::read_for_ai_detection`). Those files go to AI detection alone: they can add the
+/// `AI app` label and its signals, never a language or another framework, so a repo with no AI
+/// library gets exactly the stack [`detect_stack`] gives it (#370).
+pub fn detect_stack_with_ai_manifests(
+    repo: &str,
+    files: &[(String, String)],
+    ai_manifests: &[(String, String)],
+) -> RepoStack {
     let mut languages = std::collections::BTreeSet::new();
     let mut frameworks = std::collections::BTreeSet::new();
     let mut ai_signals = Vec::new();
@@ -364,6 +380,14 @@ pub fn detect_stack(repo: &str, files: &[(String, String)]) -> RepoStack {
             languages.insert(lang.to_string());
         }
         detect_frameworks_and_ai(path, content, &mut frameworks, &mut ai_signals);
+    }
+    for (path, content) in ai_manifests {
+        let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
+        let signals = ai_detect::ai_signals(path, file, content, &content.to_ascii_lowercase());
+        if !signals.is_empty() {
+            frameworks.insert("AI app".to_string());
+            ai_signals.extend(signals);
+        }
     }
     // The order the inspection setup lists them in: by kind (dependencies first), then file,
     // then library; one entry for each.
@@ -375,6 +399,12 @@ pub fn detect_stack(repo: &str, files: &[(String, String)]) -> RepoStack {
         frameworks: frameworks.into_iter().collect(),
         ai_signals,
     }
+}
+
+/// Detect a repo's stack from its files: languages from extensions, frameworks
+/// from manifests. Pure and deterministic.
+pub fn detect_stack(repo: &str, files: &[(String, String)]) -> RepoStack {
+    detect_stack_with_ai_manifests(repo, files, &[])
 }
 
 /// The `<lang>:testing` corpus domain for a detected language, if one exists. Idiomatic
