@@ -316,12 +316,13 @@ fn pump_requests(
                 std::thread::sleep(*delay);
             }
         }
-        if upstream.write_all(&chunk[..n]).is_err() {
-            break;
-        }
+        // Logged before the bytes go up, so a response can never beat its own log entry.
         log.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .extend(heads);
+        if upstream.write_all(&chunk[..n]).is_err() {
+            break;
+        }
     }
     let _ = upstream.shutdown(std::net::Shutdown::Both);
 }
@@ -774,7 +775,7 @@ impl Stack {
     /// Mark the target with `mark_expr` (waiting for it to exist), find the marked node and press
     /// it. The app can re-draw the target between the find and the press, and Chrome then says
     /// the node is detached: mark again and retry, at most [`CLICK_RETRIES`] times, then panic
-    /// with the first message. Any other failure panics at once.
+    /// with the first message and the last. Any other failure panics at once.
     fn click_marked(&self, what: &str, mark_expr: &str, between: impl FnOnce(&Self)) {
         let mut between = Some(between);
         let mut first_failure: Option<String> = None;
@@ -782,8 +783,13 @@ impl Stack {
             self.wait_for(&format!("{what} to click"), mark_expr);
             // Let the page answer the focus (if the mark gave one) before the press.
             std::thread::sleep(Duration::from_millis(120));
-            let failure = match self.tab.find_element("[data-t-click]") {
-                Err(e) => format!("the marked element is gone: {e}"),
+            // `retry` is judged on the browser's own error text, never on our prefix.
+            let (failure, retry) = match self.tab.find_element("[data-t-click]") {
+                Err(e) => {
+                    let text = e.to_string();
+                    let retry = text.contains("detached") || text.contains("No node");
+                    (format!("the marked element is gone: {text}"), retry)
+                }
                 Ok(el) => {
                     if let Some(hook) = between.take() {
                         hook(self);
@@ -793,14 +799,20 @@ impl Stack {
                             self.js("T.unmark()");
                             return;
                         }
-                        Err(e) => format!("clicking {what} failed: {e}"),
+                        Err(e) => {
+                            let text = e.to_string();
+                            let retry = text.contains("detached") || text.contains("No node");
+                            (format!("clicking {what} failed: {text}"), retry)
+                        }
                     }
                 }
             };
-            let detached = failure.contains("detached") || failure.contains("is gone");
-            let first = first_failure.get_or_insert(failure);
-            if !detached || attempt == CLICK_RETRIES {
-                panic!("{first}");
+            let first = first_failure.get_or_insert_with(|| failure.clone());
+            if !retry || attempt == CLICK_RETRIES {
+                if *first == failure {
+                    panic!("{first}");
+                }
+                panic!("{first}\n(last attempt, number {}: {failure})", attempt + 1);
             }
         }
     }
