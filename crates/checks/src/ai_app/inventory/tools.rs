@@ -34,7 +34,9 @@ pub struct VectorStore {
     pub(super) location: Location,
     /// The library as imported (`@pinecone-database/pinecone`, `chromadb`).
     pub library: String,
-    /// The index or collection name, when the code states it.
+    /// The index or collection name, when the code states it. A literal copied from the
+    /// client's code: the extractor (#460) bounds its length and records a name that looks like
+    /// a secret as not determined, never copied.
     #[serde(default)]
     pub name: Fact<String>,
     /// What the code does with the store, from the methods it calls on the client.

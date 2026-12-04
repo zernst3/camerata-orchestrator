@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 /// settle (a function argument, a value from another file, a model picked at runtime) is
 /// [`ModelId::NotDetermined`] with its reason, never an empty string and never a guess.
 ///
+/// Every string here is a literal copied from the client's code, one of the few places the map
+/// holds one. The extractor that fills it (#458) bounds each value's length and records a
+/// literal that looks like a secret (a key or token shape) as not determined, never copied.
+///
 /// The case is written under `status`, the same key as a [`super::fact::Fact`], so a
 /// not-determined model id reads exactly like any other not-determined fact:
 /// `{"status": "not determined", "reason": "..."}`. A determined one names how the code states
