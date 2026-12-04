@@ -370,6 +370,26 @@ fn input_order_never_changes_the_output() {
     }
 }
 
+/// Two entries an extractor reports at the same position still land in one fixed order, and so
+/// get the same ids, whichever order they arrive in.
+#[test]
+fn two_entries_at_the_same_position_land_in_one_order_whatever_the_input_order() {
+    let at_same_place = |library: &str| {
+        let mut site = call("src/chat.ts", 10, 5, &["reply"]);
+        site.library = library.into();
+        site
+    };
+    let one = build(vec![
+        at_same_place("openai"),
+        at_same_place("@anthropic-ai/sdk"),
+    ]);
+    let other = build(vec![
+        at_same_place("@anthropic-ai/sdk"),
+        at_same_place("openai"),
+    ]);
+    assert_eq!(one.to_json().unwrap(), other.to_json().unwrap());
+}
+
 #[test]
 fn entries_are_ordered_by_file_then_line_then_column() {
     let map = build(vec![
