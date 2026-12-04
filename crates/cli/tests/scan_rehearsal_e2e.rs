@@ -53,6 +53,7 @@ async fn credit_row_then_resume(scale: Scale) {
         finder_credit_after: None,
         batch_credit_row: true,
         limit_usd: None,
+        limit_stops_before: None,
     };
     let rig = Rig::new(&scale, &faults);
     let a = rig.start(&scale).await;

@@ -3,8 +3,9 @@
 //! on (issue 342). A spawned binary (`target/debug/camerata`, not `target/debug/deps/...`) is not
 //! a cargo test binary, so the test-binary guard in `state_dir` does not see it. Two guards:
 //! 1. Mechanical, and the only one under plain `cargo test`: every spawn of a built binary in a
-//!    workspace test sets `CAMERATA_STATE_DIR` (a temp folder) on that same command. The scan
-//!    checks each spawn site on its own, not each file.
+//!    workspace test (`Command::new`, the shared helper `camerata_test_env::offline_command` or
+//!    `assert_cmd`'s `cargo_bin`) sets `CAMERATA_STATE_DIR` (a temp folder) on that same command.
+//!    The scan checks each spawn site on its own, not each file.
 //! 2. Behavioral, under nextest: a binary started by the test harness inherits `NEXTEST_RUN_ID`
 //!    and, with no override, never runs the move when either default folder is outside the temp
 //!    folder. Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an integration test, not in
@@ -27,6 +28,14 @@ const UNSET_ON_PURPOSE: &str = "deliberately unsets the state folder";
 
 /// `assert_cmd`'s spawn of a built binary, split so this file's own source does not hold it.
 const CARGO_BIN: &str = concat!("Command::", "cargo_bin(");
+
+/// The shared helper `camerata_test_env::offline_command`, which makes a `Command::new` of its
+/// program: a spawn site like `Command::new` itself (#719). Split as [`CARGO_BIN`] is.
+const OFFLINE_HELPER: &str = concat!("offline_", "command(");
+
+/// An import of the helper under another name would hide its calls from the scan, so the import
+/// itself is reported (#719). Split as [`CARGO_BIN`] is.
+const OFFLINE_ALIAS: &str = concat!("offline_", "command as");
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -74,11 +83,11 @@ fn starts_a_function(line: &str) -> bool {
 }
 
 /// The 1 based line numbers of the spawns in `text` that may start a built binary without
-/// `CAMERATA_STATE_DIR` on the same command. A spawn site is a `Command::new(...)` whose program
-/// is not a string literal and whose line (or the line above) does not carry [`NOT_OURS`], or a
-/// [`CARGO_BIN`] call. Its command reaches from its line to the next spawn site or the next
-/// function, and the variable must be set in that span (by name or by the `STATE_DIR_ENV`
-/// constant).
+/// `CAMERATA_STATE_DIR` on the same command. A spawn site is a `Command::new(...)` or an
+/// [`OFFLINE_HELPER`] call (its program may sit on the next line) whose program is not a string literal and whose line (or the line
+/// above) does not carry [`NOT_OURS`], or a [`CARGO_BIN`] call. Its command reaches from its line
+/// to the next spawn site or the next function, and the variable must be set in that span (by
+/// name or by the `STATE_DIR_ENV` constant).
 fn unguarded_spawns(text: &str) -> Vec<usize> {
     let lines: Vec<&str> = text.lines().collect();
     let code = |line: &str| !line.trim_start().starts_with("//");
@@ -90,10 +99,21 @@ fn unguarded_spawns(text: &str) -> Vec<usize> {
         if line.contains(CARGO_BIN) {
             return true;
         }
-        let Some(at) = line.find("Command::new(") else {
+        // `Command::new(` or the shared offline helper, which wraps it (#719); never the
+        // helper's own definition.
+        let Some((at, opener)) = ["Command::new(", OFFLINE_HELPER]
+            .iter()
+            .filter_map(|opener| line.find(opener).map(|at| (at, *opener)))
+            .filter(|(at, _)| !line[..*at].trim_end().ends_with("fn"))
+            .min()
+        else {
             return false;
         };
-        let program = line[at + "Command::new(".len()..].trim_start();
+        // A line break after the opening parenthesis puts the program on the next line.
+        let mut program = line[at + opener.len()..].trim_start();
+        if program.is_empty() {
+            program = lines.get(i + 1).map_or("", |next| next.trim_start());
+        }
         let literal = program.starts_with('"') || program.starts_with("\\\"");
         let near = |marker: &str| line.contains(marker) || (i > 0 && lines[i - 1].contains(marker));
         // The not-ours marker never hides a built binary; the deliberate-unset marker is checked
@@ -102,7 +122,11 @@ fn unguarded_spawns(text: &str) -> Vec<usize> {
         !literal && !marked
     };
     let sites: Vec<usize> = (0..lines.len()).filter(|&i| spawn(i)).collect();
-    let mut out = Vec::new();
+    // The helper imported under another name: its calls would not read as spawns.
+    let mut out: Vec<usize> = (0..lines.len())
+        .filter(|&i| code(lines[i]) && lines[i].contains(OFFLINE_ALIAS))
+        .map(|i| i + 1)
+        .collect();
     for &site in &sites {
         let end = (site + 1..lines.len())
             .find(|&j| sites.contains(&j) || starts_a_function(lines[j]))
@@ -130,6 +154,7 @@ fn unguarded_spawns(text: &str) -> Vec<usize> {
             out.push(site + 1);
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -245,6 +270,66 @@ fn the_markers_cannot_hide_a_real_spawn_of_a_built_binary() {
     // A program that is not a built binary still takes the old marker.
     let chrome = format!("fn five() {{\n    // {NOT_OURS}\n    {new}(chrome);\n}}\n");
     assert_eq!(unguarded_spawns(&chrome), Vec::<usize>::new());
+}
+
+/// #719: a spawn through the shared offline helper (`camerata_test_env::offline_command`) is a
+/// spawn like any other. Of a built binary with no state folder it is reported; one that sets
+/// the folder on the same command, or unsets it on purpose with the comment and an `env_remove`,
+/// is not. The samples are built at run time so this file's own source holds no spawn the scan
+/// would read.
+#[test]
+fn the_scan_sees_a_spawn_through_the_offline_helper() {
+    let helper = concat!("camerata_test_env::offline_", "command");
+    let env = format!("env!(\"CARGO_BIN_EXE_{}\")", "camerata");
+    // No state folder: reported (line 2 is the spawn).
+    let bare = format!(
+        "fn one() {{\n    let mut cmd = {helper}({env});\n    cmd.arg(\"x\");\n    \
+         cmd.output();\n}}\n"
+    );
+    assert_eq!(unguarded_spawns(&bare), vec![2]);
+    // The folder set on the same command, a statement later: not reported.
+    let set = format!(
+        "fn two() {{\n    let mut cmd = {helper}({env});\n    cmd.arg(\"x\")\n        \
+         .env(\"{STATE}\", dir);\n    cmd.output();\n}}\n"
+    );
+    assert_eq!(unguarded_spawns(&set), Vec::<usize>::new());
+    // Unset on purpose, with the comment and the removal: not reported.
+    let unset = format!(
+        "fn three() {{\n    // {UNSET_ON_PURPOSE}\n    let mut cmd = {helper}({env});\n    \
+         cmd.env_remove(\"{STATE}\");\n}}\n"
+    );
+    assert_eq!(unguarded_spawns(&unset), Vec::<usize>::new());
+    // A second spawn through the helper after a guarded one is its own site.
+    let second = format!("{set}fn four() {{\n    let c = {helper}(bin).output();\n}}\n");
+    assert_eq!(unguarded_spawns(&second), vec![8]);
+    // The not-ours marker does not hide a built binary behind the helper either.
+    let marked = format!("fn five() {{\n    // {NOT_OURS}\n    let c = {helper}({env});\n}}\n");
+    assert_eq!(unguarded_spawns(&marked), vec![3]);
+    // A line break after the opening parenthesis: the built binary on the next line is reported,
+    // a literal program there is not, and a guarded one is not.
+    let broken = format!("fn six() {{\n    let c = {helper}(\n        {env},\n    );\n}}\n");
+    assert_eq!(unguarded_spawns(&broken), vec![2]);
+    let broken_literal =
+        format!("fn seven() {{\n    let c = {helper}(\n        \"git\",\n    );\n}}\n");
+    assert_eq!(unguarded_spawns(&broken_literal), Vec::<usize>::new());
+    let broken_set = format!(
+        "fn eight() {{\n    let c = {helper}(\n        {env},\n    )\n    .env(\"{STATE}\", dir);\n}}\n"
+    );
+    assert_eq!(unguarded_spawns(&broken_set), Vec::<usize>::new());
+    // The helper imported under another name hides its calls from the scan, so the import is
+    // reported (a comment that mentions it is not).
+    let alias_use = format!(
+        "use camerata_test_env::{}",
+        concat!("offline_", "command as quiet;\n")
+    );
+    assert_eq!(unguarded_spawns(&alias_use), vec![1]);
+    let alias_group = format!(
+        "use camerata_test_env::{{{}}};\n",
+        concat!("offline_", "command as quiet, other")
+    );
+    assert_eq!(unguarded_spawns(&alias_group), vec![1]);
+    let alias_comment = format!("// {}\n", concat!("offline_", "command as quiet"));
+    assert_eq!(unguarded_spawns(&alias_comment), Vec::<usize>::new());
 }
 
 /// The old and new default folders for a home at `home`, as the resolver computes them.

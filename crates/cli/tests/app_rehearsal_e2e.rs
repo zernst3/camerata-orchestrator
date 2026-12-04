@@ -62,8 +62,9 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use rehearsal::{
-    on_a_big_stack, rehearse, typst_available, zero_token_env, CliRehearsal, Faults, MemorySampler,
-    Rig, Scale, APP_SMALL, APP_SMALL_FAULTS, FULL, FULL_FAULTS,
+    expected_tool_findings, on_a_big_stack, rehearse, tool_rows, typst_available, zero_token_env,
+    CliRehearsal, Faults, MemorySampler, Rig, Scale, APP_SMALL, APP_SMALL_FAULTS, FULL,
+    FULL_FAULTS,
 };
 
 /// The client the inspection is for, as the command line rehearsal names it.
@@ -954,6 +955,12 @@ async fn drive(
         scripted.len(),
         &missing[..missing.len().min(8)]
     );
+    // The deterministic tool path (#719): every row the fake ruff reported reaches the export.
+    assert_eq!(
+        tool_rows(&inspection, "ruff"),
+        expected_tool_findings(fx),
+        "the fake ruff's findings reach the export"
+    );
     assert_eq!(
         rows.len(),
         c.findings.len(),
@@ -1024,6 +1031,7 @@ async fn credit_row_then_resume_through_the_routes(scale: Scale) {
         finder_credit_after: None,
         batch_credit_row: true,
         limit_usd: None,
+        limit_stops_before: None,
     };
     let rig = Rig::new(&scale, &faults);
     let app =
