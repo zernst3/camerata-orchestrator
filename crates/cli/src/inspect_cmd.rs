@@ -1314,7 +1314,6 @@ async fn run_inspect_pipeline_as(
             &ai_scan_key,
             &models_record,
             &engine_pin,
-            controls.max_cost_usd,
         )?),
         None => None,
     };
@@ -1442,6 +1441,14 @@ async fn run_inspect_pipeline_as(
         seams.preflight_sink,
     )
     .await?;
+
+    // Every refusal of the resume has passed: the limit it runs under is now the run's limit
+    // (#746). A refused resume saves nothing.
+    if let Some((store, _)) = &resumed {
+        store
+            .save_spend_limit(controls.max_cost_usd)
+            .map_err(|e| InspectError::Failed(e.to_string()))?;
+    }
 
     // ── Pre-flight: the estimate, printed BEFORE the first model call ──────────────────────
     // Skipped when no model call will be made (the compliance gate blocked the AI review).
@@ -2288,22 +2295,15 @@ fn open_for_resume(
     ai_scan_key: &camerata_server::scan_cache::AiScanKey,
     models: &camerata_server::run_store::ModelsRecord,
     pin: &camerata_server::run_store::engine_pin::EnginePin,
-    max_cost_usd: Option<f64>,
 ) -> Result<(Arc<camerata_server::run_store::RunStore>, String), InspectError> {
-    camerata_server::run_store::open_for_resume(
-        run_id,
-        sources,
-        ai_scan_key,
-        models,
-        pin,
-        max_cost_usd,
+    camerata_server::run_store::open_for_resume(run_id, sources, ai_scan_key, models, pin).map_err(
+        |e| match e {
+            camerata_server::run_store::RunStoreError::AlreadyComplete(m) => {
+                InspectError::AlreadyComplete(m)
+            }
+            other => InspectError::Failed(other.to_string()),
+        },
     )
-    .map_err(|e| match e {
-        camerata_server::run_store::RunStoreError::AlreadyComplete(m) => {
-            InspectError::AlreadyComplete(m)
-        }
-        other => InspectError::Failed(other.to_string()),
-    })
 }
 
 /// The rule snapshot of an internal run with no run folder: written beside the ledger

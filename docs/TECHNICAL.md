@@ -6254,14 +6254,15 @@ spend limit has no checkpoint.
   $Y approved", a bar, "Projected $Z for the finder stage" (or "with the group review" or "with the
   <name> stage"), and "N pieces done, M left". It shows while a run goes and after it ends, and says
   nothing without a checkpoint.
-* **The limit a resume runs under is saved with the run (#746).** `run_store::open_for_resume`
-  takes the resume's effective limit and `RunStore::save_spend_limit` writes it to `max_cost_usd` in
-  the record's `args` (the command line's arguments and the app's scan request both keep it under
-  that key), in the same write that reopens the run. The command line and the app both open a
-  resume through it, so a later resume that names no limit, after an outage stop for one, reads the
-  limit it last ran under, and the resume confirmation's `saved_limit_usd` shows it. A resume that
-  names none changes nothing. A value below the run's spend is not refused: the resume pauses at
-  once with no new work, and the saved limit is that value.
+* **The limit a resume runs under is saved with the run (#746).** `RunStore::save_spend_limit`
+  writes the resume's effective limit to `max_cost_usd` in the record's `args` (the command line's
+  arguments and the app's scan request both keep it under that key). The app's job and the command
+  line call it once every refusal of the resume has passed (the kept models, the client lock, the
+  version check, the unpriced-model check), so a refused resume saves nothing. A later resume that
+  names no limit, after an outage stop for one, reads the limit it last ran under, and the resume
+  confirmation's `saved_limit_usd` shows it. A resume that names none, or the limit already saved,
+  writes nothing. A value below the run's spend is not refused: the resume pauses at once with no
+  new work, and the saved limit is that value.
 * **A pause** shows: "Paused before going over the approved amount. Approved $A, spent $S, N pieces
   left. New estimate $E (+$D). Approve to continue: resume with a spend limit of at least $L." The
   advised limit is the new estimate plus a reserve (what the hard limit holds back for pieces in

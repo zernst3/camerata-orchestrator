@@ -1966,7 +1966,8 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   was last approved at. A newer limit replaces it. A limit below what the run has already spent is
   run as it always was (the resume pauses again at once, with no new work) and is then the run's
   limit, so the next resume must raise it. `camerata inspect --resume --max-cost-usd` saves its
-  limit the same way.
+  limit the same way. A resume that is refused (the client lock, a model version check) saves no
+  limit.
 - **A raised limit still under the projection pauses again, before any new piece is sent**, exactly
   as `camerata inspect --resume --max-cost-usd` does. The cost panel then names the limit that
   covers what remains ("resume with a spend limit of at least ..."). The export stays locked until

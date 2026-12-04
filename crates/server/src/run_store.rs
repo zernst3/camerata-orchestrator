@@ -1790,14 +1790,18 @@ impl RunStore {
 
     /// Save `limit` as the spend limit in the arguments the run was started with, and write the
     /// record. A resume names the limit it runs under; later resumes read it back from here. The
-    /// command line's arguments and the app's request both keep it as `max_cost_usd`. `None`
-    /// changes nothing.
+    /// command line's arguments and the app's request both keep it as `max_cost_usd`. Call it
+    /// only once every refusal of the resume has passed (#746), so a refused resume saves
+    /// nothing. `None`, or the limit already saved, writes nothing.
     pub fn save_spend_limit(&self, limit: Option<f64>) -> Result<(), RunStoreError> {
         let Some(limit) = limit else {
             return Ok(());
         };
         {
             let mut state = self.lock_state();
+            if state.record.args["max_cost_usd"].as_f64() == Some(limit) {
+                return Ok(());
+            }
             if let Some(args) = state.record.args.as_object_mut() {
                 args.insert("max_cost_usd".to_string(), serde_json::json!(limit));
             }
@@ -2506,7 +2510,6 @@ pub fn open_for_resume(
     ai_scan_key: &AiScanKey,
     models: &ModelsRecord,
     pin: &engine_pin::EnginePin,
-    max_cost_usd: Option<f64>,
 ) -> Result<(Arc<RunStore>, String), RunStoreError> {
     let record = read_record(run_id)?;
     let trees = sources
@@ -2523,9 +2526,6 @@ pub fn open_for_resume(
     })?;
     let estimate = estimate_resume(run_id)?;
     let store = RunStore::open(run_id)?;
-    // The limit this resume runs under is the run's limit from here on (#746): a later resume
-    // that names none, after an outage stop for one, reads it back, as the confirmation does.
-    store.save_spend_limit(max_cost_usd)?;
     if let Some(note) = engine_pin::dirty_note(record.pin.as_ref(), &pin.build) {
         store.add_note(&note);
     }

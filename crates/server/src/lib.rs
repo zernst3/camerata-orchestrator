@@ -3441,7 +3441,6 @@ pub(crate) async fn start_audit_job(
                     &ai_scan_key,
                     &models_record,
                     &engine_pin,
-                    run_controls.max_cost_usd,
                 ) {
                     Ok((store, _estimate)) => {
                         // The baseline the run started from, not one an attempt since replaced.
@@ -3529,6 +3528,13 @@ pub(crate) async fn start_audit_job(
                         ) {
                             store.discard_segment();
                             body_jobs.fail(&body_jid, why);
+                            return;
+                        }
+                        // Every refusal has passed: the limit this resume runs under is now the
+                        // run's limit (#746). A refused resume saves nothing.
+                        if let Err(e) = store.save_spend_limit(run_controls.max_cost_usd) {
+                            store.discard_segment();
+                            body_jobs.fail(&body_jid, e.to_string());
                             return;
                         }
                         Some(store)

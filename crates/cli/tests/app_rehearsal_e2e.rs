@@ -1309,6 +1309,84 @@ async fn the_newest_limit_is_the_runs_limit(scale: Scale) {
     .await;
 }
 
+/// A resume the job refuses after the run is opened (here: the client lock, on a kept model it
+/// does not allow) saves no limit: the run keeps the one it had.
+async fn a_refused_resume_keeps_the_saved_limit(scale: Scale) {
+    let faults = Faults {
+        finder_credit_after: None,
+        batch_credit_row: false,
+        limit_usd: None,
+        limit_stops_before: None,
+    };
+    let state = tempfile::tempdir().unwrap();
+    let _guards = zero_token_env(state.path());
+    let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
+    let rig = Rig::new(&scale, &faults);
+    let app =
+        AppState::from_data_dir(&state.path().join("app")).with_tool_env(rig.tools.env.clone());
+    let model: Arc<dyn LlmPort> = Arc::new(BatchSeam::new(rig.fake.clone()));
+    let factory = rig.factory.clone();
+    let deadline = job_deadline(&scale);
+    Box::pin(with_agent_factory_override(
+        factory,
+        with_app_run_model(model, async {
+            let app = &app;
+            let (run_id, limit, _) = start_and_pause_at_the_limit(app, &rig, 1.0, deadline).await;
+            // The project becomes a client engagement, and the run's kept group review model is
+            // one the client lock refuses.
+            let pid = ok_json(app, "GET", "/api/projects", Value::Null).await[0]["id"]
+                .as_str()
+                .expect("the project")
+                .to_string();
+            let set = ok_json(
+                app,
+                "POST",
+                &format!("/api/projects/{pid}/client-engagement"),
+                json!({ "client_engagement": true }),
+            )
+            .await;
+            assert_eq!(set["ok"], true, "{set}");
+            let path = camerata_server::run_store::runs_dir()
+                .join(&run_id)
+                .join("run.json");
+            let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            record["models"]["group_review"] = json!("vendor/x");
+            std::fs::write(&path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+
+            let resumed = ok_json(
+                app,
+                "POST",
+                &format!("/api/inspections/{run_id}/resume?max_cost_usd=1000000"),
+                Value::Null,
+            )
+            .await;
+            let job = resumed["job_id"].as_str().unwrap().to_string();
+            let job = finish_job(app, &job, deadline).await;
+            assert_eq!(
+                job["status"].as_str(),
+                Some("failed"),
+                "the client lock refuses the resume: {job}"
+            );
+            let saved = camerata_server::run_store::read_record(&run_id).unwrap();
+            assert!(
+                same(saved.args["max_cost_usd"].as_f64().unwrap(), limit),
+                "a refused resume leaves the saved limit: {}",
+                saved.args["max_cost_usd"]
+            );
+        }),
+    ))
+    .await;
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_the_job_refuses_does_not_save_the_limit_it_was_given_through_the_routes() {
+    if !typst_available("a_resume_the_job_refuses_does_not_save") {
+        return;
+    }
+    on_a_big_stack(a_refused_resume_keeps_the_saved_limit(APP_SMALL));
+}
+
 #[test]
 #[serial_test::serial(process_env)]
 fn a_limit_raised_on_a_resume_survives_a_later_outage_stop_through_the_routes() {
