@@ -201,7 +201,7 @@ const NORMALIZED: &[(&str, &str)] = &[
     ),
     (
         "timestamps",
-        "the run's start and end and each artifact's build time are the wall clock's",
+        "the run's start and end and each artifact's build time and date are the wall clock's",
     ),
     (
         "the PDF's bytes",
@@ -251,10 +251,11 @@ impl Volatile {
 }
 
 /// Wall clock times as the export writes them: RFC 3339 (with or without fraction and zone), the
-/// workbook's "generated at" minute, and a PDF date.
+/// workbook's "generated at" minute, a PDF date, and a date in words ("3 December 2026", the
+/// workbook's footer), which differs when the two runs fall either side of midnight.
 fn timestamps() -> regex::Regex {
     regex::Regex::new(
-        r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z| UTC|[+-]\d{2}:\d{2})?|D:\d{14}",
+        r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z| UTC|[+-]\d{2}:\d{2})?|D:\d{14}|\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December) \d{4}",
     )
     .unwrap()
 }
