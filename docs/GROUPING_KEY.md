@@ -14,8 +14,8 @@ uses when the two differ. One word names one thing (#614).
   rule at each place.
 - Rows at the same file and line form a **Place**. The row that heads the place is the **Problem**
   the client reads.
-- When the engine merges the same problem found at several places, the Problem keeps one main place
-  (its Primary row) and lists the other places under **Also found at**.
+- A Problem is at exactly one place. One thing wrong at several places is several Problems, one for
+  each place, and they share one Rule group.
 - Rows of one rule that share one cause form a **Rule group**.
 - Rule groups that are one change form a **Fix**. A Fix sits in one repo.
 - A **Task** covers one or more Fixes. The client plans work by Task: one ticket each.
@@ -33,8 +33,7 @@ uses when the two differ. One word names one thing (#614).
 | Place | place, `place:<id>` (`PlaceNode`) | the File and Line columns; every Places count |
 | Problem | the row that heads a place (the carrier) | All problems |
 | Also matches | a carried row | All problems |
-| Also found at | the places merged into a row (`also_locations`) | All problems; Your conventions |
-| Also found, Also affected, Also flagged here (Row roles) | a merged place (`MergedLocation`); Also affected is one marked `consequence` | All source rows |
+| Also found at | the places an older version merged into a row (`also_locations`); empty for a report the current engine made | All problems; Your conventions |
 | Rule group | sub-group, `sub:<rule>/<n>` (`Subgroup`) | How problems were grouped |
 | Fix | cause, `fix:<id>` (`FixNode`) | Fix plan |
 | Task | `TaskFacts` | Tasks; the tickets file |
@@ -55,13 +54,12 @@ group; the client never sees it named. "Primary" in the client package is only a
 
 - **Client word:** source row (the All source rows sheet). **Code words:** finding, site, row.
 - **What it is:** one rule broken at one place in one file. It is the smallest thing the engine tracks,
-  and none is ever dropped: a row merged into another stays listed as one of that row's places.
+  and none is ever dropped.
 - **Its id:** the site key, which the workbook prints as **Row id**. It is made from the repo, the
   file, the rule and the code seen. It does not hold the line number, so it survives a new inspection
   after the code moves. Two rules broken on one line are two rows with two Row ids, at one place.
 - **Row role:** on All source rows, a line is a row of its own (**Primary**) or a line behind one: a
-  Collapsed source, Also found, Also affected or Also flagged here (see Row roles below). A line
-  behind a row carries that row's Row id.
+  Collapsed source (see Row roles below). A line behind a row carries that row's Row id.
 
 ### Collapsed source
 
@@ -75,15 +73,15 @@ group; the client never sees it named. "Primary" in the client package is only a
 The Row role column of All source rows says why each line is there. Every problem has one Primary
 line, then one line for each source or place behind it, in this order:
 
-- **Primary:** the problem's own row, at its main place.
+- **Primary:** the problem's own row, at its place.
 - **Collapsed source** (code: `flagged_by`): the same finding from a second source at the same spot.
-- **Also found** (code: a merged place that is not a consequence): the same problem found at another
-  place. It needs the same change there too. These places are listed under **Also found at** on All
-  problems.
-- **Also affected** (code: a merged place marked `consequence`): a place that shows the effect of the
-  problem but has no code of its own to change. Fixing the main place clears it.
-- **Also flagged here** (code: a merged row at a place already named): another rule's row merged at
-  the problem's own place, or at one of its other places.
+
+Three more roles exist only for a report stored by an older version, which folded the places of one
+problem into a single row (code: `also_locations`). Loading such a report splits those places back
+into rows of their own, so a current inspection never shows them: **Also found** (the same problem at
+another place), **Also affected** (a place that shows the effect but has no code of its own to change)
+and **Also flagged here** (another rule's row at a place already named). They are not part of the key
+a client reads today.
 
 ### Place
 
@@ -97,13 +95,11 @@ line, then one line for each source or place behind it, in this order:
 ### Problem
 
 - **Client word:** Problem. **Code word:** the row that heads a place.
-- **What it is:** what was found, named at one main place: the place of its Primary row. The All
-  problems sheet lists every problem once and names every rule broken at its main place.
-- **Merged problems:** the merge pass can find that rows at several places are the same problem (its
-  cause reads "one thing found at several places"). It keeps one row as the Primary and merges the
-  others into it. The problem is still listed once, at its main place, and the other places are
-  listed under **Also found at**. On All source rows each of them keeps a line of its own, with the
-  Row role Also found, Also affected or Also flagged here.
+- **What it is:** what was found at one place. A problem is at exactly one place. The All problems
+  sheet lists every problem once and names every rule broken at its place.
+- **One thing at several places:** the engine never merges places into one problem. When rows at
+  several places are the same problem (the cause reads "one thing found at several places"), each
+  place stays its own Problem, all in one Rule group, so they share one fix.
 - **Finder problem:** the finder uses the word for one thing that is wrong, together with every place
   it was seen. One finder problem with three places becomes three rows, and so three client problems
   that share one Rule group.
@@ -294,9 +290,6 @@ The lint tool's row matched row A, so it folded into A as a Collapsed source. Fo
 - Place 2 is `orders.js` line 88, with row B. Place 3 is `refunds.js` line 12, with row C.
 - All problems shows three Problems. All source rows shows five lines: the four rows and the collapsed
   lint source, which carries row A's Row id.
-- Had the merge pass judged rows B and C the same problem as row A, All problems would show one
-  Problem at line 40, with line 88 and `refunds.js` line 12 under Also found at. All source rows
-  would still show five lines, with B and C as Also found and carrying row A's Row id.
 
 **Rule groups**
 

@@ -47,7 +47,8 @@ const INTEREST_GLOBS: &[&str] = &["**/*.sql", "supabase/config.toml"];
 /// The honesty caveat every RLS finding carries (design memo §3 step 7 / spec §4): a repo
 /// scan can only prove what the migration HISTORY says, never what the live database
 /// currently enforces (dashboard-applied changes never land in a migration).
-const HONESTY_CAVEAT: &str = "This reflects the migration history in this repository only — it is not a live-database check. \
+const HONESTY_CAVEAT: &str =
+    "This reflects the migration history in this repo only — it is not a live-database check. \
 Changes made through the Supabase dashboard never land in a migration, so confirm against the \
 production database before treating this as settled.";
 
@@ -222,7 +223,7 @@ fn platform_owned_info_finding(state: &TableState, name: &str) -> ArchViolation 
         object: Some(format!("{}.{}", state.schema, state.table)),
         severity: SEVERITY_INFO,
         message: format!(
-            "{name} has at least one access policy, but nothing in this repository's migration history ever \
+            "{name} has at least one access policy, but nothing in this repo's migration history ever \
              created this table or explicitly enabled or disabled Row Level Security on it — it looks like a \
              platform-managed table (an auth/storage-style system table Supabase itself creates), which already \
              ships with RLS enabled by default.{policy_note} This scan cannot confirm the live RLS state for a \

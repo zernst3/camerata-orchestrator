@@ -1184,10 +1184,10 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(4, "One file and line, or one whole file, where a problem was seen."),
     e(
         "Problem",
-        "What was found, named at its main place: the place of its Primary row. A problem lists every rule it breaks there. The same problem found at other places is listed with it, under Also found at.",
+        "What was found at a place. A problem lists every rule it breaks there.",
         "All problems; the Problem column",
     )
-    .key(3, "Something wrong that we found in your code, named at its main place. Other places where we found the same thing are listed with it."),
+    .key(3, "Something wrong that we found at one place in your code."),
     e(
         "Area",
         "The part of your system a rule belongs to, such as security or testing.",
@@ -1540,7 +1540,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Also found at",
-        "Other places the same problem was found, up to a limit. All of them are on All source rows.",
+        "Places an older version of the engine merged into this problem. It is empty for a current inspection, where every place is its own problem.",
         "All problems; Your conventions",
     ),
     e(
@@ -1669,7 +1669,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Row role",
-        "Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source), Also found (another place the same problem was found), Also affected (a place that shows the effect of the problem but has no code of its own to change) or Also flagged here (another rule's row merged at a place already named).",
+        "Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source). A report stored by an older version can also carry the roles Also found, Also affected and Also flagged here, which a current inspection never writes.",
         "All source rows",
     ),
     e(

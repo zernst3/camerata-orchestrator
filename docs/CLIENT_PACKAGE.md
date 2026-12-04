@@ -14,7 +14,7 @@ Three kinds of reader use it, each with a different file:
 
 The words are the same in every file. Four of them are the levels of the package, smallest to largest: a **place** is one file and line where a problem was seen, a **problem** is what was found at a place, a **fix** is one cause and one change that clears a set of problems in one repo and a **Task** is one thing a developer needs to do, covering one or more fixes. A **rule** is one thing the inspection looked for. The glossary at the end of this page defines every term, starting with a short list of key terms in plain language, and the workbook carries the same glossary. How the groups fit together (a row, a place, a problem, a rule group, a fix and a Task, with a worked example and a diagram) is in the [key to the grouping words](GROUPING_KEY.md).
 
-**The top level is Tasks.** The PDF, the Start here sheet and the ticket file speak in Tasks, so a reader is not handed every fix at once. The workbook holds everything beneath them: each Task opens to its fixes and each fix to its problems. A problem is named at one main place, the place of its Primary row, and lists every rule broken there. The same problem found at other places is listed with it under Also found at. Nothing is hidden or dropped, and the number of fixes does not change.
+**The top level is Tasks.** The PDF, the Start here sheet and the ticket file speak in Tasks, so a reader is not handed every fix at once. The workbook holds everything beneath them: each Task opens to its fixes and each fix to its problems. A problem is at exactly one place and lists every rule broken there. Nothing is hidden or dropped, and the number of fixes does not change.
 
 **How Tasks are drawn.** Four rules, applied to each fix in this order. Every fix lands in exactly one Task.
 
@@ -173,7 +173,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 |---|---|
 | Task | One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each Task is one ticket. |
 | Fix | One change that clears a set of problems with the same cause in one repo. |
-| Problem | Something wrong that we found in your code, named at its main place. Other places where we found the same thing are listed with it. |
+| Problem | Something wrong that we found at one place in your code. |
 | Place | One file and line, or one whole file, where a problem was seen. |
 | Rule | One thing we looked for in your code. |
 | Severity | How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low. |
@@ -203,7 +203,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Fixes | How many Fixes a Task covers. | Tasks; the Fixes row on Start here |
 | Shares places with | The other fixes that list the same place without one containing the other, with how many places they share. | Fix plan |
 | Place | One file and line, or one whole file, where a problem was seen. | File and Line columns; every Places count |
-| Problem | What was found, named at its main place: the place of its Primary row. A problem lists every rule it breaks there. The same problem found at other places is listed with it, under Also found at. | All problems; the Problem column |
+| Problem | What was found at a place. A problem lists every rule it breaks there. | All problems; the Problem column |
 | Area | The part of your system a rule belongs to, such as security or testing. | Area columns; the scorecard on Start here |
 | Rule | One thing we looked for. | Rules checked; the Rule and Rules columns |
 | Also matches | A rule that another problem at the same place also breaks. The problem that heads the place lists it, and each such rule keeps its own severity, kind and decision. | All problems; the Rules column; the also_matches field of json/inspection.json |
@@ -272,7 +272,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Code seen | The lines of your code the problem was seen in. | All problems |
 | Decision so far | What a reviewer has already decided about the problem. | All problems; Needs a decision |
 | Why it is waiting | Why a reviewer must rule on the problem first. | Needs a decision |
-| Also found at | Other places the same problem was found, up to a limit. All of them are on All source rows. | All problems; Your conventions |
+| Also found at | Places an older version of the engine merged into this problem. It is empty for a current inspection, where every place is its own problem. | All problems; Your conventions |
 | Why the severity changed | Why the severity is not the one the problem was first rated at. | All problems |
 | What we checked | The thing we looked for, in words. | Your conventions; Patterns across services |
 | What your code does | The convention your code follows, or the habits we saw when it follows none. | Your conventions |
@@ -297,7 +297,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Kind of gap | What sort of thing was not checked. | Not checked |
 | What | The rule, file or tool that was not checked. | Not checked |
 | Why | Why it was not checked. | Not checked |
-| Row role | Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source), Also found (another place the same problem was found), Also affected (a place that shows the effect of the problem but has no code of its own to change) or Also flagged here (another rule's row merged at a place already named). | All source rows |
+| Row role | Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source). A report stored by an older version can also carry the roles Also found, Also affected and Also flagged here, which a current inspection never writes. | All source rows |
 | Found how many ways | How many source rows share this Row id. | All source rows |
 | Represented by | A link to the row that stands for this source row on the other sheets. | All source rows |
 | Shown on | The sheet that holds the row standing for this source row. | All source rows |

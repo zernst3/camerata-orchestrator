@@ -96,6 +96,90 @@ fn no_client_file_says_place_id_sub_group_or_repository() {
     );
 }
 
+/// Every `.rs` file under `dir`, in order.
+fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .expect("the checks source folder reads")
+        .map(|e| e.expect("a folder entry reads").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Where the checks crate says "repository" on purpose, as (file, the line's text): a code word
+/// or a different thing than the repo a client sends us. The layer name the architecture config
+/// matches, and the data layer a handler must delegate to (the repository pattern), are not the
+/// code repo. The log line is for the machine's own log, not a client file.
+const REPOSITORY_STAYS: [(&str, &str); 5] = [
+    ("architecture_config.rs", "\"repositories\","),
+    (
+        "architecture_config.rs",
+        "&[\"repositories\", \"repository\"",
+    ),
+    (
+        "handler_no_db_checker.rs",
+        "delegate to a service or repository",
+    ),
+    (
+        "handler_no_db_checker.rs",
+        "delegate to a service/repository",
+    ),
+    ("repo_path.rs", "repositories can be opened"),
+];
+
+/// The checks crate's finding messages reach the client as the detail of a problem
+/// (`onboard/architectural.rs`), so they say repo, never repository. The scan reads the crate's
+/// own source, outside tests and comments.
+#[test]
+fn no_checks_message_says_repository() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../checks/src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    assert!(files.len() > 40, "anti-vacuity: the checks source is read");
+    let mut found = Vec::new();
+    let mut read_lines = 0;
+    for path in files {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let in_tests = path.components().any(|c| c.as_os_str() == "tests");
+        if in_tests || name == "tests.rs" || name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("a source file reads");
+        for (i, line) in text.lines().enumerate() {
+            let t = line.trim();
+            if t.starts_with("#[cfg(test)]") {
+                break;
+            }
+            read_lines += 1;
+            if t.starts_with("//")
+                || REPOSITORY_STAYS
+                    .iter()
+                    .any(|(f, l)| name == *f && t.contains(l))
+            {
+                continue;
+            }
+            for hit in retired_words_in(line) {
+                found.push(format!("{name}:{}: {hit}", i + 1));
+            }
+        }
+    }
+    assert!(
+        read_lines > 5000,
+        "anti-vacuity: lines were read, {read_lines}"
+    );
+    assert!(
+        found.is_empty(),
+        "a checks message says repository:\n{}",
+        found.join("\n")
+    );
+}
+
 #[test]
 fn the_guard_finds_each_retired_word_with_its_replacement() {
     let found = retired_words_in("The Place id of a Sub-group in one repository.");

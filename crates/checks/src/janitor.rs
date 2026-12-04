@@ -431,12 +431,10 @@ fn check_gitignore_status(path: &Path) -> GitIgnoreStatus {
     };
     let repo = match gix::discover(&parent) {
         Ok(repo) => repo,
-        Err(e) => {
-            return GitIgnoreStatus::Unverifiable(format!("not inside a git repository: {e}"))
-        }
+        Err(e) => return GitIgnoreStatus::Unverifiable(format!("not inside a git repo: {e}")),
     };
     let Some(workdir) = repo.workdir() else {
-        return GitIgnoreStatus::Unverifiable("the repository has no working tree".to_string());
+        return GitIgnoreStatus::Unverifiable("the repo has no working tree".to_string());
     };
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let Ok(relative_parent) = canonical(&parent)
@@ -444,7 +442,7 @@ fn check_gitignore_status(path: &Path) -> GitIgnoreStatus {
         .map(Path::to_path_buf)
     else {
         return GitIgnoreStatus::Unverifiable(
-            "the path is outside the repository's working tree".to_string(),
+            "the path is outside the repo's working tree".to_string(),
         );
     };
     let relative = relative_parent.join(file_name);

@@ -29,7 +29,7 @@
 > | Word | Meaning in this file |
 > |---|---|
 > | finder | the part of an inspection that reads the code and reports problems: the engine finder (rule by rule) or the agent finder (one model per part) |
-> | finder problem | the finder's own unit: one thing wrong, with every place it was seen. Each place becomes a row; in the client package a Problem is named at one main place (its Primary row), and the same problem merged from other places is listed under Also found at |
+> | finder problem | the finder's own unit: one thing wrong, with every place it was seen. Each place becomes a row; in the client package a Problem is at exactly one place |
 > | piece | the files one finder agent reviews; the unit of the agent finder's work |
 > | joints | the one extra agent call that reviews only what shows across pieces |
 > | room | the small closed file tree one agent works in; nothing outside it exists for the agent |

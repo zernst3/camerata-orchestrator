@@ -25,7 +25,7 @@ use crate::arch_checker::{ArchViolation, ViolationGrade};
 
 /// The console caveat every rules finding ends with (the RLS checker's precedent): the repository
 /// file is what the next deploy makes live, but console edits never land in it.
-pub(crate) const CAVEAT: &str = "This reflects the rules file in the repository. Rules edited in the Firebase console never land in the repository, so confirm against the deployed rules before treating this as settled.";
+pub(crate) const CAVEAT: &str = "This reflects the rules file in the repo. Rules edited in the Firebase console never land in the repo, so confirm against the deployed rules before treating this as settled.";
 
 /// Added when the `firebase.json` beside a conventionally resolved file could not be read.
 pub(crate) const CONFIG_UNREADABLE: &str =

@@ -306,7 +306,7 @@ fn gap_message(react_manifest: &str, examined: &[Examined]) -> String {
     let cause = if examined.is_empty() {
         format!(
             "This project uses React (`react` is a dependency in `{react_manifest}`), but no \
-             ESLint configuration in the repository enables the React Hooks rules."
+             ESLint configuration in the repo enables the React Hooks rules."
         )
     } else {
         let names: Vec<String> = examined.iter().map(|e| format!("`{}`", e.file)).collect();

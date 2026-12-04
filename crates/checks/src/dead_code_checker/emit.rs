@@ -145,16 +145,16 @@ fn source_message(d: &DeadFile) -> String {
     if !d.mentioners.is_empty() {
         let verb = if d.mentioners.len() == 1 { "is" } else { "are" };
         return format!(
-            "`{f}` is not imported by any file in the repository, {NOT_AN_ENTRY_POINT}, and \
+            "`{f}` is not imported by any file in the repo, {NOT_AN_ENTRY_POINT}, and \
              its name `{key}` appears only in {}, which {verb} itself unreachable. Delete the \
              file, or document why it is kept with a `keep-file:` comment in its first lines.",
             quoted_list(&refs(&d.mentioners)),
         );
     }
     format!(
-        "`{f}` is not imported by any file in the repository, {NOT_AN_ENTRY_POINT}, and its \
-         name `{key}` appears nowhere else in the repository. Delete the file. If it is loaded \
-         in a way the repository does not show, say how in a `keep-file:` comment in its first \
+        "`{f}` is not imported by any file in the repo, {NOT_AN_ENTRY_POINT}, and its \
+         name `{key}` appears nowhere else in the repo. Delete the file. If it is loaded \
+         in a way the repo does not show, say how in a `keep-file:` comment in its first \
          lines so the reason travels with the code."
     )
 }
@@ -176,7 +176,7 @@ fn rust_message(d: &DeadFile) -> String {
         );
     }
     let name_clause = if d.mentioners.is_empty() {
-        format!("Its name `{key}` appears nowhere else in the repository.")
+        format!("Its name `{key}` appears nowhere else in the repo.")
     } else {
         format!(
             "Its name `{key}` appears only in {}, which is not compiled either.",
