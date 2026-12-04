@@ -54,3 +54,6 @@ pub mod triage;
 pub mod viewer;
 pub mod viewer_find;
 pub mod walkthrough;
+
+#[cfg(test)]
+mod person_words_tests;

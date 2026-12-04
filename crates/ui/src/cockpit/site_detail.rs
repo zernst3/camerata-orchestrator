@@ -199,7 +199,7 @@ pub(crate) fn SiteDetailView(
                     if stack {
                         button {
                             class: "btn-edit-sm site-detail-stack",
-                            title: "Open the stacked view of this sub-group (B)",
+                            title: "Open the stacked view of this rule group (B)",
                             onclick: move |_| on_event.call(DetailEvent::OpenStack),
                             "Stack"
                         }
@@ -958,7 +958,7 @@ fn SplitForm(
     let subgroups = ctx.subgroups.clone();
     rsx! {
         div { class: "queue-reason-prompt site-detail-form site-detail-split-form", id: "{DETAIL_FORM_ID}",
-            label { class: "rule-modal-label", "Move this site to a sub-group" }
+            label { class: "rule-modal-label", "Move this site to a rule group" }
             select {
                 class: "addressee-input site-detail-input",
                 value: "{current}",
@@ -981,10 +981,10 @@ fn SplitForm(
                 for (i, label) in ctx.subgroups.clone().into_iter().enumerate() {
                     option { key: "{i}", value: "{i}", selected: i.to_string() == current, "{label}" }
                 }
-                option { value: "{SPLIT_NEW_VALUE}", selected: is_new, "New sub-group" }
+                option { value: "{SPLIT_NEW_VALUE}", selected: is_new, "New rule group" }
             }
             if is_new {
-                label { class: "rule-modal-label", "Label of the new sub-group (it is also its cause)" }
+                label { class: "rule-modal-label", "Label of the new rule group (it is also its cause)" }
                 input {
                     class: "addressee-input site-detail-input",
                     r#type: "text",

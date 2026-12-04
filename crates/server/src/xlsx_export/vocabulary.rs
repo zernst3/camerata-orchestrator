@@ -323,7 +323,7 @@ pub const TASKS_ROW: &str = TASKS;
 pub const TASKS_BY_SEVERITY_NOTE: &str = concat!(
     "A ",
     task_word!(),
-    " is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repositories. The ",
+    " is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repos. The ",
     tasks_word!(),
     " sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
 );
@@ -400,7 +400,9 @@ pub const H_ENGINE_VERIFIED: &str = "Engine verified";
 pub const H_BACK_TO_START: &str = "Back to Start here";
 
 // Technical band (ids for tooling).
-pub const H_PLACE_ID: &str = "Place id";
+/// The id of one row: one rule at one place (#614: it was named Place id, but it names a row, and
+/// two rules broken on one line have two).
+pub const H_ROW_ID: &str = "Row id";
 pub const H_FIX_ID: &str = "Fix id";
 /// The id of a Task: a ticket's key, and a technical column of the Tasks and Fix plan sheets.
 pub const H_TASK_ID: &str = concat!(task_word!(), " id");
@@ -657,25 +659,24 @@ pub fn fix_covers(is_dependency: bool, advisories: usize, places: usize) -> Stri
     }
 }
 
-/// The first line of the ticket of a Fix that waits for a decision.
-pub fn needs_a_decision_line(why: &str) -> String {
-    let why = if why.is_empty() {
+/// Why a Fix waits for a decision, or the one sentence that stands in when no reason is recorded.
+fn decision_why(why: &str) -> &str {
+    if why.is_empty() {
         "a reviewer has not ruled on it yet"
     } else {
         why
-    };
-    format!("Needs a decision before work starts: {why}")
+    }
+}
+
+/// The first line of the ticket of a Fix that waits for a decision.
+pub fn needs_a_decision_line(why: &str) -> String {
+    format!("Needs a decision before work starts: {}", decision_why(why))
 }
 
 /// The lead line of a Fix that waits for a decision, on the ticket of a Task of several Fixes: the
 /// same words as [`needs_a_decision_line`], naming the Fix.
 pub fn needs_a_decision_fix_line(label: &str, fix_id: &str, why: &str) -> String {
-    let why = if why.is_empty() {
-        "a reviewer has not ruled on it yet"
-    } else {
-        why
-    };
-    needs_a_decision_line(&format!("{label} ({fix_id}): {why}"))
+    needs_a_decision_line(&format!("{label} ({fix_id}): {}", decision_why(why)))
 }
 
 /// The same facts as a ticket line: "Covers: 2 places in one change." or "Covers: 2 advisories in
@@ -762,7 +763,7 @@ pub fn lint_task_title(tool: &str, repo: &str) -> String {
 /// What to do for such a Task. `command` is the tool's own command, such as `eslint --fix`.
 pub fn lint_task_what_to_do(tool: &str, command: &str) -> String {
     format!(
-        "Apply the {tool} configuration and run its auto-fix ({command}) in the repository, then \
+        "Apply the {tool} configuration and run its auto-fix ({command}) in the repo, then \
          review the diff and commit it. Every rule of the Fixes listed for this {TASK} is one \
          {tool} rewrites by itself."
     )
@@ -993,7 +994,7 @@ pub fn same_change_in(fix_id: &str, repo: &str) -> String {
 
 /// What a Fix says of itself when it is one repository's part of a change found in several.
 pub fn repository_line(repo: &str) -> String {
-    format!("Repository: {repo}")
+    format!("{H_REPO}: {repo}")
 }
 
 /// What a fix says of another it shares places with.
@@ -1072,7 +1073,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     // The nouns of the package.
     e(
         "Fix",
-        "One cause and one change that covers a whole set of problems in one repository. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers.",
+        "One cause and one change that covers a whole set of problems in one repo. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers.",
         "Fix plan; the Fixes row on Start here; the Fix column on All problems",
     )
     .key(2, "One change that clears a set of problems with the same cause in one repo."),
@@ -1083,7 +1084,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Rule group",
-        "The places of one rule that share one cause. A fix is made of one or more rule groups.",
+        "The rows of one rule that share one cause. A fix is made of one or more rule groups.",
         "How problems were grouped",
     ),
     e(
@@ -1098,13 +1099,13 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Same change in",
-        "The other fixes that are the same change in another repository: a fix is in one repository, so a change found in several is one fix for each.",
+        "The other fixes that are the same change in another repo: a fix is in one repo, so a change found in several is one fix for each.",
         "Fix plan; the tickets file",
     ),
     e(
         TASK,
         concat!(
-            "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repositories. Counted once, at its highest severity. A ",
+            "One thing a developer needs to do. It covers one or more Fixes, sometimes in several repos. Counted once, at its highest severity. A ",
             task_word!(),
             " is one ticket in ",
             camerata_api_types::pkg_tickets_csv!(),
@@ -1183,7 +1184,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(4, "One file and line, or one whole file, where a problem was seen."),
     e(
         "Problem",
-        "What was found at a place. A problem lists every rule it breaks.",
+        "What was found at a place. A problem lists every rule it breaks there.",
         "All problems; the Problem column",
     )
     .key(3, "Something wrong that we found at one place in your code."),
@@ -1263,7 +1264,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(12, "How sure the review is that a problem is real."),
     e(
         MODEL_STAGES,
-        "The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repositories on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep compliance and security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded.",
+        "The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repos on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep compliance and security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded.",
         "Start here (Inspection models by stage); How this was done in the report",
     )
     .key(13, "The stages of the inspection that called a model. Each names the model it ran on and its reasoning effort. The list is in How this was done and on the Start here sheet."),
@@ -1335,7 +1336,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "How problems were grouped",
     ),
     e(
-        "Example from your code",
+        H_EXAMPLE,
         "A fix written for the code at one place in your repo.",
         "Fix plan",
     ),
@@ -1380,16 +1381,16 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is lowered only where the lockfile confirms the package runs no install script, which is an npm lockfile of version 2 or 3. A Yarn, Cargo, npm version 1 or pub lockfile cannot confirm it, so those advisories keep their full severity. It is never lowered for a malware advisory or an advisory known to be exploited. When no rating is published for the advisory, there is nothing to lower and it stays as it is.",
         "The Dependencies sheet",
     )
-    .key(11, "An advisory in a package used only to build or test your code. Lowered one level, never below Low, only if an npm lockfile confirms no install script runs. Never for malware or known-exploited advisories. No published rating, no change."),
+    .key(11, "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, only when an npm lockfile confirms no install script runs. The original severity is still shown."),
     e(
         "Status",
         "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools.",
         "The technical columns of All problems",
     ),
     e(
-        "Place id",
-        "A short code that names one place. It is the same in every file of this package.",
-        "The technical columns",
+        H_ROW_ID,
+        "A short code that names one source row: one rule at one place. It is the same in every file of this package. A source row behind another row, such as a collapsed source, carries that row's Row id.",
+        "The technical columns; All source rows",
     ),
     e(
         "Fix id",
@@ -1408,7 +1409,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Merged into",
-        "The Place id of the problem a reviewer merged this one into.",
+        "The Row id of the problem a reviewer merged this one into.",
         "The technical columns; Reviewer decisions",
     ),
     e(
@@ -1519,7 +1520,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Repo",
-        "The repository a place is in.",
+        "The code repo a place is in.",
         "Every table of problems",
     ),
     e(
@@ -1539,7 +1540,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Also found at",
-        "Other places the same problem was found, up to a limit. All of them are on All source rows.",
+        "Other lines a Collapsed source of the same problem cited, and a note when the same credential name is also flagged elsewhere.",
         "All problems; Your conventions",
     ),
     e(
@@ -1668,12 +1669,12 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Row role",
-        "Whether a source row is the Primary row of a problem or a row behind it: a collapsed source, or another place the same problem was found.",
+        "Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source).",
         "All source rows",
     ),
     e(
         "Found how many ways",
-        "How many source rows share this Place id.",
+        "How many source rows share this Row id.",
         "All source rows",
     ),
     e(
@@ -2034,7 +2035,7 @@ pub const CONCEPTS: &[Concept] = &[
         &[],
     ),
     k(
-        "the places of one rule that share one cause",
+        "the rows of one rule that share one cause",
         "Rule group",
         &["sub-group", "subgroup", "sub group"],
     ),
@@ -2106,7 +2107,11 @@ pub const CONCEPTS: &[Concept] = &[
         &["est. hours"],
     ),
     k("the short code naming a rule", "Rule id", &["Rule ID"]),
-    k("the short code naming a place", "Place id", &["Site id"]),
+    k(
+        "the short code naming a source row",
+        "Row id",
+        &["Place id", "Site id"],
+    ),
     k(
         "the code naming a group of problems",
         "Group id",
@@ -2425,11 +2430,19 @@ mod tests {
         }
         // The #692 ruling, each part of it.
         let dev = plain(DEVELOPMENT_ONLY);
-        // The #692 ruling as it stands: lowered only where the lockfile confirms no install script.
-        assert!(dev.contains("Lowered one level") && dev.contains("never below Low"));
-        assert!(dev.contains("only if an npm lockfile confirms no install script runs"));
-        assert!(dev.contains("Never for malware or known-exploited advisories"));
-        assert!(dev.contains("No published rating, no change"));
+        // The #692 ruling as it stands: lowered only where the lockfile confirms no install script,
+        // and the original severity still shown (#614). The exceptions (malware, known exploited,
+        // no published rating) are in the full Glossary entry.
+        assert!(dev.contains("lowered one level") && dev.contains("never below Low"));
+        assert!(dev.contains("only when an npm lockfile confirms no install script runs"));
+        assert!(dev.ends_with("The original severity is still shown."));
+        let full = GLOSSARY_ENTRIES
+            .iter()
+            .find(|e| e.term == DEVELOPMENT_ONLY)
+            .map(|e| e.meaning)
+            .unwrap_or_default();
+        assert!(full
+            .contains("never lowered for a malware advisory or an advisory known to be exploited"));
         // One word for a repository across the key terms, and the plain one.
         for (term, text) in key_terms() {
             assert!(
@@ -2499,6 +2512,8 @@ mod tests {
         );
         assert_eq!(banned_synonym_in("Sites sheet"), Some(("sites", "Place")));
         assert_eq!(banned_synonym_in("Rule ID"), Some(("Rule ID", "Rule id")));
+        // #614: the id of a source row was printed as Place id, but it names a row, not a place.
+        assert_eq!(banned_synonym_in("Place id"), Some(("Place id", "Row id")));
         assert_eq!(banned_synonym_in("Backlog"), Some(("backlog", "Later")));
         assert_eq!(
             banned_synonym_in("Informational"),

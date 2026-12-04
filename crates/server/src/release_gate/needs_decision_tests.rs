@@ -1208,7 +1208,7 @@ fn a_fix_decision_elsewhere_does_not_decide_a_row_inherited_from_a_rule() {
 
 // ── a row shown at critical only at export is held and listed (#615) ────────────────────────────
 
-/// A stored-medium row the export raises to critical (its Place id is in the shown set) is listed
+/// A stored-medium row the export raises to critical (its Row id is in the shown set) is listed
 /// by the panel's hold list, as the gate's own check refuses it, so a screen that skips held rows
 /// in a bulk action skips it too.
 #[test]

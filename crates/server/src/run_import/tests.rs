@@ -1548,7 +1548,7 @@ fn a_split_survives_a_recheck_that_keeps_its_rows_and_refuses_one_that_drops_the
     let second = held_folder(&held_record_json(RUN), dropped);
     let r = import_cli_run(&app.state, &request(&second.dir)).expect_err("refused");
     assert_eq!(r.code(), "decisions_would_be_lost");
-    assert!(r.to_string().contains("1 move to a sub-group"), "{r}");
+    assert!(r.to_string().contains("1 move to a rule group"), "{r}");
     assert_eq!(store_bytes(&app), before);
     let mut kept = fixture_report();
     rechecked(&mut kept, "2026-11-29T09:00:00Z");

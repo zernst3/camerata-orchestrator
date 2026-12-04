@@ -33,7 +33,7 @@
 //!
 //! # What is recorded
 //!
-//! Per group (a rule group, keyed by repo and rule id so it does not move when the Queue is
+//! Per group (a rule, keyed by repo and rule id so it does not move when the Queue is
 //! re-cut): when it was first opened, its active milliseconds, and whether every Queue row of it
 //! is decided. Per row: who reviewed it (the local operator: the app has no sign-in, so this is the
 //! fixed [`LOCAL_OPERATOR`]), when, and the active time attributed to that decision (the active
@@ -99,7 +99,7 @@ pub enum TimerState {
 
 // ── The saved record ─────────────────────────────────────────────────────────────────────────
 
-/// One rule group's timing.
+/// One rule's timing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupTiming {
     /// Wall-clock ms the group was first opened (or first acted on).
@@ -131,7 +131,7 @@ pub struct RowReview {
 /// The saved review log: the part of the timer that persists with the draft. Internal only.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewLog {
-    /// Per rule group, keyed by [`group_key`].
+    /// Per rule, keyed by [`group_key`].
     #[serde(default)]
     pub review_groups: BTreeMap<String, GroupTiming>,
     /// Per row, keyed by [`finding_key`]. Only decided rows have an entry: undoing a decision, or
@@ -238,7 +238,7 @@ impl Serialize for SavedReviewLog {
     }
 }
 
-/// The key of the rule group a row belongs to: repo and rule id. Independent of the Queue's order
+/// The key of the rule a row belongs to: repo and rule id. Independent of the Queue's order
 /// preset, so a group's time does not move when the Queue is re-cut.
 pub fn group_key(repo: &str, rule_id: &str) -> String {
     format!("{repo}\u{1f}{rule_id}")
@@ -254,7 +254,7 @@ pub fn group_key_of(f: &FindingView) -> String {
     group_key(&f.repo, &f.rule_id)
 }
 
-/// For every rule group present in `rows`, how many of its rows are still Unresolved.
+/// For every rule present in `rows`, how many of its rows are still Unresolved.
 pub fn undecided_by_group(
     rows: &[FindingView],
     dispositions: &HashMap<String, Disposition>,

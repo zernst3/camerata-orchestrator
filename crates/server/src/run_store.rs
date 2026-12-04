@@ -105,7 +105,7 @@ pub enum PartKind {
     Detail,
     /// The finding-specific fix text.
     Fix,
-    /// The group reviewer (stage 2): one call per rule group, run once for the whole report.
+    /// The group reviewer (stage 2): one call per rule, run once for the whole report.
     GroupReview,
     /// Any other model call (the clone judge, the deep tier).
     Other,

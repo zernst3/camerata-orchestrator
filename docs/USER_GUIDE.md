@@ -788,7 +788,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | `I` `F` | Ignore, false positive (asks for a reason) |
    | `Down` `Up` `J` `K` | Next or previous row in the Queue |
    | `]` `[` | Next or previous finding in this file (no wrap; the status line says when the operator reaches the end) |
-   | `}` `{` | Next or previous file in this rule group, on its first undecided finding |
+   | `}` `{` | Next or previous file in this rule's group, on its first undecided finding |
    | `.` | Back to the line of this finding |
    | `G` | Go to a line (Enter jumps, Esc cancels) |
    | `/` | Search this file (the field opens; Enter next match, Shift+Enter previous, Esc closes the field) |
@@ -853,7 +853,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    question is the same for all of them (is this convention real, is this pattern a bug), read them
    together instead of one at a time. Press **B** while the detail pane has focus on a finding of a
    deviation or defect group, or click **Stack** in the pane or click **Review all N stacked** in
-   the rule-level bar above the table. An overlay lists every row of that rule group in the table
+   the rule-level bar above the table. An overlay lists every row of that rule in the table
    the operator is in, as cards. Each card shows `path:line`, a dot in the severity colour, the finding's
    line with three lines of code either side (the finding's line highlighted), the row's status, and
    a checkbox. Undecided cards start checked; a card that is already decided shows its status and
@@ -1182,7 +1182,7 @@ The tree is the main place to work. The left column is the tree and the right co
 of whatever the cursor is on (a node or a place).
 
 - **Nodes.** The tree has three levels: an **area** (a category such as security), a **rule**, and
-  a **rule group** (the places of one rule that share one cause, also called a sub-group). A node
+  a **rule group** (the places of one rule that share one cause). A node
   header has an arrow (Open or Close), a green check when every place under it is decided, its label
   and a "N flags" tag when the group reviewer flagged it, then a counts line such as
   `312 sites · 4 esc · 2 outl · 12 new · 298 decided`. The words are: `esc` escalated, `outl`
@@ -1289,12 +1289,12 @@ server refuses a blank reason either way.
 1. **Head.** The rule id, the kind chip, the marker chips and a position ("3 of 40"), then the **Code**
    button (opens the code viewer, key **O**) and the **Stack** button (the stacked group view, key **B**).
 2. **Crumb and review level.** `review level: personally reviewed` (a person decided or edited this
-   place, or it is an escalated place that was decided), `reviewed as a pattern` (the place inherited a
-   group decision) or `engine verified` (nobody has decided it and the engine's evidence check
+   place, or it is an escalated place that was decided), `reviewed with others like it` (the place
+   inherited a group decision) or `engine verified` (nobody has decided it and the engine's evidence check
    passed).
 3. **A red held line**: "Held from export: <why>. Decide it to release."
 4. **Fields**, each with a pencil **edit** button: **Headline**, **Detail**, **Fix**, **Fix type**
-   (Tailored fix or Standard fix), **Severity**, **Rule**, **Kind**, **Category**, **Sub-group** and
+   (Tailored fix or Standard fix), **Severity**, **Rule**, **Kind**, **Category**, **Rule group** and
    **Why it matters to the business (this place)**. Editing a field needs a reason ("Why the engine's
    value was wrong (required)", placeholder "why (recorded with the edit)"). The engine's original is
    kept; an `edited` chip shows. A **Kind** edit can only move a row to the kind defect: a deviation
@@ -1338,10 +1338,10 @@ server refuses a blank reason either way.
 `path:line` or rule, pick the target, give a reason ("Why these are one problem (required)").
 A site cannot be merged into itself. The merged row stays in the tree; the export shows it as merged.
 The merge picker offers only the sites the tree has loaded; if none matches it says "No loaded site
-matches. Open its sub-group in the tree first."
+matches. Open its rule group in the tree first."
 
-**Move to a sub-group (key U).** "Move this site to a sub-group" lets the operator pick another
-group of the same rule or **New sub-group** (give its label, which is also its cause, for example
+**Move to a rule group (key U).** "Move this site to a rule group" lets the operator pick another
+group of the same rule or **New rule group** (give its label, which is also its cause, for example
 "test fixtures"). A reason is required. Both groups then have new member counts.
 
 **Add finding (key A).** "Add a finding the engine missed". Fields: Repo, File (or **Choose file**),
@@ -1494,7 +1494,7 @@ the engine, internal only, never in a client export".
   or Up, Down and Enter: Not a real issue; Wrong severity; Duplicate of another row; Should have
   been escalated; Should not have been escalated; Wrong grouping; Wording or fix wrong; Group summary
   does not describe this finding. Each opens its correction in place (mark a false positive, change
-  the severity, merge into another row, escalate or take out of the queue, move to another sub-group,
+  the severity, merge into another row, escalate or take out of the queue, move to another rule group,
   edit wording or the group summary). **Every correction except escalate and take-out needs a
   reason**. **Commit the correction →** records it; **Leave uncorrected** leaves the card held.
   A No on a **thrown-out** card has one answer ("Thrown out, but a real problem") and offers **Put it
@@ -1668,10 +1668,15 @@ not a quote. The app shows its basis under the
 figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
 figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
 figures; the group review and the fix stage are extra. The estimate is priced for the Finder model
-picked: recorded runs show how many tokens a piece uses for each 1,000 counted lines and for the piece
-itself, and those tokens are priced at that model's API prices, so the figure changes with the model.
-When few recorded runs used the model, the figure uses the runs of every model and says why it is less
-certain ("Less certain for this model: few recorded inspections used it, so this estimate uses the shared figures priced at its rates."). A model the registry has no prices for is priced at the default Finder model's prices, and the line says so. The finder stage is not
+picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
+piece itself, and those tokens are priced at that model's API prices, so the figure changes with the
+model. When few recorded inspections used the model, the figure is fitted on the inspections of every
+model and says why it is less certain ("Less certain for this model: few recorded inspections used it,
+so the figure is fitted on the recorded inspections of every model."). A model the registry has no
+prices for is priced at the default Finder model's prices, and one sentence says both ("No prices are
+known for <model> and few recorded inspections used it, so this figure is less certain: it is fitted
+on the recorded inspections of every model and priced at the default Finder model's API prices."). The
+command line prints the same sentences. The finder stage is not
 batched: every piece is a live conversation, so `--batch` does not apply to it (the command line
 says so).
 
@@ -1679,16 +1684,16 @@ says so).
 
 After the finder (and, on the engine finder, calibration), the group reviewer reads each rule's
 problems together. It is **one structured call per rule** (a rule with over 150 members is read in
-chunks cut along its sub-group hints, plus one short rule-level summary call). On a batch run on the
+chunks cut along its rule group hints, plus one short rule-level summary call). On a batch run on the
 API it runs as a Message Batch; otherwise the calls run in real time, in parallel. Its default model is
-Opus 5.5. It is offered the sub-groups that the engine's first grouping pass made as **hints**, and may
+Opus 5.5. It is offered the rule groups that the engine's first grouping pass made as **hints**, and may
 keep, merge or split them. It does **not** decide what is a duplicate (the duplicate check does) and
-does **not** build Patterns across services. A **Fix** is made afterwards, from the sub-groups: sub-groups
+does **not** build Patterns across services. A **Fix** is made afterwards, from the rule groups: rule groups
 whose places are equal, or whose places sit inside another's, become one Fix. What it **decides**, and
 writes into the review:
 
 - **The summary** the operator reads at the rule's node.
-- **The causes**: it sorts the members into sub-groups (rule groups) by shared cause. Each has a
+- **The causes**: it sorts the members into rule groups by shared cause. Each has a
   label, a cause, a summary and the two why texts (business and technical).
 - **The outliers**: places that do not belong with the rest, each with one reason from a closed list
   (the list on the outlier marker in §3a).
@@ -1703,8 +1708,8 @@ writes into the review:
 - **The reasons**: every disagreement with stage 1 (it can disagree on severity or on whether the
   problem is real) is stored **beside** stage 1's answer, with its reason.
 
-What it **never** does: it never removes a place (every member index is in exactly one sub-group; an
-index the reply leaves out lands in the rule's "unplaced" sub-group and is named in the ledger, and an
+What it **never** does: it never removes a place (every member index is in exactly one rule group; an
+index the reply leaves out lands in the rule's "unplaced" rule group and is named in the ledger, and an
 index the reply invents is counted and ignored); it never overwrites stage 1's answer; and it never
 writes a count (the numbers shown come from the tree, and a number the prose states is checked
 against it). Its reply schema is closed: a field with no home is refused. A reply the engine turns
@@ -1713,9 +1718,9 @@ down is asked for once more.
 **Reply tolerances.** The reviewer's reply is a JSON object, and the engine reads it generously
 before it gives up. Added **2026-11-18**: (1) a stray colon after a reason value, as in
 `"reason": "needs_more_code": "", "rank": 2`, is repaired, but only when the reply did not parse and
-only for the known escalation and outlier reason names; (2) a **lone sub-group** that leaves out
+only for the known escalation and outlier reason names; (2) a **lone rule group** that leaves out
 `members` holds every index of its part (every index of the chunk, on a chunked rule); two or more
-sub-groups still need members. Already read: JSON inside a code fence or prose; when several objects
+rule groups still need members. Already read: JSON inside a code fence or prose; when several objects
 appear the last whole one counts (a valid object followed by a malformed correction is refused, never
 read as the stale first one); an escalation with no rank keeps the engine's order. A reply that is
 still not usable after the re-ask is a failed part, with a reason that says where the JSON broke.
@@ -1732,7 +1737,7 @@ automatically.
 |---|---|---|---|
 | **Scan model** | The engine finder's scan passes. With the agent finder it is not used for finding. | Claude Sonnet 5.5 | no (always set) |
 | **Calibration (stage 1)** | Rates each place: real or not, severity, effort, a reason. Note: "per site, batched". Engine finder only. | Claude Opus 5.5 | no |
-| **Group review (stage 2)** | The group reviewer above. Note: "one call per rule group, real time". | Claude Opus 5.5 | no |
+| **Group review (stage 2)** | The group reviewer above. Note: "one call per rule, in real time". | Claude Opus 5.5 | no |
 | **Fix model** | Writes the fix for each problem after review. | Claude Haiku 5.5 (or the calibration model when the `fix_on_haiku` measure is off) | yes |
 | **Finder model** | The agent finder's model. Note: "used when the finder is agent". | Claude Opus 5.5 | yes: "not set: Claude Opus 5.5" |
 | **Rule fit model** | The rule fit judge: for each finding the finder named itself, is it what one library rule describes? A fit moves the finding under that rule; no fit leaves it as found and lists its name as a rule candidate (§11a, "Findings the finder named itself: rule fit and rule candidates"). Effort is fixed at medium. | Claude Sonnet 5.5 | yes: "not set: Claude Sonnet 5.5" |
@@ -1850,10 +1855,10 @@ known yet says "rules chosen: unknown. Open this repo's rule list to include it 
 and is left out rather than priced on a guess; a repo that could not be read says "could not be read
 (...). It is not in this estimate."). **It is an estimate, not a quote, and it can overestimate.** It
 is **at API prices** whatever the project's backend, with the prompt caching and the batch discount the
-engine really applies, never at command-line backend prices. A line under the figure says so: "At API prices
+engine really applies, never at CLI backend prices. A line under the figure says so: "At API prices
 with prompt caching. The batch discount is applied: the scan is half price." when the run is priced as
 a Message Batch (**Default** or **Batch** on the API backend), and "At API prices with prompt caching.
-The run is real time, so the scan is full price." otherwise (Parallel, Sequential, and every mode on
+The run is real time, so the scan is full price." otherwise (Parallel, Sequential and every mode on
 the CLI backend, which cannot batch). The note under it says why in the operator's own situation:
 output tokens (found issues) dominate; prompt caching across batches keeps the input side down, so the
 real bill can land below the figure; an **incremental** scan bills only changed files ("Scope:
@@ -2066,7 +2071,7 @@ changed in the app, when:
   it (same file and same code) are now a different number, so its decision would land on another row;
 - a text edit of a group's summary or of a fix's explanation names a group the rechecked report no
   longer has, or a ruling on a standard names an option the rechecked report no longer has;
-- a split you made (a move of rows into a sub-group of their own) has lost rows: the sub-group
+- a split you made (a move of rows into a rule group of their own) has lost rows: the rule group
   itself is built from your label, so it carries over while its rows are still there;
 - an alternatives rescan was merged into the inspection in the app (the run's report does not hold
   that work, so it would be dropped);
@@ -2678,7 +2683,7 @@ decision on the unit. LOW findings never block sign-off.
 
 ### Reviewer settings
 
-Three more controls sit under the enable toggle. Each defaults to the earlier behaviour:
+Three more controls sit under the enable toggle. Each defaults to the earlier behavior:
 
 - **On reviewer error**: advisory (the run continues when the reviewer cannot run) or fail closed (the
   run stops, so no run passes without a review).
@@ -3113,7 +3118,8 @@ models by stage**, every stage of the run that called a model and the model it r
 judge, which decides whether a problem the finder named itself matches a library rule), the group
 review, the duplicate check, the clone check, the fix text, calibration, the problem detail, the
 alternative options and the deep compliance and security review. Every stage of the pipeline has a
-place on the list; a test fails if a new one is added without one. Each line names the reasoning
+place on the list: the list of stages is derived from the code's own list, and a new stage does not
+build until it has a place. Each line names the reasoning
 effort the stage's calls were sent at next to its model, for example "Finder: acme-scan-model, high
 reasoning effort, batch and live." An inspection keeps a fixed effort for each stage; it never
 changes on its own. A call to a model that takes no effort setting ran at the model's own default
@@ -3251,7 +3257,7 @@ generated and vendored files.
 **What a counted line is.** The one definition, used the same way by the count, the estimate, the
 quote, the report and the site:
 
-> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the estimate, the quote, the report and the site use its number.
+> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the full inspection estimate (`camerata count --estimate`), the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.
 
 ### The three artifacts have three different jobs
 
@@ -3328,8 +3334,8 @@ medium: development-only package") in the report, the workbook and the JSON, so 
 A row is lowered only when the lockfile confirms the package runs no install script (install
 scripts run in CI where secrets live). Only an npm lockfile of version 2 or 3 records them
 (`hasInstallScript`); for an npm version 1 lockfile, Yarn, Cargo (a crate's `build.rs` is the
-equivalent) and pub (a build hook) the development-only row keeps its full severity and says "Not lowered: this repo's
-lockfile doesn't record install scripts." Never lowered: an advisory for a malicious package (an id
+equivalent) and pub (a build hook) the development-only row keeps its full severity and says "Not
+lowered: this repo's lockfile doesn't record install scripts." Never lowered: an advisory for a malicious package (an id
 that starts with `MAL-`), a package that runs an install script, a known exploited advisory and an
 advisory with no published rating. Scope is read from the inspected folder: `package-lock.json` and
 `npm-shrinkwrap.json` (the `dev` flag; `devOptional` is production, since it still installs without
@@ -3400,7 +3406,7 @@ silently never ran, so it is the weaker question. An unrecognised `--profile` va
 rather than defaulted, so a typo can never quietly relax the gate.
 
 The gate deliberately does not complain that a Python rule did not run against a Rust repo: a rule
-that does not run because it is irrelevant to the stack is correct behaviour. What it will not
+that does not run because it is irrelevant to the stack is correct behavior. What it will not
 tolerate is a skip it cannot classify, which it treats as a defect rather than a pass.
 
 ### When a run does not finish: saved runs and resume
@@ -4328,7 +4334,7 @@ Rules that hold everywhere:
 | Flat view detail pane | `C` `I` `T` `F` | Confirm, Ignore (reason), Tech debt, False positive (reason) |
 | Flat view detail pane | `Up` `Down` | Previous or next row |
 | Flat view detail pane | `O` | Open the code viewer |
-| Flat view detail pane | `B` | Open the stacked view of the rule group (deviation or defect rows) |
+| Flat view detail pane | `B` | Open the stacked view of the rule's rows (deviation or defect rows) |
 | Code viewer | see the table in §3 | `C T I F`, `]` `[`, `}` `{`, `.`, `G`, `/`, `S`, `Y`, `Space`, `H`, `Backspace` / `Alt+Left`, `PgUp` `PgDn` `Home` `End`, `?`, `Esc` |
 | Stacked view | see the table in §3 | `J` `K`, `Space`, `C` `T` `F` `I`, `Enter`, `>` `<`, `Esc` |
 | Tree | `Down` `Up` | Move the cursor |
@@ -4341,10 +4347,10 @@ Rules that hold everywhere:
 | Tree, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision; **Keep their own** dismisses the offer |
 | Tree, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
 | Tree, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
-| Tree, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` sub-group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
+| Tree, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` rule group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
 | Tree, place | `M` | Merge into another site |
 | Tree, place | `A` | Add a finding the engine missed |
-| Tree, place | `U` | Move to a sub-group |
+| Tree, place | `U` | Move to a rule group |
 | Escalations | `Up` `Down` | Move |
 | Escalations | `Enter` | Open the row in the tree |
 | Escalations | `C` `I` `F` `T` | Decide the row |
@@ -4373,14 +4379,20 @@ has the standard About, Hide, Quit, Window and Edit entries.
 ## 20. Glossary of on-screen terms
 
 The words below are the ones the screens use. The client package uses the same words; its own
-glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
+glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns. How the grouping words fit together
+(row, place, problem, rule group, Fix, Task, rule and area), with the code word behind each, a worked
+example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 
 **The things the inspection finds**
 
-- **Problem**: what was found at a place. A problem lists every rule it breaks.
+- **Problem**: what was found at a place. A problem lists every rule it breaks. The finder's own unit is
+  a **finder problem**: one thing wrong, with every place it was seen. Each of those places becomes a
+  row, so one finder problem can become several problems that share one rule group.
 - **Row** (the review screens say **site**, and in some messages **place**; the workbook calls it a source
   row): one rule broken at one place in one file. It is the smallest thing the inspection tracks, and
-  nothing deletes one. Every decision is stored on a row.
+  nothing deletes one. Every decision is stored on a row. Its id is the site key, which the workbook
+  prints as **Row id**. On All source rows the **Row role** says whether a line is a row of its own
+  (**Primary**) or a line behind one, such as a collapsed source, which carries that row's Row id.
 - **Place**: one file and line, or one whole file. Every row at that exact spot belongs to the place, so a
   place holds one or more rows, from different rules. One row heads the place and is the **Problem**;
   the others show on it as **Also matches**.
@@ -4398,8 +4410,10 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Cause**: why the places of one group belong together.
 - **Fix**: one cause and one change that clears a whole set of problems in one repository. A Fix is
   made of one or more rule groups; a cause found in several repositories is one Fix for each.
-- **Rule group** (also **sub-group**, **group**): the places of one rule that share one cause. The
-  group reviewer creates them; the operator can move a place to another group (key `U`).
+- **Rule group** (also **group**; the code says `Subgroup` and `sub:` ids): the rows of one rule
+  that share one cause. It sits under exactly one rule, and every row is in exactly one rule group.
+  The group reviewer creates them; the operator can move a place to another rule group (key `U`). A
+  rule and its rows together are a **rule** (the code says rule node), never a rule group.
 - **Patterns across services**: a table with one line for each rule and one column for each repo, for a
   project of several repos. Each cell, a **Pattern**, says how that repo follows that rule: violated in
   some places, clean, not applicable or not reviewed. It groups nothing, has no severity and is in no
@@ -4457,14 +4471,15 @@ glossary (`docs/CLIENT_PACKAGE.md`) defines the package columns.
 - **Possible false positive** and **Possible duplicate**: the two review-aid flags (§3a).
 - **Engine Check**: the internal quality control sample. **Second look**: its check on rows the
   operator ruled out while they were flagged. **Verdict**: one Yes or No.
-- **Review level**: personally reviewed, reviewed as a pattern or engine verified. The workbook prints
-  the first two as **Reviewed in person** and **Reviewed with others like it**. A critical or unsure
-  row decided with its Fix reads **Reviewed with others like it**, and the PDF says it was shown and
-  decided on its own or together with the others of its fix. Here "pattern" means a
-  group of rows decided together; it is not a **Pattern** (below).
+- **Review level**: personally reviewed, reviewed with others like it or engine verified. The workbook
+  prints the first two as **Reviewed in person** and **Reviewed with others like it**. A critical or
+  unsure row decided with its Fix reads **Reviewed with others like it**, and the PDF says it was shown
+  and decided on its own or together with the others of its fix. The wire value of the second is
+  still `reviewed_as_pattern:<node>`; it is not a **Pattern** (below).
 - **Review timer**: the internal clock on the Flat view's strip (§3).
 - **Order**: how the Queue is cut (Curated, By file, By rule, Critical first).
-- **Stack** (the stacked view): every row of a rule group as cards with code, to decide together.
+- **Stack** (the stacked view): every row of a rule (Flat view) or of a rule group (tree) as cards with
+  code, to decide together.
 - **Code viewer**: the file as it was at the inspected commit.
 - **Rule Hub**: everything a scan knows about one rule (opened from a rule id).
 - **Conventions** panel: conventions the audit derived from the code. **Adopt** writes one into that
@@ -4597,8 +4612,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
 | "A row can be moved to the kind defect. A deviation needs the convention numbers the engine measured, so it cannot be set by hand." | Kind edits only go to defect. | Choose defect or leave the kind. |
-| "A sub-group needs a name." / "The site is already in that sub-group." / "A new sub-group needs a label." | A move was refused. | Fix the name or pick another group. |
-| "A merge needs a reason. Say why these are one problem." / "A site cannot be merged into itself." / "Pick the site to merge into." / "No loaded site matches. Open its sub-group in the tree first." | A merge was refused. | Open the target's group, pick it, give a reason. |
+| "A rule group needs a name." / "The site is already in that rule group." / "A new rule group needs a label." | A move was refused. | Fix the name or pick another group. |
+| "A merge needs a reason. Say why these are one problem." / "A site cannot be merged into itself." / "Pick the site to merge into." / "No loaded site matches. Open its rule group in the tree first." | A merge was refused. | Open the target's group, pick it, give a reason. |
 | "A finding needs a repo and a file path" / "a line number" / "a headline and an explanation" / "Load the code at that line first: the finding quotes it." / "That line is blank or past the end of the file." / "A finding the engine missed needs a reason." | An added finding is incomplete. | Fill the field; press **Load code**. |
 | "Finding added, but the evidence check held it..." | The quoted code was not found at that line. | Decide the row; it stays out of every export until then. |
 | "Only an Ignored row can be acknowledged by the client." / "Say who at the client acknowledged it." | An acknowledgement was refused. | Ignore the row first, name who acknowledged. |
@@ -4720,7 +4735,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Tree lane | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
 | Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
 | Tree lane | Site table, markers, **Undo**, **Retry** | 3a |
-| Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to sub-group | 3a |
+| Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to rule group | 3a |
 | Site detail | **Possible duplicate of**, **merge into**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier** | 3a |
 | Site detail | **Possible false positive** | 3a, 20 |
 | Site detail | **Reapply**, **Discard**, **record acknowledgement** | 3a |

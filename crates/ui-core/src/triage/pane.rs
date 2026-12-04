@@ -54,7 +54,7 @@ pub enum PaneCommand {
     /// Open the in-app code viewer on the focused finding. Moves no row and writes nothing,
     /// so it needs no undo and no reason.
     OpenCode,
-    /// Open the stacked group view (`B`, "bulk") on the focused finding's rule group: every row
+    /// Open the stacked group view (`B`, "bulk") on the focused finding's rule: every row
     /// of the group as a card with its surrounding code, so one fix can be confirmed in many
     /// places from one screen. Moves no row and writes nothing, so it needs no undo and no
     /// reason; the decisions made inside it go through the same paths as every other.

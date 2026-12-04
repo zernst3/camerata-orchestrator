@@ -139,7 +139,7 @@ pub fn undecided<'a>(
         .filter(|(f, _)| !decided_in_person(f, reviewed))
 }
 
-/// [`undecided`], and also every row the exports SHOW at critical (`shown_critical`, the Place ids
+/// [`undecided`], and also every row the exports SHOW at critical (`shown_critical`, the Row ids
 /// from [`crate::xlsx_export::FindingsExport::shown_critical_site_ids`]) whatever its stored
 /// severity says: a bound applied only at export time cannot hide a critical from the gate.
 pub(crate) fn undecided_as_shown<'a>(

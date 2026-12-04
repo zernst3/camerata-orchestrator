@@ -80,7 +80,7 @@ repo ─▶ ONBOARD/DETECT        stack detection (languages, frameworks) → wh
                                   joints, conventions and rows (TECHNICAL.md 6e)      model, live, never batched
           • engine finder         alternatives → scan passes → resolution → detail → calibration
                                   (TECHNICAL.md 6d)                                   model, batchable
-     ─▶ ROWS TO FIXES            collapse identical rows → group_semantic (sub-groups, links) →
+     ─▶ ROWS TO FIXES            collapse identical rows → group_semantic (rule groups, links) →
                                   severity bounds → fix text (one fix per row, self-checked) →
                                   evidence check (quoted code looked up in the file; held, never
                                   dropped) → Fix merge and place merge (TECHNICAL.md 6l)
@@ -89,10 +89,10 @@ repo ─▶ ONBOARD/DETECT        stack detection (languages, frameworks) → wh
           • dependency audit       osv-scanner over lockfiles → CVEs (+ fixed version)  no model
           • runtime audit          end of life and runtime CVEs for declared versions   no model
      ─▶ EVIDENCE GATE + FINAL BOUNDS
-     ─▶ GROUP REVIEWER           one call per rule: sub-groups by shared cause, outliers, the
+     ─▶ GROUP REVIEWER           one call per rule: rule groups by shared cause, outliers, the
                                   escalation line (TECHNICAL.md 6g)                    model, batch or live
      ─▶ DUPLICATE CHECK          pairs of problems near each other with different Fixes    model, hint only
-     ─▶ SETTLE TOOL CAUSES       one sub-group per (repo, tool, tool rule)
+     ─▶ SETTLE TOOL CAUSES       one rule group per (repo, tool, tool rule)
      ─▶ LEDGER + INTEGRITY       per-stage row accounting and the convention accounting; a miss is a
                                   failed pass, so the run is incomplete (TECHNICAL.md 6b)
      ─▶ SEAL                     site keys, Patterns across services (from the ledger), after which

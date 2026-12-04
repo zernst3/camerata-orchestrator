@@ -230,12 +230,8 @@ async fn a_firebase_web_app_scans_end_to_end_with_no_false_critical_on_the_api_k
         .iter()
         .find(|n| n.tool == camerata_server::FIREBASE_SCOPE_COVERAGE_TOOL)
         .expect("a Firebase repo discloses what Firebase coverage means");
-    assert!(note
-        .message
-        .contains("security rules files in the repository"));
-    assert!(note
-        .message
-        .contains("not visible to a repository inspection"));
+    assert!(note.message.contains("security rules files in the repo"));
+    assert!(note.message.contains("not visible to a repo inspection"));
     assert!(!note.message.contains('\u{2014}') && !note.message.contains('\u{2013}'));
 
     // The detector ran and is credited.

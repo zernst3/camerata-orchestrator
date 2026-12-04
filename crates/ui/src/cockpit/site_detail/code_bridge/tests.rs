@@ -29,7 +29,7 @@ fn sub_group() -> (String, Vec<SiteRow>) {
         .nodes
         .iter()
         .find(|n| n.level == TreeLevel::Subgroup && !n.thrown_out && n.counts.sites > 3)
-        .expect("a sub-group")
+        .expect("a rule group")
         .id
         .clone();
     let rows = ds.node_rows[&node]
@@ -192,7 +192,7 @@ async fn b_opens_the_stacked_view_of_the_sub_group_anchored_on_the_focused_site(
     assert_eq!(
         open.rows.len(),
         rows.len(),
-        "every loaded site of the sub-group"
+        "every loaded site of the rule group"
     );
     assert_eq!(open.anchor.as_deref(), Some(anchor.as_str()));
     let html = dioxus_ssr::render(&vdom);

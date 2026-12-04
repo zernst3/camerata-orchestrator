@@ -2158,22 +2158,22 @@ pub fn build_report_json_with_counts(
             "No penetration testing or live exploitation was performed.".to_string(),
             if multi_repo {
                 "No runtime or dynamic analysis; findings derive from the static state of the \
-                 repositories."
+                 repos."
                     .to_string()
             } else {
-                "No runtime or dynamic analysis; findings derive from static repository state."
+                "No runtime or dynamic analysis; findings derive from the static state of the repo."
                     .to_string()
             },
             if multi_repo {
-                "Row Level Security findings reflect each repository's migration history, not \
-                 the live databases. Changes made in the Supabase dashboard that never landed \
-                 in a migration are invisible to a repository scan and must be confirmed \
-                 against production."
+                "Row Level Security findings reflect each repo's migration history, not the live \
+                 databases. Changes made in the Supabase dashboard that never landed in a \
+                 migration are invisible to a repo inspection and must be confirmed against \
+                 production."
                     .to_string()
             } else {
-                "Row Level Security findings reflect the repository's migration history, not the \
-                 live database. Changes made in the Supabase dashboard that never landed in a \
-                 migration are invisible to a repository scan and must be confirmed against \
+                "Row Level Security findings reflect the repo's migration history, not the live \
+                 database. Changes made in the Supabase dashboard that never landed in a \
+                 migration are invisible to a repo inspection and must be confirmed against \
                  production."
                     .to_string()
             },
@@ -3090,6 +3090,7 @@ mod wo9 {
     mod decisions_file_tests;
     mod edit_ids_tests;
     mod fix_tests;
+    mod grouping_words_tests;
     mod pdf_tests;
     mod place_tests;
     mod plan_tests;

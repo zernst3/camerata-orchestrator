@@ -1,6 +1,6 @@
 //! Stage 2, the group reviewer (review tree design 4.2, 4.3, 4.4 and A5, A8, A9, A13).
 //!
-//! Stage 1 rates each site. Stage 2 is the architect's first reader of each rule group: one
+//! Stage 1 rates each site. Stage 2 is the architect's first reader of each rule: one
 //! structured call per rule node writes the summary the architect reads at that node, sorts the
 //! members into sub-groups by shared cause, marks the sites that do not belong with the rest and
 //! picks the sites he must look at himself, each with one reason from a closed list. The
@@ -48,7 +48,7 @@ use crate::review_tree::{
     RankSettings, ReviewTree, TextSource, TreeNode,
 };
 
-/// The most members one stage 2 call is asked about. A bigger rule group is read in chunks cut
+/// The most members one stage 2 call is asked about. A bigger rule is read in chunks cut
 /// along its sub-group hints, plus one short rule-level summary call.
 pub const MAX_CHUNK_MEMBERS: usize = 150;
 
@@ -69,31 +69,31 @@ pub const STAGE2_FIELD_HOMES: &[(&str, &str)] = &[
     ("summary", "TreeNode.summary of the rule node"),
     (
         "subgroups[].label",
-        "TreeNode.label of the sub-group, and Finding.review.subgroup_label of its members",
+        "TreeNode.label of the rule group, and Finding.review.subgroup_label of its members",
     ),
     (
         "subgroups[].cause",
-        "TreeNode.cause of the sub-group, and Finding.review.subgroup_cause of its members",
+        "TreeNode.cause of the rule group, and Finding.review.subgroup_cause of its members",
     ),
     (
         "subgroups[].summary",
-        "TreeNode.summary of the sub-group, the text the architect reads at it (A15)",
+        "TreeNode.summary of the rule group, the text the architect reads at it (A15)",
     ),
     (
         "subgroups[].why_business",
-        "TreeNode.why_business of the sub-group, the Fix plan's business reason and the PDF's",
+        "TreeNode.why_business of the rule group, the Fix plan's business reason and the PDF's",
     ),
     (
         "subgroups[].why_technical",
-        "TreeNode.why_technical of the sub-group, the Fix plan's technical reason",
+        "TreeNode.why_technical of the rule group, the Fix plan's technical reason",
     ),
     (
         "subgroups[].members[]",
-        "TreeNode.members of the sub-group, and Finding.group_path of each member",
+        "TreeNode.members of the rule group, and Finding.group_path of each member",
     ),
     (
         "outliers[].index",
-        "TreeNode.outliers[].key on the sub-group the site is in",
+        "TreeNode.outliers[].key on the rule group the site is in",
     ),
     (
         "outliers[].reason",
@@ -748,7 +748,7 @@ pub fn chunk_plan(hints: &[Vec<usize>], limit: usize) -> Vec<Vec<usize>> {
 /// The facts a summary's prose is checked against (A9). All come from the tree and the rows.
 #[derive(Debug, Clone, Default)]
 pub struct SummaryFacts {
-    /// Sites in the rule group.
+    /// Sites in the rule.
     pub sites: usize,
     /// The size of each sub-group.
     pub subgroup_sizes: Vec<usize>,
@@ -848,9 +848,9 @@ pub fn check_summary(summary: &str, facts: &SummaryFacts) -> Vec<String> {
     flags
 }
 
-// ── The work: rule groups, members, hints ──────────────────────────────────────────────────
+// ── The work: rules, members, hints ──────────────────────────────────────────────────
 
-/// One member of a rule group, as the model is told about it.
+/// One member of a rule, as the model is told about it.
 #[derive(Debug, Clone)]
 struct Member {
     /// Its position in the group (the index the model uses).
@@ -870,7 +870,7 @@ struct Hint {
     idxs: Vec<usize>,
 }
 
-/// One rule group to read.
+/// One rule to read.
 #[derive(Debug, Clone)]
 struct RuleWork {
     node_id: String,
@@ -1037,7 +1037,7 @@ fn shared_prefix(ctx: &PromptContext<'_>) -> String {
     format!("Repository: {}\n{}\n", ctx.repo, ctx.repo_shape)
 }
 
-/// The user prompt for one chunk of a rule group.
+/// The user prompt for one chunk of a rule.
 fn chunk_prompt(
     ctx: &PromptContext<'_>,
     work: &RuleWork,
@@ -1145,7 +1145,7 @@ fn content_digest<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
         .map_or(key.clone(), |(_, d)| d.to_string())
 }
 
-/// Plan the chunks of every rule group and build their requests. A chunk whose request does not
+/// Plan the chunks of every rule and build their requests. A chunk whose request does not
 /// fit the model's window is split in halves until it does (A7); one that does not fit even with
 /// a single member is left whole, so the runner records it as a failed part instead of sending it.
 fn plan_chunks(
@@ -1273,7 +1273,7 @@ impl StageItems for ChunkItems {
     }
 }
 
-/// The rule-level summary calls: one per rule group that was read in more than one chunk.
+/// The rule-level summary calls: one per rule that was read in more than one chunk.
 struct SummaryItems {
     requests: BTreeMap<String, LlmRequest>,
     summaries: BTreeMap<String, String>,
@@ -1332,12 +1332,12 @@ pub fn unplaced_sub_id(rule_node_id: &str) -> String {
 }
 
 /// The label of every rule's `unplaced` sub-group.
-const UNPLACED_LABEL: &str = "Not placed by the group reviewer";
+pub(crate) const UNPLACED_LABEL: &str = "Not placed by the group reviewer";
 /// Its cause.
-const UNPLACED_CAUSE: &str =
-    "the group reviewer's sub-groups did not name these sites, so they are kept together here";
+pub(crate) const UNPLACED_CAUSE: &str =
+    "the group reviewer's rule groups did not name these sites, so they are kept together here";
 
-/// What applying one rule group's replies changed.
+/// What applying one rule's replies changed.
 #[derive(Debug, Default)]
 struct RuleApplied {
     unplaced: Vec<String>,
@@ -1352,7 +1352,7 @@ struct ChunkReply<'a> {
     reply: Option<&'a Stage2Reply>,
 }
 
-/// Write the replies of one rule group onto the rows and into `tree` (the tree the final
+/// Write the replies of one rule onto the rows and into `tree` (the tree the final
 /// `build_tree` starts from). Members of a chunk with no reply keep the place they had.
 fn apply_rule(
     work: &RuleWork,
@@ -1759,7 +1759,7 @@ fn sub_summary_flags(
     check_summary(summary, &facts)
 }
 
-/// The flags a rule group's summary earns against the final placement.
+/// The flags a rule's summary earns against the final placement.
 fn summary_flags(
     summary: &str,
     work: &RuleWork,
@@ -1848,9 +1848,9 @@ pub struct GroupReviewConfig<'a> {
 /// What a group review run came to.
 #[derive(Debug, Clone, Default)]
 pub struct GroupReviewOutcome {
-    /// Rule groups every call of which was read.
+    /// Rules every call of which was read.
     pub rules_reviewed: usize,
-    /// Rule groups with a call that could not be read (each is a failed part of the report).
+    /// Rules with a call that could not be read (each is a failed part of the report).
     pub rules_failed: usize,
     /// The site keys no sub-group named; they sit in the rule's `unplaced` sub-group.
     pub unplaced: Vec<String>,
@@ -1949,7 +1949,7 @@ pub(super) fn texts_to_frame(findings: &[Finding]) -> Vec<String> {
         .collect()
 }
 
-/// Run the group reviewer over `report`'s tree: one call per rule group (more for a big one),
+/// Run the group reviewer over `report`'s tree: one call per rule (more for a big one),
 /// then the escalation formula over what they asked for. Writes the summaries, sub-groups,
 /// outliers, escalation candidates and the rows' columns, records the stage and the escalation
 /// block in the report's ledger, and lists every call that could not be read as a failed part.
@@ -1961,7 +1961,7 @@ pub async fn review_groups(
     meter: Option<&UsageMeter>,
 ) -> GroupReviewOutcome {
     let mut outcome = GroupReviewOutcome::default();
-    // The tree is made from the rows (this is idempotent) so the rule groups are the report's own.
+    // The tree is made from the rows (this is idempotent) so the rules are the report's own.
     report.assign_site_keys();
     let mut works = build_works(report);
     let sites = report.findings.len();
@@ -1995,7 +1995,7 @@ pub async fn review_groups(
             .collect(),
     };
 
-    // Pass A: one call per chunk of every rule group.
+    // Pass A: one call per chunk of every rule.
     let planned = plan_chunks(&ctx, &mut works, &report.findings);
     let mut chunk_of: BTreeMap<String, (usize, Vec<usize>)> = BTreeMap::new();
     let mut items = ChunkItems {
@@ -2044,7 +2044,7 @@ pub async fn review_groups(
         }
     }
 
-    // What came back, per rule group.
+    // What came back, per rule.
     let mut failed_reasons: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut failed_items: BTreeMap<usize, Vec<&super::stage_batch::FailedItem<String>>> =
         BTreeMap::new();
@@ -2068,7 +2068,7 @@ pub async fn review_groups(
         }
     }
 
-    // Pass B: the rule-level summary of a rule group read in more than one chunk, once every one
+    // Pass B: the rule-level summary of a rule read in more than one chunk, once every one
     // of its chunks has been read.
     let mut summaries = SummaryItems {
         requests: BTreeMap::new(),
@@ -2133,7 +2133,7 @@ pub async fn review_groups(
         Some(run_stage(Stage::GroupReview, &mut summaries, mode, &summary_ctx).await)
     };
 
-    // Apply every rule group's replies to the rows and to the tree the final build starts from.
+    // Apply every rule's replies to the rows and to the tree the final build starts from.
     let mut tree = report.tree.clone().unwrap_or_default();
     let mut prev_failed: Vec<(
         usize,
@@ -2202,7 +2202,7 @@ pub async fn review_groups(
             repo: repo_label.clone(),
             pass: "group review".to_string(),
             reason: format!(
-                "the group reviewer could not read rule group {} ({}), so its {} site{} keep the \
+                "the group reviewer could not read the rule {} ({}), so its {} site{} keep the \
                  placement the grouping gave them and carry no summary or escalation from it: {}",
                 work.label,
                 work.node_id,

@@ -586,9 +586,7 @@ async fn a_panicking_search_task_keeps_the_prior_budget_and_is_not_claimed() {
     assert_eq!(used, 777, "the budget spent before is kept, not reset");
     assert!(!result.totals.ran, "no claim for these files");
     assert!(result.findings.is_empty());
-    assert!(failure
-        .unwrap()
-        .contains("were not searched in this repository"));
+    assert!(failure.unwrap().contains("were not searched in this repo"));
 }
 
 /// A row is never in the report without its rule's count, even for a rule the scan never recorded.

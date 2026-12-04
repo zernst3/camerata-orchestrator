@@ -2476,7 +2476,7 @@ async fn the_unplaced_subgroup_summary_is_mechanical() {
     assert_eq!(
         unplaced.summary.as_deref(),
         Some(
-            "2 sites in this rule group were not placed in a sub-group by the group reviewer; \
+            "2 sites of this rule were not placed in a rule group by the group reviewer; \
              they are kept together here for the architect to review."
         )
     );
@@ -2495,7 +2495,7 @@ async fn the_unplaced_subgroup_summary_is_mechanical() {
         t.node(&unplaced_sub_id(&rule))
             .and_then(|n| n.summary.as_deref()),
         Some(
-            "1 site in this rule group was not placed in a sub-group by the group reviewer; \
+            "1 site of this rule was not placed in a rule group by the group reviewer; \
              it is kept here for the architect to review."
         )
     );

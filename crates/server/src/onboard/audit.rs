@@ -193,10 +193,10 @@ thread_local! {
 fn gitignore_phrase(matcher: Option<&ignore::gitignore::Gitignore>, path: &str) -> &'static str {
     let covered = matcher.is_some_and(|gi| gi.matched(path, false).is_ignore());
     if covered {
-        "already listed in this repository's `.gitignore` — it was committed before that rule \
-         was added, or with `git add -f`, which overrides `.gitignore`"
+        "already listed in this repo's `.gitignore`: it was committed before that rule was \
+         added, or with `git add -f`, which overrides `.gitignore`"
     } else {
-        "not covered by any `.gitignore` rule in this repository"
+        "not covered by any `.gitignore` rule in this repo"
     }
 }
 
@@ -1087,7 +1087,7 @@ mod p4_context_tests {
             .expect("SEC-NO-SECRET-FILE-1 must fire on a real committed .env");
         assert_eq!(
             f.captures.get("gitignore-status").map(String::as_str),
-            Some("not covered by any `.gitignore` rule in this repository")
+            Some("not covered by any `.gitignore` rule in this repo")
         );
         assert_eq!(
             f.captures.get("secret-kind").map(String::as_str),

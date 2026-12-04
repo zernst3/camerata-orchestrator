@@ -1737,10 +1737,12 @@ pub(crate) enum CauseSignal {
 }
 
 impl CauseSignal {
-    /// The sub-group cause text.
+    /// The rule group cause text. It reaches the client (the Cause column of How problems were
+    /// grouped), where a problem is what was found at ONE place, so the finder's problem of several
+    /// places is "one thing" there (#614).
     pub(crate) fn cause(self) -> &'static str {
         match self {
-            Self::SameProblem => "one problem reported at several places",
+            Self::SameProblem => "one thing found at several places",
             Self::SharedObject => "the same captured object",
             Self::SameRule => "the same rule repeated in one file",
             Self::SameConstruct => "the same function or block",

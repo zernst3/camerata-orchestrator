@@ -101,16 +101,16 @@ pub(crate) fn business_impact_for_rule(rule_id: &str) -> Option<&'static str> {
              credential is rotated.",
         ),
         "SEC-NO-PRIVATE-KEY-1" => Some(
-            "A private key committed to the repository is exposed to everyone with repository \
-             access, past and future, and stays readable in git history even after the file \
+            "A private key committed to the repo is exposed to everyone with repo access, \
+             past and future, and stays readable in git history even after the file \
              is deleted.",
         ),
         "SEC-NO-SECRET-FILE-1" => Some(
             "A committed secret-bearing file (a private key, keystore or real .env) is \
-             exposed to everyone with repository access, past and future.",
+             exposed to everyone with repo access, past and future.",
         ),
         "SEC-NO-HARDCODED-SECRETS-1" => Some(
-            "A hardcoded credential in source is exposed to everyone with repository access, \
+            "A hardcoded credential in source is exposed to everyone with repo access, \
              and to anyone who ever receives a copy of the build.",
         ),
         "SEC-NO-DISABLED-TLS-1" => Some(
@@ -909,8 +909,8 @@ pub(crate) fn generic_placeholder_filler(token: &str) -> &'static str {
         // an article a template already supplies, and can be safely used with `<a:secret-kind>`
         // where the template wants one computed dynamically instead.
         "secret-kind" => "hardcoded credential",
-        "gitignore-status" => "not confirmed against this repository's `.gitignore`",
-        "history-status" => "not checked against this repository's commit history",
+        "gitignore-status" => "not confirmed against this repo's `.gitignore`",
+        "history-status" => "not checked against this repo's commit history",
         _ => "the affected resource",
     }
 }

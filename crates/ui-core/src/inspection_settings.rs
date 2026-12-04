@@ -140,7 +140,7 @@ impl Stage {
                  Built-in default: {}.",
                 model_display_name(STAGE1_DEFAULT_MODEL)
             ),
-            Stage::GroupReview => "Stage 2: one call per rule group, real time.".to_string(),
+            Stage::GroupReview => "Stage 2: one call per rule, in real time.".to_string(),
             Stage::Fix => format!(
                 "Writes one fix per problem. Not set: {}, or the calibration model when the \
                  Haiku fix switch is off.",

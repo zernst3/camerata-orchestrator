@@ -228,7 +228,7 @@ fn message_for(f: &CandidateFunction, hit: &str, severity: &'static str) -> Stri
          placeholders — `%I` to quote an identifier (table/column name), `%L` to quote a literal \
          value — instead of `%s`, or pass the value as a bound `USING` argument to `EXECUTE` \
          instead of concatenating it into the string. This reflects the migration history in this \
-         repository only — confirm the deployed function definition matches before treating this \
+         repo only — confirm the deployed function definition matches before treating this \
          as settled.",
         f.file, f.line,
     )

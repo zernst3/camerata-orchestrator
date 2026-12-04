@@ -67,7 +67,7 @@ pub fn field_label(field: EditField) -> &'static str {
         EditField::RuleId => "Rule",
         EditField::Kind => "Kind",
         EditField::Category => "Category",
-        EditField::Subgroup => "Sub-group",
+        EditField::Subgroup => "Rule group",
         EditField::Summary => "Summary",
         EditField::WhyBusiness => "Why it matters to the business",
         EditField::WhyTechnical => "Why it matters technically",
@@ -169,7 +169,7 @@ pub struct DetailContext {
 }
 
 /// The tree's merge-picker line for an empty match: its pool is the sub-groups it has opened.
-pub const POOL_NONE_TREE: &str = "No loaded site matches. Open its sub-group in the tree first.";
+pub const POOL_NONE_TREE: &str = "No loaded site matches. Open its rule group in the tree first.";
 
 /// A site the merge picker can offer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,7 +449,7 @@ pub fn value_problem(field: EditField, new: &str) -> Option<String> {
         | EditField::Business => new.is_empty().then(|| format!("{name} cannot be empty.")),
         EditField::Subgroup => new
             .is_empty()
-            .then(|| "A sub-group needs a name.".to_string()),
+            .then(|| "A rule group needs a name.".to_string()),
         EditField::Severity => {
             let ok = SEVERITIES.contains(&new.to_ascii_lowercase().as_str())
                 || new.eq_ignore_ascii_case("info");
@@ -551,7 +551,7 @@ pub fn split_label(choice: &SplitChoice, new_label: &str) -> Result<String, Stri
         SplitChoice::New => {
             let label = new_label.trim();
             if label.is_empty() {
-                Err("A new sub-group needs a label.".to_string())
+                Err("A new rule group needs a label.".to_string())
             } else {
                 Ok(label.to_string())
             }
@@ -561,7 +561,7 @@ pub fn split_label(choice: &SplitChoice, new_label: &str) -> Result<String, Stri
 
 /// The undo bar's words after a split, naming where the site went.
 pub fn split_done_message(label: &str) -> String {
-    format!("Moved 1 site to \u{201c}{label}\u{201d}. Both sub-groups have a new member count.")
+    format!("Moved 1 site to \u{201c}{label}\u{201d}. Both rule groups have a new member count.")
 }
 
 // ── Merge into another site ───────────────────────────────────────────────────────────────
@@ -1313,7 +1313,9 @@ pub fn review_level_text(level: Option<&ReviewLevel>) -> Option<String> {
         let words = if wire == PERSONALLY_REVIEWED {
             "personally reviewed"
         } else if wire.starts_with(REVIEWED_AS_PATTERN_PREFIX) {
-            "reviewed as a pattern"
+            // The workbook's words for the same level (#614: a Pattern is a cell of Patterns across
+            // services only).
+            "reviewed with others like it"
         } else if wire == ENGINE_VERIFIED {
             "engine verified"
         } else {
@@ -1884,7 +1886,7 @@ pub fn commit(
             let label = split_label(&d.choice, &d.new_label)?;
             let req = edit_request(row, EditField::Subgroup, &label, &d.reason, ctx, run_id)
                 .map_err(|e| match e {
-                    EditRefusal::Unchanged => "The site is already in that sub-group.".to_string(),
+                    EditRefusal::Unchanged => "The site is already in that rule group.".to_string(),
                     other => other.message(),
                 })?;
             Ok(DetailWrite::Edit {

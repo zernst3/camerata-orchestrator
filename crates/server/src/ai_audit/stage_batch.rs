@@ -43,7 +43,7 @@
 //! live when the process stopped, is read finding by finding by site key, so a reply reaches the
 //! findings it was written for whatever calls the new run builds. A finding already done keeps
 //! its result; a row for a finding that is gone is put on the ledger as wasted and written
-//! nowhere. The alternatives pass asks about rule groups, not findings (its item is named by the
+//! nowhere. The alternatives pass asks about rules, not findings (its item is named by the
 //! rule ids, with no finding to settle a row into), so it keeps the key match.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};

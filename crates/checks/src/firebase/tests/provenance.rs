@@ -48,7 +48,7 @@ fn a_conventional_file_firebase_json_does_not_reference_is_held_for_review() {
 #[test]
 fn a_rules_file_in_a_repository_with_no_firebase_json_is_held_for_review() {
     let f = files(&[("firestore.rules", OPEN_ROOT)]);
-    the_held_row(&run(&f), "No `firebase.json` in this repository");
+    the_held_row(&run(&f), "No `firebase.json` in this repo");
 }
 
 /// Reviewer case `examples_dir`.
@@ -168,9 +168,7 @@ fn the_rules_tests_row_is_held_when_no_assessed_file_is_confirmed() {
     assert_eq!(rows[0].rule_id, RULE_RULES_TESTS);
     assert_eq!(rows[0].grade, ViolationGrade::Review);
     assert!(
-        rows[0]
-            .message
-            .contains("No `firebase.json` in this repository"),
+        rows[0].message.contains("No `firebase.json` in this repo"),
         "{}",
         rows[0].message
     );

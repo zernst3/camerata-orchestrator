@@ -95,15 +95,23 @@ fn a_dated_model_id_finds_its_models_fit() {
     assert!(!own.less_certain());
 }
 
-/// An unpriced model's line says whose prices were used.
+/// An unpriced model's line says whose prices were used, in one sentence that does not also claim
+/// the model's own rates (#614: it said the default Finder model's prices, then "priced at its
+/// rates").
 #[test]
 fn an_unpriced_model_line_names_the_prices_used() {
     let line = inspection_run::agent_model_line("acme-unpriced", true, true);
+    assert_eq!(
+        line,
+        "No prices are known for acme-unpriced and few recorded inspections used it, so this \
+         figure is less certain: it is fitted on the recorded inspections of every model and \
+         priced at the default Finder model's API prices."
+    );
+    assert_eq!(line.matches(". ").count(), 0, "one sentence: {line}");
     assert!(
-        line.starts_with("Priced at the default Finder model's API prices"),
+        !line.contains("Priced for") && !line.contains("its rates"),
         "{line}"
     );
-    assert!(!line.contains("Priced for"), "{line}");
 }
 
 /// GitHub #715: a model below the bar, and a caller that names no model, get the pooled fit at

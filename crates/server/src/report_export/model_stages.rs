@@ -170,7 +170,7 @@ impl ClientStage {
 
     fn label(self, multi_repo: bool) -> &'static str {
         match self {
-            ClientStage::Finder if multi_repo => "Finder and the checks across repositories",
+            ClientStage::Finder if multi_repo => "Finder and the checks across repos",
             ClientStage::Finder => "Finder",
             ClientStage::RuleMatching => "Rule matching",
             ClientStage::GroupReview => "Group review",

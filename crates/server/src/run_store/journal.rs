@@ -1840,7 +1840,7 @@ pub(crate) fn quarantine_rejected(store: &RunStore, failures: &[FinishFailure]) 
     let dir = store.dir().to_path_buf();
     for mut file in all_call_files(store) {
         // A group reviewer reply that broke its schema was stored unusable when it came back, so
-        // it is asked again; the replies of the rule groups that were read are not set aside for
+        // it is asked again; the replies of the rules that were read are not set aside for
         // one that was not.
         if matches!(
             file.kind,

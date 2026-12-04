@@ -767,7 +767,7 @@ fn reviewer_losses(
         // overlay builds from its label exists as long as those sites are still there, so the
         // site check is the destination check.
         let what = if e.field == crate::edits::EditField::Subgroup {
-            "move to a sub-group".to_string()
+            "move to a rule group".to_string()
         } else {
             format!("edit of {label}")
         };

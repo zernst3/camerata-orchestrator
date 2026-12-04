@@ -474,7 +474,7 @@ pub fn rule_group_label(f: &FindingView) -> String {
     }
 }
 
-/// One deviation rule group in the current view: its header line, and the rows a rule-level
+/// One deviation rule in the current view: its header line, and the rows a rule-level
 /// bulk action would move.
 ///
 /// `rows` is the group as it exists IN THIS VIEW (one triage table, after filtering), because
@@ -505,7 +505,7 @@ impl DeviationGroup {
     }
 }
 
-/// The deviation rule groups in `findings`, in first-occurrence order.
+/// The deviation rules in `findings`, in first-occurrence order.
 ///
 /// Keyed on [`rule_group_label`] — the same key chorale partitions on — so a group here is
 /// precisely a group there, with the same membership and the same count. Keying on the rule id

@@ -71,7 +71,7 @@ fn tree_case() -> (TreeIndex, TreeState, SiteRow) {
         .nodes
         .iter()
         .find(|n| n.level == camerata_api_types::review_view::TreeLevel::Subgroup && !n.thrown_out)
-        .expect("a sub-group")
+        .expect("a rule group")
         .id
         .clone();
     let mut state = TreeState::default();
@@ -86,7 +86,11 @@ fn tree_case() -> (TreeIndex, TreeState, SiteRow) {
         state.apply_page(&page);
     }
     state.focus_node(&sub);
-    (index, state, row.expect("a site row in the open sub-group"))
+    (
+        index,
+        state,
+        row.expect("a site row in the open rule group"),
+    )
 }
 
 #[component]

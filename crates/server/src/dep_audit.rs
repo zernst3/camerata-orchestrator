@@ -111,7 +111,7 @@ pub const UNREAD_FILES: &str = "Dependency files not read";
 /// What a client reads for a dependency audit that did not run, whatever osv-scanner said: fixed
 /// wording, so no word of the tool's own output (which holds paths of the operator's machine)
 /// reaches a client file.
-pub const DID_NOT_RUN_FIXED: &str = "dependency audit (osv-scanner) did not run on this repository";
+pub const DID_NOT_RUN_FIXED: &str = "dependency audit (osv-scanner) did not run on this repo";
 
 /// The start of every "did not run" note that carries a reason of the tool's or the system's.
 const DID_NOT_RUN_PREFIX: &str = "dependency audit (osv-scanner) did not run: ";

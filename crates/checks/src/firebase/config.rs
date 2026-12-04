@@ -36,7 +36,7 @@ impl Doubt {
     pub fn sentence(self) -> &'static str {
         match self {
             Doubt::ExamplePath => "This file is under an examples, samples or docs folder, so it may be illustrative rather than the ruleset that deploys.",
-            Doubt::NoFirebaseJson => "No `firebase.json` in this repository names this file, so it may not be the ruleset that deploys.",
+            Doubt::NoFirebaseJson => "No `firebase.json` in this repo names this file, so it may not be the ruleset that deploys.",
             Doubt::NotReferenced => "The `firebase.json` beside it does not reference this file, so it may not be the ruleset that deploys.",
         }
     }

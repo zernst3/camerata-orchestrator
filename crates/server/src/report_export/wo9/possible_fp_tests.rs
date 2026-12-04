@@ -371,7 +371,7 @@ fn a_client_package_carries_no_doubt_list_from_the_escalation_line() {
 
 /// Every text a client package carries (the data the PDF is drawn from, the workbook's strings,
 /// every other file but the PDF's bytes) for the report `report`, sealed and exported as is.
-fn client_package_text(report: crate::onboard::ScanReport) -> String {
+pub(super) fn client_package_text(report: crate::onboard::ScanReport) -> String {
     let sealed = report.seal();
     let reviewed = apply_overlay(&sealed, &[], &[], &[]);
     let package = package_of(&reviewed, &client_options());

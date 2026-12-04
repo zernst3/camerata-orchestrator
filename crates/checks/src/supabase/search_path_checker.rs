@@ -60,7 +60,7 @@ impl ArchChecker for SupabaseFnSearchPathChecker {
                          object underneath it by manipulating the search_path. Defined at {}:{} with no `SET \
                          search_path` clause. Prefer SECURITY INVOKER unless elevated privileges are genuinely \
                          required; when DEFINER is required, add `SET search_path = <trusted_schema>, pg_temp`. \
-                         This reflects the migration history in this repository only — confirm the deployed \
+                         This reflects the migration history in this repo only — confirm the deployed \
                          function definition matches before treating this as settled.",
                         f.established_at.file, f.established_at.line
                     ),

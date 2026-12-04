@@ -257,9 +257,9 @@ pub(crate) fn next_steps(
     internal: bool,
 ) -> String {
     let (rescan_object, introduces) = if multi_repo {
-        ("repositories", "the codebases introduce")
+        ("repos", "the codebases introduce")
     } else {
-        ("repository", "the codebase introduces")
+        ("repo", "the codebase introduces")
     };
     let stated = states_decision_count(state, internal);
     let mut status = if !stated {

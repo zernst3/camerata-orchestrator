@@ -8,11 +8,11 @@
 //!
 //! # What each table means
 //!
-//! * **Per repo** and **per group type** sum the groups' active time. A group is a rule group
+//! * **Per repo** and **per group type** sum the groups' active time. A group is a rule
 //!   (repo and rule id); its type is the kind of its findings (`defect`, `deviation`,
 //!   `unspecified`).
 //! * **Per severity** sums the per-decision time of the rows reviewed at that severity, because a
-//!   rule group can hold rows of several severities and only a row knows its own. Time spent on a
+//!   rule can hold rows of several severities and only a row knows its own. Time spent on a
 //!   group that has not yet ended in a decision is in the other two tables and not in this one;
 //!   [`ReviewStats::unattributed_ms`] says how much, so the tables can be reconciled.
 

@@ -302,9 +302,9 @@ pub fn calibration_estimate(sites: f64, backend: ProjectBackend) -> CalibrationE
 }
 
 /// Stage 2, the group reviewer (the server's `ai_audit::group_review`), is one real-time call per
-/// rule group. Each call carries the system prompt (about 5 KB of rules plus the untrusted-content
+/// rule. Each call carries the system prompt (about 5 KB of rules plus the untrusted-content
 /// clause), the rule text and one line per site (path, severity, what stage 1 said, its reason, the
-/// headline), and writes the summary, the sub-groups by index and the few escalations. No batch
+/// headline), and writes the summary, the rule groups by index and the few escalations. No batch
 /// discount and no cache breakpoint: the architect is waiting on it. Pinned to the real prompt by
 /// `group_review_tests::the_estimators_figures_cover_the_real_prompt`.
 pub const GROUP_REVIEW_SYSTEM_TOKENS: f64 = 2_100.0;
@@ -320,10 +320,10 @@ pub const GROUP_REVIEW_OUTPUT_TOKENS_PER_SITE: f64 = 40.0;
 /// a one-site group writes as much of as a big one. MEASURED: 90 calls of the faktura cli run
 /// averaged 1,048 output tokens at about 1.3 sites each.
 pub const GROUP_REVIEW_OUTPUT_TOKENS_PER_CALL: f64 = 950.0;
-/// The curve stage 2's rule groups are quoted from. A group is one rule, and a site lands in one
-/// of the rules in play, so the groups that get a site are `rules * (1 - exp(-sites / (k * rules)))`:
-/// close to one group per site while there are few sites, and approaching the rule count (never
-/// reaching it) as they pile up. A fixed number of sites to a group could not do that: it quoted
+/// The curve stage 2's calls are quoted from. A call reads one rule, and a site lands in one
+/// of the rules in play, so the rules that get a site are `rules * (1 - exp(-sites / (k * rules)))`:
+/// close to one rule per site while there are few sites, and approaching the rule count (never
+/// reaching it) as they pile up. A fixed number of sites to a call could not do that: it quoted
 /// every rule as soon as the sites passed 1.3 times the rules, 2x to 3x over for a repo in which
 /// few rules fire.
 ///
@@ -389,7 +389,7 @@ pub const RUN_FIT: RunFit = RunFit {
 /// What stage 2 costs over a number of sites.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroupReviewEstimate {
-    /// Model calls: one per rule group (never more than the rules), at least one per 150 sites.
+    /// Model calls: one per rule with a site (never more than the rules), at least one per 150 sites.
     pub calls: usize,
     /// Input tokens in full-price equivalents (nothing is shared between calls).
     pub input_tokens: f64,
@@ -1427,7 +1427,7 @@ fn estimate_run_stages_with_regeneration<'a>(
     let cal_in = calibration.input_tokens;
     let cal_out = calibration.output_tokens * cal_scale;
 
-    // ── Group review: stage 2 reads each rule group once, in real time, on its own model. ──
+    // ── Group review: stage 2 reads each rule once, in real time, on its own model. ──
     let (gr_in, gr_out, gr_dollars, gr_calls) = match models.group_review {
         Some(m) => {
             let e = group_review_estimate_with(fit, sites, repo.selected, flags.backend);
@@ -3768,7 +3768,7 @@ mod tests {
         }
     }
 
-    // ── Stage 2 is one call per rule group ─────────────────────────────────────────────────
+    // ── Stage 2 is one call per rule ───────────────────────────────────────────────────────
 
     #[test]
     fn group_review_is_priced_as_one_call_per_rule_group() {
@@ -3778,7 +3778,7 @@ mod tests {
             (none.calls, none.input_tokens, none.output_tokens),
             (0, 0.0, 0.0)
         );
-        // 78 sites over 152 rules land in about 69 rule groups on the curve; each carries the
+        // 78 sites over 152 rules land in about 69 rules on the curve; each carries the
         // system prompt and its overhead, and the reply's fixed part.
         let e = group_review_estimate(78.0, 152, api);
         assert_eq!(e.calls, 69);
@@ -3837,7 +3837,7 @@ mod tests {
         assert_eq!(
             with.expected.2,
             without.expected.2 + e.calls,
-            "one call per rule group"
+            "one call per rule"
         );
         // The ceiling carries it too.
         assert!(with.ceiling_usd > without.ceiling_usd);
@@ -4290,14 +4290,14 @@ mod tests {
         let gr = group_review_estimate(sites, faktura().selected, ProjectBackend::Cli);
         assert!(
             (70..=110).contains(&gr.calls),
-            "90 rule groups were read: {}",
+            "90 rules were read: {}",
             gr.calls
         );
     }
     // ── Stage 2 groups follow a saturating curve, not a fixed number of sites to a group ────
 
     /// What the ledgers of the saved runs say: the sites stage 1 calibrated, the rules in play,
-    /// and the rule groups stage 2 read (`escalation.rules_reviewed + rules_failed`). The runs are
+    /// and the rules stage 2 read (`escalation.rules_reviewed + rules_failed`). The runs are
     /// the faktura cli run the constant was fitted to and the four accuracy-round runs. The rules
     /// selected are not stored in a ledger, so the rules that ran less the nine that run outside
     /// the library stand in (faktura: 161 ran, 152 selected).
@@ -4365,7 +4365,7 @@ mod tests {
             calls < rules,
             "{calls} calls for {sites} sites over {rules} rules"
         );
-        // Still an upper side of what such a repo does: a run that read 60 rule groups.
+        // Still an upper side of what such a repo does: a run that read 60 rules.
         assert!(calls >= 60);
         // And more sites never lowers the quote.
         let more = group_review_estimate(400.0, rules, ProjectBackend::Api).calls;

@@ -535,7 +535,7 @@ pub(in crate::cockpit) fn QueueOrderBar(
     }
 }
 
-/// One deviation rule group as the bulk bar shows it.
+/// One deviation rule as the bulk bar shows it.
 ///
 /// Flat, owned, `PartialEq` data rather than the `DeviationGroup` itself, so the bar is a
 /// props-only component that renders (and is therefore testable) without a chorale table, a

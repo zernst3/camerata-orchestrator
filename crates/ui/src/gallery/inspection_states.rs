@@ -29,7 +29,7 @@ fn agent_figure() -> EstimateBlock {
             expected_usd: 4.2,
             low_usd: 2.52,
             high_usd: 7.56,
-            // The default Finder model has too few recorded runs of its own (GitHub #715).
+            // The default Finder model has too few recorded inspections of its own (GitHub #715).
             less_certain: true,
             default_prices: false,
         }],

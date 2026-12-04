@@ -17,7 +17,7 @@ exit 2
 "#;
 
 /// The sentence the client reads.
-const FIXED_WORDING: &str = "dependency audit (osv-scanner) did not run on this repository";
+const FIXED_WORDING: &str = "dependency audit (osv-scanner) did not run on this repo";
 
 /// A log writer the test can read back.
 #[derive(Clone, Default)]
