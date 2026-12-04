@@ -108,14 +108,24 @@ fn filled_call() -> CallSite {
     });
     site.context = CallContext {
         runtime: Fact::determined(Runtime::EdgeFunction),
-        entrypoint: Fact::determined(Some(Entrypoint {
-            kind: EntrypointKind::EdgeFunction,
-            at: LineRef {
-                file: path("src/chat/route.ts"),
-                line: 20,
+        entrypoint: Traced::complete(vec![
+            Entrypoint {
+                kind: EntrypointKind::HttpRoute,
+                at: LineRef {
+                    file: path("src/chat/routes.ts"),
+                    line: 9,
+                },
+                caller_check: Fact::determined(true),
             },
-            caller_check: Fact::determined(false),
-        })),
+            Entrypoint {
+                kind: EntrypointKind::EdgeFunction,
+                at: LineRef {
+                    file: path("src/chat/route.ts"),
+                    line: 20,
+                },
+                caller_check: Fact::determined(false),
+            },
+        ]),
     };
     site.limits = CallLimits {
         output_cap: Fact::determined(Setting::Set {
@@ -222,12 +232,47 @@ fn a_new_call_site_starts_with_every_fact_not_determined() {
             "{list}: an unextracted list must not read as complete"
         );
     }
-    for fact in ["runtime", "entrypoint"] {
-        assert_eq!(site["context"][fact]["status"], "not determined", "{fact}");
-    }
+    assert_eq!(site["context"]["runtime"]["status"], "not determined");
+    assert_eq!(
+        site["context"]["entrypoint"]["items"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        site["context"]["entrypoint"]["completeness"]["status"], "not determined",
+        "entrypoints not yet traced must not read as none"
+    );
     for fact in ["output_cap", "timeout", "step_limit"] {
         assert_eq!(site["limits"][fact]["status"], "not determined", "{fact}");
     }
+}
+
+/// A model call in a shared helper reached by two routes, one that checks the caller and one
+/// that does not: the map records both, so the caller check (#726) can report the open one.
+#[test]
+fn a_call_reached_by_two_endpoints_records_both() {
+    let json = build(vec![call("src/ai/helper.ts", 5, 3, &["summarize"])])
+        .to_json()
+        .unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let endpoint = |line: u32, checked: bool| {
+        serde_json::json!({
+            "kind": "HTTP route",
+            "at": {"file": "src/routes.ts", "line": line},
+            "caller_check": {"status": "determined", "value": checked},
+        })
+    };
+    value["call_sites"][0]["context"]["entrypoint"] = serde_json::json!({
+        "items": [endpoint(30, false), endpoint(12, true)],
+        "completeness": {"status": "complete"},
+    });
+    let mut map = AiInventory::from_json(&value.to_string()).expect("two endpoints must load");
+    map.normalize();
+    let back: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
+    assert_eq!(
+        back["call_sites"][0]["context"]["entrypoint"]["items"],
+        serde_json::json!([endpoint(12, true), endpoint(30, false)]),
+        "both endpoints kept, in a fixed order"
+    );
 }
 
 /// The coverage statement (#725) reads every not-determined value by one key, `status`, so the

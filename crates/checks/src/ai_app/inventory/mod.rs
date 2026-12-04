@@ -173,6 +173,7 @@ impl CallSite {
         self.vector_stores.normalize();
         self.inputs.normalize();
         self.outputs.normalize();
+        self.context.entrypoint.normalize();
     }
 }
 

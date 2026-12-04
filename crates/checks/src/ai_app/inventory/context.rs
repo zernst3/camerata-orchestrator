@@ -1,8 +1,8 @@
 //! Where a call runs and what reaches it: the runtime (browser, server or edge function) and
-//! the endpoint that triggers it. Read by the browser check (#371) and the caller check
+//! the endpoints that trigger it. Read by the browser check (#371) and the caller check
 //! (#726). No extractor story owns these facts yet, so they stay not determined until one does.
 
-use super::fact::Fact;
+use super::fact::{Fact, Traced};
 use super::identity::LineRef;
 use serde::{Deserialize, Serialize};
 
@@ -11,9 +11,11 @@ use serde::{Deserialize, Serialize};
 pub struct CallContext {
     /// The runtime the call's file runs in.
     pub runtime: Fact<Runtime>,
-    /// The endpoint or function that triggers the call. Determined as `null` when the code
-    /// shows no endpoint reaches it (a batch job, a script).
-    pub entrypoint: Fact<Option<Entrypoint>>,
+    /// Every endpoint or function that triggers the call. A call in a shared helper lists each
+    /// endpoint that reaches it, so a route with a caller check and one without are both on
+    /// record. Complete and empty means the code shows no endpoint reaches the call (a batch
+    /// job, a script).
+    pub entrypoint: Traced<Entrypoint>,
 }
 
 /// The runtime a file runs in.
