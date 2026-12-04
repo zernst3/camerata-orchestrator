@@ -72,6 +72,7 @@ pub mod finding_status;
 pub mod fix;
 pub mod follow_reviewers;
 pub mod github_issues;
+mod governed_push;
 mod governed_rules;
 pub mod grounding;
 pub mod inspections;

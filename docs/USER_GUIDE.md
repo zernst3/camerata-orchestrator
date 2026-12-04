@@ -2546,6 +2546,18 @@ edits the existing codebase in-place on the UoW's branch in its isolated worktre
 local clone, the runner scaffolds a new app from the plan in a throwaway temp directory (greenfield).
 Camerata picks the path automatically.
 
+**Commit and push.** When the agent finishes, Camerata commits its work on the UoW's branch in the
+local worktree. What happens next depends on the project:
+
+- **Client engagement:** the run never pushes on its own, whatever GitHub token is set. It stops at
+  the local commit, and the run's trail says the push waits for you. The same holds when the
+  project cannot be read (for example, no project is active): the run treats it as a client
+  engagement. A guarded push of exactly the commit you approved is planned (#408); until then you
+  push the branch yourself.
+- **Your own project** (Client engagement turned off): the run pushes the branch when a GitHub token
+  is set, so it is ready for CI and a pull request. With no token, the commit stays local for you
+  to push.
+
 **How the tiered run works:** the **Strongest-tier agent is the orchestrator and lead.** It does the
 complex, one-way-door work itself. For well-scoped subtasks it can use the governed `delegate` tool
 to hand the task to the Balanced or Fast tier. The gate is universal: every child is spawned gated
@@ -2608,7 +2620,9 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
     branch, so a PR opened directly in GitHub is found automatically and its number is backfilled.
   - **Resolve with agent (gated)**: feeds open review comments and failing CI check names to a
     gated agent that edits the worktree to address the feedback. Same gate as the dev run; the
-    agent cannot commit or push itself.
+    agent cannot commit or push itself. Camerata commits the fix locally and pushes it under the
+    same rule as the dev run: on your own project with a GitHub token it pushes so the PR re-runs
+    its checks, and on a client engagement it never pushes on its own.
   - **Comment**: posts a comment on the PR/issue from the console.
 
 - **Source issue and comments**: the UoW keeps an **Open issue ↗** link to the source issue and shows a
