@@ -777,6 +777,43 @@ pub struct RepoStack {
     pub languages: Vec<String>,
     /// Frameworks detected from manifest contents (e.g. `React`, `ASP.NET`).
     pub frameworks: Vec<String>,
+    /// Why the `AI app` framework was set (#370, #723): every piece of evidence, one per file,
+    /// library and kind, in the order the inspection setup shows them (dependencies first, then
+    /// imports, then provider hosts; by file within a kind). Empty exactly when `frameworks`
+    /// has no `AI app`. Left out of the JSON when empty, so a stack without AI use serializes as
+    /// before, and a report saved before this field existed reads back with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_signals: Vec<AiSignal>,
+}
+
+/// One piece of evidence that a repo builds on a model API, as stack detection found it
+/// (`propose::ai_detect`). The inspection setup turns these into the "Found in" line under the
+/// `AI app` chip.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AiSignal {
+    /// The repo-relative path of the file the evidence is in.
+    pub file: String,
+    /// What the file names: the library for a dependency (`openai`, `dev.langchain4j`), the
+    /// import specifier without its version for an import (`npm:openai`, `esm.sh/openai`), or the
+    /// host for a provider call (`api.openai.com`).
+    pub library: String,
+    pub kind: AiSignalKind,
+}
+
+/// The kind of an [`AiSignal`]. The order of the variants is the order the signals are listed.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum AiSignalKind {
+    /// A runtime (or peer or optional) dependency in a dependency file.
+    Dependency,
+    /// A dependency only for development (`devDependencies`, `[dev-packages]`, a Python
+    /// dependency group or Poetry group, `[dev-dependencies]`). It arms the family all the same
+    /// (owner default, 2026-11-27); the line says so.
+    DevDependency,
+    /// An `npm:`, `jsr:`, CDN or `deno.land/x` import specifier in source or a Deno config.
+    DenoImport,
+    /// A string literal in source naming a host from the reviewed provider table.
+    ProviderHost,
 }
 
 /// Real code-volume for one language (P6, 2026-09-29): non-blank source lines counted from the
@@ -5580,6 +5617,7 @@ mod tests {
             repo: "me/budget".into(),
             languages: vec!["Rust".into()],
             frameworks: vec!["sqlx".into()],
+            ai_signals: Vec::new(),
         };
         let d = domains_for_stack(&sqlx);
         assert!(
@@ -5600,6 +5638,7 @@ mod tests {
             repo: "me/api".into(),
             languages: vec!["Rust".into()],
             frameworks: vec!["SeaORM".into()],
+            ai_signals: Vec::new(),
         };
         assert!(domains_for_stack(&seaorm).contains(&"rust:seaorm".to_string()));
     }
@@ -5611,6 +5650,7 @@ mod tests {
             repo: "me/web".into(),
             languages: vec!["JavaScript".into()],
             frameworks: vec!["Next.js".into()],
+            ai_signals: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         assert!(domains.contains(&"javascript:next".to_string()));
@@ -5629,6 +5669,7 @@ mod tests {
             repo: "acme/app".into(),
             languages: vec!["TypeScript".into()],
             frameworks: vec!["React".into(), "Express".into()],
+            ai_signals: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in [
@@ -5678,6 +5719,7 @@ mod tests {
             repo: "me/svc".into(),
             languages: vec!["Python".into()],
             frameworks: vec!["FastAPI".into(), "SQLAlchemy".into()],
+            ai_signals: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in ["python", "python:fastapi", "api-layer", "sql"] {

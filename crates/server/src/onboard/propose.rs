@@ -8,6 +8,8 @@ use super::audit::title_for;
 mod ai_detect;
 #[cfg(test)]
 mod ai_detect_tests;
+#[cfg(test)]
+mod ai_signal_tests;
 
 /// Map a file extension to a language label.
 pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
@@ -61,11 +63,23 @@ pub(crate) fn count_source_lines(
     (total, by_lang)
 }
 
-/// Detect frameworks from a manifest file's path + content.
+/// Detect frameworks from a manifest file's path + content. The tests' view of one file;
+/// [`detect_stack`] also keeps the AI evidence.
+#[cfg(test)]
 pub(crate) fn detect_frameworks(
     path: &str,
     content: &str,
     out: &mut std::collections::BTreeSet<String>,
+) {
+    detect_frameworks_and_ai(path, content, out, &mut Vec::new());
+}
+
+/// [`detect_frameworks`], also keeping the AI evidence (#370, #723) the file gave in `ai`.
+fn detect_frameworks_and_ai(
+    path: &str,
+    content: &str,
+    out: &mut std::collections::BTreeSet<String>,
+    ai: &mut Vec<super::AiSignal>,
 ) {
     let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
     let lc = content.to_ascii_lowercase();
@@ -247,11 +261,14 @@ pub(crate) fn detect_frameworks(
             }
         }
     }
-    // AI use (#370, #723): an AI library in a dependency file, a Deno import of a model SDK, or a
+    // AI use (#370, #723): an AI library in a dependency file, a Deno import of a model SDK or a
     // string literal naming a model provider host. Parsed and matched exactly, never as a bare
-    // substring; see `ai_detect`. Arms the `ai-app` domain through `FRAMEWORK_DOMAINS`.
-    if ai_detect::arms_ai_app(path, file, content, &lc) {
+    // substring; see `ai_detect`. Arms the `ai-app` domain through `FRAMEWORK_DOMAINS`, and the
+    // evidence goes to `RepoStack::ai_signals` for the inspection setup's "Found in" line.
+    let signals = ai_detect::ai_signals(path, file, content, &lc);
+    if !signals.is_empty() {
         add("AI app");
+        ai.extend(signals);
     }
     // Path/extension signals that aren't keyed on a manifest basename. These are detected by
     // PATH/basename across ANY file (not just manifests), and every match maps to the `iac`
@@ -339,16 +356,22 @@ pub(crate) fn detect_frameworks(
 pub fn detect_stack(repo: &str, files: &[(String, String)]) -> RepoStack {
     let mut languages = std::collections::BTreeSet::new();
     let mut frameworks = std::collections::BTreeSet::new();
+    let mut ai_signals = Vec::new();
     for (path, content) in files {
         if let Some(lang) = lang_for_ext(path) {
             languages.insert(lang.to_string());
         }
-        detect_frameworks(path, content, &mut frameworks);
+        detect_frameworks_and_ai(path, content, &mut frameworks, &mut ai_signals);
     }
+    // The order the inspection setup lists them in: by kind (dependencies first), then file,
+    // then library; one entry for each.
+    ai_signals.sort_by(|a, b| (a.kind, &a.file, &a.library).cmp(&(b.kind, &b.file, &b.library)));
+    ai_signals.dedup();
     RepoStack {
         repo: repo.to_string(),
         languages: languages.into_iter().collect(),
         frameworks: frameworks.into_iter().collect(),
+        ai_signals,
     }
 }
 
@@ -532,7 +555,7 @@ const FRAMEWORK_DOMAINS: &[(&str, &[&str])] = &[
     ("Firebase", &["firebase"]),
     // ── AI ──────────────────────────────────────────────────────────────────────────────────
     // A model SDK, agent framework, vector store, Hugging Face or MCP library in a dependency
-    // file, a Deno import of one, or a call to a model provider host (`ai_detect`). The `ai-app`
+    // file, a Deno import of one or a call to a model provider host (`ai_detect`). The `ai-app`
     // rules are about AI features in the client's own product code, so they apply to no other repo.
     ("AI app", &["ai-app"]),
     // ── Infrastructure-as-code → `iac` ──────────────────────────────────────────────────────
