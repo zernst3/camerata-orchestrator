@@ -1,5 +1,7 @@
 # Camerata Orchestrator
 
+*by Cantus Works*
+
 [![CI](https://github.com/zernst3/camerata-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/zernst3/camerata-orchestrator/actions/workflows/ci.yml)
 
 Camerata is a governed engineering platform for working on code with AI. It is built on one library of written, versioned rules, and two products use it: the **Codebase Inspection**, which reads a codebase against the rules and reports what it finds, and the **governed development console**, where AI agents change code only through a deterministic gate that enforces the same rules.
@@ -148,6 +150,6 @@ Roadmap: [Camerata roadmap](https://github.com/users/zernst3/projects/1) shows w
 
 ## License
 
-Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). The code is fully readable, and noncommercial use (study, evaluation, personal and research projects) is permitted. Commercial and competing use is reserved by the copyright holder, Zachary Ernst. This is a deliberate choice over a permissive license: a license can be loosened later but never tightened, so it starts reserved.
+Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). The code is fully readable, and noncommercial use (study, evaluation, personal and research projects) is permitted. Commercial and competing use is reserved by the copyright holder, Cantus Works (Zachary Ernst). This is a deliberate choice over a permissive license: a license can be loosened later but never tightened, so it starts reserved.
 
 **Tools Camerata downloads.** Camerata does not ship these; it downloads each from its project's official release on first use, into its own tooling folder, where each keeps the license files its release carries: ruff (MIT), Node.js (MIT), eslint and its plugins (MIT), CPython from python-build-standalone (PSF-2.0, with its components' licenses), semgrep (LGPL-2.1, run unmodified as a separate program), osv-scanner (Apache-2.0) and Typst (Apache-2.0, with its `LICENSE` and `NOTICE` beside the binary). The xz decoder used to unpack Typst, `lzma-rs`, is MIT. [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md) lists every one of them, and every package semgrep and eslint install, with its version, license and source.

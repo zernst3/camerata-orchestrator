@@ -1881,6 +1881,96 @@ async fn a_resume_naming_another_clone_judge_than_the_run_started_on_keeps_the_s
     );
 }
 
+/// The command line saves the limit a resume ran under (#746): `--max-cost-usd` on one resume
+/// that stops again is the run's limit for the next resume, which names none.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_limit_given_on_a_resume_is_the_limit_of_the_next_resume() {
+    if !typst_available("a_limit_given_on_a_resume_is_the_limit_of_the_next") {
+        return;
+    }
+    let _env = env();
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("resumed.zip");
+    let down = Outage {
+        group_review: true,
+        ..Outage::default()
+    };
+    let (llm, run_id) = interrupted_run(repo.path(), &export, down).await;
+    let saved_limit = || {
+        camerata_server::run_store::read_record(&run_id)
+            .unwrap()
+            .args["max_cost_usd"]
+            .as_f64()
+    };
+    assert_eq!(saved_limit(), None, "the run was started with no limit");
+    // A resume under a new limit, the model still down: the run stops again.
+    llm.set(down);
+    let sink = Mutex::new(Vec::new());
+    let _ = resume_inspect(
+        &run_id,
+        &[],
+        Some(export.clone()),
+        Some(250.0),
+        true,
+        &store(),
+        seams(&llm, &sink),
+    )
+    .await;
+    assert_eq!(
+        saved_limit(),
+        Some(250.0),
+        "the resume's limit is the run's"
+    );
+    // A later resume that names no limit keeps it.
+    llm.set(Outage::default());
+    let _ = resume(&llm, &run_id, Some(export)).await;
+    assert_eq!(saved_limit(), Some(250.0), "a plain resume keeps the limit");
+}
+
+/// A resume the command line refuses after the run is opened (the client lock, on a kept model
+/// it does not allow) saves no limit (#746).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_refused_resume_does_not_save_the_limit_it_was_given() {
+    if !typst_available("a_refused_resume_does_not_save_the_limit") {
+        return;
+    }
+    let _env = env();
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("resumed.zip");
+    let down = Outage {
+        fix_stage: true,
+        ..Outage::default()
+    };
+    let (llm, run_id) = interrupted_run(repo.path(), &export, down).await;
+    patch_saved_run(&run_id, |v| {
+        v["models"]["group_review"] = serde_json::json!("vendor/x");
+    });
+    let sink = Mutex::new(Vec::new());
+    let result = resume_inspect(
+        &run_id,
+        &[],
+        Some(export),
+        Some(250.0),
+        true,
+        &store(),
+        seams(&llm, &sink),
+    )
+    .await;
+    assert!(result.is_err(), "the client lock refuses the resume");
+    let saved = camerata_server::run_store::read_record(&run_id).unwrap();
+    assert_eq!(
+        saved.args["max_cost_usd"].as_f64(),
+        None,
+        "a refused resume leaves the saved limit"
+    );
+}
+
 /// The start check, directly: dirty and commit-less builds are refused for a client inspection,
 /// an internal one is not, a clean build is not.
 #[test]
