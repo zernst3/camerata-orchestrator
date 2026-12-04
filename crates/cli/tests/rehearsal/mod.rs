@@ -3,7 +3,7 @@
 //!
 //! It holds the fixture (13 neutral repositories of mixed languages), the scripts every model
 //! call answers from, the fake Message Batches API, the real finder transport over a scripted
-//! wire, the spend ledger the scripts write, the two sizes and the fault plan, and the command
+//! wire, the spend ledger the scripts write, the two sizes, the fault plan and the command
 //! line's own rehearsal body ([`rehearse`]), which the app's rehearsal also runs for its parity
 //! check. See `scan_rehearsal_e2e.rs` for what the rehearsal plays and asserts.
 #![allow(dead_code)]
@@ -1274,7 +1274,7 @@ impl PieceAgent for Rehearsal {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Peak memory, the run, and the checks
+// Peak memory, the run and the checks
 // ---------------------------------------------------------------------------------------------
 
 /// Samples this process's resident memory with `ps` until stopped; the peak is in KiB.
@@ -1441,7 +1441,7 @@ pub fn zero_token_env(state: &Path) -> Vec<camerata_test_env::EnvGuard> {
     ]
 }
 
-/// Everything one rehearsal needs: the fixture, the scripts, and the seams.
+/// Everything one rehearsal needs: the fixture, the scripts and the seams.
 pub struct Rig {
     pub fx: Fixture,
     pub spend: Arc<Spend>,

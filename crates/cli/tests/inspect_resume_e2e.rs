@@ -795,6 +795,62 @@ async fn with_no_calibration_pick_the_export_names_the_default_model_calibration
     );
 }
 
+/// A calibration pick: calibration asks the picked model, and the export names that pick as the
+/// calibration model in the provenance, the manifest's list of models and the README (#568).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_calibration_pick_that_ran_is_named_by_the_provenance_the_manifest_and_the_readme() {
+    if !typst_available("a_calibration_pick_that_ran_is_named") {
+        return;
+    }
+    let _env = env();
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("inspection.zip");
+    let model = Scripted::new(Outage::default());
+    let pick = "claude-haiku-5-5";
+    let mut picked = args(&[repo.path()], &["acme/one"], &export);
+    picked.calibration_model = Some(pick.to_string());
+    // The maintainer's own package: its README carries the inspection's facts, the models among
+    // them (a client's README lists the files only).
+    picked.client_engagement = false;
+    let sink = Mutex::new(Vec::new());
+    let outcome = run_inspect_pipeline_with(picked, true, &store(), seams(&model, &sink))
+        .await
+        .expect("the run completes");
+    assert!(
+        outcome.incomplete_reasons.is_empty(),
+        "{:?}",
+        outcome.incomplete_reasons
+    );
+    assert!(
+        model.sent_of(PartKind::Calibration) > 0,
+        "calibration asked a model"
+    );
+    let entries = entries(&export);
+    let inspection: serde_json::Value =
+        serde_json::from_slice(&entries["json/inspection.json"]).unwrap();
+    assert_eq!(
+        inspection["provenance"]["calibration_model"], pick,
+        "the provenance names the pick calibration ran on: {}",
+        inspection["provenance"]
+    );
+    let manifest: serde_json::Value = serde_json::from_slice(&entries["manifest.json"]).unwrap();
+    let models = manifest["inspection"]["models"].as_array().unwrap();
+    assert!(
+        models
+            .iter()
+            .any(|m| m["role"] == "calibration" && m["model"] == pick),
+        "the manifest lists the calibration pick: {models:?}"
+    );
+    let readme = String::from_utf8_lossy(&entries["README.txt"]);
+    assert!(
+        readme.contains(&format!("Model (calibration): {pick}")),
+        "the README names the calibration pick:\n{readme}"
+    );
+}
+
 /// One repo, the fix stage down: the export is refused, nothing is written; after the provider is
 /// back the resume sends only the fix calls and the export is the uninterrupted run's.
 #[tokio::test]

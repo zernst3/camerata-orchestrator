@@ -5,7 +5,7 @@
 //!
 //! Every step is a request: save the key, create the project and set it up, point each repository
 //! at its folder, propose the rules, pre-flight, plan, start, wait on the job, preview and resume
-//! the saved run, read the review and its export gate, and export the client package. The model
+//! the saved run, read the review and its export gate and export the client package. The model
 //! seams are the command line rehearsal's own (the real finder transport over a scripted wire, a
 //! scripted model and a fake Message Batches API), handed to the app's job through its
 //! `test-support` seams; nothing touches a network or a keychain.
@@ -28,7 +28,7 @@
 //!
 //! It asserts what the command line rehearsal asserts where the app has the same stage: every
 //! admitted file reaches a piece, Coverage names every file left out, no problem is lost across
-//! the stops and the resumes, the run's spend is exactly the sum of what the scripts reported,
+//! the stops and the resumes, the run's spend is exactly the sum of what the scripts reported
 //! and the export opens and agrees with the run.
 //!
 //! Parity: the export the app produces must match, field for field, the export the command line
@@ -251,7 +251,7 @@ impl Volatile {
 }
 
 /// Wall clock times as the export writes them: RFC 3339 (with or without fraction and zone), the
-/// workbook's "generated at" minute, a PDF date, and a date in words ("3 December 2026", the
+/// workbook's "generated at" minute, a PDF date and a date in words ("3 December 2026", the
 /// workbook's footer), which differs when the two runs fall either side of midnight.
 fn timestamps() -> regex::Regex {
     regex::Regex::new(
@@ -295,7 +295,17 @@ fn find_key(v: &Value, key: &str, found: &mut Option<String>) {
     }
 }
 
-/// Where two JSON values differ, as `path: cli = .., app = ..` lines.
+/// A JSON value as a difference line shows it: its text, cut at 300 bytes.
+fn shown(v: &Value) -> String {
+    let t = v.to_string();
+    match t.char_indices().nth(300) {
+        Some((at, _)) => format!("{}...", &t[..at]),
+        None => t,
+    }
+}
+
+/// Where two JSON values differ, as `path: cli = .., app = ..` lines; a key on one side only is
+/// named as such.
 fn json_diff(path: &str, cli: &Value, app: &Value, out: &mut Vec<String>) {
     match (cli, app) {
         (Value::Object(a), Value::Object(b)) => {
@@ -305,11 +315,19 @@ fn json_diff(path: &str, cli: &Value, app: &Value, out: &mut Vec<String>) {
                 if k == "sha256" && path.starts_with("manifest.json.files[") {
                     continue;
                 }
-                let (x, y) = (
-                    a.get(k).unwrap_or(&Value::Null),
-                    b.get(k).unwrap_or(&Value::Null),
-                );
-                json_diff(&format!("{path}.{k}"), x, y, out);
+                // A key on one side only is a difference, even when the other side's value is
+                // null: a field the app writes as null and the command line leaves out differs.
+                match (a.get(k), b.get(k)) {
+                    (Some(x), Some(y)) => json_diff(&format!("{path}.{k}"), x, y, out),
+                    (Some(x), None) => out.push(format!(
+                        "{path}.{k}: in the command line's only, = {}",
+                        shown(x)
+                    )),
+                    (None, Some(y)) => {
+                        out.push(format!("{path}.{k}: in the app's only, = {}", shown(y)))
+                    }
+                    (None, None) => {}
+                }
             }
         }
         (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
@@ -318,15 +336,11 @@ fn json_diff(path: &str, cli: &Value, app: &Value, out: &mut Vec<String>) {
             }
         }
         _ if cli != app => {
-            let show = |v: &Value| {
-                let t = v.to_string();
-                if t.len() > 300 {
-                    format!("{}...", &t[..300])
-                } else {
-                    t
-                }
-            };
-            out.push(format!("{path}: cli = {}, app = {}", show(cli), show(app)));
+            out.push(format!(
+                "{path}: cli = {}, app = {}",
+                shown(cli),
+                shown(app)
+            ));
         }
         _ => {}
     }
@@ -488,17 +502,11 @@ async fn rehearse_app(scale: Scale, faults: Faults) {
     }
 }
 
-/// Every step of the inspection, through the routes. Returns the exported package and where it
-/// differs from the command line's beyond [`NORMALIZED`].
-async fn drive(
-    app: &AppState,
-    rig: &Rig,
-    scale: &Scale,
-    faults: &Faults,
-    cli: &CliRehearsal,
-    deadline: Duration,
-) -> (Vec<u8>, Vec<String>) {
-    let (fx, spend, shared, fake) = (&rig.fx, &rig.spend, &rig.shared, &rig.fake);
+/// The setup every rehearsal through the routes shares: save the key, create the project and set
+/// it up, point each repository at its folder, take the rules the scan screen proposes and
+/// pre-flight. Returns the project's id and the start request (no spend limit yet).
+async fn set_up(app: &AppState, rig: &Rig) -> (String, Value) {
+    let fx = &rig.fx;
     let names: Vec<String> = fx.repos.iter().map(|(n, _)| n.clone()).collect();
 
     // ---- Setup: the key, the project, its settings, each repository's folder ----
@@ -576,13 +584,30 @@ async fn drive(
     let rows = sizes.as_array().expect("one row per repository");
     assert_eq!(rows.len(), fx.repos.len(), "{sizes}");
 
-    // ---- The plan, and the spend limit the inspection starts under ----
-    let mut req = json!({
+    let req = json!({
         "repos": names,
         "rules": rules,
         "mode": "batch",
         "incremental": false,
     });
+    (pid, req)
+}
+
+/// Every step of the inspection, through the routes. Returns the exported package and where it
+/// differs from the command line's beyond [`NORMALIZED`].
+async fn drive(
+    app: &AppState,
+    rig: &Rig,
+    scale: &Scale,
+    faults: &Faults,
+    cli: &CliRehearsal,
+    deadline: Duration,
+) -> (Vec<u8>, Vec<String>) {
+    let (fx, spend, shared, fake) = (&rig.fx, &rig.spend, &rig.shared, &rig.fake);
+
+    let (pid, mut req) = set_up(app, rig).await;
+
+    // ---- The plan, and the spend limit the inspection starts under ----
     let plan = ok_json(app, "POST", "/api/onboard/plan", req.clone()).await;
     assert_eq!(plan["ok"], true, "{plan}");
     assert_eq!(
@@ -819,6 +844,14 @@ async fn drive(
             );
         }
     }
+    let core_pieces = coverage
+        .iter()
+        .find(|b| b.repo == "acme/core")
+        .map_or(0, |b| b.pieces.len());
+    assert!(
+        core_pieces >= scale.core_min_pieces,
+        "the large repository split into {core_pieces} pieces"
+    );
     let skipped = &ledger.input().skipped_files;
     for (repo, path, reason) in &fx.left_out {
         assert!(
@@ -828,6 +861,11 @@ async fn drive(
             "{repo} {path} should be named as left out ({reason:?})"
         );
     }
+    assert_eq!(
+        ledger.input().skipped_totals.total(),
+        skipped.len() + ledger.input().skipped_beyond_cap_total,
+        "every skipped file is named or counted as beyond the list"
+    );
     assert!(
         !shared.sentinel_seen.load(Ordering::SeqCst),
         "a file outside the repositories was sent to the model through a link"
@@ -968,4 +1006,87 @@ fn the_full_size_rehearsal_through_the_app_routes_matches_the_command_line_expor
         return;
     }
     on_a_big_stack(rehearse_app(FULL, FULL_FAULTS));
+}
+
+// ---------------------------------------------------------------------------------------------
+// A credit error on one row of a batch, through the routes
+// ---------------------------------------------------------------------------------------------
+
+/// The app's side of the command line's
+/// `a_resume_after_a_credit_row_in_a_batch_sends_the_row_again_and_finishes`: a credit error on
+/// one row of a batch stops the run the app started and the row is not sent again; "Run what
+/// remains", with the credit back, sends that row again and finishes the run.
+async fn credit_row_then_resume_through_the_routes(scale: Scale) {
+    let state = tempfile::tempdir().unwrap();
+    let _guards = zero_token_env(state.path());
+    let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
+    let faults = Faults {
+        finder_credit_after: None,
+        batch_credit_row: true,
+        limit_usd: None,
+    };
+    let rig = Rig::new(&scale, &faults);
+    let app =
+        AppState::from_data_dir(&state.path().join("app")).with_tool_env(rig.tools.env.clone());
+    let model: Arc<dyn LlmPort> = Arc::new(BatchSeam::new(rig.fake.clone()));
+    let factory = rig.factory.clone();
+    let deadline = job_deadline(&scale);
+    Box::pin(with_agent_factory_override(
+        factory,
+        with_app_run_model(model, async {
+            let app = &app;
+            // No spend limit: this run is about the credit row alone.
+            let (_pid, req) = set_up(app, &rig).await;
+            let started = ok_json(app, "POST", "/api/onboard/audit/start", req).await;
+            let job = started["job_id"].as_str().unwrap().to_string();
+            let a = report_of(&finish_job(app, &job, deadline).await, "the start");
+            let run_id = a.run_id.clone().expect("the run was saved");
+            assert!(
+                !rig.fake.credit_armed.load(Ordering::SeqCst),
+                "the credit error row was played"
+            );
+            assert!(
+                a.ledger.is_outage_stopped(),
+                "a credit error on a batch row stops the run: {:?}",
+                a.incomplete_reasons()
+            );
+            let credit_id = rig.fake.credit_custom_id.lock().unwrap().clone().unwrap();
+            assert_eq!(
+                rig.fake.times_accepted(&credit_id),
+                1,
+                "the row that failed for credit was not sent again in the run that stopped"
+            );
+
+            // The credit is back: "Run what remains".
+            let resumed = ok_json(
+                app,
+                "POST",
+                &format!("/api/inspections/{run_id}/resume"),
+                Value::Null,
+            )
+            .await;
+            let job = resumed["job_id"].as_str().unwrap().to_string();
+            let c = report_of(&finish_job(app, &job, deadline).await, "the resume");
+            assert_eq!(c.run_id.as_deref(), Some(run_id.as_str()), "one run");
+            assert!(
+                c.incomplete_reasons().is_empty() && !c.ledger.is_outage_stopped(),
+                "the resume finishes the run; it said: {:?}",
+                c.incomplete_reasons()
+            );
+            assert!(
+                rig.fake.times_accepted(&credit_id) >= 2,
+                "the row that failed for credit was sent again by the resume"
+            );
+        }),
+    ))
+    .await;
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_through_the_routes_after_a_credit_row_in_a_batch_sends_the_row_again_and_finishes() {
+    if !typst_available("a_resume_through_the_routes_after_a_credit_row") {
+        return;
+    }
+    on_a_big_stack(credit_row_then_resume_through_the_routes(APP_SMALL));
 }
