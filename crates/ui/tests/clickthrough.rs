@@ -7,6 +7,11 @@
 //!
 //! Run them with `scripts/clickthrough.sh`. They need Google Chrome (a missing Chrome fails, never
 //! skips) and the `liveview-review` feature.
+//!
+//! The whole-app tests (`full_app.rs`, #757) open the whole app from the Projects home instead of
+//! the review lanes, against the server in this process, and can start an inspection that calls no
+//! model. A story's own seed and screen live in its own file (`story_extension.rs` is the worked
+//! example); see `docs/UI_TESTING.md`.
 
 #[path = "clickthrough/support.rs"]
 mod support;
@@ -16,6 +21,21 @@ mod place_ruling;
 
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
+
+/// The whole-app server: the router in this process, with the recorded judgments in scope.
+#[path = "clickthrough/app_server.rs"]
+mod app_server;
+
+/// The command line's zero-token rehearsal kit (#568), shared, not copied: its recorded judgments
+/// answer every model pass of an inspection a whole-app test starts.
+#[path = "../../cli/tests/rehearsal/mod.rs"]
+mod rehearsal;
+
+#[path = "clickthrough/full_app.rs"]
+mod full_app;
+
+#[path = "clickthrough/story_extension.rs"]
+mod story_extension;
 
 use support::{Seed, Stack};
 

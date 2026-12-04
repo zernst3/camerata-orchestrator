@@ -97,7 +97,7 @@ dioxus-liveview = { version = "=0.7.9", features = ["axum", "multi-thread"], opt
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"], optional = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["time", "rt", "macros", "rt-multi-thread", "test-util"] }
+tokio = { version = "1", features = ["time", "rt", "macros", "rt-multi-thread", "test-util", "net"] }
 # UI testing (#112 follow-up). wiremock stands up a fake BFF so the reqwest network helpers can be
 # tested against CAMERATA_BFF_URL (Tier 2). No browser / wasm needed.
 wiremock = "0.6"
@@ -119,7 +119,14 @@ tempfile = "3"
 # (`pinned_tools::fixtures::seed_fakes_under_the_real_pins`), so its PDF export finds the pinned
 # Typst and nothing is downloaded (#587).
 camerata-server = { path = "../server", features = ["test-support"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
+# The whole-app click-throughs (#757) run that server in the test's own process, so an inspection
+# started by a click runs on the zero-token rehearsal's recorded judgments (#568): the server's
+# router is axum 0.7 (the liveview build's is 0.8), and the rehearsal kit is shared with the
+# command line's tests (`crates/cli/tests/rehearsal`), which needs the command line's library.
+axum07 = { package = "axum", version = "0.7" }
+camerata = { path = "../cli" }
+async-trait = { workspace = true }
+zip ={ version = "9", default-features = false, features = ["deflate"] }
 # The ledger block (the escalation sentence) is printed in the export's PDF only; the same extractor
 # the server's own export tests use reads it back.
 pdf-extract = "0.12"
