@@ -639,6 +639,71 @@ fn lists_inside_a_call_are_sorted_and_deduplicated() {
     assert_eq!(names, vec!["body", "title"]);
 }
 
+/// A call inside the anonymous handler passed to `callee(route)` in `src/server.ts`.
+fn handler_call(callee: &str, route: &str, line: u32) -> CallSite {
+    let segment = Scope::callback_segment(callee, Some(route));
+    call("src/server.ts", line, 5, &[segment.as_str()])
+}
+
+/// Express-style files register many anonymous handlers side by side. Each is named by the
+/// call it is passed to, so a new handler added above leaves the ids below unchanged.
+#[test]
+fn a_new_handler_added_above_leaves_the_ids_below_unchanged() {
+    let before = build(vec![
+        handler_call("app.get", "/chat", 10),
+        handler_call("app.post", "/summarize", 20),
+    ]);
+    let after = build(vec![
+        handler_call("app.get", "/health", 4),
+        handler_call("app.get", "/chat", 14),
+        handler_call("app.post", "/summarize", 24),
+    ]);
+    assert_eq!(
+        id_of(&before, "src/server.ts", 10),
+        id_of(&after, "src/server.ts", 14),
+        "the /chat handler's call moved down but kept its id"
+    );
+    assert_eq!(
+        id_of(&before, "src/server.ts", 20),
+        id_of(&after, "src/server.ts", 24),
+        "the /summarize handler's call moved down but kept its id"
+    );
+}
+
+#[test]
+fn an_anonymous_callback_is_named_by_the_call_it_is_passed_to() {
+    assert_eq!(
+        Scope::callback_segment("app.get", Some("/chat")),
+        "app.get(\"/chat\")"
+    );
+    assert_eq!(
+        Scope::callback_segment("router\n    .post", Some("/x")),
+        "router.post(\"/x\")",
+        "white space inside a call chain is dropped"
+    );
+    assert_eq!(Scope::callback_segment("app.use", None), "app.use()");
+    assert_eq!(Scope::callback_segment("  ", Some("/x")), ANONYMOUS);
+    let long = "/".repeat(100);
+    assert_eq!(
+        Scope::callback_segment("app.get", Some(&long)),
+        format!("app.get(\"{}\")", "/".repeat(64)),
+        "the argument is cut at 64 characters"
+    );
+    assert_eq!(
+        Scope::callback_segment("app.get", Some(&"é".repeat(70))),
+        format!("app.get(\"{}\")", "é".repeat(64)),
+        "the cut counts characters, not bytes"
+    );
+
+    // Two callbacks with the same name share the scope and fall back to the ordinal.
+    let map = build(vec![
+        handler_call("app.get", "/chat", 10),
+        handler_call("app.get", "/chat", 20),
+    ]);
+    let got = ids(&map);
+    assert_ne!(got[0], got[1]);
+}
+
 /// A function scope with no names would hash apart from the module top level and give
 /// top-level code two possible ids, so no way in, the JSON reader included, can make one.
 #[test]

@@ -34,12 +34,25 @@
 //! - **No hash map order.** The ordinal comes from sorting entries by position (line, then
 //!   column), never from the order an extractor happened to find them in.
 //!
+//! # Naming functions that have no name
+//!
+//! Express-style files register many anonymous handlers side by side
+//! (`app.get("/chat", async (req, res) => ...)`). If they all shared one anonymous scope, a
+//! handler added above would shift the ordinal, and so the id, of every call below it. So an
+//! anonymous function passed as an argument to a call is named by that call: the callee as
+//! written (white space dropped) and the call's first string literal argument, cut at
+//! [`CALLBACK_ARGUMENT_MAX_CHARS`] characters: `app.get("/chat")`, or `app.use()` when there is
+//! no string argument ([`Scope::callback_segment`]). Only a function that is neither named nor
+//! passed to a call is [`ANONYMOUS`]. Where two siblings still get the same name (two
+//! `app.use()` handlers), the ordinal tells their entries apart, as before.
+//!
 //! # What still changes an id, on purpose
 //!
 //! Reordering two calls inside one function swaps their ordinals, so their ids swap. Adding a
 //! new call above an existing one in the same function shifts the existing one's ordinal. Both
 //! read as "the function's AI calls changed", which is true. Calls in other functions and other
-//! files keep their ids.
+//! files keep their ids. Changing a handler's route or method gives its calls new ids, like a
+//! rename.
 //!
 //! # Changing this rule
 //!
@@ -153,8 +166,12 @@ impl fmt::Display for RepoPath {
 ///
 /// - a class or object that holds a method is one segment, the method another;
 /// - a function bound to a name (`const handler = async () => {}`) takes that name;
-/// - a function with no name at all is the segment [`ANONYMOUS`]; two such siblings share the
-///   scope, and their entries are told apart by the ordinal.
+/// - an anonymous function passed as an argument to a call is named by that call
+///   ([`Scope::callback_segment`]): `app.get("/chat", async (req, res) => ...)` is the segment
+///   `app.get("/chat")`, so a handler added above it does not change its entries' ids;
+/// - any other function with no name is the segment [`ANONYMOUS`];
+/// - two siblings with the same segment share the scope, and their entries are told apart by
+///   the ordinal.
 ///
 /// A function scope is never empty and never holds a blank name, whichever way it is made:
 /// [`Scope::function`] and the JSON reader both turn an empty chain into [`Scope::Module`] and
@@ -211,8 +228,14 @@ impl From<Scope> for ScopeWire {
     }
 }
 
-/// The segment name for a function with no name.
+/// The segment name for a function with no name that is not passed to a call.
 pub const ANONYMOUS: &str = "<anonymous>";
+
+/// How many characters of a call's first string argument name a callback passed to it
+/// ([`Scope::callback_segment`]). Part of the identity rule: changing it bumps
+/// [`IDENTITY_VERSION`]. It also bounds how much of a client literal (a route path, an event
+/// name) the map holds.
+pub const CALLBACK_ARGUMENT_MAX_CHARS: usize = 64;
 
 impl Scope {
     /// A function scope from its enclosing names, outermost first. An empty chain is the module
@@ -239,6 +262,29 @@ impl Scope {
             Scope::Function {
                 path: FunctionPath(path),
             }
+        }
+    }
+
+    /// The segment name of an anonymous function passed as an argument to a call: the callee
+    /// as written with its white space dropped, then the call's first string literal argument in
+    /// double quotes, cut at [`CALLBACK_ARGUMENT_MAX_CHARS`] characters, or `()` when it has
+    /// none. `app.get("/chat", async (req, res) => ...)` gives `app.get("/chat")`;
+    /// `app.use(async (req, res, next) => ...)` gives `app.use()`. A blank callee gives
+    /// [`ANONYMOUS`].
+    ///
+    /// The name keeps an Express-style handler's id when another handler is added above it.
+    /// Two callbacks that get the same name share the scope and are told apart by the ordinal.
+    pub fn callback_segment(callee: &str, first_string_argument: Option<&str>) -> String {
+        let callee: String = callee.chars().filter(|c| !c.is_whitespace()).collect();
+        if callee.is_empty() {
+            return ANONYMOUS.to_string();
+        }
+        match first_string_argument {
+            Some(argument) => {
+                let argument: String = argument.chars().take(CALLBACK_ARGUMENT_MAX_CHARS).collect();
+                format!("{callee}(\"{argument}\")")
+            }
+            None => format!("{callee}()"),
         }
     }
 
