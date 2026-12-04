@@ -3530,6 +3530,13 @@ pub(crate) async fn start_audit_job(
                             body_jobs.fail(&body_jid, why);
                             return;
                         }
+                        // Every refusal has passed: the limit this resume runs under is now the
+                        // run's limit (#746). A refused resume saves nothing.
+                        if let Err(e) = store.save_spend_limit(run_controls.max_cost_usd) {
+                            store.discard_segment();
+                            body_jobs.fail(&body_jid, e.to_string());
+                            return;
+                        }
                         Some(store)
                     }
                     Err(e) => {

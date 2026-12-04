@@ -1788,6 +1788,27 @@ impl RunStore {
             .map_err(|e| RunStoreError::Io(e.to_string()))
     }
 
+    /// Save `limit` as the spend limit in the arguments the run was started with, and write the
+    /// record. A resume names the limit it runs under; later resumes read it back from here. The
+    /// command line's arguments and the app's request both keep it as `max_cost_usd`. Call it
+    /// only once every refusal of the resume has passed (#746), so a refused resume saves
+    /// nothing. `None`, or the limit already saved, writes nothing.
+    pub fn save_spend_limit(&self, limit: Option<f64>) -> Result<(), RunStoreError> {
+        let Some(limit) = limit else {
+            return Ok(());
+        };
+        {
+            let mut state = self.lock_state();
+            if state.record.args["max_cost_usd"].as_f64() == Some(limit) {
+                return Ok(());
+            }
+            if let Some(args) = state.record.args.as_object_mut() {
+                args.insert("max_cost_usd".to_string(), serde_json::json!(limit));
+            }
+        }
+        self.persist()
+    }
+
     /// Move a part to `status`, writing the record.
     pub fn set_part(&self, repo: &str, kind: PartKind, status: PartStatus, note: Option<String>) {
         {

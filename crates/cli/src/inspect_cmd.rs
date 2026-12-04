@@ -1442,6 +1442,14 @@ async fn run_inspect_pipeline_as(
     )
     .await?;
 
+    // Every refusal of the resume has passed: the limit it runs under is now the run's limit
+    // (#746). A refused resume saves nothing.
+    if let Some((store, _)) = &resumed {
+        store
+            .save_spend_limit(controls.max_cost_usd)
+            .map_err(|e| InspectError::Failed(e.to_string()))?;
+    }
+
     // ── Pre-flight: the estimate, printed BEFORE the first model call ──────────────────────
     // Skipped when no model call will be made (the compliance gate blocked the AI review).
     let mut preflight_text: Option<String> = None;
