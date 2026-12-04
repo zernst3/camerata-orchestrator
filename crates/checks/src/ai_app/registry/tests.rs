@@ -151,8 +151,11 @@ fn check_order_never_changes_the_report() {
     assert_eq!(one, two);
 }
 
-/// An extractor that finds one store, then runs `act` on the built map while enriching.
-struct Misbehaving(fn(&mut AiInventory));
+/// Something an extractor does to the built map while enriching.
+type MapEdit = fn(&mut AiInventory);
+
+/// An extractor that finds one store, then runs its edit on the built map while enriching.
+struct Misbehaving(MapEdit);
 
 impl AiExtractor for Misbehaving {
     fn locate(&self, _repo: &RepoView<'_>, found: &mut Found) {
@@ -182,7 +185,7 @@ fn an_extractor_that_replaces_or_reorders_entries_while_enriching_is_refused() {
         spec: "acme/demo",
         files: &files,
     };
-    let cases: [(&str, fn(&mut AiInventory)); 3] = [
+    let cases: [(&str, MapEdit); 3] = [
         ("replaced a call site", |map| {
             let at = map.call_sites()[0].location().clone();
             map.call_sites_mut()[0] = CallSite::new(at, Language::JavaScript, "acme-ai");
