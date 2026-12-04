@@ -9,6 +9,8 @@ mod ai_detect;
 #[cfg(test)]
 mod ai_detect_tests;
 #[cfg(test)]
+mod ai_edge_tests;
+#[cfg(test)]
 mod ai_signal_tests;
 
 /// Map a file extension to a language label.

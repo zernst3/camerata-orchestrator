@@ -261,18 +261,17 @@ fn package_json(content: &str) -> Vec<Found> {
 }
 
 /// The distribution name at the start of a requirement string (`openai[extra]>=1; marker`),
-/// normalized per PEP 503. `None` for an option line, a URL requirement or an empty line.
-fn python_requirement_name(requirement: &str) -> Option<String> {
+/// normalized per PEP 503.
+fn python_requirement_name(requirement: &str) -> String {
     let requirement = requirement.trim();
     let end = requirement
         .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
         .unwrap_or(requirement.len());
-    let name = &requirement[..end];
-    if name.is_empty() || name.starts_with('-') {
-        return None;
-    }
-    // `name @ https://...` is a direct reference with a real name; a bare URL has no name here.
-    Some(name.to_ascii_lowercase().replace(['_', '.'], "-"))
+    // `name @ https://...` is a direct reference with a real name. An option line (`-r x.txt`)
+    // or an empty line gives a "name" no list holds, so it needs no case of its own.
+    requirement[..end]
+        .to_ascii_lowercase()
+        .replace(['_', '.'], "-")
 }
 
 fn python_name_is_ai(normalized: &str) -> bool {
@@ -281,7 +280,7 @@ fn python_name_is_ai(normalized: &str) -> bool {
 
 /// The normalized name of an AI requirement, or `None`.
 fn python_ai_requirement(requirement: &str) -> Option<String> {
-    python_requirement_name(requirement).filter(|n| python_name_is_ai(n))
+    Some(python_requirement_name(requirement)).filter(|n| python_name_is_ai(n))
 }
 
 /// `requirements*.txt`: one requirement per line; `#` starts a comment, option lines start `-`.
@@ -427,7 +426,8 @@ fn go_mod(content: &str) -> Vec<Found> {
 
 /// The module path of a require entry that names an AI module, or `None`.
 fn go_ai_require(entry: &str) -> Option<String> {
-    if entry.starts_with("//") || entry.contains("// indirect") {
+    // A commented-out line needs no case: its first word is `//`, which names no module.
+    if entry.contains("// indirect") {
         return None;
     }
     let path = entry.split_whitespace().next().unwrap_or("");
