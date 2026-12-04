@@ -151,7 +151,7 @@ fn a_filled_map_survives_the_json_round_trip_unchanged() {
     assert_eq!(back.to_json().unwrap(), json, "second write differs");
     assert_eq!(back.schema_version(), SCHEMA_VERSION);
     assert_eq!(back.identity_version(), IDENTITY_VERSION);
-    assert!(json.contains("\"source\": \"constant\""), "{json}");
+    assert!(json.contains("\"status\": \"constant\""), "{json}");
     assert!(json.contains("\"kind\": \"template file\""), "{json}");
     assert!(json.contains("\"name suggests personal data\""), "{json}");
 }
@@ -166,11 +166,12 @@ fn not_determined_values_survive_the_round_trip_and_read_as_words() {
     let map = build(vec![site]);
 
     let json = map.to_json().unwrap();
-    assert!(
-        json.contains("\"source\": \"not determined\""),
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        value["call_sites"][0]["model"],
+        serde_json::json!({"status": "not determined", "reason": "passed as a function argument"}),
         "model id must say not determined in words:\n{json}"
     );
-    assert!(json.contains("\"reason\": \"passed as a function argument\""));
     assert!(json.contains("\"reason\": \"tools set at runtime, not enumerated\""));
     assert!(json.contains("\"status\": \"not determined\""));
     assert!(
@@ -212,7 +213,8 @@ fn a_new_call_site_starts_with_every_fact_not_determined() {
         assert_eq!(site[fact]["status"], "not determined", "{fact}");
         assert_eq!(site[fact]["reason"], NOT_EXTRACTED, "{fact}");
     }
-    assert_eq!(site["model"]["source"], "not determined");
+    assert_eq!(site["model"]["status"], "not determined");
+    assert_eq!(site["model"]["reason"], NOT_EXTRACTED);
     for list in ["prompts", "tools", "vector_stores", "inputs", "outputs"] {
         assert_eq!(site[list]["items"], serde_json::json!([]), "{list}");
         assert_eq!(
@@ -226,6 +228,27 @@ fn a_new_call_site_starts_with_every_fact_not_determined() {
     for fact in ["output_cap", "timeout", "step_limit"] {
         assert_eq!(site["limits"][fact]["status"], "not determined", "{fact}");
     }
+}
+
+/// The coverage statement (#725) reads every not-determined value by one key, `status`, so the
+/// model id must not need a special case.
+#[test]
+fn the_model_id_carries_its_status_under_the_same_key_as_every_fact() {
+    let mut pinned = call("src/b.ts", 1, 1, &["g"]);
+    pinned.model = ModelId::Literal {
+        value: "acme-large-2".into(),
+    };
+    let map = build(vec![call("src/a.ts", 1, 1, &["f"]), pinned]);
+    let value: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
+    let unextracted = &value["call_sites"][0];
+    assert_eq!(
+        unextracted["model"], unextracted["provider"],
+        "a not-determined model id must read exactly like a not-determined fact"
+    );
+    assert_eq!(
+        value["call_sites"][1]["model"],
+        serde_json::json!({"status": "literal", "value": "acme-large-2"})
+    );
 }
 
 #[test]

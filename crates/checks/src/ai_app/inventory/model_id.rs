@@ -6,8 +6,13 @@ use serde::{Deserialize, Serialize};
 /// The model id a call site uses, with how the code states it. Every case the code does not
 /// settle (a function argument, a value from another file, a model picked at runtime) is
 /// [`ModelId::NotDetermined`] with its reason, never an empty string and never a guess.
+///
+/// The case is written under `status`, the same key as a [`super::fact::Fact`], so a
+/// not-determined model id reads exactly like any other not-determined fact:
+/// `{"status": "not determined", "reason": "..."}`. A determined one names how the code states
+/// it: `{"status": "literal", "value": "..."}`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "source")]
+#[serde(tag = "status")]
 pub enum ModelId {
     /// A string literal at the call: `model: "acme-large-2"`.
     #[serde(rename = "literal")]
