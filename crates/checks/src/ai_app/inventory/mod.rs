@@ -49,8 +49,8 @@ mod tests;
 pub use context::{CallContext, Entrypoint, EntrypointKind, Runtime};
 pub use fact::{Completeness, EmptyReason, Fact, Reason, Traced, NOT_EXTRACTED};
 pub use identity::{
-    EntryId, EntryKind, LineRef, LineSpan, Location, RepoPath, RepoPathError, Scope, ANONYMOUS,
-    IDENTITY_VERSION,
+    EntryId, EntryKind, FunctionPath, LineRef, LineSpan, Location, RepoPath, RepoPathError, Scope,
+    ANONYMOUS, IDENTITY_VERSION,
 };
 pub use inputs::{DataHint, DataInput, InputSource};
 pub use limits::{CallLimits, Setting};

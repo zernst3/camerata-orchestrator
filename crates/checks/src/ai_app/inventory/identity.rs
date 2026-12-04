@@ -146,23 +146,69 @@ impl fmt::Display for RepoPath {
 
 /// Where an entry sits inside its file: the module top level, or a function.
 ///
-/// For a function, `path` is the chain of enclosing names from outermost to innermost, as the
-/// extractor reads them from the code: `["ChatService", "reply"]` for a method, `["handler",
-/// "summarize"]` for a nested function. The conventions every extractor follows:
+/// For a function, the [`FunctionPath`] is the chain of enclosing names from outermost to
+/// innermost, as the extractor reads them from the code: `["ChatService", "reply"]` for a
+/// method, `["handler", "summarize"]` for a nested function. The conventions every extractor
+/// follows:
 ///
 /// - a class or object that holds a method is one segment, the method another;
 /// - a function bound to a name (`const handler = async () => {}`) takes that name;
 /// - a function with no name at all is the segment [`ANONYMOUS`]; two such siblings share the
 ///   scope, and their entries are told apart by the ordinal.
+///
+/// A function scope is never empty and never holds a blank name, whichever way it is made:
+/// [`Scope::function`] and the JSON reader both turn an empty chain into [`Scope::Module`] and
+/// a blank name into [`ANONYMOUS`], and [`FunctionPath`] cannot be built any other way. Without
+/// that, top-level code could hash to two different ids.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind")]
+#[serde(from = "ScopeWire", into = "ScopeWire")]
 pub enum Scope {
     /// Code at the top level of the file, outside every function.
+    Module,
+    /// Code inside a function.
+    Function { path: FunctionPath },
+}
+
+/// The chain of enclosing function names of a [`Scope::Function`], outermost first. Never
+/// empty and never a blank name: its field is private, so it is made only by
+/// [`Scope::function`] or the JSON reader.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FunctionPath(Vec<String>);
+
+impl FunctionPath {
+    /// The names, outermost first.
+    pub fn segments(&self) -> &[String] {
+        &self.0
+    }
+}
+
+/// How a [`Scope`] is written: `{"kind": "module"}` or `{"kind": "function", "path": [...]}`.
+/// Reading goes through [`Scope::function`], so an empty or blank path is normalized.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind")]
+enum ScopeWire {
     #[serde(rename = "module")]
     Module,
-    /// Code inside a function; `path` is outermost first and never empty.
     #[serde(rename = "function")]
     Function { path: Vec<String> },
+}
+
+impl From<ScopeWire> for Scope {
+    fn from(wire: ScopeWire) -> Self {
+        match wire {
+            ScopeWire::Module => Scope::Module,
+            ScopeWire::Function { path } => Scope::function(path),
+        }
+    }
+}
+
+impl From<Scope> for ScopeWire {
+    fn from(scope: Scope) -> Self {
+        match scope {
+            Scope::Module => ScopeWire::Module,
+            Scope::Function { path } => ScopeWire::Function { path: path.0 },
+        }
+    }
 }
 
 /// The segment name for a function with no name.
@@ -190,7 +236,9 @@ impl Scope {
         if path.is_empty() {
             Scope::Module
         } else {
-            Scope::Function { path }
+            Scope::Function {
+                path: FunctionPath(path),
+            }
         }
     }
 
@@ -198,7 +246,7 @@ impl Scope {
     pub fn display_text(&self) -> String {
         match self {
             Scope::Module => "module top level".to_string(),
-            Scope::Function { path } => path.join("."),
+            Scope::Function { path } => path.segments().join("."),
         }
     }
 }
@@ -248,6 +296,7 @@ impl EntryId {
         match scope {
             Scope::Module => field(b"module"),
             Scope::Function { path } => {
+                let path = path.segments();
                 field(b"function");
                 field(path.len().to_string().as_bytes());
                 for segment in path {

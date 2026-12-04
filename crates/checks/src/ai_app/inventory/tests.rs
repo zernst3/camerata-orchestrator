@@ -639,6 +639,39 @@ fn lists_inside_a_call_are_sorted_and_deduplicated() {
     assert_eq!(names, vec!["body", "title"]);
 }
 
+/// A function scope with no names would hash apart from the module top level and give
+/// top-level code two possible ids, so no way in, the JSON reader included, can make one.
+#[test]
+fn a_function_scope_read_from_json_is_never_empty_or_blank() {
+    let json = build(vec![
+        call("src/a.ts", 1, 1, &[]),
+        call("src/b.ts", 1, 1, &["f", "g"]),
+    ])
+    .to_json()
+    .unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    value["call_sites"][0]["location"]["scope"] =
+        serde_json::json!({"kind": "function", "path": []});
+    value["call_sites"][1]["location"]["scope"] =
+        serde_json::json!({"kind": "function", "path": ["f", "  "]});
+    let map = AiInventory::from_json(&value.to_string()).unwrap();
+    assert_eq!(
+        map.call_sites()[0].location().scope,
+        Scope::Module,
+        "an empty chain is the module top level"
+    );
+    assert_eq!(
+        map.call_sites()[1].location().scope,
+        Scope::function(["f", ANONYMOUS]),
+        "a blank name is the anonymous segment"
+    );
+    let back: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
+    assert_eq!(
+        back["call_sites"][0]["location"]["scope"],
+        serde_json::json!({"kind": "module"})
+    );
+}
+
 #[test]
 fn an_anonymous_function_is_a_named_segment_not_the_top_level() {
     assert_eq!(Scope::function([""]), Scope::function([ANONYMOUS]));
