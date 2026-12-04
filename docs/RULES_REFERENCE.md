@@ -308,7 +308,7 @@ fastest way to predict what changing it does.
     (`PIPELINE_SELECTED_DOMAINS`, `propose.rs:331-355`), and child domains expand to parents
     (`expand_parent_domains`, `propose.rs:478`).
   - The `ai-app` domain is armed by the `AI app` framework label, which `ai_detect.rs` sets from an
-    AI library in a dependency file, a Deno import of a model SDK, or a string literal naming a
+    AI library in a dependency file, a Deno import of a model SDK or a string literal naming a
     model provider host (see TECHNICAL.md, "AI detection"). It has a witness and no corpus folder
     yet; `DOMAINS_AWAITING_FIRST_RULE` in the `propose.rs` tests carries it until the first rule
     lands.

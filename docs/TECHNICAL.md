@@ -1850,22 +1850,52 @@ Stack detection sets one framework label, `AI app`, when a repo builds on a mode
 `FRAMEWORK_DOMAINS` maps it to the `ai-app` domain, so the existing path
 (`detect_stack`, `domains_for_stack`, `propose_corpus_rules`) arms the whole family and a
 repo with no signal never sees it. Detection is deterministic: no model, network or clock.
-Three signals arm it:
+Three kinds of signal arm it. `detect_stack` also returns the signals themselves in
+`RepoStack::ai_signals`, one `AiSignal` (file, library, kind) per file, library and kind, sorted
+by kind (dependency, dev dependency, import, provider host), then file. The kind says which row of
+the table below found it; `library` is the library name, the import specifier without its version
+(`npm:openai`, `jsr:@openai/openai`, `esm.sh/openai`) or the host as the code writes it
+(`api.openai.com`, `my-resource.openai.azure.com`). The field is left out of the JSON when empty,
+so a stack without AI use serializes as before.
 
 | Signal | Where it is read | What counts |
 |---|---|---|
 | An AI library in a dependency file | `package.json` (all four dependency sections), `requirements*.txt`, `pyproject.toml` (`[project]`, optional dependencies, dependency groups, Poetry, uv), `Pipfile`, `go.mod`, `Cargo.toml`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `build.sbt`, `.csproj`, `.fsproj`, `.vbproj`, `Directory.Packages.props`, `Gemfile` | The package name equals a library in the reviewed lists (model SDKs, agent frameworks, vector stores, Hugging Face, the MCP SDKs), or sits under a stated prefix such as `@langchain/` or `langchain-`. The file is parsed first, so a package called `openai-notes`, a keyword, a comment or a `[[source]] name` never counts. A library found only in dev dependencies arms the family, and one found in a single sub-folder of a monorepo arms the whole repo (owner defaults, 2026-11-27). |
-| A Deno import of a model SDK | Source files, `deno.json`, `deno.jsonc`, import maps | An `npm:`, `jsr:`, `esm.sh`, Skypack, unpkg, jsDelivr or `deno.land/x` specifier naming a library in the same list. This is the signal for Supabase edge functions, which have no `package.json` entry. |
+| A Deno import of a model SDK | Source files, `deno.json`, `deno.jsonc`, import maps | An `npm:`, `jsr:`, `esm.sh`, Skypack, unpkg, jsDelivr or `deno.land/x` specifier naming a library in the same list. A `jsr:` name counts when it is in `JSR_PACKAGES` (official JSR names that differ from npm, such as `@openai/openai`) or is a scoped name from the npm list (`@anthropic-ai/sdk`, `@langchain/core`). This is the signal for Supabase edge functions, which have no `package.json` entry. |
 | A call to a model provider host | String literals in `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.py`, `.rb`, `.php`, `.go`, `.rs`, `.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.c`, `.cpp`, `.h` | A literal holds a host from `PROVIDER_HOSTS` (OpenAI, Anthropic, Google, Mistral, Cohere, Groq, Together, Perplexity, DeepSeek, xAI, Fireworks, Cerebras, DeepInfra, AI21, Voyage, Jina, Replicate, OpenRouter, Hugging Face inference, Azure OpenAI, Vertex AI, Bedrock). Each row of the table names the provider's API documentation as its source. Comments, Python triple-quoted blocks and documentation files never count. |
 
-Not detected, and named in the AI coverage statement: a model reached through a proxy host this
-table does not list, a library imported in source with no dependency-file entry, and a host
-that appears only in a shell script, notebook, YAML or `.env` file. `Pipfile`, `go.mod`, `Gemfile`, `build.sbt`,
-`deno.jsonc`, `Directory.Packages.props` and `.csproj` files are parsed correctly here but are
-not admitted by the file reader (`is_admissible_text` in `onboard/files.rs`), so a real inspection
-never hands them to stack detection; the same gap already hides the Go, Rails and ASP.NET
-detectors. Closing it means admitting those file types, which changes what an inspection reads and
-bills, so it is an open product decision.
+Which kind of dependency a signal is: `devDependencies`, Pipfile `[dev-packages]`, Python
+dependency groups, `[tool.uv] dev-dependencies`, Poetry's `dev-dependencies` and `group.*`
+tables and Cargo `[dev-dependencies]` are dev dependencies; every other section, including npm
+peer and optional dependencies, Python optional dependencies (extras) and Cargo build
+dependencies, is a dependency. Every other ecosystem reports dependencies only.
+
+Detection does not judge what a file is for. A provider host in a test file and an AI library in
+a fixture's `package.json` both arm the family: #370 does not exempt tests, and a false arm costs a
+few rules that find nothing. A lockfile alone (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`,
+`poetry.lock`, `Cargo.lock`, `go.sum`, `Gemfile.lock`) never arms it: only the file the repo
+writes its choices in counts.
+
+Not detected, and to be named in the AI coverage statement (#725): a model reached through a proxy
+host this table does not list, a library imported in source with no dependency-file entry, a
+library named only in a Gradle version catalog (`gradle/libs.versions.toml`, which is not read; the
+build file names an alias, not a coordinate) and a host that appears only in a shell script,
+notebook, YAML or `.env` file. `Pipfile`, `go.mod`, `Gemfile`, `build.sbt`, `deno.jsonc`,
+`Directory.Packages.props`, `.csproj`, `.fsproj` and `.vbproj` files are parsed correctly here but
+are not admitted by the file reader (`is_admissible_text` in `onboard/files.rs`; the .NET project
+files are in `NOT_INSPECTED_TYPES`), so a real inspection never hands them to stack detection; the
+same gap already hides the Go, Rails and ASP.NET detectors. Closing it means admitting those file
+types, which changes what an inspection reads and bills, so it is an open product decision on
+#370. `the_reader_caveat_in_the_docs_matches_the_file_reader` fails when the reader starts
+admitting one of them, which is the reminder to update this paragraph.
+
+**On screen.** The inspection setup's detected stack list (`DetectedStacks` in
+`crates/ui/src/cockpit/scan/detected_stacks.rs`) shows `AI app` as a chip instead of in the plain
+framework text, and under it the line "Found in:" with up to three signals and "and N more"
+(`camerata_ui_core::scan::ai_app`): "package.json (openai)", "package.json (openai, dev
+dependency)", "npm:openai in supabase/functions/chat/index.ts" or "calls api.openai.com in
+src/ai.ts". A repo with no signal shows neither. The `ai-app` group in the rule table follows when
+the corpus has its first `ai-app` rule (#371).
 
 Until the first `ai-app` rule lands, the corpus has no `ai-app` folder. The `DOMAIN_WITNESSES`
 row for `ai-app` is in place, and `DOMAINS_AWAITING_FIRST_RULE` in `propose.rs` exempts it from
