@@ -22,7 +22,7 @@ const STAND_IN_PDF: &[u8] = b"%PDF-1.7 stand-in for the gate tests";
 const CHECK_LABEL: &str = "operator paths kept out";
 
 /// The sentence a client reads in place of the tool's own words.
-const FIXED_WORDING: &str = "dependency audit (osv-scanner) did not run on this repository";
+const FIXED_WORDING: &str = "dependency audit (osv-scanner) did not run on this repo";
 
 fn osv_note(message: &str) -> CoverageNote {
     CoverageNote {

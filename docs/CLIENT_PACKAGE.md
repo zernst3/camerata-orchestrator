@@ -14,7 +14,7 @@ Three kinds of reader use it, each with a different file:
 
 The words are the same in every file. Four of them are the levels of the package, smallest to largest: a **place** is one file and line where a problem was seen, a **problem** is what was found at a place, a **fix** is one cause and one change that clears a set of problems in one repo and a **Task** is one thing a developer needs to do, covering one or more fixes. A **rule** is one thing the inspection looked for. The glossary at the end of this page defines every term, starting with a short list of key terms in plain language, and the workbook carries the same glossary. How the groups fit together (a row, a place, a problem, a rule group, a fix and a Task, with a worked example and a diagram) is in the [key to the grouping words](GROUPING_KEY.md).
 
-**The top level is Tasks.** The PDF, the Start here sheet and the ticket file speak in Tasks, so a reader is not handed every fix at once. The workbook holds everything beneath them: each Task opens to its fixes and each fix to its problems. A problem is at exactly one place and lists every rule broken there. Nothing is hidden or dropped, and the number of fixes does not change.
+**The top level is Tasks.** The PDF, the Start here sheet and the ticket file speak in Tasks, so a reader is not handed every fix at once. The workbook holds everything beneath them: each Task opens to its fixes and each fix to its problems. A problem is named at one main place, the place of its Primary row, and lists every rule broken there. The same problem found at other places is listed with it under Also found at. Nothing is hidden or dropped, and the number of fixes does not change.
 
 **How Tasks are drawn.** Four rules, applied to each fix in this order. Every fix lands in exactly one Task.
 
@@ -137,7 +137,7 @@ Coverage names every file the inspection did not read and says what each class g
 
 ## What a counted line is
 
-A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.
+A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the full inspection estimate (`camerata count --estimate`), the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.
 
 ## How the escalation line works
 
@@ -173,7 +173,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 |---|---|
 | Task | One thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Each Task is one ticket. |
 | Fix | One change that clears a set of problems with the same cause in one repo. |
-| Problem | Something wrong that we found at one place in your code. |
+| Problem | Something wrong that we found in your code, named at its main place. Other places where we found the same thing are listed with it. |
 | Place | One file and line, or one whole file, where a problem was seen. |
 | Rule | One thing we looked for in your code. |
 | Severity | How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low. |
@@ -191,7 +191,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 |---|---|---|
 | Fix | One cause and one change that covers a whole set of problems in one repo. A Fix counts once, at the severity of the highest problem or advisory it covers, however many it covers. | Fix plan; the Fixes row on Start here; the Fix column on All problems |
 | Covers | What a Fix covers: the places still to fix and, for a package upgrade, the advisories still to fix. | Fix plan; the Fix lines of the PDF; the tickets file |
-| Rule group | The places of one rule that share one cause. A fix is made of one or more rule groups. | How problems were grouped |
+| Rule group | The rows of one rule that share one cause. A fix is made of one or more rule groups. | How problems were grouped |
 | Open | A fix or a place with at least one rule no reviewer has ruled on yet. The count says how many rules are decided. | The Decision so far column of Fix plan and All problems |
 | Mixed | Shown as Mixed, see rules: the rules of a fix were decided differently, so the Rules column and the reviewer decisions say which way each went. | The Decision so far column of Fix plan and All problems |
 | Same change in | The other fixes that are the same change in another repo: a fix is in one repo, so a change found in several is one fix for each. | Fix plan; the tickets file |
@@ -203,7 +203,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Fixes | How many Fixes a Task covers. | Tasks; the Fixes row on Start here |
 | Shares places with | The other fixes that list the same place without one containing the other, with how many places they share. | Fix plan |
 | Place | One file and line, or one whole file, where a problem was seen. | File and Line columns; every Places count |
-| Problem | What was found at a place. A problem lists every rule it breaks. | All problems; the Problem column |
+| Problem | What was found, named at its main place: the place of its Primary row. A problem lists every rule it breaks there. The same problem found at other places is listed with it, under Also found at. | All problems; the Problem column |
 | Area | The part of your system a rule belongs to, such as security or testing. | Area columns; the scorecard on Start here |
 | Rule | One thing we looked for. | Rules checked; the Rule and Rules columns |
 | Also matches | A rule that another problem at the same place also breaks. The problem that heads the place lists it, and each such rule keeps its own severity, kind and decision. | All problems; the Rules column; the also_matches field of json/inspection.json |
@@ -268,7 +268,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | What to do here | The change to make at this place. | All problems; Needs a decision |
 | File | The file a problem was seen in. | Every table of problems |
 | Line | The line in the file, or whole file when the problem is the file itself. | Every table of problems |
-| Repo | The repository a place is in. | Every table of problems |
+| Repo | The code repo a place is in. | Every table of problems |
 | Code seen | The lines of your code the problem was seen in. | All problems |
 | Decision so far | What a reviewer has already decided about the problem. | All problems; Needs a decision |
 | Why it is waiting | Why a reviewer must rule on the problem first. | Needs a decision |
@@ -297,7 +297,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Kind of gap | What sort of thing was not checked. | Not checked |
 | What | The rule, file or tool that was not checked. | Not checked |
 | Why | Why it was not checked. | Not checked |
-| Row role | Whether a source row is the Primary row of a problem or a row behind it: a collapsed source, or another place the same problem was found. | All source rows |
+| Row role | Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source), Also found (another place the same problem was found), Also affected (a place that shows the effect of the problem but has no code of its own to change) or Also flagged here (another rule's row merged at a place already named). | All source rows |
 | Found how many ways | How many source rows share this Row id. | All source rows |
 | Represented by | A link to the row that stands for this source row on the other sheets. | All source rows |
 | Shown on | The sheet that holds the row standing for this source row. | All source rows |

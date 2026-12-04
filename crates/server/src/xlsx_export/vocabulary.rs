@@ -1084,7 +1084,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Rule group",
-        "The places of one rule that share one cause. A fix is made of one or more rule groups.",
+        "The rows of one rule that share one cause. A fix is made of one or more rule groups.",
         "How problems were grouped",
     ),
     e(
@@ -1184,10 +1184,10 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(4, "One file and line, or one whole file, where a problem was seen."),
     e(
         "Problem",
-        "What was found at a place. A problem lists every rule it breaks.",
+        "What was found, named at its main place: the place of its Primary row. A problem lists every rule it breaks there. The same problem found at other places is listed with it, under Also found at.",
         "All problems; the Problem column",
     )
-    .key(3, "Something wrong that we found at one place in your code."),
+    .key(3, "Something wrong that we found in your code, named at its main place. Other places where we found the same thing are listed with it."),
     e(
         "Area",
         "The part of your system a rule belongs to, such as security or testing.",
@@ -1520,7 +1520,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Repo",
-        "The repository a place is in.",
+        "The code repo a place is in.",
         "Every table of problems",
     ),
     e(
@@ -1669,7 +1669,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Row role",
-        "Whether a source row is the Primary row of a problem or a row behind it: a collapsed source, or another place the same problem was found.",
+        "Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source), Also found (another place the same problem was found), Also affected (a place that shows the effect of the problem but has no code of its own to change) or Also flagged here (another rule's row merged at a place already named).",
         "All source rows",
     ),
     e(
@@ -2035,7 +2035,7 @@ pub const CONCEPTS: &[Concept] = &[
         &[],
     ),
     k(
-        "the places of one rule that share one cause",
+        "the rows of one rule that share one cause",
         "Rule group",
         &["sub-group", "subgroup", "sub group"],
     ),

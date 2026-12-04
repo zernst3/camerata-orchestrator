@@ -19,7 +19,7 @@ use super::scope::RepoScope;
 
 /// The one written definition of a counted line (GitHub #336), word for word as the docs state
 /// it. A test holds TECHNICAL, USER_GUIDE, CLIENT_PACKAGE and the README to it.
-pub const COUNTED_LINE_DEFINITION: &str = "A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.";
+pub const COUNTED_LINE_DEFINITION: &str = "A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the full inspection estimate (`camerata count --estimate`), the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.";
 
 /// The counted lines in the text of one file the inspection reads: the one implementation of
 /// [`COUNTED_LINE_DEFINITION`].
@@ -28,8 +28,9 @@ pub const COUNTED_LINE_DEFINITION: &str = "A counted line is a non-blank line in
 /// (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not
 /// counted, even where a deterministic search still covers them (secrets, lockfile advisories).
 /// Comments and test files count, because they are read. `camerata count` is the one
-/// implementation; the Agent finder's estimate, the quote, the report and the site use its number,
-/// and the Engine finder's estimate is sized in characters instead.
+/// implementation; the full inspection estimate (`camerata count --estimate`), the Agent
+/// finder's estimate, the quote, the report and the site use its number, and the Engine finder's
+/// estimate is sized in characters instead.
 ///
 /// Which files are read is [`read_local_repo_files`]; why each other file is not is
 /// [`not_read_groups`]. The report (`propose::count_source_lines`, so `ScanReport::code_lines`),

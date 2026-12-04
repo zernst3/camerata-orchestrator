@@ -29,7 +29,7 @@
 > | Word | Meaning in this file |
 > |---|---|
 > | finder | the part of an inspection that reads the code and reports problems: the engine finder (rule by rule) or the agent finder (one model per part) |
-> | finder problem | the finder's own unit: one thing wrong, with every place it was seen. Each place becomes a row; in the client package a Problem is what was found at one place |
+> | finder problem | the finder's own unit: one thing wrong, with every place it was seen. Each place becomes a row; in the client package a Problem is named at one main place (its Primary row), and the same problem merged from other places is listed under Also found at |
 > | piece | the files one finder agent reviews; the unit of the agent finder's work |
 > | joints | the one extra agent call that reviews only what shows across pieces |
 > | room | the small closed file tree one agent works in; nothing outside it exists for the agent |
@@ -6096,7 +6096,7 @@ decisions, edits and Engine Check verdicts are `decisions/<project>.json`, `edit
 The one written definition of a counted line, used the same way by the count, the estimate, the
 quote, the report and the site:
 
-> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.
+> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the full inspection estimate (`camerata count --estimate`), the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.
 
 The code home is `crates/server/src/onboard/count.rs`: `COUNTED_LINE_DEFINITION` (the sentence above,
 which `crates/server/tests/counted_line_agreement_e2e.rs` holds TECHNICAL, USER_GUIDE, CLIENT_PACKAGE

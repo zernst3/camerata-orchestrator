@@ -240,7 +240,7 @@ pub fn settle_join(
             SecretOnlyResult::default(),
             spent_before,
             Some(format!(
-                "the secret search over build output, vendored code and lockfiles stopped before it finished ({e}); these files were not searched in this repository"
+                "the secret search over build output, vendored code and lockfiles stopped before it finished ({e}); these files were not searched in this repo"
             )),
         ),
     }
@@ -306,7 +306,7 @@ pub const REFERENCE_TEXT_SENTENCE: &str = "Generated code in a generated folder 
 /// configuration (`CAMERATA_SCAN_EXCLUDE_DIRS`) are not opened and are not counted here.
 pub fn limits_sentence() -> String {
     format!(
-        "A file over {} or not text is not searched; the search opens at most {} of these files in one run and at most {} files per repository, and what does not fit is not searched. Binary files, version control data and folders excluded in the operator's configuration are not opened and are not counted here.",
+        "A file over {} or not text is not searched; the search opens at most {} of these files in one run and at most {} files per repo, and what does not fit is not searched. Binary files, version control data and folders excluded in the operator's configuration are not opened and are not counted here.",
         files::secret_scan_label(),
         total_budget_label(),
         crate::report_export::coverage_gaps::group_digits(MAX_SECRET_ONLY_FILES)

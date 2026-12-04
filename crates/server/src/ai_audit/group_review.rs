@@ -69,31 +69,31 @@ pub const STAGE2_FIELD_HOMES: &[(&str, &str)] = &[
     ("summary", "TreeNode.summary of the rule node"),
     (
         "subgroups[].label",
-        "TreeNode.label of the sub-group, and Finding.review.subgroup_label of its members",
+        "TreeNode.label of the rule group, and Finding.review.subgroup_label of its members",
     ),
     (
         "subgroups[].cause",
-        "TreeNode.cause of the sub-group, and Finding.review.subgroup_cause of its members",
+        "TreeNode.cause of the rule group, and Finding.review.subgroup_cause of its members",
     ),
     (
         "subgroups[].summary",
-        "TreeNode.summary of the sub-group, the text the architect reads at it (A15)",
+        "TreeNode.summary of the rule group, the text the architect reads at it (A15)",
     ),
     (
         "subgroups[].why_business",
-        "TreeNode.why_business of the sub-group, the Fix plan's business reason and the PDF's",
+        "TreeNode.why_business of the rule group, the Fix plan's business reason and the PDF's",
     ),
     (
         "subgroups[].why_technical",
-        "TreeNode.why_technical of the sub-group, the Fix plan's technical reason",
+        "TreeNode.why_technical of the rule group, the Fix plan's technical reason",
     ),
     (
         "subgroups[].members[]",
-        "TreeNode.members of the sub-group, and Finding.group_path of each member",
+        "TreeNode.members of the rule group, and Finding.group_path of each member",
     ),
     (
         "outliers[].index",
-        "TreeNode.outliers[].key on the sub-group the site is in",
+        "TreeNode.outliers[].key on the rule group the site is in",
     ),
     (
         "outliers[].reason",
@@ -1332,10 +1332,10 @@ pub fn unplaced_sub_id(rule_node_id: &str) -> String {
 }
 
 /// The label of every rule's `unplaced` sub-group.
-const UNPLACED_LABEL: &str = "Not placed by the group reviewer";
+pub(crate) const UNPLACED_LABEL: &str = "Not placed by the group reviewer";
 /// Its cause.
-const UNPLACED_CAUSE: &str =
-    "the group reviewer's sub-groups did not name these sites, so they are kept together here";
+pub(crate) const UNPLACED_CAUSE: &str =
+    "the group reviewer's rule groups did not name these sites, so they are kept together here";
 
 /// What applying one rule's replies changed.
 #[derive(Debug, Default)]

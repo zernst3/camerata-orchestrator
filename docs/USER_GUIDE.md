@@ -3257,7 +3257,7 @@ generated and vendored files.
 **What a counted line is.** The one definition, used the same way by the count, the estimate, the
 quote, the report and the site:
 
-> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.
+> A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the full inspection estimate (`camerata count --estimate`), the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.
 
 ### The three artifacts have three different jobs
 
@@ -4410,10 +4410,10 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Cause**: why the places of one group belong together.
 - **Fix**: one cause and one change that clears a whole set of problems in one repository. A Fix is
   made of one or more rule groups; a cause found in several repositories is one Fix for each.
-- **Rule group** (also **group**; the code says `Subgroup` and `sub:` ids): the rows of one rule that share one cause.
-  It sits under exactly one rule, and every row is in exactly one rule group. The group reviewer
-  creates them; the operator can move a place to another rule group (key `U`). A rule and its rows
-  together are a **rule** (the code says rule node), never a rule group.
+- **Rule group** (also **group**; the code says `Subgroup` and `sub:` ids): the rows of one rule
+  that share one cause. It sits under exactly one rule, and every row is in exactly one rule group.
+  The group reviewer creates them; the operator can move a place to another rule group (key `U`). A
+  rule and its rows together are a **rule** (the code says rule node), never a rule group.
 - **Patterns across services**: a table with one line for each rule and one column for each repo, for a
   project of several repos. Each cell, a **Pattern**, says how that repo follows that rule: violated in
   some places, clean, not applicable or not reviewed. It groups nothing, has no severity and is in no

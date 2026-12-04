@@ -156,7 +156,7 @@
           },
           {
             "term": "Problem",
-            "meaning": "Something wrong that we found at one place in your code."
+            "meaning": "Something wrong that we found in your code, named at its main place. Other places where we found the same thing are listed with it."
           },
           {
             "term": "Place",
@@ -447,8 +447,8 @@
         "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence items are marked needs-review.",
         "not_done": [
           "No penetration testing or live exploitation was performed.",
-          "No runtime or dynamic analysis; findings derive from static repository state.",
-          "Row Level Security findings reflect the repository's migration history, not the live database. Changes made in the Supabase dashboard that never landed in a migration are invisible to a repository scan and must be confirmed against production.",
+          "No runtime or dynamic analysis; findings derive from the static state of the repo.",
+          "Row Level Security findings reflect the repo's migration history, not the live database. Changes made in the Supabase dashboard that never landed in a migration are invisible to a repo inspection and must be confirmed against production.",
           "No review of organizational controls, identity and access management or infrastructure configuration.",
           "Team, process and roadmap were not assessed; this inspection reads the code."
         ],
@@ -1361,7 +1361,7 @@
             ],
             [
               "B",
-              "Something wrong that we found at one place in your code."
+              "Something wrong that we found in your code, named at its main place. Other places where we found the same thing are listed with it."
             ],
             [
               "C",
@@ -1529,7 +1529,7 @@
             ],
             [
               "B",
-              "The places of one rule that share one cause. A fix is made of one or more rule groups."
+              "The rows of one rule that share one cause. A fix is made of one or more rule groups."
             ],
             [
               "C",
@@ -1697,7 +1697,7 @@
             ],
             [
               "B",
-              "What was found at a place. A problem lists every rule it breaks."
+              "What was found, named at its main place: the place of its Primary row. A problem lists every rule it breaks there. The same problem found at other places is listed with it, under Also found at."
             ],
             [
               "C",
@@ -2593,7 +2593,7 @@
             ],
             [
               "B",
-              "The repository a place is in."
+              "The code repo a place is in."
             ],
             [
               "C",
@@ -2999,7 +2999,7 @@
             ],
             [
               "B",
-              "Whether a source row is the Primary row of a problem or a row behind it: a collapsed source, or another place the same problem was found."
+              "Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source), Also found (another place the same problem was found), Also affected (a place that shows the effect of the problem but has no code of its own to change) or Also flagged here (another rule's row merged at a place already named)."
             ],
             [
               "C",
@@ -5332,7 +5332,7 @@
           },
           {
             "term": "Problem",
-            "meaning": "Something wrong that we found at one place in your code."
+            "meaning": "Something wrong that we found in your code, named at its main place. Other places where we found the same thing are listed with it."
           },
           {
             "term": "Place",
@@ -5623,8 +5623,8 @@
         "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence items are marked needs-review.",
         "not_done": [
           "No penetration testing or live exploitation was performed.",
-          "No runtime or dynamic analysis; findings derive from static repository state.",
-          "Row Level Security findings reflect the repository's migration history, not the live database. Changes made in the Supabase dashboard that never landed in a migration are invisible to a repository scan and must be confirmed against production.",
+          "No runtime or dynamic analysis; findings derive from the static state of the repo.",
+          "Row Level Security findings reflect the repo's migration history, not the live database. Changes made in the Supabase dashboard that never landed in a migration are invisible to a repo inspection and must be confirmed against production.",
           "No review of organizational controls, identity and access management or infrastructure configuration.",
           "Team, process and roadmap were not assessed; this inspection reads the code."
         ],
@@ -6537,7 +6537,7 @@
             ],
             [
               "B",
-              "Something wrong that we found at one place in your code."
+              "Something wrong that we found in your code, named at its main place. Other places where we found the same thing are listed with it."
             ],
             [
               "C",
@@ -6705,7 +6705,7 @@
             ],
             [
               "B",
-              "The places of one rule that share one cause. A fix is made of one or more rule groups."
+              "The rows of one rule that share one cause. A fix is made of one or more rule groups."
             ],
             [
               "C",
@@ -6873,7 +6873,7 @@
             ],
             [
               "B",
-              "What was found at a place. A problem lists every rule it breaks."
+              "What was found, named at its main place: the place of its Primary row. A problem lists every rule it breaks there. The same problem found at other places is listed with it, under Also found at."
             ],
             [
               "C",
@@ -7769,7 +7769,7 @@
             ],
             [
               "B",
-              "The repository a place is in."
+              "The code repo a place is in."
             ],
             [
               "C",
@@ -8175,7 +8175,7 @@
             ],
             [
               "B",
-              "Whether a source row is the Primary row of a problem or a row behind it: a collapsed source, or another place the same problem was found."
+              "Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source), Also found (another place the same problem was found), Also affected (a place that shows the effect of the problem but has no code of its own to change) or Also flagged here (another rule's row merged at a place already named)."
             ],
             [
               "C",

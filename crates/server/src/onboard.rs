@@ -4460,18 +4460,18 @@ pub(crate) struct HistoryCount {
 fn history_status(count: &HistoryCount) -> String {
     match (count.partial, count.commits) {
         (false, n) if n > 1 => format!(
-            "also present in {} earlier commit(s) in this repository's history. Removing it \
+            "also present in {} earlier commit(s) in this repo's history. Removing it \
              from the current tree alone will not remove it from history",
             n - 1
         ),
-        (false, _) => "committed once so far in this repository's history".to_string(),
+        (false, _) => "committed once so far in this repo's history".to_string(),
         (true, n) if n > 1 => format!(
-            "also present in {} earlier commit(s) in the part of this repository's history this \
+            "also present in {} earlier commit(s) in the part of this repo's history this \
              copy holds. It is a shallow copy, so older commits were not checked. Removing it \
              from the current tree alone will not remove it from history",
             n - 1
         ),
-        (true, _) => "committed once in the part of this repository's history this copy holds. \
+        (true, _) => "committed once in the part of this repo's history this copy holds. \
                       It is a shallow copy, so older commits were not checked"
             .to_string(),
     }

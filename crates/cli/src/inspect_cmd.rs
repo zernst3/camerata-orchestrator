@@ -2760,7 +2760,7 @@ pub fn render_ledger_summary(
         if !block.unplaced.is_empty() {
             writeln!(
                 out,
-                "  {} site(s) no sub-group named were kept together as unplaced",
+                "  {} site(s) no rule group named were kept together as unplaced",
                 block.unplaced.len()
             )
             .ok();

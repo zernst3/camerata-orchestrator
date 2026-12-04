@@ -12,7 +12,7 @@
 //!    reason, a possible duplicate, a merge), its evidence, the group reviewer's columns and the
 //!    code at the cited line;
 //! 3. the top findings by severity, the same way;
-//! 4. the groups (rules and their rules: the group reviewer's summary, the cause and
+//! 4. the groups (rules and their rule groups: the group reviewer's summary, the cause and
 //!    the counts the tree states);
 //! 5. the stage 2 verdicts: the escalation queue, the outliers and the disagreements with stage 1;
 //! 6. the ledger: what ran, what the engine did to the rows, and what the run could not do.
@@ -293,7 +293,7 @@ pub(crate) fn row_block(
     out
 }
 
-/// The groups of the review tree: rules and their rules, biggest first.
+/// The groups of the review tree: rules and their rule groups, biggest first.
 fn groups_section(reviewed: &ReviewedReport) -> String {
     let Some(tree) = reviewed.report().tree.as_ref() else {
         return String::new();

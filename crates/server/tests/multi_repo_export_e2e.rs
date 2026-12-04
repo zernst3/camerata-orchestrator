@@ -365,12 +365,8 @@ fn a_one_repo_report_reads_exactly_as_it_always_has() {
         .methodology
         .next_steps
         .contains("re-scans the repo once"));
-    assert!(json
-        .methodology
-        .not_done
-        .iter()
-        .any(|l| l
-            == "No runtime or dynamic analysis; findings derive from static repository state."));
+    assert!(json.methodology.not_done.iter().any(|l| l
+        == "No runtime or dynamic analysis; findings derive from the static state of the repo."));
     let healthy = json
         .whats_healthy
         .rules

@@ -871,7 +871,7 @@ impl Seeding {
                 .iter_mut()
                 .find(|n| n.level == NodeLevel::Subgroup && n.members.contains(&key))
                 .ok_or_else(|| {
-                    SeedError::Fixture(format!("{} is in no sub-group", s.subgroup_of))
+                    SeedError::Fixture(format!("{} is in no rule group", s.subgroup_of))
                 })?;
             node.summary = Some(s.text.clone());
         }
@@ -881,7 +881,7 @@ impl Seeding {
                 .nodes
                 .iter_mut()
                 .find(|n| n.level == NodeLevel::Subgroup && n.members.contains(&key))
-                .ok_or_else(|| SeedError::Fixture(format!("{} is in no sub-group", o.site)))?;
+                .ok_or_else(|| SeedError::Fixture(format!("{} is in no rule group", o.site)))?;
             node.outliers.push(Outlier {
                 key,
                 reason: o.reason,
