@@ -36,6 +36,9 @@ since the last push, clippy, nextest and `cargo test --doc`. Every change is pus
 throwaway branch first, and the gate pushes the real branch only when CI is green for that exact
 commit. The full size rehearsal (an `#[ignore]`d wall time harness) stays in the local gate: run on a
 GitHub runner from the test archive it failed (its spend limit assertion), so it is not a CI job yet.
+There are two full size rehearsals, the command line's (`scan_rehearsal_e2e`) and the app's routes
+(`app_rehearsal_e2e`, which also checks its export against the command line's); each runs alone as
+`RUSTFLAGS="-D warnings" cargo test -p camerata --locked --test <file> -- --ignored --exact <test name>`.
 
 For the crates you touched, locally:
 `CARGO_BUILD_JOBS=3 CAMERATA_NO_KEYCHAIN=1 cargo nextest run -p <crate> --locked --no-fail-fast -j 4`,

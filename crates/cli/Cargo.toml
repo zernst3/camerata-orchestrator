@@ -80,3 +80,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # `xlsx_export::build_workbook` writes (chrono::Utc::now(), minute precision) before comparing
 # entry content — see that test file's own doc comment.
 regex = "1"
+# `tests/app_rehearsal_e2e.rs`: drives the app's real router in process, one request at a time
+# (`tower::ServiceExt::oneshot`), as the server crate's own route tests do. Same pins as
+# camerata-server's.
+axum = "0.7"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

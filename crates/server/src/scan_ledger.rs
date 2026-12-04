@@ -2895,6 +2895,17 @@ impl ScanLedger {
         &self.stages
     }
 
+    /// The model stage 1 calibration ran on, resolved: the model an `ai-calibration` stage
+    /// recorded, which it records only when it asked a model. `None` when calibration made no
+    /// model call (no finding to rate, the spend limit stopped it, or the agent finder rated its
+    /// own problems), so the provenance never names a model that did not run (#568).
+    pub fn calibration_model_that_ran(&self) -> Option<&str> {
+        self.stages
+            .iter()
+            .filter(|s| s.stage == "ai-calibration")
+            .find_map(|s| s.model.as_deref())
+    }
+
     /// Rows the scan dropped as repeats of another row at the same location, summed over every
     /// stage that recorded a `deduped` count. These rows never reach review, so nothing
     /// downstream (the triage log included) can count them.

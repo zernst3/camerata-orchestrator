@@ -4305,7 +4305,13 @@ pub async fn audit_repos_with_llm_controlled(
         group_review_model: None,
         audited_refs,
         audit_model: ai_ran.then(|| crate::ai_audit::resolve_audit_model(model)),
-        calibration_model: calibration_model.map(str::to_string),
+        // The same rule as `audit_model`: the resolved model calibration actually ran on, read
+        // from the stage that asked it, and `None` only when calibration made no model call. The
+        // caller's raw pick named no model when there was no pick, though the default ran (#568).
+        calibration_model: report
+            .ledger
+            .calibration_model_that_ran()
+            .map(str::to_string),
         clone_judge_model: clone_judge_model_used,
         mode: match mode {
             crate::ai_audit::ScanMode::Sequential => "sequential",

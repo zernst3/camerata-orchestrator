@@ -174,19 +174,31 @@ fn the_shared_helper_sets_the_offline_switch() {
 
 #[test]
 fn the_rehearsal_runs_offline_on_fixture_tools() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scan_rehearsal_e2e.rs");
-    let text = fs::read_to_string(path).unwrap();
-    assert!(
-        sets_the_offline_switch(&text),
-        "the rehearsal sets {OFFLINE}"
-    );
-    assert!(
-        text.contains("FakeTools"),
-        "the rehearsal hands in a fixture tool source, so its previews run offline"
-    );
-    assert!(
-        text.contains("the ruff preview ran on the fake ruff")
-            && text.contains("the eslint preview ran on the fake Node.js"),
-        "the rehearsal asserts its ruff and eslint previews ran on the fixture tools"
-    );
+    // Two rehearsals, the command line's and the app's, on one shared kit (#568).
+    let read = |file: &str| {
+        fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join(file),
+        )
+        .unwrap()
+    };
+    let kit = read("rehearsal/mod.rs");
+    for file in ["scan_rehearsal_e2e.rs", "app_rehearsal_e2e.rs"] {
+        let own = read(file);
+        let text = format!("{kit}\n{own}");
+        assert!(
+            own.contains("zero_token_env") && sets_the_offline_switch(&text),
+            "{file}: the rehearsal sets {OFFLINE}"
+        );
+        assert!(
+            text.contains("FakeTools"),
+            "{file}: the rehearsal hands in a fixture tool source, so its previews run offline"
+        );
+        assert!(
+            text.contains("the ruff preview ran on the fake ruff")
+                && text.contains("the eslint preview ran on the fake Node.js"),
+            "{file}: the rehearsal asserts its ruff and eslint previews ran on the fixture tools"
+        );
+    }
 }
