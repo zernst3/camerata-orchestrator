@@ -13,6 +13,7 @@ tests would not catch a real bug.
 | camerata-secrets | 2026-10-28 | survivors in `detect.rs` and `firebase.rs` (count not recorded) | `crates/secrets/src/tests/` detector_edges.rs, firebase_spans.rs, twin_boundaries.rs and json_walk.rs |
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
+| camerata-server AI detection (#370, #723) | 2026-12-04 | not run: 247 mutants listed; the baseline and one mutant were timed (caught) | each mutant rebuilds the whole `camerata-server` lib test binary: about 4 minutes of build and 15 seconds of test with incremental builds on, so about 17 hours for the set on this machine. Held for a decision on where to run it |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -52,6 +53,20 @@ public-twin rules, each negative case paired with a positive control) and `json_
 cargo install cargo-mutants
 cargo mutants -p camerata-rules
 cargo mutants -p camerata-secrets
+```
+
+The AI detection set in `camerata-server` is narrowed to the detection code and its tests: a diff
+of `crates/server/src/onboard/propose/ai_detect.rs` and `crates/server/src/onboard/propose.rs`
+against the base branch (saved as `detect.diff`), only the lib test binary, and only the
+`onboard::propose` tests. `--in-place` reuses the checkout's build folder and runs one mutant at a
+time.
+
+```
+CARGO_INCREMENTAL=1 cargo mutants -p camerata-server --in-diff detect.diff \
+  --file crates/server/src/onboard/propose/ai_detect.rs \
+  --file crates/server/src/onboard/propose.rs \
+  --in-place --test-tool nextest -C --lib \
+  -- -E 'test(/^onboard::propose::/)' --test-threads 2
 ```
 
 Survivors judged equivalent (a change that cannot alter behaviour) should be listed here with the
