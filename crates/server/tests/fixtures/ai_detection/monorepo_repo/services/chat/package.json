@@ -1,0 +1,4 @@
+{
+  "name": "acme-chat",
+  "devDependencies": { "@anthropic-ai/sdk": "0.30.0" }
+}

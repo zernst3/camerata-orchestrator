@@ -1844,6 +1844,34 @@ separates scan-coverage information from actual violations.
 `Finding` and `ProposedRule` are the output shapes. Both the deterministic and AI
 audit tiers emit the same shapes so the cockpit table renders them uniformly.
 
+### AI detection (`onboard/propose/ai_detect.rs`, #370 and #723)
+
+Stack detection sets one framework label, `AI app`, when a repo builds on a model API.
+`FRAMEWORK_DOMAINS` maps it to the `ai-app` domain, so the existing path
+(`detect_stack`, `domains_for_stack`, `propose_corpus_rules`) arms the whole family and a
+repo with no signal never sees it. Detection is deterministic: no model, network or clock.
+Three signals arm it:
+
+| Signal | Where it is read | What counts |
+|---|---|---|
+| An AI library in a dependency file | `package.json` (all four dependency sections), `requirements*.txt`, `pyproject.toml` (`[project]`, optional dependencies, dependency groups, Poetry, uv), `Pipfile`, `go.mod`, `Cargo.toml`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `build.sbt`, `.csproj`, `.fsproj`, `.vbproj`, `Directory.Packages.props`, `Gemfile` | The package name equals a library in the reviewed lists (model SDKs, agent frameworks, vector stores, Hugging Face, the MCP SDKs), or sits under a stated prefix such as `@langchain/` or `langchain-`. The file is parsed first, so a package called `openai-notes`, a keyword, a comment or a `[[source]] name` never counts. A library found only in dev dependencies arms the family, and one found in a single sub-folder of a monorepo arms the whole repo (owner defaults, 2026-11-27). |
+| A Deno import of a model SDK | Source files, `deno.json`, `deno.jsonc`, import maps | An `npm:`, `jsr:`, `esm.sh`, Skypack, unpkg, jsDelivr or `deno.land/x` specifier naming a library in the same list. This is the signal for Supabase edge functions, which have no `package.json` entry. |
+| A call to a model provider host | String literals in `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.py`, `.rb`, `.php`, `.go`, `.rs`, `.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.c`, `.cpp`, `.h` | A literal holds a host from `PROVIDER_HOSTS` (OpenAI, Anthropic, Google, Mistral, Cohere, Groq, Together, Perplexity, DeepSeek, xAI, Fireworks, Cerebras, DeepInfra, AI21, Voyage, Jina, Replicate, OpenRouter, Hugging Face inference, Azure OpenAI, Vertex AI, Bedrock). Each row of the table names the provider's API documentation as its source. Comments, Python triple-quoted blocks and documentation files never count. |
+
+Not detected, and named in the AI coverage statement: a model reached through a proxy host this
+table does not list, a library imported in source with no dependency-file entry, and a host
+that appears only in a shell script, notebook, YAML or `.env` file. `Pipfile`, `go.mod`, `Gemfile`, `build.sbt`,
+`deno.jsonc`, `Directory.Packages.props` and `.csproj` files are parsed correctly here but are
+not admitted by the file reader (`is_admissible_text` in `onboard/files.rs`), so a real inspection
+never hands them to stack detection; the same gap already hides the Go, Rails and ASP.NET
+detectors. Closing it means admitting those file types, which changes what an inspection reads and
+bills, so it is an open product decision.
+
+Until the first `ai-app` rule lands, the corpus has no `ai-app` folder. The `DOMAIN_WITNESSES`
+row for `ai-app` is in place, and `DOMAINS_AWAITING_FIRST_RULE` in `propose.rs` exempts it from
+the "no witness names a missing domain" gate; a test fails when the folder appears, which is the
+reminder to delete the exemption.
+
 ### `ai_audit.rs` — LLM architectural audit
 
 `audit_repo(llm, repo, files, selected, model, calibration_model, mode, ...)` is

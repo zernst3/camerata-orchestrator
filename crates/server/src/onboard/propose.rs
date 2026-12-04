@@ -5,6 +5,10 @@ use super::{Finding, ProposedRule, RepoStack, RuleOptionView, RuleSourceView, AU
 
 use super::audit::title_for;
 
+mod ai_detect;
+#[cfg(test)]
+mod ai_detect_tests;
+
 /// Map a file extension to a language label.
 pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
     let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -242,6 +246,12 @@ pub(crate) fn detect_frameworks(
                 }
             }
         }
+    }
+    // AI use (#370, #723): an AI library in a dependency file, a Deno import of a model SDK, or a
+    // string literal naming a model provider host. Parsed and matched exactly, never as a bare
+    // substring; see `ai_detect`. Arms the `ai-app` domain through `FRAMEWORK_DOMAINS`.
+    if ai_detect::arms_ai_app(path, file, content, &lc) {
+        add("AI app");
     }
     // Path/extension signals that aren't keyed on a manifest basename. These are detected by
     // PATH/basename across ANY file (not just manifests), and every match maps to the `iac`
@@ -520,6 +530,11 @@ const FRAMEWORK_DOMAINS: &[(&str, &[&str])] = &[
     // One flat `firebase` domain holds every Firebase rule (the Functions rules reach JS/TS repos
     // only through this row; they carry no `extra_domains`, so a plain Express app never sees them).
     ("Firebase", &["firebase"]),
+    // ── AI ──────────────────────────────────────────────────────────────────────────────────
+    // A model SDK, agent framework, vector store, Hugging Face or MCP library in a dependency
+    // file, a Deno import of one, or a call to a model provider host (`ai_detect`). The `ai-app`
+    // rules are about AI features in the client's own product code, so they apply to no other repo.
+    ("AI app", &["ai-app"]),
     // ── Infrastructure-as-code → `iac` ──────────────────────────────────────────────────────
     // The eight Terraform security rules live in `iac:terraform`, so a Bicep, Pulumi or
     // CloudFormation repo never selects (or counts) them.
@@ -1249,7 +1264,19 @@ mod tests {
             "firebase",
             &[("firebase.json", r#"{"firestore":{"rules":"firestore.rules"}}"#)],
         ),
+        // ── AI: a model SDK in a dependency file ────────────────────────────────────────────
+        (
+            "ai-app",
+            &[("package.json", r#"{"dependencies":{"openai":"4.0.0"}}"#)],
+        ),
     ];
+
+    /// Domains that have a mapping row and a witness but no corpus folder yet, because the first
+    /// rule of the family has not landed (`ai-app`, epic #369). Exempt from the "no witness names
+    /// a domain the corpus does not have" gate below, and
+    /// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one`
+    /// fails the build when the corpus gains the folder, so the exemption cannot outlive its reason.
+    const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &["ai-app"];
 
     /// req_a6: every corpus domain has a witness repo in [`DOMAIN_WITNESSES`], AND that witness
     /// really does produce the domain through the PRODUCTION pipeline (`detect_stack` →
@@ -1308,12 +1335,50 @@ mod tests {
         let stale: Vec<&str> = DOMAIN_WITNESSES
             .iter()
             .map(|(d, _)| *d)
-            .filter(|d| !corpus.contains(*d))
+            .filter(|d| !corpus.contains(*d) && !DOMAINS_AWAITING_FIRST_RULE.contains(d))
             .collect();
         assert!(
             stale.is_empty(),
             "witnesses for domains not in the corpus: {stale:?}"
         );
+    }
+
+    /// The exemption in [`DOMAINS_AWAITING_FIRST_RULE`] ends with the first rule: once the corpus
+    /// has the folder, the domain is held to the ordinary witness gates and must leave the list.
+    #[tokio::test]
+    async fn req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one()
+    {
+        let Some(corpus) = corpus_domains().await else {
+            return;
+        };
+        let landed: Vec<&str> = DOMAINS_AWAITING_FIRST_RULE
+            .iter()
+            .copied()
+            .filter(|d| corpus.contains(*d))
+            .collect();
+        assert!(
+            landed.is_empty(),
+            "these domains now have corpus rules: delete them from DOMAINS_AWAITING_FIRST_RULE: \
+             {landed:?}"
+        );
+    }
+
+    /// The corpus gate cannot check a domain it does not have yet, so the witness of every domain
+    /// in [`DOMAINS_AWAITING_FIRST_RULE`] is proved here instead, through the production pipeline.
+    #[test]
+    fn req_a6_a_domain_awaiting_its_first_rule_still_has_a_working_witness() {
+        for domain in DOMAINS_AWAITING_FIRST_RULE {
+            let (_, witness) = DOMAIN_WITNESSES
+                .iter()
+                .find(|(d, _)| d == domain)
+                .unwrap_or_else(|| panic!("{domain} has no witness"));
+            let stack = detect_stack(&format!("witness/{domain}"), &files(witness));
+            let emitted = domains_for_stack(&stack);
+            assert!(
+                emitted.iter().any(|d| d == domain),
+                "{domain}: witness detected as {stack:?} which emitted {emitted:?}"
+            );
+        }
     }
 
     /// One manifest file per framework label [`FRAMEWORK_DOMAINS`] maps: `(label, path,
@@ -1468,6 +1533,11 @@ mod tests {
         ),
         ("Drone CI", ".drone.yml", "kind: pipeline\n"),
         ("Jenkins", "Jenkinsfile", "pipeline { agent any }\n"),
+        (
+            "AI app",
+            "package.json",
+            r#"{"dependencies":{"openai":"4.0.0"}}"#,
+        ),
     ];
 
     /// req_a6: every framework label in the mapping table is producible by
@@ -2375,6 +2445,7 @@ mod tests {
             "rust:tokio",
             "rust:axum",
             "rust:sqlx",
+            "ai-app",
         ] {
             assert!(
                 !domains.iter().any(|d| d == forbidden),
