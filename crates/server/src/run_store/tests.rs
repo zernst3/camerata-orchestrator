@@ -3686,7 +3686,8 @@ fn a_dirty_inspection_resumes_on_a_dirty_build_of_the_same_commit_and_says_so() 
         ..record.pin.clone().unwrap()
     };
     let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
-    let (store, _) = open_for_resume(&record.run_id, &sources, &key(), &models(), &pin).unwrap();
+    let (store, _) =
+        open_for_resume(&record.run_id, &sources, &key(), &models(), &pin, None).unwrap();
     assert!(store
         .record()
         .notes
@@ -3717,7 +3718,7 @@ fn open_for_resume_refuses_another_build_before_opening_the_run() {
         ..record.pin.clone().unwrap()
     };
     let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
-    let result = open_for_resume(&record.run_id, &sources, &key(), &models(), &pin);
+    let result = open_for_resume(&record.run_id, &sources, &key(), &models(), &pin, None);
     assert!(
         matches!(&result, Err(RunStoreError::Refused(m)) if m.contains("must finish it")),
         "{:?}",
@@ -3835,7 +3836,7 @@ fn a_rerun_on_a_newer_build_opens_the_run_and_records_both_builds_while_a_resume
     let on_disk = read_record(&record.run_id).unwrap();
     assert_eq!(on_disk.reruns.len(), 1, "the rerun is saved with the run");
     // A normal resume on that newer build is refused, unchanged.
-    let result = open_for_resume(&record.run_id, &sources, &key(), &models(), &newer);
+    let result = open_for_resume(&record.run_id, &sources, &key(), &models(), &newer, None);
     assert!(
         matches!(&result, Err(RunStoreError::Refused(m)) if m.contains("must finish it")),
         "{:?}",

@@ -5898,7 +5898,7 @@ export ZIP the UI's export button makes. No BFF, no UI. A client engagement is t
 | `--finder-force-pieces <K>` | unset | Internal runs only: cut every unit into at least K pieces. Needs `--internal` and `--finder agent`. |
 | `--compare-with <STATE-FOLDER>` | unset | After the run, compare its problems with those an earlier agent finder run left in that state folder and write the difference beside the ledger. Never in the export. |
 | `--exclude <GLOB>` | none (repeatable) | A file the client and the operator agreed is not part of the inspection: a glob matched against `<repo name>/<path within the repo>`. An excluded file is not read, counted or billed and is listed as excluded by agreement. Same patterns as `camerata count --exclude`. |
-| `--resume <RUN-ID\|latest>` | unset | Run only what remains of a saved run (section 14). `latest` is the newest run with work left that was started from the command line (with `--repo`, the newest of those repos). `--export` and `--max-cost-usd` may be given again. Everything else is the saved run's. |
+| `--resume <RUN-ID\|latest>` | unset | Run only what remains of a saved run (section 14). `latest` is the newest run with work left that was started from the command line (with `--repo`, the newest of those repos). `--export` and `--max-cost-usd` may be given again, and a limit given is saved as the run's limit for later resumes. Everything else is the saved run's. |
 | `--rerun-deterministic <RUN-ID\|latest>` | unset | Rerun the deterministic stages of a saved run on this build with no model call (section 6k). Conflicts with `--resume`. No key is read. `--export` may be given again. |
 | `--recheck-saved <RUN-ID\|latest>` | unset | Finish a saved, incomplete run on this build from its saved report, or recheck a complete run for the deterministic checks only, as a new sealed report version (section 6k). Conflicts with `--resume`, `--rerun-deterministic` and `--plan-only`. No key is read unless `--reask-failed-judge` or `--judge-rule-fits` makes a call. For a complete run, `--export` must name a file that does not exist yet. |
 | `--reask-failed-judge[=COUNT]` | off; bare flag means 5 (`REASK_DEFAULT_COUNT`) | Only with `--recheck-saved`, and the value needs an equals sign (`--reask-failed-judge=3`). Ask a failed clone check part again, at most COUNT calls. |
@@ -6254,6 +6254,14 @@ spend limit has no checkpoint.
   $Y approved", a bar, "Projected $Z for the finder stage" (or "with the group review" or "with the
   <name> stage"), and "N pieces done, M left". It shows while a run goes and after it ends, and says
   nothing without a checkpoint.
+* **The limit a resume runs under is saved with the run (#746).** `run_store::open_for_resume`
+  takes the resume's effective limit and `RunStore::save_spend_limit` writes it to `max_cost_usd` in
+  the record's `args` (the command line's arguments and the app's scan request both keep it under
+  that key), in the same write that reopens the run. The command line and the app both open a
+  resume through it, so a later resume that names no limit, after an outage stop for one, reads the
+  limit it last ran under, and the resume confirmation's `saved_limit_usd` shows it. A resume that
+  names none changes nothing. A value below the run's spend is not refused: the resume pauses at
+  once with no new work, and the saved limit is that value.
 * **A pause** shows: "Paused before going over the approved amount. Approved $A, spent $S, N pieces
   left. New estimate $E (+$D). Approve to continue: resume with a spend limit of at least $L." The
   advised limit is the new estimate plus a reserve (what the hard limit holds back for pieces in

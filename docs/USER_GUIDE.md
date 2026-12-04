@@ -1960,6 +1960,13 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   spend limit stopped; this run was not stopped by its spend limit". A run that stopped because the
   model provider refused it for billing (credit) is resumed at the limit it had, once the credit is
   back.
+- **A limit approved on a resume stays the run's limit.** The limit a resume runs under is saved
+  with the run, so a later resume that names none (after the credit ran out, say) continues under
+  it, not under the limit the run was first started with. The confirmation shows the limit the run
+  was last approved at. A newer limit replaces it. A limit below what the run has already spent is
+  run as it always was (the resume pauses again at once, with no new work) and is then the run's
+  limit, so the next resume must raise it. `camerata inspect --resume --max-cost-usd` saves its
+  limit the same way.
 - **A raised limit still under the projection pauses again, before any new piece is sent**, exactly
   as `camerata inspect --resume --max-cost-usd` does. The cost panel then names the limit that
   covers what remains ("resume with a spend limit of at least ..."). The export stays locked until

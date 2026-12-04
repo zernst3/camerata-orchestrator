@@ -3441,6 +3441,7 @@ pub(crate) async fn start_audit_job(
                     &ai_scan_key,
                     &models_record,
                     &engine_pin,
+                    run_controls.max_cost_usd,
                 ) {
                     Ok((store, _estimate)) => {
                         // The baseline the run started from, not one an attempt since replaced.

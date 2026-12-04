@@ -1098,3 +1098,234 @@ fn a_resume_through_the_routes_after_a_credit_row_in_a_batch_sends_the_row_again
     }
     on_a_big_stack(credit_row_then_resume_through_the_routes(APP_SMALL));
 }
+
+// ---------------------------------------------------------------------------------------------
+// A spend limit raised on a resume is the run's limit for every later resume (#746)
+// ---------------------------------------------------------------------------------------------
+
+/// Start an inspection under the least limit the app starts under, with the scripts charged so
+/// the whole run costs about three times that limit, and let the spend limit pause it. Returns
+/// the run's id, its limit and what the paused run counted.
+async fn start_and_pause_at_the_limit(
+    app: &AppState,
+    rig: &Rig,
+    base_spend_usd: f64,
+    deadline: Duration,
+) -> (String, f64, f64) {
+    let (_pid, mut req) = set_up(app, rig).await;
+    let plan = ok_json(app, "POST", "/api/onboard/plan", req.clone()).await;
+    let projected = plan["plan"]["projected_usd"]
+        .as_f64()
+        .expect("the plan projects the cost");
+    let limit = (projected * 100.0).ceil() / 100.0;
+    req["max_cost_usd"] = json!(limit);
+    rig.spend
+        .set_price(((3.0 * limit) / base_spend_usd).ceil().max(1.0) as u64);
+    let started = ok_json(app, "POST", "/api/onboard/audit/start", req).await;
+    let job = started["job_id"].as_str().unwrap().to_string();
+    let a = report_of(&finish_job(app, &job, deadline).await, "the start");
+    assert!(
+        a.ledger.is_cost_capped() && !a.ledger.is_outage_stopped(),
+        "the spend limit paused the run: {:?}",
+        a.incomplete_reasons()
+    );
+    let counted = a.actual_usage.as_ref().map_or(0.0, |u| u.cost_usd);
+    (a.run_id.clone().expect("the run was saved"), limit, counted)
+}
+
+/// The limit "Run what remains" offers for the run, as the confirmation shows it.
+async fn limit_offered(app: &AppState, run_id: &str) -> f64 {
+    let preview = ok_json(
+        app,
+        "GET",
+        &format!("/api/inspections/{run_id}/plan"),
+        Value::Null,
+    )
+    .await;
+    preview["saved_limit_usd"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("the confirmation offers a limit: {preview}"))
+}
+
+/// "Run what remains", with `raise` as the new limit when there is one. Returns the attempt.
+async fn resume_with(
+    app: &AppState,
+    run_id: &str,
+    raise: Option<f64>,
+    deadline: Duration,
+    what: &str,
+) -> ScanReport {
+    let query = raise.map_or(String::new(), |h| format!("?max_cost_usd={h}"));
+    let resumed = ok_json(
+        app,
+        "POST",
+        &format!("/api/inspections/{run_id}/resume{query}"),
+        Value::Null,
+    )
+    .await;
+    let job = resumed["job_id"].as_str().unwrap().to_string();
+    let r = report_of(&finish_job(app, &job, deadline).await, what);
+    assert_eq!(r.run_id.as_deref(), Some(run_id), "{what}: one run");
+    r
+}
+
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+/// The failing case of #746: the limit raised on one resume is gone after an outage stop, and
+/// the next plain resume pauses at once under the limit the run was started with.
+async fn raised_limit_survives_an_outage_stop(scale: Scale, faults: Faults) {
+    let cli: CliRehearsal = rehearse(scale, faults).await;
+    let state = tempfile::tempdir().unwrap();
+    let _guards = zero_token_env(state.path());
+    let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
+    let rig = Rig::new(&scale, &faults);
+    let app =
+        AppState::from_data_dir(&state.path().join("app")).with_tool_env(rig.tools.env.clone());
+    let model: Arc<dyn LlmPort> = Arc::new(BatchSeam::new(rig.fake.clone()));
+    let factory = rig.factory.clone();
+    let deadline = job_deadline(&scale);
+    Box::pin(with_agent_factory_override(
+        factory,
+        with_app_run_model(model, async {
+            let app = &app;
+            let (run_id, limit, _) =
+                start_and_pause_at_the_limit(app, &rig, cli.spent_usd, deadline).await;
+            assert!(same(limit_offered(app, &run_id).await, limit));
+
+            // Raise the limit; the credit runs out during this resume.
+            let raised = 1_000_000.0;
+            let b = resume_with(app, &run_id, Some(raised), deadline, "the raised resume").await;
+            assert!(
+                b.ledger.is_outage_stopped(),
+                "a credit error stops the resume: {:?}",
+                b.incomplete_reasons()
+            );
+            // The confirmation shows the limit the run was last approved at.
+            let offered = limit_offered(app, &run_id).await;
+            assert!(
+                same(offered, raised),
+                "after the raised resume the confirmation offers {offered}, not {raised}"
+            );
+            rig.restore_credit();
+
+            // A plain resume continues under the raised limit.
+            let c = resume_with(app, &run_id, None, deadline, "the plain resume").await;
+            assert!(
+                !c.ledger.is_cost_capped(),
+                "the plain resume runs under the raised limit, not the first one: {:?}",
+                c.incomplete_reasons()
+            );
+            assert!(
+                c.incomplete_reasons().is_empty(),
+                "the plain resume finishes the run: {:?}",
+                c.incomplete_reasons()
+            );
+            assert!(same(limit_offered(app, &run_id).await, raised));
+        }),
+    ))
+    .await;
+}
+
+/// Each resume's limit is the run's limit afterwards: the newest raise wins, a plain resume
+/// keeps it, and a value below what the run already spent is run as it is today (the resume
+/// pauses again at once, with no new work) and is then the run's limit.
+async fn the_newest_limit_is_the_runs_limit(scale: Scale) {
+    let faults = Faults {
+        finder_credit_after: None,
+        batch_credit_row: false,
+        limit_usd: None,
+        limit_stops_before: None,
+    };
+    let cli: CliRehearsal = rehearse(scale, faults).await;
+    let state = tempfile::tempdir().unwrap();
+    let _guards = zero_token_env(state.path());
+    let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
+    let rig = Rig::new(&scale, &faults);
+    let app =
+        AppState::from_data_dir(&state.path().join("app")).with_tool_env(rig.tools.env.clone());
+    let model: Arc<dyn LlmPort> = Arc::new(BatchSeam::new(rig.fake.clone()));
+    let factory = rig.factory.clone();
+    let deadline = job_deadline(&scale);
+    Box::pin(with_agent_factory_override(
+        factory,
+        with_app_run_model(model, async {
+            let app = &app;
+            let (run_id, limit, counted) =
+                start_and_pause_at_the_limit(app, &rig, cli.spent_usd, deadline).await;
+
+            // A value below what the run has spent: the resume pauses again with no new work.
+            let spent_before = rig.spend.micro();
+            let lowered = limit / 100.0;
+            let b = resume_with(app, &run_id, Some(lowered), deadline, "the lowered").await;
+            assert!(
+                b.ledger.is_cost_capped(),
+                "a limit below the spend pauses the resume: {:?}",
+                b.incomplete_reasons()
+            );
+            assert_eq!(
+                rig.spend.micro(),
+                spent_before,
+                "a limit below the spend pays for no new work"
+            );
+            assert!(same(limit_offered(app, &run_id).await, lowered));
+
+            // A raise that the work after it outruns pauses again, and is then the limit.
+            let first = counted * 1.5;
+            let c = resume_with(app, &run_id, Some(first), deadline, "the first raise").await;
+            assert!(c.ledger.is_cost_capped(), "{:?}", c.incomplete_reasons());
+            assert!(same(limit_offered(app, &run_id).await, first));
+
+            // A later raise uses the newest value.
+            let second = counted * 2.2;
+            let d = resume_with(app, &run_id, Some(second), deadline, "the second raise").await;
+            assert!(d.ledger.is_cost_capped(), "{:?}", d.incomplete_reasons());
+            assert!(
+                same(limit_offered(app, &run_id).await, second),
+                "the newest raise is the limit, not the first"
+            );
+
+            // A plain resume keeps the newest value and pauses under it, not under an older one.
+            let e = resume_with(app, &run_id, None, deadline, "the plain resume").await;
+            assert!(e.ledger.is_cost_capped(), "{:?}", e.incomplete_reasons());
+            assert!(same(limit_offered(app, &run_id).await, second));
+            let cap = e.ledger.cost_cap().expect("the pause records the limit");
+            assert!(
+                cap.cap_usd > first && same(cap.cap_usd, second),
+                "the plain resume ran under {}, not under {second}",
+                cap.cap_usd
+            );
+
+            // Raised far enough, the run finishes.
+            let f = resume_with(app, &run_id, Some(1_000_000.0), deadline, "the last").await;
+            assert!(
+                f.incomplete_reasons().is_empty(),
+                "{:?}",
+                f.incomplete_reasons()
+            );
+        }),
+    ))
+    .await;
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_limit_raised_on_a_resume_survives_a_later_outage_stop_through_the_routes() {
+    if !typst_available("a_limit_raised_on_a_resume_survives") {
+        return;
+    }
+    on_a_big_stack(raised_limit_survives_an_outage_stop(
+        APP_SMALL,
+        APP_SMALL_FAULTS,
+    ));
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_newest_limit_approved_on_a_resume_is_the_limit_of_the_next_through_the_routes() {
+    if !typst_available("the_newest_limit_approved_on_a_resume") {
+        return;
+    }
+    on_a_big_stack(the_newest_limit_is_the_runs_limit(APP_SMALL));
+}
