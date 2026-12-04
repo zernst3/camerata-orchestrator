@@ -2439,6 +2439,19 @@ pub(crate) fn group_review_estimate_usd(
     })
 }
 
+/// [`group_review_estimate_usd`] for the integration tests, which check what a run priced the
+/// stage at against this figure (#719). The same function, with no change of behavior.
+#[cfg(feature = "test-support")]
+pub fn group_review_estimate_usd_for_tests(
+    model: &str,
+    sites: usize,
+    rules: usize,
+    cli_backend: bool,
+    batched: bool,
+) -> Option<f64> {
+    group_review_estimate_usd(model, sites, rules, cli_backend, batched)
+}
+
 /// [`review_groups`] on a meter that continues the scan's own: the whole run's spend counts toward
 /// a spend limit, and what the stage spent, was refused or lost to an outage is folded back into
 /// the report's usage, ledger and failed parts. This is what the command line and the app call.

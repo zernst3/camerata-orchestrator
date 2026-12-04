@@ -31,7 +31,12 @@ use camerata_server::ai_audit::agent_finder::run::{
 use camerata_server::ai_audit::agent_finder::{
     AgentRun, FinderChoice, FollowUp, PieceAgent, PieceLimits, Room, DEFAULT_FINDER_MODEL,
 };
-use camerata_server::ai_audit::{BatchApi, BatchSeam, UsageMeter, STAGE_GROUP_REVIEW};
+use camerata_server::ai_audit::group_review::{
+    group_review_estimate_usd_for_tests, resolve_group_review_model,
+};
+use camerata_server::ai_audit::{
+    BatchApi, BatchSeam, UsageMeter, STAGE_FINDER, STAGE_GROUP_REVIEW,
+};
 use camerata_server::failure::{AttemptRecord, FailureClass, LlmCallFailure};
 use camerata_server::llm::{
     BatchItem, BatchRequestCounts, BatchResultRow, BatchStatus, CacheTtl, LlmPort, LlmRequest,
@@ -167,13 +172,13 @@ pub const SMALL_FAULTS: Faults = Faults {
     finder_credit_after: Some(40),
     batch_credit_row: false,
     limit_usd: Some(0.6),
-    // At this size the limit pauses the resume in the finder; where is not checked.
-    limit_stops_before: None,
+    // At this size the limit pauses the resume in the finder (#719).
+    limit_stops_before: Some(STAGE_FINDER),
 };
 
 /// The limit for the work that remains after attempt A, from this rig's own figures (#587).
 ///
-/// The previews run the rig's quiet fixture tools, never the machine's own: before #587 a machine
+/// The previews run the rig's fixture tools, never the machine's own: before #587 a machine
 /// with `ruff` and `eslint` on its PATH added about 4,150 lint findings, the group review was
 /// priced at about $7.10 from them, and a $4.00 limit paused the resume before it. On the rig
 /// alone (deterministic): attempt A counts $3.29; the resume spends $1.30 (the rest of the
@@ -1803,6 +1808,34 @@ pub async fn rehearse(scale: Scale, faults: Faults) -> CliRehearsal {
                 "the fake ruff's findings are in the rows the group review was priced from"
             );
             let priced = stop.map_or(0.0, |c| c.new_estimate_usd.unwrap_or(0.0) - c.spent_usd);
+            // What the group review costs from those rows, by the pre-flight's own estimate with
+            // the arguments the run uses: the default group review model, the rules the run
+            // selected, the API backend, a batched stage. The tool rows are in the count.
+            let model = resolve_group_review_model(None);
+            let sources: Vec<(String, PathBuf)> = fx.repos.clone();
+            let scan = camerata_server::onboard::scan_repos(
+                &sources,
+                Vec::new(),
+                &camerata_server::onboard::scope::ScanScope::default(),
+            )
+            .await;
+            let rules = camerata::inspect_cmd::curated_rule_selection(&scan.proposed_rules).len();
+            let price = |rows: usize| {
+                group_review_estimate_usd_for_tests(&model, rows, rules, false, true)
+                    .expect("the group review model has a list price")
+            };
+            assert!(
+                (priced - price(b.findings_count)).abs() < 1e-9,
+                "the group review was priced from every row, the tool's included: priced \
+                 ${priced:.6}, {} rows give ${:.6}",
+                b.findings_count,
+                price(b.findings_count)
+            );
+            assert!(
+                priced > price(b.findings_count - expected_tool.len()),
+                "the tool rows add to the price: priced ${priced:.6}, without them ${:.6}",
+                price(b.findings_count - expected_tool.len())
+            );
             eprintln!(
                 "[rehearsal:{}] attempt B priced the group review at ${priced:.4} from {} rows ({} \
                  from the fake ruff)",

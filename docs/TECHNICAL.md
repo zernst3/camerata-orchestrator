@@ -9758,11 +9758,15 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     files in byte order, the second and every fourth after it), so every run reports the same
     rows. Both rehearsals assert that exactly those rows reach the export. The command line
     rehearsal also checks where its spend limit stop lands, by the stage the run records and
-    not by a message: the resume under the limit pauses before the group review (the cost
-    checkpoint's `stopped_before`, and the group review as the one stage not started), and the
-    row set that stop priced the group review from holds the tool rows. The app rehearsal's
-    stops are different (its limit pauses the first attempt, a credit error stops the second),
-    so it has no such check.
+    not by a message (the cost checkpoint's `stopped_before`). At the small size the resume
+    under the limit pauses in the finder; at the full size it pauses before the group review,
+    with the group review as the one stage not started. At the full size the check also reads
+    the price that stop recorded for the group review: it must equal the pre-flight's own
+    estimate for every row of the report, the tool's included, and exceed the estimate for the
+    rows without the tool's. The app rehearsal runs the command line rehearsal first, so its
+    command line half makes the same checks at its size; the app's own stops are different (its
+    limit pauses the first attempt, a credit error stops the second), so the app run itself has
+    no such check.
 
     **Parity.** The app rehearsal first runs the command line rehearsal at the same size, then
     compares the two client packages entry by entry: JSON field by field, the workbook's inner
