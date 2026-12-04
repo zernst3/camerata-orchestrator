@@ -2064,3 +2064,47 @@ fn a_place_with_two_rules_is_decided_once_a_rule_decided_alone_wins_and_the_gate
     assert_eq!(last["reason"], own);
     stack.assert_no_model_calls();
 }
+
+#[test]
+fn open_returns_only_after_the_first_tree_read_has_landed() {
+    // The proxy holds the tree read for a while. A test that marks the request log right after
+    // open must not see that boot read arrive as its own request.
+    let stack = Stack::open_holding(
+        Seed::Base,
+        "/review/tree",
+        std::time::Duration::from_millis(1500),
+    );
+    let tree_reads = stack
+        .requests()
+        .iter()
+        .filter(|r| r.method == "GET" && r.path().ends_with("/review/tree"))
+        .count();
+    // The base seed holds rows, so the app reads the tree twice at boot: once for the export gate
+    // panel and once for the tree lane. A third read is a duplicate and fails here.
+    assert_eq!(
+        tree_reads,
+        2,
+        "open returns after exactly the two boot tree reads: {:?}",
+        stack.requests()
+    );
+    let opened = stack.mark();
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    assert_eq!(
+        stack.requests_since(opened),
+        vec![],
+        "a boot read landed after open returned"
+    );
+}
+
+#[test]
+fn a_click_survives_the_target_being_redrawn_under_it() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, the page replaces the node, as a re-render does.
+    stack.click_with(".triage-tab", "Escalations", |s| {
+        assert!(s.js_bool(
+            "(() => { const e = document.querySelector('[data-t-click]'); \
+             e.replaceWith(e.cloneNode(true)); return true; })()"
+        ));
+    });
+    stack.wait_text(".review-queue-budget", "Budget");
+}
