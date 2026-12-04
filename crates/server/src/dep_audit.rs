@@ -1191,8 +1191,9 @@ pub fn record_audited_files(
 ///
 /// osv-scanner is provisioned FIRST, outside the limit: a slow first download is never cut short
 /// into a "timed out" coverage note, and a provisioning failure is a [`ToolProvisioningStop`] (the
-/// run-integrity rule), never a note. Only the scan itself is bounded; a scan past the limit is the
-/// disclosed timeout note it always was.
+/// run-integrity rule), never a note. Its first start is outside the limit too
+/// ([`first_start`]). Only the scan itself is bounded; a scan past the limit is the disclosed
+/// timeout note it always was.
 pub async fn run_dep_audit_bounded(
     repo: &str,
     repo_dir: &Path,
@@ -1211,15 +1212,41 @@ pub async fn run_dep_audit_bounded(
         .map(|v| !v.is_empty())
         .unwrap_or(false);
     if !disabled {
-        if let Err(mut note) = pinned_osv_scanner(repo, tools).await? {
-            note.repo.get_or_insert_with(|| repo.to_string());
-            return Ok((Vec::new(), Some(note), Vec::new()));
+        match pinned_osv_scanner(repo, tools).await? {
+            Ok(bin) => first_start(&bin, &tools.child_path()).await,
+            Err(mut note) => {
+                note.repo.get_or_insert_with(|| repo.to_string());
+                return Ok((Vec::new(), Some(note), Vec::new()));
+            }
         }
     }
     match tokio::time::timeout(limit, run_dep_audit_listed(repo, repo_dir, scope, tools)).await {
         Ok(result) => result,
         Err(_elapsed) => Ok((Vec::new(), Some(timed_out_note(repo, limit)), Vec::new())),
     }
+}
+
+/// The most the warm-up start of osv-scanner may take: the same cap the scan's own osv-scanner
+/// process has ([`run_dep_audit_core`]).
+const FIRST_START_LIMIT: Duration = Duration::from_secs(120);
+
+/// Start the pinned osv-scanner once (`--version`) before the scan's clock starts.
+///
+/// On macOS the first start of a program just written to disk waits for the system's one-time
+/// security check of it: about 0.2 s for a small script, longer for a large binary such as
+/// osv-scanner. That wait is part of making the tool ready, like the download, so it must not
+/// count against the scan's limit. Later starts of the same file skip the check. Best effort:
+/// the outcome is ignored, and the scan that follows reports any real problem with the tool.
+async fn first_start(bin: &Path, path_env: &std::ffi::OsStr) {
+    let _ = tokio::time::timeout(
+        FIRST_START_LIMIT,
+        tokio::process::Command::new(bin)
+            .arg("--version")
+            .env("PATH", path_env)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
 }
 
 /// The note for a dependency scan that ran past its limit.
@@ -2076,6 +2103,37 @@ mod tests {
         .expect_err("a failed download stops the run");
         assert_eq!(stop.tool, "osv-scanner");
         assert!(stop.reason.contains("unreachable"), "{}", stop.reason);
+    }
+
+    /// The first start of a just-installed osv-scanner is slow on macOS (the system checks a new
+    /// program once before it runs). That wait is provisioning, not the scan: the fake here is
+    /// slow on its first start only, on every platform, and the scan's limit must not cut the
+    /// scan short because of it.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_slow_first_start_of_a_new_osv_scanner_is_not_charged_to_the_scan() {
+        let _on = camerata_test_env::EnvGuard::remove(DISABLE_ENV_VAR);
+        let repo = tempfile::tempdir().unwrap();
+        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(
+            "#!/bin/sh\n\
+             if [ ! -e \"$0.started\" ]; then : > \"$0.started\"; sleep 2; fi\n\
+             if [ \"$1\" = \"--version\" ]; then echo \"osv-scanner version: 1.9.2\"; exit 0; fi\n\
+             echo '{\"results\":[]}'\n",
+        );
+        let (_, note, _) = run_dep_audit_bounded(
+            "acme/test",
+            repo.path(),
+            &RepoScope::none(),
+            &tools.env,
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("not a stop");
+        assert!(
+            note.as_ref()
+                .is_none_or(|n| !n.message.contains("timed out")),
+            "the first start was charged to the scan's limit: {note:?}"
+        );
     }
 
     #[tokio::test]
