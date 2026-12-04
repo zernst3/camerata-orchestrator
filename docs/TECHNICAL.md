@@ -1017,7 +1017,11 @@ bounded where it was formerly unbounded.
 network the download future never resolved, hanging every onboarding scan and every
 test that exercised `audit_repos`. The fix: `connect_timeout(5s)` + `timeout(30s)`
 on the client; the `go install` fallback is bounded at 60 s; the `osv-scanner`
-subprocess itself is bounded at 120 s. On timeout, `run_dep_audit_with_tooling`
+subprocess itself is bounded at 120 s. The app's 60 s limit for one repository's dependency
+scan (`run_dep_audit_bounded`) starts after osv-scanner is provisioned and started once
+(`first_start`, `--version`): on macOS the first start of a program just written to disk waits
+for the system's one-time check of it, and that wait belongs to provisioning, not to the scan.
+On timeout, `run_dep_audit_with_tooling`
 returns an empty findings list with a `CoverageNote` — fail-soft, not a hang.
 (`CAMERATA_DISABLE_DEP_AUDIT` provides a test-isolation escape hatch; never set it
 in production.) This is the "bound the externals" principle in concrete form: any
@@ -2298,7 +2302,9 @@ argument helpers (`partition_eslint_selectors`, `eslint_args`, `eslint_args_igno
 `symlinks_under`, `keep_selected_eslint_findings`); `scan_tools/languages.rs` holds the stack gate
 (`languages_from_files`, `tool_languages_present`); `scan_tools/parsers.rs` turns tool output into
 findings (`parse_sarif`, `parse_eslint_json`, `parse_ruff_json`, `parse_clippy_json`,
-`preview_finding`, `repo_relative_path`, `is_in_repo_scope`); and `scan_tools/invoke.rs` runs the
+`preview_finding`, `repo_relative_path`, `is_in_repo_scope`; both compare the repository root and
+a tool's path through their real paths when the plain prefix does not match, since on macOS a
+tool reports `/private/var/...` for a root given as `/var/...`); and `scan_tools/invoke.rs` runs the
 tools (`run_one_tool`, `ruff_args`, `semgrep_args`, `clippy_args`, the client-tooling notes and
 `DISABLE_SEMGREP_ENV_VAR`). Every item is re-exported from `scan_tools`, so a
 `scan_tools::<item>` path names it wherever it lives.
@@ -8369,7 +8375,8 @@ the system git's answer on fixtures built inside the tests, with no network. `on
 covers the stamp in every dirty state (clean, a file touched but not changed, only an ignored file
 new, an untracked file, a changed file, a staged change, a detached `HEAD`, nothing committed yet),
 the origin and default branch, the tracked file list from the root and from a folder inside it
-(names that are not UTF-8 included) and the history count of each path (a merged branch, a merge
+(names that are not UTF-8 included, on Linux only: macOS refuses to create such a name, so the
+Mac runs every other case) and the history count of each path (a merged branch, a merge
 that drops a side branch's change, a mode change, a rename, a file removed and added again, a file
 under an LFS filter holding a pointer, a count asked from a folder inside the repository). Further
 fixtures cover a shallow copy (the count stops at the boundary and says partial), a submodule
