@@ -10,8 +10,9 @@
 //! 1. The recount equals the object in `json/inspection.json`, field by field.
 //! 2. The identities hold, on the recount and on the object (restated here, not called).
 //! 3. Every surface equals the object: the PDF data's `counts`, the cover, the grid, the
-//!    methodology fields the template prints as "problems" and "need a decision", the Start here
-//!    row counts, the rows of each sheet and `tickets.csv`.
+//!    methodology fields the template prints as "problems" and "need a decision", the Key terms
+//!    diagram's counts and sentence in the PDF data and on the Glossary sheet (#743), the Start
+//!    here row counts, the rows of each sheet and `tickets.csv`.
 //! 4. Every count sentence in the PDF data equals the sentence rebuilt from the recount.
 //! 5. No stray number: every integer in an executive summary override is a value of the object.
 //! 6. (work order D, flag off, not built: it needs the status words D introduces.)
@@ -692,6 +693,11 @@ pub(super) fn counts_problems_with(
             report.methodology.reconciliation.clone(),
             counts_prose::methodology_line(want, report.review_state),
         ),
+        (
+            "key_terms_diagram.counts_line",
+            report.key_terms_diagram.counts_line.clone(),
+            counts_prose::key_terms_diagram_line(want),
+        ),
     ] {
         if printed != expected {
             problems.push(problem(
@@ -723,6 +729,22 @@ pub(super) fn counts_problems_with(
                 "PDF data",
                 &format!("priority_grid.{name}"),
                 format!("the grid states {printed} and the counts give {w}"),
+            ));
+        }
+    }
+    // The Key terms diagram (#743): the Tasks of the cover, the Fixes to do (each in one Task)
+    // and every problem.
+    let diagram = &report.key_terms_diagram.counts;
+    for (name, printed, w) in [
+        ("tasks", diagram.tasks, want.tasks.total),
+        ("fixes", diagram.fixes, want.fixes.to_do),
+        ("problems", diagram.problems, want.problems.total),
+    ] {
+        if printed != w {
+            problems.push(problem(
+                "PDF data",
+                &format!("key_terms_diagram.counts.{name}"),
+                format!("the Key terms diagram states {printed} and the counts give {w}"),
             ));
         }
     }
@@ -1009,6 +1031,9 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
             ),
         )),
     }
+    // The Key terms diagram at the top of the Glossary sheet (#743): its heading row states the
+    // counts in the words rebuilt from the recount.
+    problems.extend(glossary_diagram_problems(xlsx, &xlsx_name, want));
     // The Not checked sheet lists a row for each rule that could not be completed.
     match not_checked_rule_rows(xlsx) {
         Ok(rows) if rows != want.rows.not_checked => problems.push(problem(
@@ -1027,6 +1052,51 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
         )),
     }
     problems
+}
+
+/// The Glossary sheet's Key terms diagram (#743) states the counts rebuilt from the recount. Fail
+/// closed: a Glossary sheet that cannot be read, or one with no diagram, is a problem.
+fn glossary_diagram_problems(xlsx: &[u8], xlsx_name: &str, want: &ReportCounts) -> Vec<Problem> {
+    let location = format!("sheet \"{}\" {}", v::GLOSSARY, v::KEY_TERMS_DIAGRAM);
+    let grid = match super::archive::xlsx_sheet_grid(xlsx, v::GLOSSARY) {
+        Ok(grid) => grid,
+        Err(e) => {
+            return vec![problem(
+                xlsx_name,
+                &location,
+                format!("the {} sheet cannot be read: {e}", v::GLOSSARY),
+            )]
+        }
+    };
+    let expected = counts_prose::key_terms_diagram_line(want);
+    match grid
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::KEY_TERMS_DIAGRAM))
+    {
+        None => vec![problem(
+            xlsx_name,
+            &location,
+            format!(
+                "the {} sheet has no {:?} row to state the counts",
+                v::GLOSSARY,
+                v::KEY_TERMS_DIAGRAM
+            ),
+        )],
+        Some(row) => {
+            let printed = row.get(1).cloned().unwrap_or_default();
+            if printed == expected {
+                Vec::new()
+            } else {
+                vec![problem(
+                    xlsx_name,
+                    &location,
+                    format!(
+                        "the Key terms diagram states {printed:?} and the counts give {expected:?}"
+                    ),
+                )]
+            }
+        }
+    }
 }
 
 /// The rows of the Not checked sheet that stand for a rule that could not be completed.

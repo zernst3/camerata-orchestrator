@@ -1052,6 +1052,94 @@ pub const KEY_TERM_MAX_WORDS: usize = 40;
 pub const DEVELOPMENT_ONLY: &str = "Development-only";
 /// The Glossary term and key term for the list of model stages (#584).
 pub const MODEL_STAGES: &str = "Model stages";
+/// The Glossary term and key term for one file and line.
+pub const TERM_PLACE: &str = "Place";
+
+// ── Key terms diagram (#743) ─────────────────────────────────────────────────────────────
+// A small picture of how the first key terms nest: a Task holds its Fixes, each Fix holds its
+// problems and each problem is at one place. The PDF draws it beside those terms on the Key terms
+// page and the Glossary sheet draws it above its Key terms block, both from
+// [`key_terms_diagram`], with the package's own counts under it
+// (`report_export::counts_prose::key_terms_diagram_line`). Rules are not boxes: one line says a
+// problem can break more than one rule.
+
+/// The heading of the diagram.
+pub const KEY_TERMS_DIAGRAM: &str = "How the key terms fit together";
+/// The line under the diagram on rules, which are not drawn.
+pub const KEY_TERMS_DIAGRAM_RULES_LINE: &str =
+    "A problem can break more than one rule. It lists every rule it breaks at its place.";
+/// The line under the diagram on the shape it draws: two Fixes of one Task in two repos.
+pub const KEY_TERMS_DIAGRAM_SHAPE_LINE: &str = concat!(
+    "A Fix is one cause in one repo, so the same change in two repos is two Fixes in one ",
+    task_word!(),
+    "."
+);
+
+/// How far the Glossary sheet sets a box of the diagram in under the box that holds it. Spaces, not
+/// a cell indent, because a spreadsheet program that drops cell formatting keeps them, so the
+/// nesting shows wherever the sheet is opened.
+pub const KEY_TERMS_DIAGRAM_STEP: &str = "      ";
+
+/// One box of the Key terms diagram: a key term, a few words on what this box is, and the boxes
+/// inside it. A box with nothing inside is drawn as a line of its holder, not as a box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagramBox {
+    pub term: &'static str,
+    pub note: &'static str,
+    pub inside: Vec<DiagramBox>,
+}
+
+impl DiagramBox {
+    /// Every box in reading order with its depth: this box at `depth`, then the boxes inside it.
+    pub fn flatten(&self, depth: usize) -> Vec<(usize, &DiagramBox)> {
+        let mut out = vec![(depth, self)];
+        for b in &self.inside {
+            out.extend(b.flatten(depth + 1));
+        }
+        out
+    }
+
+    /// The terms the diagram draws, each once, in the order it first draws them.
+    pub fn terms(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for (_, b) in self.flatten(0) {
+            if !out.contains(&b.term) {
+                out.push(b.term);
+            }
+        }
+        out
+    }
+}
+
+/// The diagram (#743): one Task that holds two Fixes, the same change in two repos. The first Fix
+/// holds two problems and the second one, and each problem is at one place.
+pub fn key_terms_diagram() -> DiagramBox {
+    let problem = || DiagramBox {
+        term: H_PROBLEM,
+        note: "Something wrong",
+        inside: vec![DiagramBox {
+            term: TERM_PLACE,
+            note: "One file and line",
+            inside: Vec::new(),
+        }],
+    };
+    DiagramBox {
+        term: TASK,
+        note: "One ticket",
+        inside: vec![
+            DiagramBox {
+                term: H_FIX,
+                note: "One cause, in repo A",
+                inside: vec![problem(), problem()],
+            },
+            DiagramBox {
+                term: H_FIX,
+                note: "The same change, in repo B",
+                inside: vec![problem()],
+            },
+        ],
+    }
+}
 
 /// The key terms, in reading order: each term with its plain wording. They are entries of
 /// [`GLOSSARY_ENTRIES`] marked as key, so the PDF, the workbook and the docs read one list.
@@ -1177,7 +1265,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Fix plan",
     ),
     e(
-        "Place",
+        TERM_PLACE,
         "One file and line, or one whole file, where a problem was seen.",
         "File and Line columns; every Places count",
     )
