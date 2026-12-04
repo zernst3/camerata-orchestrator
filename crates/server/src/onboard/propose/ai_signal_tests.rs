@@ -793,3 +793,28 @@ fn every_source_language_finds_a_host_in_a_string_and_not_in_a_comment() {
         );
     }
 }
+
+/// #723's edge function case in the keyed sample app (`acme-ai-sample`, case
+/// `edge-function-provider-fetch`): a Supabase edge function that calls a model API over plain
+/// HTTP, with no SDK import and no dependency entry, arms the family through the real file reader
+/// and names its file. Other stories add their own files to the sample, so this asserts only this
+/// case's signal.
+#[test]
+fn the_sample_apps_edge_function_arms_ai_app_by_its_provider_call() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../checks/tests/fixtures/acme-ai-sample");
+    let extracted =
+        crate::onboard::read_local_repo_files(&root, &crate::onboard::scope::RepoScope::none())
+            .unwrap();
+    let manifests =
+        crate::onboard::files::read_for_ai_detection(&root, &extracted.ai_detection_only);
+    let stack =
+        super::detect_stack_with_ai_manifests("acme/acme-ai-sample", &extracted.files, &manifests);
+    let case = signal(
+        "supabase/functions/greeting/index.ts",
+        "api.openai.com",
+        ProviderHost,
+    );
+    assert!(stack.ai_signals.contains(&case), "{stack:?}");
+    assert!(stack.frameworks.iter().any(|f| f == "AI app"), "{stack:?}");
+}
