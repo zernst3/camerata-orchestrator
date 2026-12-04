@@ -176,9 +176,11 @@ request log right after a screen opens can race those reads (#747). `Stack::open
 `Stack::open_project` and `Stack::open_screen` return only once the screen has settled: every boot
 read the screen names has landed, nothing is in flight at the proxy, no loading marker is on the page
 and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POLLS`: the usage
-meter, the health and notification watchers) are logged but never waited on. Clicks retry when the
-app re-drew their target between the find and the press. Never widen `PATIENCE` to get a test
-through: a wait that runs out is a bug to find.
+meter, the health and notification watchers) are logged but never waited on. A click is pressed
+again when the app re-drew its target between the find and the press, or when the page moved under
+the pointer and the press landed on something else: the mark puts a listener on the target, so the
+harness knows whether the target had the press. Never widen `PATIENCE` to get a test through: a
+wait that runs out is a bug to find.
 
 **Adding a story's seed and screen.** A story extends the harness from its own test file, with no
 change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked example.

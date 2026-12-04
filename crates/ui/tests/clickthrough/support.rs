@@ -48,8 +48,13 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// until none is on the page.
 const LOADING_MARKERS: &str = ".review-loading, .sites-loading";
 
-/// How many times a click is tried again when the app re-drew its target under it.
+/// How many times a click is tried again when the app re-drew its target under it, or the press
+/// landed on something else.
 const CLICK_RETRIES: usize = 3;
+
+/// How long a press has to reach its target once Chrome has sent it. Chrome dispatches the press
+/// before it answers, so the target has it at once; this only covers a busy machine.
+const PRESS_LANDS: Duration = Duration::from_millis(500);
 
 // ── The binaries ──────────────────────────────────────────────────────────────────────────
 
@@ -1085,8 +1090,11 @@ impl Stack {
 
     /// Mark the target with `mark_expr` (waiting for it to exist), find the marked node and press
     /// it. The app can re-draw the target between the find and the press, and Chrome then says
-    /// the node is detached: mark again and retry, at most [`CLICK_RETRIES`] times, then panic
-    /// with the first message and the last. Any other failure panics at once.
+    /// the node is detached; or the page can move under the pointer between Chrome's reading of
+    /// where the target is and the press, and the press lands on something else (the target's own
+    /// click listener, set by the mark, says whether it had it). Either way: mark again and retry,
+    /// at most [`CLICK_RETRIES`] times, then panic with the first message and the last. Any other
+    /// failure panics at once.
     fn click_marked(&self, what: &str, mark_expr: &str, between: impl FnOnce(&Self)) {
         let mut between = Some(between);
         let mut first_failure: Option<String> = None;
@@ -1106,10 +1114,20 @@ impl Stack {
                         hook(self);
                     }
                     match el.click() {
-                        Ok(_) => {
+                        // The press is real mouse input at the target's middle: whatever is under
+                        // the pointer then gets it. When the page moved between the find and the
+                        // press (a scroll, a re-draw), the target never had it: press again.
+                        Ok(_) if self.press_landed() => {
                             self.js("T.unmark()");
                             return;
                         }
+                        Ok(_) => (
+                            format!(
+                                "the press on {what} landed on {} instead",
+                                self.js_string("T.pressedElsewhere()")
+                            ),
+                            true,
+                        ),
                         Err(e) => {
                             let text = e.to_string();
                             let retry = text.contains("detached") || text.contains("No node");
@@ -1125,6 +1143,20 @@ impl Stack {
                 }
                 panic!("{first}\n(last attempt, number {}: {failure})", attempt + 1);
             }
+        }
+    }
+
+    /// Whether the marked target had the last press (its click listener, set by the mark, ran).
+    fn press_landed(&self) -> bool {
+        let start = Instant::now();
+        loop {
+            if self.js_bool("window.T.pressed === true") {
+                return true;
+            }
+            if start.elapsed() > PRESS_LANDS {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(40));
         }
     }
 
@@ -1500,12 +1532,31 @@ window.T = {
     (e) => !text || (e.textContent || '').includes(text)),
   has: (sel, text) => !!window.T.find(sel, text),
   text: (sel) => { const e = document.querySelector(sel); return e ? e.innerText : ''; },
+  // Tag `e` as the target of the next press, and listen for the press reaching it (or anything
+  // inside it). `T.pressed` says whether it did; `T.pressedElsewhere()` names what had it instead.
+  arm: (e) => {
+    window.T.pressed = false;
+    window.T.elsewhere = '';
+    e.setAttribute('data-t-click', '1');
+    e.addEventListener('click', () => { window.T.pressed = true; }, { capture: true, once: true });
+    if (!window.T.watching) {
+      window.T.watching = true;
+      document.addEventListener('click', (ev) => {
+        const t = ev.target;
+        if (t && t.closest && !t.closest('[data-t-click]')) {
+          window.T.elsewhere = t.tagName.toLowerCase() + (t.id ? '#' + t.id : '') +
+            (t.className && typeof t.className === 'string' ? '.' + t.className.trim().split(/\s+/).join('.') : '');
+        }
+      }, { capture: true });
+    }
+  },
+  pressedElsewhere: () => window.T.elsewhere || 'nothing (no click reached the page)',
   mark: (sel, text) => {
     window.T.unmark();
     const e = window.T.find(sel, text);
     if (!e) return false;
     e.scrollIntoView({ block: 'center' });
-    e.setAttribute('data-t-click', '1');
+    window.T.arm(e);
     // A reviewer's press lands in a region that already has focus (they tabbed in or clicked
     // before). Give the region focus first, so the page does not re-draw between the press and
     // the release of this click and send the release to a different element.
@@ -1522,7 +1573,7 @@ window.T = {
       (x) => (x.textContent || '').trim() === text);
     if (!e) return false;
     e.scrollIntoView({ block: 'center' });
-    e.setAttribute('data-t-click', '1');
+    window.T.arm(e);
     return true;
   },
   // Mark `inner` inside the first `row` whose text contains `text`.
@@ -1532,7 +1583,7 @@ window.T = {
     const e = r && r.querySelector(inner);
     if (!e) return false;
     e.scrollIntoView({ block: 'center' });
-    e.setAttribute('data-t-click', '1');
+    window.T.arm(e);
     const region = e.closest('[tabindex]');
     if (region && document.activeElement !== region) region.focus();
     return true;
