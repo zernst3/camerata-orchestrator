@@ -31,7 +31,7 @@ use camerata_server::ai_audit::agent_finder::run::{
 use camerata_server::ai_audit::agent_finder::{
     AgentRun, FinderChoice, FollowUp, PieceAgent, PieceLimits, Room, DEFAULT_FINDER_MODEL,
 };
-use camerata_server::ai_audit::{BatchApi, BatchSeam, UsageMeter};
+use camerata_server::ai_audit::{BatchApi, BatchSeam, UsageMeter, STAGE_GROUP_REVIEW};
 use camerata_server::failure::{AttemptRecord, FailureClass, LlmCallFailure};
 use camerata_server::llm::{
     BatchItem, BatchRequestCounts, BatchResultRow, BatchStatus, CacheTtl, LlmPort, LlmRequest,
@@ -167,6 +167,8 @@ pub const SMALL_FAULTS: Faults = Faults {
     finder_credit_after: Some(40),
     batch_credit_row: false,
     limit_usd: Some(0.6),
+    // At this size the limit pauses the resume in the finder; where is not checked.
+    limit_stops_before: None,
 };
 
 /// The limit for the work that remains after attempt A, from this rig's own figures (#587).
@@ -175,13 +177,16 @@ pub const SMALL_FAULTS: Faults = Faults {
 /// with `ruff` and `eslint` on its PATH added about 4,150 lint findings, the group review was
 /// priced at about $7.10 from them, and a $4.00 limit paused the resume before it. On the rig
 /// alone (deterministic): attempt A counts $3.29; the resume spends $1.30 (the rest of the
-/// finder, the fixes and the clone judge) before the group review, which is priced at $1.36
-/// (79 findings, 225 rules, batched). A limit between $1.30 and $2.66 lets the resume do that
-/// work and pauses it before the group review, as before; $2.00 sits about $0.70 from each edge.
+/// finder, the fixes and the clone judge) before the group review. Since #719 the fake ruff
+/// reports 38 findings at its fixed rate, so the group review is priced at $1.83 (117 findings,
+/// 38 of them the tool's, batched; $1.36 from 79 before). A limit between $1.30 and $3.13 lets
+/// the resume do that work and pauses it before the group review, which the rehearsal checks
+/// ([`Faults::limit_stops_before`]); $2.00 sits $0.70 from the lower edge.
 pub const FULL_FAULTS: Faults = Faults {
     finder_credit_after: Some(150),
     batch_credit_row: false,
     limit_usd: Some(2.0),
+    limit_stops_before: Some(STAGE_GROUP_REVIEW),
 };
 
 pub const FULL: Scale = Scale {
@@ -604,6 +609,70 @@ pub fn build_fixture(root: &Path, scale: &Scale) -> Fixture {
         fx.repos.push((display, dir));
     }
     fx
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scan tools' findings (#719)
+// ---------------------------------------------------------------------------------------------
+
+/// The fake ruff's fixed finding rate: of a repository's `.py` files, in byte order of their
+/// paths, the one at index [`TOOL_FINDING_SEED`] and every [`TOOL_FINDING_EVERY`]th after it get
+/// one finding each. Fixed, so the group review is priced from the same tool rows on every run.
+pub const TOOL_FINDING_EVERY: usize = 4;
+/// See [`TOOL_FINDING_EVERY`].
+pub const TOOL_FINDING_SEED: usize = 1;
+
+fn python_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().is_some_and(|n| n == ".git") {
+            continue;
+        }
+        if path.is_dir() {
+            python_files(root, &path, out);
+        } else if path.extension().is_some_and(|e| e == "py") {
+            let rel = path.strip_prefix(root).unwrap();
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+/// The (repo, path) of every finding the fake ruff reports on `fx`, sorted. Computed here from
+/// the fixture and the rate, never read back from the fake.
+pub fn expected_tool_findings(fx: &Fixture) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (repo, dir) in &fx.repos {
+        let mut files = Vec::new();
+        python_files(dir, dir, &mut files);
+        files.sort();
+        for (i, path) in files.into_iter().enumerate() {
+            if i % TOOL_FINDING_EVERY == TOOL_FINDING_SEED % TOOL_FINDING_EVERY {
+                out.push((repo.clone(), path));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The (repo, path) of the rows `tool` found, in an export's `inspection.json` (their
+/// provenance is `Preview: <tool>`), sorted.
+pub fn tool_rows(inspection: &Value, tool: &str) -> Vec<(String, String)> {
+    let provenance = format!("Preview: {tool}");
+    let mut out: Vec<(String, String)> = inspection["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .filter(|r| r["provenance"].as_str() == Some(provenance.as_str()))
+        .map(|r| {
+            (
+                r["repo"].as_str().unwrap_or_default().to_string(),
+                r["path"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1422,6 +1491,9 @@ pub struct Faults {
     /// Resume once under this spend limit, for the work that remains, which stops the run part
     /// way before the resume that finishes it.
     pub limit_usd: Option<f64>,
+    /// The stage that limited resume must pause before, as the run records it (the cost
+    /// checkpoint's `stopped_before`), when the size pins it (#719).
+    pub limit_stops_before: Option<&'static str>,
 }
 
 /// The environment of a zero-token run.
@@ -1450,7 +1522,8 @@ pub struct Rig {
     pub seam: BatchSeam,
     pub factory: AgentFactoryOverride,
     pub export: PathBuf,
-    /// The scan tools, served from memory as fakes (#587): the previews run offline.
+    /// The scan tools, served from memory as fakes (#587): the previews run offline, and the
+    /// fake ruff reports [`expected_tool_findings`] (#719).
     pub tools: camerata_server::pinned_tools::fixtures::FakeTools,
     _work: tempfile::TempDir,
     _out: tempfile::TempDir,
@@ -1508,7 +1581,12 @@ impl Rig {
             seam,
             factory,
             export,
-            tools: camerata_server::pinned_tools::fixtures::FakeTools::quiet(),
+            // The fake ruff reports a fixed, seeded rate of findings, so the deterministic tool
+            // path runs with real rows (#719).
+            tools: camerata_server::pinned_tools::fixtures::FakeTools::with_ruff_findings(
+                TOOL_FINDING_EVERY,
+                TOOL_FINDING_SEED,
+            ),
             _work: work,
             _out: out,
         }
@@ -1594,6 +1672,12 @@ pub async fn rehearse(scale: Scale, faults: Faults) -> CliRehearsal {
     let rig = Rig::new(&scale, &faults);
     let (fx, spend, shared, fake) = (&rig.fx, &rig.spend, &rig.shared, &rig.fake);
     let export = rig.export.clone();
+    // The rows the fake ruff reports at its fixed rate (#719).
+    let expected_tool = expected_tool_findings(fx);
+    assert!(
+        !expected_tool.is_empty(),
+        "the fixture has Python files for the fake ruff"
+    );
 
     // ---- Attempt A: the 429 burst and the slow batch, then the credit runs out ----
     let a_began = Instant::now();
@@ -1673,6 +1757,60 @@ pub async fn rehearse(scale: Scale, faults: Faults) -> CliRehearsal {
             b.actual_usage.is_some() && !b.incomplete_reasons.is_empty(),
             "the stopped resume says it is incomplete"
         );
+        // Where the limit stopped it, by the stage the run records (#719).
+        let cap = b
+            .cost_cap
+            .as_ref()
+            .expect("the capped resume records what the limit did");
+        let stop = cap.checkpoint.as_ref().filter(|c| c.stopped);
+        if let Some(stage) = faults.limit_stops_before {
+            assert_eq!(
+                stop.map(|c| c.stopped_before.as_str()),
+                Some(stage),
+                "attempt B paused before {stage}: {cap:?}"
+            );
+        }
+        if faults.limit_stops_before == Some(STAGE_GROUP_REVIEW) {
+            // The resume did the rest of the finder and the fixes first.
+            assert!(
+                cap.not_run_passes.is_empty(),
+                "every pass before the group review ran: {:?}",
+                cap.not_run_passes
+            );
+            let stages: Vec<(&str, bool)> = cap
+                .not_run_stages
+                .iter()
+                .map(|s| (s.stage.as_str(), s.partial))
+                .collect();
+            assert_eq!(
+                stages,
+                [(STAGE_GROUP_REVIEW, false)],
+                "the group review is the one stage the limit left not started"
+            );
+            // The tool rows were in the set the group review was priced from (#719): the paused
+            // resume's internal export holds its report's rows, the group review priced every row
+            // of that report, and the fake ruff's rows are among them.
+            let b_inspection: Value =
+                serde_json::from_str(&zip_text(&export, "json/inspection.json")).unwrap();
+            assert_eq!(
+                b_inspection["findings"].as_array().map(Vec::len),
+                Some(b.findings_count),
+                "the paused resume's export holds every row of its report"
+            );
+            assert_eq!(
+                tool_rows(&b_inspection, "ruff"),
+                expected_tool,
+                "the fake ruff's findings are in the rows the group review was priced from"
+            );
+            let priced = stop.map_or(0.0, |c| c.new_estimate_usd.unwrap_or(0.0) - c.spent_usd);
+            eprintln!(
+                "[rehearsal:{}] attempt B priced the group review at ${priced:.4} from {} rows ({} \
+                 from the fake ruff)",
+                scale.name,
+                b.findings_count,
+                expected_tool.len()
+            );
+        }
         paid += paid_by(&b);
         let spent_in_b = (spend_after_b - spend_after_a) as f64 / 1e6;
         assert!(
@@ -1861,6 +1999,19 @@ pub async fn rehearse(scale: Scale, faults: Faults) -> CliRehearsal {
             scripted.len(),
             kept.display(),
             &missing[..missing.len().min(8)]
+        );
+    }
+
+    // The deterministic tool path (#719): every row the fake ruff reported reaches the export,
+    // and no other.
+    let ruff_rows = tool_rows(&inspection, "ruff");
+    if ruff_rows != expected_tool {
+        let kept = std::env::temp_dir().join(format!("rehearsal-{}-inspection.json", scale.name));
+        std::fs::write(&kept, &inspection_text).unwrap();
+        panic!(
+            "the fake ruff's findings do not reach the export as reported (it is kept at {}): \
+             in the export {ruff_rows:?}, reported {expected_tool:?}",
+            kept.display()
         );
     }
 

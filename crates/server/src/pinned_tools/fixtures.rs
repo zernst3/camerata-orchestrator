@@ -145,6 +145,31 @@ code="${sel%%,*}"
 printf '[{"code":"%s","filename":"%s/app.py","location":{"row":1,"column":1},"message":"fake ruff finding"}]\n' "$code" "$PWD"
 "#;
 
+/// A fake ruff that reports a fixed, seeded rate of findings (#719): of the `.py` files under the
+/// folder it runs in (`.git` left out), in byte order of their paths, the one at index `seed`
+/// and every `every`th after it get one finding each, of the first selected code at line 1.
+/// Deterministic: the same tree gives the same findings on every run and every machine.
+pub fn ruff_with_findings(every: usize, seed: usize) -> String {
+    assert!(every > 0, "a finding rate of one in zero files");
+    r#"#!/bin/sh
+echo "$PATH" >> "$0.runs"
+if [ "$1" = "--version" ]; then echo "ruff 0.17.5"; exit 0; fi
+sel=""; prev=""
+for a in "$@"; do if [ "$prev" = "--select" ]; then sel="$a"; fi; prev="$a"; done
+code="${sel%%,*}"
+find . -path ./.git -prune -o -type f -name '*.py' -print | sed 's|^\./||' | LC_ALL=C sort | \
+awk -v every=@EVERY@ -v seed=@SEED@ -v code="$code" -v dir="$PWD" '
+BEGIN { printf "["; n = 0 }
+(NR - 1) % every == seed % every {
+  if (n++) printf ",";
+  printf "{\"code\":\"%s\",\"filename\":\"%s/%s\",\"location\":{\"row\":1,\"column\":1},\"message\":\"fake ruff finding\"}", code, dir, $0
+}
+END { print "]" }'
+"#
+    .replace("@EVERY@", &every.to_string())
+    .replace("@SEED@", &seed.to_string())
+}
+
 /// The fake osv-scanner: answers `--version`; a scan reports no vulnerabilities.
 pub const FAKE_OSV: &str = r#"#!/bin/sh
 echo "$PATH" >> "$0.runs"
@@ -287,6 +312,12 @@ impl FakeTools {
             Artifact::Ruff,
             "#!/bin/sh\necho \"$PATH\" >> \"$0.runs\"\nif [ \"$1\" = \"--version\" ]; then echo \"ruff 0.17.5\"; exit 0; fi\necho '[]'\n",
         )
+    }
+
+    /// Fakes whose ruff reports a fixed, seeded rate of findings ([`ruff_with_findings`]): the
+    /// deterministic tool path runs with real rows, the same ones on every run (#719).
+    pub fn with_ruff_findings(every: usize, seed: usize) -> Self {
+        Self::with_tool_script(Artifact::Ruff, &ruff_with_findings(every, seed))
     }
 
     /// Fakes where osv-scanner is `script` (a test that needs it to report something).
@@ -532,4 +563,66 @@ pub fn replace_installed_program(tooling: &Path, artifact: Artifact, body: &str)
     )
     .expect("the hash record");
     entry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The seeded fake ruff picks its files by the documented rule, so a test can compute the
+    /// findings it will report from the tree alone (#719).
+    #[test]
+    fn the_seeded_fake_ruff_reports_the_files_its_rate_picks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for file in [
+            "src/b/z.py",
+            "src/a.py",
+            "a/m.py",
+            "top.py",
+            ".git/hook.py",
+            "notes.txt",
+        ] {
+            let at = root.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, "x = 1\n").unwrap();
+        }
+        let script = root.join("ruff.sh");
+        std::fs::write(&script, ruff_with_findings(2, 1)).unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .arg(&script)
+            .args(["check", "--select", "S101,S102", "."])
+            .current_dir(root)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        // In byte order: a/m.py, src/a.py, src/b/z.py, top.py; index 1 and every 2nd after it.
+        let picked: Vec<(String, String)> = rows
+            .iter()
+            .map(|r| {
+                let path = r["filename"].as_str().unwrap();
+                let rel = path.rsplit_once(&*root.to_string_lossy()).unwrap().1;
+                (r["code"].as_str().unwrap().to_string(), rel.to_string())
+            })
+            .collect();
+        assert_eq!(
+            picked,
+            [
+                ("S101".to_string(), "/src/a.py".to_string()),
+                ("S101".to_string(), "/top.py".to_string()),
+            ]
+        );
+        // A tree with no Python file: an empty list, which ruff's parser reads as no findings.
+        let empty = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .arg(&script)
+            .args(["check", "--select", "S101", "."])
+            .current_dir(empty.path())
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[]");
+    }
 }

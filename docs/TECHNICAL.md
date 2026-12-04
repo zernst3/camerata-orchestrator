@@ -6053,9 +6053,11 @@ inherits `NEXTEST_RUN_ID`), gets `<temp>/camerata-test-state/camerata` whenever 
 folder is outside the temp folder. Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an
 integration test, so under plain `cargo test` a spawned binary inherits no harness variable. There
 the guard is `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`: it checks each spawn of a
-built binary in a workspace test (`Command::new` of a built binary, or `assert_cmd`'s `cargo_bin`)
-and requires `CAMERATA_STATE_DIR` on that same command. A spawn of another program carries the
-comment `// not a Camerata binary`.
+built binary in a workspace test (`Command::new` of a built binary, the shared offline helper
+`camerata_test_env::offline_command` or `assert_cmd`'s `cargo_bin`) and requires
+`CAMERATA_STATE_DIR` on that same command. A spawn of another program carries the comment
+`// not a Camerata binary`. A spawn that leaves the folder unset on purpose carries the comment
+`// deliberately unsets the state folder` and an `env_remove` of the variable on the same command.
 
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the
@@ -9750,6 +9752,17 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     the export opens and agrees with the run. Each has a small size in the normal suite and a
     full size (about 200K lines) behind `--ignored` that prints wall time and peak memory and
     never asserts them.
+
+    The fake scan tools run the deterministic tool path with real rows: the fake ruff reports a
+    fixed, seeded rate of findings (`FakeTools::with_ruff_findings`: of a repository's `.py`
+    files in byte order, the second and every fourth after it), so every run reports the same
+    rows. Both rehearsals assert that exactly those rows reach the export. The command line
+    rehearsal also checks where its spend limit stop lands, by the stage the run records and
+    not by a message: the resume under the limit pauses before the group review (the cost
+    checkpoint's `stopped_before`, and the group review as the one stage not started), and the
+    row set that stop priced the group review from holds the tool rows. The app rehearsal's
+    stops are different (its limit pauses the first attempt, a credit error stops the second),
+    so it has no such check.
 
     **Parity.** The app rehearsal first runs the command line rehearsal at the same size, then
     compares the two client packages entry by entry: JSON field by field, the workbook's inner
