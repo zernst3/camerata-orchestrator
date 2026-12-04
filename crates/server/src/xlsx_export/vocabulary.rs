@@ -1540,7 +1540,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Also found at",
-        "Places an older version of the engine merged into this problem. It is empty for a current inspection, where every place is its own problem.",
+        "Other lines a Collapsed source of the same problem cited, and a note when the same credential name is also flagged elsewhere.",
         "All problems; Your conventions",
     ),
     e(
@@ -1669,7 +1669,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Row role",
-        "Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source). A report stored by an older version can also carry the roles Also found, Also affected and Also flagged here, which a current inspection never writes.",
+        "Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source).",
         "All source rows",
     ),
     e(

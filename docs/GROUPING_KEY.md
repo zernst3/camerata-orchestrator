@@ -33,7 +33,7 @@ uses when the two differ. One word names one thing (#614).
 | Place | place, `place:<id>` (`PlaceNode`) | the File and Line columns; every Places count |
 | Problem | the row that heads a place (the carrier) | All problems |
 | Also matches | a carried row | All problems |
-| Also found at | the places an older version merged into a row (`also_locations`); empty for a report the current engine made | All problems; Your conventions |
+| Also found at | other lines a Collapsed source cited (`flagged_by`) and the same-credential note; also the places an older version merged into a row (`also_locations`), which loading splits into rows | All problems; Your conventions |
 | Rule group | sub-group, `sub:<rule>/<n>` (`Subgroup`) | How problems were grouped |
 | Fix | cause, `fix:<id>` (`FixNode`) | Fix plan |
 | Task | `TaskFacts` | Tasks; the tickets file |
@@ -75,13 +75,6 @@ line, then one line for each source or place behind it, in this order:
 
 - **Primary:** the problem's own row, at its place.
 - **Collapsed source** (code: `flagged_by`): the same finding from a second source at the same spot.
-
-Three more roles exist only for a report stored by an older version, which folded the places of one
-problem into a single row (code: `also_locations`). Loading such a report splits those places back
-into rows of their own, so a current inspection never shows them: **Also found** (the same problem at
-another place), **Also affected** (a place that shows the effect but has no code of its own to change)
-and **Also flagged here** (another rule's row at a place already named). They are not part of the key
-a client reads today.
 
 ### Place
 

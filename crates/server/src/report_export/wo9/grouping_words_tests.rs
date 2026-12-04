@@ -151,10 +151,24 @@ fn no_checks_message_says_repository() {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("a source file reads");
+        // The item after `#[cfg(test)]` (a `mod tests { .. }` block, or `mod tests;`) is skipped
+        // by brace depth, and the scan carries on after it.
+        let mut after_cfg_test = false;
+        let mut depth: i32 = 0;
         for (i, line) in text.lines().enumerate() {
             let t = line.trim();
+            if after_cfg_test {
+                depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+                if depth <= 0 && (line.contains('}') || t.ends_with(';')) {
+                    after_cfg_test = false;
+                    depth = 0;
+                }
+                continue;
+            }
             if t.starts_with("#[cfg(test)]") {
-                break;
+                after_cfg_test = true;
+                depth = 0;
+                continue;
             }
             read_lines += 1;
             if t.starts_with("//")

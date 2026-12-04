@@ -272,7 +272,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Code seen | The lines of your code the problem was seen in. | All problems |
 | Decision so far | What a reviewer has already decided about the problem. | All problems; Needs a decision |
 | Why it is waiting | Why a reviewer must rule on the problem first. | Needs a decision |
-| Also found at | Places an older version of the engine merged into this problem. It is empty for a current inspection, where every place is its own problem. | All problems; Your conventions |
+| Also found at | Other lines a Collapsed source of the same problem cited, and a note when the same credential name is also flagged elsewhere. | All problems; Your conventions |
 | Why the severity changed | Why the severity is not the one the problem was first rated at. | All problems |
 | What we checked | The thing we looked for, in words. | Your conventions; Patterns across services |
 | What your code does | The convention your code follows, or the habits we saw when it follows none. | Your conventions |
@@ -297,7 +297,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Kind of gap | What sort of thing was not checked. | Not checked |
 | What | The rule, file or tool that was not checked. | Not checked |
 | Why | Why it was not checked. | Not checked |
-| Row role | Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source). A report stored by an older version can also carry the roles Also found, Also affected and Also flagged here, which a current inspection never writes. | All source rows |
+| Row role | Whether a source row is the Primary row of a problem or a row behind it: a Collapsed source (the same problem reported by a second source). | All source rows |
 | Found how many ways | How many source rows share this Row id. | All source rows |
 | Represented by | A link to the row that stands for this source row on the other sheets. | All source rows |
 | Shown on | The sheet that holds the row standing for this source row. | All source rows |
