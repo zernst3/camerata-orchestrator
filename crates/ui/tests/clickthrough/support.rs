@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,9 @@ fn workspace_root() -> PathBuf {
 
 /// How long a test waits for the page or a server before it gives up and says what it saw.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How many times a click is tried again when the app re-drew its target under it.
+const CLICK_RETRIES: usize = 3;
 
 // ── The binaries ──────────────────────────────────────────────────────────────────────────
 
@@ -179,14 +182,23 @@ type Log = Arc<Mutex<Vec<Req>>>;
 struct Proxy {
     port: u16,
     stop: Arc<AtomicBool>,
+    /// Requests sent up whose response has not started to come back. Zero means the liveview
+    /// build is not waiting on the server for anything.
+    inflight: Arc<AtomicUsize>,
 }
 
+/// A read the proxy holds back before it reaches the server (and the log): the path it ends with
+/// and how long to hold it. A test uses it to make a boot read land late on purpose.
+type Hold = Option<(String, Duration)>;
+
 impl Proxy {
-    fn start(upstream_port: u16, log: Log) -> Self {
+    fn start(upstream_port: u16, log: Log, hold: Hold) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("the proxy binds");
         let port = listener.local_addr().expect("an address").port();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = stop.clone();
+        let inflight = Arc::new(AtomicUsize::new(0));
+        let inflight_all = inflight.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop_flag.load(Ordering::SeqCst) {
@@ -201,15 +213,42 @@ impl Proxy {
                     continue;
                 };
                 let log = log.clone();
-                std::thread::spawn(move || pump_requests(client_up, upstream, &log));
+                let hold = hold.clone();
+                // One request is in flight per connection at a time (no pipelining): `waiting`
+                // is set when its head goes up and cleared by the first response bytes.
+                let waiting = Arc::new(AtomicBool::new(false));
+                let (waiting_up, inflight_up) = (waiting.clone(), inflight_all.clone());
+                let inflight_down = inflight_all.clone();
+                std::thread::spawn(move || {
+                    pump_requests(client_up, upstream, &log, &hold, &waiting_up, &inflight_up);
+                });
                 std::thread::spawn(move || {
                     let (mut from, mut to) = (upstream_down, client);
-                    let _ = std::io::copy(&mut from, &mut to);
+                    let mut chunk = [0u8; 16 * 1024];
+                    loop {
+                        let n = match from.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        if waiting.swap(false, Ordering::SeqCst) {
+                            inflight_down.fetch_sub(1, Ordering::SeqCst);
+                        }
+                        if to.write_all(&chunk[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    if waiting.swap(false, Ordering::SeqCst) {
+                        inflight_down.fetch_sub(1, Ordering::SeqCst);
+                    }
                     let _ = to.shutdown(std::net::Shutdown::Both);
                 });
             }
         });
-        Self { port, stop }
+        Self {
+            port,
+            stop,
+            inflight,
+        }
     }
 }
 
@@ -222,7 +261,14 @@ impl Drop for Proxy {
 }
 
 /// Copy client bytes to the server, logging each request head as it passes.
-fn pump_requests(mut client: TcpStream, mut upstream: TcpStream, log: &Log) {
+fn pump_requests(
+    mut client: TcpStream,
+    mut upstream: TcpStream,
+    log: &Log,
+    hold: &Hold,
+    waiting: &AtomicBool,
+    inflight: &AtomicUsize,
+) {
     let mut buf: Vec<u8> = Vec::new();
     let mut body_left = 0usize;
     let mut chunk = [0u8; 16 * 1024];
@@ -231,10 +277,9 @@ fn pump_requests(mut client: TcpStream, mut upstream: TcpStream, log: &Log) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
-        if upstream.write_all(&chunk[..n]).is_err() {
-            break;
-        }
         buf.extend_from_slice(&chunk[..n]);
+        // Heads parsed out of this chunk: logged (and the chunk sent up) only after any hold.
+        let mut heads: Vec<Req> = Vec::new();
         loop {
             if body_left > 0 {
                 let take = body_left.min(buf.len());
@@ -261,10 +306,22 @@ fn pump_requests(mut client: TcpStream, mut upstream: TcpStream, log: &Log) {
                 .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, v)| v.trim().parse().ok())
                 .unwrap_or(0);
-            log.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(Req { method, target });
+            heads.push(Req { method, target });
         }
+        if !heads.is_empty() && !waiting.swap(true, Ordering::SeqCst) {
+            inflight.fetch_add(1, Ordering::SeqCst);
+        }
+        if let Some((ends_with, delay)) = hold {
+            if heads.iter().any(|r| r.path().ends_with(ends_with.as_str())) {
+                std::thread::sleep(*delay);
+            }
+        }
+        if upstream.write_all(&chunk[..n]).is_err() {
+            break;
+        }
+        log.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(heads);
     }
     let _ = upstream.shutdown(std::net::Shutdown::Both);
 }
@@ -337,14 +394,21 @@ impl Stack {
     /// Seed `seed` into a fresh folder, start the server and the liveview build, and open the
     /// page in a new Chrome. Waits until the review shell has drawn its lane tabs.
     pub fn open(seed: Seed) -> Self {
-        Self::open_with(seed, |_| {})
+        Self::open_with(seed, None, |_| {})
+    }
+
+    /// The same, with the proxy holding every read whose path ends with `ends_with` for `delay`
+    /// before it reaches the server. It makes a boot read land late on purpose, so a test can show
+    /// that [`Self::open`] still waits for it.
+    pub fn open_holding(seed: Seed, ends_with: &str, delay: Duration) -> Self {
+        Self::open_with(seed, Some((ends_with.to_string(), delay)), |_| {})
     }
 
     /// The same, with the seeded project's inspections recording no commit: the inspection read
     /// a folder with no git history, so the app reads the working tree of whatever clone is
     /// linked. (With a commit recorded it reads that commit, and a changed file shows nothing.)
     pub fn open_without_commit(seed: Seed) -> Self {
-        Self::open_with(seed, |data_dir| {
+        Self::open_with(seed, None, |data_dir| {
             fn clear(v: &mut Value) {
                 match v {
                     Value::Object(o) => {
@@ -374,7 +438,7 @@ impl Stack {
         })
     }
 
-    fn open_with(seed: Seed, prepare: impl FnOnce(&Path)) -> Self {
+    fn open_with(seed: Seed, hold: Hold, prepare: impl FnOnce(&Path)) -> Self {
         let serial = serial();
         let (camerata, server_bin) = binaries();
         let work = tempfile::tempdir().expect("a work folder");
@@ -461,7 +525,7 @@ impl Stack {
 
         // The proxy, and the liveview build pointed at it.
         let log: Log = Arc::default();
-        let proxy = Proxy::start(server_port, log.clone());
+        let proxy = Proxy::start(server_port, log.clone(), hold);
         let lv_log = File::create(logs.path().join("liveview.log")).expect("a log file");
         let lv_err = File::create(logs.path().join("liveview.err")).expect("a log file");
         let lv_child = Command::new(liveview_binary())
@@ -538,20 +602,72 @@ impl Stack {
             _work: work,
             _serial: serial,
         };
-        stack.tab.navigate_to(&page).expect("the page loads");
-        stack.tab.wait_until_navigated().expect("the page loaded");
-        stack.install_helpers();
-        stack.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
+        stack.load_page();
         stack
+    }
+
+    /// Navigate to the page, then wait until it has drawn its lane tabs and has settled (see
+    /// [`Self::settle`]).
+    fn load_page(&self) {
+        let before = self.mark();
+        self.tab.navigate_to(&self.page).expect("the page loads");
+        self.tab.wait_until_navigated().expect("the page loaded");
+        self.install_helpers();
+        self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
+        self.settle(before);
+    }
+
+    /// Wait until the page's first reads have returned and it has drawn them. The lane tabs draw
+    /// before the tree read comes back, and a test that marks the request log (or clicks) right
+    /// after open would otherwise count the boot read as its own, or have the tab it is clicking
+    /// re-drawn under it. Settled means all of these held on three polls running:
+    ///  - the tree read made since `before` is in the log;
+    ///  - no request is waiting on the server (the proxy counts them);
+    ///  - the page shows none of its loading markers;
+    ///  - the log did not grow between polls.
+    ///
+    /// Three polls, not one, because a response landing and the app's next read (a page of sites
+    /// after the tree) are separated by a render with nothing in flight, so one quiet reading is
+    /// not proof. No single signal says the page is done: the reads are made by the liveview build,
+    /// not by the browser, so the proxy and the page's own markers are the two views we have.
+    fn settle(&self, before: usize) {
+        let start = Instant::now();
+        let mut quiet = 0;
+        let mut seen = usize::MAX;
+        loop {
+            let log = self.requests();
+            let tree_read = log
+                .iter()
+                .skip(before)
+                .any(|r| r.method == "GET" && r.path().ends_with("/review/tree"));
+            let idle = self._proxy.inflight.load(Ordering::SeqCst) == 0
+                && tree_read
+                && !self.js_bool("T.has('.review-loading, .sites-loading', '')");
+            if idle && log.len() == seen {
+                quiet += 1;
+                if quiet >= 3 {
+                    return;
+                }
+            } else {
+                quiet = 0;
+            }
+            seen = log.len();
+            if start.elapsed() > PATIENCE {
+                panic!(
+                    "timed out waiting for the page's first reads to settle ({} requests so far). The page said:\n{}\n--- liveview log ---\n{}",
+                    log.len(),
+                    self.page_text().chars().take(2500).collect::<String>(),
+                    read_log(self._logs.path(), "liveview.err")
+                );
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
     }
 
     /// Load the page again, as a reviewer who reloads the app would: everything on screen is
     /// read from the server again.
     pub fn reload(&self) {
-        self.tab.navigate_to(&self.page).expect("the page loads");
-        self.tab.wait_until_navigated().expect("the page loaded");
-        self.install_helpers();
-        self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
+        self.load_page();
     }
 
     /// The page's own helper functions (`T.*`), installed after every navigation.
@@ -625,42 +741,68 @@ impl Stack {
     // ── What the reviewer does ──
 
     /// A real mouse click on the first element matching `selector` whose text contains `text`
-    /// (any element when `text` is empty). Waits for the element first.
+    /// (any element when `text` is empty). Waits for the element first. A node the app re-drew
+    /// between the mark and the press is marked and clicked again (see [`Self::click_marked`]).
     pub fn click(&self, selector: &str, text: &str) {
-        self.wait_for(
-            &format!("{selector} {text:?} to click"),
+        self.click_with(selector, text, |_| {});
+    }
+
+    /// [`Self::click`], running `between` on the first try after the element is found and before
+    /// the press: the moment the app can re-draw it. For the test of the retry.
+    pub fn click_with(&self, selector: &str, text: &str, between: impl FnOnce(&Self)) {
+        self.click_marked(
+            &format!("{selector} {text:?}"),
             &format!("T.mark({}, {})", js_str(selector), js_str(text)),
+            between,
         );
-        // Let the page answer the focus (if the mark gave one) before the press.
-        std::thread::sleep(Duration::from_millis(120));
-        let el = self
-            .tab
-            .find_element("[data-t-click]")
-            .unwrap_or_else(|e| panic!("the marked element is gone: {e}"));
-        el.click()
-            .unwrap_or_else(|e| panic!("clicking {selector} {text:?} failed: {e}"));
-        self.js("T.unmark()");
     }
 
     /// A real click on `inner` inside the first `row` whose text contains `text`.
     pub fn click_in(&self, row: &str, text: &str, inner: &str) {
-        self.wait_for(
-            &format!("{inner} in {row} {text:?} to click"),
+        self.click_marked(
+            &format!("{inner} in {row} {text:?}"),
             &format!(
                 "T.markIn({}, {}, {})",
                 js_str(row),
                 js_str(text),
                 js_str(inner)
             ),
+            |_| {},
         );
-        std::thread::sleep(Duration::from_millis(120));
-        let el = self
-            .tab
-            .find_element("[data-t-click]")
-            .unwrap_or_else(|e| panic!("the marked element is gone: {e}"));
-        el.click()
-            .unwrap_or_else(|e| panic!("clicking {inner} in {row} {text:?} failed: {e}"));
-        self.js("T.unmark()");
+    }
+
+    /// Mark the target with `mark_expr` (waiting for it to exist), find the marked node and press
+    /// it. The app can re-draw the target between the find and the press, and Chrome then says
+    /// the node is detached: mark again and retry, at most [`CLICK_RETRIES`] times, then panic
+    /// with the first message. Any other failure panics at once.
+    fn click_marked(&self, what: &str, mark_expr: &str, between: impl FnOnce(&Self)) {
+        let mut between = Some(between);
+        let mut first_failure: Option<String> = None;
+        for attempt in 0..=CLICK_RETRIES {
+            self.wait_for(&format!("{what} to click"), mark_expr);
+            // Let the page answer the focus (if the mark gave one) before the press.
+            std::thread::sleep(Duration::from_millis(120));
+            let failure = match self.tab.find_element("[data-t-click]") {
+                Err(e) => format!("the marked element is gone: {e}"),
+                Ok(el) => {
+                    if let Some(hook) = between.take() {
+                        hook(self);
+                    }
+                    match el.click() {
+                        Ok(_) => {
+                            self.js("T.unmark()");
+                            return;
+                        }
+                        Err(e) => format!("clicking {what} failed: {e}"),
+                    }
+                }
+            };
+            let detached = failure.contains("detached") || failure.contains("is gone");
+            let first = first_failure.get_or_insert(failure);
+            if !detached || attempt == CLICK_RETRIES {
+                panic!("{first}");
+            }
+        }
     }
 
     /// Press one key (a name from the US keyboard layout: `ArrowDown`, `Enter`, `a`, `Escape`).
