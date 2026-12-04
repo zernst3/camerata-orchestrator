@@ -193,7 +193,13 @@ pub struct Found {
 }
 
 /// The AI surface map of one repository.
+///
+/// Reading one ([`AiInventory::from_json`], or any serde reader) refuses a map this build
+/// cannot trust: one written with a newer [`SCHEMA_VERSION`] or [`IDENTITY_VERSION`] than this
+/// build knows, or one holding an entry whose id was never assigned ("pending"). An older map
+/// loads; whether its ids can be matched with a new one is [`AiInventory::ids_comparable_with`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "AiInventoryWire")]
 pub struct AiInventory {
     /// [`SCHEMA_VERSION`] when the map was written.
     schema_version: u32,
@@ -272,6 +278,13 @@ impl AiInventory {
         &mut self.vector_stores
     }
 
+    /// Whether ids in this map and in `other` can be matched (the monthly AI surface diff,
+    /// #731): only when both were made by the same identity rule. Two maps of different
+    /// identity versions must be compared some other way, never by id.
+    pub fn ids_comparable_with(&self, other: &AiInventory) -> bool {
+        self.identity_version == other.identity_version
+    }
+
     /// The call site with this id.
     pub fn call_site(&self, id: &EntryId) -> Option<&CallSite> {
         self.call_sites.iter().find(|s| &s.id == id)
@@ -282,9 +295,64 @@ impl AiInventory {
         serde_json::to_string_pretty(self)
     }
 
-    /// Read a map written by [`AiInventory::to_json`].
+    /// Read a map written by [`AiInventory::to_json`]. Refuses a map from a newer build, or one
+    /// with an unassigned id (see [`AiInventory`]).
     pub fn from_json(text: &str) -> serde_json::Result<Self> {
         serde_json::from_str(text)
+    }
+}
+
+/// The map as written, before the checks [`AiInventory`] makes when it is read.
+#[derive(Deserialize)]
+struct AiInventoryWire {
+    schema_version: u32,
+    identity_version: u32,
+    call_sites: Vec<CallSite>,
+    vector_stores: Vec<VectorStore>,
+}
+
+/// Why a written map was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MapReadError {
+    #[error(
+        "the map was written with schema version {found}, newer than this build reads ({known})"
+    )]
+    NewerSchema { found: u32, known: u32 },
+    #[error(
+        "the map's ids follow identity rule version {found}, newer than this build knows ({known})"
+    )]
+    NewerIdentity { found: u32, known: u32 },
+    #[error("the map holds an entry whose id was never assigned (\"pending\")")]
+    PendingId,
+}
+
+impl TryFrom<AiInventoryWire> for AiInventory {
+    type Error = MapReadError;
+    fn try_from(wire: AiInventoryWire) -> Result<Self, Self::Error> {
+        if wire.schema_version > SCHEMA_VERSION {
+            return Err(MapReadError::NewerSchema {
+                found: wire.schema_version,
+                known: SCHEMA_VERSION,
+            });
+        }
+        if wire.identity_version > IDENTITY_VERSION {
+            return Err(MapReadError::NewerIdentity {
+                found: wire.identity_version,
+                known: IDENTITY_VERSION,
+            });
+        }
+        let pending = EntryId::pending();
+        let mut ids = (wire.call_sites.iter().map(CallSite::id))
+            .chain(wire.vector_stores.iter().map(VectorStore::id));
+        if ids.any(|id| *id == pending) {
+            return Err(MapReadError::PendingId);
+        }
+        Ok(AiInventory {
+            schema_version: wire.schema_version,
+            identity_version: wire.identity_version,
+            call_sites: wire.call_sites,
+            vector_stores: wire.vector_stores,
+        })
     }
 }
 

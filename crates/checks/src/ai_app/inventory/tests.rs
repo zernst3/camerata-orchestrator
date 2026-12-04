@@ -749,6 +749,70 @@ fn an_anonymous_function_is_a_named_segment_not_the_top_level() {
     assert_eq!(Scope::Module.display_text(), "module top level");
 }
 
+/// A newer build may have changed the shape or the identity rule, and a "pending" id means the
+/// map was never built: reading either as if it were fine would match the wrong entries.
+#[test]
+fn a_map_from_a_newer_build_or_with_an_unassigned_id_is_refused() {
+    let map = AiInventory::build(Found {
+        call_sites: vec![call("src/a.ts", 1, 1, &["f"])],
+        vector_stores: vec![VectorStore::new(loc("src/a.ts", 2, 1, &["f"]), "chromadb")],
+    });
+    let value: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
+    let edited = |pointer: &str, to: serde_json::Value| {
+        let mut copy = value.clone();
+        *copy.pointer_mut(pointer).unwrap() = to;
+        AiInventory::from_json(&copy.to_string())
+    };
+
+    let newer_schema = edited("/schema_version", serde_json::json!(SCHEMA_VERSION + 1));
+    let error = newer_schema.expect_err("a newer schema version must be refused");
+    assert!(
+        error.to_string().contains("schema version"),
+        "the error must say why: {error}"
+    );
+    let newer_identity = edited("/identity_version", serde_json::json!(IDENTITY_VERSION + 1));
+    let error = newer_identity.expect_err("a newer identity version must be refused");
+    assert!(
+        error.to_string().contains("identity"),
+        "the error must say why: {error}"
+    );
+    let pending = serde_json::json!("pending");
+    assert!(
+        edited("/call_sites/0/id", pending.clone()).is_err(),
+        "a call site with an unassigned id must be refused"
+    );
+    assert!(
+        edited("/vector_stores/0/id", pending).is_err(),
+        "a store with an unassigned id must be refused"
+    );
+
+    assert!(
+        edited("/schema_version", serde_json::json!(0)).is_ok(),
+        "an older schema version still loads"
+    );
+    assert!(
+        edited("/identity_version", serde_json::json!(0)).is_ok(),
+        "an older identity version still loads"
+    );
+}
+
+#[test]
+fn ids_are_comparable_only_between_maps_of_the_same_identity_version() {
+    let map = build(vec![call("src/a.ts", 1, 1, &["f"])]);
+    let json = map.to_json().unwrap();
+    let same = AiInventory::from_json(&json).unwrap();
+    assert!(map.ids_comparable_with(&same));
+
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    value["identity_version"] = serde_json::json!(IDENTITY_VERSION - 1);
+    let older = AiInventory::from_json(&value.to_string()).unwrap();
+    assert!(
+        !map.ids_comparable_with(&older),
+        "ids from an older identity rule must not be matched"
+    );
+    assert!(!older.ids_comparable_with(&map));
+}
+
 /// A fact added later inside a nested struct (the context, the limits, a prompt, a tool, an
 /// endpoint) must not stop an older map from loading: it reads as not extracted.
 #[test]
