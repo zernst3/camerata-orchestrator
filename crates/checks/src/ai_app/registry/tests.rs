@@ -4,7 +4,9 @@
 mod demo_slot;
 
 use super::*;
-use crate::ai_app::inventory::NOT_EXTRACTED;
+use crate::ai_app::inventory::{
+    CallSite, Language, Location, RepoPath, Scope, VectorStore, NOT_EXTRACTED,
+};
 use std::collections::BTreeSet;
 
 fn files(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -48,7 +50,7 @@ fn a_check_registers_itself_through_its_own_slot() {
         spec: "acme/demo",
         files: &files,
     };
-    let map = build_map(&repo, &extractors);
+    let map = build_map(&repo, &extractors).unwrap();
     let report = run_checks(&map, &repo, &checks);
 
     assert_eq!(report.violations.len(), 1, "{report:?}");
@@ -80,7 +82,7 @@ fn an_extractor_registers_itself_and_its_entries_get_ids_before_enriching() {
         spec: "acme/demo",
         files: &files,
     };
-    let map = build_map(&repo, &extractors);
+    let map = build_map(&repo, &extractors).unwrap();
     assert_eq!(map.call_sites().len(), 3);
     for site in map.call_sites() {
         assert!(site.id().as_str().starts_with("call-"), "{}", site.id());
@@ -105,7 +107,7 @@ fn an_empty_slot_registers_nothing() {
         spec: "acme/demo",
         files: &files,
     };
-    let map = build_map(&repo, &[]);
+    let map = build_map(&repo, &[]).unwrap();
     assert!(map.call_sites().is_empty());
     assert_eq!(run_checks(&map, &repo, &[]), AiCheckReport::default());
 }
@@ -122,7 +124,7 @@ fn check_order_never_changes_the_report() {
         issue: 0,
         register: demo_slot::register_extractor,
     }]);
-    let map = build_map(&repo, &extractors);
+    let map = build_map(&repo, &extractors).unwrap();
     let one = run_checks(
         &map,
         &repo,
@@ -136,7 +138,7 @@ fn check_order_never_changes_the_report() {
         spec: "acme/demo",
         files: &reversed_files,
     };
-    let other_map = build_map(&reversed_repo, &extractors);
+    let other_map = build_map(&reversed_repo, &extractors).unwrap();
     assert_eq!(map, other_map, "file order must not change the map");
     let two = run_checks(
         &other_map,
@@ -147,6 +149,75 @@ fn check_order_never_changes_the_report() {
         ],
     );
     assert_eq!(one, two);
+}
+
+/// An extractor that finds one store, then runs `act` on the built map while enriching.
+struct Misbehaving(fn(&mut AiInventory));
+
+impl AiExtractor for Misbehaving {
+    fn locate(&self, _repo: &RepoView<'_>, found: &mut Found) {
+        let at = Location {
+            file: RepoPath::new("src/chat.js").unwrap(),
+            line: 1,
+            column: 1,
+            scope: Scope::Module,
+        };
+        found
+            .vector_stores
+            .push(VectorStore::new(at, "acme-vectors"));
+    }
+
+    fn enrich(&self, _repo: &RepoView<'_>, map: &mut AiInventory) {
+        (self.0)(map)
+    }
+}
+
+/// `enrich` gets the entries as a mutable slice, so the type alone cannot stop an extractor
+/// replacing or reordering them. `build_map` checks, because the ids are the key a later
+/// inspection matches on.
+#[test]
+fn an_extractor_that_replaces_or_reorders_entries_while_enriching_is_refused() {
+    let files = demo_repo();
+    let repo = RepoView {
+        spec: "acme/demo",
+        files: &files,
+    };
+    let cases: [(&str, fn(&mut AiInventory)); 3] = [
+        ("replaced a call site", |map| {
+            let at = map.call_sites()[0].location().clone();
+            map.call_sites_mut()[0] = CallSite::new(at, Language::JavaScript, "acme-ai");
+        }),
+        ("swapped two call sites", |map| {
+            map.call_sites_mut().swap(0, 1)
+        }),
+        ("replaced a store", |map| {
+            let at = map.vector_stores()[0].location().clone();
+            map.vector_stores_mut()[0] = VectorStore::new(at, "acme-vectors");
+        }),
+    ];
+    for (what, act) in cases {
+        let extractors: Vec<Box<dyn AiExtractor>> = vec![
+            Box::new(demo_slot::DemoExtractor),
+            Box::new(Misbehaving(act)),
+        ];
+        let result = build_map(&repo, &extractors);
+        assert_eq!(
+            result.err(),
+            Some(MapBuildError::EntriesChanged { extractor: 1 }),
+            "{what} must be refused"
+        );
+    }
+
+    let fills_only: Vec<Box<dyn AiExtractor>> = vec![
+        Box::new(demo_slot::DemoExtractor),
+        Box::new(Misbehaving(|map| {
+            for site in map.call_sites_mut() {
+                site.library = "acme-ai-2".into();
+            }
+        })),
+    ];
+    let map = build_map(&repo, &fills_only).expect("filling sections is allowed");
+    assert!(map.call_sites().iter().all(|s| s.library == "acme-ai-2"));
 }
 
 /// The `.rs` files of one slot folder, without `mod.rs`.
@@ -204,6 +275,6 @@ fn the_shipped_slots_load_without_panicking() {
         spec: "acme/demo",
         files: &files,
     };
-    let map = build_map(&repo, &registered_extractors());
+    let map = build_map(&repo, &registered_extractors()).unwrap();
     let _ = run_checks(&map, &repo, &registered_checks());
 }

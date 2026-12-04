@@ -263,7 +263,9 @@ impl AiInventory {
     }
 
     /// The call sites, to fill their sections. Entries cannot be added or removed here, and a
-    /// call site's id and location cannot be changed.
+    /// call site's id and location have no setter. Replacing or reordering entries through the
+    /// slice is possible, so `build_map` (in `ai_app::registry`) checks after every extractor
+    /// and refuses a map where that happened.
     pub fn call_sites_mut(&mut self) -> &mut [CallSite] {
         &mut self.call_sites
     }
@@ -273,7 +275,7 @@ impl AiInventory {
         &self.vector_stores
     }
 
-    /// The vector stores, to fill their facts.
+    /// The vector stores, to fill their facts. Same rule as [`AiInventory::call_sites_mut`].
     pub fn vector_stores_mut(&mut self) -> &mut [VectorStore] {
         &mut self.vector_stores
     }

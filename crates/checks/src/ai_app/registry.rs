@@ -28,7 +28,7 @@
 
 use super::checks;
 use super::extractors;
-use super::inventory::{AiInventory, EntryId, Found, Reason};
+use super::inventory::{AiInventory, EntryId, Found, Location, Reason};
 use crate::arch_checker::{ArchViolation, RepoView};
 
 /// One extractor: finds things in the repository and records them in the map.
@@ -38,8 +38,9 @@ pub trait AiExtractor: Send + Sync {
         let _ = (repo, found);
     }
 
-    /// Fill sections of entries already in the map. Cannot add or remove entries, or change an
-    /// id. The default fills nothing.
+    /// Fill sections of entries already in the map. The slice cannot grow or shrink, and
+    /// [`build_map`] refuses the map if an extractor replaces or reorders entries, so an id or
+    /// a location never changes here. The default fills nothing.
     fn enrich(&self, repo: &RepoView<'_>, map: &mut AiInventory) {
         let _ = (repo, map);
     }
@@ -185,18 +186,57 @@ pub fn registered_checks() -> Vec<Box<dyn AiMapCheck>> {
     collect_checks(CHECK_SLOTS)
 }
 
+/// Why [`build_map`] refused to return a map.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MapBuildError {
+    /// An extractor replaced or reordered entries while enriching. The ids are the key a later
+    /// inspection matches on, so the map is refused rather than returned with wrong ids.
+    #[error(
+        "extractor {extractor} (0-based, in run order) replaced or reordered map entries while \
+         enriching; enrich may only fill sections"
+    )]
+    EntriesChanged { extractor: usize },
+}
+
 /// Build the map of one repository with `extractors`: locate, build (ids), enrich, normalize.
-pub fn build_map(repo: &RepoView<'_>, extractors: &[Box<dyn AiExtractor>]) -> AiInventory {
+///
+/// After each extractor's `enrich`, every entry must still be where it was, with the same id
+/// and location. `enrich` gets the entries as a mutable slice, so the type alone cannot stop
+/// an extractor replacing an entry (which would also leave a "pending" id) or swapping two;
+/// this check does, and refuses the map with [`MapBuildError::EntriesChanged`].
+pub fn build_map(
+    repo: &RepoView<'_>,
+    extractors: &[Box<dyn AiExtractor>],
+) -> Result<AiInventory, MapBuildError> {
     let mut found = Found::default();
     for extractor in extractors {
         extractor.locate(repo, &mut found);
     }
     let mut map = AiInventory::build(found);
-    for extractor in extractors {
+    let before = entry_keys(&map);
+    for (position, extractor) in extractors.iter().enumerate() {
         extractor.enrich(repo, &mut map);
+        if entry_keys(&map) != before {
+            return Err(MapBuildError::EntriesChanged {
+                extractor: position,
+            });
+        }
     }
     map.normalize();
-    map
+    Ok(map)
+}
+
+/// The id and location of every entry, call sites then stores, in map order.
+fn entry_keys(map: &AiInventory) -> Vec<(EntryId, Location)> {
+    let calls = map
+        .call_sites()
+        .iter()
+        .map(|s| (s.id().clone(), s.location().clone()));
+    let stores = map
+        .vector_stores()
+        .iter()
+        .map(|s| (s.id().clone(), s.location().clone()));
+    calls.chain(stores).collect()
 }
 
 /// Run `checks` over the map and merge their reports in a fixed order.
