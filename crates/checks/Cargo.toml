@@ -21,6 +21,9 @@ thiserror.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The AI surface map's stable entry ids (`ai_app::inventory::identity`): SHA-256 over the
+# documented identity fields. Already a workspace dependency.
+sha2 = { workspace = true }
 # Disk-headroom preflight guard before cargo builds (Decision: 2026-06-22_dogfood_disk_safety).
 fs2 = { workspace = true }
 # The build-artifact janitor's git reads (is a path ignored, which worktrees are registered) run
