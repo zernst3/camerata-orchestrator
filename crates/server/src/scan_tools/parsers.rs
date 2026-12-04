@@ -466,6 +466,10 @@ pub(super) fn preview_finding(
 /// A path that is already relative, or that is a synthetic placeholder like `"(repo)"`, or
 /// that lies outside `repo_root` (which [`is_in_repo_scope`] drops anyway) is returned
 /// unchanged — this function narrows paths, it never invents one.
+///
+/// Like [`is_in_repo_scope`], it compares real (canonical) paths when the plain prefix does not
+/// match: on macOS a tool reports `/private/var/...` for a root given as `/var/...`, and a row
+/// the scope check keeps must not then carry the auditor's absolute path into the report.
 pub fn repo_relative_path(repo_root: &Path, finding_path: &str) -> String {
     if finding_path.starts_with('(') {
         return finding_path.to_string();
@@ -474,12 +478,21 @@ pub fn repo_relative_path(repo_root: &Path, finding_path: &str) -> String {
     if !p.is_absolute() {
         return finding_path.replace('\\', "/");
     }
-    match p.strip_prefix(repo_root) {
-        Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+    let under = |path: &Path, root: &Path| {
+        path.strip_prefix(root)
+            .ok()
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+    };
+    let relative = under(p, repo_root).or_else(|| {
+        let root_c = repo_root.canonicalize().ok()?;
+        under(p, &root_c).or_else(|| under(&p.canonicalize().ok()?, &root_c))
+    });
+    match relative {
+        Some(rel) => rel,
         // Outside the repo: left alone deliberately. `is_in_repo_scope` is the component that
         // decides such a row has no business in the results; silently reshaping it here would
         // hide that decision from whoever reads the filter.
-        Err(_) => finding_path.replace('\\', "/"),
+        None => finding_path.replace('\\', "/"),
     }
 }
 
