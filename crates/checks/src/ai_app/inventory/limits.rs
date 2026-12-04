@@ -6,8 +6,9 @@ use super::fact::Fact;
 use super::identity::LineRef;
 use serde::{Deserialize, Serialize};
 
-/// The limits a call runs under.
+/// The limits a call runs under. A limit missing from an older map reads as not extracted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CallLimits {
     pub output_cap: Fact<Setting>,
     pub timeout: Fact<Setting>,

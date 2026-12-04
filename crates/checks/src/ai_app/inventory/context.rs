@@ -6,8 +6,10 @@ use super::fact::{Fact, Traced};
 use super::identity::LineRef;
 use serde::{Deserialize, Serialize};
 
-/// Where and on whose request a call runs.
+/// Where and on whose request a call runs. A fact missing from an older map reads as not
+/// extracted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CallContext {
     /// The runtime the call's file runs in.
     pub runtime: Fact<Runtime>,
@@ -37,6 +39,7 @@ pub struct Entrypoint {
     pub at: LineRef,
     /// Whether the endpoint checks who the caller is (a verified session or token, not only a
     /// client-supplied id) before the call.
+    #[serde(default)]
     pub caller_check: Fact<bool>,
 }
 

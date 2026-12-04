@@ -749,6 +749,57 @@ fn an_anonymous_function_is_a_named_segment_not_the_top_level() {
     assert_eq!(Scope::Module.display_text(), "module top level");
 }
 
+/// A fact added later inside a nested struct (the context, the limits, a prompt, a tool, an
+/// endpoint) must not stop an older map from loading: it reads as not extracted.
+#[test]
+fn a_map_written_before_a_nested_fact_existed_reads_it_as_not_extracted() {
+    let json = build(vec![filled_call()]).to_json().unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let site = &mut value["call_sites"][0];
+    let drop = |object: &mut serde_json::Value, key: &str| {
+        object.as_object_mut().unwrap().remove(key).unwrap();
+    };
+    drop(&mut site["context"], "runtime");
+    drop(&mut site["limits"], "timeout");
+    drop(
+        &mut site["context"]["entrypoint"]["items"][0],
+        "caller_check",
+    );
+    drop(&mut site["prompts"]["items"][0], "size");
+    drop(&mut site["prompts"]["items"][0], "includes_input");
+    drop(&mut site["tools"]["items"][0], "write_capable");
+
+    let older = AiInventory::from_json(&value.to_string()).expect("an older map must load");
+    let site = &older.call_sites()[0];
+    let unextracted = Some(NOT_EXTRACTED);
+    assert_eq!(
+        site.context.runtime.reason().map(Reason::as_str),
+        unextracted
+    );
+    assert_eq!(
+        site.limits.timeout.reason().map(Reason::as_str),
+        unextracted
+    );
+    let endpoint = &site.context.entrypoint.items[0];
+    assert_eq!(
+        endpoint.caller_check.reason().map(Reason::as_str),
+        unextracted
+    );
+    let prompt = &site.prompts.items[0];
+    assert_eq!(prompt.size.reason().map(Reason::as_str), unextracted);
+    assert_eq!(
+        prompt.includes_input.reason().map(Reason::as_str),
+        unextracted
+    );
+    let tool = &site.tools.items[0];
+    assert_eq!(tool.write_capable.reason().map(Reason::as_str), unextracted);
+    assert_eq!(
+        site.limits.output_cap,
+        filled_call().limits.output_cap,
+        "the facts the older map has are kept"
+    );
+}
+
 #[test]
 fn a_map_written_before_a_section_existed_reads_that_section_as_not_extracted() {
     let json = build(vec![call("src/a.ts", 1, 1, &["f"])])

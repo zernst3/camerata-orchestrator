@@ -62,9 +62,16 @@ pub use tools::{StoreAccess, ToolRef, VectorStore};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The version of the map's JSON shape. Bump it when a field is renamed or removed. Adding a
-/// section does not need a bump: an older reader ignores what it does not know, and a newer
-/// reader reads a missing section as not extracted (every section is `#[serde(default)]`).
+/// The version of the map's JSON shape.
+///
+/// Adding a fact needs no bump, at any depth, as long as it has a default and is marked
+/// `#[serde(default)]`: an older reader ignores a field it does not know, and a newer reader
+/// reads a field an older map lacks as not extracted. Every section of a call site is marked,
+/// [`CallContext`] and [`CallLimits`] are marked as a whole, and every [`Fact`] inside a prompt,
+/// a tool, an endpoint or a store is marked, so a new fact there follows the same rule.
+///
+/// Bump it when a field is renamed or removed, a field's type changes, a field without a
+/// default is added, or an enum gains a value: an older reader cannot read those.
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).

@@ -16,9 +16,11 @@ pub struct PromptRef {
     /// How the prompt is made.
     pub kind: PromptKind,
     /// A size class by character count (thresholds live with the extractor).
+    #[serde(default)]
     pub size: Fact<PromptSize>,
     /// Whether a value that traces to a request field, a user message or a database read is
     /// placed into the text (same function only).
+    #[serde(default)]
     pub includes_input: Fact<bool>,
 }
 

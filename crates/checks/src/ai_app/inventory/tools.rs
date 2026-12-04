@@ -15,6 +15,7 @@ pub struct ToolRef {
     pub defined_at: LineRef,
     /// Whether the tool can write data (a database write, a file write). A write-capable tool
     /// is one leg of a trust-boundary path (#728).
+    #[serde(default)]
     pub write_capable: Fact<bool>,
 }
 
