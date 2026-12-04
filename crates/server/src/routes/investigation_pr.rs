@@ -1038,6 +1038,10 @@ pub(crate) async fn uow_pr_resolve(
             .active()
             .map(|p| p.process_rule_config)
             .unwrap_or_default();
+        // #415: the run reads its project again before the push; a client engagement never
+        // pushes on its own.
+        let projects = state.projects.clone();
+        let project_id = state.projects.active().map(|p| p.id);
         // LIFECYCLE-1: register the abort handle so a Stop can reap a run blocked inside the
         // live agent subprocess (kill_on_drop). Cleared when the run finishes.
         let runs_for_clear = state.runs.clone();
@@ -1059,6 +1063,8 @@ pub(crate) async fn uow_pr_resolve(
                 grounding,
                 read_dirs,
                 vcs_config,
+                projects,
+                project_id,
             )
             .await;
             runs_for_clear.clear_abort(&rid_for_clear);

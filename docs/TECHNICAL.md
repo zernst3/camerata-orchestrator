@@ -8850,8 +8850,9 @@ are shared across worktrees off the same `.git`.
   empty payload on error, never an error response.
 - `POST /api/uow/:id/pr/comment { body }`.
 - `POST /api/uow/:id/pr/resolve` — a GATED run (governed agent resolves open
-  review comments + failing check names; server commits + pushes; same gate
-  machinery as the dev run).
+  review comments + failing check names; server commits, then pushes only as
+  `governed_push::governed_run_push` allows, see "Governed runs and the push"
+  below; same gate machinery as the dev run).
 
 PR discovery is idempotent via `resolve_pr_for_uow`: stored `pr_number` always
 wins; else head-branch search (`GET pulls?head={owner}:{branch}&state=all`)
@@ -8868,7 +8869,8 @@ See `docs/decisions/2026-06-22_per_uow_worktrees_and_pr_lifecycle.md`.
 - **Brownfield** (worktree `Some`): `execute_dev_implement_run` in
   `crates/server/src/dev_implement_run.rs` — implements the story by editing the
   existing repo in the UoW's git worktree. One governed agent; layer-2 bounce;
-  server commits and optionally pushes.
+  server commits, then pushes only as `governed_push::governed_run_push` allows
+  (see "Governed runs and the push" below).
 - **Greenfield** (worktree `None`): `execute_live_run` / `execute_live_run_tiered`
   — scaffolds a new app from a plan in a throwaway temp dir. Unchanged.
 
@@ -8882,6 +8884,34 @@ as `pr_resolve_run` and `update_branch_run`. `gated_write` is the only write pat
 `Task`/`Write`/`Bash`/`Edit`/`MultiEdit`/`NotebookEdit` are disallowed.
 
 See `docs/decisions/2026-06-22_brownfield_dev_run.md`.
+
+### Governed runs and the push
+
+Two governed runs end with a server commit in the UoW's worktree: the brownfield dev run
+(`dev_implement_run.rs`) and the PR-resolve run (`pr_resolve_run.rs`). Whether either then pushes
+the branch on its own is one decision, `governed_run_push` in `crates/server/src/governed_push.rs`
+(#415), which both runs reach through `push_unless_held` from their push steps
+(`publish_implementation`, `publish_resolution`), so the two cannot drift:
+
+- **Client engagement** (`Project::client_engagement`, the flag `dev_loop_client_lock_refusal`
+  reads): never pushes, whatever tokens are set. The run stops at the local commit, its trail and
+  the UoW history say the push waits for the operator, and it still ends AwaitingQa.
+- **Engagement kind unknown** (no active project, or the project was removed while the run
+  worked): fails closed, treated as a client engagement.
+- **Non-client project:** pushes with the GitHub token when one is set, exactly as before; with no
+  token the commit stays local.
+
+Each run reads its project again just before the push, through `governed_push::run_project`, so
+turning Client engagement on during a run still holds that run's push. The decision keys on the
+project active when the run started (its `project_id`), not on the repository being pushed, the
+same as the client-engagement lock. The push itself is `workspace::push_branch`, whose doc comment
+lists every caller; a test (`the_push_branch_doc_comment_states_what_the_code_does`) pins that list
+and the claim above. Two more pushes do not go through `push_branch`, and both are operator
+actions: `workspace::ship` (the Git settings ship step: push, then open a PR) and the onboarding
+governance branch force push in `workspace::apply_local` (`apply_local_and_push`, only
+`camerata/onboard-governance`). The approval record and the client restriction on the operator's
+push and pull request actions, including the guarded push to a client repository (only the exact
+commit the operator approved), are built in #408.
 
 ### Structured clarifications (auto-saved + resumable)
 
