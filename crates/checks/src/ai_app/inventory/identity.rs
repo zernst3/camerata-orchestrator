@@ -70,11 +70,11 @@ pub struct RepoPath(String);
 pub enum RepoPathError {
     #[error("the path is empty")]
     Empty,
-    #[error("the path is absolute; the map holds repository-relative paths only")]
+    #[error("the path is absolute; the map holds paths relative to the repo only")]
     Absolute,
-    #[error("the path leaves the repository through '..'")]
+    #[error("the path leaves the repo through '..'")]
     ParentSegment,
-    #[error("the path is not inside the repository root")]
+    #[error("the path is not inside the repo root")]
     OutsideRoot,
 }
 
