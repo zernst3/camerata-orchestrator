@@ -131,7 +131,15 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             })
         });
         let diagram_rows = diagram_len - rows.len();
-        assert!(diagram_rows > 1, "{name}: the diagram's Glossary rows");
+        assert_eq!(
+            diagram_rows,
+            // The heading, one row for each box, then the lines on rules and on the shape.
+            1 + crate::xlsx_export::vocabulary::key_terms_diagram()
+                .flatten(0)
+                .len()
+                + 2,
+            "{name}: the diagram's Glossary rows"
+        );
         let before_len = rows.len();
         rows.retain(|r| r[0] != serde_json::json!(["A", MODEL_STAGES]));
         assert_eq!(before_len - rows.len(), 2, "{name}: two Glossary rows");

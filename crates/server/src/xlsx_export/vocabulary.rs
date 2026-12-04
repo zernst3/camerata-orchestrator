@@ -1075,6 +1075,20 @@ pub const KEY_TERMS_DIAGRAM_SHAPE_LINE: &str = concat!(
     "."
 );
 
+/// The words that join the package's own counts under the diagram: "This report: 5 Tasks covering
+/// 5 Fixes. It has 6 problems in all, not counting dependency advisories." The counts themselves
+/// are `report_export::counts_prose::key_terms_diagram_line`'s.
+pub const KEY_TERMS_COUNTS_LEAD: &str = "This report:";
+/// Between the Tasks and the Fixes they cover.
+pub const KEY_TERMS_COUNTS_COVERING: &str = "covering";
+/// Before the problems: the second sentence of the counts.
+pub const KEY_TERMS_COUNTS_HAS: &str = "It has";
+/// After the problems: every one of them, in a Task or not.
+pub const KEY_TERMS_COUNTS_IN_ALL: &str = "in all";
+/// What the problems leave out. The count is the problems of the package: a dependency advisory
+/// is listed apart, and a row ruled out is no problem.
+pub const KEY_TERMS_COUNTS_NOT_COUNTING: &str = "not counting dependency advisories";
+
 /// How far the Glossary sheet sets a box of the diagram in under the box that holds it. Spaces, not
 /// a cell indent, because a spreadsheet program that drops cell formatting keeps them, so the
 /// nesting shows wherever the sheet is opened.

@@ -479,7 +479,9 @@
 
 #text(size: 9pt, style: "italic", fill: ink_faint)[#W.key_terms_intro]
 #v(6pt)
-#let key_term(entry) = block(breakable: false, above: 5pt, below: 5pt)[
+// More space above a term than between it and its own meaning, so each heading groups with the
+// meaning under it and not with the meaning above.
+#let key_term(entry) = block(breakable: false, above: 10pt, below: 2pt)[
   #text(weight: 600, fill: ink)[#entry.term] #linebreak()
   #text(size: 9.5pt)[#entry.meaning]
 ]
@@ -500,7 +502,7 @@
     } else if depth == 1 {
       0.75pt + ink_soft
     } else {
-      (paint: ink_faint, thickness: 0.6pt, dash: "dashed")
+      (paint: ink_soft, thickness: 0.8pt, dash: "dashed")
     }
     let inner = b.inside.map(c => diagram_box(c, depth + 1))
     block(

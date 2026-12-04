@@ -65,7 +65,7 @@ fn the_pdf_data_carries_the_diagram_counts_equal_to_the_cover() {
     assert_eq!(
         diagram["counts_line"],
         format!(
-            "This report: {} {} covering {} Fixes, and {} problems in all.",
+            "This report: {} {} covering {} Fixes. It has {} problems in all, not counting dependency advisories.",
             c.tasks.total,
             v::TASKS,
             c.fixes.to_do,
@@ -172,7 +172,7 @@ fn a_one_task_package_states_the_singular() {
     assert_eq!(report.counts.fixes.to_do, 1, "anti-vacuity");
     assert_eq!(report.counts.problems.total, 1, "anti-vacuity");
     let one = format!(
-        "This report: 1 {} covering 1 Fix, and 1 problem in all.",
+        "This report: 1 {} covering 1 Fix. It has 1 problem in all, not counting dependency advisories.",
         v::TASK
     );
     assert_eq!(pdf_diagram(&report)["counts_line"], one);
@@ -189,7 +189,7 @@ fn a_one_task_package_states_the_singular() {
             &crate::report_export::ReportCounts::default()
         ),
         format!(
-            "This report: 0 {} covering 0 Fixes, and 0 problems in all.",
+            "This report: 0 {} covering 0 Fixes. It has 0 problems in all, not counting dependency advisories.",
             v::TASKS
         ),
     );
@@ -206,7 +206,7 @@ fn the_gate_refuses_a_pdf_diagram_count_that_differs_from_the_cover() {
     report.key_terms_diagram.counts_line = report
         .key_terms_diagram
         .counts_line
-        .replacen("1 Fix,", "2 Fixes,", 1);
+        .replacen("1 Fix.", "2 Fixes.", 1);
     let problems = counts_problems(&entries, &report);
     let text = messages(&problems);
     assert!(
@@ -228,11 +228,11 @@ fn the_gate_refuses_a_glossary_diagram_count_that_differs_from_the_cover() {
     let (mut entries, report) = entries_of(package_for(scan_report()));
     let name = xlsx_name(&entries);
     let one = format!(
-        "This report: 1 {} covering 1 Fix, and 1 problem in all.",
+        "This report: 1 {} covering 1 Fix. It has 1 problem in all, not counting dependency advisories.",
         v::TASK
     );
     let two = format!(
-        "This report: 2 {} covering 1 Fix, and 1 problem in all.",
+        "This report: 2 {} covering 1 Fix. It has 1 problem in all, not counting dependency advisories.",
         v::TASKS
     );
     entries.insert(
@@ -273,6 +273,61 @@ fn the_gate_refuses_a_glossary_with_no_diagram() {
         problems.iter().any(|p| p.file == name
             && p.message.contains("has no")
             && p.message.contains(v::KEY_TERMS_DIAGRAM)),
+        "{}",
+        messages(&problems)
+    );
+}
+
+/// The sentence is also held to the recount by its own numbers, apart from the formatter that
+/// prints it: a formatter that read the wrong field would print and expect the same wrong number.
+const NUMBERS_PROBLEM: &str =
+    "the sentence states the numbers [1, 1, 7] and the counts give [1, 1, 1]";
+
+#[test]
+fn the_gate_reads_the_numbers_of_the_pdf_sentence_apart_from_the_formatter() {
+    let (entries, mut report) = entries_of(package_for(scan_report()));
+    assert_eq!(
+        (
+            report.counts.tasks.total,
+            report.counts.fixes.to_do,
+            report.counts.problems.total
+        ),
+        (1, 1, 1),
+        "anti-vacuity"
+    );
+    // Only the sentence carries a wrong number; the three counts beside it are right.
+    report.key_terms_diagram.counts_line =
+        report
+            .key_terms_diagram
+            .counts_line
+            .replacen("1 problem", "7 problems", 1);
+    let problems = counts_problems(&entries, &report);
+    assert!(
+        problems.iter().any(|p| p.file == "PDF data"
+            && p.location == "key_terms_diagram.counts_line"
+            && p.message.contains(NUMBERS_PROBLEM)),
+        "{}",
+        messages(&problems)
+    );
+}
+
+#[test]
+fn the_gate_reads_the_numbers_of_the_glossary_sentence_apart_from_the_formatter() {
+    let (mut entries, report) = entries_of(package_for(scan_report()));
+    let name = xlsx_name(&entries);
+    entries.insert(
+        name.clone(),
+        rewrite_xlsx_part(&entries[&name], "xl/sharedStrings.xml", |xml| {
+            assert!(xml.contains("1 problem in all"), "anti-vacuity");
+            xml.replace("1 problem in all", "7 problems in all")
+        }),
+    );
+    let problems = counts_problems(&entries, &report);
+    let location = format!("sheet \"{}\" {}", v::GLOSSARY, v::KEY_TERMS_DIAGRAM);
+    assert!(
+        problems.iter().any(|p| p.file == name
+            && p.location == location
+            && p.message.contains(NUMBERS_PROBLEM)),
         "{}",
         messages(&problems)
     );

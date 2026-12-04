@@ -320,17 +320,24 @@ pub(crate) fn cover_strip(c: &ReportCounts) -> String {
 }
 
 /// The package's own counts under the Key terms diagram (#743), the same in the PDF and on the
-/// Glossary sheet: "This report: 14 Tasks covering 31 Fixes, and 412 problems in all." The Tasks
-/// are the cover's, the Fixes are the Fixes to do (each is in exactly one Task) and the problems
-/// are every problem of the package. Problems that are accepted, or that sit beside a ruled out
-/// row, are in no Task, so the sentence says "in all" and not that the Tasks cover them.
+/// Glossary sheet: "This report: 14 Tasks covering 31 Fixes. It has 412 problems in all, not
+/// counting dependency advisories." The Tasks are the cover's, the Fixes are the Fixes to do (each
+/// is in exactly one Task) and the problems are every problem of the package: accepted, information
+/// only and needing a decision included, ruled out rows and dependency advisories not. Problems
+/// that are accepted, or that sit beside a ruled out row, are in no Task, so the sentence says "in
+/// all" and not that the Tasks cover them.
 pub(crate) fn key_terms_diagram_line(c: &ReportCounts) -> String {
     use crate::xlsx_export::vocabulary as v;
     format!(
-        "This report: {} covering {}, and {} in all.",
+        "{} {} {} {}. {} {} {}, {}.",
+        v::KEY_TERMS_COUNTS_LEAD,
         v::tasks_count(c.tasks.total),
-        noun(c.fixes.to_do, v::H_FIX, "Fixes"),
-        noun(c.problems.total, "problem", "problems"),
+        v::KEY_TERMS_COUNTS_COVERING,
+        noun(c.fixes.to_do, v::H_FIX, v::H_FIXES),
+        v::KEY_TERMS_COUNTS_HAS,
+        noun(c.problems.total, v::problems_word(1), v::problems_word(2)),
+        v::KEY_TERMS_COUNTS_IN_ALL,
+        v::KEY_TERMS_COUNTS_NOT_COUNTING,
     )
 }
 

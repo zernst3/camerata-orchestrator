@@ -521,6 +521,25 @@ fn integers_in(sentence: &str) -> Vec<u64> {
     out
 }
 
+/// The Key terms diagram's sentence read by its own numbers (#743), apart from the formatter that
+/// prints it: the integers in the sentence, in order, are the recount's Tasks, Fixes to do and
+/// problems. The sentence is also compared string for string with the one rebuilt by
+/// `key_terms_diagram_line`, but a formatter that read the wrong field would print and expect the
+/// same wrong number, so the numbers are held to the recount on their own.
+fn diagram_numbers_problem(printed: &str, want: &ReportCounts) -> Option<String> {
+    let wanted = [
+        want.tasks.total as u64,
+        want.fixes.to_do as u64,
+        want.problems.total as u64,
+    ];
+    let stated = integers_in(printed);
+    (stated != wanted).then(|| {
+        format!(
+            "the sentence states the numbers {stated:?} and the counts give {wanted:?} (Tasks, Fixes, problems)"
+        )
+    })
+}
+
 /// The column that is filled in every data row of a sheet (and never holds the note an empty
 /// sheet carries in its first column), found by its header name.
 fn key_header(sheet: &str) -> Option<&'static str> {
@@ -706,6 +725,13 @@ pub(super) fn counts_problems_with(
                 format!("the PDF data reads {printed:?} and the counts give {expected:?}"),
             ));
         }
+    }
+    if let Some(message) = diagram_numbers_problem(&report.key_terms_diagram.counts_line, want) {
+        problems.push(problem(
+            "PDF data",
+            "key_terms_diagram.counts_line",
+            message,
+        ));
     }
     for (name, printed, w) in [
         (
@@ -1084,17 +1110,20 @@ fn glossary_diagram_problems(xlsx: &[u8], xlsx_name: &str, want: &ReportCounts) 
         )],
         Some(row) => {
             let printed = row.get(1).cloned().unwrap_or_default();
-            if printed == expected {
-                Vec::new()
-            } else {
-                vec![problem(
+            let mut found = Vec::new();
+            if printed != expected {
+                found.push(problem(
                     xlsx_name,
                     &location,
                     format!(
                         "the Key terms diagram states {printed:?} and the counts give {expected:?}"
                     ),
-                )]
+                ));
             }
+            if let Some(message) = diagram_numbers_problem(&printed, want) {
+                found.push(problem(xlsx_name, &location, message));
+            }
+            found
         }
     }
 }
