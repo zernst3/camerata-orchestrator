@@ -88,6 +88,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-maintenance` | lib | Tier-2 standing post-publish ops agent (dependency upgrades, security patches, secret rotation). |
 | `camerata-deploy` | lib | Tier-2 BYO-infra publish: `DeployTarget` seam + local + Azure adapter. |
 | `camerata-linter-registry` | lib | Citation validator: canonical linter rule-id lists per tool, plus a corpus-scan report used to ground `mechanical` rules to real linter ids (`Verification::Grounded`). |
+| `camerata-ai-detect` | lib | Leaf crate: the deterministic AI detection of stack detection (#370, #723). Given one file's path and text it returns the AI evidence in it (`ai_signals`); the server re-exports its `AiSignal` and `AiSignalKind`. Depends only on `serde`, `serde_json` and `toml`, no `camerata-*` crate; its own crate so a mutation run rebuilds it alone instead of the server (see "AI detection" below). |
 | `camerata-secrets` | lib | Leaf crate: the one secret-shape detector and redactor shared by the gateway, the scan floor, the chat scrubber and the export release gate. No `camerata-*` dependencies. |
 | `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
@@ -111,7 +112,7 @@ version of the same graph.
 Read it bottom-up. `camerata-api-types` is the true floor: a pure-serde leaf with zero
 `camerata-*` dependencies, so `camerata-app-core`, `camerata-ui-core`, `camerata-llm` and
 `camerata-client` can all depend on it directly with no cycle between each other.
-`camerata-core`, `camerata-secrets` and the leaf utilities (`liveness`, `linter-registry`,
+`camerata-core`, `camerata-secrets`, `camerata-ai-detect` and the leaf utilities (`liveness`, `linter-registry`,
 `preview`, `deploy`, `maintenance`) also depend on nothing in the workspace. Adapters
 (`persistence`, `worktracker`) and capabilities (`agent`, `gateway`, `checks`, `intake`,
 `fleet`) build on the floor. `camerata-server` is the **composition root** that wires them
@@ -1844,7 +1845,21 @@ separates scan-coverage information from actual violations.
 `Finding` and `ProposedRule` are the output shapes. Both the deterministic and AI
 audit tiers emit the same shapes so the cockpit table renders them uniformly.
 
-### AI detection (`onboard/propose/ai_detect.rs`, #370 and #723)
+### AI detection (`crates/ai-detect`, #370 and #723)
+
+The detection itself is its own leaf crate, `camerata-ai-detect` (`crates/ai-detect`). It takes
+one file's path and text and returns the AI evidence in it (`ai_signals`) and says which files
+are dependency files it parses (`is_dependency_file`). It depends only on `serde`, `serde_json`
+and `toml`: no file system, network, clock, async runtime or other camerata crate. It is separate
+from the server for one reason: mutation testing. A mutant of code inside `camerata-server`
+rebuilds the whole server test binary (minutes per mutant, about 17 hours for this code), while a
+mutant of this crate rebuilds this crate alone (seconds), so the detection gets a full mutation run
+(docs/MUTATION_TESTING.md). The server calls it from `detect_frameworks` and
+`detect_stack_with_ai_manifests` in `onboard/propose.rs` and re-exports `AiSignal` and
+`AiSignalKind` from `onboard`, so the JSON shape and every caller are unchanged. The table-driven
+and edge tests live in the crate (`crates/ai-detect/src/tests/`); the server keeps the tests
+through `detect_stack`, the file reader and the audit (`ai_detect_tests.rs`,
+`ai_signal_tests.rs`, `ai_reader_tests.rs` and `tests/ai_manifest_audit_e2e.rs`).
 
 Stack detection sets one framework label, `AI app`, when a repo builds on a model API.
 `FRAMEWORK_DOMAINS` maps it to the `ai-app` domain, so the existing path
@@ -1883,7 +1898,7 @@ type the inspection does not read (`Pipfile`, `go.mod`, `Gemfile`, `build.sbt`, 
 `Directory.Packages.props`, `.csproj`, `.fsproj` and `.vbproj`; `is_admissible_text` in
 `onboard/files.rs` declines them, and `Pipfile`, `Gemfile`, `.props` and the three .NET project
 types are in `NOT_INSPECTED_TYPES`). The walk names each of those that AI detection parses
-(`propose::is_ai_dependency_file`, derived from the parser table in `ai_detect`) in
+(`propose::is_ai_dependency_file`, derived from the parser table in `camerata-ai-detect`) in
 `ExtractedRepo::ai_detection_only`: paths only, never a noise path, a file excluded by agreement
 or one over `MAX_FILE_BYTES`. Stack detection opens them (`files::read_for_ai_detection`, in the
 blocking task of `scan_repos` and `audit_repos` and in the grounding digest; never through a link)
@@ -1892,7 +1907,15 @@ and its signals, never a language or another framework. They are not inspected, 
 searched for secrets or sent to a model. They stay listed under Coverage as before. `camerata
 count` and the pre-start check never open them, so a repo with no AI library reads, bills and
 detects exactly what it did before (owner principle and #370 option 2, 2026-12-04).
-`ai_reader_tests.rs` runs the inspection setup's scan over a temp repo with each of these files.
+`ai_reader_tests.rs` runs the inspection setup's scan over a temp repo with each of these files,
+and `tests/ai_manifest_audit_e2e.rs` runs the real audit over a repo with an AI `Gemfile` (and
+one with an AI `go.mod`): the requests sent to the model and the billed lines are those of the same
+repo without the file, and Coverage is that of the same repo whose file names no AI library (the
+file is listed by name as not inspected either way, as before #370).
+Nothing from them reaches a model prompt in the audit: its calibration line about the repo's
+shape uses `detect_stack` over the files the audit holds, so it names the frameworks of the
+inspected files only (the report's stack does show `AI app`). The project grounding the in-project agents receive (`grounding::render_repo_digest`)
+reads the repo from disk and does name `AI app` from an unread file.
 
 Not detected, and to be named in the AI coverage statement (#725): a model reached through a proxy
 host this table does not list, a library imported in source with no dependency-file entry, a

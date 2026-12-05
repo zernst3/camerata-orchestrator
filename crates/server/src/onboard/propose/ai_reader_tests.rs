@@ -187,7 +187,7 @@ fn a_repo_with_no_ai_library_reads_counts_and_detects_exactly_what_it_did_before
             "src/Lib/Lib.fsproj",
         ]
     );
-    // The stack is the one the inspected files alone give: no AI app, and no framework the
+    // The stack is the one the inspected files alone give: no AI app and no framework the
     // manifests name (they are handed to AI detection only).
     let before = super::detect_stack("acme/app", &extracted.files);
     let after = scanned_stack(&files);
@@ -257,7 +257,8 @@ fn a_manifest_gone_linked_or_grown_past_the_limit_after_the_walk_is_left_out() {
 }
 
 /// Every dependency file AI detection parses is in a real inspection: read by the reader or named
-/// for AI detection only. The docs (`ai_detect.rs`, TECHNICAL.md) list the two groups.
+/// for AI detection only. The crate docs of `camerata-ai-detect` and TECHNICAL.md list the two
+/// groups.
 #[test]
 fn every_dependency_file_ai_detection_parses_reaches_it_in_a_real_inspection() {
     use crate::onboard::files::is_admissible_text;

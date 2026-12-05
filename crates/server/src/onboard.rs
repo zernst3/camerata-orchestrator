@@ -788,35 +788,10 @@ pub struct RepoStack {
     pub ai_signals: Vec<AiSignal>,
 }
 
-/// One piece of evidence that a repo builds on a model API, as stack detection found it
-/// (`propose::ai_detect`). The inspection setup turns these into the "Found in" line under the
-/// `AI app` chip.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AiSignal {
-    /// The repo-relative path of the file the evidence is in.
-    pub file: String,
-    /// What the file names: the library for a dependency (`openai`, `dev.langchain4j`), the
-    /// import specifier without its version for an import (`npm:openai`, `esm.sh/openai`), or the
-    /// host for a provider call (`api.openai.com`).
-    pub library: String,
-    pub kind: AiSignalKind,
-}
-
-/// The kind of an [`AiSignal`]. The order of the variants is the order the signals are listed.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub enum AiSignalKind {
-    /// A runtime (or peer or optional) dependency in a dependency file.
-    Dependency,
-    /// A dependency only for development (`devDependencies`, `[dev-packages]`, a Python
-    /// dependency group or Poetry group, `[dev-dependencies]`). It arms the family all the same
-    /// (owner default, 2026-11-27); the line says so.
-    DevDependency,
-    /// An `npm:`, `jsr:`, CDN or `deno.land/x` import specifier in source or a Deno config.
-    DenoImport,
-    /// A string literal in source naming a host from the reviewed provider table.
-    ProviderHost,
-}
+/// One piece of evidence that a repo builds on a model API, and its kind (#370, #723). Defined in
+/// the pure `camerata-ai-detect` crate, which stack detection calls for every file; re-exported
+/// here so the JSON shape of `RepoStack::ai_signals` and every caller stay the same.
+pub use camerata_ai_detect::{AiSignal, AiSignalKind};
 
 /// Real code-volume for one language (P6, 2026-09-29): non-blank source lines counted from the
 /// exact files the scan read, after the same noise-pruning `code_chars`/`files_excluded` already

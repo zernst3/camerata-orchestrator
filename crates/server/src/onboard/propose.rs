@@ -5,11 +5,8 @@ use super::{Finding, ProposedRule, RepoStack, RuleOptionView, RuleSourceView, AU
 
 use super::audit::title_for;
 
-mod ai_detect;
 #[cfg(test)]
 mod ai_detect_tests;
-#[cfg(test)]
-mod ai_edge_tests;
 #[cfg(test)]
 mod ai_reader_tests;
 #[cfg(test)]
@@ -267,9 +264,9 @@ fn detect_frameworks_and_ai(
     }
     // AI use (#370, #723): an AI library in a dependency file, a Deno import of a model SDK or a
     // string literal naming a model provider host. Parsed and matched exactly, never as a bare
-    // substring; see `ai_detect`. Arms the `ai-app` domain through `FRAMEWORK_DOMAINS`, and the
+    // substring; see the `camerata-ai-detect` crate. Arms the `ai-app` domain through `FRAMEWORK_DOMAINS`, and the
     // evidence goes to `RepoStack::ai_signals` for the inspection setup's "Found in" line.
-    let signals = ai_detect::ai_signals(path, file, content, &lc);
+    let signals = camerata_ai_detect::ai_signals(path, file, content, &lc);
     if !signals.is_empty() {
         add("AI app");
         ai.extend(signals);
@@ -356,10 +353,10 @@ fn detect_frameworks_and_ai(
 }
 
 /// Whether AI detection parses `path` as a dependency file (`package.json`, `Pipfile`, `go.mod`,
-/// a .NET project file and the rest; `ai_detect`). The file reader asks this for a file it does
+/// a .NET project file and the rest; `camerata_ai_detect`). The file reader asks this for a file it does
 /// not inspect, to name it in `ExtractedRepo::ai_detection_only` (#370).
 pub(crate) fn is_ai_dependency_file(path: &str) -> bool {
-    ai_detect::is_dependency_file(path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path))
+    camerata_ai_detect::is_dependency_file(path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path))
 }
 
 /// [`detect_stack`] over the files an inspection reads, plus the dependency files it does not
@@ -383,7 +380,8 @@ pub fn detect_stack_with_ai_manifests(
     }
     for (path, content) in ai_manifests {
         let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
-        let signals = ai_detect::ai_signals(path, file, content, &content.to_ascii_lowercase());
+        let signals =
+            camerata_ai_detect::ai_signals(path, file, content, &content.to_ascii_lowercase());
         if !signals.is_empty() {
             frameworks.insert("AI app".to_string());
             ai_signals.extend(signals);
@@ -587,7 +585,7 @@ const FRAMEWORK_DOMAINS: &[(&str, &[&str])] = &[
     ("Firebase", &["firebase"]),
     // ── AI ──────────────────────────────────────────────────────────────────────────────────
     // A model SDK, agent framework, vector store, Hugging Face or MCP library in a dependency
-    // file, a Deno import of one or a call to a model provider host (`ai_detect`). The `ai-app`
+    // file, a Deno import of one or a call to a model provider host (`camerata_ai_detect`). The `ai-app`
     // rules are about AI features in the client's own product code, so they apply to no other repo.
     ("AI app", &["ai-app"]),
     // ── Infrastructure-as-code → `iac` ──────────────────────────────────────────────────────

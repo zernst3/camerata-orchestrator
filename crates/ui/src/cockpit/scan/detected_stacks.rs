@@ -1,5 +1,5 @@
 //! The detected stack list on the inspection setup: one row per repo with its languages and
-//! frameworks, and for a repo that builds on a model API the **AI app** chip with the "Found in"
+//! frameworks; for a repo that builds on a model API, the **AI app** chip with the "Found in"
 //! line under it naming the evidence (#370, #723). The words come from
 //! `camerata_ui_core::scan::ai_app`.
 

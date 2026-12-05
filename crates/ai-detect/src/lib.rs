@@ -1,24 +1,32 @@
-//! Deterministic AI detection for stack detection (#370, #723): does this file show that the repo
-//! builds on a model API, and where?
+//! `camerata-ai-detect`: deterministic AI detection for stack detection (#370, #723). Does this
+//! file show that the repo builds on a model API, and where?
 //!
-//! Three kinds of evidence arm the `AI app` framework label (and so the `ai-app` domain). Each
-//! piece of evidence is returned as an [`AiSignal`] (file, library, kind), which `detect_stack`
-//! keeps in `RepoStack::ai_signals` for the "Found in" line of the inspection setup:
+//! A leaf crate with no camerata dependency, no file system, network, clock or async runtime: it
+//! gets one file's path and text and returns the evidence in it. It is its own crate so that a
+//! mutation run rebuilds this code alone instead of the whole server (docs/MUTATION_TESTING.md).
+//! The server's stack detection (`camerata_server::onboard::detect_stack`) calls [`ai_signals`]
+//! for every file it reads, sets the `AI app` framework label (and so the `ai-app` domain) when a
+//! file gives any signal and keeps the signals in `RepoStack::ai_signals` for the "Found in" line
+//! of the inspection setup. The server re-exports [`AiSignal`] and [`AiSignalKind`].
+//!
+//! Three kinds of evidence count. Each piece of evidence is returned as an [`AiSignal`] (file,
+//! library and kind):
 //!
 //! 1. **A dependency file names an AI library** (#370): model SDKs, agent frameworks, vector
 //!    stores, Hugging Face libraries and the MCP SDKs. Names are matched exactly (or by a stated
 //!    prefix) after the file is parsed, never as substrings, so `openai-notes`, a keyword, a
 //!    comment and a `[source] name` do not arm it. Every dependency file named here reaches this
-//!    module in a real inspection: the file reader admits `package.json`, `requirements*.txt`,
-//!    `pyproject.toml`, `Cargo.toml`, `pom.xml`, `build.gradle`, `build.gradle.kts` and
-//!    `deno.json`, and names the others (`Pipfile`, `go.mod`, `Gemfile`, `build.sbt`,
-//!    `deno.jsonc`, the .NET project files and `Directory.Packages.props`, which the inspection
-//!    does not read) in `ExtractedRepo::ai_detection_only`, which stack detection opens for this
-//!    module alone (`detect_stack_with_ai_manifests`; never inspected, billed or counted).
+//!    crate in a real inspection: the server's file reader admits `package.json`,
+//!    `requirements*.txt`, `pyproject.toml`, `Cargo.toml`, `pom.xml`, `build.gradle`,
+//!    `build.gradle.kts` and `deno.json`, and names the others (`Pipfile`, `go.mod`, `Gemfile`,
+//!    `build.sbt`, `deno.jsonc`, the .NET project files and `Directory.Packages.props`, which the
+//!    inspection does not read) in `ExtractedRepo::ai_detection_only`, which stack detection opens
+//!    for this crate alone (`detect_stack_with_ai_manifests`; never inspected, billed or counted).
+//!    [`is_dependency_file`] is how the reader knows which files those are.
 //! 2. **A Deno import names a model SDK** (#723): an `npm:`, `jsr:` or CDN URL specifier in
 //!    source, or in `deno.json` and import maps, where there is no `package.json` entry.
 //! 3. **Code calls a known model provider host** (#723): a string literal in source holds the host
-//!    of an API in [`PROVIDER_HOSTS`]. Comments and documentation never count.
+//!    of an API in the reviewed provider table. Comments and documentation never count.
 //!
 //! Every file counts, test files and fixtures included: a host in a test file and an AI library in
 //! a fixture's `package.json` both arm the family, because detection does not judge what a file is
@@ -26,18 +34,53 @@
 //! lockfile never arms it, and a Gradle version catalog is not read.
 //!
 //! Nothing here reads a model, the network or the clock: the same file always gives the same
-//! answer. A model reached through a proxy host this module cannot recognize is NOT detected;
-//! that gap belongs in the AI coverage statement.
+//! answer. A model reached through a proxy host this crate cannot recognize is NOT detected; that
+//! gap belongs in the AI coverage statement.
 
-use crate::onboard::{AiSignal, AiSignalKind};
+#![forbid(unsafe_code)]
 
-/// One library (or specifier, or host) found in a file, with its kind.
+use serde::{Deserialize, Serialize};
+
+#[cfg(test)]
+mod tests;
+
+/// One piece of evidence that a repo builds on a model API, as stack detection found it. The
+/// inspection setup turns these into the "Found in" line under the `AI app` chip.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AiSignal {
+    /// The repo-relative path of the file the evidence is in.
+    pub file: String,
+    /// What the file names: the library for a dependency (`openai` or `dev.langchain4j`), the
+    /// import specifier without its version for an import (`npm:openai` or `esm.sh/openai`) or
+    /// the host for a provider call (`api.openai.com`).
+    pub library: String,
+    pub kind: AiSignalKind,
+}
+
+/// The kind of an [`AiSignal`]. The order of the variants is the order the signals are listed.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum AiSignalKind {
+    /// A runtime (or peer or optional) dependency in a dependency file.
+    Dependency,
+    /// A dependency only for development (`devDependencies`, `[dev-packages]`, a Python
+    /// dependency group or Poetry group, `[dev-dependencies]`). It arms the family all the same
+    /// (owner default, 2026-11-27); the line says so.
+    DevDependency,
+    /// An `npm:`, `jsr:`, CDN or `deno.land/x` import specifier in source or a Deno config.
+    DenoImport,
+    /// A string literal in source naming a host from the reviewed provider table.
+    ProviderHost,
+}
+
+/// One library (or specifier or host) found in a file, with its kind.
 type Found = (String, AiSignalKind);
 
-/// Every piece of AI evidence in `file` (its basename, from `path`). `lc` is `content`
-/// lowercased, which the caller already computed for the other detectors. Empty when the file
-/// shows no AI use.
-pub(super) fn ai_signals(path: &str, file: &str, content: &str, lc: &str) -> Vec<AiSignal> {
+/// Every piece of AI evidence in the file at `path` (repo-relative). `file` is its basename and
+/// `lc` is `content` lowercased, which the server's stack detection already computed for its
+/// other detectors. Empty when the file shows no AI use. Signals come in the order the file gives
+/// them; the caller orders and deduplicates the whole repo's list.
+pub fn ai_signals(path: &str, file: &str, content: &str, lc: &str) -> Vec<AiSignal> {
     let found = match dependency_parser(file) {
         Some(parse) => parse(content, lc),
         None => match source_syntax(path) {
@@ -59,7 +102,7 @@ pub(super) fn ai_signals(path: &str, file: &str, content: &str, lc: &str) -> Vec
 type Parser = fn(&str, &str) -> Vec<Found>;
 
 /// The parser for the dependency file named `file` (a basename), or `None` for any other file.
-/// The one list of the dependency files this module reads: the file reader asks it, through
+/// The one list of the dependency files this crate reads: the file reader asks it, through
 /// [`is_dependency_file`], which files to name for AI detection.
 fn dependency_parser(file: &str) -> Option<Parser> {
     let parser: Parser = match file {
@@ -85,15 +128,15 @@ fn dependency_parser(file: &str) -> Option<Parser> {
     Some(parser)
 }
 
-/// Whether `file` (a basename) is a dependency file this module parses.
-pub(super) fn is_dependency_file(file: &str) -> bool {
+/// Whether `file` (a basename) is a dependency file this crate parses.
+pub fn is_dependency_file(file: &str) -> bool {
     dependency_parser(file).is_some()
 }
 
 // ── The reviewed lists ──────────────────────────────────────────────────────────────────────
 
 /// npm package names (exact). The same list serves `npm:`/`jsr:`/CDN specifiers in Deno code.
-pub(super) const NPM_EXACT: &[&str] = &[
+pub(crate) const NPM_EXACT: &[&str] = &[
     // Model SDKs.
     "openai",
     "@anthropic-ai/sdk",
@@ -118,19 +161,19 @@ pub(super) const NPM_EXACT: &[&str] = &[
 ];
 
 /// npm scopes whose every package counts.
-pub(super) const NPM_SCOPES: &[&str] = &["@langchain/", "@huggingface/"];
+pub(crate) const NPM_SCOPES: &[&str] = &["@langchain/", "@huggingface/"];
 
 /// JSR package names (exact) that differ from the npm name of the same SDK. A `jsr:` specifier
 /// arms when its name is here or is a scoped name from the npm lists (JSR names are always
 /// scoped; the SDKs that publish to both under one scope, such as `@anthropic-ai/sdk` and the
 /// `@langchain/` packages, keep the npm name).
-pub(super) const JSR_PACKAGES: &[&str] = &[
+pub(crate) const JSR_PACKAGES: &[&str] = &[
     // OpenAI's official Deno and JSR package (the npm package is `openai`).
     "@openai/openai",
 ];
 
 /// Python distribution names, normalized (lowercase, `-` for `_` and `.`), exact.
-pub(super) const PYTHON_EXACT: &[&str] = &[
+pub(crate) const PYTHON_EXACT: &[&str] = &[
     "openai",
     "anthropic",
     "google-generativeai",
@@ -153,10 +196,10 @@ pub(super) const PYTHON_EXACT: &[&str] = &[
 ];
 
 /// Python name prefixes: `langchain-openai`, `llama-index-core`, `autogen-ext` and the like.
-pub(super) const PYTHON_PREFIXES: &[&str] = &["langchain-", "llama-index-", "autogen-"];
+pub(crate) const PYTHON_PREFIXES: &[&str] = &["langchain-", "llama-index-", "autogen-"];
 
 /// Go module paths. A require line arms when its path equals one of these or sits below it.
-pub(super) const GO_MODULES: &[&str] = &[
+pub(crate) const GO_MODULES: &[&str] = &[
     "github.com/openai/openai-go",
     "github.com/sashabaranov/go-openai",
     "github.com/anthropics/anthropic-sdk-go",
@@ -172,7 +215,7 @@ pub(super) const GO_MODULES: &[&str] = &[
 ];
 
 /// Cargo crate names (exact, with `_` read as `-`).
-pub(super) const CRATES: &[&str] = &[
+pub(crate) const CRATES: &[&str] = &[
     "async-openai",
     "openai-api-rs",
     "anthropic",
@@ -192,7 +235,7 @@ pub(super) const CRATES: &[&str] = &[
 
 /// JVM coordinates: `(groupId, artifactId prefix)`. An empty artifact prefix means the whole
 /// group counts.
-pub(super) const JVM_COORDINATES: &[(&str, &str)] = &[
+pub(crate) const JVM_COORDINATES: &[(&str, &str)] = &[
     ("com.openai", ""),
     ("com.anthropic", ""),
     ("dev.langchain4j", ""),
@@ -209,7 +252,7 @@ pub(super) const JVM_COORDINATES: &[(&str, &str)] = &[
 
 /// NuGet package ids (lowercase). A reference arms when its id equals one of these or sits
 /// below it (`microsoft.semantickernel.connectors.openai` is below `microsoft.semantickernel`).
-pub(super) const NUGET_PACKAGES: &[&str] = &[
+pub(crate) const NUGET_PACKAGES: &[&str] = &[
     "openai",
     "azure.ai.openai",
     "anthropic",
@@ -228,7 +271,7 @@ pub(super) const NUGET_PACKAGES: &[&str] = &[
 ];
 
 /// RubyGems names (exact).
-pub(super) const GEMS: &[&str] = &[
+pub(crate) const GEMS: &[&str] = &[
     "ruby-openai",
     "openai",
     "anthropic",
@@ -661,7 +704,7 @@ fn package_of(path: &str) -> &str {
 }
 
 /// CDNs that serve npm packages by URL, as the URL prefix before the package name.
-pub(super) const NPM_CDNS: &[&str] = &[
+pub(crate) const NPM_CDNS: &[&str] = &[
     "https://esm.sh/",
     "https://cdn.esm.sh/",
     "https://cdn.skypack.dev/",
@@ -805,10 +848,8 @@ fn source_syntax(path: &str) -> Option<Syntax> {
 
 /// The index of the first `needle` in `bytes` at or after `from`.
 fn find_bytes(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    if from > bytes.len() {
-        return None;
-    }
-    bytes[from..]
+    bytes
+        .get(from..)?
         .windows(needle.len())
         .position(|w| w == needle)
         .map(|at| from + at)
@@ -885,7 +926,7 @@ fn take_string(src: &str, at: usize, quote: u8, out: &mut Vec<String>) -> usize 
 
 /// How a [`PROVIDER_HOSTS`] needle must sit in a string to count.
 #[derive(Clone, Copy)]
-pub(super) enum HostMatch {
+pub(crate) enum HostMatch {
     /// The whole host (a path after it is fine): `api.openai.com`.
     Exact,
     /// One or more labels, then this suffix: `my-resource` + `.openai.azure.com`.
@@ -898,7 +939,7 @@ pub(super) enum HostMatch {
 /// documentation as its source. A host here means a string literal naming it is a call site for
 /// a model API. A provider reached only through a proxy host is not in this table and is not
 /// detected.
-pub(super) const PROVIDER_HOSTS: &[(&str, HostMatch, &str)] = &[
+pub(crate) const PROVIDER_HOSTS: &[(&str, HostMatch, &str)] = &[
     (
         "api.openai.com",
         HostMatch::Exact,

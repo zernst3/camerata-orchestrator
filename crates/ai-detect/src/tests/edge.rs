@@ -1,19 +1,11 @@
 //! Edge cases of AI detection (#370, #723) found by the round 2 mutation run: each pins a
-//! behavior a changed operator or a dropped branch in `ai_detect` would break, through
-//! `detect_stack` like every other detection test.
+//! behavior a changed operator or a dropped branch would break, through [`crate::ai_signals`]
+//! like every other detection test in this crate.
 
-use super::detect_stack;
-use crate::onboard::{AiSignal, AiSignalKind};
+use super::signals;
+use crate::{AiSignal, AiSignalKind};
 
 use AiSignalKind::{DenoImport, Dependency, ProviderHost};
-
-fn signals(pairs: &[(&str, &str)]) -> Vec<AiSignal> {
-    let files: Vec<(String, String)> = pairs
-        .iter()
-        .map(|(p, c)| (p.to_string(), c.to_string()))
-        .collect();
-    detect_stack("acme/app", &files).ai_signals
-}
 
 fn one(path: &str, library: &str, kind: AiSignalKind) -> Vec<AiSignal> {
     vec![AiSignal {
@@ -230,4 +222,68 @@ fn a_commented_go_require_and_an_option_line_in_requirements_do_not_arm() {
     assert!(signals(&[("go.mod", go_mod)]).is_empty());
     let reqs = "-r openai.txt\n--extra-index-url https://example.org/openai\n-e .\n";
     assert!(signals(&[("requirements.txt", reqs)]).is_empty());
+}
+
+// ── The round 3 mutation run (the crate's own run, 2026-12-04) ──────────────────────────────
+
+#[test]
+fn an_xml_comment_is_removed_exactly_from_its_opener_to_its_closer() {
+    // The text on both sides of the comment is joined with nothing of the comment left between.
+    let pom = "<dependency><groupId>dev.lang<!-- split -->chain4j</groupId></dependency>";
+    assert_eq!(
+        signals(&[("pom.xml", pom)]),
+        one("pom.xml", "dev.langchain4j", Dependency)
+    );
+}
+
+#[test]
+fn a_gradle_block_comment_is_removed_exactly_from_its_opener_to_its_closer() {
+    let gradle = "implementation(\"com.open/* x */ai:openai-java:1.0\")\n";
+    assert_eq!(
+        signals(&[("build.gradle", gradle)]),
+        one("build.gradle", "com.openai", Dependency)
+    );
+}
+
+#[test]
+fn code_right_after_a_block_comment_is_read_from_the_first_byte_after_it() {
+    // A quote just before the closer stays inside the comment.
+    let quote_inside = format!("/* a\" */ const u = \"{HOST}\";\n");
+    assert_eq!(signals(&[("src/a.ts", &quote_inside)]), host_in("src/a.ts"));
+    // A string starting a few bytes after the closer is read whole.
+    let string_after = format!("x; /* c */ f(\"{HOST}\");\n");
+    assert_eq!(signals(&[("src/a.ts", &string_after)]), host_in("src/a.ts"));
+}
+
+#[test]
+fn a_lone_lifetime_does_not_open_a_string_that_swallows_a_comment() {
+    let code = format!("fn f(x: &'static str) {{}} // see \"{HOST}\"\n");
+    assert!(signals(&[("src/lib.rs", &code)]).is_empty());
+}
+
+#[test]
+fn scanning_resumes_right_after_an_escaped_character_literal() {
+    let code = format!("char a[] = {{'\\n','\"'}}; char *u = \"{HOST}\";\n");
+    assert_eq!(signals(&[("src/a.c", &code)]), host_in("src/a.c"));
+}
+
+#[test]
+fn an_escape_skips_exactly_one_character_even_at_the_start_of_the_file() {
+    let code = format!("\"\\\"\" + \"{HOST}\";\n");
+    assert_eq!(signals(&[("src/a.ts", &code)]), host_in("src/a.ts"));
+}
+
+#[test]
+fn a_file_that_ends_inside_a_string_or_a_character_literal_is_still_read() {
+    // A file cut off mid-edit: an unterminated template string, or a character escape with no
+    // closing quote. The host before it is still found, and the scan ends.
+    for tail in ["const t = `open", "char c = '\\"] {
+        let code = format!("const u = \"{HOST}\";\n{tail}");
+        let path = if tail.starts_with("char") {
+            "src/a.c"
+        } else {
+            "src/a.ts"
+        };
+        assert_eq!(signals(&[(path, &code)]), host_in(path), "{tail}");
+    }
 }
