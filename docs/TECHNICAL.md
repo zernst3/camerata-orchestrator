@@ -5857,6 +5857,21 @@ node.
 
 ---
 
+### The detail's undo bar and Reapply (#779)
+
+`crates/ui/src/cockpit/site_detail.rs`. **Reapply** on a stale decision posts a new decision with the
+stale record's state and reason (`reapply_decision_request` in `crates/ui-core/src/edits.rs`). The
+stale record reaches the row whole from the server (`stale_decision`, built by `decision_by_id` in
+`crates/server/src/review_view/rows.rs`), and the button is drawn only when the row carries it, so
+the reason the request carries is always the record's own. The undo bar after an edit, a merge or a
+Reapply sits above the fields. When its five second window closes it is drawn spent (`undo_banner`:
+its words stay, its button is disabled and hidden) instead of being removed, and it is dropped only
+when the cursor moves to another site (`keeps_undo_on_site_change`, called from `DetailCtl::reset`).
+Removing it moved everything under it up by its height: a press aimed at a stale decision's Reapply
+could land on **Confirmed** and record the row as Confirmed with no reason. The click-through
+`the_undo_window_closing_does_not_move_the_pane_under_the_pointer` pins the decision buttons'
+position across the close.
+
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
 > Added 2026-11-18. Source: `crates/cli/src/main.rs` (the clap definitions and their help text) and

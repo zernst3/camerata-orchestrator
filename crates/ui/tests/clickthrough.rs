@@ -1140,6 +1140,62 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
     stack.assert_no_model_calls();
 }
 
+/// A live undo bar in the detail: its window is still open.
+const LIVE_UNDO: &str = "T.count('.site-detail-undo .pane-undo-btn:not([disabled])')";
+
+/// #779: the undo window closing never moves the pane under the pointer. The bar sits above the
+/// fields; when it went away, the Reapply a reviewer was pressing moved up by its height and the
+/// press landed on Confirmed, which saved the row as Confirmed with no reason. The closed bar now
+/// keeps its place, with no live button, until the pane moves to another site.
+#[test]
+fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Moved);
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    let (decided, edited) = (moved_place(&model, "sql-03"), moved_place(&model, "sql-04"));
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    let top_of_confirmed = |stack: &Stack| {
+        stack.js(
+            "T.find('.site-detail-actions .pane-dispose', 'Confirmed').getBoundingClientRect().top",
+        )
+    };
+
+    // Reapply the stale edit: the undo bar is live above the fields.
+    stack.click(".site-row .col-loc", &edited);
+    stack.wait_for("the stale edit", "T.count('.site-detail-stale') === 1");
+    stack.click(".site-detail-stale .site-detail-line-action", "Reapply");
+    stack.wait_for("the live undo bar", &format!("{LIVE_UNDO} === 1"));
+    let before = top_of_confirmed(&stack);
+
+    // The window closes: nothing below the bar moves, and the bar still says what was done.
+    stack.wait_for("the undo window to close", &format!("{LIVE_UNDO} === 0"));
+    assert_eq!(
+        top_of_confirmed(&stack),
+        before,
+        "the decision buttons moved when the undo window closed"
+    );
+    assert!(
+        stack.text(".site-detail-undo").contains("Edit reapplied."),
+        "{}",
+        stack.text(".site-detail-undo")
+    );
+
+    // Another site: the closed bar is gone from its pane.
+    stack.click(".site-row .col-loc", &decided);
+    stack.wait_for(
+        "the stale decision",
+        "T.count('.site-detail-decision .site-detail-line-action') === 2",
+    );
+    assert_eq!(stack.js("T.count('.site-detail-undo')"), 0);
+    stack.assert_no_model_calls();
+}
+
 /// The place of a fixture site in the moved variant's second run.
 fn moved_place(model: &Model, id: &str) -> String {
     let moved: Value = serde_json::from_str(
