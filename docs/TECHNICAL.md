@@ -1018,9 +1018,12 @@ network the download future never resolved, hanging every onboarding scan and ev
 test that exercised `audit_repos`. The fix: `connect_timeout(5s)` + `timeout(30s)`
 on the client; the `go install` fallback is bounded at 60 s; the `osv-scanner`
 subprocess itself is bounded at 120 s. The app's 60 s limit for one repository's dependency
-scan (`run_dep_audit_bounded`) starts after osv-scanner is provisioned and started once
-(`first_start`, `--version`): on macOS the first start of a program just written to disk waits
-for the system's one-time check of it, and that wait belongs to provisioning, not to the scan.
+scan (`run_dep_audit_bounded`) starts after osv-scanner is provisioned. A fresh install of
+osv-scanner ends with one start of the new binary (`ToolEnv::ensure_osv_scanner`, `--version`,
+capped at 120 s), once per install and never once per scan: on macOS the first start of a
+program just written to disk waits for the system's one-time check of it, and that wait belongs
+to provisioning, not to the scan. A fresh binary that does not answer is a provisioning failure,
+which stops the run.
 On timeout, `run_dep_audit_with_tooling`
 returns an empty findings list with a `CoverageNote` — fail-soft, not a hang.
 (`CAMERATA_DISABLE_DEP_AUDIT` provides a test-isolation escape hatch; never set it
@@ -2302,7 +2305,8 @@ argument helpers (`partition_eslint_selectors`, `eslint_args`, `eslint_args_igno
 `symlinks_under`, `keep_selected_eslint_findings`); `scan_tools/languages.rs` holds the stack gate
 (`languages_from_files`, `tool_languages_present`); `scan_tools/parsers.rs` turns tool output into
 findings (`parse_sarif`, `parse_eslint_json`, `parse_ruff_json`, `parse_clippy_json`,
-`preview_finding`, `repo_relative_path`, `is_in_repo_scope`; both compare the repository root and
+`preview_finding`, `repo_relative_path`, `is_in_repo_scope`; `repo_relative_path` and
+`is_in_repo_scope` compare the repository root and
 a tool's path through their real paths when the plain prefix does not match, since on macOS a
 tool reports `/private/var/...` for a root given as `/var/...`); and `scan_tools/invoke.rs` runs the
 tools (`run_one_tool`, `ruff_args`, `semgrep_args`, `clippy_args`, the client-tooling notes and

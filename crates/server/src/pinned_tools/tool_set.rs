@@ -369,7 +369,7 @@ async fn provision_component(env: &ToolEnv, c: Component) -> Result<(), Provisio
         Component::Ruff => env.ensure(Artifact::Ruff).await.map(drop),
         Component::Node => env.ensure(Artifact::Node).await.map(drop),
         Component::Python => env.ensure(Artifact::Python).await.map(drop),
-        Component::OsvScanner => env.ensure(Artifact::OsvScanner).await.map(drop),
+        Component::OsvScanner => env.ensure_osv_scanner().await.map(drop),
         Component::Typst => env.ensure(Artifact::Typst).await.map(drop),
         Component::EslintPackages => {
             let node = env.ensure_node().await?;
