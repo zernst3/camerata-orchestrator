@@ -9806,7 +9806,9 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   every nav tab, Inspection setup and live run, results, review shell, Settings) against the real
   router in the test's process, with `with_app_run_model` and `with_agent_factory_override` in
   scope around every request, so an inspection started by a click runs on the zero-token
-  rehearsal's recorded judgments (the shared kit above) and makes no model call. A story adds its
+  rehearsal's recorded judgments (the shared kit above) and makes no model call. Its provider
+  clients find the harness's own refusing proxy and no provider key, so a call that went around the
+  seams fails `assert_no_model_calls` instead of being refused unseen. A story adds its
   own seed and screen from its own test file; `docs/UI_TESTING.md` (Tier 4) says how. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 

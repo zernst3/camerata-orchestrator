@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
-use super::support::{Screen, Seed, Stack};
+use super::support::{post_json, Screen, Seed, Stack};
 
 /// The Inspection tab: the setup screen of an inspection, where a project with nothing onboarded
 /// lands.
@@ -142,5 +142,21 @@ fn the_whole_app_opens_every_tab_and_a_zero_token_inspection_lands_on_review() {
         "the recorded judgments did not answer the finder and the batch passes: the inspection ran \
          on something else"
     );
+    stack.assert_no_model_calls();
+}
+
+#[test]
+#[should_panic(expected = "a model provider was asked for something")]
+fn the_no_model_call_check_fails_when_the_app_reaches_a_provider() {
+    let stack = Stack::open_app(Seed::Inspect);
+    // The Refresh models button beside the Anthropic key reads the provider's model list: a real
+    // call to the provider, made with the seed's made-up key. The harness's proxy refuses it, so
+    // nothing reaches the usage meter, and the check must still fail.
+    let (status, body) = post_json(
+        &format!("{}/api/models/registry/refresh/anthropic", stack.server),
+        &json!({}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"attempted\":true"), "{body}");
     stack.assert_no_model_calls();
 }

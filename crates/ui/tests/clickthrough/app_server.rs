@@ -17,14 +17,19 @@
 //!
 //! The rehearsal kit is the command line's (`crates/cli/tests/rehearsal`), shared, not copied.
 //! Here it plays no fault: no 429 burst, no slow batch, no credit error. Nothing reaches a network
-//! (every provider client finds a closed proxy) and no keychain is read; the scripted replies never
-//! reach the app's usage meter, so `assert_no_model_calls` still means "no model was called".
+//! and no keychain is read. The developer's provider keys are taken out of the environment, and
+//! every provider client finds the harness's own proxy ([`Refusals`]), which refuses each
+//! connection and keeps what it asked for. The usage meter alone cannot show a call that bypassed
+//! the seams, because a refused call never succeeds; `assert_no_model_calls` also checks that the
+//! proxy saw nothing.
 
 use std::collections::{BTreeSet, HashMap};
+use std::io::Read;
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use axum07::extract::{Request, State};
 use axum07::middleware::{self, Next};
@@ -72,6 +77,69 @@ async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) 
     .await
 }
 
+/// The proxy every provider client of an in-process server is pointed at. It refuses each
+/// connection and keeps its first line (`CONNECT api.anthropic.com:443 HTTP/1.1`), so a model call
+/// that bypassed the seams is seen, not just refused.
+///
+/// One for the whole test process: a client the server keeps in a static reads the proxy from the
+/// environment once, so every in-process server of the process must name the same port.
+pub struct Refusals {
+    pub port: u16,
+    seen: Mutex<Vec<String>>,
+}
+
+impl Refusals {
+    /// The process's one proxy, started on first use.
+    pub fn shared() -> &'static Refusals {
+        static SHARED: OnceLock<&'static Refusals> = OnceLock::new();
+        SHARED.get_or_init(|| {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("the refusing proxy binds");
+            let refusals: &'static Refusals = Box::leak(Box::new(Refusals {
+                port: listener.local_addr().expect("an address").port(),
+                seen: Mutex::new(Vec::new()),
+            }));
+            std::thread::Builder::new()
+                .name("refusing-proxy".into())
+                .spawn(move || {
+                    for stream in listener.incoming() {
+                        let Ok(mut stream) = stream else { continue };
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut head = [0u8; 512];
+                        let n = stream.read(&mut head).unwrap_or(0);
+                        let first = String::from_utf8_lossy(&head[..n])
+                            .lines()
+                            .next()
+                            .unwrap_or("(nothing sent)")
+                            .to_string();
+                        refusals.lock().push(first);
+                        // Dropped unanswered: the client sees the connection closed.
+                    }
+                })
+                .expect("the refusing proxy's thread starts");
+            refusals
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// How many connections it has refused so far.
+    pub fn count(&self) -> usize {
+        self.lock().len()
+    }
+
+    /// The first line of every connection refused from `from` on.
+    pub fn since(&self, from: usize) -> Vec<String> {
+        self.lock().iter().skip(from).cloned().collect()
+    }
+}
+
+/// The hosts a model call goes to, as a proxied connection names them.
+const MODEL_HOSTS: [&str; 3] = ["api.anthropic.com", "openrouter.ai", "api.openai.com"];
+
 /// The router on a free port of 127.0.0.1, on its own runtime, until dropped.
 pub struct AppServer {
     pub port: u16,
@@ -79,9 +147,12 @@ pub struct AppServer {
     pub finder: Arc<Shared>,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
+    /// The refusing proxy's count when this server started, and when its stack had opened.
+    refused_at_start: usize,
+    refused_at_open: AtomicUsize,
     runtime: Option<tokio::runtime::Runtime>,
     _tools: FakeTools,
-    /// The zero-token environment, restored when the server goes.
+    /// The zero-token environment, restored (last set, first restored) when the server goes.
     _env: Vec<EnvGuard>,
 }
 
@@ -97,6 +168,18 @@ impl AppServer {
         env.push(EnvGuard::set("CAMERATA_DATA_DIR", data_dir));
         env.push(EnvGuard::set("NO_PROXY", "127.0.0.1,localhost"));
         env.push(EnvGuard::set("no_proxy", "127.0.0.1,localhost"));
+        // The proxy is the harness's own, which keeps what a provider client asked for, and no
+        // provider key of the developer's is in reach (`start_server_process` does the same for
+        // the server as a process).
+        let refusals = Refusals::shared();
+        let proxy = format!("http://127.0.0.1:{}", refusals.port);
+        for var in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+            env.push(EnvGuard::set(var, &proxy));
+        }
+        for key in ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"] {
+            env.push(EnvGuard::remove(key));
+        }
+        let refused_at_start = refusals.count();
 
         let spend = Arc::new(Spend::default());
         let finder = Arc::new(Shared {
@@ -159,10 +242,37 @@ impl AppServer {
             port,
             finder,
             batches,
+            refused_at_start,
+            refused_at_open: AtomicUsize::new(refused_at_start),
             runtime: Some(runtime),
             _tools: tools,
             _env: env,
         }
+    }
+}
+
+impl AppServer {
+    /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the
+    /// seed's. (Saving a provider key in the seed makes the app read that provider's model list.)
+    pub fn opened(&self) {
+        self.refused_at_open
+            .store(Refusals::shared().count(), Ordering::SeqCst);
+    }
+
+    /// What model providers were asked for after the stack opened, and before it, during the
+    /// seed. Other hosts the app reaches (GitHub) are refused too, but they are not model calls.
+    pub fn provider_connections(&self) -> (Vec<String>, Vec<String>) {
+        let refusals = Refusals::shared();
+        let open = self.refused_at_open.load(Ordering::SeqCst);
+        let mut seed = refusals.since(self.refused_at_start);
+        seed.truncate(open - self.refused_at_start);
+        let models = |lines: Vec<String>| -> Vec<String> {
+            lines
+                .into_iter()
+                .filter(|line| MODEL_HOSTS.iter().any(|host| line.contains(host)))
+                .collect()
+        };
+        (models(refusals.since(open)), models(seed))
     }
 }
 
@@ -171,6 +281,10 @@ impl Drop for AppServer {
         // Every task (the server, an inspection still running) is dropped with the runtime.
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_background();
+        }
+        // A variable set twice is restored in the reverse order, to the value it had before.
+        while let Some(guard) = self._env.pop() {
+            drop(guard);
         }
     }
 }

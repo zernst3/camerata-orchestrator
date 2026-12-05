@@ -603,8 +603,8 @@ pub struct Stack {
     /// What the liveview build asked of the server, oldest first.
     log: Log,
     pub tab: Arc<Tab>,
-    // Drop order matters: the tab and browser first, then the processes, then the proxy, and the
-    // watchdog last, once everything it watches is gone.
+    // Drop order matters: the tab and browser first, then the processes and the proxy. The
+    // watchdog goes last, once everything it watches is gone.
     _browser: Browser,
     _liveview: Killed,
     _proxy: Proxy,
@@ -866,6 +866,9 @@ impl Stack {
             _serial: serial,
         };
         stack.load_page();
+        if let Server::InProcess(server) = &stack._server {
+            server.opened();
+        }
         stack
     }
 
@@ -1113,18 +1116,30 @@ impl Stack {
                     if let Some(hook) = between.take() {
                         hook(self);
                     }
-                    match el.click() {
+                    match el.click().map(|_| self.press_verdict()) {
                         // The press is real mouse input at the target's middle: whatever is under
-                        // the pointer then gets it. When the page moved between the find and the
-                        // press (a scroll, a re-draw), the target never had it: press again.
-                        Ok(_) if self.press_landed() => {
+                        // the pointer then gets it. The target had it, or the copy the app re-drew
+                        // in its place did: done, and never pressed again (a second press would
+                        // export or start twice).
+                        Ok(verdict) if verdict == "landed" => {
                             self.js("T.unmark()");
                             return;
                         }
-                        Ok(_) => (
+                        // Another control had it: the app may have acted on it, so the test is
+                        // no longer where it thinks it is.
+                        Ok(verdict) if verdict.starts_with("stray:") => panic!(
+                            "the press on {what} landed on {}, a control that acts: the app may \
+                             have acted on it, so the test cannot go on",
+                            &verdict["stray:".len()..]
+                        ),
+                        // The page moved between the find and the press and something inert had
+                        // it (or nothing did): the target never had it, so press again.
+                        Ok(verdict) => (
                             format!(
                                 "the press on {what} landed on {} instead",
-                                self.js_string("T.pressedElsewhere()")
+                                verdict
+                                    .strip_prefix("inert:")
+                                    .unwrap_or("nothing (no click reached the page)")
                             ),
                             true,
                         ),
@@ -1146,15 +1161,15 @@ impl Stack {
         }
     }
 
-    /// Whether the marked target had the last press (its click listener, set by the mark, ran).
-    fn press_landed(&self) -> bool {
+    /// Where the last press went ([`HELPERS_JS`]'s `T.verdict`): the press is dispatched by the
+    /// time Chrome answers, but the page's listeners are read in a later call, so this waits up
+    /// to [`PRESS_LANDS`] for a press to be recorded at all.
+    fn press_verdict(&self) -> String {
         let start = Instant::now();
         loop {
-            if self.js_bool("window.T.pressed === true") {
-                return true;
-            }
-            if start.elapsed() > PRESS_LANDS {
-                return false;
+            let verdict = self.js_string("T.verdict()");
+            if verdict != "none" || start.elapsed() > PRESS_LANDS {
+                return verdict;
             }
             std::thread::sleep(Duration::from_millis(40));
         }
@@ -1293,7 +1308,10 @@ impl Stack {
             .collect()
     }
 
-    /// The seeded server made no model call: its usage meter is still at zero.
+    /// The seeded server made no model call: its usage meter is still at zero. In a whole-app
+    /// stack, also no model provider was asked anything once the stack had opened: a call that went
+    /// around the recorded judgments is refused at the harness's proxy, so it never reaches the
+    /// meter, and the proxy is where it shows.
     pub fn assert_no_model_calls(&self) {
         let usage = get_json(&format!("{}/api/usage", self.server));
         assert_eq!(usage["calls"], json!(0), "a model was called: {usage}");
@@ -1302,6 +1320,14 @@ impl Stack {
             json!(0),
             "tokens were spent: {usage}"
         );
+        if let Server::InProcess(server) = &self._server {
+            let (after_open, during_seed) = server.provider_connections();
+            assert!(
+                after_open.is_empty(),
+                "a model provider was asked for something after the stack opened: {after_open:?} \
+                 (during the seed: {during_seed:?})"
+            );
+        }
     }
 
     /// The platform's record of what the app asked of the OS, oldest first.
@@ -1554,25 +1580,57 @@ window.T = {
     (e) => !text || (e.textContent || '').includes(text)),
   has: (sel, text) => !!window.T.find(sel, text),
   text: (sel) => { const e = document.querySelector(sel); return e ? e.innerText : ''; },
-  // Tag `e` as the target of the next press, and listen for the press reaching it (or anything
-  // inside it). `T.pressed` says whether it did; `T.pressedElsewhere()` names what had it instead.
+  // What a press can act on. A press that lands on one of these (other than the target or a
+  // region holding it) may have made the app do something.
+  INTERACTIVE: 'button, a[href], input, select, textarea, label, summary, [role=button], ' +
+    '[role=tab], [role=link], [role=menuitem], [role=checkbox], [role=option], ' +
+    '[tabindex]:not([tabindex="-1"])',
+  // What makes a control the same control to a reviewer: its kind, role, label and route.
+  sig: (e) => !e || !e.tagName ? '' : [e.tagName, e.getAttribute('role') || '',
+    e.getAttribute('aria-label') || (e.textContent || '').trim(), e.getAttribute('href') || '',
+    typeof e.className === 'string' ? e.className.trim() : ''].join('|'),
+  describe: (t) => !t || !t.tagName ? 'nothing' : t.tagName.toLowerCase() + (t.id ? '#' + t.id : '') +
+    (typeof t.className === 'string' && t.className.trim()
+      ? '.' + t.className.trim().split(/\s+/).join('.') : ''),
+  // Tag `e` as the target of the next press and listen for the press. The target's own listener
+  // says whether it had the press; the page's records where any press landed, so a press on a
+  // copy the app re-drew in its place counts, and a press on another control is named.
   arm: (e) => {
-    window.T.pressed = false;
-    window.T.elsewhere = '';
+    const T = window.T;
+    T.pressed = false;
+    T.lastClick = null;
+    T.lastPath = [];
+    T.lastControl = null;
+    T.target = e;
+    T.targetSig = T.sig(e);
+    T.targetAncestors = [];
+    for (let a = e.parentElement; a; a = a.parentElement) T.targetAncestors.push(a);
+    T.armed = new AbortController();
     e.setAttribute('data-t-click', '1');
-    e.addEventListener('click', () => { window.T.pressed = true; }, { capture: true, once: true });
-    if (!window.T.watching) {
-      window.T.watching = true;
+    e.addEventListener('click', () => { T.pressed = true; },
+      { capture: true, signal: T.armed.signal });
+    if (!T.watching) {
+      T.watching = true;
       document.addEventListener('click', (ev) => {
         const t = ev.target;
-        if (t && t.closest && !t.closest('[data-t-click]')) {
-          window.T.elsewhere = t.tagName.toLowerCase() + (t.id ? '#' + t.id : '') +
-            (t.className && typeof t.className === 'string' ? '.' + t.className.trim().split(/\s+/).join('.') : '');
-        }
+        T.lastClick = t;
+        T.lastPath = ev.composedPath().filter((n) => n && n.tagName).map((n) => T.sig(n));
+        T.lastControl = t && t.closest ? t.closest(T.INTERACTIVE) : null;
       }, { capture: true });
     }
   },
-  pressedElsewhere: () => window.T.elsewhere || 'nothing (no click reached the page)',
+  // Where the last press went: `landed` (the target, or the copy the app re-drew in its place),
+  // `stray:<what>` (another control), `inert:<what>` (something that does not act) or `none`.
+  verdict: () => {
+    const T = window.T;
+    if (T.pressed) return 'landed';
+    if (!T.lastClick) return 'none';
+    if (T.target && !T.target.isConnected && T.lastPath.includes(T.targetSig)) return 'landed';
+    if (T.lastControl && !T.targetAncestors.includes(T.lastControl)) {
+      return 'stray:' + T.describe(T.lastControl);
+    }
+    return 'inert:' + T.describe(T.lastClick);
+  },
   mark: (sel, text) => {
     window.T.unmark();
     const e = window.T.find(sel, text);
@@ -1610,7 +1668,10 @@ window.T = {
     if (region && document.activeElement !== region) region.focus();
     return true;
   },
-  unmark: () => { document.querySelectorAll('[data-t-click]').forEach((e) => e.removeAttribute('data-t-click')); },
+  unmark: () => {
+    if (window.T.armed) { window.T.armed.abort(); window.T.armed = null; }
+    document.querySelectorAll('[data-t-click]').forEach((e) => e.removeAttribute('data-t-click'));
+  },
   focus: (sel, text) => {
     const e = window.T.find(sel, text);
     if (!e) return false;

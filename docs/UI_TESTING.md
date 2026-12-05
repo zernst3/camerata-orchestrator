@@ -151,7 +151,7 @@ liveview build of the app in front of it (`camerata-ui liveview`: the real compo
 browser on 127.0.0.1) and a headless Google Chrome on the page, then clicks and types like a person
 and reads what the screen and the server's own files say. A request-logging proxy sits between the
 liveview build and the server, so a test can assert the requests a click sent. A missing Chrome
-fails the test; it never skips. Every test ends with `assert_no_model_calls`.
+fails the test; it never skips. A test that could reach a model ends with `assert_no_model_calls`.
 
 Two mounts:
 
@@ -166,9 +166,13 @@ Two mounts:
   scope around every request: when a test clicks **Start inspection**, the job runs on the recorded
   judgments of the zero-token rehearsal (#568, the shared kit in `crates/cli/tests/rehearsal`). The
   finder's turns go to the real API transport over the rehearsal's scripted wire, every other pass
-  to its scripted model behind a fake Message Batches API. Nothing reaches a network and the
-  scripted replies never reach the usage meter, so `assert_no_model_calls` holds through a whole
-  inspection. `full_app.rs` is the smoke test: open Projects, open the seeded project, click every
+  to its scripted model behind a fake Message Batches API. The scripted replies never reach the
+  usage meter, and the developer's provider keys are taken out of the environment. Every provider
+  client is pointed at the harness's own proxy (`Refusals`), which refuses each connection and keeps
+  what it asked for: a call that went around the seams never succeeds, so the meter alone could not
+  show it. In a whole-app stack `assert_no_model_calls` therefore also fails when a model provider
+  (Anthropic, OpenRouter, OpenAI) was asked anything after the stack opened (saving a provider key in the seed makes the app read that
+  provider's model list, which is listed but allowed). `full_app.rs` is the smoke test: open Projects, open the seeded project, click every
   nav tab, start an inspection and land on Review.
 
 **Settling.** A screen draws before its first reads return, so a test that clicks or marks the
@@ -177,9 +181,12 @@ request log right after a screen opens can race those reads (#747). `Stack::open
 read the screen names has landed, nothing is in flight at the proxy, no loading marker is on the page
 and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POLLS`: the usage
 meter, the health and notification watchers) are logged but never waited on. A click is pressed
-again when the app re-drew its target between the find and the press, or when the page moved under
-the pointer and the press landed on something else: the mark puts a listener on the target, so the
-harness knows whether the target had the press. Wait on what stays, not on a toast: a toast leaves
+again only when its target never had the press: Chrome found the marked node gone, or the page
+moved under the pointer and the press landed on something inert. The mark puts a listener on the
+target and the page records where each press landed. A press on the copy the app re-drew in the
+target's place (the same kind, role, label and route) counts as landed and is never repeated, since
+a second press would export or start twice. A press that landed on another control fails the test
+at once, naming the control: the app may have acted on it. Wait on what stays, not on a toast: a toast leaves
 after a few seconds and a burst of others pushes it out sooner, so a loaded machine can look for it
 too late. A save or copy is waited on through the platform's call log
 (`Stack::wait_for_platform_call`). Never widen `PATIENCE` to get a test through: a wait that runs

@@ -2190,3 +2190,53 @@ fn a_press_that_lands_off_its_target_is_pressed_again() {
     assert_eq!(stack.js("T.count('#t-cover')").as_u64(), Some(0));
     stack.wait_text(".review-queue-budget", "Budget");
 }
+
+#[test]
+fn a_press_on_the_redrawn_target_counts_and_is_not_pressed_again() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, the app re-draws the tab: the pointer's arrival swaps the
+    // marked node for a copy (the same element to the app, so the press on it acts). The copy had
+    // the press, so the tab must not be pressed a second time.
+    stack.click_with(".triage-tab", "Escalations", |s| {
+        assert!(s.js_bool(
+            "(() => { window.tPresses = 0; window.tSwapped = false; \
+             document.addEventListener('click', (ev) => { \
+               if (ev.target.closest && ev.target.closest('.triage-tab')) window.tPresses += 1; \
+             }, { capture: true }); \
+             document.addEventListener('mousemove', () => { \
+               const e = document.querySelector('[data-t-click]'); \
+               if (!e) return; \
+               const copy = e.cloneNode(true); copy.removeAttribute('data-t-click'); \
+               e.replaceWith(copy); window.tSwapped = true; \
+             }, { capture: true, once: true }); return true; })()"
+        ));
+    });
+    assert!(
+        stack.js_bool("window.tSwapped === true"),
+        "the tab was not re-drawn"
+    );
+    stack.wait_text(".review-queue-budget", "Budget");
+    assert_eq!(
+        stack.js("window.tPresses").as_u64(),
+        Some(1),
+        "the re-drawn tab was pressed again"
+    );
+}
+
+#[test]
+#[should_panic(expected = "a control that acts")]
+fn a_press_that_lands_on_another_control_fails_the_test() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, another control moves under the pointer and takes the
+    // press. The app may have acted on it, so the test cannot go on: it fails, naming the control,
+    // instead of pressing the tab again.
+    stack.click_with(".triage-tab", "Escalations", |s| {
+        assert!(s.js_bool(
+            "(() => { const b = document.createElement('button'); b.id = 't-decoy'; \
+             b.textContent = 'Decoy'; \
+             b.style.cssText = 'position:fixed;inset:0;z-index:2147483647;'; \
+             b.addEventListener('click', () => b.remove()); \
+             document.body.appendChild(b); return true; })()"
+        ));
+    });
+}
