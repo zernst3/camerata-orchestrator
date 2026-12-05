@@ -129,6 +129,21 @@ pub struct AttemptRecord {
     /// output limit), scrubbed and capped, and never client code beyond the name that was wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejections: Vec<String>,
+    /// True when the attempt failed before any connection to the provider was made (a refused
+    /// connection, a DNS failure, a connect timeout): the provider provably never saw the
+    /// request. Read by kind (`reqwest::Error::is_connect`), never from the message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_sent: bool,
+    /// True when the attempt was a stream that went silent with nothing usable delivered. The
+    /// request reached the provider and may be billed, so the long network wait never sends it
+    /// again (#582). Read by kind, never from the message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stalled: bool,
+    /// True when the request was sent and its reply did not come in time (a timeout after the
+    /// connection was made). It may be billed, so the long network wait never sends it again
+    /// (#582). Read by kind (`reqwest::Error::is_timeout` on a connected request).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply_timeout: bool,
 }
 
 /// The longest message an attempt record keeps.
@@ -268,6 +283,9 @@ pub struct LlmCallFailure {
     /// The final HTTP status and body, when the failure was an HTTP answer. Lets a caller that
     /// formats its own message keep doing so.
     pub http: Option<(u16, String)>,
+    /// Milliseconds the failed call took (set where the backend call returns), so a failed
+    /// call's wait still counts toward the stage's run figures. `None` when not timed.
+    pub elapsed_ms: Option<u64>,
 }
 
 impl LlmCallFailure {
@@ -278,6 +296,7 @@ impl LlmCallFailure {
             attempts: Vec::new(),
             retryable: false,
             http: None,
+            elapsed_ms: None,
         }
     }
 }
@@ -293,6 +312,28 @@ impl std::error::Error for LlmCallFailure {}
 /// The typed failure inside `e`, if the transport produced one.
 pub fn call_failure_of(e: &anyhow::Error) -> Option<&LlmCallFailure> {
     e.downcast_ref::<LlmCallFailure>()
+}
+
+/// Whether a Message Batches result row's error says its batch never ran the row: the batch was
+/// canceled or expired first (the API's result type stands in as the error), so nothing was
+/// billed. Such a row is sent again by a resume, never a second time while the run lives.
+pub fn is_unrun_batch_row(error: &str) -> bool {
+    matches!(error.trim(), "canceled" | "expired")
+}
+
+/// Whether the call that failed with `e` provably never reached the provider: every attempt it
+/// made failed before a connection was made (a typed trail whose every record is
+/// [`AttemptRecord::not_sent`]), or the error is a `reqwest` connect failure. A timeout after the
+/// request went out, an interrupted reply, an HTTP answer, or an error with no trail could each
+/// have been received (a batch accepted, then the reply lost), so none of them counts.
+pub fn never_reached_provider(e: &anyhow::Error) -> bool {
+    if let Some(f) = call_failure_of(e) {
+        return !f.attempts.is_empty() && f.attempts.iter().all(|a| a.not_sent);
+    }
+    e.chain().any(|c| {
+        c.downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_connect)
+    })
 }
 
 /// How long the provider asked the caller to wait: the `retry-after` of the LAST attempt on the
@@ -324,7 +365,7 @@ pub fn is_overloaded(e: &anyhow::Error) -> bool {
 
 fn text_says_overloaded(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower.contains("overloaded") || lower.contains("529")
+    lower.contains("overloaded") || mentions_code(&lower, "529")
 }
 
 /// The text the provider put in an error response body: `(error type, message)`.
@@ -353,6 +394,12 @@ fn mentions_exhausted_account(lower: &str) -> bool {
     ]
     .iter()
     .any(|p| lower.contains(p))
+}
+
+/// True when `text` says the account is out of credit, quota or usage (a billing stop), as
+/// opposed to a bad credential.
+pub fn is_exhausted_account_text(text: &str) -> bool {
+    mentions_exhausted_account(&text.to_ascii_lowercase())
 }
 
 /// True when `text` says the credential is missing or wrong.
@@ -400,9 +447,79 @@ pub fn classify_http(status: u16, error_type: Option<&str>, message: &str) -> (F
     (FailureClass::Content, false)
 }
 
+/// `text` with every URL (`http://` or `https://` up to the next whitespace or closing bracket)
+/// blanked out, so a port or a path in a URL is never read as an HTTP status.
+pub fn without_urls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let http = rest.find("http://");
+        let https = rest.find("https://");
+        let start = match (http, https) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => break,
+        };
+        out.push_str(&rest[..start]);
+        out.push(' ');
+        let url = &rest[start..];
+        // An IPv6 host (`http://[::1]:8080/`) keeps its brackets: skip past the `]` first.
+        let scheme = if url.starts_with("https://") { 8 } else { 7 };
+        let host_from = if url[scheme..].starts_with('[') {
+            url.find(']').map_or(scheme, |i| i + 1)
+        } else {
+            scheme
+        };
+        let end = url[host_from..]
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>' | '"' | '\'' | ',')
+            })
+            .map_or(url.len(), |i| host_from + i);
+        rest = &url[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether `text` carries `code` as a whole number outside every URL: no ASCII digit right before
+/// or after it. A port (`:40311`), a request id or a byte count that merely contains the digits
+/// is not a status. Case is the caller's business (the digits have none).
+pub fn mentions_code(text: &str, code: &str) -> bool {
+    mentions_whole_number(&without_urls(text), code)
+}
+
+fn mentions_whole_number(text: &str, code: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices(code).any(|(i, _)| {
+        let before = i.checked_sub(1).map(|j| bytes[j]);
+        let after = bytes.get(i + code.len()).copied();
+        if before.is_some_and(|b| b.is_ascii_digit()) || after.is_some_and(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        // A decimal ("took 1.403s", "403.5") or a measured count ("after 401 ms") is not a status.
+        let digit_at =
+            |j: Option<usize>| j.and_then(|j| bytes.get(j)).is_some_and(u8::is_ascii_digit);
+        if before == Some(b'.') && digit_at(i.checked_sub(2)) {
+            return false;
+        }
+        let tail = &text[i + code.len()..];
+        if tail.starts_with('.') && digit_at(Some(i + code.len() + 1)) {
+            return false;
+        }
+        let unit = tail.trim_start_matches(' ');
+        let word_end = |w: &str| {
+            unit.strip_prefix(w)
+                .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        };
+        !(word_end("ms") || word_end("s"))
+    })
+}
+
 /// Whether `lower` carries one of `codes` as an HTTP status: after "http", "status" or "error",
 /// or followed by a reason phrase. A bare number in the text (a token count, an id) does not count.
 fn mentions_status(lower: &str, codes: &[&str]) -> bool {
+    let lower = &without_urls(lower);
     const PREFIXES: [&str; 6] = [
         "http ",
         "status ",
@@ -422,8 +539,14 @@ fn mentions_status(lower: &str, codes: &[&str]) -> bool {
         " rate limit",
     ];
     codes.iter().any(|c| {
-        PREFIXES.iter().any(|p| lower.contains(&format!("{p}{c}")))
-            || PHRASES.iter().any(|p| lower.contains(&format!("{c}{p}")))
+        // The digits sit at one end of each needle, so the digit check on the whole needle
+        // is the check on the code itself; the other end is a letter or a space.
+        PREFIXES
+            .iter()
+            .any(|p| mentions_whole_number(lower, &format!("{p}{c}")))
+            || PHRASES
+                .iter()
+                .any(|p| mentions_whole_number(lower, &format!("{c}{p}")))
     })
 }
 
@@ -470,6 +593,7 @@ pub fn classify_text(text: &str) -> (FailureClass, bool) {
         "temporarily unavailable",
         "service unavailable",
         "bad gateway",
+        "api_error",
     ];
     if transport.iter().any(|p| lower.contains(p))
         || mentions_status(&lower, &["500", "502", "503"])
@@ -501,6 +625,34 @@ pub fn classify_error(e: &anyhow::Error) -> FailureClass {
     }
 }
 
+/// True when `e` is a dropped connection: the last attempt failed to connect or lost its
+/// connection, with no HTTP answer, and it was neither a stream that stalled nor a reply that
+/// timed out after sending (both reached the provider and may be billed). The one test the long
+/// network wait asks before it sends a request again (#582). Read by kind:
+/// the typed failure's last attempt record, else a `reqwest` error in the chain; an error with
+/// neither (a CLI backend failure, an untyped reset) is read as a dropped connection.
+pub fn is_dropped_connection(e: &anyhow::Error) -> bool {
+    if let Some(last) = call_failure_of(e).and_then(|f| f.attempts.last()) {
+        return last.http_status.is_none() && !last.stalled && !last.reply_timeout;
+    }
+    for c in e.chain() {
+        if let Some(r) = c.downcast_ref::<reqwest::Error>() {
+            if r.is_connect() {
+                return true;
+            }
+            if r.is_timeout() || r.status().is_some() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// How long the failed call inside `e` took, when it is a typed transport failure that was timed.
+pub fn elapsed_ms_of(e: &anyhow::Error) -> Option<u64> {
+    call_failure_of(e).and_then(|f| f.elapsed_ms)
+}
+
 /// The attempt trail inside `e`, empty when the error is not a typed transport failure.
 pub fn attempts_of(e: &anyhow::Error) -> Vec<AttemptRecord> {
     call_failure_of(e)
@@ -511,6 +663,60 @@ pub fn attempts_of(e: &anyhow::Error) -> Vec<AttemptRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_counts_only_as_a_whole_number_outside_a_url() {
+        assert!(mentions_code("http 403", "403"));
+        assert!(mentions_code("403", "403"));
+        assert!(mentions_code("(403)", "403"));
+        assert!(!mentions_code("port 40311", "403"));
+        assert!(!mentions_code("id 1403", "403"));
+        assert!(!mentions_code("see http://127.0.0.1:403/x here", "403"));
+        assert!(!mentions_code("see (https://h/403) here", "403"));
+        assert!(mentions_code("see http://h/x then 403", "403"));
+        assert_eq!(without_urls("a http://h:1/x b"), "a   b");
+    }
+
+    #[test]
+    fn a_url_in_a_json_body_ends_at_its_quote_or_comma() {
+        for code in ["403", "429"] {
+            let body = format!(r#"{{"url":"https://x/y","status":{code}}}"#);
+            assert!(mentions_code(&body, code), "{body}");
+            let body = format!("{{'url':'http://x/y','status':{code}}}");
+            assert!(mentions_code(&body, code), "{body}");
+            let body = format!("see http://x/y, then {code}");
+            assert!(mentions_code(&body, code), "{body}");
+        }
+    }
+
+    #[test]
+    fn an_ipv6_url_is_one_url_with_its_path() {
+        assert!(!mentions_code("failed http://[::1]:8080/v1/403 now", "403"));
+        assert!(!mentions_code("failed (http://[::1]:403/) now", "403"));
+        assert!(mentions_code("failed http://[::1]:8080/ with 403", "403"));
+    }
+
+    #[test]
+    fn a_decimal_or_a_measured_count_is_not_a_status() {
+        for t in [
+            "took 1.403s",
+            "took 403.5 s",
+            "after 401 ms",
+            "after 429ms",
+            "waited 503 s",
+        ] {
+            let code = t
+                .chars()
+                .filter(char::is_ascii_digit)
+                .take(3)
+                .collect::<String>();
+            assert!(!mentions_code(t, &code), "{t}");
+        }
+        assert!(mentions_code("HTTP 403 seen", "403"));
+        assert!(mentions_code("status 503 sorry", "503"));
+        assert!(mentions_code("error 429.", "429"));
+        assert!(mentions_code("got 403 so stop", "403"));
+    }
 
     #[test]
     fn classes_serialize_as_snake_case_and_default_to_content() {
@@ -820,5 +1026,29 @@ mod tests {
     fn display_is_the_message_unchanged() {
         let f = LlmCallFailure::new(FailureClass::Transport, "Anthropic API HTTP 529: x");
         assert_eq!(f.to_string(), "Anthropic API HTTP 529: x");
+    }
+
+    #[test]
+    fn never_reached_provider_holds_only_when_every_attempt_failed_before_connecting() {
+        let failure = |not_sent: &[bool]| {
+            let mut f = LlmCallFailure::new(FailureClass::Transport, "request failed");
+            f.attempts = not_sent
+                .iter()
+                .map(|&n| AttemptRecord {
+                    not_sent: n,
+                    ..AttemptRecord::default()
+                })
+                .collect();
+            anyhow::Error::new(f)
+        };
+        assert!(never_reached_provider(&failure(&[true, true, true])));
+        // One attempt that may have reached the provider (a timeout after sending) is enough to
+        // make a resend unsafe for a batch submit.
+        assert!(!never_reached_provider(&failure(&[true, false, true])));
+        // No trail: nothing proves it.
+        assert!(!never_reached_provider(&failure(&[])));
+        assert!(!never_reached_provider(&anyhow::anyhow!(
+            "connection refused (a message, not a kind)"
+        )));
     }
 }

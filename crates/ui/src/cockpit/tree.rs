@@ -97,6 +97,9 @@ pub(crate) enum TreePrompt {
         plan: BatchPlan,
         reason: String,
         error: Option<String>,
+        /// A closing ruling on a place that carries other rules asks what is being ruled out
+        /// (#333); `None` for every other batch.
+        ruling: Option<camerata_ui_core::tree::place::RulingChoice>,
     },
     /// The sites could not be read, so there is no plan.
     PlanFailed { node: String, message: String },
@@ -147,6 +150,15 @@ pub(crate) struct UndoBanner {
     pub seconds_left: u64,
 }
 
+/// The offer after a group decision left rows with their own decision: how many, and the decision
+/// to apply to them if the reviewer says so. It stays until applied or dismissed, because a Fix
+/// decision has no node head to carry it.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct KeptOffer {
+    pub decision_id: String,
+    pub count: usize,
+}
+
 /// The two reasons the screen is not just the tree.
 const SKELETON_ROWS: usize = 5;
 
@@ -162,6 +174,9 @@ pub(crate) fn TreeScreen(
     focus: PaneFocus,
     prompt: Option<TreePrompt>,
     undo: Option<UndoBanner>,
+    /// Rows that kept their own decision after the last group decision, with the explicit action.
+    #[props(default)]
+    kept_offer: Option<KeptOffer>,
     /// The window is narrow, so the right pane sits under the tree (spec U6).
     #[props(default)]
     narrow: bool,
@@ -187,7 +202,12 @@ pub(crate) fn TreeScreen(
     #[props(default)] on_prompt_text: Callback<String>,
     #[props(default)] on_prompt_commit: Callback<()>,
     #[props(default)] on_prompt_cancel: Callback<()>,
+    #[props(default)] on_prompt_scope: Callback<bool>,
     #[props(default)] on_undo: Callback<()>,
+    /// Apply the group decision with this id to the rows that kept their own decision.
+    #[props(default)]
+    on_apply_kept: Callback<String>,
+    #[props(default)] on_dismiss_kept: Callback<()>,
     /// The site detail's open form, undo bar and notice (the host's `DetailCtl` makes them).
     #[props(default)]
     detail: DetailPanel,
@@ -226,6 +246,9 @@ pub(crate) fn TreeScreen(
             div { class: "tree-undo-dock",
                 TreeUndoBar { banner, on_undo }
             }
+        }
+        if let Some(offer) = kept_offer {
+            KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
         }
         div { class: "{narrow_class}",
             div { class: "tree-left",
@@ -331,6 +354,7 @@ pub(crate) fn TreeScreen(
                         on_prompt_text,
                         on_prompt_commit,
                         on_prompt_cancel,
+                        on_apply_kept,
                     }
                 } else if let Some((node, row)) = focused_site {
                     {
@@ -362,6 +386,7 @@ pub(crate) fn TreeScreen(
                                         on_text: Callback::default(),
                                         on_commit: on_prompt_commit,
                                         on_cancel: on_prompt_cancel,
+                                        on_scope: on_prompt_scope,
                                     }
                                 }
                             }
@@ -554,6 +579,7 @@ fn SiteTable(
                         col { style: "width: 9%" }
                         col { style: "width: 8%" }
                         col { style: "width: 16%" }
+                        col { style: "width: 56px" }
                     }
                     thead {
                         tr {
@@ -566,6 +592,7 @@ fn SiteTable(
                             th { "Stage 1" }
                             th { "Stage 2" }
                             th { "Decision" }
+                            th { class: "col-ask", "Ask" }
                         }
                     }
                     tbody {
@@ -665,6 +692,7 @@ fn SiteRowView(
         class.push_str(" focused");
     }
     let stage2 = stage2_cell(&row);
+    let ask = crate::cockpit::ask::AskTarget::of_site(&row);
     let key_row = row.site_key.clone();
     let key_tick = row.site_key.clone();
     let node_row = node.clone();
@@ -746,6 +774,10 @@ fn SiteRowView(
                     span { class: "dec-carried-note", "{note}" }
                 }
             }
+            // #454: ask the chat about this row.
+            td { class: "col-ask",
+                crate::cockpit::ask::AskButton { target: ask }
+            }
         }
     }
 }
@@ -765,6 +797,7 @@ fn NodeSide(
     on_prompt_text: Callback<String>,
     on_prompt_commit: Callback<()>,
     on_prompt_cancel: Callback<()>,
+    on_apply_kept: Callback<String>,
 ) -> Element {
     let allowed = batch_allowed(&node);
     let blocked = batch_blocked_reason(&node).unwrap_or_default();
@@ -788,6 +821,11 @@ fn NodeSide(
             d.reason
         )
     });
+    let kept_here = node
+        .decision
+        .as_ref()
+        .filter(|d| d.kept_own > 0)
+        .map(|d| (d.id.clone(), kept_own_sentence(d.kept_own)));
     rsx! {
         div { class: "node-head",
             div { class: "node-crumb", "{crumb_text}" }
@@ -891,6 +929,66 @@ fn NodeSide(
             if let Some(note) = decision_note {
                 p { class: "node-decision", "{note}" }
             }
+            if let Some((decision_id, sentence)) = kept_here {
+                p { class: "node-kept-own",
+                    span { "{sentence}" }
+                    button {
+                        class: "btn-edit-sm",
+                        id: "{NODE_APPLY_KEPT_ID}",
+                        title: "Apply this group decision to those rows too. Each row's own earlier decision stays in the record.",
+                        onclick: move |_| on_apply_kept.call(decision_id.clone()),
+                        "Apply to them too"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The element ids of the apply buttons, so a test can press the real ones.
+pub(crate) const NODE_APPLY_KEPT_ID: &str = "node-apply-kept";
+pub(crate) const OFFER_APPLY_KEPT_ID: &str = "tree-apply-kept";
+pub(crate) const OFFER_DISMISS_KEPT_ID: &str = "tree-dismiss-kept";
+
+/// What the toast says after the explicit apply. Nothing changes for a row the reviewer decided
+/// again, merged or held since the group decision, and the message says so rather than "0 rows".
+pub(crate) fn applied_message(count: usize) -> String {
+    match count {
+        0 => "Nothing was applied: the rows that kept their own decision have changed since, or are held for a decision of their own.".to_string(),
+        1 => "The group decision was applied to 1 row that kept its own decision. The row's own earlier decision stays in the record.".to_string(),
+        n => format!("The group decision was applied to {} rows that kept their own decision. Each row's own earlier decision stays in the record.", thousands(n)),
+    }
+}
+
+/// `1 row kept its own decision.` / `3 rows kept their own decision.`
+pub(crate) fn kept_own_sentence(count: usize) -> String {
+    if count == 1 {
+        "1 row kept its own decision.".to_string()
+    } else {
+        format!("{} rows kept their own decision.", thousands(count))
+    }
+}
+
+/// The bar that says rows kept their own decision and offers the explicit action.
+#[component]
+fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callback<()>) -> Element {
+    let sentence = kept_own_sentence(offer.count);
+    let id = offer.decision_id.clone();
+    rsx! {
+        div { class: "pane-undo tree-kept-offer", role: "status",
+            span { class: "pane-undo-msg", "{sentence} The group decision did not change them." }
+            button {
+                class: "btn-edit-sm",
+                id: "{OFFER_APPLY_KEPT_ID}",
+                onclick: move |_| on_apply.call(id.clone()),
+                "Apply to them too"
+            }
+            button {
+                class: "btn-edit-sm",
+                id: "{OFFER_DISMISS_KEPT_ID}",
+                onclick: move |_| on_dismiss.call(()),
+                "Keep their own"
+            }
         }
     }
 }
@@ -940,6 +1038,9 @@ fn TreePromptView(
     on_text: Callback<String>,
     on_commit: Callback<()>,
     on_cancel: Callback<()>,
+    /// An answer to "What are you ruling out?": `true` is the whole place.
+    #[props(default)]
+    on_scope: Callback<bool>,
 ) -> Element {
     match prompt {
         TreePrompt::Planning { read, total, .. } => rsx! {
@@ -965,12 +1066,19 @@ fn TreePromptView(
             plan,
             reason,
             error,
+            ruling,
             ..
         } => {
-            let heading = batch_heading(state, &plan, &node_label);
+            let heading = match &ruling {
+                Some(r) if r.whole_place => r.question.whole_place_reason_label.clone(),
+                _ => batch_heading(state, &plan, &node_label),
+            };
             let sentence = plan_sentence(&plan);
             rsx! {
                 div { class: "queue-reason-prompt",
+                    if let Some(r) = ruling {
+                        super::queue::RulingQuestionView { choice: r, on_scope }
+                    }
                     label { class: "rule-modal-label", "{heading}" }
                     p { class: "batch-sentence", "{sentence}" }
                     ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
@@ -1158,6 +1266,7 @@ pub(crate) fn TreeHost(
     let mut focus = use_signal(|| PaneFocus::Elsewhere);
     let mut prompt = use_signal(|| Option::<TreePrompt>::None);
     let mut undo = use_signal(|| Option::<TreeUndo>::None);
+    let mut kept_offer = use_signal(|| Option::<KeptOffer>::None);
     let mut now_ms = use_signal(|| 0u64);
 
     let index = use_memo(move || {
@@ -1496,6 +1605,7 @@ pub(crate) fn TreeHost(
                         plan,
                         reason: String::new(),
                         error: None,
+                        ruling: None,
                     })),
                     Err(message) => prompt.set(Some(TreePrompt::PlanFailed { node, message })),
                 }
@@ -1519,7 +1629,9 @@ pub(crate) fn TreeHost(
         let Some(decision) = decision_state_for(st) else {
             return false;
         };
-        let plan = camerata_ui_core::tree::place::place_plan(
+        // A closing ruling is about one rule unless the reviewer says otherwise, as in the queue:
+        // the carried rules start unticked and the prompt asks the one question (#333).
+        let (plan, ruling) = camerata_ui_core::tree::place::place_ruling(
             &row,
             &decision,
             &state.peek().place_unticked,
@@ -1530,6 +1642,7 @@ pub(crate) fn TreeHost(
             plan,
             reason: String::new(),
             error: None,
+            ruling,
         }));
         true
     });
@@ -1553,13 +1666,22 @@ pub(crate) fn TreeHost(
                     state: st,
                     plan,
                     reason,
+                    ruling,
                     ..
                 }) => {
                     let api = api.clone();
                     let run = run_id();
                     spawn(async move {
-                        match commit_batch(&*api.writes, &plan, &reason, &run).await {
-                            Ok(decision_id) => {
+                        match commit_batch_recorded(&*api.writes, &plan, &reason, &run).await {
+                            Ok(recorded) => {
+                                let decision_id = recorded.decision.id.clone();
+                                let offer = camerata_ui_core::tree::batch::offers_apply_after(
+                                    &recorded.decision,
+                                );
+                                kept_offer.set(offer.then(|| KeptOffer {
+                                    decision_id: decision_id.clone(),
+                                    count: recorded.decision.kept_own.len(),
+                                }));
                                 undo.set(Some(TreeUndo::for_batch(
                                     &decision_id,
                                     plan.keys.len(),
@@ -1576,6 +1698,7 @@ pub(crate) fn TreeHost(
                                 plan,
                                 reason,
                                 error: Some(message),
+                                ruling,
                             })),
                         }
                     });
@@ -1794,6 +1917,27 @@ pub(crate) fn TreeHost(
         }
     });
 
+    // The explicit action: apply a group decision to the rows that kept their own decision.
+    let on_apply_kept = use_callback({
+        let api = api.clone();
+        move |decision_id: String| {
+            kept_offer.set(None);
+            let api = api.clone();
+            spawn(async move {
+                match api.writes.apply_to_kept(&decision_id).await {
+                    Ok(done) => {
+                        toast.call((
+                            crate::toast::ToastKind::Info,
+                            applied_message(done.inherited_count),
+                        ));
+                        after_write.call(());
+                    }
+                    Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
+                }
+            });
+        }
+    });
+
     rsx! {
         TreeScreen {
             index: index.read().clone(),
@@ -1803,6 +1947,9 @@ pub(crate) fn TreeHost(
             focus: focus(),
             prompt: prompt.read().clone(),
             undo: banner,
+            kept_offer: kept_offer.read().clone(),
+            on_apply_kept,
+            on_dismiss_kept: move |()| kept_offer.set(None),
             on_key,
             on_focus: move |f: PaneFocus| {
                 if let Some(next) = camerata_ui_core::triage::next_pane_focus(f, prompt.peek().is_some()) {
@@ -1920,6 +2067,16 @@ pub(crate) fn TreeHost(
                 }
             },
             on_prompt_commit: move |()| commit.call(()),
+            on_prompt_scope: move |whole_place: bool| {
+                if let Some(TreePrompt::Batch {
+                    plan,
+                    ruling: Some(r),
+                    ..
+                }) = prompt.write().as_mut()
+                {
+                    r.pick(plan, whole_place);
+                }
+            },
             on_prompt_cancel: move |()| {
                 prompt.set(None);
                 super::viewer::focus_element(TREE_REGION_ID);
@@ -1966,9 +2123,21 @@ pub(crate) async fn commit_batch(
     reason: &str,
     run_id: &str,
 ) -> Result<String, String> {
+    commit_batch_recorded(writes, plan, reason, run_id)
+        .await
+        .map(|done| done.decision.id)
+}
+
+/// [`commit_batch`], answering the whole record: the screen reads which rows kept their own
+/// decision from it.
+pub(crate) async fn commit_batch_recorded(
+    writes: &dyn camerata_ui::review_io::ReviewWrites,
+    plan: &BatchPlan,
+    reason: &str,
+    run_id: &str,
+) -> Result<camerata_api_types::decisions::DecisionRecorded, String> {
     let req = decision_request(plan, reason, run_id).map_err(|e| e.message().to_string())?;
-    let done = writes.post_decision(req).await.map_err(|e| e.message)?;
-    Ok(done.decision.id)
+    writes.post_decision(req).await.map_err(|e| e.message)
 }
 
 /// Record the edit of a node's summary (spec U4).
@@ -2021,5 +2190,7 @@ pub(crate) async fn locate_site(
     }
 }
 
+#[cfg(test)]
+mod ruling_tests;
 #[cfg(test)]
 mod tests;

@@ -73,7 +73,7 @@ impl ArchChecker for FirebaseRulesTestsChecker {
         };
         let deployed: Vec<String> = listed.iter().map(|a| format!("`{}`", a.path)).collect();
         let mut message = format!(
-            "This repository deploys security rules ({}) but has no rules tests: no package depends on `@firebase/rules-unit-testing`, the library Firebase provides to run rules against the emulator. If the rules are tested another way, for example against the emulator from another language or from a separate repository, that is not visible here.",
+            "This repo deploys security rules ({}) but has no rules tests: no package depends on `@firebase/rules-unit-testing`, the library Firebase provides to run rules against the emulator. If the rules are tested another way, for example against the emulator from another language or from a separate repo, that is not visible here.",
             deployed.join(", ")
         );
         for doubt in doubts {

@@ -432,7 +432,7 @@ pub(super) fn snippet_value_is_template(snippet: &str) -> bool {
 /// ellipsis is left only where a real value was). A real key pasted into `.env.example` is a
 /// leak, whatever the file is called.
 pub(super) fn snippet_holds_real_secret(snippet: &str) -> bool {
-    snippet.contains('\u{2026}')
+    camerata_secrets::has_real_redaction_marker(snippet)
         || camerata_secrets::detect_all(snippet)
             .iter()
             .any(camerata_secrets::SecretMatch::is_secret)
@@ -987,6 +987,7 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // M5: the sentence that says a row's quoted snippet was not found near its line.
     crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE,
     crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_SITES_CAPTURE,
+    crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE,
     // M4: the list of review flags the detail and fix stages wrote on the row (a wording problem
     // that shipped with a flag). The same flag on two rows says the same check fired, not that
     // the rows are about the same object.
@@ -1022,6 +1023,12 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE,
     // The note on a place unfolded from a ruled-out row: it names the host row's key.
     crate::report_export::unfold::UNFOLDED_FROM_CAPTURE,
+    // The convention model's departure rows name the option of the place they stand for.
+    crate::conventions::CONVENTION_PLACE_CAPTURE,
+    // #616: the library rule a finder-named id fits, and why. Two rows under one library rule
+    // are not thereby one cause.
+    crate::rule_fit::RULE_FIT_CAPTURE,
+    crate::rule_fit::RULE_FIT_REASON_CAPTURE,
 ];
 
 /// The captures that name an object: every capture except the bookkeeping keys.
@@ -1730,10 +1737,12 @@ pub(crate) enum CauseSignal {
 }
 
 impl CauseSignal {
-    /// The sub-group cause text.
+    /// The rule group cause text. It reaches the client (the Cause column of How problems were
+    /// grouped), where a problem is what was found at ONE place, so the finder's problem of several
+    /// places is "one thing" there (#614).
     pub(crate) fn cause(self) -> &'static str {
         match self {
-            Self::SameProblem => "one problem reported at several places",
+            Self::SameProblem => "one thing found at several places",
             Self::SharedObject => "the same captured object",
             Self::SameRule => "the same rule repeated in one file",
             Self::SameConstruct => "the same function or block",

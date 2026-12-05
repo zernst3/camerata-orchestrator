@@ -51,7 +51,9 @@ fn the_ticket_columns_use_the_vocabulary_terms() {
             "Priority",
             "Labels",
             "Estimate",
-            v::H_FIX_ID,
+            // A ticket is one Task and names the Fixes it covers (#690).
+            v::H_TASK_ID,
+            v::H_FIX_IDS,
             v::H_PLACES,
             v::H_PLACE_LIST,
         ]
@@ -168,17 +170,17 @@ fn the_client_readme_has_no_second_person() {
     }
 }
 
-/// `findings.json` is every row that was not ruled out, of every kind, before the All problems
+/// `json/inspection.json` is every row that was not ruled out, of every kind, before the All problems
 /// sheet shows each problem once. It is not "the same rows" as that sheet.
 #[test]
 fn the_readme_describes_findings_json_as_every_row_not_ruled_out() {
     for readme in client_readmes() {
         let text = flat(&readme);
         let paragraph = text
-            .split(" findings.json ")
+            .split(" json/inspection.json ")
             .nth(1)
-            .and_then(|rest| rest.split(" decisions.json ").next())
-            .expect("the README describes findings.json");
+            .and_then(|rest| rest.split(" json/decisions.json ").next())
+            .expect("the README describes json/inspection.json");
         assert!(
             !paragraph.contains("same rows as the workbook"),
             "{paragraph}"
@@ -197,7 +199,7 @@ fn the_readme_describes_findings_json_as_every_row_not_ruled_out() {
     }
 }
 
-/// `csv/all-findings.csv` and `json/all-findings.json` are the rows of `findings.json`, not a
+/// `csv/all-findings.csv` and `json/all-findings.json` are the rows of `json/inspection.json`, not a
 /// sheet of the workbook, so the README must not call every file of `csv/` and `json/` a table of
 /// the workbook.
 #[test]
@@ -214,7 +216,7 @@ fn the_readme_does_not_call_every_csv_and_json_file_a_table_of_the_workbook() {
             "{paragraph}"
         );
         assert!(paragraph.contains("all-findings"), "{paragraph}");
-        assert!(paragraph.contains("findings.json"), "{paragraph}");
+        assert!(paragraph.contains("json/inspection.json"), "{paragraph}");
     }
 }
 

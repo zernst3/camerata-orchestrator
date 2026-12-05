@@ -47,7 +47,7 @@ boundary moved.
 > current selection into `RuleSelection.chosen_option`, no model call). Both route through the same
 > `resolve_backend_for_project` compliance gate and `from_env_with_ledger` usage ledger as the main
 > audit. The old "must choose an alternative before arming" block was **UI-only**
-> (`crates/ui/src/cockpit/rules.rs`), never a server-side check: `onboard::audit_repos` has always
+> (`crates/ui/src/cockpit/rules/`), never a server-side check: `onboard::audit_repos` has always
 > accepted a selected rule with no default and no chosen option, so removing it was a UI change
 > (the highlight and hint stay, the disabling behavior does not). See
 > [`docs/design/2026-09-22_audit-integrated-alternatives.md`](design/2026-09-22_audit-integrated-alternatives.md).
@@ -129,7 +129,7 @@ boundary moved.
 >    product requirement has no test referencing it.
 > 5. **The Excel deliverable is partitioned by finding kind** (Index / All Findings / Deviations /
 >    Conventions / per-area / Dependencies / False Positives / Coverage) rather than being one flat
->    sheet. The PDF stays the summary and `findings.json` stays the whole data set.
+>    sheet. The PDF stays the summary and `json/inspection.json` stays the whole data set.
 
 ---
 

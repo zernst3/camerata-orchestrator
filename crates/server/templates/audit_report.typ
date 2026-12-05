@@ -99,25 +99,12 @@
   out.intersperse(h(0pt, weak: true)).join()
 }
 
-// Fix text (a rule's authored remediation, or the model's codebase-specific fix). Rust has
-// already joined the source's hard line wraps (`report_export::fix_text::prepare`), so a
-// single newline never reaches here; a blank line ("\n\n") is a paragraph break. A
-// `single-backtick span` is set as inline mono (raw), the way the authored text marks code,
-// instead of printing the backticks. Anything that is not a well-formed span (an unclosed
-// backtick, a run of two or more) stays literal. The regex matches non-empty, backtick-free
-// bodies only, and `breakable` keeps a long path from running off the page.
-#let fix_runs(s) = {
-  let out = ()
-  let pos = 0
-  for m in s.matches(regex("`[^`]+`")) {
-    if m.start > pos { out.push(s.slice(pos, m.start)) }
-    out.push(breakable(m.text.slice(1, -1)))
-    pos = m.end
-  }
-  if pos < s.len() { out.push(s.slice(pos)) }
-  out.join()
-}
-#let fix_body(s) = s.split("\n\n").map(fix_runs).join(parbreak())
+// Fix text (a rule's authored remediation, or the model's codebase-specific fix) and headlines.
+// This template parses NO backticks: Rust (`report_export::fix_text::segments`) splits the text
+// into runs, each `(code: bool, text: str)`, so the PDF and the plain-text artifacts read the same
+// code. A code run is set as inline mono (raw); `breakable` keeps a long path from running off the
+// page. A prose run is printed as it is.
+#let fix_runs(segs) = segs.map(sg => if sg.code { breakable(sg.text) } else { sg.text }).join()
 
 // Branding (2026-09-13 review, owner's hard constraint): Camerata is the licensable
 // APPLICATION; the auditing agency running it is not Camerata's to name. `d.cover.brand` is
@@ -303,8 +290,9 @@
 // duplicated page 3's "Three things this week" box without ever delivering the 2-D placement
 // its own heading promised, so the owner approved replacing it with a real severity-rows x
 // effort-columns `table()` (see `d.priority_grid` below) — still a plain Typst table, not a
-// new chart primitive. No OTHER decorative visual gets added beyond this heat-grid and that
-// table: restrained, engineer-made, not marketing. W27: the ramps are brand colours mixed into
+// new chart primitive. No OTHER decorative visual gets added beyond this heat-grid, that
+// table and the Key terms diagram (the owner's ruling on #743, below): restrained,
+// engineer-made, not marketing. W27: the ramps are brand colours mixed into
 // white (vivid for Critical, accent for High, ink for Medium and Low), so the grid keeps its
 // intensity reading without introducing a second saturated hue.
 #let heat_bg(sev, n) = {
@@ -393,7 +381,11 @@
   [*Repos inspected*], [#d.cover.repos.join(", ")],
   [*Files scanned*], [#thousands(d.cover.files_scanned) (#thousands(d.cover.files_excluded) excluded as noise)],
   ..code_volume_rows.flatten(),
-  [*Generated*], [#d.cover.generated_at],
+  // #720: the report version with the date it was sealed, and the inspection date on its own
+  // row. The README and the manifest read both from the same source, and the release gate holds
+  // them equal.
+  [*Report version*], [#d.cover.report_version, dated #d.cover.version_dated],
+  [*Inspection date*], [#d.cover.generated_at],
   // P6: `d.cover.prepared_by` is resolved server-side (`resolve_prepared_by`) with a real
   // default name as the final fallback — it is NEVER blank, so this must NEVER render "N/A"
   // (promise 1: "one person reads every finding and signs the report").
@@ -411,6 +403,13 @@
 #if d.cover.incremental_note != none [
   #v(0.3cm)
   #text(size: 9.5pt, fill: ink_soft)[#d.cover.incremental_note]
+]
+
+// #646: a new version of a report the client already received says which one it replaces. Absent
+// for every other report.
+#if d.cover.at("replaces_note", default: none) != none [
+  #v(0.3cm)
+  #text(size: 9.5pt, fill: ink_soft)[#d.cover.replaces_note]
 ]
 
 // Nice-to-have: gate the heading when there is nothing under it.
@@ -472,11 +471,85 @@
   ]
 ]
 
+// ── Key terms ────────────────────────────────────────────────────────────────────────────
+// One page, right after the executive summary: the few words to know first, in plain language.
+// The terms and their wording come from the vocabulary the workbook's Glossary sheet prints.
+#pagebreak(weak: true)
+#section("In plain words", sec(3))
+
+#text(size: 9pt, style: "italic", fill: ink_faint)[#W.key_terms_intro]
+#v(6pt)
+// More space above a term than between it and its own meaning, so each heading groups with the
+// meaning under it and not with the meaning above.
+#let key_term(entry) = block(breakable: false, above: 10pt, below: 2pt)[
+  #text(weight: 600, fill: ink)[#entry.term] #linebreak()
+  #text(size: 9.5pt)[#entry.meaning]
+]
+
+// #743: the Key terms diagram, beside the terms it draws. A Task box holds its Fixes, each Fix
+// holds its problems and each problem names its place. Every word and the counts sentence come
+// from `d.key_terms_diagram` (the vocabulary and the counts object); the template spells none and
+// counts nothing. Grayscale-safe: the depth reads from the stroke (solid, lighter, dashed) and the
+// fill, never from a hue.
+#let KD = d.key_terms_diagram
+#let diagram_box(b, depth) = {
+  if b.inside.len() == 0 {
+    // The innermost term (the place) is a line of its problem, not a box of its own.
+    text(size: 7.5pt, fill: ink_soft)[#text(weight: 600, fill: ink)[#b.term]: #b.note]
+  } else {
+    let stroke = if depth == 0 {
+      1pt + ink
+    } else if depth == 1 {
+      0.75pt + ink_soft
+    } else {
+      (paint: ink_soft, thickness: 0.8pt, dash: "dashed")
+    }
+    let inner = b.inside.map(c => diagram_box(c, depth + 1))
+    block(
+      width: 100%,
+      breakable: false,
+      inset: 5pt,
+      radius: 4pt,
+      stroke: stroke,
+      fill: if depth == 1 { tint } else { white },
+    )[
+      #set par(spacing: 4pt, leading: 0.45em)
+      #text(size: 8.5pt, weight: 700, fill: ink)[#b.term]
+      #linebreak()
+      #text(size: 7.5pt, fill: ink_soft)[#b.note]
+      #if depth == 0 {
+        grid(columns: (1fr,) * inner.len(), column-gutter: 5pt, ..inner)
+      } else {
+        stack(spacing: 4pt, ..inner)
+      }
+    ]
+  }
+}
+#let drawn = W.key_terms.filter(e => KD.terms.contains(e.term))
+#let undrawn = W.key_terms.filter(e => not KD.terms.contains(e.term))
+#grid(
+  columns: (1fr, 1.15fr),
+  column-gutter: 16pt,
+  [#for entry in drawn { key_term(entry) }],
+  block(breakable: false, above: 7pt)[
+    #text(size: 9pt, weight: 600, fill: ink)[#KD.heading]
+    #v(2pt)
+    #diagram_box(KD.diagram, 0)
+    #set par(spacing: 6pt, leading: 0.5em)
+    #text(size: 8pt, fill: ink_soft)[#KD.rules_line #KD.shape_line]
+
+    #text(size: 8.5pt, weight: 600, fill: ink)[#KD.counts_line]
+  ],
+)
+#for entry in undrawn { key_term(entry) }
+
+#pagebreak(weak: true)
+
 // ── 4. If you only do three things this week ─────────────────────────────────────────────
 // One entry is one fix, so the box never lists one change several times. The total counts each
 // fix's effort once.
 #v(0.4cm)
-#section("Priorities", sec(3))
+#section("Priorities", sec(4))
 
 #if d.three_things.items.len() == 0 [
   No fix is due first this run.
@@ -484,7 +557,7 @@
   #panel[
     #for item in d.three_things.items [
       #block(above: 4pt, below: 10pt)[
-        #severity_chip(item.severity) #h(2pt) #text(weight: 600, fill: ink)[#fix_runs(item.headline)]
+        #severity_chip(item.severity) #h(2pt) #text(weight: 600, fill: ink)[#fix_runs(item.headline_segments)]
         #linebreak()
         #text(font: mono, size: 8pt, fill: ink_faint)[#breakable(item.place, n: 60)]
         #if item.closes_line != "" [
@@ -514,7 +587,7 @@
 #pagebreak(weak: true)
 
 // ── 5. Area scorecard ────────────────────────────────────────────────────────────────────
-#section("Scorecard", sec(4))
+#section("Scorecard", sec(5))
 
 #if d.scorecard.rows.len() == 0 [
   No problem was found in any inspected area.
@@ -548,7 +621,7 @@
 // Each problem sits in exactly one cell (`d.priority_grid`, built by
 // `report_export::build_priority_grid`). A cell counts; it lists no problem. A cell with no
 // problem in it is blank: the row and column headers already say which bucket it is.
-#section("Prioritization", sec(5))
+#section("Prioritization", sec(6))
 
 #let effort_col_label(key) = {
   if key == "low" { "Low effort" }
@@ -600,7 +673,12 @@
 // ── 7. The most serious problems ─────────────────────────────────────────────────────────
 // The places reviewed in person, worst first, at most the cap: one short entry for each place,
 // whatever the number of rules at it. Every other place is on the All problems sheet.
-#section("Escalations", sec(6))
+#section("Escalations", sec(7))
+
+#if d.escalations.review_line != "" [
+  #text(size: 9pt, fill: ink_soft)[#d.escalations.review_line]
+  #v(4pt)
+]
 
 #if d.escalations.items.len() == 0 [
   No place was sent for review in person in this inspection.
@@ -609,14 +687,14 @@
   #v(4pt)
   #for item in d.escalations.items.slice(0, calc.min(d.escalations.items.len(), d.escalations.cap)) [
     #block(breakable: false, above: 6pt, below: 8pt)[
-      #severity_chip(lower(item.severity)) #h(2pt) #text(weight: 600, fill: ink)[#fix_runs(item.headline)]
+      #severity_chip(lower(item.severity)) #h(2pt) #text(weight: 600, fill: ink)[#fix_runs(item.headline_segments)]
       #linebreak()
       #text(font: mono, size: 8pt, fill: ink_faint)[#breakable(item.place, n: 60)]
       #linebreak()
       #text(size: 8.5pt, fill: ink_soft)[#item.rules_line]
       #if item.what_to_do != "" [
         #linebreak()
-        #text(weight: 600, size: 9pt, fill: accent)[#W.what_to_do: ]#text(size: 9pt)[#fix_body(item.what_to_do)]
+        #text(weight: 600, size: 9pt, fill: accent)[#W.what_to_do: ]#text(size: 9pt)[#fix_runs(item.what_to_do_segments)]
       ]
       #linebreak()
       #text(font: mono, size: 8pt, fill: ink_faint)[#W.effort: #or_not_estimated(item.effort) · #W.decision_so_far: #item.decision]
@@ -627,30 +705,50 @@
   ]
 ]
 
-// ── 8. The other fixes ───────────────────────────────────────────────────────────────────
-// One line for each fix that is not above, grouped by area, with a cap; the rest are counted.
-// Multi-repo observations fold in as short lines at the end. No fix text, no place list.
+// ── 8. The Tasks ─────────────────────────────────────────────────────────────────────────
+// The top level of the package: one line for each critical or high Task, grouped by area, with
+// a cap (the rest are counted), then the medium and low Tasks counted by repo and area. Every
+// word that names the unit comes from the data, so the template never spells it. Multi-repo
+// observations fold in as short lines at the end. No fix text, no place list.
 #v(0.5cm)
-#section("Fixes", sec(7))
+#section("What to do", sec(8))
 
-#if d.other_fixes.groups.len() == 0 [
-  No other fix is due this run.
+#if d.tasks.cover_line == "" [
+  Nothing is left to do in this inspection.
 ] else [
-  #text(size: 9pt, style: "italic", fill: ink_faint)[#d.other_fixes.intro]
+  #d.tasks.cover_line
   #v(4pt)
-  #for group in d.other_fixes.groups [
-    #block(breakable: false, above: 8pt, below: 2pt, sticky: true)[
-      #text(weight: 600, fill: ink)[#breakable(group.area, n: 40)]
-    ]
-    #for line in group.lines [
-      #block(above: 3pt, below: 3pt)[
-        #severity_chip(lower(line.severity)) #h(3pt) #line.name #text(size: 8.5pt, fill: ink_faint)[ · #line.places#if line.effort != "" [ · #line.effort effort] · #line.fix_order]
+  #if d.tasks.groups.len() > 0 [
+    #text(size: 9pt, style: "italic", fill: ink_faint)[#d.tasks.intro]
+    #v(4pt)
+    #for group in d.tasks.groups [
+      #block(breakable: false, above: 8pt, below: 2pt, sticky: true)[
+        #text(weight: 600, fill: ink)[#breakable(group.area, n: 40)]
+      ]
+      #for line in group.lines [
+        #block(above: 3pt, below: 3pt)[
+          #severity_chip(lower(line.severity)) #h(3pt) #line.title #text(size: 8.5pt, fill: ink_faint)[ · #line.covers · #line.fix_order]
+        ]
       ]
     ]
+    #if d.tasks.more_line != "" [
+      #v(4pt)
+      #text(size: 9pt, fill: ink_soft)[#d.tasks.more_line]
+    ]
   ]
-  #if d.other_fixes.more_line != "" [
-    #v(4pt)
-    #text(size: 9pt, fill: ink_soft)[#d.other_fixes.more_line]
+  #if d.tasks.rollup.len() > 0 [
+    #v(8pt)
+    #text(size: 9pt, style: "italic", fill: ink_faint)[#d.tasks.rollup_intro]
+    #v(2pt)
+    #for repo in d.tasks.rollup [
+      #block(above: 6pt, below: 3pt)[
+        #text(weight: 600, fill: ink)[#breakable(repo.repo, n: 40)]
+        #for area in repo.areas [
+          #linebreak()
+          #text(size: 9pt)[#area.line]
+        ]
+      ]
+    ]
   ]
 ]
 
@@ -677,7 +775,7 @@
 // ── 9. Your conventions ──────────────────────────────────────────────────────────────────
 // Counts and short lines: what the code does consistently, where it has no single habit and
 // where it departs from itself. Every row is on the Your conventions and Departures sheets.
-#section("Conventions", sec(8))
+#section("Conventions", sec(9))
 
 #if not d.conventions.any [
   This inspection derived no conventions and found no departure from one.
@@ -695,7 +793,7 @@
 
 // ── 10. What is healthy ──────────────────────────────────────────────────────────────────
 #v(0.6cm)
-#section("Strengths", sec(9))
+#section("Strengths", sec(10))
 
 #if d.whats_healthy.rules.len() == 0 and not d.whats_healthy.dependency_clean [
   No rule came back clean this run.
@@ -716,7 +814,7 @@
 
 // ── 11. Dependencies ─────────────────────────────────────────────────────────────────────
 #v(0.6cm)
-#section("Dependencies", sec(10))
+#section("Dependencies", sec(11))
 
 #if d.dependency_snapshot.clean [
   No known vulnerable dependencies detected.
@@ -742,11 +840,24 @@
   ]
 ]
 
+#if d.dependency_snapshot.checked_line != "" [
+  #v(0.2cm)
+  #block(above: 4pt, below: 4pt, width: 100%)[
+    #text(size: 8.5pt, fill: ink_faint)[#d.dependency_snapshot.checked_line]
+    #for line in d.dependency_snapshot.checked_listed [
+      #linebreak()#text(size: 8.5pt, fill: ink_faint)[#breakable(line, n: 60)]
+    ]
+    #if d.dependency_snapshot.checked_more_line != "" [
+      #linebreak()#text(size: 8.5pt, fill: ink_faint)[#d.dependency_snapshot.checked_more_line]
+    ]
+  ]
+]
+
 // ── 12. Next steps ───────────────────────────────────────────────────────────────────────
 // A short, factual "what happens after this report" paragraph (`report_export::next_steps_note`,
 // authored prose, never an LLM call).
 #v(0.6cm)
-#section("After this report", sec(11))
+#section("After this report", sec(12))
 
 #d.methodology.next_steps
 
@@ -754,7 +865,7 @@
 // Each question and the exact workbook tab that answers it. The tab names are the vocabulary's,
 // the same constants the workbook names its sheets from.
 #v(0.6cm)
-#section("Details", sec(12))
+#section("Details", sec(13))
 
 #d.words.details_intro
 #for entry in W.detail_map [
@@ -763,7 +874,7 @@
 
 // ── 14. How this was done and its limits ─────────────────────────────────────────────────
 #v(0.6cm)
-#section("How this was done", sec(13))
+#section("How this was done", sec(14))
 
 #d.methodology.deterministic_note
 
@@ -771,10 +882,19 @@
 
 #d.methodology.citation_note
 
-// The engine build, the Camerata version, the model backend, the rule library hash and the
-// calibration model are in manifest.json, not
-// here: a reader of this report has no use for them.
-Inspection model: #or_na(d.cover.audit_model).
+// The engine build, the Camerata version, the model backend and the rule library hash are in
+// manifest.json, not here: a reader of this report has no use for them.
+// #584: every model stage the run used and the model it ran on, from the run's own record
+// (`report_export::model_stages`). The workbook's Start here prints the same list.
+#if d.cover.model_stages.stages.len() > 0 [
+  Inspection models by stage:
+  #for stage in d.cover.model_stages.stages [
+    - #stage.line
+  ]
+]
+#if "note" in d.cover.model_stages [
+  #d.cover.model_stages.note
+]
 
 // The reconciling line is built from the counts object (`counts_prose::methodology_line`); it
 // says a human reviewed the report only when the review state is "reviewed".
@@ -802,7 +922,7 @@ Not performed in this engagement:
 ]
 
 // H4: what this scan did not review, by pass and by path (`report_export::coverage_gaps`, the
-// same data the workbook's Not checked sheet and findings.json carry). A failed AI pass names how
+// same data the workbook's Not checked sheet and json/inspection.json carry). A failed AI pass names how
 // many files it did not review; a skipped file is listed by path, the first few only. The rest
 // are counted and the Not checked sheet lists them all.
 #let gaps = d.coverage_gaps
@@ -846,7 +966,7 @@ Not performed in this engagement:
 
 // ── 15. Disclaimer ───────────────────────────────────────────────────────────────────────
 #v(0.6cm)
-#section("Terms", sec(14))
+#section("Terms", sec(15))
 
 #card[
   #d.disclaimer
@@ -868,7 +988,15 @@ Not performed in this engagement:
     ] else [
       Prepared and signed off by: #text(weight: 600, fill: ink)[#d.cover.prepared_by]
       #linebreak()
-      #text(fill: ink_faint)[#d.cover.generated_at]
+      #text(fill: ink_faint)[#d.cover.version_dated]
     ]
   ]
+]
+
+// Issue #341, owner ruling Q2: the one plain sentence about the build that inspected the code
+// (the scanning build, saved with the scan; never the build that made this PDF). The full
+// technical record is in the package's manifest. Absent when the scan recorded no build.
+#if d.cover.at("inspected_with", default: none) != none [
+  #v(0.3cm)
+  #text(size: 8pt, fill: ink_faint)[#d.cover.inspected_with]
 ]

@@ -18,9 +18,20 @@ use super::{Finding, ScanReport};
 use crate::report_export::strip_zero_width;
 use camerata_api_types::audit::FindingKind;
 
+/// [`redact_visible`] for text a CLIENT receives: also masks a published documentation key
+/// (see `camerata_secrets::redact_str_for_client`). Never use it for model input.
+pub(crate) fn redact_visible_for_client(text: &str) -> Cow<'_, str> {
+    let clean = strip_zero_width(text);
+    match camerata_secrets::redact_str_for_client(&clean) {
+        Cow::Owned(redacted) => Cow::Owned(redacted),
+        Cow::Borrowed(_) => clean,
+    }
+}
+
 /// `text` with zero-width characters stripped, then with every secret value replaced by its
-/// redacted form. Stripping FIRST means a zero-width character inserted inside a key cannot hide
-/// it from the detector while a reader still sees the key. Borrows when nothing changed.
+/// redacted form. This is the MODEL-side redaction: a published documentation key stays readable.
+/// Stripping FIRST means a zero-width character inserted inside a key cannot hide it from the
+/// detector while a reader still sees the key. Borrows when nothing changed.
 pub(crate) fn redact_visible(text: &str) -> Cow<'_, str> {
     let clean = strip_zero_width(text);
     let redacted = match camerata_secrets::redact_str(&clean) {
@@ -36,7 +47,7 @@ pub(crate) fn redact_string(text: &mut String) -> usize {
     if let Cow::Owned(clean) = strip_zero_width(text) {
         *text = clean;
     }
-    let redacted = camerata_secrets::redact(text);
+    let redacted = camerata_secrets::redact_for_client(text);
     let count = redacted.redactions.len();
     if count > 0 {
         *text = redacted.text;
@@ -87,7 +98,37 @@ pub(crate) fn redact_findings(findings: &mut [Finding]) -> usize {
 /// before the cap means a cap can never cut a secret in half and leave a prefix plus a partial
 /// body that neither the redactor nor the release gate could recognise.
 pub(crate) fn snippet_from_line(line: &str, max: usize) -> String {
-    redact_visible(line.trim()).chars().take(max).collect()
+    redact_visible_for_client(line.trim())
+        .chars()
+        .take(max)
+        .collect()
+}
+
+/// [`snippet_from_line`] that, when the redacted line is longer than `max`, shows a window of
+/// `max` characters around the first redacted value instead of the head of the line: on a
+/// minified 100 KB line the head says nothing about the secret. Still redacted first, still at
+/// most `max` characters, and the masked form is always whole inside the window. A line with no
+/// redacted value (a hit from a rule that is not secret-shaped) keeps the head of the line.
+pub(crate) fn snippet_around_secret(line: &str, max: usize) -> String {
+    let trimmed = line.trim();
+    let clean = strip_zero_width(trimmed);
+    if clean.chars().count() <= max {
+        return snippet_from_line(line, max);
+    }
+    let redacted = camerata_secrets::redact_for_client(&clean);
+    let Some(first) = redacted.redactions.first() else {
+        return snippet_from_line(line, max);
+    };
+    // Nothing before the first value changed, so its byte start is the same in the output.
+    let start_byte = first.span.start.min(redacted.text.len());
+    let at = redacted.text[..start_byte].chars().count();
+    let form = first.form.chars().count();
+    let lead = if form >= max {
+        0
+    } else {
+        ((max - form) / 2).min(at)
+    };
+    redacted.text.chars().skip(at - lead).take(max).collect()
 }
 
 /// Redact every model-written string of a deep-tier report: the lens prose and error, the SOC-2
@@ -190,10 +231,44 @@ a credential value; refer to it by its variable name and line.";
 /// leaves the machine is redacted. Honors the `model_prompt_redaction` flag (default ON), which is
 /// read from the environment only, never from a config file in a client repo.
 pub(crate) fn files_for_model(files: &[(String, String)]) -> Vec<(String, String)> {
-    files_for_model_with(
-        files,
-        crate::feature_flags::model_prompt_redaction_enabled(),
-    )
+    files_for_model_with(files, files_for_model_redaction_on())
+}
+
+/// The flag as [`files_for_model`] reads it: the operator's environment, or, in a test, OFF for
+/// the test's own thread while a [`RedactionOffOnThisThread`] is held (a route test switches it
+/// off without touching the process environment the other tests share).
+fn files_for_model_redaction_on() -> bool {
+    #[cfg(test)]
+    if REDACTION_OFF_ON_THIS_THREAD.with(std::cell::Cell::get) {
+        return false;
+    }
+    crate::feature_flags::model_prompt_redaction_enabled()
+}
+
+#[cfg(test)]
+thread_local! {
+    static REDACTION_OFF_ON_THIS_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While held, [`files_for_model`] on this thread behaves as if the operator had switched
+/// `model_prompt_redaction` off. Test only; drive the code under test on the same thread (a
+/// `current_thread` runtime).
+#[cfg(test)]
+pub(crate) struct RedactionOffOnThisThread(());
+
+#[cfg(test)]
+impl RedactionOffOnThisThread {
+    pub(crate) fn hold() -> Self {
+        REDACTION_OFF_ON_THIS_THREAD.with(|off| off.set(true));
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for RedactionOffOnThisThread {
+    fn drop(&mut self) {
+        REDACTION_OFF_ON_THIS_THREAD.with(|off| off.set(false));
+    }
 }
 
 /// [`files_for_model`] with the flag decided by the caller (the pure, testable core). When

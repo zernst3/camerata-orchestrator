@@ -68,7 +68,7 @@ pub const MERGED_LABEL_CAPTURE: &str = "merged_into_label";
 
 /// Every capture the overlay writes. Listed once so the engine's merge stages treat them as
 /// bookkeeping (`ai_audit::BOOKKEEPING_CAPTURE_KEYS`) and the tests can check none leaks.
-pub const OVERLAY_CAPTURE_KEYS: [&str; 9] = [
+pub const OVERLAY_CAPTURE_KEYS: [&str; 10] = [
     REVIEWER_EDITED_CAPTURE,
     REVIEWER_FIELDS_CAPTURE,
     REVIEWER_HEADLINE_CAPTURE,
@@ -78,6 +78,7 @@ pub const OVERLAY_CAPTURE_KEYS: [&str; 9] = [
     MERGED_LABEL_CAPTURE,
     crate::engine_discard::ENGINE_RESTORED_CAPTURE,
     super::unfold::UNFOLDED_FROM_CAPTURE,
+    crate::conventions::CONVENTION_PLACE_CAPTURE,
 ];
 
 /// One edit that was applied.
@@ -86,6 +87,8 @@ pub struct AppliedEdit {
     pub id: String,
     pub key: String,
     pub field: EditField,
+    /// The reviewer wrote a reason with the edit. The reason itself stays in the store.
+    pub has_reason: bool,
 }
 
 /// One edit that was not applied because its site is gone or changed.
@@ -137,12 +140,19 @@ pub struct ReviewedReport {
     /// Dispositions that came from an export request rather than the store (an older client
     /// while the store is empty). They answer the gate's question too.
     legacy: bool,
+    /// The live rulings on the standard of rules with options this overlay was applied with.
+    standards: Vec<camerata_api_types::decisions::StandardRuling>,
     /// What the Engine Check store holds about this run, attached by the caller that has the
     /// store ([`Self::with_engine_check`]). Nothing recorded holds nothing.
     engine_check: crate::engine_check::EngineCheckEvidence,
 }
 
 impl ReviewedReport {
+    /// The live rulings on a standard the overlay was applied with.
+    pub fn standards(&self) -> &[camerata_api_types::decisions::StandardRuling] {
+        &self.standards
+    }
+
     /// The rows an export reads: the sealed set with the overlay applied.
     pub fn report(&self) -> &SealedReport {
         &self.report
@@ -236,7 +246,9 @@ impl ReviewedReport {
         if unfold && !ruled_out.is_empty() {
             self.report = self.report.overlaid(|r| {
                 let unfolded = super::unfold::unfold_ruled_out(r, &|f| {
-                    ruled_out.contains(&super::finding_key(f))
+                    ruled_out
+                        .contains(&super::finding_key(f))
+                        .then_some(super::unfold::RuledOut::Legacy)
                 });
                 if unfolded > 0 {
                     r.attach_tree();
@@ -267,23 +279,29 @@ impl ReviewerDecisions for ReviewedReport {
 /// candidates' marks and the rows' escalation columns are rewritten on the copy
 /// ([`crate::review_tree::ReviewTree::re_mark`]); the stored inspection is untouched.
 ///
-/// This is THE place the line moves. The review screens and every export load the report through
-/// it (`review_of` and `reviewed_for_export`, before [`apply_overlay`]), so the queue the reviewer
-/// works from and the escalations, review levels and PDF a client receives are marked by the same
-/// line. A report with no tree is returned as it is.
+/// This is THE place the line moves. The review screens, every export of the app and the command
+/// line's export and recheck pass the report through it (`review_of`, `reviewed_for_export`,
+/// `release_product_export`, before [`apply_overlay`]), so the queue the reviewer works from and
+/// the escalations, review levels and PDF a client receives are marked by the same line.
+///
+/// `rules` are the rules the inspection ran with, which the line needs to read an uncited
+/// AI finding or a missing fix as a hold; without them only the hold a row carries by itself is
+/// read. A report with no tree is returned as it is.
 pub fn re_mark_line(
     sealed: &SealedReport,
     settings: &camerata_api_types::project::ReviewSettings,
+    rules: Option<&camerata_rules::RuleSet>,
 ) -> SealedReport {
     sealed.overlaid(|report| {
         let code_lines = report.code_lines;
+        let test_file_count = report.test_file_count;
         let Some(tree) = report.tree.as_mut() else {
             return;
         };
         let counted_lines = Some(tree.budget.counted_lines)
             .filter(|n| *n > 0)
             .unwrap_or(code_lines);
-        tree.re_mark(
+        tree.re_mark_with(
             &crate::review_tree::RankSettings {
                 rate_per_kloc: settings.escalation_rate_per_kloc,
                 floor: settings.escalation_floor,
@@ -291,7 +309,23 @@ pub fn re_mark_line(
                 over_budget_reasons: settings.over_budget_reasons.clone(),
             },
             &mut report.findings,
+            super::HoldContext {
+                corpus: rules,
+                test_file_count,
+            },
         );
+        // The ledger's over-budget set is the one the line is marked with now, so the rows it
+        // counts as risen on a hold alone (`derived_from_tree`) are counted under the same set
+        // the marks were made with, and not the set the scan recorded.
+        if let Some(mut block) = report.ledger.escalation().cloned() {
+            block.over_budget_reasons = settings
+                .over_budget_reasons
+                .iter()
+                .map(|r| r.as_str().to_string())
+                .collect();
+            block.over_budget_set_recorded = true;
+            report.ledger.record_escalation(block);
+        }
     })
 }
 
@@ -303,6 +337,20 @@ pub fn apply_overlay(
     decisions: &[Decision],
     edits: &[Edit],
     added: &[AddedFinding],
+) -> ReviewedReport {
+    apply_overlay_with_standards(sealed, decisions, edits, added, &[])
+}
+
+/// [`apply_overlay`] with the reviewer's rulings on the standard of rules with options (convention
+/// model design 2026-11-20, section 5). `standards` are the rulings of THIS inspection (see
+/// [`crate::conventions::rulings_for_run`]); a ruling never applies to another one. Only a rule
+/// that has a ruling is touched, so an inspection nobody ruled on is unchanged.
+pub fn apply_overlay_with_standards(
+    sealed: &SealedReport,
+    decisions: &[Decision],
+    edits: &[Edit],
+    added: &[AddedFinding],
+    standards: &[camerata_api_types::decisions::StandardRuling],
 ) -> ReviewedReport {
     let records: Vec<Decision> = decisions
         .iter()
@@ -329,17 +377,46 @@ pub fn apply_overlay(
                 .entry(crate::engine_discard::ENGINE_RESTORED_CAPTURE.to_string())
                 .or_insert_with(|| "restored by the reviewer".to_string());
         }
+        // The reviewer's rulings on a standard: the departure rows and information rows they ask
+        // for are made before the reviewer's own findings, so a key is never taken twice.
+        let mut conventions = std::mem::take(&mut r.conventions);
+        let set_aside = r.discarded.clone();
+        let ruled = crate::conventions::resolve_with_discarded(
+            &mut r.findings,
+            &mut conventions,
+            standards,
+            &set_aside,
+        );
+        r.conventions = conventions;
         let (added_rows, taken) = add_findings(&mut r.findings, added);
         superseded = taken;
         // A ruling on a row does not rule out the places of other rules it carries: each becomes
         // a row of its own, held, before edits and merges so a reviewer can work on it.
-        let ruled_out: HashSet<String> = effective_by_key(&records)
+        // A record that says what it is about rules out that and nothing else (False positive or
+        // Ignored); a record from before the field existed is read as it always was (False
+        // positive only, every carried rule unfolded).
+        let ruled_out: HashMap<String, super::unfold::RuledOut> = effective_by_key(&records)
             .into_iter()
-            .filter(|(_, d)| d.state == DecisionState::FalsePositive)
-            .map(|(key, _)| key.to_string())
+            .filter_map(|(key, d)| {
+                use super::unfold::RuledOut;
+                use camerata_api_types::decisions::RulingScope;
+                let mode = match (&d.state, d.ruling_scope) {
+                    (DecisionState::FalsePositive, None) => RuledOut::Legacy,
+                    (
+                        DecisionState::FalsePositive | DecisionState::Ignored,
+                        Some(RulingScope::ThisRule),
+                    ) => RuledOut::ThisRule,
+                    (
+                        DecisionState::FalsePositive | DecisionState::Ignored,
+                        Some(RulingScope::WholePlace),
+                    ) => RuledOut::WholePlace,
+                    _ => return None,
+                };
+                Some((key.to_string(), mode))
+            })
             .collect();
         let unfolded =
-            super::unfold::unfold_ruled_out(r, &|f| ruled_out.contains(&super::finding_key(f)));
+            super::unfold::unfold_ruled_out(r, &|f| ruled_out.get(&super::finding_key(f)).copied());
 
         let outcome = apply_edits(&mut r.findings, &edits);
         applied = outcome.applied;
@@ -349,7 +426,7 @@ pub fn apply_overlay(
 
         // The tree is rebuilt only when a change could have moved a row: building it again for
         // an overlay of nothing would change a report the reviewer never touched.
-        if reinstated > 0 || added_rows > 0 || unfolded > 0 || outcome.moves_rows {
+        if reinstated > 0 || added_rows > 0 || unfolded > 0 || outcome.moves_rows || ruled.changed {
             r.attach_tree();
         }
         if !outcome.splits.is_empty() {
@@ -357,6 +434,17 @@ pub fn apply_overlay(
                 apply_splits(tree, &mut r.findings, &outcome.splits);
                 // A split moves rows between sub-groups, so the Fixes are worked out again from
                 // the tree as it now stands.
+                let block = tree.refresh_fixes(&r.findings);
+                r.ledger.record_fix_merge(block);
+                let places = tree.refresh_places(&r.findings);
+                r.ledger.record_place_merge(places);
+            }
+        }
+        // A tree stored before the split by repository (#612) holds a Fix over several repositories.
+        // The Fixes are worked out again here, so the app (which reads this overlay) and the export
+        // agree: one Fix for each repository.
+        if let Some(tree) = r.tree.as_mut() {
+            if tree.fixes_span_repos() {
                 let block = tree.refresh_fixes(&r.findings);
                 r.ledger.record_fix_merge(block);
                 let places = tree.refresh_places(&r.findings);
@@ -401,6 +489,11 @@ pub fn apply_overlay(
         merges,
         levels,
         legacy: false,
+        standards: standards
+            .iter()
+            .filter(|r| r.is_active())
+            .cloned()
+            .collect(),
         engine_check: crate::engine_check::EngineCheckEvidence::default(),
     }
 }
@@ -447,7 +540,20 @@ fn compute_levels(
                 Some(ReviewLevel::PersonallyReviewed)
             } else {
                 match node_of.get(parent) {
-                    Some(node) => Some(ReviewLevel::ReviewedAsPattern((*node).to_string())),
+                    Some(node) => {
+                        // A decision made on a Fix before it was split by repository (#612) is
+                        // the pattern of the Fix the row is in now.
+                        let now = report
+                            .tree
+                            .as_ref()
+                            .filter(|t| t.is_split_origin(node))
+                            .zip(f.group_path.get(2))
+                            .and_then(|(t, sub)| t.fix_of_row(sub, &f.repo))
+                            .map(|fx| fx.node_id());
+                        Some(ReviewLevel::ReviewedAsPattern(
+                            now.unwrap_or_else(|| (*node).to_string()),
+                        ))
+                    }
                     // An inherited record whose node record is missing is not a pattern the
                     // reviewer decided: the release gate reports it. The site still has a ruling.
                     None => Some(ReviewLevel::PersonallyReviewed),
@@ -575,6 +681,13 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
     };
     let mut ids: HashMap<usize, Vec<String>> = HashMap::new();
     let mut fields: HashMap<usize, Vec<&'static str>> = HashMap::new();
+    // Only an edit applied here may leave the marks that say a row was edited: the release gate
+    // reads them as the reviewer's decision, so a mark a sealed row already carries (forged, or
+    // copied from another row by a merge) must never count.
+    for f in rows.iter_mut() {
+        f.captures.remove(REVIEWER_EDITED_CAPTURE);
+        f.captures.remove(REVIEWER_FIELDS_CAPTURE);
+    }
 
     for e in edits {
         let hit = index
@@ -620,6 +733,7 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
             id: e.id.clone(),
             key: e.key.clone(),
             field: e.field,
+            has_reason: !e.reason.trim().is_empty(),
         });
     }
     for (i, edit_ids) in ids {
@@ -708,6 +822,7 @@ fn apply_summary_edits(
                 id: e.id.clone(),
                 key: e.key.clone(),
                 field: e.field,
+                has_reason: !e.reason.trim().is_empty(),
             });
         }
     }
@@ -790,7 +905,14 @@ fn apply_field(f: &mut Finding, field: EditField, new: &str) {
                 f.captures.remove(super::FIX_SOURCE_CAPTURE);
             }
         }
-        EditField::Severity => f.severity = new.to_ascii_lowercase(),
+        EditField::Severity => {
+            f.severity = new.to_ascii_lowercase();
+            // A dependency row lowered for a development-only package says so in its detail;
+            // the reviewer's severity replaces that one, so the sentence would no longer be true.
+            if f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
+                crate::dep_scope::drop_lowered_sentence(f);
+            }
+        }
         EditField::RuleId => f.rule_id = new.to_string(),
         EditField::Kind => {
             if let Some(kind) = crate::edits::parse_kind(new) {

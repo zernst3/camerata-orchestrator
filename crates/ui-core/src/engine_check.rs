@@ -97,6 +97,14 @@ pub enum CardState {
     ThrownOutConfirmed { error: Option<EngineCheckError> },
     /// A No, and a correction or a later decision or edit stands behind it.
     Corrected { error: Option<EngineCheckError> },
+    /// A No that a correction answered, on a row the gate still holds for another reason (a
+    /// critical or unsure row the correction did not decide, unverified evidence, junk text, a
+    /// split-out or merged row with no decision, a put-back row): the corrected version does not
+    /// ship yet.
+    CorrectedHeld {
+        error: Option<EngineCheckError>,
+        hold: HoldReason,
+    },
 }
 
 /// Whether `later` is strictly after `earlier` (RFC 3339), the rule the release gate uses: a time
@@ -168,6 +176,12 @@ pub fn card_state(card: &EngineCheckCard) -> CardState {
             match card.site.held {
                 Some(HoldReason::EngineCheckNoWithoutCorrection) => held(v.wrong),
                 Some(HoldReason::RestoredWithoutDecision) => CardState::Restored,
+                // The No is answered, but something else still holds the row (the gate's first
+                // remaining hold): the corrected version does not ship until that is decided.
+                Some(hold) if corrected_since(card, v) => CardState::CorrectedHeld {
+                    error: v.wrong,
+                    hold,
+                },
                 // A decision stands behind the No. On a row that is still thrown out it confirms
                 // the throw-out; on a row that was put back it is the ruling the row ships under.
                 _ if corrected_since(card, v) => {
@@ -227,6 +241,18 @@ pub fn card_state_text(state: &CardState) -> String {
         CardState::Restored => "No: put back into review, held until you decide it".to_string(),
         CardState::Corrected { error } => {
             with_error("No, corrected: the corrected version is what ships", *error)
+        }
+        CardState::CorrectedHeld { error, hold } => {
+            let way = match hold {
+                HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision => {
+                    "set its severity, confirm it or mark it a false positive"
+                }
+                _ => "decide it",
+            };
+            with_error(
+                &format!("No: corrected, but held from export until you {way}"),
+                *error,
+            )
         }
     }
 }
@@ -738,7 +764,7 @@ impl Correction {
             CorrectionKind::Deescalate => {
                 "Take it out of the queue: you did not need to see this row"
             }
-            CorrectionKind::Subgroup => "Move it to another sub-group",
+            CorrectionKind::Subgroup => "Move it to another rule group",
             CorrectionKind::Text => "Edit its wording",
             CorrectionKind::Summary => "Edit the group summary",
             CorrectionKind::Restore => "Put it back into review",
@@ -773,7 +799,7 @@ pub fn field_label(field: EditField) -> &'static str {
         EditField::Detail => "Detail",
         EditField::Fix => "Fix",
         EditField::Severity => "Severity",
-        EditField::Subgroup => "Sub-group",
+        EditField::Subgroup => "Rule group",
         EditField::Summary => "Summary",
         EditField::WhyBusiness => "Why it matters to the business",
         EditField::WhyTechnical => "Why it matters technically",
@@ -811,6 +837,7 @@ pub fn correction_request(
     };
     let decision = |state: DecisionState, needed_me: Option<bool>, reason: &str| {
         CorrectionRequest::Decision(NewDecisionReq {
+            ruling_scope: None,
             scope: Scope::Site,
             key: key.to_string(),
             state,
@@ -888,12 +915,12 @@ pub fn correction_request(
         }
         CorrectionKind::Subgroup => {
             if value.is_empty() {
-                return Err("Name the sub-group to move this row to.".to_string());
+                return Err("Name the rule group to move this row to.".to_string());
             }
             if value == card.placement.subgroup_label {
-                return Err("The row is already in that sub-group.".to_string());
+                return Err("The row is already in that rule group.".to_string());
             }
-            need_reason("move this row to another sub-group")?;
+            need_reason("move this row to another rule group")?;
             Ok(edit(EditField::Subgroup, value, key))
         }
         CorrectionKind::Text => {
@@ -914,7 +941,7 @@ pub fn correction_request(
         }
         CorrectionKind::Summary => {
             let Some(node) = card.placement.node_path.last() else {
-                return Err("This row has no sub-group whose summary can be edited.".to_string());
+                return Err("This row has no rule group whose summary can be edited.".to_string());
             };
             if value.is_empty() {
                 return Err("The summary cannot be empty.".to_string());

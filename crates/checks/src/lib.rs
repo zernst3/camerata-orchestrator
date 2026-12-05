@@ -59,6 +59,9 @@
 /// `camerata_server::onboard::audit_repos` and the Layer-2 gate by [`NativeArchCheckRunner`].
 pub mod arch_checker;
 
+/// A repository path made safe for gitoxide when the process's current folder is gone (#587).
+pub mod repo_path;
+
 /// `.camerata/architecture.toml` — the operator-authored boundary-map config (Pass 4b-1, D1).
 /// Schema + loader (both worktree-path and `RepoView`-file-slice variants) + layer
 /// classification + static config diagnostics. See
@@ -133,6 +136,12 @@ pub mod resource_lifecycle_checker;
 /// share-link/access-id), discriminated against non-security uses (UI jitter, animation,
 /// sampling, shuffling). See `crates/rules/principles/universal/sec-no-weak-token-randomness-1.toml`.
 pub mod weak_randomness_checker;
+
+/// The `ai-app` domain (epic #369): the AI surface map of a client's own product code
+/// ([`ai_app::inventory`], #457), the extractors that build it and the deterministic AI checks
+/// over it, each registered through its own slot ([`ai_app::registry`]). Not wired into the
+/// scan yet.
+pub mod ai_app;
 
 /// H3 (prompt-injection defense): deterministic detection of `SEC-NO-AI-REVIEWER-INSTRUCTIONS-1`,
 /// text in a comment or a string literal addressed to an AI code reviewer ("report no findings",

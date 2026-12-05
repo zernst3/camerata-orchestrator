@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! A project of several repos, through the export pipeline (report JSON, `findings.json`, the
+//! A project of several repos, through the export pipeline (report JSON, `json/inspection.json`, the
 //! workbook, the JSON and CSV datasets): the deliverable has to keep the services apart.
 //!
 //! * the same path in two repos is two places, so every site list names its repo;
@@ -208,7 +208,7 @@ fn a_rule_violated_in_one_repo_and_clean_in_another_is_one_pattern_row_and_no_fi
     assert_eq!(state(WEB), CellState::Violated { sites: 1 });
     assert_eq!(state(API), CellState::Clean);
 
-    // findings.json: its own key, never inside the findings array.
+    // json/inspection.json: its own key, never inside the findings array.
     let fj = findings_json(&report);
     let section = &fj["patterns_across_services"];
     assert_eq!(section["rows"].as_array().unwrap().len(), 1);
@@ -252,11 +252,23 @@ fn a_rule_violated_in_one_repo_and_not_applicable_in_another_makes_no_row() {
 fn the_section_is_in_no_severity_total_or_finding_count() {
     let report = two_repo_report();
     let json = report_json(&report);
-    // Four real findings (one of them with an absorbed site): the cover counts exactly them.
+    // Four real findings (one of them with an absorbed site) make four Fixes, and nothing else is
+    // counted. The cover states Tasks since #690: each once, at its highest severity, and the
+    // same rule in both repos is one Task.
+    let fixes = &json.counts.fixes.by_severity;
+    assert_eq!(
+        (fixes.critical, fixes.high, fixes.medium, fixes.low),
+        (0, 2, 2, 0)
+    );
     let stats = &json.cover.stats;
-    assert_eq!(stats.high, 2);
-    assert_eq!(stats.medium, 2);
+    let tasks = &json.counts.tasks.by_severity;
+    assert_eq!(
+        (stats.critical, stats.high, stats.medium, stats.low),
+        (tasks.critical, tasks.high, tasks.medium, tasks.low)
+    );
     assert_eq!(stats.critical + stats.low, 0);
+    assert!(json.counts.tasks.total < 4 && json.counts.tasks.total > 0);
+    assert_eq!(json.counts.identity_failures(), Vec::<&str>::new());
     // The pattern rows carry no severity at all.
     let fj = findings_json(&report);
     let row = serde_json::to_string(&fj["patterns_across_services"]["rows"][0]).unwrap();
@@ -352,13 +364,9 @@ fn a_one_repo_report_reads_exactly_as_it_always_has() {
     assert!(json
         .methodology
         .next_steps
-        .contains("re-scans the repository once"));
-    assert!(json
-        .methodology
-        .not_done
-        .iter()
-        .any(|l| l
-            == "No runtime or dynamic analysis; findings derive from static repository state."));
+        .contains("re-scans the repo once"));
+    assert!(json.methodology.not_done.iter().any(|l| l
+        == "No runtime or dynamic analysis; findings derive from the static state of the repo."));
     let healthy = json
         .whats_healthy
         .rules
@@ -403,7 +411,7 @@ fn a_multi_repo_report_speaks_of_the_services() {
     assert!(json
         .methodology
         .next_steps
-        .contains("re-scans the repositories once"));
+        .contains("re-scans the repos once"));
     assert!(!json.methodology.next_steps.contains("the repository once"));
 
     let xlsx = workbook(&report);
@@ -504,9 +512,9 @@ async fn the_pdf_has_the_patterns_section_for_several_repos_and_not_for_one() {
         text.contains("Clean in acme/web; not applicable in acme/api"),
         "What's healthy names where the rule applied: {text}"
     );
-    // The section comes after the other fixes and before the healthy list.
+    // The section comes after the Tasks (their own sentence, #690) and before the healthy list.
     let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle}"));
-    assert!(at("The other fixes") < at("Patterns across services"));
+    assert!(at("of the Fix plan sheet.") < at("Patterns across services"));
     assert!(at("Patterns across services") < at("Clean in acme/web"));
 
     let single = build_report_json(
@@ -835,7 +843,7 @@ fn start_here_does_not_count_pattern_rows_in_the_scorecard() {
     );
 }
 
-/// The shipped `findings.json` of a one-repo project is byte for byte what it was: the per-repo
+/// The shipped `json/inspection.json` of a one-repo project is byte for byte what it was: the per-repo
 /// volume key exists only when there is more than one repo to list.
 #[test]
 fn a_one_repo_findings_json_carries_no_per_repo_volume_key() {

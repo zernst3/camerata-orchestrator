@@ -267,11 +267,11 @@ impl<'a> ReviewComposer<'a> {
 
     /// The rules the row at `key` carries, when it heads a place.
     fn carried_rule_views(&self, key: &str) -> Vec<CarriedRuleView> {
-        let Some(place) = self.place_of(key).filter(|p| p.carrier == key) else {
+        let Some(place) = self.place_of(key).filter(|p| self.head_of(p) == key) else {
             return Vec::new();
         };
-        place
-            .carried()
+        self.carried_now(place)
+            .iter()
             .filter_map(|k| self.row(k))
             .map(|f| {
                 let candidate = self.candidate(&f.site_key);
@@ -286,6 +286,11 @@ impl<'a> ReviewComposer<'a> {
                     escalation_reason: candidate.map(|c| c.reason),
                     escalation_rank: candidate.map(|c| c.global_rank),
                     decision: self.decision_of(&f.site_key),
+                    needs_own_decision: self.needs_own.contains(&f.site_key),
+                    decided_alone: crate::release_gate::needs_decision::decided_alone(
+                        f,
+                        self.inputs.reviewed,
+                    ),
                 }
             })
             .collect()
@@ -293,8 +298,11 @@ impl<'a> ReviewComposer<'a> {
 
     /// The row that carries the row at `key`, when another row at its place does.
     fn carried_by_view(&self, key: &str) -> Option<CarriedByView> {
-        let place = self.place_of(key).filter(|p| p.carrier != key)?;
-        let carrier = self.row(&place.carrier)?;
+        let place = self.place_of(key)?;
+        if !self.carried_now(place).iter().any(|k| k == key) {
+            return None;
+        }
+        let carrier = self.row(&self.head_of(place))?;
         Some(CarriedByView {
             site_key: carrier.site_key.clone(),
             node_id: carrier.group_path.get(2).cloned().unwrap_or_default(),
@@ -318,7 +326,7 @@ impl<'a> ReviewComposer<'a> {
         let fix = self
             .tree
             .zip(f.group_path.get(2))
-            .and_then(|(tree, sub)| tree.fix_of(sub));
+            .and_then(|(tree, sub)| tree.fix_of_row(sub, &f.repo));
 
         SiteRow {
             site_key: f.site_key.clone(),
@@ -339,6 +347,7 @@ impl<'a> ReviewComposer<'a> {
             group_primary: f.group_role.is_primary(),
             fix_id: fix.map(|x| x.id.clone()).unwrap_or_default(),
             fix_rules: fix.map(|x| x.rules.clone()).unwrap_or_default(),
+            fix_siblings: fix.map(|x| x.siblings.clone()).unwrap_or_default(),
             place_id: self
                 .place_of(key)
                 .map(PlaceNode::node_id)
@@ -378,6 +387,11 @@ impl<'a> ReviewComposer<'a> {
                     .map_or_else(String::new, |t| format!("{}:{}", t.path, t.line)),
             }),
             held: self.hold_of(key),
+            needs_own_decision: self.needs_own.contains(key),
+            decided_alone: crate::release_gate::needs_decision::decided_alone(
+                f,
+                self.inputs.reviewed,
+            ),
             review_level: self.inputs.reviewed.review_level(f).cloned(),
             added_by_reviewer: f
                 .captures

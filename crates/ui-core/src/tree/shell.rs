@@ -5,7 +5,7 @@
 //! Undecided 1,204 of 30,112 . Confirmed 27,900 . Ignored 600 . FP 310 . Tech debt 98 . Held 3
 //! ```
 
-use camerata_api_types::review_view::{LaneCounts, ReviewCounts};
+use camerata_api_types::review_view::{FixHeadline, LaneCounts, ReviewCounts};
 
 use crate::progress::progress_text;
 use crate::triage::TriageCounts;
@@ -142,6 +142,34 @@ pub fn strip_text(c: &ReviewCounts) -> String {
 /// `Held 3`, drawn after the counts and red; `None` when nothing is held.
 pub fn held_text(c: &ReviewCounts) -> Option<String> {
     (c.held > 0).then(|| format!("Held {}", thousands(c.held)))
+}
+
+/// The Fixes of the run, in the report's words: `3 Fixes to do: 1 critical and 2 high`; `None`
+/// when no Fix is to do. A Fix counts once however much it covers (#626).
+pub fn fixes_text(f: &FixHeadline) -> Option<String> {
+    if f.to_do == 0 {
+        return None;
+    }
+    let parts: Vec<String> = [
+        ("critical", f.critical),
+        ("high", f.high),
+        ("medium", f.medium),
+        ("low", f.low),
+    ]
+    .iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(sev, n)| format!("{} {sev}", thousands(*n)))
+    .collect();
+    let by = match parts.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    Some(format!(
+        "{} {} to do: {by}",
+        thousands(f.to_do),
+        if f.to_do == 1 { "Fix" } else { "Fixes" }
+    ))
 }
 
 /// What the tree column says when there is no inspection (spec section 5, "Empty").

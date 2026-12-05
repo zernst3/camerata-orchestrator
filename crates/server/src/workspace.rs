@@ -701,18 +701,14 @@ impl std::fmt::Display for OriginError {
 /// The GitHub `owner/repo` of a local checkout's `origin` remote, with a typed reason on
 /// failure. [`detect_remote_repo`] is this with the error rendered to its message.
 pub async fn detect_origin(path: &Path) -> Result<String, OriginError> {
-    let out = git(Some(path), &["config", "--get", "remote.origin.url"])
-        .await
-        .map_err(|e| OriginError::GitUnavailable(e.to_string()))?;
-    if !out.status.success() {
-        let stderr = stderr_of(&out);
-        return Err(if stderr.is_empty() {
-            OriginError::NoRemote
-        } else {
-            OriginError::Git(stderr)
-        });
-    }
-    let url = String::from_utf8_lossy(&out.stdout);
+    // Read in process through gitoxide, so no system git is needed (#587).
+    let dir = path.to_path_buf();
+    let url =
+        tokio::task::spawn_blocking(move || crate::client_source::git::origin_url_blocking(&dir))
+            .await
+            .map_err(|e| OriginError::Git(format!("the origin read stopped: {e}")))?
+            .map_err(OriginError::Git)?
+            .ok_or(OriginError::NoRemote)?;
     parse_owner_repo(&url).ok_or_else(|| OriginError::NotGithub {
         url: url.trim().to_string(),
     })
@@ -2160,8 +2156,25 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 }
 
 /// Push `branch` to origin using an authenticated transient URL (token never lands
-/// in `.git/config`). This is the user-triggered push from the UI; the server never
-/// calls this on its own.
+/// in `.git/config`).
+///
+/// Who calls it:
+/// - Operator actions: the Git settings push (`routes/settings_git.rs`), opening a PR for a
+///   unit (`routes/uow_state.rs`), opening a PR from an investigation
+///   (`routes/investigation_pr.rs`) and creating a new app (`create_app.rs`).
+/// - The governed runs, on their own after the server's local commit: the dev implement run
+///   (`dev_implement_run.rs`) and the PR-resolve run (`pr_resolve_run.rs`). They push only
+///   where `governed_push::governed_run_push` allows it: never on a client engagement or when
+///   the project cannot be read, whatever tokens are set (the push waits for the operator), and
+///   on a non-client project only when a GitHub token is set.
+///
+/// Two more pushes do not go through this function, and both are operator actions: `ship`
+/// (the Git settings ship step, `routes/settings_git.rs`: push, then open a PR) and the
+/// onboarding governance branch force push in `apply_local` (`apply_local_and_push`,
+/// `routes/onboarding.rs`), which touches only `camerata/onboard-governance`.
+///
+/// The guarded push to a client repository (only the exact commit the operator approved) is
+/// #408, not built yet; #408 also adds the client-engagement check to the operator pushes above.
 pub async fn push_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> anyhow::Result<()> {
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;

@@ -68,10 +68,15 @@ impl CapturingCompleter {
 #[async_trait]
 impl LlmPort for CapturingCompleter {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.seen.lock().unwrap().push(req.model.clone());
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text: self.reply.clone(),
             model: req.model.clone(),
             backend: "capture".to_string(),
@@ -89,6 +94,10 @@ impl LlmPort for CapturingCompleter {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)

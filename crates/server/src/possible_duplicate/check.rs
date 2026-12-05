@@ -21,7 +21,9 @@
 //! The hint is an operator review aid. A failed, skipped or stopped check never fails the run,
 //! never holds or locks an export and never touches a count: it leaves no hints and one operator
 //! note (a run note on the ledger), and a resume tries again (what an earlier try already read is
-//! replayed from the stage checkpoint and costs nothing). A run with no candidate pair makes no
+//! replayed from the stage checkpoint and costs nothing). One exception: an outage stop that
+//! trips during the check stops the RUN (#582), so it is folded into the report and ledger like
+//! any stage's outage, nothing is exported and the run exits 6. A run with no candidate pair makes no
 //! call. The model is only ever the project setting or `--dup-check-model` ([`resolve_dup_check_model`]);
 //! this stage reads no environment variable.
 
@@ -31,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{CandidatePair, DupIndex};
 use crate::ai_audit::stage_batch::{
-    run_stage, ItemReject, StageCtx, StageItems, StageMode, StageSettings,
+    run_stage, ItemReject, StageCtx, StageFeedback, StageItems, StageMode, StageSettings,
 };
 use crate::ai_audit::{scaled_max_tokens, stage_model, UsageMeter};
 use crate::llm::{LlmPort, LlmRequest, LlmResponse};
@@ -342,8 +344,19 @@ pub async fn check_possible_duplicates(
     llm: &dyn LlmPort,
     controls: &crate::cost_cap::RunControls,
     cli_backend: bool,
+    batch: bool,
     job: Option<(&crate::jobs::JobStore, &str)>,
+    feedback: Option<(&crate::transcript::TranscriptStore, &str)>,
 ) {
+    // The check reads pairs across every repo's rows: over an incomplete or stopped run it does
+    // not start and sends nothing; a resume runs it over the whole set (#582).
+    if let Some(why) = report.cross_repo_stage_refusal() {
+        report.ledger.record_runner_notes(vec![format!(
+            "possible-duplicate check: not started, because this inspection is not complete \
+             ({why}); a resume runs it once every repository has finished"
+        )]);
+        return;
+    }
     let candidates = DupIndex::candidates(report.tree.as_ref(), &report.findings);
     if candidates.is_empty() {
         report
@@ -369,8 +382,18 @@ pub async fn check_possible_duplicates(
         meter.seed_checkpoint_stop(stop);
     }
 
-    let (checks, note) =
-        run_check(report, llm, &meter, &model, &candidates, cli_backend, job).await;
+    let (checks, note) = run_check(
+        report,
+        llm,
+        &meter,
+        &model,
+        &candidates,
+        cli_backend,
+        batch,
+        job,
+        feedback,
+    )
+    .await;
 
     // What the stage spent joins the scan's usage, run notes and stage telemetry.
     if meter.snapshot().calls > 0 {
@@ -394,6 +417,17 @@ pub async fn check_possible_duplicates(
             None => report.ledger.record_cost_cap(cap),
         }
     }
+    // An outage that tripped during the check is the run's stop, not a failure of the check: it
+    // is folded into the report and ledger exactly as the group review folds its own
+    // (`fold_spend_into_report`), so the export is held, the run exits 6 with the reason in
+    // run.json, and a resume runs the check once over the whole set. What it left unsent is
+    // listed as parts that did not run.
+    if let Some(outage) = meter.outage_record() {
+        report.failed_passes.extend(outage.failed_passes());
+        if report.ledger.outage().is_none() {
+            report.ledger.record_outage(outage);
+        }
+    }
     let fresh = meter.stage_telemetry(report.code_lines);
     if !fresh.stages.is_empty() {
         let mut telemetry = report
@@ -415,6 +449,16 @@ pub async fn check_possible_duplicates(
             .stages
             .sort_by_key(|s| Stage::ALL.iter().position(|a| *a == s.stage));
         report.ledger.record_stage_telemetry(telemetry);
+        // #584: this stage's models join the run's record. A run saved before the record existed
+        // starts a partial one, so this stage names its model and the export lists the run's
+        // other stages as an older run's.
+        let mut stages = report
+            .ledger
+            .model_stages()
+            .cloned()
+            .unwrap_or_else(crate::stage_models::RecordedStageModels::partial);
+        stages.absorb(&fresh);
+        report.ledger.record_model_stages(stages);
     }
 
     let stored = DuplicateChecks {
@@ -430,6 +474,7 @@ pub async fn check_possible_duplicates(
 
 /// Ask the model about `candidates` on `meter`, unless the spend limit or a cost checkpoint stops
 /// the stage first: every pair answered, or none (with the reason).
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_check(
     report: &ScanReport,
     llm: &dyn LlmPort,
@@ -437,7 +482,9 @@ pub(crate) async fn run_check(
     model: &str,
     candidates: &[CandidatePair],
     cli_backend: bool,
+    batch: bool,
     job: Option<(&crate::jobs::JobStore, &str)>,
+    feedback: Option<(&crate::transcript::TranscriptStore, &str)>,
 ) -> (Vec<PairCheck>, Option<String>) {
     if meter.checkpoint_stopped() || meter.cap_reached() {
         let why = if meter.checkpoint_stopped() {
@@ -450,10 +497,22 @@ pub(crate) async fn run_check(
             Some(format!("the duplicate check did not run: {why}")),
         );
     }
-    send_calls(report, llm, meter, model, candidates, cli_backend, job).await
+    send_calls(
+        report,
+        llm,
+        meter,
+        model,
+        candidates,
+        cli_backend,
+        batch,
+        job,
+        feedback,
+    )
+    .await
 }
 
 /// Send the calls and collect the answers.
+#[allow(clippy::too_many_arguments)]
 async fn send_calls(
     report: &ScanReport,
     llm: &dyn LlmPort,
@@ -461,7 +520,9 @@ async fn send_calls(
     model: &str,
     candidates: &[CandidatePair],
     cli_backend: bool,
+    batch: bool,
     job: Option<(&crate::jobs::JobStore, &str)>,
+    feedback: Option<(&crate::transcript::TranscriptStore, &str)>,
 ) -> (Vec<PairCheck>, Option<String>) {
     let rows: HashMap<&str, &Finding> = report
         .findings
@@ -503,18 +564,32 @@ async fn send_calls(
     }
 
     let repo = report.repos.join(", ");
+    // The batch API is taken whenever the seam carries one, so a batch an earlier attempt
+    // submitted is fetched on a resume in any mode and never paid for twice. A Message Batch is
+    // what new calls use only in a batch run on the API backend; real time otherwise.
+    let (chosen, batch_api) =
+        crate::ai_audit::stage_batch::mode_and_api(llm, batch && !cli_backend, 1);
     let checkpoint = crate::checkpoint::stage_checkpoint(CHECKPOINT_NAME);
     let ctx = StageCtx {
         repo: &repo,
         model,
         realtime: llm,
-        batch: None,
+        batch: batch_api,
         meter: Some(meter),
         job,
         checkpoint: checkpoint.as_ref(),
         settings: StageSettings::default(),
+        feedback: feedback.map(|(store, key)| StageFeedback {
+            store,
+            key,
+            name: "Duplicate check",
+        }),
     };
-    let mode = StageMode::parallel_default(cli_backend);
+    let mode = if matches!(chosen, StageMode::Batch) {
+        StageMode::Batch
+    } else {
+        StageMode::parallel_default(cli_backend)
+    };
     let ran = run_stage(Stage::DuplicateCheck, &mut items, mode, &ctx).await;
     if !ran.failed.is_empty() || ran.cancelled.is_some() {
         let first = ran

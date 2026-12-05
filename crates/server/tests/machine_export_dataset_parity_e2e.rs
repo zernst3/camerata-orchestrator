@@ -85,6 +85,9 @@ fn deviation(sites: usize, assessed: Option<usize>, label: &str) -> FindingKind 
         assessed_sites: assessed,
         convention_option_id: Some("opt".to_string()),
         convention_label: label.to_string(),
+        standard_source: None,
+        differs_from_default: None,
+        following_sites: None,
     })
 }
 
@@ -154,6 +157,8 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
         FindingKind::ConventionObserved(ConventionObservedKind {
             convention_option_id: "cursor".to_string(),
             convention_label: "Cursor pagination".to_string(),
+            standard_source: None,
+            differs_from_default: None,
         }),
     );
     let no_convention = kinded(
@@ -171,6 +176,7 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
                     sites: None,
                 },
             ],
+            left_to_client: false,
         }),
     );
 
@@ -283,6 +289,7 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),
         recommendations_by_repo: Vec::new(),
+        conventions: Vec::new(),
         patterns_across_services: Default::default(),
         volume_by_repo: Default::default(),
         repos: vec!["acme/portal".to_string()],
@@ -331,6 +338,7 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
             started_at: "2026-10-21T00:00:00Z".to_string(),
             finished_at: "2026-10-21T00:05:00Z".to_string(),
             model_sessions: Vec::new(),
+            scanned_with: None,
         },
         recommendations,
         failed_passes: Vec::new(),
@@ -622,7 +630,7 @@ fn problem_projection() -> Projection {
         c("Fix type", |r| text(r, "fix_type")),
         c("Reviewer edited", |r| yes_or_blank(r, "reviewer_edited")),
         c("Edit ids", |r| joined(r, "edit_ids", ", ")),
-        c("Place id", |r| text(r, "site_id")),
+        c("Row id", |r| text(r, "site_id")),
         c("Review level", |r| text(r, "review_level")),
         c("Fix id", |r| text(r, "fix_id")),
         c("Merged into", |r| text(r, "merged_into")),
@@ -808,7 +816,7 @@ fn check_finding_datasets(
             })
             .push(r);
     }
-    let all_sheet = sheet_rows(xlsx, "All problems", "Place id");
+    let all_sheet = sheet_rows(xlsx, "All problems", "Row id");
     assert_eq!(
         all_sheet.len(),
         order.len(),
@@ -830,7 +838,7 @@ fn check_finding_datasets(
     let sheet_of = |ids: &BTreeSet<String>| -> Vec<HashMap<String, String>> {
         all_sheet
             .iter()
-            .filter(|row| ids.contains(&row["Place id"]))
+            .filter(|row| ids.contains(&row["Row id"]))
             .cloned()
             .collect()
     };
@@ -867,7 +875,7 @@ fn check_finding_datasets(
         let members = order
             .iter()
             .map(|k| &at_place[k])
-            .find(|m| text(m[0], "site_id") == row["Place id"])
+            .find(|m| text(m[0], "site_id") == row["Row id"])
             .expect("the place");
         let any = |key: &str| members.iter().any(|m| m[key].as_bool().unwrap());
         assert_eq!(row["Needs a decision"] == "Yes", any("needs_review"));
@@ -894,10 +902,10 @@ fn check_finding_datasets(
     }
     // The rule columns: the Rules cell opens with the rule's title and lists the other rules;
     // the Rule ids cell opens with the row's own rule id.
-    for row in sheet_rows(xlsx, "All problems", "Place id") {
+    for row in sheet_rows(xlsx, "All problems", "Row id") {
         let json = on_findings_sheet
             .iter()
-            .find(|r| r["site_id"].as_str() == Some(row["Place id"].as_str()))
+            .find(|r| r["site_id"].as_str() == Some(row["Row id"].as_str()))
             .expect("the worksheet row's place is in the JSON");
         assert_eq!(
             row["Rule ids"].split(", ").next().unwrap(),
@@ -906,7 +914,7 @@ fn check_finding_datasets(
         );
         let also = text(json, "also_matches");
         if !also.is_empty() {
-            let lists = if several_ids.contains(&row["Place id"]) {
+            let lists = if several_ids.contains(&row["Row id"]) {
                 row["Rules"].contains(&also)
             } else {
                 row["Rules"].ends_with(&also)
@@ -926,12 +934,12 @@ fn check_finding_datasets(
         c("Line", line_text),
         c("Rule id", |r| text(r, "rule_id")),
         c("Reason", |r| text(r, "fp_reason")),
-        c("Place id", |r| text(r, "site_id")),
+        c("Row id", |r| text(r, "site_id")),
     ];
     let fp_refs: Vec<&Value> = false_positives.iter().collect();
     assert_sheet_matches(
         "Ruled out",
-        &sheet_rows(xlsx, "Ruled out", "Place id"),
+        &sheet_rows(xlsx, "Ruled out", "Row id"),
         &fp_refs,
         &ruled_out_projection,
     );
@@ -1119,7 +1127,7 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
             }
         }),
         c("File", |r| text(r, "path")),
-        c("Place id", |r| text(r, "site_id")),
+        c("Row id", |r| text(r, "site_id")),
         c("Review level", |r| text(r, "review_level")),
         c("Fix id", |r| text(r, "fix_id")),
         c("Reviewer edited", |r| yes_or_blank(r, "reviewer_edited")),
@@ -1128,7 +1136,7 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
     let refs: Vec<&Value> = rows.iter().collect();
     assert_sheet_matches(
         "Dependencies",
-        &sheet_rows(xlsx, "Dependencies", "Place id"),
+        &sheet_rows(xlsx, "Dependencies", "Row id"),
         &refs,
         &projection,
     );
@@ -1396,9 +1404,9 @@ fn gate2_an_empty_scan_is_empty_in_every_format() {
         assert_csv_matches_json(dataset, &a.csv[dataset], &rows);
     }
     for (sheet, key) in [
-        ("All problems", "Place id"),
-        ("Dependencies", "Place id"),
-        ("Ruled out", "Place id"),
+        ("All problems", "Row id"),
+        ("Dependencies", "Row id"),
+        ("Ruled out", "Row id"),
     ] {
         let grid = read_sheet(&a.xlsx, sheet);
         assert!(

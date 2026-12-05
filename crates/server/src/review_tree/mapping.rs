@@ -8,6 +8,8 @@
 //! * An `AI-` id maps to `rule:ai/<category>` under the row's calibration category, labelled
 //!   "Model-named: <category>". An `AI-` row with no valid category goes to
 //!   `cat:uncategorised`. No row is ever left out.
+//! * An `AI-` row with a recorded rule fit (#616, [`crate::rule_fit`]) maps to the library rule
+//!   it fits, `rule:<library id>`, and is in that rule's family. Its own `rule_id` is unchanged.
 //!
 //! The tool-to-native pairs are DATA read from the existing tool tables (`lib.rs`'s
 //! `external_tool_floor_category` and `finding_security_category`) and the corpus's own
@@ -128,11 +130,15 @@ pub fn is_external_tool_row(f: &Finding) -> bool {
 ///   it, R1B-5).
 /// * An external tool id is the native rule the mapping assigns it (R1-2), else its own id.
 /// * An `AI-` id is never in a native family: its family is the id itself, so only an identical
-///   `AI-` id shares it.
+///   `AI-` id shares it. The one exception is a row with a recorded rule fit (#616): its family
+///   is the library rule it fits.
 ///
 /// Typos the model made in a native id are canonicalised when its answer is parsed, long before
 /// a row reaches here, so equal canonical ids are equal strings.
 pub fn family_of(f: &Finding, tools: &ToolMap) -> String {
+    if let Some(library) = crate::rule_fit::fitted_rule(f) {
+        return library.to_string();
+    }
     if f.rule_id.starts_with("AI-") {
         return format!("ai:{}", f.rule_id);
     }
@@ -183,6 +189,9 @@ fn known_category(category: &str) -> Option<&str> {
 /// Place a row: which rule node, and which category node that rule node hangs under, using the
 /// row's own category only when the rule id itself says nothing (see [`rule_node_for`]).
 pub fn place_row(f: &Finding, tools: &ToolMap) -> RulePlacement {
+    if let Some(library) = crate::rule_fit::fitted_rule(f) {
+        return native_placement(library, f.category.as_deref().and_then(known_category));
+    }
     rule_node_for(
         &f.rule_id,
         f.preview_tool.as_deref(),

@@ -36,6 +36,7 @@ members = [
     "crates/worktracker", # WorkItemProvider port: canonical shapes, sync policy, native provider
     "crates/maintenance", # Tier-2 standing post-publish ops agent (upgrades, security, rotation)
     "crates/deploy",          # Tier-2 BYO-infra publish: DeployTarget seam + local + Azure adapter
+    "crates/key-reader",      # #574: tiny stable keychain reader helper (camerata-key-reader); its hash changes only when its own code does, so the macOS approval survives engine rebuilds. Depends on nothing in the workspace.
     "crates/linter-registry", # citation validator: canonical linter rule-id lists + corpus scan report
     "crates/scaffold",        # Rust-fullstack PWA scaffolder (Part 1): vetted Dioxus-fullstack skeleton + ScaffoldStrategy fit-check seam (the product-owner vibe-mode design notes)
     "crates/test-env",    # TEST SUPPORT ONLY (dev-dependency of env-mutating test suites): EnvGuard RAII env-var override + the `process_env` serial-key discipline test
@@ -65,7 +66,7 @@ edition = "2021"
 # can always loosen a license later; you cannot tighten one already shipped, so this
 # starts reserved. See LICENSE.
 license = "PolyForm-Noncommercial-1.0.0"
-authors = ["Zachary Ernst"]
+authors = ["Cantus Works (Zachary Ernst) <zachary.ernst@cantusworks.com>"]
 
 [workspace.dependencies]
 # OS-keychain credential storage, declared ONCE so the crates cannot drift. keyring 3 has NO
@@ -90,6 +91,7 @@ fs2 = "0.4"
 # local-scan path to skip gitignored files (feature: scan-hygiene). A workspace dep so
 # the version is pinned in one place; only server consumes it today.
 ignore = "0.4"
+globset = "0.4"
 # SHA-256 for the enforcement-catch-ledger content_hash. Preimage-resistant so the
 # ledger stays safe to share/port as proof (a hashed code slice that MIGHT contain a
 # secret cannot be brute-forced back). Workspace dep so gateway + persistence agree.
@@ -101,6 +103,11 @@ sha2 = "0.10"
 # `main()` installs a global subscriber.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# gitoxide (#587): Camerata reads and fetches git repositories in-process, so the user's machine
+# needs no git. Declared ONCE with no default features; each crate turns on only what it uses
+# (crates/checks: ignore rules and worktrees; crates/server: the HTTPS clone and fetch). No
+# feature here needs a system library: HTTPS goes through reqwest and rustls on ring.
+gix = { version = "0.91", default-features = false, features = ["sha1"] }
 
 # ---------------------------------------------------------------------------
 # Build profiles — disk footprint

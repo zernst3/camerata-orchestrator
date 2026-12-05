@@ -1,6 +1,6 @@
 # ENFORCEMENT.md: how Camerata rules become real
 
-Camerata holds a large corpus of *principles*: **446 rules across 22 domains**, vendored
+Camerata holds a large corpus of *principles*: **455 rules across 22 domains**, vendored
 into this repo as TOML files at `crates/rules/principles/`. That is what
 `camerata_rules::DEFAULT_CORPUS_PATH` resolves to and what the server actually
 loads; override it with `CAMERATA_CORPUS_PATH`. The sibling `camerata-ai` repo is
@@ -332,7 +332,7 @@ every push and pull request, by `.github/workflows/ci.yml`:
   `crates/*/tests/` carry a file-level `#![allow(clippy::unwrap_used)]` for the
   same reason. The non-test production path is enforced, not promised.
 - **Formatting.** `cargo fmt --all -- --check` gates every change.
-- **Tests.** `cargo test --workspace --locked` must pass.
+- **Tests.** The whole suite must pass: CI runs it under cargo-nextest, split into parallel shards (four partitions plus one runner for each of the two very long tests), plus `cargo test --doc` for the doctests. A separate job proves the shards ran exactly the tests a plain `cargo test` lists.
 
 What is TRACKED but not yet denied, stated plainly in the same honest spirit as the
 rest of this document (the project does not claim enforcement it does not have):

@@ -78,6 +78,7 @@ fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> Valu
 /// A decision the reviewer made at `at` (RFC3339; blank means now).
 fn decision_at(scope: Scope, key: &str, state: DecisionState, reason: &str, at: &str) -> Value {
     serde_json::to_value(NewDecisionReq {
+        ruling_scope: None,
         scope,
         key: key.to_string(),
         state,
@@ -114,6 +115,33 @@ fn key_at(f: &ReviewFixture, path: &str) -> String {
         .clone()
 }
 
+/// Decide, in person, every row the release gate holds for a missing decision on a critical or an
+/// unsure row: a group decision leaves those out, so a project that exports has each decided by
+/// name.
+async fn decide_critical_and_unsure(f: &ReviewFixture) {
+    let gate: ExportGateView = get(f, "the export gate", "/review/export-gate").await;
+    for held in gate.held.iter().filter(|h| {
+        matches!(
+            h.reason,
+            HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
+        )
+    }) {
+        let (status, text) = call(
+            &f.app,
+            "POST",
+            &format!("{}/decisions", base(f)),
+            Some(decision(
+                Scope::Site,
+                &held.key,
+                DecisionState::Confirmed,
+                "read in person",
+            )),
+        )
+        .await;
+        assert_eq!(status, 200, "{text}");
+    }
+}
+
 /// The first half of the story: everything a reviewer writes against the inspection the scan
 /// made (decisions, a client acknowledgement, an edit, the line).
 async fn decorate_decisions(f: &ReviewFixture) {
@@ -147,18 +175,16 @@ async fn decorate_decisions(f: &ReviewFixture) {
     )
     .await;
     ok("restore a row", s, t);
-    let (s, t) = call(
-        &f.app,
-        "POST",
-        &format!("{b}/decisions"),
-        Some(decision(
-            Scope::Node("sub:SEC-AUTHZ-4/0".to_string()),
-            "",
-            DecisionState::Confirmed,
-            "the pattern is real",
-        )),
-    )
-    .await;
+    // A rule group decision covers its critical rows (#611); the reviewer takes one critical row
+    // out as an outlier, so it stays undecided and the gate still holds it.
+    let mut group = decision(
+        Scope::Node("sub:SEC-AUTHZ-4/0".to_string()),
+        "",
+        DecisionState::Confirmed,
+        "the pattern is real",
+    );
+    group["except"] = json!([key_at(f, "src/auth0.rs")]);
+    let (s, t) = call(&f.app, "POST", &format!("{b}/decisions"), Some(group)).await;
     ok("decide the auth sub-group", s, t);
     let edit = NewEditReq {
         key: f.keys.below_line.clone(),
@@ -378,6 +404,7 @@ async fn every_review_route_round_trips_into_the_ui_type() {
         HoldReason::RestoredWithoutDecision,
         HoldReason::MergedWithoutDecision,
         HoldReason::EngineCheckNoWithoutCorrection,
+        HoldReason::CriticalWithoutDecision,
     ]
     .iter()
     .map(|r| format!("{r:?}"))
@@ -962,7 +989,15 @@ async fn the_budget_routes_refuse_a_set_that_leaves_out_evidence_unverified() {
 async fn an_engine_check_no_holds_the_row_until_it_is_corrected() {
     let f = review_fixture(12);
     let lane: EngineCheckLane = get(&f, "the lane", "/review/engine-check").await;
-    let key = lane.cards[0].site.site_key.clone();
+    // A row the gate already holds (a critical nobody decided) gains no hold from a No.
+    let key = lane
+        .cards
+        .iter()
+        .find(|c| c.site.held.is_none())
+        .expect("a card for a row that is not held")
+        .site
+        .site_key
+        .clone();
     let held_before = get::<ReviewShellView>(&f, "the shell", "/review")
         .await
         .counts
@@ -1456,14 +1491,15 @@ async fn call_bytes(
 }
 
 /// Review F3 (wave 7, round 2): after the rate and floor change, the screen's own inspection
-/// fetch (`/reviewed-report`) and the product export's `findings.json` name the same escalated
+/// fetch (`/reviewed-report`) and the product export's `json/inspection.json` name the same escalated
 /// rows. Both read the one re-marked line, so a changed budget cannot show on the screen and
 /// ship another set.
 #[tokio::test]
 async fn after_a_budget_post_the_reviewed_report_and_the_product_export_agree_on_the_escalated_keys(
 ) {
     let f = review_fixture(12);
-    // Clear the gate: the row with unverified evidence is decided and the merge has its record.
+    // Clear the gate: the row with unverified evidence is decided and the merge has its record,
+    // and every critical row nobody had decided is decided in person (below).
     for (uri, body) in [
         (
             "/decisions",
@@ -1482,6 +1518,8 @@ async fn after_a_budget_post_the_reviewed_report_and_the_product_export_agree_on
         let (status, text) = call(&f.app, "POST", &format!("{}{uri}", base(&f)), Some(body)).await;
         assert_eq!(status, 200, "{uri}: {text}");
     }
+
+    decide_critical_and_unsure(&f).await;
 
     // The inspection setup names the client, as an export needs.
     let (status, text) = call(
@@ -1528,7 +1566,7 @@ async fn after_a_budget_post_the_reviewed_report_and_the_product_export_agree_on
         "one row is above the line: {on_screen:?}"
     );
 
-    // The export: the same rows in findings.json.
+    // The export: the same rows in json/inspection.json.
     let (status, bytes) = call_bytes(&f, &format!("{}/product-export", base(&f)), json!({})).await;
     assert_eq!(
         status,
@@ -1537,7 +1575,7 @@ async fn after_a_budget_post_the_reviewed_report_and_the_product_export_agree_on
         String::from_utf8_lossy(&bytes)
     );
     let entries = camerata_server::release_gate::read_zip_entries(&bytes).unwrap();
-    let findings: Value = serde_json::from_slice(&entries["findings.json"]).unwrap();
+    let findings: Value = serde_json::from_slice(&entries["json/inspection.json"]).unwrap();
     let mut shipped: Vec<String> = findings["findings"]
         .as_array()
         .unwrap()
@@ -1749,6 +1787,7 @@ async fn every_editable_field_round_trips_from_the_details_request_into_every_ex
     )
     .await;
     assert_eq!(status, 200, "{text}");
+    decide_critical_and_unsure(&f).await;
     let (status, text) = call(
         &f.app,
         "POST",
@@ -1760,7 +1799,7 @@ async fn every_editable_field_round_trips_from_the_details_request_into_every_ex
     let (status, bytes) = call_bytes(&f, &format!("{}/product-export", base(&f)), json!({})).await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
     let entries = camerata_server::release_gate::read_zip_entries(&bytes).unwrap();
-    let findings: Value = serde_json::from_slice(&entries["findings.json"]).unwrap();
+    let findings: Value = serde_json::from_slice(&entries["json/inspection.json"]).unwrap();
     let site = camerata_server::report_export::site_id(&f.keys.plain);
     let exported = findings["findings"]
         .as_array()
@@ -1809,7 +1848,7 @@ async fn every_editable_field_round_trips_from_the_details_request_into_every_ex
         "the kind edit ({kind_id}) is not in the export: {deviated}"
     );
     assert_eq!(exported["severity"], "low");
-    let text = String::from_utf8_lossy(&entries["findings.json"]).into_owned();
+    let text = String::from_utf8_lossy(&entries["json/inspection.json"]).into_owned();
     assert!(
         text.contains("A headline the reviewer wrote"),
         "the headline is exported"

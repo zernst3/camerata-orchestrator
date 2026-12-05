@@ -57,6 +57,8 @@ fn convention_rows_never_count_as_problems_needing_a_decision() {
     conv.kind = Some(FindingKind::ConventionObserved(ConventionObservedKind {
         convention_option_id: "x".to_string(),
         convention_label: "A convention".to_string(),
+        standard_source: None,
+        differs_from_default: None,
     }));
     let c = counts_for(vec![conv]);
     assert_eq!(c.rows.convention, 1);
@@ -71,6 +73,8 @@ fn problems_plus_dependency_advisories_reconcile_to_source_rows() {
     conv.kind = Some(FindingKind::ConventionObserved(ConventionObservedKind {
         convention_option_id: "x".to_string(),
         convention_label: "A convention".to_string(),
+        standard_source: None,
+        differs_from_default: None,
     }));
     let mut unchecked = finding("SYN-B-1", "src/u.rs", 0, "info");
     unchecked.kind = Some(FindingKind::NotAssessed(NotAssessedKind {
@@ -301,17 +305,20 @@ fn row(i: usize, bucket: &'static str, severity: &str, kind: CountKind) -> Count
         repo: "acme/portal".to_string(),
         path: format!("src/f{i}.rs"),
         line: i + 1,
+        place_subject: String::new(),
         severity: severity.to_string(),
         bucket,
         ruled_out: false,
         kind,
         tool_preview: false,
         escalated: false,
+        reviewed_in_person: false,
         rule_id: format!("SYN-{}", i % 161),
+        fitted_rule_id: String::new(),
     }
 }
 
-/// A view at the size of the Greenstand run: 5,264 places over 5,591 problem rows, where the
+/// A view at the size of a large real run: 5,264 places over 5,591 problem rows, where the
 /// number of DEFECT ROWS equals the number of PLACES by coincidence of the old counting (5,264
 /// rows of one kind), so a unit mix cannot hide.
 fn scale_view() -> CountingView {
@@ -386,6 +393,10 @@ fn scale_view() -> CountingView {
         dependency_rows: DEPS,
         open_beside_ruled_out: Vec::new(),
         fix_ids_to_do: HashSet::new(),
+        fix_severities_to_do: vec![2; 618],
+        fixes_accepted: 0,
+        // Every Fix its own Task (#690).
+        tasks: vec![(1, 2); 618],
     }
 }
 
@@ -396,6 +407,7 @@ fn the_counts_at_the_size_of_the_scale_run_hold_the_identities() {
         FixCounts {
             total: 651,
             to_do: 618,
+            ..FixCounts::default()
         },
         OtherCounts::default(),
     );
@@ -427,4 +439,164 @@ fn the_counts_at_the_size_of_the_scale_run_hold_the_identities() {
     assert_ne!(c.rows.problem, p.total);
     assert_eq!(c.fixes.to_do, 618);
     assert_eq!(c.identity_failures(), Vec::<&str>::new());
+}
+
+#[test]
+fn a_problem_row_in_no_fix_is_a_problem_and_in_no_fix_count() {
+    // A report with no review tree has no Fix: its one problem row is a problem and is on no plan
+    // row, so it is in no Fix count (#626).
+    let view = CountingView {
+        rows: vec![row(0, "do_now", "critical", CountKind::Problem)],
+        dependency_rows: 0,
+        open_beside_ruled_out: Vec::new(),
+        fix_ids_to_do: HashSet::new(),
+        fix_severities_to_do: Vec::new(),
+        fixes_accepted: 0,
+        tasks: Vec::new(),
+    };
+    let c = counts_of(&view, FixCounts::default(), OtherCounts::default());
+    assert_eq!(c.problems.total, 1);
+    assert_eq!(c.problems.by_severity.critical, 1);
+    assert_eq!(c.fixes.by_severity.sum(), 0);
+    assert_eq!(c.fixes.to_do, 0);
+    assert_eq!(c.identity_failures(), Vec::<&str>::new());
+}
+
+#[test]
+fn the_fix_severities_to_do_are_the_fixes_by_severity() {
+    let view = CountingView {
+        rows: Vec::new(),
+        dependency_rows: 0,
+        open_beside_ruled_out: Vec::new(),
+        fix_ids_to_do: HashSet::new(),
+        fix_severities_to_do: vec![0, 1, 1, 3],
+        fixes_accepted: 2,
+        tasks: vec![(1, 0), (1, 1), (1, 1), (1, 3)],
+    };
+    let c = counts_of(
+        &view,
+        FixCounts {
+            to_do: 4,
+            total: 7,
+            ..FixCounts::default()
+        },
+        OtherCounts::default(),
+    );
+    let by = &c.fixes.by_severity;
+    assert_eq!((by.critical, by.high, by.medium, by.low), (1, 2, 0, 1));
+    assert_eq!(c.fixes.accepted, 2);
+    assert_eq!(c.identity_failures(), Vec::<&str>::new());
+}
+
+/// #690: the Tasks are a layer over the Fixes to do. Seven Fixes in four Tasks (one of three
+/// Fixes, one of two, two of one) are still seven Fixes, and the identity ties the two counts.
+#[test]
+fn the_tasks_partition_the_fixes_to_do_and_change_no_fix_count() {
+    let view = CountingView {
+        rows: Vec::new(),
+        dependency_rows: 0,
+        open_beside_ruled_out: Vec::new(),
+        fix_ids_to_do: HashSet::new(),
+        fix_severities_to_do: vec![3; 7],
+        fixes_accepted: 0,
+        // (Fixes, severity rank): one high Task of three Fixes, three low Tasks.
+        tasks: vec![(3, 1), (1, 3), (2, 3), (1, 3)],
+    };
+    let c = counts_of(
+        &view,
+        FixCounts {
+            to_do: 7,
+            total: 7,
+            ..FixCounts::default()
+        },
+        OtherCounts::default(),
+    );
+    assert_eq!(c.fixes.to_do, 7, "the Fix count is unchanged");
+    assert_eq!(c.fixes.by_severity.sum(), 7);
+    assert_eq!(c.tasks.total, 4);
+    assert_eq!(c.tasks.of_several_fixes, 2);
+    assert_eq!(c.tasks.fixes_in_those, 5);
+    // A Task counts once, at its highest severity.
+    let by = &c.tasks.by_severity;
+    assert_eq!((by.critical, by.high, by.medium, by.low), (0, 1, 0, 3));
+    assert_eq!(c.identity_failures(), Vec::<&str>::new());
+}
+
+/// #690: a count of Tasks that leaves a Fix out, or holds one twice, breaks the identity.
+#[test]
+fn a_fix_in_no_task_or_in_two_breaks_the_identity() {
+    let mut c = ReportCounts::default();
+    c.fixes.to_do = 3;
+    c.fixes.by_severity.low = 3;
+    c.tasks.total = 2;
+    c.tasks.by_severity.low = 2;
+    assert_eq!(
+        c.identity_failures(),
+        vec!["the Fixes to do are not each in exactly one Task"]
+    );
+    c.tasks.total = 3;
+    c.tasks.by_severity.low = 3;
+    assert_eq!(c.identity_failures(), Vec::<&str>::new());
+    // Two Tasks, one of them of two Fixes: three Fixes.
+    c.tasks.total = 2;
+    c.tasks.by_severity.low = 2;
+    c.tasks.of_several_fixes = 1;
+    c.tasks.fixes_in_those = 2;
+    assert_eq!(c.identity_failures(), Vec::<&str>::new());
+    c.tasks.fixes_in_those = 3;
+    assert_eq!(
+        c.identity_failures(),
+        vec!["the Fixes to do are not each in exactly one Task"]
+    );
+}
+
+/// #690: the PDF's Tasks section lists at most `PDF_MAX_TASK_LINES` critical or high Tasks and
+/// counts the rest in a line that points at the Tasks sheet. Medium and low Tasks are never
+/// listed: they are counted in the roll-up.
+#[test]
+fn the_tasks_section_caps_its_lines_and_counts_the_rest() {
+    use crate::xlsx_export::vocabulary as v;
+    let line = |i: usize, severity: &str| TaskLineJson {
+        task_id: format!("task-{i:04}"),
+        title: format!("Title {i}"),
+        severity: severity.to_string(),
+        area: format!("Area {}", i % 3),
+        fixes: 1,
+        repos: vec!["acme/web".to_string()],
+        covers: v::task_covers(1, 1, &["acme/web".to_string()]),
+        fix_order: v::FIX_ORDER_FIRST.to_string(),
+    };
+    let over = 7;
+    let mut tasks: Vec<TaskLineJson> = (0..PDF_MAX_TASK_LINES + over)
+        .map(|i| line(i, if i % 2 == 0 { "Critical" } else { "High" }))
+        .collect();
+    tasks.extend((0..5).map(|i| line(10_000 + i, if i < 2 { "Medium" } else { "Low" })));
+    let mut counts = ReportCounts::default();
+    counts.tasks.total = tasks.len();
+    counts.fixes.to_do = tasks.len();
+    let section = super::tasks_section_of(tasks, &counts);
+    let printed: usize = section.groups.iter().map(|g| g.lines.len()).sum();
+    assert_eq!(printed, PDF_MAX_TASK_LINES);
+    assert_eq!(section.shown, PDF_MAX_TASK_LINES);
+    assert_eq!(section.more_line, v::more_in_sheet(over, v::TASKS));
+    assert!(
+        section.more_line.starts_with("and 7 more in the "),
+        "{}",
+        section.more_line
+    );
+    // The first Tasks of the plan are the ones printed, in order.
+    assert_eq!(section.groups[0].lines[0].task_id, "task-0000");
+    // The medium and low Tasks are counted, never listed.
+    assert_eq!(section.rolled_up, 5);
+    assert_eq!(section.rollup.len(), 1);
+    let (medium, low): (usize, usize) = section.rollup[0]
+        .areas
+        .iter()
+        .fold((0, 0), |(m, l), a| (m + a.medium, l + a.low));
+    assert_eq!((medium, low), (2, 3));
+    // At the cap exactly, nothing is left to count.
+    let exact: Vec<TaskLineJson> = (0..PDF_MAX_TASK_LINES).map(|i| line(i, "High")).collect();
+    let section = super::tasks_section_of(exact, &counts);
+    assert_eq!(section.shown, PDF_MAX_TASK_LINES);
+    assert_eq!(section.more_line, "");
 }

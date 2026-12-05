@@ -286,6 +286,10 @@ fn EngineCardView(
             "engine-state corrected",
             Some(("mark-edited", "\u{2713} corrected")),
         ),
+        CardState::CorrectedHeld { .. } => (
+            "engine-state held",
+            Some(("mark-held", "\u{1f512} corrected, held until you decide it")),
+        ),
     };
     let summary_lines = correction_lines(&card);
     let edited_chips: Vec<_> = marker_chips(&card.site)
@@ -549,7 +553,7 @@ fn CorrectionForm(
                     },
                     CorrectionKind::Merge => rsx! {
                         if targets.is_empty() {
-                            p { class: "pane-empty", "No other row in this sub-group to merge into. Pick another answer, or press Esc and edit the row in the tree." }
+                            p { class: "pane-empty", "No other row in this rule group to merge into. Pick another answer, or press Esc and edit the row in the tree." }
                         } else {
                             label { class: "engine-field", "Merge into"
                                 select {
@@ -565,7 +569,7 @@ fn CorrectionForm(
                         }
                     },
                     CorrectionKind::Subgroup => rsx! {
-                        label { class: "engine-field", "Move to sub-group"
+                        label { class: "engine-field", "Move to rule group"
                             input {
                                 class: "addressee-input",
                                 r#type: "text",
@@ -868,7 +872,7 @@ pub(crate) fn EngineHost() -> Element {
                     Err(message) => toast.call((
                         crate::toast::ToastKind::Error,
                         format!(
-                            "Could not read the sub-group's rows for the merge picker: {message}"
+                            "Could not read the rule group's rows for the merge picker: {message}"
                         ),
                     )),
                 }

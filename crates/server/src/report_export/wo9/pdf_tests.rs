@@ -43,6 +43,8 @@ fn escalated_report() -> crate::onboard::SealedReport {
             escalated: true,
             over_budget_reason: None,
             why: "SECRET-WHY-ESCALATION".to_string(),
+            held: false,
+            lane: Default::default(),
         })
         .collect();
     tree.budget.escalated = 2;
@@ -195,7 +197,7 @@ fn futures_lite_block_on<T>(fut: impl std::future::Future<Output = T>) -> T {
 fn a_package_of_thirty_thousand_places_clears_the_release_gate() {
     let over = apply_overlay(&report_of_sites(30_001), &[], &[], &[]);
     let entries = released_entries(&over, &client_options());
-    assert!(entries.contains_key("findings.json"));
+    assert!(entries.contains_key("json/inspection.json"));
     let _ = Value::Null;
 }
 
@@ -218,7 +220,8 @@ fn the_compiled_pdf_prints_the_escalations_and_the_patterns() {
     for want in [
         "The most serious problems",
         "What to do: Bind the parameters with the driver.",
-        "The other fixes",
+        // The Tasks section replaced "The other fixes" (#690).
+        "of the Fix plan sheet. Each one is one ticket in",
     ] {
         assert!(
             flat.contains(want),
@@ -267,6 +270,8 @@ fn ledger_states_budget_escalated_and_over_budget() {
             escalated: true,
             over_budget_reason: (n > 0).then_some(EscalationReason::UnauthenticatedReach),
             why: String::new(),
+            held: false,
+            lane: Default::default(),
         })
         .collect();
     tree.budget.escalated = 3;

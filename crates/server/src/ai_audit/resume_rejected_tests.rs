@@ -31,6 +31,8 @@ async fn seeded<F: std::future::Future>(fut: F) -> F::Output {
 
 fn new_run(repo_dir: &std::path::Path) -> Arc<RunStore> {
     RunStore::create(NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "proj-1".to_string(),
         repos: vec![("o/r".to_string(), repo_dir.to_path_buf())],
         models: ModelsRecord {
@@ -42,6 +44,8 @@ fn new_run(repo_dir: &std::path::Path) -> Arc<RunStore> {
             resolved: true,
             group_review: String::new(),
             finder: String::new(),
+            finder_model: String::new(),
+            scan_exclusions: Vec::new(),
         },
         ai_scan_key: crate::scan_cache::AiScanKey {
             audit_model: "claude-a".to_string(),
@@ -55,6 +59,7 @@ fn new_run(repo_dir: &std::path::Path) -> Arc<RunStore> {
         estimate_usd: None,
         include_alternatives: false,
         origin: RunOrigin::Cli,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap()

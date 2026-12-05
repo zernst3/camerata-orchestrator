@@ -70,10 +70,9 @@ fn seeded(findings: &[Finding]) -> (AppState, String, String) {
     report.provenance.rules_fingerprint = "rules-1".to_string();
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &project.id,
-            report,
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(&project.id, report, InspectionKind::Full),
         ))
         .expect("inspection appended");
     (state, project.id, entry.id)
@@ -316,10 +315,9 @@ async fn a_new_confirmed_finding_after_a_first_create_gets_only_its_own_unit() {
     }];
     state
         .inspections
-        .append(InspectionEntry::from_report(
-            &project_id,
-            report,
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(&project_id, report, InspectionKind::Full),
         ))
         .unwrap();
     let (status, second) = send(
@@ -558,10 +556,9 @@ async fn the_inspection_id_picks_an_older_inspection() {
     }];
     state
         .inspections
-        .append(InspectionEntry::from_report(
-            &project_id,
-            report,
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(&project_id, report, InspectionKind::Full),
         ))
         .unwrap();
     let app = router(state.clone());
@@ -653,10 +650,9 @@ fn seeded_with_discarded(findings: &[Finding], thrown: Vec<Finding>) -> (AppStat
         .collect();
     state
         .inspections
-        .append(InspectionEntry::from_report(
-            &project.id,
-            report,
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(&project.id, report, InspectionKind::Full),
         ))
         .expect("inspection appended");
     (state, project.id)
@@ -689,6 +685,7 @@ fn site_decision(
     reason: &str,
 ) -> crate::decisions::NewDecisionReq {
     crate::decisions::NewDecisionReq {
+        ruling_scope: None,
         scope: camerata_api_types::decisions::Scope::Site,
         key: key.to_string(),
         state,

@@ -262,20 +262,44 @@ impl<'a> ReviewComposer<'a> {
         })
     }
 
-    /// The live group decision standing on `node_id`, the latest if there are several.
+    /// The live group decision standing on `node_id`, the latest if there are several. A Fix split
+    /// by repository (#612) also reads a decision recorded on the Fix it was split from, counting
+    /// only the rows of its own repository.
     fn node_decision(&self, node_id: &str) -> Option<NodeDecisionSummary> {
+        let ids = self
+            .tree
+            .map(|t| t.decision_ids_of(node_id))
+            .unwrap_or_else(|| vec![node_id.to_string()]);
+        let own: Option<std::collections::HashSet<String>> = self
+            .tree
+            .and_then(|t| t.fix(node_id))
+            .filter(|fx| fx.is_split())
+            .map(|fx| fx.site_keys.iter().cloned().collect());
         self.inputs
             .reviewed
             .records()
             .iter()
-            .rfind(|d| matches!(&d.scope, Scope::Node(n) if n == node_id))
-            .map(|d| NodeDecisionSummary {
-                id: d.id.clone(),
-                state: d.state.clone(),
-                reason: d.reason.clone(),
-                decided_at: d.decided_at.clone(),
-                covered: d.applies_to.len(),
-                left_out: d.except.len(),
+            .rfind(|d| matches!(&d.scope, Scope::Node(n) if ids.contains(n)))
+            .map(|d| {
+                let mine = |keys: &[String]| match &own {
+                    Some(set) => keys.iter().filter(|k| set.contains(*k)).count(),
+                    None => keys.len(),
+                };
+                NodeDecisionSummary {
+                    id: d.id.clone(),
+                    state: d.state.clone(),
+                    reason: d.reason.clone(),
+                    decided_at: d.decided_at.clone(),
+                    covered: mine(&d.applies_to),
+                    left_out: mine(&d.except),
+                    kept_own: camerata_api_types::decisions::kept_own_applicable(
+                        self.inputs.reviewed.records(),
+                        d,
+                    )
+                    .iter()
+                    .filter(|k| own.as_ref().is_none_or(|set| set.contains(k.as_str())))
+                    .count(),
+                }
             })
     }
 

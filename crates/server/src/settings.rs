@@ -77,7 +77,19 @@ pub struct Settings {
     /// panics and never silently resolves to an unsafe posture.
     #[serde(default)]
     pub provider_policy: camerata_llm::provider_policy::ProviderPolicy,
+    /// The chat's per-question input limit, in estimated tokens (#454): the system prompt, the
+    /// earlier turns and the new question together. Over it the chat refuses before any model is
+    /// called. `None` (or 0) means the built-in [`DEFAULT_CHAT_INPUT_TOKEN_CAP`]. Not written
+    /// while unset, so a settings file stays as it was until the operator changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_input_token_cap: Option<u64>,
 }
+
+/// The built-in per-question input limit of the chat, in estimated tokens (#454). The guides the
+/// chat always carries (the technical reference and the user guide) come to about 300,000 tokens
+/// by the same estimate, so the limit sits above them with room for a project's layers, a focused
+/// finding's code window and a long conversation.
+pub const DEFAULT_CHAT_INPUT_TOKEN_CAP: u64 = 400_000;
 
 /// Clone-shareable settings store, persisted to a JSON file so the workspace choice
 /// survives restarts.
@@ -86,6 +98,13 @@ pub struct SettingsStore {
     inner: std::sync::Arc<Mutex<Settings>>,
     /// Where the store persists. `None` = in-memory only (tests).
     path: Option<std::sync::Arc<std::path::PathBuf>>,
+}
+
+/// True for a usable model id: not blank and not the placeholder word "default" (a UI fallback
+/// label that must never be stored or sent to the model backend as a model).
+pub fn is_real_model_id(m: &str) -> bool {
+    let t = m.trim();
+    !t.is_empty() && !t.eq_ignore_ascii_case("default")
 }
 
 impl SettingsStore {
@@ -148,7 +167,7 @@ impl SettingsStore {
 
     /// The app-level chat-assistant model, if one is set and non-empty.
     pub fn chat_model(&self) -> Option<String> {
-        self.get().chat_model.filter(|m| !m.trim().is_empty())
+        self.get().chat_model.filter(|m| is_real_model_id(m))
     }
 
     /// Set (or clear) the app-level chat-assistant model, persisting the change.
@@ -158,7 +177,31 @@ impl SettingsStore {
                 Ok(s) => s,
                 Err(_) => return Settings::default(),
             };
-            s.chat_model = model.filter(|m| !m.trim().is_empty());
+            s.chat_model = model.filter(|m| is_real_model_id(m));
+            s.clone()
+        };
+        self.save();
+        updated
+    }
+
+    /// The chat's per-question input limit in estimated tokens: the stored value, else
+    /// [`DEFAULT_CHAT_INPUT_TOKEN_CAP`].
+    pub fn chat_input_token_cap(&self) -> u64 {
+        self.get()
+            .chat_input_token_cap
+            .filter(|n| *n > 0)
+            .unwrap_or(DEFAULT_CHAT_INPUT_TOKEN_CAP)
+    }
+
+    /// Set (or, with `None` or 0, clear back to the default) the chat's per-question input
+    /// limit, persisting the change.
+    pub fn set_chat_input_token_cap(&self, tokens: Option<u64>) -> Settings {
+        let updated = {
+            let mut s = match self.inner.lock() {
+                Ok(s) => s,
+                Err(_) => return Settings::default(),
+            };
+            s.chat_input_token_cap = tokens.filter(|n| *n > 0);
             s.clone()
         };
         self.save();

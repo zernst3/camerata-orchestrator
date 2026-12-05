@@ -6,7 +6,8 @@
 //! ([`super::evidence::undecided_unverified`], [`super::junk::undecided_junk`],
 //! [`super::held::undecided_restored`], [`super::held::undecided_split_out`], [`super::engine_check::uncorrected_no`] and
 //! [`super::engine_check::uncorrected_no_thrown_out`],
-//! [`super::held::merge_is_backed`] and [`super::held::group_decision_gaps`]) and turns its rows into [`super::Problem`]s. This module
+//! [`super::needs_decision::undecided`], [`super::held::merge_is_backed`] and
+//! [`super::held::group_decision_gaps`]) and turns its rows into [`super::Problem`]s. This module
 //! turns the same rows into an [`ExportGateView`], so the panel lists exactly what the gate
 //! refuses for the same reviewed report and cannot drift from it. It adds no rule of its own.
 //!
@@ -20,11 +21,17 @@ use std::collections::HashMap;
 
 use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason, NodeDecisionGap};
 
-use super::{engine_check, evidence, held, junk};
+use super::{engine_check, evidence, held, junk, needs_decision, split_rules};
 use crate::onboard::Finding;
 use crate::report_export::decisions_file::decision_rows;
 use crate::report_export::overlay::merged_target;
 use crate::report_export::{site_id, ReviewedReport};
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a gate read built the Fix index (#613 round 3: only when something is held).
+    pub(crate) static FIX_INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// A held row as the panel lists it.
 pub fn held_row(f: &Finding, reason: HoldReason, detail: impl Into<String>) -> HeldRow {
@@ -63,7 +70,17 @@ pub struct HoldSet {
 /// The hold sets for `reviewed`. Nothing here is a rule of its own: the gate's rows come from
 /// [`gate_holds`] and the reasons a batch leaves a row alone from [`crate::decisions::held_keys`].
 pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
-    let gate = gate_holds(reviewed);
+    hold_set_with(reviewed, None)
+}
+
+/// [`hold_set`] read with the rule corpus, so the rows a rule raises to critical at export are
+/// among the rows awaiting a ruling, as the export panel lists them.
+pub fn hold_set_with(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> HoldSet {
+    let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
+    let gate = gate_holds_with_shown(reviewed, &shown.ids);
     let awaiting_a_ruling: std::collections::BTreeSet<String> = gate
         .held
         .iter()
@@ -82,6 +99,16 @@ pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
         reviewed.engine_check(),
     ));
     kept_out_of_a_batch.extend(awaiting_a_ruling.iter().cloned());
+    // A critical or unsure row is decided by name, decided already or not: a group record would
+    // overwrite the decision made in person.
+    kept_out_of_a_batch.extend(
+        reviewed
+            .report()
+            .findings
+            .iter()
+            .filter(|f| needs_decision::why(f).is_some())
+            .map(|f| f.site_key.clone()),
+    );
     let mut reasons: std::collections::BTreeMap<String, Vec<(HoldReason, String)>> =
         std::collections::BTreeMap::new();
     for held in gate.held.iter().chain(&gate.merged_without_decision) {
@@ -97,9 +124,116 @@ pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
     }
 }
 
+/// The rows a decision on a node leaves alone: [`Self::all`], and of those the ones the reviewer
+/// had decided on the row itself ([`Self::kept_own`]), which the app offers to apply the decision
+/// to with an explicit action.
+#[derive(Debug, Default)]
+pub struct NodeKeepOut {
+    /// Every row the decision must not write: held rows, rows the reviewer decides by name, and
+    /// every row decided alone.
+    pub all: std::collections::HashSet<String>,
+    /// The rows left alone only because the reviewer decided them on the row itself, whatever
+    /// their severity (PO ruling on #611: a group decision never changes such a row). A subset of
+    /// [`Self::all`].
+    pub kept_own: std::collections::HashSet<String>,
+}
+
+/// The rows a decision on `node_id` must leave out. Every critical or unsure row, as the gate
+/// reads it (stored, or critical only at export under `corpus`), is one the reviewer decides by
+/// name; the gate's own functions say which ([`needs_decision::needs_own_decision_keys`]).
+///
+/// For a rule, an area or a place that is [`HoldSet::kept_out_of_a_batch`] plus the rows critical
+/// only at export. For a Fix or a rule group (#611) the critical and unsure rows are no longer
+/// left out: the reviewer is shown them with the node and the decision covers them, unless
+/// another check holds the row (unverified evidence, junk, split out, merged, restored, an Engine
+/// Check No) or it is an outlier of its group.
+///
+/// A row the reviewer decided on the row itself is never changed by a group decision, whatever
+/// its severity: it is left out too, and named in [`NodeKeepOut::kept_own`] unless another rule
+/// above already keeps it out for good.
+pub fn kept_out_for_node(
+    reviewed: &ReviewedReport,
+    node_id: &str,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> NodeKeepOut {
+    let set = hold_set(reviewed);
+    let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
+    let findings = &reviewed.report().findings;
+    let needs = needs_decision::needs_own_decision_keys(findings, &shown.keys);
+    let mut others = if !needs_decision::is_fix_scope(node_id) {
+        let mut kept = set.kept_out_of_a_batch;
+        kept.extend(needs.iter().cloned());
+        kept
+    } else {
+        let mut kept =
+            crate::decisions::held_keys(findings, reviewed.records(), reviewed.engine_check());
+        kept.extend(crate::decisions::held_keys(
+            &reviewed.report().discarded,
+            reviewed.records(),
+            reviewed.engine_check(),
+        ));
+        // A row held for any reason other than needing its own decision.
+        kept.extend(
+            set.reasons
+                .iter()
+                .filter(|(_, why)| {
+                    why.iter().any(|(r, _)| {
+                        !matches!(
+                            r,
+                            HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
+                        )
+                    })
+                })
+                .map(|(key, _)| key.clone()),
+        );
+        // A critical or unsure row the group reviewer or the engine marked an outlier of its
+        // group: the reviewer decides it by name. The server enforces it, whatever the request
+        // lists in `except`, so a request that names no exception never covers one.
+        if let Some(tree) = reviewed.report().tree.as_ref() {
+            kept.extend(
+                tree.nodes
+                    .iter()
+                    .flat_map(|n| n.outliers.iter())
+                    .filter(|o| needs.contains(o.key.as_str()))
+                    .map(|o| o.key.clone()),
+            );
+        }
+        kept
+    };
+    let own: std::collections::HashSet<String> = findings
+        .iter()
+        .filter(|f| needs_decision::decided_alone(f, reviewed))
+        .map(|f| f.site_key.clone())
+        .filter(|k| !others.contains(k))
+        .collect();
+    // Only a row with a decision record of its own can be applied to later; one decided alone by a
+    // severity edit alone is left out too, but there is no record for the action to replace.
+    let kept_own: std::collections::HashSet<String> = findings
+        .iter()
+        .filter(|f| own.contains(&f.site_key) && needs_decision::decided_by_own_record(f, reviewed))
+        .map(|f| f.site_key.clone())
+        .collect();
+    others.extend(own);
+    NodeKeepOut {
+        all: others,
+        kept_own,
+    }
+}
+
 /// Every row the release gate refuses for `reviewed`, by kind. Rows are in the order of the
 /// report's rows within each kind, kinds in the order the gate runs its checks.
 pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
+    gate_holds_with_shown(reviewed, &std::collections::HashSet::new())
+}
+
+/// [`gate_holds`], and also every row the exports SHOW at critical (`shown_critical`, the Row ids
+/// of [`crate::xlsx_export::shown_critical_site_ids_of`]) whatever its stored severity says: the
+/// release gate holds those rows to a decision, so the panel and the review screens list them
+/// too (#615).
+pub fn gate_holds_with_shown(
+    reviewed: &ReviewedReport,
+    shown_critical: &std::collections::HashSet<String>,
+) -> ExportGateView {
     let findings = &reviewed.report().findings;
     let discarded = &reviewed.report().discarded;
 
@@ -135,6 +269,23 @@ pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
                 )
             }),
     );
+
+    // Outside review item 2: a critical row and an unsure row need a decision of their own. A row
+    // another check already lists is listed once, under that check's reason: one decision clears
+    // both.
+    let mut listed: std::collections::HashSet<String> =
+        rows.iter().map(|r| r.key.clone()).collect();
+    let shown_refs: std::collections::HashSet<&str> =
+        shown_critical.iter().map(String::as_str).collect();
+    for (f, why) in needs_decision::undecided_as_shown(findings, reviewed, &shown_refs) {
+        if listed.insert(f.site_key.clone()) {
+            let reason = match why {
+                needs_decision::Why::Critical => HoldReason::CriticalWithoutDecision,
+                needs_decision::Why::Unsure => HoldReason::UnsureWithoutDecision,
+            };
+            rows.push(held_row(f, reason, ""));
+        }
+    }
 
     // Merges and group decisions are checked against the decision records the package prints.
     let records = decision_rows(reviewed);
@@ -173,9 +324,106 @@ pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
         }
     }
 
+    // What the panel names each held row by (#613), from the sources the package reads: its own
+    // Fix (`FixIndex::fix_id_of`, by row, so a rule group split by repository under #612 names the
+    // row's repository's Fix), and the library rule it was fitted to (`rule_fit::fitted_rule`,
+    // #616, #696). Read over the kept rows and the rows the engine threw out (an Engine Check No
+    // on a thrown-out row is held too).
+    let held_keys: std::collections::HashSet<&str> = rows
+        .iter()
+        .chain(&merged_without_decision)
+        .map(|r| r.key.as_str())
+        .collect();
+    let held_findings: Vec<&Finding> = findings
+        .iter()
+        .chain(discarded.iter())
+        .filter(|f| held_keys.contains(f.site_key.as_str()))
+        .collect();
+    // The Fix index (a merge over every row for an older stored tree) only when a row is held:
+    // the shell reads the gate on every refresh, and a finished review holds nothing.
+    let (fixes, fix_homes) = if held_findings.is_empty() {
+        Default::default()
+    } else {
+        let fix_index =
+            crate::review_tree::FixIndex::new(reviewed.report().tree.as_ref(), findings);
+        #[cfg(test)]
+        FIX_INDEX_BUILDS.with(|n| n.set(n.get() + 1));
+        let fixes: std::collections::BTreeMap<String, String> = held_findings
+            .iter()
+            .filter_map(|f| {
+                let id = fix_index.fix_id_of(f);
+                (!id.is_empty()).then(|| {
+                    (
+                        f.site_key.clone(),
+                        format!("{}{id}", crate::review_tree::FIX_PREFIX),
+                    )
+                })
+            })
+            .collect();
+        // Each listed Fix's home Area: the Area of the row at its first place among ALL its
+        // places (the Fix's places are sorted by repository, file and line), held or not.
+        let area_at: HashMap<(&str, &str, usize, &str), &str> = findings
+            .iter()
+            .filter_map(|f| {
+                Some((
+                    (
+                        f.repo.as_str(),
+                        f.path.as_str(),
+                        f.line,
+                        f.group_path.get(2)?.as_str(),
+                    ),
+                    f.group_path.first()?.as_str(),
+                ))
+            })
+            .collect();
+        // Each Fix by its node id, worked out once: a scan per listed Fix is quadratic when a
+        // live review holds many rows.
+        let fix_by_id: HashMap<String, _> =
+            fix_index.fixes().iter().map(|n| (n.node_id(), n)).collect();
+        let fix_homes: std::collections::BTreeMap<String, String> = fixes
+            .values()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|fix| {
+                let node = *fix_by_id.get(fix.as_str())?;
+                let first = node.places.first()?;
+                let area = node.members.iter().find_map(|m| {
+                    area_at
+                        .get(&(
+                            first.repo.as_str(),
+                            first.path.as_str(),
+                            first.line,
+                            m.as_str(),
+                        ))
+                        .copied()
+                })?;
+                Some((fix.clone(), area.to_string()))
+            })
+            .collect();
+        (fixes, fix_homes)
+    };
+    let fitted_rules: std::collections::BTreeMap<String, String> = held_findings
+        .iter()
+        .filter_map(|f| {
+            crate::rule_fit::fitted_rule(f).map(|r| (f.site_key.clone(), r.to_string()))
+        })
+        .collect();
+    // A run that did not complete is refused as a client package whatever its rows (#582): the
+    // panel says so in one line.
+    let incomplete_run = reviewed.report().incomplete_reasons();
     ExportGateView {
+        fix_homes,
+        incomplete_run,
+        fitted_rules,
+        fixes,
         held: rows,
         merged_without_decision,
         node_decisions_missing_members: gaps,
+        needs_own_decision: Vec::new(),
+        corpus_problem: None,
+        split_rules: split_rules::split_rules(reviewed)
+            .into_iter()
+            .map(|(repo, rule_id)| camerata_api_types::review_view::SplitRuleHold { repo, rule_id })
+            .collect(),
     }
 }

@@ -32,6 +32,9 @@ fn deviation_row() -> SiteRow {
             assessed_sites: Some(40),
             convention_option_id: None,
             convention_label: "URI versioning".into(),
+            standard_source: None,
+            differs_from_default: None,
+            following_sites: None,
         },
     ));
     row
@@ -81,7 +84,7 @@ fn other_value(row: &SiteRow, field: EditField) -> String {
                 "performance".into()
             }
         }
-        EditField::Subgroup => "A new sub-group".into(),
+        EditField::Subgroup => "A new rule group".into(),
         EditField::Summary => "A different summary".into(),
         EditField::WhyBusiness | EditField::WhyTechnical | EditField::Business => {
             "A different reason".into()
@@ -420,13 +423,13 @@ fn a_split_to_a_new_sub_group_needs_a_label_and_a_reason_and_names_where_it_went
     assert_eq!(
         d.choice,
         SplitChoice::Existing("sub 1: policies".into()),
-        "the first other sub-group of the rule is offered"
+        "the first other rule group of the rule is offered"
     );
     // Moving to a new sub-group.
     let mode = reduce(mode, &DetailAction::Split(SplitChoice::New), &row, &ctx);
     assert_eq!(
         commit(&mode, &row, &ctx, "r"),
-        Err("A new sub-group needs a label.".to_string())
+        Err("A new rule group needs a label.".to_string())
     );
     let mode = reduce(
         mode,
@@ -468,7 +471,7 @@ fn a_split_to_a_new_sub_group_needs_a_label_and_a_reason_and_names_where_it_went
     );
     assert_eq!(
         commit(&mode, &row, &ctx, "r"),
-        Err("The site is already in that sub-group.".to_string())
+        Err("The site is already in that rule group.".to_string())
     );
 }
 
@@ -1211,7 +1214,7 @@ fn the_review_level_reads_in_words_and_a_held_row_has_none() {
     assert!(
         review_level_text(Some(&ReviewLevel::ReviewedAsPattern("n".into())))
             .unwrap()
-            .contains("pattern")
+            .contains("reviewed with others like it")
     );
     assert!(review_level_text(Some(&ReviewLevel::EngineVerified))
         .unwrap()
@@ -1391,7 +1394,7 @@ fn the_context_names_the_crumbs_the_rules_the_other_sub_groups_and_the_loaded_si
                         > 1
                 })
         })
-        .expect("a sub-group with a sibling");
+        .expect("a rule group with a sibling");
     let mut state = TreeState::default();
     for r in state.open_path(&index, &sub.id) {
         state.apply_page(
@@ -1403,7 +1406,7 @@ fn the_context_names_the_crumbs_the_rules_the_other_sub_groups_and_the_loaded_si
     row.new_since_decision = None;
     let ctx = context_for(&index, &state, &sub.id, &row);
 
-    assert_eq!(ctx.crumbs.len(), 3, "category, rule, sub-group");
+    assert_eq!(ctx.crumbs.len(), 3, "category, rule, rule group");
     assert_eq!(ctx.crumbs[2], sub.label);
     let rule_node = sub.parent.clone().unwrap();
     assert!(
@@ -1414,7 +1417,7 @@ fn the_context_names_the_crumbs_the_rules_the_other_sub_groups_and_the_loaded_si
     assert!(!ctx.subgroups.is_empty());
     assert!(
         !ctx.subgroups.contains(&sub.label),
-        "a split offers the other sub-groups"
+        "a split offers the other rule groups"
     );
     assert_eq!(ctx.pool.len(), state.loaded[&sub.id].rows.len());
     assert!(ctx.pool.iter().any(|p| p.key == row.site_key));
@@ -1422,7 +1425,7 @@ fn the_context_names_the_crumbs_the_rules_the_other_sub_groups_and_the_loaded_si
     // The tree's merge picker keeps its own remedy for an empty match.
     assert_eq!(
         ctx.pool_none,
-        "No loaded site matches. Open its sub-group in the tree first."
+        "No loaded site matches. Open its rule group in the tree first."
     );
 
     // A row new since a group decision learns the group decision's state.
@@ -2059,5 +2062,17 @@ fn two_bounds_on_one_row_are_worded_in_order_and_joined() {
             "capped from critical by the rule's ceiling (at most high), then capped from high: \
              a consistency deviation is at most medium"
         )
+    );
+}
+
+/// Review round 1, item 6: the same severity in another case is no change.
+#[test]
+fn a_severity_in_another_case_is_no_change() {
+    let row = plain();
+    let ctx = ctx();
+    let upper = row.severity.to_uppercase();
+    assert_eq!(
+        edit_request(&row, EditField::Severity, &upper, "why", &ctx, "r"),
+        Err(EditRefusal::Unchanged)
     );
 }

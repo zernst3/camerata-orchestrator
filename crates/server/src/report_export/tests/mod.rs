@@ -35,6 +35,7 @@ pub(super) fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),
         recommendations_by_repo: Vec::new(),
+        conventions: Vec::new(),
         patterns_across_services: Default::default(),
         volume_by_repo: Default::default(),
         repos: vec!["owner/repo".to_string()],
@@ -89,6 +90,7 @@ pub(super) fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -
             started_at: "2026-07-23T00:00:00Z".to_string(),
             finished_at: "2026-07-23T00:05:00Z".to_string(),
             model_sessions: Vec::new(),
+            scanned_with: None,
         },
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
@@ -96,7 +98,7 @@ pub(super) fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -
     }
 }
 
-fn wire(state: &str, reason: &str, bucket: &str) -> DispositionWire {
+pub(super) fn wire(state: &str, reason: &str, bucket: &str) -> DispositionWire {
     DispositionWire {
         state: state.to_string(),
         reason: reason.to_string(),

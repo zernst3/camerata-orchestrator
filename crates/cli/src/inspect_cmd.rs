@@ -39,12 +39,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub mod finder;
+pub mod operator_stop;
+pub mod plan_only;
+pub use operator_stop::{StopSignal, EXIT_INTERRUPTED, EXIT_TERMINATED};
+pub mod recheck;
+pub use recheck::{
+    plan_saved_inspect, recheck_saved_inspect, run_recheck_saved, run_recheck_saved_with_store,
+};
 pub(crate) mod preflight;
 
 use camerata_server::ai_audit::{ActualUsage, FailedPass, ScanMode};
 use camerata_server::llm::{resolve_backend, BackendResolution, ProjectBackend};
 use camerata_server::onboard::{ProposedRule, SelectedRule};
 use camerata_server::report_export::ReportOptions;
+use camerata_server::run_store::ExportRefusal;
 use camerata_server::scan_cache::ScanManifest;
 // The per-user bookkeeping location and the per-repo key live in `camerata_server` (ONE
 // implementation, shared with source deletion, which must find exactly the files this command
@@ -73,7 +81,7 @@ pub struct InspectArgs {
     /// [`camerata_api_types::uow::validate_repo_name`] and must be unique: the name tags every
     /// finding and keys the incremental cache, so two repos sharing one would merge.
     pub repo_names: Vec<String>,
-    /// Where to write the product-export ZIP (PDF + xlsx + findings.json + README.txt). Its
+    /// Where to write the product-export ZIP (the PDF, the workbook, the JSON and CSV files and the README). Its
     /// parent directory must already exist.
     pub export: PathBuf,
     /// The compliance-safety backend setting (`docs/design/2026-09-22_per-project-backend.md`)
@@ -100,7 +108,7 @@ pub struct InspectArgs {
     /// follows the `fix_on_haiku` measure (see `camerata_server::ai_audit::resolve_fix_model`).
     pub fix_model: Option<String>,
     /// `--group-review-model`: the group reviewer's (stage 2) model. `None`/blank = the built-in
-    /// default, Fable 5.2 (`camerata_server::ai_audit::group_review::resolve_group_review_model`).
+    /// default, Opus 5.5 (`camerata_server::ai_audit::group_review::resolve_group_review_model`).
     /// Never the environment.
     #[serde(default)]
     pub group_review_model: Option<String>,
@@ -109,6 +117,11 @@ pub struct InspectArgs {
     /// Never the environment.
     #[serde(default)]
     pub dup_check_model: Option<String>,
+    /// `--rule-fit-model`: the rule fit judge's model (#616). `None`/blank = the built-in default,
+    /// Sonnet 5.5 (`camerata_server::rule_fit::judge::resolve_rule_fit_model`). Never the
+    /// environment.
+    #[serde(default)]
+    pub rule_fit_model: Option<String>,
     /// `--escalation-rate`: escalations per 1,000 counted lines. `None` = 1.0.
     #[serde(default)]
     pub escalation_rate: Option<f32>,
@@ -153,6 +166,31 @@ pub struct InspectArgs {
     /// the scan passes (`engine`); a run saved before the flags existed loads with the default.
     #[serde(default)]
     pub finder: finder::FinderArgs,
+    /// `--exclude PATTERN` (repeatable): files the client and the operator agreed are not part of
+    /// the inspection, the headless form of a project's exclusion list. A glob matched against
+    /// `<repo name>/<path within the repo>`, for example `acme-field-data/seeds/**`. An
+    /// excluded file is not read, counted or billed, and Coverage lists it as excluded by
+    /// agreement. An invalid pattern is refused by name before anything is read.
+    #[serde(default)]
+    pub exclude: Vec<String>,
+}
+
+/// The name a repo goes by: `--repo-name` (validated), else the folder's own name. The ONE rule
+/// `camerata inspect` and `camerata count` share, so an exclusion pattern means the same files in
+/// both.
+pub fn source_name(dir: &std::path::Path, repo_name: Option<&str>) -> Result<String, String> {
+    match repo_name {
+        Some(name) => {
+            camerata_api_types::uow::validate_repo_name(name)
+                .map_err(|e| format!("--repo-name: {e}"))?;
+            Ok(name.to_string())
+        }
+        None => Ok(dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("repo")
+            .to_string()),
+    }
 }
 
 impl InspectArgs {
@@ -196,19 +234,7 @@ impl InspectArgs {
         }
         let mut sources: Vec<(String, PathBuf)> = Vec::with_capacity(dirs.len());
         for (i, dir) in dirs.iter().enumerate() {
-            let name = match self.repo_names.get(i) {
-                Some(name) => {
-                    camerata_api_types::uow::validate_repo_name(name)
-                        .map_err(|e| format!("--repo-name: {e}"))?;
-                    name.clone()
-                }
-                // A single unnamed repo: the folder's own name, as before.
-                None => dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("repo")
-                    .to_string(),
-            };
+            let name = source_name(dir, self.repo_names.get(i).map(String::as_str))?;
             if let Some((_, other)) = sources.iter().find(|(n, _)| *n == name) {
                 return Err(format!(
                     "--repo-name {name} is used for both {} and {}; each repo needs its own name",
@@ -280,6 +306,8 @@ impl InspectArgs {
             }
         };
         Ok(camerata_server::cost_cap::RunControls {
+            scope: camerata_server::onboard::scope::ScanScope::from_patterns(&self.exclude)
+                .map_err(|e| format!("--exclude: {e}"))?,
             stored_spend_usd: 0.0,
             review: camerata_api_types::project::ReviewSettings {
                 escalation_rate_per_kloc,
@@ -289,8 +317,12 @@ impl InspectArgs {
                 dup_check_model: self.dup_check_model.clone().unwrap_or_default(),
                 finder_model: String::new(),
                 clone_judge_model: String::new(),
+                rule_fit_model: self.rule_fit_model.clone().unwrap_or_default(),
+                // The chat is not part of an inspection (#454).
+                chat_model: String::new(),
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
+                finder_moved_to_agent: false,
             },
             efficiency,
             max_cost_usd,
@@ -303,6 +335,13 @@ impl InspectArgs {
             finder_force_pieces: self.finder.force_pieces,
             checkpoint: camerata_server::cost_checkpoint::CheckpointSettings::default(),
         })
+    }
+}
+
+/// Print each start warning as `warning: <text>`, the line the operator sees on stderr.
+pub fn write_start_warnings(out: &mut impl std::io::Write, warnings: &[String]) {
+    for w in warnings {
+        let _ = writeln!(out, "warning: {w}");
     }
 }
 
@@ -375,11 +414,12 @@ impl InspectOutcome {
         self.outage.is_some()
     }
 
-    /// The process exit code this outcome calls for: [`EXIT_OUTAGE_STOPPED`] when an outage
-    /// stopped the run, [`EXIT_COST_CAPPED`] when the spend limit did, else 0.
+    /// The process exit code this outcome calls for: [`EXIT_INCOMPLETE_RUN`] when an outage
+    /// stopped the run (the stop reason is in run.json), [`EXIT_COST_CAPPED`] when the spend limit
+    /// did, [`EXIT_INCOMPLETE_RUN`] for any other incomplete run, else 0.
     pub fn exit_code(&self) -> i32 {
         if self.outage_stopped() {
-            EXIT_OUTAGE_STOPPED
+            EXIT_INCOMPLETE_RUN
         } else if self.cost_capped() {
             EXIT_COST_CAPPED
         } else if !self.incomplete_reasons.is_empty() {
@@ -405,24 +445,22 @@ pub const EXIT_RELEASE_BLOCKED: i32 = 3;
 /// refused and nothing is written; an `--internal` export is written, marked incomplete.
 pub const EXIT_COST_CAPPED: i32 = 4;
 
-/// The exit code when the run stopped because the model provider could not be reached (three
-/// transport failures in a row after retries, or one auth or billing failure). Every part that
-/// was never sent is on the ledger as not run with class `outage_stop`, and the run can be
-/// triggered again when the provider is back. A client export is refused for such a run; an
-/// `--internal` export is written, marked INTERNAL INCOMPLETE. Distinct from 3 (release gate
-/// refused) and 4 (spend limit).
-pub const EXIT_OUTAGE_STOPPED: i32 = 5;
-
-/// The exit code when a CLIENT export was refused, or an internal one was marked, because the
-/// run did not complete for a reason other than the two above (a part failed after its retries
-/// and its second try). Nothing was written for a client. Distinct from 3, 4 and 5.
+/// The exit code of an incomplete run that `--resume` finishes ("incomplete, resume me"): a part
+/// failed after its retries and its second try, or the run stopped because the model provider
+/// could not be reached (a dropped connection still down after the whole network wait, three
+/// transport failures in a row, or one auth or billing failure). The stop reason is written in
+/// run.json (`incomplete_reasons`), and every part an outage left unsent is on the ledger as not
+/// run with class `outage_stop`. Nothing was written for a client; an `--internal` export is
+/// written, marked INTERNAL INCOMPLETE. Owner's binding answer (2026-11-30): an outage stop has
+/// no code of its own. Distinct from 3 (release gate refused) and 4 (spend limit).
 pub const EXIT_INCOMPLETE_RUN: i32 = 6;
 
-/// The exit code for an incomplete run: the outage code when an outage stopped it, the spend-limit
-/// code when the limit did, else the plain incomplete code.
+/// The exit code for an incomplete run: the plain incomplete code when an outage stopped it (an
+/// outage outranks the spend limit), the spend-limit code when the limit did, else the plain
+/// incomplete code.
 fn incomplete_exit_code(outage: bool, cost_capped: bool) -> i32 {
     if outage {
-        EXIT_OUTAGE_STOPPED
+        EXIT_INCOMPLETE_RUN
     } else if cost_capped {
         EXIT_COST_CAPPED
     } else {
@@ -445,6 +483,9 @@ pub enum InspectError {
     IncompleteRun(Box<IncompleteRun>),
     /// `--resume` was given a run that is already complete: nothing to do, and it says so.
     AlreadyComplete(String),
+    /// The operator stopped the run (Ctrl+C or SIGTERM, #583): nothing more was sent, the live
+    /// batches were canceled, and `--resume` runs what remains.
+    StoppedByOperator(Box<operator_stop::OperatorStopped>),
 }
 
 /// A client export refused because the run did not complete, with the run's own account.
@@ -477,15 +518,44 @@ impl InspectError {
                 incomplete_exit_code(run.refusal.outage, run.refusal.cost_capped)
             }
             InspectError::AlreadyComplete(_) => 0,
+            InspectError::StoppedByOperator(stopped) => stopped.signal.exit_code(),
         }
     }
+}
+
+/// What to tell the operator when the gate refused because a rule is split between options with no
+/// decision: the rules are named, and the decision is made in the desktop app, then exported.
+/// `camerata inspect` cannot make it (convention model design, ruling A3).
+fn split_rule_hint(failure: &camerata_server::release_gate::GateFailure) -> Option<String> {
+    use camerata_server::release_gate::CheckId;
+    let rules: Vec<&str> = failure
+        .report
+        .problems()
+        .filter(|(check, _)| *check == CheckId::SplitRuleWithoutDecision)
+        .map(|(_, p)| p.location.as_str())
+        .collect();
+    if rules.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "A client package cannot be exported while a rule is split between options with no \
+         decision: {}. Decide each split in the desktop app (accept an option, or leave it to the \
+         client), then export from there. `camerata inspect` cannot make that decision.",
+        rules.join(", ")
+    ))
 }
 
 impl std::fmt::Display for InspectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             InspectError::Failed(message) => write!(f, "{message}"),
-            InspectError::ReleaseBlocked(failure) => write!(f, "{failure}"),
+            InspectError::ReleaseBlocked(failure) => {
+                write!(f, "{failure}")?;
+                if let Some(hint) = split_rule_hint(failure) {
+                    write!(f, "\n{hint}")?;
+                }
+                Ok(())
+            }
             InspectError::Incomplete(refusal) => write!(f, "{refusal}"),
             InspectError::IncompleteRun(run) => write!(
                 f,
@@ -495,6 +565,7 @@ impl std::fmt::Display for InspectError {
                 run.ledger_path.display()
             ),
             InspectError::AlreadyComplete(message) => write!(f, "{message}"),
+            InspectError::StoppedByOperator(stopped) => write!(f, "{stopped}"),
         }
     }
 }
@@ -749,6 +820,42 @@ fn save_ledger(path: &Path, ledger: &camerata_server::scan_ledger::ScanLedger) {
     }
 }
 
+/// Where the operator's triage log goes for the export zip at `export`: in the zip's own folder,
+/// named for the zip and marked internal (`out.zip` gives `out-triage-log-INTERNAL.csv`).
+pub fn triage_log_path_beside(export: &Path) -> PathBuf {
+    let stem = export.file_stem().map_or_else(
+        || "export".to_string(),
+        |s| s.to_string_lossy().into_owned(),
+    );
+    export.with_file_name(format!("{stem}-triage-log-INTERNAL.csv"))
+}
+
+/// Write the operator's triage log beside the export zip at `export` (see
+/// [`triage_log_path_beside`]) and return where it went. The same file the review screen's
+/// "Download triage log" saves, built by the same function: its first line marks it internal. It
+/// is never put in the zip.
+pub fn write_triage_log_beside_zip(
+    report: &camerata_server::onboard::SealedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    review: &camerata_api_types::project::ReviewSettings,
+    export: &Path,
+) -> Result<PathBuf, String> {
+    let dispositions: HashMap<String, camerata_server::report_export::DispositionWire> =
+        HashMap::new();
+    // The escalation line is marked again from the run's rules and settings, as the app's
+    // exports do ([`camerata_server::report_export::re_mark_line`]); the scan's own line was
+    // marked before those rules were at hand.
+    let marked = camerata_server::report_export::re_mark_line(report, review, corpus);
+    let reviewed =
+        camerata_server::report_export::ReviewedReport::unreviewed(&marked, &dispositions);
+    let csv =
+        camerata_server::xlsx_export::triage_log::operator_csv(&reviewed, corpus, &HashMap::new())
+            .map_err(|e| format!("{e:#}"))?;
+    let path = triage_log_path_beside(export);
+    std::fs::write(&path, csv).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
 /// Build the product-export ZIP bytes for `report`, via the EXACT SAME `report_export` /
 /// `xlsx_export` / zip-assembly functions the `POST /api/projects/:id/product-export` HTTP
 /// handler (`export_product`) calls, in the same order, with the same "nothing manually
@@ -764,9 +871,10 @@ fn save_ledger(path: &Path, ledger: &camerata_server::scan_ledger::ScanLedger) {
 pub async fn build_product_export_bytes(
     report: &camerata_server::onboard::SealedReport,
     corpus: Option<&camerata_rules::RuleSet>,
+    review: &camerata_api_types::project::ReviewSettings,
     client: &str,
 ) -> Result<(String, Vec<u8>), InspectError> {
-    let released = release_product_export(report, corpus, None, client, false).await?;
+    let released = release_product_export(report, corpus, review, None, client, false, &[]).await?;
     Ok((released.stem, released.bytes))
 }
 
@@ -775,9 +883,11 @@ pub async fn build_product_export_bytes(
 async fn release_product_export(
     report: &camerata_server::onboard::SealedReport,
     corpus: Option<&camerata_rules::RuleSet>,
+    review: &camerata_api_types::project::ReviewSettings,
     model: Option<camerata_server::ModelRecord>,
     client: &str,
     internal: bool,
+    repo_dirs: &[PathBuf],
 ) -> Result<camerata_server::release_gate::ReleasedZip, InspectError> {
     let dispositions: HashMap<String, camerata_server::report_export::DispositionWire> =
         HashMap::new();
@@ -788,9 +898,16 @@ async fn release_product_export(
     // `--internal` is the operator's own review: only then may an export come from a run that
     // did not complete, and it is marked INTERNAL INCOMPLETE.
     options.internal = internal;
+    // The folders the run read: no client file may name one.
+    options.operator_roots = repo_dirs.to_vec();
 
+    // The escalation line is marked again from the run's rules and the run's settings, as every
+    // export of the app does ([`camerata_server::report_export::re_mark_line`]): the scan marked
+    // its own line before those rules were at hand, so the saved line may read a row as not held
+    // that the report's held bucket holds.
+    let marked = camerata_server::report_export::re_mark_line(report, review, corpus);
     let package = camerata_server::release_gate::build_product_package(
-        &camerata_server::report_export::ReviewedReport::unreviewed(report, &dispositions),
+        &camerata_server::report_export::ReviewedReport::unreviewed(&marked, &dispositions),
         corpus,
         &options,
     )
@@ -876,6 +993,7 @@ pub async fn run_inspect_with_key_presence(
         args,
         has_api_key,
         &camerata_server::credentials::MemoryCredentialStore::new(),
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
     )
     .await
 }
@@ -887,8 +1005,9 @@ async fn run_inspect_pipeline(
     args: InspectArgs,
     has_api_key: bool,
     creds: &dyn camerata_server::credentials::CredentialStore,
+    control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
-    run_inspect_pipeline_with(
+    run_inspect_pipeline_controlled(
         args,
         has_api_key,
         creds,
@@ -896,7 +1015,9 @@ async fn run_inspect_pipeline(
             resume: None,
             llm: None,
             preflight_sink: &|text| print!("{text}"),
+            tools: None,
         },
+        control,
     )
     .await
 }
@@ -910,6 +1031,70 @@ pub struct Seams<'a> {
     pub preflight_sink: &'a (dyn Fn(&str) + Sync),
     /// The id of a saved run to resume instead of starting a new one (see [`resume_inspect`]).
     pub resume: Option<String>,
+    /// Where the pinned scan tools live and where a missing one downloads from (#587). `None`
+    /// is the product's: the per-user tooling folder and the official release locations. Tests
+    /// pass a temporary folder and a source that serves fake archives.
+    pub tools: Option<&'a camerata_server::pinned_tools::ToolEnv>,
+}
+
+/// The one line a paid run refuses with on a machine Camerata does not run on (an Intel Mac: the
+/// owner's ruling on #587), from the run's tool environment or, when it has none, this machine.
+pub fn machine_refusal(
+    tools: Option<&camerata_server::pinned_tools::ToolEnv>,
+) -> Option<&'static str> {
+    camerata_server::pinned_tools::platform::run_machine_refusal(tools)
+}
+
+/// The tool list's heading in the pre-start output and in `--plan-only`.
+pub const TOOLS_HEADING: &str = "== TOOLS ==";
+
+/// Decide this run's tool set from the stacks it detected and the rules it previews, print the
+/// list to `sink`, then provision every missing tool, before the first model call (#587). The
+/// same server functions the app's pre-flight calls
+/// ([`camerata_server::pinned_tools::required_tool_set`], `provision_tool_set`).
+///
+/// A client run is refused when a tool cannot be provisioned on this machine; any run is refused
+/// when provisioning a tool fails. The refusal says nothing was sent to a model, because nothing
+/// was.
+pub async fn provision_run_tools(
+    tools: &camerata_server::pinned_tools::ToolEnv,
+    sources: &[(String, PathBuf)],
+    preview_rules: &[camerata_server::onboard::SelectedRule],
+    corpus: Option<&camerata_rules::RuleSet>,
+    scope: &camerata_server::onboard::scope::ScanScope,
+    client_engagement: bool,
+    sink: &(dyn Fn(&str) + Sync),
+) -> Result<camerata_server::pinned_tools::ToolSetReport, InspectError> {
+    // Intel Macs are not supported (the owner's ruling): one plain line, before anything else.
+    if let Some(line) = tools.machine_refusal() {
+        return Err(InspectError::Failed(line.to_string()));
+    }
+    // A run that needs the system git, on a machine without it (#587): one plain line, beside
+    // the machine check, before anything is installed or sent.
+    if let Some(line) = tools.git_refusal(sources) {
+        return Err(InspectError::Failed(line));
+    }
+    let required = camerata_server::pinned_tools::required_tool_set(
+        sources,
+        preview_rules,
+        corpus,
+        scope,
+        true,
+    );
+    let before = camerata_server::pinned_tools::tool_set_report(tools, &required);
+    sink(&format!("{TOOLS_HEADING}\n{}", before.render()));
+    camerata_server::pinned_tools::provision_tool_set(tools, &required, client_engagement)
+        .await
+        .map_err(|refusal| {
+            let who = if client_engagement {
+                "this client inspection"
+            } else {
+                "this inspection"
+            };
+            InspectError::Failed(format!(
+                "{who} did not start: {refusal}. Nothing was sent to a model."
+            ))
+        })
 }
 
 /// [`run_inspect_pipeline`] with its seams explicit.
@@ -919,15 +1104,94 @@ pub async fn run_inspect_pipeline_with(
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
 ) -> Result<InspectOutcome, InspectError> {
+    run_inspect_pipeline_controlled(
+        args,
+        has_api_key,
+        creds,
+        seams,
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
+    )
+    .await
+}
+
+/// [`run_inspect_pipeline_with`] on the run control `control`: the handle the operator's stop
+/// ([`operator_stop::run_stoppable`]) holds, carried into the run's model seam so a stop reaches
+/// every send and every live batch.
+pub async fn run_inspect_pipeline_controlled(
+    args: InspectArgs,
+    has_api_key: bool,
+    creds: &dyn camerata_server::credentials::CredentialStore,
+    seams: Seams<'_>,
+    control: Arc<camerata_server::operator_stop::RunControl>,
+) -> Result<InspectOutcome, InspectError> {
+    // Boxed: the pipeline is one very large future, and callers (a test thread, the command line)
+    // hold this one on a small stack. The box keeps theirs a pointer.
+    // The pipeline is boxed before it is handed on, so only the box moves.
+    let pipeline = Box::pin(run_inspect_pipeline_as(
+        args,
+        has_api_key,
+        creds,
+        seams,
+        false,
+        control.clone(),
+    ));
+    let out = Box::pin(camerata_server::operator_stop::with_run_control(
+        control.clone(),
+        pipeline,
+    ))
+    .await;
+    // The run's folder is let go when the pipeline ends, whoever still holds the control, so a
+    // resume (even in this same process) can open it.
+    control.release_store();
+    out
+}
+
+/// The one pipeline, as a new run or a resume (`rerun` false) or as a rerun of a saved run's
+/// deterministic stages on this build (`rerun` true, #588). A rerun is a resume whose model seam
+/// has no client behind it: every stage runs again from the saved inputs, every model reply comes
+/// from the run's store, and a reply the store does not hold refuses the whole rerun. `control`
+/// is the run's stop handle (#583).
+async fn run_inspect_pipeline_as(
+    args: InspectArgs,
+    has_api_key: bool,
+    creds: &dyn camerata_server::credentials::CredentialStore,
+    seams: Seams<'_>,
+    rerun: bool,
+    control: Arc<camerata_server::operator_stop::RunControl>,
+) -> Result<InspectOutcome, InspectError> {
     validate_args(&args, has_api_key)?;
     let mut controls = args.run_controls()?;
+    // A rerun makes no model call, so no spend gate may stop a stage of it: the run's limit is
+    // cleared for the rerun (and the stored spend is not counted against nothing).
+    if rerun {
+        controls.max_cost_usd = None;
+    }
 
     // The `(name, folder)` sources: one per `--repo`, named by `--repo-name` (a lone repo with
     // no name keeps its folder's name). The name tags every finding and provenance entry, the
     // role `spec` plays in `resolve_local_sources`. Several repos are ONE project: one scan,
     // one report, one cache and one ledger.
     let sources = args.resolve_sources()?;
+    // A pattern that starts with a repo name two repos share is refused, naming both: it must
+    // never silently exclude in both.
+    let names: Vec<String> = sources.iter().map(|(n, _)| n.clone()).collect();
+    controls.scope = controls
+        .scope
+        .clone()
+        .check_names(&names)
+        .map_err(|why| InspectError::Failed(format!("--exclude: {why}")))?;
+    // A file over the read limit that is not excluded by agreement, and a pattern that matches
+    // only files never read anyway, are warnings printed below, never refusals. A pattern that
+    // matches nothing still refuses the run.
+    let (refusal, warnings) =
+        camerata_server::onboard::scope::start_checks(&sources, &controls.scope).await;
+    if let Some(why) = refusal {
+        return Err(InspectError::Failed(why));
+    }
+    write_start_warnings(&mut std::io::stderr(), &warnings);
     let (manifest_path, ledger_file) = args.state_paths();
+    // The operator's stop records itself in the failure report beside this ledger.
+    control.set_ledger_file(ledger_file.clone());
     // A multi-repo run's one cache and one ledger cover several folders; record which, so that
     // deleting any one of them can find and remove the files (see `project_files_covering`).
     // Written before anything is spent: a cache that deletion could not find must not exist.
@@ -943,7 +1207,7 @@ pub async fn run_inspect_pipeline_with(
     }
 
     // ── Phase 1: stack detection + rule proposal ────────────────────────────────────────
-    let scan = camerata_server::onboard::scan_repos(&sources, Vec::new()).await;
+    let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
     let selected = curated_rule_selection(&scan.proposed_rules);
 
     // ── Phase 2: load the corpus ONCE + derive the preview list ─────────────────────────
@@ -962,7 +1226,8 @@ pub async fn run_inspect_pipeline_with(
         camerata_server::split_scannable_rules(selected.clone()).await;
 
     // ── Backend resolution + the process-local usage ledger ────────────────────────────
-    let backend_resolution = resolve_backend(args.backend, has_api_key);
+    // A rerun asks no model, so it needs no key: the backend resolves as the run's own did.
+    let backend_resolution = resolve_backend(args.backend, has_api_key || rerun);
     // The mode: forced by `--batch` / `--realtime`, else the run's default (rank 2: a Message
     // Batch on the API backend). The CLI backend cannot batch; that is said once, here, before
     // any model call.
@@ -1022,26 +1287,66 @@ pub async fn run_inspect_pipeline_with(
     } else {
         camerata_server::scan_cache::state_dir::project_state_key(&args.repo_dirs())
     };
+    // The build and rule library this run starts on, read from the running binary and the rules it
+    // loaded, never from the folder it runs in.
+    let engine_pin =
+        camerata_server::run_store::engine_pin::EnginePin::for_run(corpus.as_ref(), &controls);
     let resumed: Option<(Arc<camerata_server::run_store::RunStore>, String)> = match &seams.resume {
+        Some(run_id) if rerun => Some(
+            camerata_server::run_store::open_for_rerun(
+                run_id,
+                &sources,
+                &ai_scan_key,
+                &models_record,
+                &engine_pin,
+                args.client_engagement,
+            )
+            .map_err(|e| match e {
+                camerata_server::run_store::RunStoreError::AlreadyComplete(m) => {
+                    InspectError::AlreadyComplete(m)
+                }
+                other => InspectError::Failed(other.to_string()),
+            })?,
+        ),
         Some(run_id) => Some(open_for_resume(
             run_id,
             &sources,
             &ai_scan_key,
             &models_record,
+            &engine_pin,
         )?),
         None => None,
     };
+    // The replies a rerun needed and the run did not hold; every model seam below records here.
+    let rerun_misses = resumed
+        .as_ref()
+        .and_then(|(store, _)| store.rerun_misses().cloned());
     // A resumed run is held to the whole run's spend: what its stored replies cost counts toward
     // `--max-cost-usd`, every stored dollar of it. The meter takes off again whatever a
     // checkpoint replays onto it, so a stored dollar is counted once, at every moment.
     let mut group_review_notice: Option<String> = None;
     if let Some((store, _)) = &resumed {
-        controls.stored_spend_usd = store.stored_usd();
+        controls.stored_spend_usd = if rerun { 0.0 } else { store.stored_usd() };
         // The group reviewer stays on the model the run started with, whatever the default is now.
         let notice = store
             .hold_group_review_model(&mut controls, args.group_review_model.as_deref())
             .map_err(InspectError::Failed)?;
         group_review_notice = Some(notice);
+        // The clone check stays on the model the run started with.
+        if let Some(line) = store.hold_clone_judge_model(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
+        // So does the rule fit judge (#616).
+        if let Some(line) = store.hold_rule_fit_model(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
+        // An agent finder run finishes its remaining pieces on the finder model it started with.
+        if let Some(line) = store
+            .hold_finder_model(&mut controls)
+            .map_err(InspectError::Failed)?
+        {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
         // The kept model was not part of the pick the client lock checked at the top of this
         // run, so it is checked here, on every model the resumed run will call, before any call.
         let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
@@ -1077,6 +1382,16 @@ pub async fn run_inspect_pipeline_with(
     )
     .map_err(InspectError::Failed)?;
 
+    // A rule file that did not load is a rule the agent finder would silently not check. An agent
+    // finder run stops here, before the estimate and before anything is spent (an engine run
+    // goes on and records the failure, see `record_corpus_load_failures` below).
+    camerata_server::ai_audit::agent_finder::run::refuse_unloadable_rules(
+        &controls,
+        !matches!(backend_resolution, BackendResolution::Blocked { .. }),
+        &corpus_load_failures,
+    )
+    .map_err(InspectError::Failed)?;
+
     // A spend limit needs every model priced; refuse before the estimate, before any model call.
     if !matches!(backend_resolution, BackendResolution::Blocked { .. }) {
         let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
@@ -1095,12 +1410,44 @@ pub async fn run_inspect_pipeline_with(
         // failed calls. A scripted model (tests) launches no program, so nothing to check.
         if let Some(why) = cli_version_refusal(
             matches!(backend_resolution, BackendResolution::Cli),
-            seams.llm.is_some(),
+            seams.llm.is_some() || rerun,
             &models,
             camerata_server::claude_version::check_run_models,
         ) {
             return Err(InspectError::Failed(why));
         }
+    }
+
+    // ── Tools: every scan tool and runtime this run needs, provisioned BEFORE the first model
+    // call (#587). The list is printed first (what is ready, what will be installed, what cannot
+    // be), then each missing one is installed. A tool set that cannot be provisioned refuses the
+    // run here, with nothing spent.
+    let product_tools;
+    let tools: &camerata_server::pinned_tools::ToolEnv = match seams.tools {
+        Some(t) => t,
+        None => {
+            product_tools =
+                camerata_server::pinned_tools::ToolEnv::product().map_err(InspectError::Failed)?;
+            &product_tools
+        }
+    };
+    provision_run_tools(
+        tools,
+        &sources,
+        &preview_rules,
+        corpus.as_ref(),
+        &controls.scope,
+        args.client_engagement,
+        seams.preflight_sink,
+    )
+    .await?;
+
+    // Every refusal of the resume has passed: the limit it runs under is now the run's limit
+    // (#746). A refused resume saves nothing.
+    if let Some((store, _)) = &resumed {
+        store
+            .save_spend_limit(controls.max_cost_usd)
+            .map_err(|e| InspectError::Failed(e.to_string()))?;
     }
 
     // ── Pre-flight: the estimate, printed BEFORE the first model call ──────────────────────
@@ -1124,9 +1471,13 @@ pub async fn run_inspect_pipeline_with(
         (seams.preflight_sink)(&text);
         preflight_text = Some(text);
     } else if !matches!(backend_resolution, BackendResolution::Blocked { .. }) {
-        let facts =
-            camerata_server::preflight::gather_scan_facts(&sources, &selected, corpus.as_ref())
-                .await;
+        let facts = camerata_server::preflight::gather_scan_facts(
+            &sources,
+            &selected,
+            corpus.as_ref(),
+            &controls.scope,
+        )
+        .await;
         // A repo that cannot be read is a repo the inspection would silently leave out. Refuse
         // before any model call, naming it, rather than price (and later run) a smaller job.
         if let Some(bad) = facts.iter().find(|f| f.read_error.is_some()) {
@@ -1167,7 +1518,7 @@ pub async fn run_inspect_pipeline_with(
         )
         .iter()
         .any(|(roles, _)| roles.contains("the clone judge"));
-        let pf = preflight::build(&preflight::PreflightInputs {
+        let preflight_inputs = preflight::PreflightInputs {
             backend: args.backend,
             batch,
             fix_model: Some(camerata_server::ai_audit::resolve_audit_model(
@@ -1186,32 +1537,31 @@ pub async fn run_inspect_pipeline_with(
             exact,
             terse_output: controls.efficiency.terse_output,
             consensus: controls.consensus,
-        });
+        };
+        // The agent finder is priced by its own formula, never by the engine's scan passes, for
+        // the model its finder runs.
+        let finder_model = camerata_server::ai_audit::agent_finder::finder_model_for(&controls);
+        let pf = if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent
+        {
+            preflight::build_agent_finder(
+                &preflight_inputs,
+                controls.finder_force_pieces,
+                &finder_model,
+            )
+        } else {
+            preflight::build(&preflight_inputs)
+        };
         (seams.preflight_sink)(&pf.text);
         controls.estimate_hint_usd = pf.estimate_usd;
-        // The cost checkpoint's pre-flight figures for the agent finder: the cost of one piece,
-        // from the finder's own estimate, and the joints call that follows the pieces. The estimate
-        // prices the finder stage only, so the later stages (group review, fix) have no figure yet.
+        // The cost checkpoint's pre-flight figures for the agent finder (`--plan-only` builds the
+        // same plan with the same function).
         if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            let parts: Vec<_> = facts
-                .iter()
-                .map(|r| {
-                    camerata_server::preflight::agent_finder_estimate(
-                        r,
-                        controls.finder_force_pieces,
-                    )
-                })
-                .collect();
-            let total = camerata_ui_core::scan::sum_agent_finder(&parts);
-            if total.pieces > 0 {
-                let joints = total.joints_calls as f64
-                    * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL;
-                controls.checkpoint.plan = Some(camerata_server::cost_checkpoint::CheckpointPlan {
-                    pieces: total.pieces,
-                    per_piece_usd: ((total.expected_usd - joints) / total.pieces as f64).max(0.0),
-                    joints_usd: joints,
-                    ..camerata_server::cost_checkpoint::CheckpointPlan::default()
-                });
+            if let Some(plan) = preflight::agent_finder_checkpoint_plan(
+                &facts,
+                controls.finder_force_pieces,
+                &finder_model,
+            ) {
+                controls.checkpoint.plan = Some(plan);
             }
         }
         preflight_text = Some(pf.text);
@@ -1237,7 +1587,10 @@ pub async fn run_inspect_pipeline_with(
                 estimate_usd: controls.estimate_hint_usd,
                 include_alternatives: corpus.is_some(),
                 origin: camerata_server::run_store::RunOrigin::Cli,
+                restarted_from: None,
                 project_id: None,
+                pin: engine_pin.clone(),
+                rules: corpus.as_ref(),
             }) {
                 Ok(store) => {
                     if let Some(prior) = &incremental_prior {
@@ -1248,6 +1601,18 @@ pub async fn run_inspect_pipeline_with(
                         camerata_server::run_store::DEFAULT_KEEP_RUNS,
                     );
                     Some(store)
+                }
+                // A client engagement is paid for: without its run folder an interruption or a
+                // failed part could not be resumed and its sealed report would have no home, so it
+                // does not start. Only an internal run goes on without one.
+                Err(e) if args.client_engagement => {
+                    return Err(InspectError::Failed(format!(
+                        "this client inspection did not start: its run folder could not be \
+                         created ({e}). A client inspection is saved as it goes, so that an \
+                         interruption or a failed part can be resumed and its report is kept. \
+                         Nothing was sent to a model. Make the state folder writable, then \
+                         start again."
+                    )));
                 }
                 Err(e) => {
                     eprintln!(
@@ -1260,13 +1625,10 @@ pub async fn run_inspect_pipeline_with(
         }
     };
     // The cost checkpoint records into the run's folder and prints each line as the run goes.
+    // A resume has no pre-flight estimate: it starts from what the earlier attempt recorded (the
+    // app's scan job arms it through the same function).
     if let Some(s) = &store {
-        // A resume has no pre-flight estimate: it starts from what the earlier attempt recorded.
-        if controls.checkpoint.plan.is_none() {
-            controls.checkpoint.plan =
-                camerata_server::cost_checkpoint::CheckpointPlan::from_stored(s.dir());
-        }
-        controls.checkpoint.run_folder = Some(s.dir().to_path_buf());
+        s.arm_checkpoint(&mut controls);
     }
     controls.checkpoint.sink = camerata_server::cost_checkpoint::CheckpointSink::new(|cp| {
         println!("{}", cp.operator_text());
@@ -1288,74 +1650,105 @@ pub async fn run_inspect_pipeline_with(
             camerata_server::llm::Backend::Cli
         }
     };
-    let real = match seams.llm {
-        Some(_) => None,
-        None => Some(
+    // A rerun has no model client at all: the seam is the store-only provider, whatever a test
+    // handed in, so no call can reach a real or scripted model.
+    let store_only_seam = rerun_misses.clone().map(|misses| {
+        camerata_server::run_store::store_only::seam(
+            misses,
+            matches!(backend_resolution, BackendResolution::Api),
+        )
+    });
+    let real = match (seams.llm, &store_only_seam) {
+        (Some(_), _) | (_, Some(_)) => None,
+        (None, None) => Some(
             camerata_server::onboard::build_llm(creds, llm_backend, Some(ledger.clone()))
                 .with_session_sink(sessions.clone()),
         ),
     };
-    let base: &dyn camerata_server::llm::LlmPort = match (seams.llm, real.as_ref()) {
-        (Some(llm), _) => llm,
-        (None, Some(real)) => real,
-        (None, None) => {
-            return Err(InspectError::Failed(
-                "no model client could be built for this run".to_string(),
-            ))
-        }
+    let base: &dyn camerata_server::llm::LlmPort =
+        match (&store_only_seam, seams.llm, real.as_ref()) {
+            (Some(seam), _, _) => seam,
+            (None, Some(llm), _) => llm,
+            (None, None, Some(real)) => real,
+            (None, None, None) => {
+                return Err(InspectError::Failed(
+                    "no model client could be built for this run".to_string(),
+                ))
+            }
+        };
+    // The run's seam: journaled into the run folder, and with the long network wait around every
+    // send, so a short blip costs minutes and not the run (#582). The app builds its seam with the
+    // same function. A rerun's store-only seam has no network behind it, so it never waits.
+    let run_seam: Option<Box<dyn camerata_server::llm::LlmPort + '_>> = if store_only_seam.is_some()
+    {
+        camerata_server::network_wait::rerun_model_seam(base, store.clone())
+    } else {
+        Some(camerata_server::network_wait::run_model_seam(
+            base,
+            store.clone(),
+            control.clone(),
+        ))
     };
-    let journaled = store
-        .as_ref()
-        .map(|s| camerata_server::run_store::journal::wrap(base, s.clone()));
-    let model_seam: &dyn camerata_server::llm::LlmPort = match &journaled {
-        Some(j) => j.as_ref(),
-        None => base,
-    };
+    let model_seam: &dyn camerata_server::llm::LlmPort = run_seam.as_deref().unwrap_or(base);
     // The agent finder's setup: one value, built once here and carried into the audit. The run
     // builds the agent from it on its own shared meter. A test that already stands an agent in
     // (`with_agent_override`) keeps its own. A missing key stops the run before the first call.
-    let finder_setup = camerata_server::ai_audit::agent_finder::run::finder_setup_for_run(
-        &controls,
-        ai_review_blocked,
-        llm_backend,
-        creds,
-        store.as_ref().map(|s| s.dir()),
-        args.client_engagement,
-    )
-    .map_err(InspectError::Failed)?;
+    // A rerun builds no agent (and needs no key): the finder answers from its stored pieces.
+    let finder_setup = if rerun {
+        None
+    } else {
+        camerata_server::ai_audit::agent_finder::run::finder_setup_for_run(
+            &controls,
+            ai_review_blocked,
+            llm_backend,
+            creds,
+            store.as_ref().map(|s| s.dir()),
+            args.client_engagement,
+        )
+        .map_err(InspectError::Failed)?
+    };
     let no_chosen_options: HashMap<String, String> = HashMap::new();
     let (mut report, manifest) = {
-        let audit = Box::pin(camerata_server::checkpoint::with_run_checkpoints(
-            store.as_ref().map(|s| s.checkpoint_dir()),
-            camerata_server::prompt_frame::with_seed(
-                token_seed,
-                camerata_server::onboard::audit_repos_with_llm_controlled(
-                    model_seam,
-                    &sources,
-                    &selected,
-                    Vec::new(),
-                    model,
-                    calibration_model,
-                    mode,
-                    false, // thorough: not exposed on Step 0's flag surface; matches AuditReq's default
-                    None,  // feedback: no live transcript sink headlessly
-                    None,  // job: no job store headlessly (this call blocks until done)
-                    incremental_prior.as_ref(),
-                    false, // deep: the opt-in compliance tier; not exposed on Step 0's flag surface
-                    true,  // soc2_enabled: irrelevant with `deep` off
-                    true,  // run_ai_review
-                    true,  // run_deterministic
-                    backend_resolution,
-                    corpus.as_ref(),
-                    &no_chosen_options,
-                    controls.clone(),
+        // Every layer is boxed from the inside out: a future built by value inside another is
+        // copied through each wrapper's poll frame, and a debug build keeps a slot for every copy,
+        // so the audit boxed only on the outside overflowed a 2 MiB thread stack.
+        let audit = Box::pin(camerata_server::checkpoint::with_rerun_scope(
+            rerun,
+            camerata_server::checkpoint::with_run_checkpoints(
+                store.as_ref().map(|s| s.checkpoint_dir()),
+                camerata_server::prompt_frame::with_seed(
+                    token_seed,
+                    Box::pin(camerata_server::onboard::audit_repos_with_llm_controlled(
+                        model_seam,
+                        &sources,
+                        &selected,
+                        Vec::new(),
+                        model,
+                        calibration_model,
+                        mode,
+                        false, // thorough: not exposed on Step 0's flag surface; matches AuditReq's default
+                        None,  // feedback: no live transcript sink headlessly
+                        None,  // job: no job store headlessly (this call blocks until done)
+                        incremental_prior.as_ref(),
+                        false, // deep: the opt-in compliance tier; not exposed on Step 0's flag surface
+                        true,  // soc2_enabled: irrelevant with `deep` off
+                        true,  // run_ai_review
+                        true,  // run_deterministic
+                        backend_resolution,
+                        corpus.as_ref(),
+                        &no_chosen_options,
+                        controls.clone(),
+                    )),
                 ),
             ),
         ));
         let (mut report, manifest) =
-            camerata_server::ai_audit::agent_finder::run::with_optional_finder_setup(
-                finder_setup,
-                audit,
+            camerata_server::ai_audit::agent_finder::run::with_optional_store_only(
+                rerun_misses.clone(),
+                camerata_server::ai_audit::agent_finder::run::with_optional_finder_setup(
+                    finder_setup,
+                    audit,
+                ),
             )
             .await;
         if seams.llm.is_none() {
@@ -1372,6 +1765,8 @@ pub async fn run_inspect_pipeline_with(
     camerata_server::record_corpus_load_failures(&mut report, &corpus_load_failures);
 
     // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes `onboard_audit` runs ──
+    // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule
+    // of #582): no report is written, and the stop is never a coverage note.
     camerata_server::merge_scan_preview(
         &mut report,
         &sources,
@@ -1379,23 +1774,34 @@ pub async fn run_inspect_pipeline_with(
         corpus.as_ref(),
         None,
         args.client_tooling(),
+        &controls.scope,
+        tools,
     )
-    .await;
+    .await
+    .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
     // Pass-1 W1 seal fix: one ledger stage entry for this loop's net additions — mirrors
     // `onboard_audit`'s synchronous path in `camerata_server::lib` exactly (see
     // `camerata_server::scan_ledger::record_addition_stage`'s doc comment).
     // Runtime and framework end of life and known runtime vulnerabilities, before the dependency
     // pass so that the KEV / EPSS enrichment below covers these rows too.
     let runtime_rows_in = report.findings.len();
-    camerata_server::runtime_audit::run_runtime_audit(&mut report, &sources).await;
+    camerata_server::runtime_audit::run_runtime_audit(&mut report, &sources, &controls.scope).await;
     let dep_audit_rows_in = report.findings.len();
     let mut osv_runs: Vec<camerata_server::vuln_intel::OsvRun> = Vec::new();
-    for (spec, dir) in &sources {
-        let (dep_findings, dep_note) = camerata_server::dep_audit::run_dep_audit(spec, dir).await;
+    for (spec, dir) in camerata_server::dep_audit::sources_to_audit(&mut report, &sources) {
+        let (dep_findings, dep_note, dep_files) = camerata_server::dep_audit::run_dep_audit_listed(
+            spec,
+            dir,
+            &controls.scope.for_repo(spec),
+            tools,
+        )
+        .await
+        .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
         osv_runs.push(camerata_server::vuln_intel::OsvRun::from_note(
             spec,
             dep_note.as_ref(),
         ));
+        camerata_server::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
         if !dep_findings.is_empty() {
             report.findings.extend(dep_findings);
         }
@@ -1433,7 +1839,7 @@ pub async fn run_inspect_pipeline_with(
         corpus.as_ref(),
     );
 
-    // ── Stage 2, the group reviewer: the architect's first reader of each rule group ───────
+    // ── Stage 2, the group reviewer: the architect's first reader of each rule ───────
     // Runs on the final row set (the preview, dependency and evidence-gate rows included) and on
     // a meter that continues the scan's, so `--max-cost-usd` counts the whole run. Never runs
     // where the compliance gate blocked the AI review. Its failed parts join the report's.
@@ -1442,33 +1848,69 @@ pub async fn run_inspect_pipeline_with(
             .iter()
             .map(|r| (r.id.clone(), r.directive.clone()))
             .collect();
-        camerata_server::checkpoint::with_run_checkpoints(
-            store.as_ref().map(|s| s.checkpoint_dir()),
-            camerata_server::prompt_frame::with_seed(token_seed, async {
-                camerata_server::ai_audit::group_review::review_scan_report(
-                    &mut report,
-                    model_seam,
-                    &controls,
-                    &rules,
-                    llm_backend == camerata_server::llm::Backend::Cli,
-                    None,
-                    corpus.as_ref(),
-                )
-                .await;
-                // The possible-duplicate check reads the Fix ids the group reviewer just
-                // made; a failure of it is a note, never a failed part.
-                camerata_server::possible_duplicate::check::check_possible_duplicates(
-                    &mut report,
-                    model_seam,
-                    &controls,
-                    llm_backend == camerata_server::llm::Backend::Cli,
-                    None,
-                )
-                .await;
-            }),
+        camerata_server::checkpoint::with_rerun_scope(
+            rerun,
+            camerata_server::checkpoint::with_run_checkpoints(
+                store.as_ref().map(|s| s.checkpoint_dir()),
+                // Boxed from the inside out, as the audit is: each stage future is copied through
+                // every wrapper's poll frame otherwise.
+                camerata_server::prompt_frame::with_seed(
+                    token_seed,
+                    Box::pin(async {
+                        // Rule fit (#616), before the group reviewer so a fitted finding is read
+                        // with its library rule's group. A failed judge call is a failed part, and
+                        // an id left not judged holds the run until a recheck has had it judged.
+                        Box::pin(
+                            camerata_server::rule_fit::judge::fit_invented_rules_in_scan(
+                                &mut report,
+                                model_seam,
+                                &controls,
+                                corpus.as_ref(),
+                                &selected,
+                                llm_backend == camerata_server::llm::Backend::Cli,
+                                batch,
+                                None,
+                                None,
+                            ),
+                        )
+                        .await;
+                        Box::pin(camerata_server::ai_audit::group_review::review_scan_report(
+                            &mut report,
+                            model_seam,
+                            &controls,
+                            &rules,
+                            llm_backend == camerata_server::llm::Backend::Cli,
+                            batch,
+                            None,
+                            None,
+                            corpus.as_ref(),
+                        ))
+                        .await;
+                        // The possible-duplicate check reads the Fix ids the group reviewer just
+                        // made; a failure of it is a note, never a failed part.
+                        Box::pin(
+                            camerata_server::possible_duplicate::check::check_possible_duplicates(
+                                &mut report,
+                                model_seam,
+                                &controls,
+                                llm_backend == camerata_server::llm::Backend::Cli,
+                                batch,
+                                None,
+                                None,
+                            ),
+                        )
+                        .await;
+                    }),
+                ),
+            ),
         )
         .await;
     }
+    // The group reviewer and the duplicate check were the last model stages. A rerun that needed
+    // a reply the run does not hold is refused here as a whole, naming every missing reply of
+    // every model stage (the stages above ran on, answered by the store alone, so the list is
+    // complete), before anything is sealed, saved or exported.
+    refuse_rerun_with_misses(&store)?;
     // The tool causes are decided after the group reviewer, which re-sorts the rows of a rule.
     camerata_server::settle_tool_causes(&mut report, corpus.as_ref());
 
@@ -1511,6 +1953,11 @@ pub async fn run_inspect_pipeline_with(
             &model_record,
             args.client_tooling(),
         ));
+    // A rerun names both builds in the ledger: the model work and the deterministic checks.
+    // Only a rerun that got here (every reply served from the store) is recorded.
+    if let Some(rerun) = store.as_ref().and_then(|s| s.commit_rerun()) {
+        report.ledger.record_rerun(rerun);
+    }
     save_ledger(&ledger_file, &report.ledger);
     // The operator's failure report, next to the ledger (never in the export): every failed part
     // with every attempt's status, provider error, request id and waits.
@@ -1542,7 +1989,47 @@ pub async fn run_inspect_pipeline_with(
     // `&ScanReport` (see `ScanReport::seal`'s doc comment for the compile-time guarantee this
     // establishes).
     report.run_id.clone_from(&run_id);
+    // The build this inspection was scanned with (issue #341): the saved run's pin, which a resume
+    // keeps, else the pin this run computed. An export by any later build states it as it was.
+    report.provenance.scanned_with = Some(store.as_ref().and_then(|s| s.record().pin).map_or_else(
+        || camerata_server::run_store::engine_pin::ScanBuild::from_pin(&engine_pin),
+        |pin| camerata_server::run_store::engine_pin::ScanBuild::from_pin(&pin),
+    ));
     let report = report.seal();
+
+    // The sealed report, saved in the run's own folder (never in the export) so the app can
+    // review a command line run. Saved before anything can mark the run complete. A complete run
+    // whose report could not be saved ends here, incomplete and resumable, and its resume saves
+    // it. A run that did not complete ends as it would have, with its own exit code and account,
+    // and says the report was not saved too; it is never marked complete either.
+    let report_path = match &store {
+        Some(store) => store.dir().join(camerata_server::run_store::REPORT_FILE),
+        // Only an internal run has no run folder (a client engagement does not start without one).
+        None => saved_report_beside(&ledger_file),
+    };
+    let not_saved = camerata_server::run_store::write_report(&report_path, &report)
+        .err()
+        .map(|e| report_not_saved(&report_path, &e, run_id.as_deref()));
+    let ledger_summary = match &not_saved {
+        None => format!(
+            "{ledger_summary}\nsaved report (never exported): {}",
+            report_path.display()
+        ),
+        Some(message) if report.incomplete_reasons().is_empty() => {
+            // Without its saved report the run is not a held export: the reason is written with
+            // the record, and the run stays resumable.
+            finish_run(
+                store.as_ref(),
+                &report,
+                false,
+                ExportRefusal::Other("the sealed report could not be saved".to_string()),
+            );
+            return Err(InspectError::Failed(format!(
+                "{message}\nNo export was written."
+            )));
+        }
+        Some(message) => format!("{ledger_summary}\n{message}"),
+    };
 
     // The operator's rewrite advisory, beside the failure report in the state directory and never
     // in any zip (owner ruling: fix or rewrite is the architect's call alone). Computed from the
@@ -1594,21 +2081,116 @@ pub async fn run_inspect_pipeline_with(
             ledger_summary
         };
 
+    // ── After the operator's stop, nothing is exported (#583) ───────────────────────────
+    // The command line's stop keeps the run polled for up to `STOP_DRAIN` (7 s) so a batch submit
+    // on its way is canceled. A run can finish inside that window: it must
+    // write no export, internal or for a client, because the operator stopped it. The run is
+    // saved as incomplete and `--resume` finishes it.
+    if control.is_stopped() {
+        let _ = finish_run(
+            store.as_ref(),
+            &report,
+            false,
+            ExportRefusal::Other(
+                "the operator stopped the run, so nothing was exported".to_string(),
+            ),
+        );
+        return Err(InspectError::Failed(
+            "the operator stopped the run before its export; nothing was exported".to_string(),
+        ));
+    }
+
+    // ── After an outage stop, nothing is exported (#582) ─────────────────────────────────
+    // Issue #582: once the outage stop fires, no later stage runs, the export included, and no
+    // ruling allows an `--internal` one. The run is saved as incomplete with
+    // the stop reason, nothing is written, and the outcome says so: an outage-stopped outcome
+    // never has an export (`InspectOutcome::export_zip_bytes` is 0). It exits 6 and `--resume`
+    // finishes it. A client run is refused below as before (exit 6, nothing written).
+    if report.ledger.is_outage_stopped() && !args.client_engagement {
+        let run_notes = finish_run(
+            store.as_ref(),
+            &report,
+            false,
+            ExportRefusal::Other(
+                "the run stopped because the model provider could not be reached, so nothing \
+                 was exported"
+                    .to_string(),
+            ),
+        );
+        return Ok(InspectOutcome {
+            export_path: args.export,
+            export_zip_bytes: 0,
+            backend: args.backend,
+            batch,
+            actual_usage: report.actual_usage.clone(),
+            findings_count: report.findings.len(),
+            ledger_summary,
+            ledger_path: ledger_file,
+            release_gate: "release gate: not run (nothing was exported)".to_string(),
+            stage_telemetry: report.ledger.stage_telemetry().cloned(),
+            preflight: preflight_text,
+            efficiency: controls.efficiency,
+            cost_cap: report.ledger.cost_cap().cloned(),
+            outage: report.ledger.outage().cloned(),
+            incomplete_reasons: report.incomplete_reasons(),
+            failure_lines,
+            run_id,
+            run_notes,
+        });
+    }
+
     // ── Phase 5: export — the exact `export_product` HTTP handler's assembly ───────────
+    // The rules the package carries are the run's own snapshot, read back from the run's folder
+    // and verified against its pin exactly as any later export reads them (#560), never the
+    // library loaded above. An internal run that could not create its run folder (it goes on, and
+    // keeps its report beside the ledger, #561) keeps its snapshot beside the ledger too and reads
+    // it back the same verified way; a client run never gets here without a run folder.
+    let rules = match store.as_ref().map_or_else(
+        || {
+            if args.client_engagement {
+                Err(
+                    camerata_server::run_store::rule_snapshot::SnapshotRefusal::new(
+                        None,
+                        camerata_server::run_store::rule_snapshot::RefusalKind::NoRun,
+                    ),
+                )
+            } else {
+                snapshot_beside_ledger(&ledger_file, corpus.as_ref(), &engine_pin.corpus_version)
+            }
+        },
+        |s| camerata_server::run_store::rule_snapshot::read_run_dir(s.dir()),
+    ) {
+        Ok(snapshot) => snapshot.rules,
+        Err(refusal) => {
+            // The run is incomplete for this reason, recorded with it (never read as held).
+            let _ = finish_run(
+                store.as_ref(),
+                &report,
+                false,
+                ExportRefusal::Other(refusal.to_string()),
+            );
+            return Err(InspectError::Failed(refusal.to_string()));
+        }
+    };
     // `release_product_export` is the release gate: it returns bytes only when every check
     // passed, and `std::fs::write` below runs only on `Ok`, so a blocked export is never on disk.
     let released = match release_product_export(
         &report,
-        corpus.as_ref(),
+        Some(&rules),
+        &controls.review,
         Some(model_record),
         &args.client,
         !args.client_engagement,
+        &args.repo_dirs(),
     )
     .await
     {
         Ok(released) => released,
         Err(e) => {
-            let run_notes = finish_run(store.as_ref(), &report, false);
+            // Held for the owner's decisions only when every block is a missing reviewer decision;
+            // any other refusal leaves an incomplete run whose reason names it, written in the
+            // same record.
+            let run_notes = finish_run(store.as_ref(), &report, false, export_refusal_of(&e));
             return Err(match e {
                 // The refusal still tells the operator what the run did and did not do.
                 InspectError::Incomplete(refusal) => {
@@ -1621,7 +2203,14 @@ pub async fn run_inspect_pipeline_with(
                         run_notes,
                     }))
                 }
-                other => other,
+                other => {
+                    // The refusal keeps its own exit code; the report that was not saved is said
+                    // beside it.
+                    if let Some(message) = &not_saved {
+                        eprintln!("camerata inspect: {message}");
+                    }
+                    other
+                }
             });
         }
     };
@@ -1631,8 +2220,28 @@ pub async fn run_inspect_pipeline_with(
         released.report.checks.len()
     );
     let written = std::fs::write(&args.export, &zip_bytes);
-    let run_notes = finish_run(store.as_ref(), &report, written.is_ok());
+    let refusal = if written.is_ok() {
+        ExportRefusal::None
+    } else {
+        ExportRefusal::Other("the export file could not be written".to_string())
+    };
+    let run_notes = finish_run(store.as_ref(), &report, written.is_ok(), refusal);
     written.map_err(|e| format!("could not write {}: {e}", args.export.display()))?;
+    // `CAMERATA_EXPORT_TRIAGE_LOG` asks for the operator's triage log. It is written beside the
+    // zip, never inside it: the client package carries no triage log, whatever is set.
+    if camerata_server::report_export::triage_log_env_on(
+        std::env::var(camerata_server::report_export::EXPORT_TRIAGE_LOG_ENV)
+            .ok()
+            .as_deref(),
+    ) {
+        match write_triage_log_beside_zip(&report, Some(&rules), &controls.review, &args.export) {
+            Ok(path) => eprintln!(
+                "camerata inspect: triage log (internal, not part of the client package): {}",
+                path.display()
+            ),
+            Err(e) => eprintln!("camerata inspect: could not write the triage log: {e}"),
+        }
+    }
 
     Ok(InspectOutcome {
         export_path: args.export,
@@ -1656,6 +2265,28 @@ pub async fn run_inspect_pipeline_with(
     })
 }
 
+/// Refuse a rerun (#588) that needed a model reply its saved run does not hold, naming every
+/// one. Nothing is exported and nothing was sent. A run that is not a rerun has no list.
+fn refuse_rerun_with_misses(
+    store: &Option<Arc<camerata_server::run_store::RunStore>>,
+) -> Result<(), InspectError> {
+    let refusal = store
+        .as_ref()
+        .and_then(|s| s.rerun_misses())
+        .and_then(camerata_server::run_store::store_only::StoreOnlyMisses::refusal);
+    match refusal {
+        Some(text) => {
+            // The tools of the stages above may have left files in the checkout: record where
+            // the tree ended, as any run does, so the next attempt is not refused on them.
+            if let Some(s) = store {
+                s.record_tree_end();
+            }
+            Err(InspectError::Failed(text))
+        }
+        None => Ok(()),
+    }
+}
+
 /// Open the saved run `run_id` to resume it (the one implementation lives in
 /// [`camerata_server::run_store::open_for_resume`]; the cockpit's button uses it too).
 fn open_for_resume(
@@ -1663,27 +2294,197 @@ fn open_for_resume(
     sources: &[(String, PathBuf)],
     ai_scan_key: &camerata_server::scan_cache::AiScanKey,
     models: &camerata_server::run_store::ModelsRecord,
+    pin: &camerata_server::run_store::engine_pin::EnginePin,
 ) -> Result<(Arc<camerata_server::run_store::RunStore>, String), InspectError> {
-    camerata_server::run_store::open_for_resume(run_id, sources, ai_scan_key, models).map_err(|e| {
-        match e {
+    camerata_server::run_store::open_for_resume(run_id, sources, ai_scan_key, models, pin).map_err(
+        |e| match e {
             camerata_server::run_store::RunStoreError::AlreadyComplete(m) => {
                 InspectError::AlreadyComplete(m)
             }
             other => InspectError::Failed(other.to_string()),
-        }
+        },
+    )
+}
+
+/// The rule snapshot of an internal run with no run folder: written beside the ledger
+/// (`<state>/rules/sha256-<hex>.json`, content addressed like a run's own) from the rules the
+/// run loaded, then read back and verified against the run's pinned digest exactly as an export
+/// of a saved run reads its snapshot.
+fn snapshot_beside_ledger(
+    ledger_file: &Path,
+    loaded: Option<&camerata_rules::RuleSet>,
+    pinned: &str,
+) -> Result<
+    camerata_server::run_store::rule_snapshot::RunSnapshot,
+    camerata_server::run_store::rule_snapshot::SnapshotRefusal,
+> {
+    use camerata_server::run_store::rule_snapshot::{self as snap, RefusalKind, SnapshotRefusal};
+    let refuse = |kind| SnapshotRefusal::new(None, kind);
+    let Some(loaded) = loaded.filter(|_| !pinned.trim().is_empty()) else {
+        return Err(refuse(RefusalKind::NoRules));
+    };
+    let dir = ledger_file.parent().unwrap_or_else(|| Path::new("."));
+    let written =
+        snap::write_in(dir, loaded).map_err(|e| refuse(RefusalKind::Unreadable(e.to_string())))?;
+    if written != pinned {
+        return Err(refuse(RefusalKind::Unreadable(format!(
+            "the rules this run loaded ({written}) are not the rules its build recorded ({pinned})"
+        ))));
+    }
+    let path = snap::path_in(dir, pinned).ok_or_else(|| {
+        refuse(RefusalKind::Unreadable(format!(
+            "the run recorded the rule digest `{pinned}`, which is not a sha256 digest"
+        )))
+    })?;
+    let bytes = std::fs::read(&path).map_err(|e| refuse(RefusalKind::Unreadable(e.to_string())))?;
+    let rules = snap::decode(&bytes, pinned).map_err(refuse)?;
+    Ok(snap::RunSnapshot {
+        rules,
+        digest: pinned.to_string(),
+        bytes,
     })
 }
 
-/// The end of an attempt: tell the store which parts failed and whether the run is complete.
+/// Where the sealed report goes for a run with no run folder (its store could not be created):
+/// beside the ledger, as `<stem>.report.json`.
+fn saved_report_beside(ledger_file: &Path) -> PathBuf {
+    let name = ledger_file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = name.strip_suffix(".ledger.json").unwrap_or(&name);
+    ledger_file
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("{stem}.report.json"))
+}
+
+/// The plain message of a run whose sealed report could not be saved.
+fn report_not_saved(path: &Path, error: &std::io::Error, run_id: Option<&str>) -> String {
+    let next = match run_id {
+        Some(id) => format!(
+            "Run {id} is kept and is not complete: `camerata inspect --resume {id}` saves the \
+             report and finishes the run, once that folder can be written to."
+        ),
+        None => "This run has no saved run to resume: run it again once that folder can be \
+                 written to."
+            .to_string(),
+    };
+    format!(
+        "the report was not saved: could not write {} ({error}). {next}",
+        path.display()
+    )
+}
+
+/// Why the export of a run was refused, for the run's record. The release gate refusing for
+/// missing reviewer decisions alone is the one refusal the owner clears by deciding the named rows
+/// in the app (the run is then held). Any other refusal (another gate check such as a secret in a
+/// path, or any other error) is recorded as an incomplete run with a reason that names the
+/// refusing checks, never their text. A run whose report already says it is incomplete needs no
+/// extra reason.
+pub(crate) fn export_refusal_of(e: &InspectError) -> ExportRefusal {
+    match e {
+        InspectError::ReleaseBlocked(f) if f.report.only_missing_decisions() => {
+            ExportRefusal::HeldForDecisions
+        }
+        InspectError::ReleaseBlocked(f) => {
+            let names: Vec<&str> = f
+                .report
+                .blocking_checks()
+                .into_iter()
+                .map(|c| c.label())
+                .collect();
+            ExportRefusal::Other(format!(
+                "the release gate refused the export ({})",
+                names.join(", ")
+            ))
+        }
+        InspectError::Incomplete(_) | InspectError::IncompleteRun(_) => ExportRefusal::None,
+        _ => ExportRefusal::Other("the export could not be produced".to_string()),
+    }
+}
+
+/// What the run was before the attempt whose record could not be written opened it, which is what
+/// its on-disk record still says it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunWas {
+    /// Held for the owner's decisions.
+    Held,
+    /// Only its export part failed and the record does not say why.
+    ExportRefused,
+    /// Complete (#646): a recheck of a complete run opened it.
+    Complete,
+    /// Anything else: a new run, or an ordinary resumed one.
+    Other,
+}
+
+impl RunWas {
+    fn of(record: &camerata_server::run_store::RunRecord) -> Self {
+        match record.reopened_from {
+            Some(camerata_server::run_store::ReopenedFrom::Held) => Self::Held,
+            Some(camerata_server::run_store::ReopenedFrom::ExportRefused) => Self::ExportRefused,
+            Some(camerata_server::run_store::ReopenedFrom::Complete) => Self::Complete,
+            None => Self::Other,
+        }
+    }
+}
+
+/// What to tell the operator when the run's record could not be written at the end of an attempt.
+/// Every clause is true for the case it is printed in. The attempt had already opened the run: the
+/// record on disk was written then, marked running with the attempt number raised, and the sealed
+/// report in the run folder may be newer than it. What the run reads as now depends on what it was
+/// before ([`RunWas`]).
+pub(crate) fn record_not_saved_message(
+    run_id: &str,
+    error: &dyn std::fmt::Display,
+    was: RunWas,
+) -> String {
+    let now = match was {
+        RunWas::Held => format!(
+            "The run still reads as held for your decisions: a resume is refused and \
+             `camerata inspect --recheck-saved {run_id}` is accepted. Run it again once the run \
+             folder can be written to."
+        ),
+        RunWas::ExportRefused => format!(
+            "The run still reads as one whose export was refused: run \
+             `camerata inspect --recheck-saved {run_id}` again once the run folder can be \
+             written to."
+        ),
+        RunWas::Complete => format!(
+            "The run still reads as complete: a resume is refused and \
+             `camerata inspect --recheck-saved {run_id}` is accepted. Run it again once the run \
+             folder can be written to."
+        ),
+        RunWas::Other => format!(
+            "The run is marked running and reads as interrupted, and any reasons it recorded \
+             before were cleared when this attempt opened it: run \
+             `camerata inspect --resume {run_id}` once the run folder can be written to."
+        ),
+    };
+    format!(
+        "the run's record could not be saved ({error}). This attempt had already marked the run \
+         running and raised its attempt number, and the report in the run folder may already be \
+         newer than the record. {now}"
+    )
+}
+
+/// The end of an attempt: tell the store which parts failed and whether the run is complete. The
+/// record is written once; a write that fails is said (see [`record_not_saved_message`]).
 fn finish_run(
     store: Option<&Arc<camerata_server::run_store::RunStore>>,
     report: &camerata_server::onboard::ScanReport,
     export_written: bool,
+    refusal: ExportRefusal,
 ) -> Vec<String> {
     let Some(store) = store else {
         return Vec::new();
     };
-    camerata_server::run_store::finish_run(store, report, export_written);
+    if let Err(e) = camerata_server::run_store::finish_run(store, report, export_written, refusal) {
+        eprintln!(
+            "camerata inspect: {}",
+            record_not_saved_message(&store.run_id(), &e, RunWas::of(&store.record()))
+        );
+    }
     store.record().notes
 }
 
@@ -1697,19 +2498,24 @@ pub async fn run_resume(
 ) -> Result<InspectOutcome, InspectError> {
     let store = &camerata_server::credentials::KeyringCredentialStore;
     let has_api_key = api_key_present(store);
-    resume_inspect(
-        run,
-        repos,
-        export,
-        max_cost_usd,
-        has_api_key,
-        store,
-        Seams {
-            resume: None,
-            llm: None,
-            preflight_sink: &|text| print!("{text}"),
-        },
-    )
+    // Ctrl+C and SIGTERM stop the resume as they stop a run (#583).
+    operator_stop::run_stoppable(operator_stop::spawn_stop_listener(), |control| {
+        resume_inspect_controlled(
+            run,
+            repos,
+            export,
+            max_cost_usd,
+            has_api_key,
+            store,
+            Seams {
+                resume: None,
+                llm: None,
+                preflight_sink: &|text| print!("{text}"),
+                tools: None,
+            },
+            control,
+        )
+    })
     .await
 }
 
@@ -1724,6 +2530,31 @@ pub async fn resume_inspect(
     has_api_key: bool,
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
+) -> Result<InspectOutcome, InspectError> {
+    resume_inspect_controlled(
+        run,
+        repos,
+        export,
+        max_cost_usd,
+        has_api_key,
+        creds,
+        seams,
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
+    )
+    .await
+}
+
+/// [`resume_inspect`] on the run control `control` (see [`run_inspect_pipeline_controlled`]).
+#[allow(clippy::too_many_arguments)]
+pub async fn resume_inspect_controlled(
+    run: &str,
+    repos: &[PathBuf],
+    export: Option<PathBuf>,
+    max_cost_usd: Option<f64>,
+    has_api_key: bool,
+    creds: &dyn camerata_server::credentials::CredentialStore,
+    seams: Seams<'_>,
+    control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
     use camerata_server::run_store as rs;
     let project_key = match repos {
@@ -1759,7 +2590,7 @@ pub async fn resume_inspect(
     if seams.llm.is_none() {
         require_api_key_for_client_inspection(args.backend, has_api_key)?;
     }
-    run_inspect_pipeline_with(
+    run_inspect_pipeline_controlled(
         args,
         has_api_key,
         creds,
@@ -1767,7 +2598,82 @@ pub async fn resume_inspect(
             resume: Some(run_id),
             ..seams
         },
+        control,
     )
+    .await
+}
+
+/// Production entry point for `camerata inspect --rerun-deterministic <RUN>` (#588): rerun the
+/// deterministic stages of a saved run on this build with no model calls. No key is read and none
+/// is needed. Everything a stored reply depends on must be unchanged; a reply the run does not
+/// hold refuses the whole rerun. The shared work is in
+/// [`camerata_server::run_store::open_for_rerun`].
+pub async fn run_rerun_deterministic(
+    run: &str,
+    repos: &[PathBuf],
+    export: Option<PathBuf>,
+) -> Result<InspectOutcome, InspectError> {
+    rerun_deterministic_inspect(
+        run,
+        repos,
+        export,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        Seams {
+            resume: None,
+            llm: None,
+            preflight_sink: &|text| print!("{text}"),
+            tools: None,
+        },
+    )
+    .await
+}
+
+/// [`run_rerun_deterministic`] with its credential store and seams explicit. A model handed in
+/// through `seams.llm` is never called: a rerun's model seam is the store-only provider.
+pub async fn rerun_deterministic_inspect(
+    run: &str,
+    repos: &[PathBuf],
+    export: Option<PathBuf>,
+    creds: &dyn camerata_server::credentials::CredentialStore,
+    seams: Seams<'_>,
+) -> Result<InspectOutcome, InspectError> {
+    use camerata_server::run_store as rs;
+    let project_key = match repos {
+        [] => None,
+        [one] => Some(camerata_server::scan_cache::state_dir::repo_state_key(one)),
+        many => Some(camerata_server::scan_cache::state_dir::project_state_key(
+            many,
+        )),
+    };
+    let run_id = rs::resolve_run(run, project_key.as_deref(), rs::RunOrigin::Cli)
+        .map_err(|e| InspectError::Failed(e.to_string()))?;
+    let record = rs::read_record(&run_id).map_err(|e| InspectError::Failed(e.to_string()))?;
+    if record.origin == rs::RunOrigin::Cockpit {
+        return Err(InspectError::Failed(format!(
+            "run {run_id} was started from the cockpit; `camerata inspect --rerun-deterministic` \
+             reruns runs started from the command line"
+        )));
+    }
+    let mut args: InspectArgs = serde_json::from_value(record.args.clone()).map_err(|e| {
+        InspectError::Failed(format!(
+            "run {run_id} did not save the arguments it was started with ({e}); start a new run"
+        ))
+    })?;
+    if let Some(export) = export {
+        args.export = export;
+    }
+    Box::pin(run_inspect_pipeline_as(
+        args,
+        true,
+        creds,
+        Seams {
+            resume: Some(run_id),
+            ..seams
+        },
+        true,
+        // A rerun makes no model call: there is nothing for an operator's stop to cancel.
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
+    ))
     .await
 }
 
@@ -1862,7 +2768,7 @@ pub fn render_ledger_summary(
         if !block.unplaced.is_empty() {
             writeln!(
                 out,
-                "  {} site(s) no sub-group named were kept together as unplaced",
+                "  {} site(s) no rule group named were kept together as unplaced",
                 block.unplaced.len()
             )
             .ok();
@@ -1870,7 +2776,7 @@ pub fn render_ledger_summary(
         if block.rules_failed > 0 {
             writeln!(
                 out,
-                "  !! {} rule group(s) could not be read by the group reviewer (see the failed \
+                "  !! {} rule(s) could not be read by the group reviewer (see the failed \
                  passes)",
                 block.rules_failed
             )
@@ -2059,11 +2965,33 @@ pub fn api_key_present(store: &dyn camerata_server::credentials::CredentialStore
     camerata_server::credentials::anthropic_api_key(store).is_some()
 }
 
+/// A client inspection is not started on a build with uncommitted changes or no commit, so the
+/// build that starts it can be named exactly. `client_engagement` is false for `--internal`, which
+/// is never refused. Checked at the production starts only (after the key check); a resume goes
+/// through [`resume_inspect`], and the scripted test entries are not refused.
+pub fn refuse_unfit_build_for_client(
+    client_engagement: bool,
+    build: &camerata_server::run_store::engine_pin::BuildId,
+) -> Result<(), InspectError> {
+    match camerata_server::run_store::engine_pin::client_start_refusal(client_engagement, build) {
+        Some(why) => Err(InspectError::Failed(why)),
+        None => Ok(()),
+    }
+}
+
 /// Production entry point: resolves the Anthropic key from the REAL Keychain (the one the app's
 /// Settings writes), with `ANTHROPIC_API_KEY` as the fallback, then runs
 /// [`run_inspect_with_store`].
 pub async fn run_inspect(args: InspectArgs) -> Result<InspectOutcome, InspectError> {
-    run_inspect_with_store(args, &camerata_server::credentials::KeyringCredentialStore).await
+    // Ctrl+C and SIGTERM stop the run the way the app's stop does (#583).
+    operator_stop::run_stoppable(operator_stop::spawn_stop_listener(), |control| {
+        run_inspect_with_store_controlled(
+            args,
+            &camerata_server::credentials::KeyringCredentialStore,
+            control,
+        )
+    })
+    .await
 }
 
 /// [`run_inspect`] with the credential store injected (tests pass an in-memory one so nothing
@@ -2076,9 +3004,45 @@ pub async fn run_inspect_with_store(
     args: InspectArgs,
     store: &dyn camerata_server::credentials::CredentialStore,
 ) -> Result<InspectOutcome, InspectError> {
+    run_inspect_with_store_controlled(
+        args,
+        store,
+        Arc::new(camerata_server::operator_stop::RunControl::new()),
+    )
+    .await
+}
+
+/// [`run_inspect_with_store`] on the run control `control`.
+async fn run_inspect_with_store_controlled(
+    args: InspectArgs,
+    store: &dyn camerata_server::credentials::CredentialStore,
+    control: Arc<camerata_server::operator_stop::RunControl>,
+) -> Result<InspectOutcome, InspectError> {
     let has_api_key = api_key_present(store);
     require_api_key_for_client_inspection(args.backend, has_api_key)?;
-    run_inspect_pipeline(args, has_api_key, store).await
+    refuse_unfit_build_for_client(
+        args.client_engagement,
+        &camerata_server::run_store::engine_pin::BuildId::current(),
+    )?;
+    run_inspect_pipeline(args, has_api_key, store, control).await
+}
+
+/// The stderr line for a run its outage stop ended: why it stopped, that nothing was exported and
+/// how to resume it.
+pub fn outage_stop_line(outcome: &InspectOutcome) -> String {
+    // The stop record's own reason: a rate limit or a billing refusal is not "could not be
+    // reached".
+    let why = outcome
+        .outage
+        .as_ref()
+        .map_or(camerata_server::run_health::STOP_PHRASE_UNREACHABLE, |o| {
+            o.trigger.phrase()
+        });
+    format!(
+        "camerata inspect: THE RUN STOPPED because {why}. Nothing was exported, internal or for a \
+         client (see the passes listed as NOT RUN above). Resume it when the provider is back \
+         (camerata inspect --resume); the stop reason is in the run's run.json."
+    )
 }
 
 /// Format the final report block `main.rs` prints after a successful run.
@@ -2110,10 +3074,18 @@ pub fn format_outcome_report(outcome: &InspectOutcome) -> String {
         .map(|note| format!("run note: {note}\n"))
         .collect();
     format!(
-        "camerata inspect: wrote {} ({} bytes) — backend: {backend_label}, findings: {}\n\
+        "camerata inspect: {} — backend: {backend_label}, findings: {}\n\
          {}\nintegrity ledger: {}\n{}\nefficiency measures: {}\n{cap}{notes}\n{}{telemetry}",
-        outcome.export_path.display(),
-        outcome.export_zip_bytes,
+        // An outage-stopped run exports nothing (#582).
+        if outcome.outage_stopped() {
+            "nothing exported (the run stopped; resume it to finish)".to_string()
+        } else {
+            format!(
+                "wrote {} ({} bytes)",
+                outcome.export_path.display(),
+                outcome.export_zip_bytes
+            )
+        },
         outcome.findings_count,
         outcome.release_gate,
         outcome.ledger_path.display(),
@@ -2127,8 +3099,8 @@ pub fn format_outcome_report(outcome: &InspectOutcome) -> String {
 fn render_outage(outage: &camerata_server::run_health::OutageRecord) -> String {
     format!(
         "RUN STOPPED: {} ({}). This inspection is INCOMPLETE: {} scan pass(es) and {} stage(s) \
-         were never sent (listed under FAILED PASSES as NOT RUN). Run it again when the provider \
-         is reachable.\n",
+         were never sent (listed under FAILED PASSES as NOT RUN), and nothing was exported. Resume \
+         it when the provider is reachable.\n",
         outage.trigger.detail,
         outage.trigger.class.as_str(),
         outage.not_run_passes.len(),
@@ -2229,6 +3201,181 @@ mod tests {
     use super::*;
     use camerata_server::scan_ledger::StageAccounting;
 
+    fn gate_failure(checks: &[camerata_server::release_gate::CheckId]) -> InspectError {
+        use camerata_server::release_gate::{CheckOutcome, GateFailure, GateReport, Problem};
+        InspectError::ReleaseBlocked(GateFailure {
+            stem: "acme-app".to_string(),
+            report: GateReport {
+                checks: checks
+                    .iter()
+                    .map(|c| CheckOutcome {
+                        check: *c,
+                        problems: vec![Problem::new("f", "l", "m", None)],
+                    })
+                    .collect(),
+            },
+        })
+    }
+
+    /// A gate block holds the run for the owner's decisions only when every blocking check is a
+    /// missing reviewer decision; a secret, a parity mismatch or any other block records a reason
+    /// instead, and a block mixing the two does too.
+    #[test]
+    fn only_a_block_that_is_nothing_but_missing_decisions_holds_the_run() {
+        use camerata_server::release_gate::CheckId;
+        assert_eq!(
+            export_refusal_of(&gate_failure(&[
+                CheckId::CriticalOrUnsureWithoutDecision,
+                CheckId::EvidenceUnverified,
+            ])),
+            ExportRefusal::HeldForDecisions
+        );
+        let other = |e: InspectError| matches!(export_refusal_of(&e), ExportRefusal::Other(_));
+        assert!(other(gate_failure(&[CheckId::Secrets])));
+        assert!(other(gate_failure(&[
+            CheckId::CriticalOrUnsureWithoutDecision,
+            CheckId::OperatorPaths,
+        ])));
+        assert!(other(gate_failure(&[])));
+        assert!(other(InspectError::Failed("x".to_string())));
+        match export_refusal_of(&gate_failure(&[CheckId::Secrets])) {
+            ExportRefusal::Other(reason) => {
+                assert!(reason.contains("release gate refused") && reason.contains("secrets"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The message after a failed write of the run's record says, for each kind of run, what changed
+    /// and what to run next, and never claims the run is untouched.
+    #[test]
+    fn the_record_not_saved_message_is_true_for_each_kind_of_run() {
+        let common = "the run's record could not be saved (disk full). This attempt had already \
+                      marked the run running and raised its attempt number, and the report in \
+                      the run folder may already be newer than the record. ";
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::Held),
+            format!(
+                "{common}The run still reads as held for your decisions: a resume is refused \
+                 and `camerata inspect --recheck-saved run-1` is accepted. Run it again once \
+                 the run folder can be written to."
+            )
+        );
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::ExportRefused),
+            format!(
+                "{common}The run still reads as one whose export was refused: run `camerata \
+                 inspect --recheck-saved run-1` again once the run folder can be written to."
+            )
+        );
+        assert_eq!(
+            record_not_saved_message("run-1", &"disk full", RunWas::Other),
+            format!(
+                "{common}The run is marked running and reads as interrupted, and any reasons it \
+                 recorded before were cleared when this attempt opened it: run `camerata \
+                 inspect --resume run-1` once the run folder can be written to."
+            )
+        );
+        for was in [RunWas::Held, RunWas::ExportRefused, RunWas::Other] {
+            let m = record_not_saved_message("run-1", &"x", was);
+            assert!(
+                !m.contains("not updated") && !m.contains("left as it was"),
+                "{m}"
+            );
+            assert!(!m.contains('\u{2014}') && !m.contains('\u{2013}'), "{m}");
+        }
+    }
+
+    /// A run with no run folder saves its report beside the ledger, under the ledger's stem.
+    #[test]
+    fn a_run_with_no_run_folder_saves_its_report_beside_the_ledger() {
+        assert_eq!(
+            saved_report_beside(Path::new("/state/camerata/acme-one-1234abcd.ledger.json")),
+            PathBuf::from("/state/camerata/acme-one-1234abcd.report.json")
+        );
+    }
+
+    /// The message says the report was not saved, where, and how to finish the run.
+    #[test]
+    fn the_report_not_saved_message_says_what_happened_and_what_to_do() {
+        let e = std::io::Error::other("read-only folder");
+        let saved = report_not_saved(Path::new("/state/runs/r1/report.json"), &e, Some("r1"));
+        assert!(saved.starts_with("the report was not saved"), "{saved}");
+        assert!(saved.contains("/state/runs/r1/report.json"), "{saved}");
+        assert!(saved.contains("read-only folder"), "{saved}");
+        assert!(
+            saved.contains("`camerata inspect --resume r1` saves the report and finishes the run"),
+            "{saved}"
+        );
+        assert!(saved.contains("can be written to."), "{saved}");
+        assert!(!saved.contains("stored replies"), "{saved}");
+        let unsaved = report_not_saved(Path::new("/x.report.json"), &e, None);
+        assert!(unsaved.contains("no saved run to resume"), "{unsaved}");
+    }
+
+    /// A refusal for a split rule names the rule and says where it is decided.
+    #[test]
+    fn a_split_rule_refusal_names_the_rule_and_points_to_the_desktop_app() {
+        use camerata_server::release_gate::{CheckId, GateFailure, GateReport, Problem};
+        let mut report = GateReport::default();
+        report.record(
+            CheckId::SplitRuleWithoutDecision,
+            vec![Problem::new(
+                "json/all-findings.json",
+                "acme/app ARCH-TRIGGER-ENV-1",
+                "the rule ARCH-TRIGGER-ENV-1 is split between options and has no decision.",
+                None,
+            )],
+        );
+        let shown = InspectError::ReleaseBlocked(GateFailure {
+            stem: "acme-app".into(),
+            report,
+        })
+        .to_string();
+        assert!(shown.contains("ARCH-TRIGGER-ENV-1"), "{shown}");
+        assert!(shown.contains("desktop app"), "{shown}");
+        assert!(shown.contains("then export"), "{shown}");
+    }
+
+    #[test]
+    fn the_triage_log_is_named_for_the_zip_and_marked_internal_in_its_folder() {
+        assert_eq!(
+            triage_log_path_beside(Path::new("/out/run.zip")),
+            PathBuf::from("/out/run-triage-log-INTERNAL.csv")
+        );
+        assert_eq!(
+            triage_log_path_beside(Path::new("run.zip")),
+            PathBuf::from("run-triage-log-INTERNAL.csv")
+        );
+    }
+
+    #[test]
+    fn the_operator_triage_log_is_written_beside_the_zip_and_never_touches_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("run.zip");
+        std::fs::write(&zip, b"zip bytes").unwrap();
+        let report =
+            camerata_server::onboard::ScanReport::gated(&["acme/portal".to_string()]).seal();
+        let written =
+            write_triage_log_beside_zip(&report, None, &Default::default(), &zip).unwrap();
+        assert_eq!(written, dir.path().join("run-triage-log-INTERNAL.csv"));
+        let text = std::fs::read_to_string(&written).unwrap();
+        let mut lines = text.lines();
+        assert!(
+            lines
+                .next()
+                .unwrap()
+                .starts_with(camerata_server::xlsx_export::triage_log::INTERNAL_MARK),
+            "{text}"
+        );
+        assert!(lines.next().unwrap().starts_with("Rule ID,"), "{text}");
+        assert_eq!(
+            std::fs::read(&zip).unwrap(),
+            b"zip bytes",
+            "the zip is untouched"
+        );
+    }
+
     fn base_args(repo: PathBuf, export: PathBuf) -> InspectArgs {
         InspectArgs {
             repo,
@@ -2244,6 +3391,7 @@ mod tests {
             clone_judge_model: None,
             group_review_model: None,
             dup_check_model: None,
+            rule_fit_model: None,
             escalation_rate: None,
             escalation_floor: None,
             full: false,
@@ -2256,6 +3404,7 @@ mod tests {
             run_client_tooling: false,
             consensus: false,
             finder: Default::default(),
+            exclude: Vec::new(),
         }
     }
 
@@ -3050,7 +4199,7 @@ mod tests {
     /// that stops it being written there at all, so a client running an audit does not find
     /// two unexplained vendor-named files in their `git status` afterwards.
     ///
-    /// The state dir is process environment (`CAMERATA_STATE_DIR`, `HOME`, `XDG_CACHE_HOME`),
+    /// The state dir is process environment (`CAMERATA_STATE_DIR`, `HOME`, `XDG_DATA_HOME`),
     /// and the `redaction_tests` in this same binary mutate `HOME`. The test therefore takes the
     /// workspace `process_env` key and pins the state dir with an `EnvGuard`, so the three
     /// `state_dir::dir()` reads below can never straddle another test's mutation (it flaked
@@ -3199,6 +4348,7 @@ mod tests {
             &camerata_server::llm::LlmResponse {
                 reported_model: None,
                 cli_cost_usd: None,
+                elapsed_ms: None,
                 text: String::new(),
                 model: "m".to_string(),
                 backend: "api".to_string(),
@@ -3250,7 +4400,7 @@ mod tests {
         let defaults = args.run_controls().unwrap();
         assert!((defaults.review.escalation_rate_per_kloc - 1.0).abs() < f32::EPSILON);
         assert_eq!(defaults.review.escalation_floor, 20);
-        assert_eq!(defaults.group_review_model_for(), "claude-fable-5-2");
+        assert_eq!(defaults.group_review_model_for(), "claude-opus-5-5");
         assert_eq!(defaults.dup_check_model_for(), "claude-sonnet-5-5");
         args.dup_check_model = Some("claude-opus-5-5".to_string());
         assert_eq!(
@@ -3271,7 +4421,7 @@ mod tests {
         args.group_review_model = Some("  ".to_string());
         assert_eq!(
             args.run_controls().unwrap().group_review_model_for(),
-            "claude-fable-5-2"
+            "claude-opus-5-5"
         );
     }
 

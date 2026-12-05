@@ -2,7 +2,7 @@
 //! `POST /api/onboard/finding-context/batch` (`WORK_ORDER_REVIEW_SPEED.md` B.2 "Data", B.3).
 //!
 //! The detail pane asks for one finding (a batch of one) 150 ms after the cursor settles; the
-//! stacked group view will ask for a whole rule group. Both want the stored line plus three lines
+//! stacked group view will ask for a whole rule. Both want the stored line plus three lines
 //! either side, and neither may fetch a file per finding, so this takes up to
 //! [`MAX_BATCH_ITEMS`] `(repo, path, line, sha)` tuples and answers each one.
 //!
@@ -132,8 +132,10 @@ impl Source {
                 deleted_at,
                 record_id,
             }),
-            // Not linked / not on disk: indistinguishable from "file missing" to the UI.
-            SourceRead::Unresolved { .. } => Source::Closed(FindingContextOutcome::FileMissing),
+            // Not linked / no local folder: its own status and reason, never "file missing".
+            SourceRead::Unresolved { reason } => {
+                Source::Closed(FindingContextOutcome::RepoUnlinked { reason })
+            }
             SourceRead::WorkingTree { dir } => Source::WorkingTree { dir },
             SourceRead::Git {
                 dir,
@@ -224,10 +226,22 @@ pub async fn finding_context_batch(state: &AppState, params: BatchParams) -> Res
 
     let items = &params.items;
     let sources = &sources;
+    let scope = super::scope::scope_for_read(state, params.project.as_deref());
+    let scope = &scope;
     let answered: Vec<Vec<(usize, serde_json::Value)>> = stream::iter(order)
         .map(|file| {
             let indexes = by_file.get(&file).cloned().unwrap_or_default();
             async move {
+                // A file the project's exclusion list names is not read, whatever the source.
+                if scope.excludes(&file.repo, &file.path) {
+                    return indexes
+                        .into_iter()
+                        .map(|i| {
+                            let outcome = FindingContextOutcome::ExcludedByAgreement;
+                            (i, answer(&items[i], i, &outcome, None))
+                        })
+                        .collect();
+                }
                 match sources.get(&(file.repo.clone(), file.sha.clone())) {
                     Some(source) => answer_file(source, &file.path, &indexes, items).await,
                     // Unreachable: every tuple's source was resolved above. Closed all the same.

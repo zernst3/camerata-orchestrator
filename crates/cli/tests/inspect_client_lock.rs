@@ -25,10 +25,15 @@ struct Scripted {
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text: camerata_server::ai_audit::group_review::stand_in_reply(req.system.as_deref(), &req.prompt)
                 .unwrap_or_else(|| r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#.to_string()),
             model: req.model.clone(),
@@ -47,6 +52,10 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -111,6 +120,7 @@ fn args(repo: &Path, export: &Path, backend: ProjectBackend) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -122,6 +132,7 @@ fn args(repo: &Path, export: &Path, backend: ProjectBackend) -> InspectArgs {
         run_client_tooling: false,
         consensus: false,
         finder: Default::default(),
+        exclude: Vec::new(),
     }
 }
 
@@ -144,6 +155,7 @@ async fn run(args: InspectArgs) -> Run {
             preflight_sink: &|_| {
                 printed.fetch_add(1, Ordering::SeqCst);
             },
+            tools: None,
         },
     )
     .await
@@ -256,6 +268,7 @@ async fn a_client_run_with_no_spend_limit_is_not_refused_by_any_cost_check() {
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|t| *text.lock().unwrap() = t.to_string(),
+            tools: None,
         },
     )
     .await;

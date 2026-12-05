@@ -246,6 +246,11 @@ pub(crate) struct ChatReq {
     pub(crate) model: String,
     #[serde(default)]
     pub(crate) system: Option<String>,
+    /// The project whose data this chat request carries (the project open on screen), or absent
+    /// when it carries none (the home screen). It alone decides the client-engagement lock: the
+    /// server's last "active" project is never consulted for the chat.
+    #[serde(default)]
+    pub(crate) project_id: Option<String>,
     /// Prior turns in chronological order (oldest first). Empty on the first message.
     /// The UI accumulates turns client-side and sends them with every POST.
     /// Back-compat: omitted or null → treated as empty (same as before this fix).
@@ -313,18 +318,119 @@ pub(crate) fn render_chat_prompt(history: &[ChatTurn], prompt: &str) -> String {
 ///   2. `app_chat_model` — the app-level (cross-project) [`crate::settings::Settings::chat_model`].
 ///   3. [`crate::llm::DEFAULT_MODEL`] — the floor when neither is set.
 ///
-/// Blank / whitespace-only candidates are treated as unset (trimmed-empty is ignored), so a
+/// Blank / whitespace-only candidates and the placeholder word "default" are treated as unset (trimmed-empty is ignored), so a
 /// cleared selector or a cleared setting falls through to the next tier. Pure (no I/O) so the
 /// precedence is unit-testable.
 pub fn resolve_chat_model(req_model: Option<&str>, app_chat_model: Option<&str>) -> String {
+    resolve_chat_model_for_project(req_model, None, app_chat_model)
+}
+
+/// [`resolve_chat_model`] with the open project's Chat model role (#454) between the request and
+/// the app-level setting: the request's explicit model (the chat box shows the project's role and
+/// sends it), else the project's role (`review.chat_model`), else the app-level chat model, else
+/// [`crate::llm::DEFAULT_MODEL`]. Models come only from these settings, never the environment.
+pub fn resolve_chat_model_for_project(
+    req_model: Option<&str>,
+    project_chat_model: Option<&str>,
+    app_chat_model: Option<&str>,
+) -> String {
     let pick = |m: Option<&str>| {
         m.map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| crate::settings::is_real_model_id(s))
             .map(str::to_string)
     };
     pick(req_model)
+        .or_else(|| pick(project_chat_model))
         .or_else(|| pick(app_chat_model))
         .unwrap_or_else(|| crate::llm::DEFAULT_MODEL.to_string())
+}
+
+/// The estimated input tokens of one chat question: the system prompt plus the prompt as sent
+/// (earlier turns included), at four bytes a token, rounded up. The same rough rate the rest of
+/// the engine budgets with; it errs high on code and low on nothing that matters here.
+pub(crate) fn estimated_input_tokens(system: Option<&str>, full_prompt: &str) -> u64 {
+    let bytes = system.map_or(0, str::len) + full_prompt.len();
+    u64::try_from(bytes.div_ceil(4)).unwrap_or(u64::MAX)
+}
+
+/// The refusal when one chat question is over the per-question input limit (#454): how far over
+/// it is and what to do. `None` when it is within the limit.
+pub(crate) fn chat_input_cap_refusal(estimated: u64, cap: u64) -> Option<String> {
+    if estimated <= cap {
+        return None;
+    }
+    Some(format!(
+        "This question would send about {} tokens to the model, {} over the chat's limit of {} \
+         tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask \
+         about less at once, or raise the limit in Settings (Chat input limit).",
+        thousands(estimated),
+        thousands(estimated - cap),
+        thousands(cap)
+    ))
+}
+
+/// `1234567` as `1,234,567`.
+fn thousands(n: u64) -> String {
+    crate::report_export::coverage_gaps::group_digits(usize::try_from(n).unwrap_or(usize::MAX))
+}
+
+/// The only `=== ` section headers a system prompt may carry when the request names no project:
+/// the static layers (technical reference, user guide, rules catalog). Any other header (the
+/// project layers 3 to 4, a phase chat's `=== STORY ===` or `=== INVESTIGATION NOTE ===`, anything
+/// new) is project data. The UI builds the prompt, so the server cannot see what is inside a
+/// section, but it can see these header lines. The shipped docs contain no `=== ` lines.
+const PROJECT_FREE_HEADERS: [&str; 3] = ["=== LAYER 1:", "=== LAYER 1b:", "=== LAYER 2:"];
+
+/// The first `=== ` header line in `system` that a project-free request may not carry.
+fn project_header(system: &str) -> Option<&str> {
+    system
+        .lines()
+        .map(str::trim_start)
+        .find(|l| l.starts_with("=== ") && !PROJECT_FREE_HEADERS.iter().any(|h| l.starts_with(h)))
+}
+
+/// The one place the chat decides its project and its client lock. The request names the project
+/// (`project_id`) or none; that project, not the server's last active one, decides the lock.
+/// - Unknown project id: refused (fail closed).
+/// - No project but the system prompt carries any header other than the static layers: refused,
+///   because project data would then ride on a request the lock cannot see.
+/// - A client-engagement project on the `cli` chat backend, or with a non-Anthropic model: refused.
+///
+/// Returns the `Llm` to run on. Pure of model calls, so it is testable.
+pub(crate) fn chat_lock(
+    state: &AppState,
+    req: &ChatReq,
+    model: &str,
+) -> Result<crate::llm::Llm, AppError> {
+    let project = match req
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        Some(id) => Some(state.projects.get(id).ok_or_else(|| {
+            AppError::with_status(
+                StatusCode::BAD_REQUEST,
+                anyhow::anyhow!("the chat names a project that does not exist: {id}"),
+            )
+        })?),
+        None => None,
+    };
+    if project.is_none() {
+        if let Some(header) = req.system.as_deref().and_then(project_header) {
+            return Err(backend_refused(format!(
+                "This chat request carries project data ({header}) but names no project, so \
+                 the client-engagement lock cannot be checked. Nothing was sent to a model."
+            )));
+        }
+    }
+    let llm = state
+        .chat_llm_for(project.as_ref())
+        .map_err(backend_refused)?;
+    if let Some(why) = state.client_lock_model_refusal_for(project.as_ref(), model) {
+        return Err(backend_refused(why));
+    }
+    Ok(llm)
 }
 
 /// The research chat: one completion through the configured backend. The side-by-side
@@ -339,17 +445,34 @@ pub(crate) async fn chat(
     State(state): State<AppState>,
     Json(req): Json<ChatReq>,
 ) -> Result<Json<crate::llm::LlmResponse>, AppError> {
-    // The chat assistant is a GLOBAL (cross-project) assistant, so its model is an APP-LEVEL
-    // setting — NOT the per-project ResearchChat step. Precedence: explicit per-request model
-    // (the UI override) > app-level `chat_model` setting > DEFAULT_MODEL floor.
-    let model = resolve_chat_model(Some(&req.model), state.settings.get().chat_model.as_deref());
+    // Precedence: explicit per-request model (the chat box) > the named project's Chat model role
+    // (#454) > app-level `chat_model` setting > DEFAULT_MODEL floor.
+    let project_chat_model = req
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| state.projects.get(id))
+        .map(|p| p.review.chat_model);
+    let model = resolve_chat_model_for_project(
+        Some(&req.model),
+        project_chat_model.as_deref(),
+        state.settings.get().chat_model.as_deref(),
+    );
     // Route to the right LlmPort: OpenRouter for openrouter-provider models, Anthropic for all
     // others. Returns an error when the model is OpenRouter-provider but no key is set.
     // The Anthropic side runs on the transport chosen in Settings (Chat backend), with the key
     // resolved now; `Api` with no key refuses rather than silently downgrading to the CLI.
-    let chat_llm = state.chat_llm().map_err(backend_refused)?;
-    if let Some(why) = state.client_lock_step_model_refusal(&model) {
-        return Err(backend_refused(why));
+    let chat_llm = chat_lock(&state, &req, &model)?;
+    // Embed history into the prompt when prior turns exist; otherwise use the bare prompt.
+    let full_prompt = render_chat_prompt(&req.history, &req.prompt);
+    // The per-question input limit (#454): refused before any model is called.
+    let estimated = estimated_input_tokens(req.system.as_deref(), &full_prompt);
+    if let Some(why) = chat_input_cap_refusal(estimated, state.settings.chat_input_token_cap()) {
+        return Err(AppError::with_status(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            anyhow::anyhow!(why),
+        ));
     }
     let completer = crate::llm::build_completer(
         &model,
@@ -360,8 +483,6 @@ pub(crate) async fn chat(
         &state.settings.provider_policy(),
     )
     .map_err(AppError)?;
-    // Embed history into the prompt when prior turns exist; otherwise use the bare prompt.
-    let full_prompt = render_chat_prompt(&req.history, &req.prompt);
     let mut r = crate::llm::LlmRequest::new(full_prompt).with_model(model);
     if let Some(system) = req.system {
         r = r.with_system(system);

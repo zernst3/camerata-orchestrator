@@ -32,6 +32,10 @@ fn finding(file: &str, code: &str) -> String {
 #[async_trait]
 impl LlmPort for Varying {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         // Every pass appends the untrusted-content clause after its own system prompt.
         let text = if req
             .system
@@ -56,6 +60,7 @@ impl LlmPort for Varying {
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text,
             model: req.model.clone(),
             backend: "stub".to_string(),
@@ -73,6 +78,10 @@ impl LlmPort for Varying {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -138,6 +147,7 @@ async fn scan(consensus: bool) -> (ScanReport, usize) {
         None,
         &HashMap::new(),
         RunControls {
+            scope: Default::default(),
             consensus,
             // The scripted model recognises the long-form scan prompt, so the terse scan (and
             // the extra full-explanation step it brings) is switched off.

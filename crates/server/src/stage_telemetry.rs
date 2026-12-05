@@ -28,10 +28,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::llm::LlmResponse;
 
-/// A pipeline stage that makes model calls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
+/// Declares [`Stage`] and [`Stage::ALL`] from one list of variants, so the list of every stage is
+/// derived from the enum and a new stage is in it without a second edit (#614: it was a hand list
+/// that a forgotten stage could miss).
+macro_rules! stages {
+    ($( $(#[$doc:meta])* $variant:ident, )*) => {
+        /// A pipeline stage that makes model calls.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Stage {
+            $( $(#[$doc])* $variant, )*
+        }
+
+        impl Stage {
+            /// Every stage, in pipeline order (the order the table prints): the order the enum
+            /// declares them in.
+            pub const ALL: [Stage; [$(Stage::$variant),*].len()] = [$(Stage::$variant),*];
+        }
+    };
+}
+
+stages! {
     /// Chunk x rule-batch scan passes (`audit_pass`, batch items included).
     ScanPass,
     /// Alternative-option recommendation for multi-option rules.
@@ -42,7 +59,7 @@ pub enum Stage {
     /// The skeptic pass: verification, severity/confidence calibration and hour estimates
     /// (`verify_findings`).
     Calibration,
-    /// The group reviewer (stage 2): one call per rule group, the architect's first reader
+    /// The group reviewer (stage 2): one call per rule, the architect's first reader
     /// (`ai_audit::group_review`).
     GroupReview,
     /// Codebase-specific fix generation, retries included.
@@ -56,23 +73,12 @@ pub enum Stage {
     /// The possible-duplicate check: one model call per file of candidate pairs
     /// (`possible_duplicate::check`).
     DuplicateCheck,
+    /// The rule fit judge: one model call for every ten finder-named ids the engine could not
+    /// match to a library rule (`rule_fit::judge`).
+    RuleFit,
 }
 
 impl Stage {
-    /// Every stage, in pipeline order (the order the table prints).
-    pub const ALL: [Stage; 10] = [
-        Stage::ScanPass,
-        Stage::Alternatives,
-        Stage::DetailRegeneration,
-        Stage::Calibration,
-        Stage::GroupReview,
-        Stage::FixGeneration,
-        Stage::DeepTier,
-        Stage::CloneJudge,
-        Stage::Finder,
-        Stage::DuplicateCheck,
-    ];
-
     /// The short name the table and the logs use.
     pub fn label(self) -> &'static str {
         match self {
@@ -86,6 +92,7 @@ impl Stage {
             Stage::CloneJudge => "clone-judge",
             Stage::Finder => "finder",
             Stage::DuplicateCheck => "duplicate-check",
+            Stage::RuleFit => "rule-fit",
         }
     }
 }
@@ -120,27 +127,168 @@ pub struct StageUsage {
     /// written before this existed.
     #[serde(default)]
     pub models: BTreeMap<String, u64>,
+    /// Calls per mode: `batch` for a Message Batches row (backend `api/batch`), `live` for every
+    /// other call. Sums to `calls`. Empty for a record written before this existed, which is how
+    /// the client report tells "mode not recorded" from a stage that ran live.
+    #[serde(default)]
+    pub modes: BTreeMap<String, u64>,
+    /// Calls per reasoning effort (#661): the `output_config.effort` the call's body carried
+    /// (`low`, `medium`, `high`, ...), or [`EFFORT_DEFAULT`] when it carried none and the model
+    /// ran at its own default (see [`effort_key_of`]). Sums to `calls`. Empty for a record
+    /// written before this existed, which is how the client report tells "effort not recorded"
+    /// from a stage that ran at the model's default.
+    #[serde(default)]
+    pub efforts: BTreeMap<String, u64>,
+    /// Sum of the calls' `elapsed_ms`: the time the stage's calls were in flight, added up. With
+    /// calls running in parallel this exceeds the stage's wall-clock span (see
+    /// `first_call_unix_ms` / `last_call_unix_ms`). A call with no timing (a record replayed from
+    /// a checkpoint, the CLI finder's per-turn records) adds nothing. Includes the attempts later
+    /// marked wasted, exactly as `calls` and the token fields do; `wasted_busy_ms` is the subset.
+    /// Operator-only; never exported.
+    #[serde(default)]
+    pub busy_ms: u64,
+    /// The part of `busy_ms` spent on attempts whose output was thrown away. A SUBSET of
+    /// `busy_ms`, never added to totals twice.
+    #[serde(default)]
+    pub wasted_busy_ms: u64,
+    /// Unix milliseconds at which the stage's earliest timed call started (a call's start is its
+    /// end stamp minus its `elapsed_ms`). `None` until a timed call is recorded.
+    #[serde(default)]
+    pub first_call_unix_ms: Option<u64>,
+    /// Unix milliseconds at which the stage's latest timed call ended.
+    #[serde(default)]
+    pub last_call_unix_ms: Option<u64>,
+    /// Milliseconds this session spent waiting on Message Batches rounds of the stage (from the
+    /// round's submission, or from the poll a resume started, to the results being read). Kept
+    /// apart from `busy_ms`: a batch row has no per-call time, and the wait is the provider's
+    /// queue, not a call in flight. The rounds also move `first_call_unix_ms` and
+    /// `last_call_unix_ms`. Operator-only; never exported.
+    #[serde(default)]
+    pub batch_wait_ms: u64,
+    /// Milliseconds spent in calls that failed with no billed reply (a timeout, an HTTP error),
+    /// kept apart from `busy_ms`, which belongs to calls counted in `calls`. A timed-out call
+    /// that is counted at its cost ceiling (`record_unanswered`) is in `busy_ms` instead.
+    #[serde(default)]
+    pub failed_busy_ms: u64,
+    /// Finder turns (after a piece's first) that did not read back the prefix the turn before
+    /// them wrote to the prompt cache. Each one pays the cache write price for the context again.
+    /// Counted for the finder stage only; zero for every other stage. Operator-only; never
+    /// exported.
+    #[serde(default)]
+    pub cache_miss_turns: u64,
+}
+
+/// Wall-clock now, in Unix milliseconds. The one clock the run figures read.
+pub fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The key a call is counted under in [`StageUsage::models`]: the served model id when the
 /// backend reports it (the API does), else the requested id marked `(requested)` (the CLI
 /// backend echoes the id it was asked for and never says what served the call).
 fn model_key(r: &LlmResponse) -> String {
-    if r.backend == "cli" {
-        format!("{} (requested)", r.model)
+    model_key_of(&r.model, &r.backend)
+}
+
+/// [`model_key`] for a call known by its model id and backend name: the one naming every record of
+/// a call's model uses, so a call counted outside [`StageMeter`] (a recheck's re-asked part) is
+/// named as the meter names it.
+pub fn model_key_of(model: &str, backend: &str) -> String {
+    if backend == "cli" {
+        format!("{model} (requested)")
     } else {
-        r.model.clone()
+        model.to_string()
     }
 }
 
+/// The key a call is counted under in [`StageUsage::modes`]: `batch` for a Message Batches row,
+/// `live` for every other call.
+fn mode_key(r: &LlmResponse) -> &'static str {
+    mode_key_of(&r.backend)
+}
+
+/// [`mode_key`] for a call known by its backend name.
+pub fn mode_key_of(backend: &str) -> &'static str {
+    if backend == BATCH_BACKEND {
+        MODE_BATCH
+    } else {
+        MODE_LIVE
+    }
+}
+
+/// The key a call is counted under in [`StageUsage::efforts`] when its body carried no
+/// `output_config.effort`: the model ran at its own default effort.
+pub const EFFORT_DEFAULT: &str = "default";
+
+/// The key a call through the Claude CLI is counted under in [`StageUsage::efforts`]: the CLI
+/// takes no effort from the request, and the run cannot know the CLI's own setting (PO ruling on
+/// #584, 2026-12-01: the report says "the Claude CLI's default", never a guessed level).
+pub const EFFORT_CLI_DEFAULT: &str = "cli_default";
+
+/// The key a call of `stage` on `model`, served by `backend`, is counted under in
+/// [`StageUsage::efforts`]: the effort its body carried. An inspection stage asks for a fixed
+/// effort ([`crate::ai_audit::stage_effort`], never chosen per call), and the Anthropic wire
+/// sends it, or the model's own default, by one rule ([`crate::llm::sent_effort`]); the agentic
+/// finder's wire sends no request effort, only that default. The CLI takes no effort from the
+/// request: [`EFFORT_CLI_DEFAULT`]. Every other backend (OpenRouter) sends none:
+/// [`EFFORT_DEFAULT`].
+pub fn effort_key_of(stage: Stage, model: &str, backend: &str) -> String {
+    let sent = match backend {
+        "api" | BATCH_BACKEND => {
+            crate::llm::sent_effort(model, crate::ai_audit::stage_effort(stage))
+        }
+        AGENTIC_BACKEND => crate::llm::sent_effort(model, None),
+        CLI_BACKEND => return EFFORT_CLI_DEFAULT.to_string(),
+        _ => None,
+    };
+    sent.unwrap_or_else(|| EFFORT_DEFAULT.to_string())
+}
+
+/// [`effort_key_of`] for one call, or `None` for a reply that did not say which model answered:
+/// the effort its body carried depends on the model, so it is left unsaid rather than counted as
+/// the default.
+pub fn call_effort_key(stage: Stage, model: &str, backend: &str) -> Option<String> {
+    (!model.trim().is_empty()).then(|| effort_key_of(stage, model, backend))
+}
+
+/// The backend name a Claude CLI reply carries (`camerata_llm`'s CLI runner).
+const CLI_BACKEND: &str = "cli";
+
+/// The backend name the agentic finder's Anthropic turns carry (`api_agent_driver`'s wire).
+const AGENTIC_BACKEND: &str = "anthropic/api/agentic";
+
+/// The backend name a Message Batches row carries (`camerata_llm`'s batch parser).
+const BATCH_BACKEND: &str = "api/batch";
+/// [`StageUsage::modes`] key of a Message Batches call.
+pub const MODE_BATCH: &str = "batch";
+/// [`StageUsage::modes`] key of every other call.
+pub const MODE_LIVE: &str = "live";
+
 impl StageUsage {
+    /// The share of billed input tokens that were cache reads: `cache_read_input_tokens /
+    /// input_tokens`. `input_tokens` already INCLUDES cache read and write (see the struct doc),
+    /// so the denominator is `input_tokens` alone, never `input_tokens + cache_read`. A cache
+    /// write is not a hit. `None` when the stage billed no input (no division by zero), and
+    /// `None` when reads exceed the input total (a call that reported cache reads but no input
+    /// count): a share above 100% would be a wrong figure, not a measurement. Computed from the
+    /// saved token fields, so it is never stored and every saved run yields it. Operator-only;
+    /// never exported.
+    pub fn cache_hit_share(&self) -> Option<f64> {
+        if self.input_tokens == 0 || self.cache_read_input_tokens > self.input_tokens {
+            return None;
+        }
+        Some(self.cache_read_input_tokens as f64 / self.input_tokens as f64)
+    }
+
     /// True when every call in this stage reported a cost, so `cost_usd` is not an
     /// understatement. An empty stage is trivially complete.
     pub fn cost_complete(&self) -> bool {
         self.cost_reported_calls == self.calls
     }
 
-    fn fold(&mut self, r: &LlmResponse) {
+    fn fold(&mut self, r: &LlmResponse, ended_unix_ms: u64, effort: Option<String>) {
         self.calls += 1;
         self.input_tokens += r.input_tokens.unwrap_or(0);
         self.output_tokens += r.output_tokens.unwrap_or(0);
@@ -151,6 +299,20 @@ impl StageUsage {
             self.cost_reported_calls += 1;
         }
         *self.models.entry(model_key(r)).or_default() += 1;
+        *self.modes.entry(mode_key(r).to_string()).or_default() += 1;
+        if let Some(effort) = effort {
+            *self.efforts.entry(effort).or_default() += 1;
+        }
+        if let Some(ms) = r.elapsed_ms {
+            self.busy_ms = self.busy_ms.saturating_add(ms);
+            let started = ended_unix_ms.saturating_sub(ms);
+            self.first_call_unix_ms =
+                Some(self.first_call_unix_ms.map_or(started, |t| t.min(started)));
+            self.last_call_unix_ms = Some(
+                self.last_call_unix_ms
+                    .map_or(ended_unix_ms, |t| t.max(ended_unix_ms)),
+            );
+        }
     }
 
     fn fold_wasted(&mut self, r: &LlmResponse, share: f64) {
@@ -160,6 +322,7 @@ impl StageUsage {
         self.wasted_input_tokens += prorate(r.input_tokens);
         self.wasted_output_tokens += prorate(r.output_tokens);
         self.wasted_cost_usd += r.cost_usd.unwrap_or(0.0) * share;
+        self.wasted_busy_ms += prorate(r.elapsed_ms);
     }
 
     fn add(&mut self, other: &StageUsage) {
@@ -177,6 +340,25 @@ impl StageUsage {
         for (model, calls) in &other.models {
             *self.models.entry(model.clone()).or_default() += calls;
         }
+        for (mode, calls) in &other.modes {
+            *self.modes.entry(mode.clone()).or_default() += calls;
+        }
+        for (effort, calls) in &other.efforts {
+            *self.efforts.entry(effort.clone()).or_default() += calls;
+        }
+        self.busy_ms = self.busy_ms.saturating_add(other.busy_ms);
+        self.wasted_busy_ms = self.wasted_busy_ms.saturating_add(other.wasted_busy_ms);
+        self.batch_wait_ms = self.batch_wait_ms.saturating_add(other.batch_wait_ms);
+        self.failed_busy_ms = self.failed_busy_ms.saturating_add(other.failed_busy_ms);
+        self.cache_miss_turns = self.cache_miss_turns.saturating_add(other.cache_miss_turns);
+        self.first_call_unix_ms = match (self.first_call_unix_ms, other.first_call_unix_ms) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.last_call_unix_ms = match (self.last_call_unix_ms, other.last_call_unix_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
     }
 
     /// `model xN, other xM`, in model-id order. Empty when no call recorded a model.
@@ -529,7 +711,49 @@ pub struct StageMeter {
 impl StageMeter {
     /// Fold one completion into `stage`.
     pub fn record(&self, stage: Stage, r: &LlmResponse) {
-        self.with_stage(stage, |u| u.fold(r));
+        self.record_at(stage, r, now_unix_ms());
+    }
+
+    /// [`Self::record`] with the call's end time given (Unix ms), so a test can state it.
+    pub fn record_at(&self, stage: Stage, r: &LlmResponse, ended_unix_ms: u64) {
+        let effort = call_effort_key(stage, &r.model, &r.backend);
+        self.with_stage(stage, |u| u.fold(r, ended_unix_ms, effort));
+    }
+
+    /// A call of `stage` failed after `elapsed_ms` with no reply to bill: adds the wait to
+    /// `failed_busy_ms`.
+    pub fn record_failed_time(&self, stage: Stage, elapsed_ms: u64) {
+        self.with_stage(stage, |u| {
+            u.failed_busy_ms = u.failed_busy_ms.saturating_add(elapsed_ms);
+        });
+    }
+
+    /// A turn after the first of a finder piece missed the prompt cache: adds one to the stage's
+    /// `cache_miss_turns`.
+    pub fn record_cache_miss_turn(&self, stage: Stage) {
+        self.with_stage(stage, |u| {
+            u.cache_miss_turns = u.cache_miss_turns.saturating_add(1)
+        });
+    }
+
+    /// One Message Batches round of `stage`, from `started_unix_ms` to `ended_unix_ms` (its
+    /// results read): widens the stage's first and last stamps to cover the round and adds the
+    /// wait to `batch_wait_ms`. Batch rows carry no per-call time, so this is the stage's timing
+    /// in batch mode.
+    pub fn record_batch_round(&self, stage: Stage, started_unix_ms: u64, ended_unix_ms: u64) {
+        self.with_stage(stage, |u| {
+            u.batch_wait_ms = u
+                .batch_wait_ms
+                .saturating_add(ended_unix_ms.saturating_sub(started_unix_ms));
+            u.first_call_unix_ms = Some(
+                u.first_call_unix_ms
+                    .map_or(started_unix_ms, |t| t.min(started_unix_ms)),
+            );
+            u.last_call_unix_ms = Some(
+                u.last_call_unix_ms
+                    .map_or(ended_unix_ms, |t| t.max(ended_unix_ms)),
+            );
+        });
     }
 
     /// Mark a completion that [`Self::record`] already counted as one whose output was thrown
@@ -772,6 +996,15 @@ pub struct StageTelemetry {
 }
 
 impl StageTelemetry {
+    /// The cache hit share of one stage ([`StageUsage::cache_hit_share`]). `None` when the stage
+    /// made no call this run or billed no input.
+    pub fn cache_hit_share(&self, stage: Stage) -> Option<f64> {
+        self.stages
+            .iter()
+            .find(|s| s.stage == stage)
+            .and_then(|s| s.usage.cache_hit_share())
+    }
+
     /// All stages summed.
     pub fn total(&self) -> StageUsage {
         let mut t = StageUsage::default();
@@ -822,7 +1055,7 @@ impl StageTelemetry {
         }
         writeln!(
             out,
-            "  {:<13} {:>5} {:>10} {:>9} {:>10} {:>10} {:>9} {:>11} {:>19}",
+            "  {:<13} {:>5} {:>10} {:>9} {:>10} {:>10} {:>9} {:>11} {:>19} {:>9}",
             "stage",
             "calls",
             "input",
@@ -831,16 +1064,20 @@ impl StageTelemetry {
             "cache-wr",
             "cost",
             "$/1K lines",
-            "wasted (in/out)"
+            "wasted (in/out)",
+            "cache-hit"
         )
         .ok();
         let row = |out: &mut String, name: &str, u: &StageUsage, lines: usize| {
             let partial = if u.cost_complete() { "" } else { " PARTIAL" };
             let per_1k =
                 per_1k(u.cost_usd, lines).map_or_else(|| "n/a".to_string(), |v| format!("{v:.4}"));
+            let hit = u
+                .cache_hit_share()
+                .map_or_else(|| "n/a".to_string(), |v| format!("{:.1}%", v * 100.0));
             writeln!(
                 out,
-                "  {:<13} {:>5} {:>10} {:>9} {:>10} {:>10} {:>9} {:>11} {:>19}{partial}",
+                "  {:<13} {:>5} {:>10} {:>9} {:>10} {:>10} {:>9} {:>11} {:>19} {:>9}{partial}",
                 name,
                 u.calls,
                 u.input_tokens,
@@ -850,6 +1087,7 @@ impl StageTelemetry {
                 format!("${:.4}", u.cost_usd),
                 per_1k,
                 format!("{}/{}", u.wasted_input_tokens, u.wasted_output_tokens),
+                hit,
             )
             .ok();
         };
@@ -861,6 +1099,16 @@ impl StageTelemetry {
             let models = s.usage.render_models();
             if !models.is_empty() {
                 writeln!(out, "  {} model: {models}", s.stage.label()).ok();
+            }
+            if s.stage == Stage::Finder || s.usage.cache_miss_turns > 0 {
+                writeln!(
+                    out,
+                    "  {} cache-miss turns: {} (turns after a piece's first that did not read \
+                     the conversation from the cache)",
+                    s.stage.label(),
+                    s.usage.cache_miss_turns
+                )
+                .ok();
             }
         }
         if let Some(rejections) = &self.detail_rejections {

@@ -148,6 +148,7 @@ fn installed_chrome() -> (PathBuf, String) {
     let chrome = find_chrome().unwrap_or_else(|e| {
         panic!("visual regression needs Chrome and does not skip: {e}. Install Chrome (or set CAMERATA_CHROME) and, if the version changed, re-approve after review with scripts/visual-approve.sh")
     });
+    // not a Camerata binary: Chrome.
     let out = Command::new(&chrome)
         .arg("--version")
         .output()
@@ -170,9 +171,13 @@ fn render_gallery(tag: &str) -> PathBuf {
     }
     std::fs::create_dir_all(&dir).unwrap();
     let status = Command::new(env!("CARGO_BIN_EXE_camerata-ui"))
+        // No test downloads (#587): every Camerata binary a test starts runs offline.
+        .env("CAMERATA_OFFLINE", "1")
         .arg("gallery")
         .arg(&dir)
         .env("CAMERATA_NO_KEYCHAIN", "1")
+        // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
+        .env("CAMERATA_STATE_DIR", dir.join("state"))
         .stdout(Stdio::null())
         .status()
         .expect("could not run the camerata-ui binary");
@@ -199,6 +204,7 @@ fn run_chrome(
     window: u32,
     out: &Path,
 ) -> bool {
+    // not a Camerata binary: Chrome.
     let mut child = match Command::new(chrome)
         .args([
             "--headless=new",

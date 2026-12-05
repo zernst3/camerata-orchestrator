@@ -370,7 +370,7 @@ const WHYS: [&str; 5] = [
 ];
 
 const OUTLIER_WHYS: [&str; 4] = [
-    "Reads a different object from the other sites in this sub-group.",
+    "Reads a different object from the other sites in this rule group.",
     "The only site in its file; the others sit together.",
     "Lives in test code; the rest are production handlers.",
     "Could be intentional: the route is documented as public.",
@@ -633,6 +633,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         group_primary: false,
         fix_id: String::new(),
         fix_rules: Vec::new(),
+        fix_siblings: Vec::new(),
         place_id: String::new(),
         carries: Vec::new(),
         carried_by: None,
@@ -648,6 +649,8 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         possible_duplicate_of: None,
         merged_into: None,
         held: None,
+        needs_own_decision: false,
+        decided_alone: false,
         review_level: None,
         added_by_reviewer: false,
         thrown_out_reason: None,
@@ -685,6 +688,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         group_primary: false,
         fix_id: String::new(),
         fix_rules: Vec::new(),
+        fix_siblings: Vec::new(),
         place_id: String::new(),
         carries: Vec::new(),
         carried_by: None,
@@ -703,6 +707,8 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         possible_duplicate_of: None,
         merged_into: None,
         held: None,
+        needs_own_decision: false,
+        decided_alone: false,
         review_level: None,
         added_by_reviewer: false,
         thrown_out_reason: Some("junk text: a placeholder where the finding should be".to_string()),
@@ -1055,6 +1061,8 @@ pub fn build(p: &Params) -> ReviewDataSet {
                 .as_ref()
                 .map(|s| s.why.clone())
                 .unwrap_or_default(),
+            held: false,
+            lane: Default::default(),
         };
         if let Some(s) = rows[i].stage2.as_mut() {
             s.state = c.state();
@@ -1506,6 +1514,8 @@ fn link_place(rows: &mut [SiteRow], carrier: usize, carried: usize) {
         escalation_reason: candidate.and_then(|s| s.reason),
         escalation_rank: candidate.and_then(|s| s.global_rank),
         decision: other.decision.clone(),
+        needs_own_decision: false,
+        decided_alone: false,
     }];
     rows[carried].place_id = place_id;
     rows[carried].carried_by = Some(CarriedByView {
@@ -1633,6 +1643,7 @@ fn assemble(
                 decided_at: timestamp(0),
                 covered: d.covered,
                 left_out: d.left_out,
+                kept_own: 0,
             })
     };
     let mut push_node =
@@ -1773,6 +1784,30 @@ fn assemble(
             .map(held_row)
             .collect(),
         node_decisions_missing_members: gaps.into_values().collect(),
+        split_rules: Vec::new(),
+        needs_own_decision: Vec::new(),
+        corpus_problem: None,
+        fitted_rules: Default::default(),
+        incomplete_run: Vec::new(),
+        fix_homes: Default::default(),
+        // The Fix of each held row, by site key, as the server sends it (#613). The set's rows carry
+        // no Fix id, so each held row's rule group stands for one Fix here, with a fixed id made
+        // from it: the export states then show the Fix level as a real run does.
+        fixes: held_rows
+            .iter()
+            .filter_map(|r| {
+                let sub = r.group_path.get(2)?;
+                let id = if r.fix_id.is_empty() {
+                    let h = sub.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+                    });
+                    format!("fix:{:012x}", h & 0xffff_ffff_ffff)
+                } else {
+                    r.fix_id.clone()
+                };
+                Some((r.site_key.clone(), id))
+            })
+            .collect(),
     };
 
     // The Engine Check lane.
@@ -1791,6 +1826,15 @@ fn assemble(
             tech_debt,
             merged,
             held: held_rows.len(),
+        },
+        // Three Fixes to do (one critical, two high) and one accepted: what the report states.
+        fixes: camerata_api_types::review_view::FixHeadline {
+            to_do: 3,
+            critical: 1,
+            high: 2,
+            medium: 0,
+            low: 0,
+            accepted: 1,
         },
         budget,
         lanes: LaneCounts {
@@ -1864,6 +1908,7 @@ pub fn settings_for(p: &Params, budget: &EscalationBudget) -> ReviewSettingsView
             group_review: "claude-fable-5-2".to_string(),
             fix: "claude-sonnet-5-5".to_string(),
             finder_model: String::new(),
+            rule_fit: String::new(),
             duplicate_check: String::new(),
             clone_judge: String::new(),
             finder: "engine".to_string(),

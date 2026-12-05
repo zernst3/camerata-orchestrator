@@ -19,7 +19,7 @@ A single all-Rust workspace that does two things, sharing one governance core:
    deny-before-execute gate that blocks a forbidden write before it touches disk (binary
    pass/fail, not an LLM grading an LLM).
 
-Both rest on the **rule corpus** (446 rules) and **deterministic gates**.
+Both rest on the **rule corpus** (455 rules) and **deterministic gates**.
 
 ## The crate map, grouped by role
 
@@ -32,7 +32,7 @@ CONTRACTS / CORE
   app-core      framework-agnostic application core (projects, readiness)
 
 THE CORPUS + ITS ENFORCEMENT
-  rules         the 446-rule corpus loader + schema + corpus gates + the CORPUS_FRESHNESS watermark
+  rules         the 455-rule corpus loader + schema + corpus gates + the CORPUS_FRESHNESS watermark
                 + per-rule `version` and the content-hash lock (CORPUS_LOCK.toml)
   checks        the deterministic CHECKERS: arch/import/layering/RLS/weak-rand/one-import-path/
                 dead-code/react-hooks-lint (does the project's OWN eslint config enable the hooks
@@ -66,7 +66,7 @@ THE UI + CLI
 
 ```
 repo ─▶ ONBOARD/DETECT        stack detection (languages, frameworks) → which corpus domains apply
-     ─▶ SCAN TIERS (parallel, each disclosed if it fails)
+     ─▶ MECHANICAL TIERS (no model reads the code to find the problem; each disclosed if it fails)
           • deterministic floor   content-rule + architectural checkers (checks/)      no model
                                   (the architectural tier also gets a separate reference-text
                                   list: HTML, components, docs; never the AI digest or the floor)
@@ -74,25 +74,48 @@ repo ─▶ ONBOARD/DETECT        stack detection (languages, frameworks) → wh
                                   (checks/clone_rules, deterministic) judged one closed question
                                   at a time on the fast model tier (server/onboard/clone_advisory);
                                   only an affirmative verdict ships, no model = "not assessed"   fast model
+     ─▶ FINDER (the default is the AGENT finder; the engine finder is an opt-in alternative)
+          • agent finder          pieces of ~240 KB, one agent per piece in a read-only review room
+                                  (Read, Glob, Grep, LS, Write, Edit), the rules as a checklist, then
+                                  joints, conventions and rows (TECHNICAL.md 6e)      model, live, never batched
+          • engine finder         alternatives → scan passes → resolution → detail → calibration
+                                  (TECHNICAL.md 6d)                                   model, batchable
+     ─▶ ROWS TO FIXES            collapse identical rows → group_semantic (rule groups, links) →
+                                  severity bounds → fix text (one fix per row, self-checked) →
+                                  evidence check (quoted code looked up in the file; held, never
+                                  dropped) → Fix merge and place merge (TECHNICAL.md 6l)
+     ─▶ TOOL AND ADVISORY PREVIEWS
           • external-tool preview  eslint / ruff / semgrep / clippy (SARIF/JSON)        no model
-                                  (React Hooks: the violations come from here, under the two
-                                  JAVASCRIPT-REACT-* rules; whether the repo's own lint config
-                                  turns the rules on is the checker UI-REACT-HOOKS-LINT-1)
           • dependency audit       osv-scanner over lockfiles → CVEs (+ fixed version)  no model
-          • semantic AI audit      the LLM pass over the repo, grounded in the corpus    model
-          • integration gate       cross-component seam reconciliation (assembled tree)  no model
-     ─▶ CALIBRATE + MERGE        severity anchors; same-root-cause dedup
-     ─▶ CLASSIFY                 kind · severity · disposition · OWNERSHIP (who can fix it)
-     ─▶ TRIAGE                   curator accepts / waives / marks false-positive
-     ─▶ INTEGRITY GATE           pre-export: input invariants must hold (see below)
-     ─▶ PRODUCT PACKAGE (the deliverable ZIP)
+          • runtime audit          end of life and runtime CVEs for declared versions   no model
+     ─▶ EVIDENCE GATE + FINAL BOUNDS
+     ─▶ GROUP REVIEWER           one call per rule: rule groups by shared cause, outliers, the
+                                  escalation line (TECHNICAL.md 6g)                    model, batch or live
+     ─▶ DUPLICATE CHECK          pairs of problems near each other with different Fixes    model, hint only
+     ─▶ SETTLE TOOL CAUSES       one rule group per (repo, tool, tool rule)
+     ─▶ LEDGER + INTEGRITY       per-stage row accounting and the convention accounting; a miss is a
+                                  failed pass, so the run is incomplete (TECHNICAL.md 6b)
+     ─▶ SEAL                     site keys, Patterns across services (from the ledger), after which
+                                  no row can be added
+     ─▶ TRIAGE                   a person reviews: accepts, rules out, decides (the review screen)
+     ─▶ PRODUCT PACKAGE (the deliverable ZIP), built behind the RELEASE GATE (21 checks)
           {stem}.pdf             narrative for a decision-maker (non-technical reader)
-          {stem}-findings.xlsx   full workbook: All Findings, Deviations, Conventions,
-                                 Dependencies, False Positives, Coverage (+ per-category)
-          findings.json          machine-readable All-Findings + provenance/summary
-          csv/ , json/           every data sheet as a flat table (one file per sheet)
+          {stem}-findings.xlsx   the workbook: Start here, Glossary, Fix plan, All problems, Needs a
+                                 decision, Your conventions, Departures, Dependencies, Rules checked,
+                                 Ruled out, Not checked, All source rows, Reviewer decisions, How
+                                 problems were grouped (+ Patterns across services for a several-repo
+                                 project): 15 sheets, named in xlsx_export/vocabulary.rs
+          json/inspection.json   the whole inspection: all rows + provenance/summary
+          json/decisions.json    every reviewer decision record
+          csv/ , json/           eight datasets as flat tables (one pair of files each)
+          csv/tickets.csv        one ticket for each Task (one thing to do)
           manifest.json          index + per-file sha256 + schema versions + provenance
           README.txt             the human manifest
+
+Around the line: `--plan-only` (figures and refusals, nothing saved), `--resume` (finish a run on the
+build that started it), `--rerun-deterministic` and `--recheck-saved` (finish or repair a saved run on a
+newer build, no model call except an opt-in re-ask; a complete run gets a new sealed report version and
+its released package stays as released) are in TECHNICAL.md 6k and 14.
 ```
 
 ## The handful of concepts everything is built on
@@ -116,11 +139,11 @@ And two kinds of GATE guard quality:
 - **The corpus gates** (`crates/rules/tests/w*.rs`): ESLint-flat-config-style structural
   enforcement ON THE CORPUS ITSELF - schema, sources, client-facing voice, no vendor name, no
   high+ finding without a fix+citation, no truncated option ids, CWE on security rules, etc.
-  These are why the 446 rules stay consistent as they change.
+  These are why the 455 rules stay consistent as they change.
 
 ## The rule corpus in one paragraph
 
-446 TOML rules under `crates/rules/principles/<domain>/<id>.toml`. Each declares its
+455 TOML rules under `crates/rules/principles/<domain>/<id>.toml`. Each declares its
 enforcement tier, kind, severity bounds, `inspectable`, authoritative `[[sources]]` and one or
 more `[[option]]`s (the directive emitted to the client's `AGENTS.md`/`CONVENTIONS.md`, a
 client-facing remediation, and finding text). Rules are selected per detected stack by DOMAIN.

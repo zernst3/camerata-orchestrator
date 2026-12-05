@@ -9,14 +9,20 @@
 
 pub mod adopt;
 pub mod backend;
+pub mod convention_view;
+pub mod csv_cell;
 pub mod decision_memory;
 pub mod decision_sync;
 pub mod decisions;
 pub mod designs;
 pub mod edits;
 pub mod engine_check;
+pub mod export_panel;
 pub mod git;
 pub mod govdev;
+pub mod held_tree;
+pub mod help;
+pub mod inspection_settings;
 pub mod lenient;
 pub mod models;
 pub mod order_preset;
@@ -34,6 +40,7 @@ pub mod review_timer;
 pub mod rewrite_advisory;
 pub mod rules;
 pub mod run;
+pub mod run_figures;
 pub mod save_queue;
 pub mod saved_inspections;
 pub mod scan;
@@ -47,3 +54,6 @@ pub mod triage;
 pub mod viewer;
 pub mod viewer_find;
 pub mod walkthrough;
+
+#[cfg(test)]
+mod person_words_tests;

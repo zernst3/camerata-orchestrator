@@ -57,6 +57,10 @@ fn is_fix_call(req: &LlmRequest) -> bool {
 #[async_trait]
 impl LlmPort for Recorder {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let fix = is_fix_call(&req);
         if fix {
             self.fix_calls.lock().unwrap().push(FixCall {
@@ -69,6 +73,7 @@ impl LlmPort for Recorder {
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text: r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#
                 .to_string(),
             model: req.model.clone(),
@@ -87,6 +92,10 @@ impl LlmPort for Recorder {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -197,6 +206,7 @@ async fn by_default_the_fix_stage_calls_haiku_at_the_named_effort() {
 async fn an_explicit_fix_model_wins_over_the_switch_in_both_positions() {
     for efficiency in [EfficiencyConfig::default(), switch_off()] {
         let controls = RunControls {
+            scope: Default::default(),
             efficiency,
             fix_model: Some("explicit-fix-model".to_string()),
             ..RunControls::default()
@@ -219,6 +229,7 @@ async fn an_explicit_fix_model_wins_over_the_switch_in_both_positions() {
 async fn an_explicit_haiku_pick_gets_the_same_effort_with_the_switch_on_or_off() {
     for efficiency in [EfficiencyConfig::default(), switch_off()] {
         let controls = RunControls {
+            scope: Default::default(),
             efficiency,
             fix_model: Some(FIX_STAGE_HAIKU_MODEL.to_string()),
             ..RunControls::default()
@@ -244,6 +255,7 @@ async fn a_capped_default_run_is_admitted_and_fix_spend_uses_haiku_rates() {
         ..Recorder::default()
     };
     let controls = RunControls {
+        scope: Default::default(),
         max_cost_usd: Some(50.0),
         ..RunControls::default()
     };
@@ -293,6 +305,7 @@ async fn a_capped_default_run_is_admitted_and_fix_spend_uses_haiku_rates() {
 #[tokio::test]
 async fn a_blank_explicit_fix_model_counts_as_unset() {
     let controls = RunControls {
+        scope: Default::default(),
         fix_model: Some("   ".to_string()),
         ..RunControls::default()
     };
@@ -314,6 +327,7 @@ async fn a_blank_explicit_fix_model_counts_as_unset() {
 #[tokio::test]
 async fn switch_off_reproduces_the_pre_rank_10_fix_model_exactly() {
     let off = || RunControls {
+        scope: Default::default(),
         efficiency: switch_off(),
         ..RunControls::default()
     };
@@ -389,4 +403,52 @@ async fn the_telemetry_records_the_fix_model_per_call_and_the_give_up_rate() {
     let back: camerata_server::scan_ledger::ScanLedger =
         serde_json::from_str(&serde_json::to_string(&report.ledger).unwrap()).unwrap();
     assert_eq!(back.stage_telemetry().unwrap().fix_outcome, Some(outcome));
+}
+
+/// #584: the scan writes the client-facing record of which model each stage ran on, copied from
+/// the same calls the telemetry counts, and the client report reads the fix model from it.
+#[tokio::test]
+async fn the_scan_records_each_stage_s_model_for_the_client_report() {
+    let (calls, report) = fix_calls_for(Some("scan-model"), None, RunControls::default()).await;
+    let telemetry = report.ledger.stage_telemetry().expect("a model ran");
+    let recorded = report
+        .ledger
+        .model_stages()
+        .expect("the scan records its model stages");
+    assert_eq!(
+        recorded,
+        &camerata_server::stage_models::RecordedStageModels::from_telemetry(telemetry)
+    );
+    let fix = recorded
+        .stage(camerata_server::stage_telemetry::Stage::FixGeneration)
+        .expect("the fix stage is recorded");
+    assert_eq!(
+        fix.models.get(FIX_STAGE_HAIKU_MODEL).copied(),
+        Some(calls.len() as u64)
+    );
+    let listed = camerata_server::report_export::model_stages(&report);
+    let fix_line = listed
+        .stages
+        .iter()
+        .find(|s| s.stage == "fix_text")
+        .map(|s| s.line.clone());
+    // The scripted model never returns a fix, so every finding sent to it ends on the standard fix.
+    let fell_back = telemetry
+        .fix_outcome
+        .expect("the fix stage reported")
+        .gave_up;
+    let tail = match fell_back {
+        0 => String::new(),
+        1 => " 1 problem uses the rule's standard fix.".to_string(),
+        n => format!(" {n} problems use the rule's standard fix."),
+    };
+    assert_eq!(
+        fix_line,
+        // #661: the stub answers as no real backend, so the run cannot say what effort the
+        // wire carried and names the model's default.
+        Some(format!(
+            "Fix text: {FIX_STAGE_HAIKU_MODEL}, default reasoning effort, live.{tail}"
+        )),
+        "{listed:?}"
+    );
 }

@@ -170,11 +170,11 @@ pub(crate) async fn post_decisions(
     }
     match req {
         PostDecisionsReq::Migrate(m) => migrate(&state, &id, m),
-        PostDecisionsReq::Decide(d) => decide(&state, &id, &d),
+        PostDecisionsReq::Decide(d) => decide(&state, &id, &d).await,
     }
 }
 
-fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
+async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
     let Some(latest) = state.inspections.latest(id) else {
         return no_inspection();
     };
@@ -220,6 +220,18 @@ fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             );
         }
     }
+    // A ruling on the whole place is made on a place (#333): said of a site, a rule, an area or a
+    // Fix it means nothing, so it is refused rather than stored.
+    if req.ruling_scope == Some(camerata_api_types::decisions::RulingScope::WholePlace)
+        && !matches!(&req.scope, Scope::Node(n) if n.starts_with(crate::review_tree::PLACE_PREFIX))
+    {
+        return refusal(
+            StatusCode::CONFLICT,
+            "whole_place_needs_a_place",
+            "A ruling on the whole place is made on the place itself, from the row that heads \
+             it. Rule this one out by name instead.",
+        );
+    }
     let when = now();
     let ctx = DecisionCtx {
         run_id: &latest.id,
@@ -241,6 +253,16 @@ fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             if !tree.is_decidable(node_id) {
                 return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
             }
+            // A Fix that was split by repository is decided one repository at a time: the former
+            // id is read for decisions made before the split, never written to.
+            if tree.is_split_origin(node_id) {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "fix_was_split",
+                    "This Fix was split into one Fix for each repository. Decide each repository's \
+                     Fix on its own.",
+                );
+            }
             let members = tree.batch_members(node_id);
             // Held rows are never covered by a batch: the gate needs a ruling on them by name,
             // and an inherited record would hide that nobody looked (spec U3). The one hold
@@ -249,16 +271,82 @@ fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // never overwritten by a batch.
             let mut with_held = req.clone();
             let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
-            let held = crate::release_gate::holds::hold_set(&reviewed).kept_out_of_a_batch;
+            // The rule corpus the review screens and the gate read, so a row critical only at
+            // export is left out of the group decision as the gate would hold it.
+            let corpus = match crate::routes::load_review_corpus_strict(
+                state,
+                id,
+                latest.report.run_id.as_deref(),
+            )
+            .await
+            {
+                Ok(corpus) => corpus,
+                Err(message) => {
+                    return refusal(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "corpus_unavailable",
+                        message,
+                    )
+                }
+            };
+            let keep =
+                crate::release_gate::holds::kept_out_for_node(&reviewed, node_id, Some(&corpus));
             with_held.except.extend(
                 members
                     .iter()
-                    .filter(|m| held.contains(m.as_str()))
+                    .filter(|m| keep.all.contains(m.as_str()))
                     .cloned(),
             );
+            // The rows left alone because the reviewer decided them on the row itself: named on
+            // the node record, so the app can say so and offer the explicit apply.
+            let kept_own: Vec<String> = members
+                .iter()
+                .filter(|m| keep.kept_own.contains(m.as_str()))
+                .cloned()
+                .collect();
+            // A closing ruling on a place leaves alone the rules already ruled out there (#333):
+            // after the carrier is ruled out by name, the promoted row's own ruling is about its
+            // own rule, and the one ruled out before keeps its ruling.
+            // The row heading the place now: the first member, best first, with no closing ruling
+            // (the promoted row once the carrier is ruled out by name), as the review view picks it.
+            let mut head: Option<String> = None;
+            if node_id.starts_with(crate::review_tree::PLACE_PREFIX) && req.state.is_closing() {
+                let active = state.decisions.active(id);
+                let closed = camerata_api_types::decisions::live_by_key(&active);
+                let is_closed = |m: &str| {
+                    closed
+                        .get(m)
+                        .and_then(|list| list.last())
+                        .is_some_and(|d| d.state.is_closing())
+                };
+                // The one meaning of the place's head (`PlaceNode::head`): the package records
+                // this same row as the ruling's carrier, and the gate checks it.
+                head = tree
+                    .place(node_id)
+                    .map(|p| p.head(&|m: &str| is_closed(m)).to_string());
+                with_held.except.extend(
+                    members
+                        .iter()
+                        .filter(|m| !with_held.except.contains(m))
+                        .filter(|m| is_closed(m))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
+            }
+            // What the decision writes: the members not left out and not kept as decided alone.
+            let written: Vec<&str> = members
+                .iter()
+                .filter(|m| !with_held.except.contains(m) && !kept_own.contains(m))
+                .map(String::as_str)
+                .collect();
+            if let Some(refused) =
+                place_ruling_refusal(&reviewed, node_id, head.as_deref(), &written, &with_held)
+            {
+                return refused;
+            }
             state
                 .decisions
-                .record_node(id, node_id, &members, &with_held, ctx)
+                .record_node_keeping(id, node_id, &members, &kept_own, &with_held, ctx)
                 .map(|(decision, inherited_count)| DecisionRecorded {
                     decision,
                     inherited_count,
@@ -268,6 +356,104 @@ fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
     match recorded {
         Ok(done) => (StatusCode::OK, Json(done)).into_response(),
         Err(e) => store_refusal(&e),
+    }
+}
+
+/// Whether a row rated `severity` stops a ruling on the whole place (#333):
+/// [`camerata_api_types::decisions::whole_place_blocked`], the one home of the ruling the app
+/// reads too.
+pub(crate) fn whole_place_blocked(severity: &str) -> bool {
+    camerata_api_types::decisions::whole_place_blocked(severity)
+}
+
+/// The rows among `keys` whose severity, as the reviewer sees it (the reviewed report, edits and
+/// bounds applied, the severity the app shows and the gate reads), stops a ruling on the whole
+/// place.
+pub(crate) fn whole_place_blockers(
+    reviewed: &crate::report_export::ReviewedReport,
+    keys: &[&str],
+) -> Vec<String> {
+    reviewed
+        .report()
+        .findings
+        .iter()
+        .filter(|f| keys.contains(&f.site_key.as_str()) && whole_place_blocked(&f.severity))
+        .map(|f| f.site_key.clone())
+        .collect()
+}
+
+/// A closing ruling at a place closes exactly the rule it names, unless the reviewer chose, on
+/// purpose, to say nothing is wrong at the place for any rule (`whole_place`). Refused here, over
+/// what the decision would WRITE (`written`: not left out, not kept as decided alone):
+///
+/// * a closing place ruling that would write records for more than one rule and is not
+///   `whole_place` (the old one-click ruling that carried every ticked rule away);
+/// * a `whole_place` ruling at a place whose head (`head`, the carrier or the promoted row) is
+///   rated High or Critical, or that would close another rule so rated ([`whole_place_blocked`]).
+///
+/// Confirm and tech debt are not closing and keep covering every ticked rule.
+fn place_ruling_refusal(
+    reviewed: &crate::report_export::ReviewedReport,
+    node_id: &str,
+    head: Option<&str>,
+    written: &[&str],
+    req: &NewDecisionReq,
+) -> Option<Response> {
+    use camerata_api_types::decisions::RulingScope;
+    if !node_id.starts_with(crate::review_tree::PLACE_PREFIX) || !req.state.is_closing() {
+        return None;
+    }
+    let scope = req.ruling_scope.unwrap_or(RulingScope::ThisRule);
+    if scope != RulingScope::WholePlace {
+        if written.len() > 1 {
+            return Some(refusal(
+                StatusCode::CONFLICT,
+                "whole_place_required",
+                "A false positive or an ignore rules out one rule at a place. To close several \
+                 rules at once, say that nothing is wrong at this place for any rule, and give \
+                 the reason for that.",
+            ));
+        }
+        return None;
+    }
+    // The head is checked even when the ruling does not write it (a Critical carrier is held for
+    // its own decision): the owner ruling is about the place it heads.
+    let mut asked: Vec<&str> = written.to_vec();
+    asked.extend(head);
+    let blockers = whole_place_blockers(reviewed, &asked);
+    (!blockers.is_empty()).then(|| {
+        // Owner ruling 2026-11-30: the refusal names the High or Critical rule.
+        let named: Vec<String> = asked
+            .iter()
+            .filter(|k| blockers.iter().any(|b| b == *k))
+            .filter_map(|k| reviewed.report().findings.iter().find(|f| f.site_key == *k))
+            .map(|f| format!("{} ({})", f.rule_id, severity_word(&f.severity)))
+            .collect::<Vec<_>>();
+        let mut named_once: Vec<String> = Vec::new();
+        for n in named {
+            if !named_once.contains(&n) {
+                named_once.push(n);
+            }
+        }
+        refusal(
+            StatusCode::CONFLICT,
+            "whole_place_high_severity",
+            format!(
+                "A ruling on the whole place is never made over a rule rated High or Critical: \
+                 {} at this place. Decide each rule here on its own.",
+                named_once.join(", ")
+            ),
+        )
+    })
+}
+
+/// A severity as the reviewer reads it in a sentence (`High`).
+fn severity_word(severity: &str) -> String {
+    let s = severity.trim().to_ascii_lowercase();
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => s,
     }
 }
 
@@ -317,6 +503,7 @@ fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
     let when = now();
     let record = |key: &str, d: &DraftDisposition| -> Option<Decision> {
         Some(Decision {
+            ruling_scope: None,
             id: String::new(),
             key: key.to_string(),
             state: disposition_state(d)?,
@@ -332,6 +519,8 @@ fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
             needed_me: None,
             sample_verdict: None,
             confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
             revoked_at: None,
         })
     };
@@ -418,6 +607,120 @@ pub(crate) async fn revoke_decision(
     }
 }
 
+/// The optional body of apply-to-kept: the per-repository Fix whose rows the action is for. It is
+/// required when the decision was made on a Fix before the split by repository (#612).
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct ApplyKeptReq {
+    #[serde(default)]
+    pub fix: Option<String>,
+}
+
+/// `POST /api/projects/:id/decisions/:decision_id/apply-to-kept`: the explicit action a group
+/// decision offers for the rows that kept their own decision. It applies the group decision to
+/// each of them, with a record per row that names the record it replaced. Nothing else ever
+/// changes such a row. Answers the updated group record and how many rows it was applied to.
+pub(crate) async fn apply_to_kept(
+    State(state): State<AppState>,
+    Path((id, decision_id)): Path<(String, String)>,
+    body: Option<Json<ApplyKeptReq>>,
+) -> Response {
+    if state.projects.get(&id).is_none() {
+        return no_project();
+    }
+    if state.decisions.is_corrupt(&id) {
+        return corrupt_response();
+    }
+    let Some(latest) = state.inspections.latest(&id) else {
+        return no_inspection();
+    };
+    // The same hold check the decision route made: only a row still decided alone, and not held
+    // for another reason since (a merge, an Engine Check No), may be changed.
+    let active = state.decisions.active(&id);
+    let Some(node_id) = active.iter().find_map(|d| match &d.scope {
+        Scope::Node(n) if d.id == decision_id => Some(n.clone()),
+        _ => None,
+    }) else {
+        return store_refusal(&DecisionStoreError::NotFound(decision_id));
+    };
+    // A closing ruling on a place is about the rules it names (#333): applied to a rule decided on
+    // its own it would close that rule under another rule's ruling, or close a High or Critical
+    // rule under a ruling on the whole place. `kept_own_applicable` offers none of them; a request
+    // for one is refused here, before anything is read or written.
+    if active
+        .iter()
+        .any(|d| d.id == decision_id && d.is_closing_place_ruling())
+    {
+        return refusal(
+            StatusCode::CONFLICT,
+            "closing_place_ruling",
+            "A false positive or an ignore at a place is about the rules it names, so it is never \
+             applied to a rule decided on its own. Decide that rule by name.",
+        );
+    }
+    let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &latest);
+    let corpus = match crate::routes::load_review_corpus_strict(
+        &state,
+        &id,
+        latest.report.run_id.as_deref(),
+    )
+    .await
+    {
+        Ok(corpus) => corpus,
+        Err(message) => {
+            return refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "corpus_unavailable",
+                message,
+            )
+        }
+    };
+    let mut allowed =
+        crate::release_gate::holds::kept_out_for_node(&reviewed, &node_id, Some(&corpus)).kept_own;
+    // A decision made on a Fix before it was split by repository covers every repository. The
+    // explicit action acts on what the reviewer sees, so it names the per-repository Fix and
+    // changes only that repository's rows (#611).
+    if let Some(tree) = latest.report.tree.as_ref() {
+        if tree.is_split_origin(&node_id) {
+            let fix = body.and_then(|Json(b)| b.fix).unwrap_or_default();
+            let bare = fix
+                .strip_prefix(crate::review_tree::FIX_PREFIX)
+                .unwrap_or(&fix);
+            let named = tree.fix(bare).filter(|fx| {
+                fx.is_split()
+                    && format!("{}{}", crate::review_tree::FIX_PREFIX, fx.split_from) == node_id
+            });
+            let Some(named) = named else {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "fix_was_split",
+                    "This Fix was split into one Fix for each repository. Name the repository's \
+                     Fix to apply the decision to its rows.",
+                );
+            };
+            let own: std::collections::HashSet<&str> =
+                named.site_keys.iter().map(String::as_str).collect();
+            allowed.retain(|k| own.contains(k.as_str()));
+        }
+    }
+    let when = now();
+    let ctx = DecisionCtx {
+        run_id: &latest.id,
+        engine_version: env!("CARGO_PKG_VERSION"),
+        now: &when,
+    };
+    match state
+        .decisions
+        .apply_to_kept(&id, &decision_id, &allowed, ctx)
+    {
+        Ok((decision, inherited_count)) => Json(DecisionRecorded {
+            decision,
+            inherited_count,
+        })
+        .into_response(),
+        Err(e) => store_refusal(&e),
+    }
+}
+
 /// `POST /api/projects/:id/decisions/:decision_id/needed-me`: set the "Needed me" flag on one
 /// site's decision, in place. Answers the updated record.
 pub(crate) async fn set_needed_me(
@@ -436,6 +739,112 @@ pub(crate) async fn set_needed_me(
         .set_needed_me(&id, &decision_id, req.needed_me)
     {
         Ok(decision) => Json(decision).into_response(),
+        Err(e) => store_refusal(&e),
+    }
+}
+
+/// `POST /api/projects/:id/standards`: the reviewer's ruling on the standard of one rule with
+/// options, for the latest inspection (convention model design, section 5). Refuses an option
+/// that is not on the rule or that describes the rule's own defect. Answers the stored ruling;
+/// the screen reads the refreshed report afterwards.
+pub(crate) async fn post_standard(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<camerata_api_types::decisions::PostStandardReq>,
+) -> Response {
+    use camerata_api_types::decisions::StandardChoice;
+    if state.projects.get(&id).is_none() {
+        return no_project();
+    }
+    if state.decisions.is_corrupt(&id) {
+        return corrupt_response();
+    }
+    let Some(latest) = state.inspections.latest(&id) else {
+        return no_inspection();
+    };
+    let mut report = latest.report.clone();
+    crate::conventions::upgrade(&mut report);
+    let Some(record) = report
+        .conventions
+        .iter()
+        .find(|c| c.repo == req.repo && c.rule_id.eq_ignore_ascii_case(&req.rule_id))
+    else {
+        return refusal(
+            StatusCode::NOT_FOUND,
+            "unknown_rule",
+            "This inspection has no rule with options by that name for that repository.",
+        );
+    };
+    if let StandardChoice::Accept { option_id } = &req.choice {
+        match record.options.iter().find(|o| &o.option_id == option_id) {
+            None => {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "unknown_option",
+                    "That option is not one of the rule's options.",
+                )
+            }
+            Some(o) if o.violates => {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "option_is_the_defect",
+                    "That option describes the rule's own defect, so it cannot be the convention.",
+                )
+            }
+            Some(_) => {}
+        }
+    }
+    let when = now();
+    let ctx = DecisionCtx {
+        run_id: &latest.id,
+        engine_version: env!("CARGO_PKG_VERSION"),
+        now: &when,
+    };
+    match state
+        .decisions
+        .record_standard(&id, &req, crate::decisions::DEFAULT_DECIDER, ctx)
+    {
+        Ok(ruling) => (StatusCode::OK, Json(ruling)).into_response(),
+        Err(e) => store_refusal(&e),
+    }
+}
+
+/// `GET /api/projects/:id/standards`: the active rulings on the standards of the latest
+/// inspection. The screen reads them on load and after every ruling, so the convention controls
+/// show what the server holds (a reload never loses a ruling).
+pub(crate) async fn get_standards(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    if state.projects.get(&id).is_none() {
+        return no_project();
+    }
+    if state.decisions.is_corrupt(&id) {
+        return corrupt_response();
+    }
+    let Some(latest) = state.inspections.latest(&id) else {
+        return no_inspection();
+    };
+    Json(crate::conventions::rulings_for_run(
+        &state.decisions.standards(&id),
+        &latest.id,
+    ))
+    .into_response()
+}
+
+/// `POST /api/projects/:id/standards/:ruling_id/revoke`: withdraw a ruling.
+pub(crate) async fn revoke_standard(
+    State(state): State<AppState>,
+    Path((id, ruling_id)): Path<(String, String)>,
+) -> Response {
+    if state.projects.get(&id).is_none() {
+        return no_project();
+    }
+    if state.decisions.is_corrupt(&id) {
+        return corrupt_response();
+    }
+    match state.decisions.revoke_standard(&id, &ruling_id, &now()) {
+        Ok(ruling) => Json(ruling).into_response(),
         Err(e) => store_refusal(&e),
     }
 }

@@ -84,6 +84,7 @@ fn provenance(repos: &[&str]) -> ScanProvenance {
         started_at: "2026-10-21T00:00:00Z".to_string(),
         finished_at: "2026-10-21T00:05:00Z".to_string(),
         model_sessions: Vec::new(),
+        scanned_with: None,
     }
 }
 
@@ -113,6 +114,9 @@ pub fn two_repo_report() -> ScanReport {
         assessed_sites: Some(4),
         convention_option_id: Some("cursor".to_string()),
         convention_label: "cursor pagination".to_string(),
+        standard_source: None,
+        differs_from_default: None,
+        following_sites: None,
     }));
     let logging = finding(WEB, LOGGING_RULE, "src/log.ts", 1, "medium");
 
@@ -132,6 +136,7 @@ pub fn two_repo_report() -> ScanReport {
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),
         recommendations_by_repo: Vec::new(),
+        conventions: Vec::new(),
         patterns_across_services: Default::default(),
         volume_by_repo: vec![
             RepoVolume {

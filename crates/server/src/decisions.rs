@@ -137,6 +137,10 @@ struct ProjectDecisions {
     /// When the UI draft's dispositions were migrated into this file (once, ever).
     #[serde(default)]
     migrated_from_draft_at: Option<String>,
+    /// The reviewer's rulings on the standard of rules with options (convention model design
+    /// 2026-11-20, section 5). No file version bump: an older file reads with none.
+    #[serde(default)]
+    standards: Vec<camerata_api_types::decisions::StandardRuling>,
 }
 
 /// File-backed store of decisions, one file per project. `Clone` is a shallow handle.
@@ -294,6 +298,7 @@ impl DecisionStore {
         self.mutate(project_id, |pd| {
             let id = next_top_level_id(&pd.decisions);
             let decision = Decision {
+                ruling_scope: stored_scope(req),
                 id,
                 key: key.to_string(),
                 state: req.state.clone(),
@@ -315,6 +320,8 @@ impl DecisionStore {
                 needed_me: req.needed_me,
                 sample_verdict: req.sample_verdict.clone(),
                 confirmed_by_client: None,
+                kept_own: Vec::new(),
+                replaces: None,
                 revoked_at: None,
             };
             pd.decisions.push(decision.clone());
@@ -331,6 +338,22 @@ impl DecisionStore {
         project_id: &str,
         node_id: &str,
         members: &[String],
+        req: &NewDecisionReq,
+        ctx: DecisionCtx<'_>,
+    ) -> Result<(Decision, usize), DecisionStoreError> {
+        self.record_node_keeping(project_id, node_id, members, &[], req, ctx)
+    }
+
+    /// [`Self::record_node`], naming `kept_own`: the members the decision leaves alone because the
+    /// reviewer decided them on the row itself. The route also lists them in `req.except`; the node
+    /// record keeps the list so the reviewer can apply the decision to them later
+    /// ([`Self::apply_to_kept`]).
+    pub fn record_node_keeping(
+        &self,
+        project_id: &str,
+        node_id: &str,
+        members: &[String],
+        kept_own: &[String],
         req: &NewDecisionReq,
         ctx: DecisionCtx<'_>,
     ) -> Result<(Decision, usize), DecisionStoreError> {
@@ -366,6 +389,7 @@ impl DecisionStore {
             let reason = req.reason.trim().to_string();
             let decided_by = decider(&req.decided_by);
             let node = Decision {
+                ruling_scope: stored_scope(req),
                 id: id.clone(),
                 key: node_id.to_string(),
                 state: req.state.clone(),
@@ -382,12 +406,19 @@ impl DecisionStore {
                 sample_verdict: None,
                 confirmed_by_client: None,
                 revoked_at: None,
+                kept_own: kept_own
+                    .iter()
+                    .filter(|k| left_out.contains(k))
+                    .cloned()
+                    .collect(),
+                replaces: None,
             };
             pd.decisions.reserve(covered.len() + 1);
             pd.decisions.push(node.clone());
             // One record per member, so every site holds the decision and its reason in the file.
             for (i, key) in covered.iter().enumerate() {
                 pd.decisions.push(Decision {
+                    ruling_scope: stored_scope(req),
                     id: format!("{id}.{i:05}"),
                     key: key.clone(),
                     state: req.state.clone(),
@@ -403,10 +434,89 @@ impl DecisionStore {
                     needed_me: None,
                     sample_verdict: None,
                     confirmed_by_client: None,
+                    kept_own: Vec::new(),
+                    replaces: None,
                     revoked_at: None,
                 });
             }
             Ok((node, covered.len()))
+        })
+    }
+
+    /// The explicit action a group decision offers for the rows it left alone because the
+    /// reviewer had decided them on the row itself: apply the group decision to them too. Each
+    /// such row (still carrying its own decision) gets a per-site record like any covered member,
+    /// with [`Decision::replaces`] naming the record it replaced, so the trail shows per row what
+    /// the group decision changed. The row's own record stays in the file. The node record's
+    /// `applies_to`, `except` and `kept_own` follow. Returns the updated node record and how many
+    /// rows it applied to; a decision with nothing left to apply to answers zero.
+    pub fn apply_to_kept(
+        &self,
+        project_id: &str,
+        decision_id: &str,
+        allowed: &std::collections::HashSet<String>,
+        ctx: DecisionCtx<'_>,
+    ) -> Result<(Decision, usize), DecisionStoreError> {
+        self.mutate(project_id, |pd| {
+            let Some(at) = pd
+                .decisions
+                .iter()
+                .position(|d| d.id == decision_id && d.is_active() && d.is_node_record())
+            else {
+                return Err(DecisionStoreError::NotFound(decision_id.to_string()));
+            };
+            let node = pd.decisions[at].clone();
+            // The rows apply would still change: still decided alone, with the own record the
+            // group decision found, not merged, and not held for another reason (`allowed`, from
+            // the same hold check the decision route made).
+            let keys: Vec<(String, String)> = {
+                let live = camerata_api_types::decisions::live_by_key(&pd.decisions);
+                camerata_api_types::decisions::kept_own_applicable(&pd.decisions, &node)
+                    .into_iter()
+                    .filter(|k| allowed.contains(k))
+                    .filter_map(|k| {
+                        let own_id = live.get(k.as_str())?.last()?.id.clone();
+                        Some((k, own_id))
+                    })
+                    .collect()
+            };
+            let already = pd
+                .decisions
+                .iter()
+                .filter(|d| {
+                    d.inherited_from.as_deref() == Some(decision_id) && d.replaces.is_some()
+                })
+                .count();
+            let mut applied: Vec<String> = Vec::new();
+            for (key, own_id) in keys {
+                pd.decisions.push(Decision {
+                    ruling_scope: node.ruling_scope,
+                    id: format!("{decision_id}.own.{:05}", already + applied.len()),
+                    key: key.clone(),
+                    state: node.state.clone(),
+                    reason: node.reason.clone(),
+                    scope: Scope::Site,
+                    applies_to: Vec::new(),
+                    except: Vec::new(),
+                    inherited_from: Some(decision_id.to_string()),
+                    decided_by: node.decided_by.clone(),
+                    decided_at: ctx.now.to_string(),
+                    run_id: ctx.run_id.to_string(),
+                    engine_version: ctx.engine_version.to_string(),
+                    needed_me: None,
+                    sample_verdict: None,
+                    confirmed_by_client: None,
+                    revoked_at: None,
+                    kept_own: Vec::new(),
+                    replaces: Some(own_id),
+                });
+                applied.push(key);
+            }
+            let record = &mut pd.decisions[at];
+            record.applies_to.extend(applied.iter().cloned());
+            record.except.retain(|k| !applied.contains(k));
+            record.kept_own.retain(|k| !applied.contains(k));
+            Ok((record.clone(), applied.len()))
         })
     }
 
@@ -520,6 +630,72 @@ impl DecisionStore {
         })
     }
 
+    /// Every ruling on a standard of a project (withdrawn ones too), in the order written.
+    pub fn standards(
+        &self,
+        project_id: &str,
+    ) -> Vec<camerata_api_types::decisions::StandardRuling> {
+        self.lock()
+            .get(project_id)
+            .map(|p| p.standards.clone())
+            .unwrap_or_default()
+    }
+
+    /// Record the reviewer's ruling on the standard of one rule. A new ruling for the same
+    /// (repo, rule, inspection) withdraws the earlier one. Option validity is the caller's check
+    /// (it holds the report).
+    pub fn record_standard(
+        &self,
+        project_id: &str,
+        req: &camerata_api_types::decisions::PostStandardReq,
+        decided_by: &str,
+        ctx: DecisionCtx<'_>,
+    ) -> Result<camerata_api_types::decisions::StandardRuling, DecisionStoreError> {
+        self.mutate(project_id, |pd| {
+            for earlier in pd.standards.iter_mut().filter(|r| {
+                r.is_active()
+                    && r.repo == req.repo
+                    && r.rule_id.eq_ignore_ascii_case(&req.rule_id)
+                    && r.run_id == ctx.run_id
+            }) {
+                earlier.revoked_at = Some(ctx.now.to_string());
+            }
+            let ruling = camerata_api_types::decisions::StandardRuling {
+                id: format!("std-{:06}", pd.standards.len() + 1),
+                repo: req.repo.clone(),
+                rule_id: req.rule_id.to_ascii_uppercase(),
+                choice: req.choice.clone(),
+                reason: req.reason.trim().to_string(),
+                decided_by: decider(decided_by),
+                decided_at: ctx.now.to_string(),
+                run_id: ctx.run_id.to_string(),
+                engine_version: ctx.engine_version.to_string(),
+                revoked_at: None,
+            };
+            pd.standards.push(ruling.clone());
+            Ok(ruling)
+        })
+    }
+
+    /// Withdraw a ruling. The record stays, marked.
+    pub fn revoke_standard(
+        &self,
+        project_id: &str,
+        ruling_id: &str,
+        now: &str,
+    ) -> Result<camerata_api_types::decisions::StandardRuling, DecisionStoreError> {
+        self.mutate(project_id, |pd| {
+            let Some(target) = pd.standards.iter_mut().find(|r| r.id == ruling_id) else {
+                return Err(DecisionStoreError::NotFound(ruling_id.to_string()));
+            };
+            if target.revoked_at.is_some() {
+                return Err(DecisionStoreError::AlreadyRevoked(ruling_id.to_string()));
+            }
+            target.revoked_at = Some(now.to_string());
+            Ok(target.clone())
+        })
+    }
+
     /// Write the records a draft migration produced and remember that it has run. Nothing is
     /// written, and `Ok(false)` returned, when the project was migrated before.
     pub fn record_migration(
@@ -598,6 +774,12 @@ impl DecisionStore {
     /// The directory the store persists into, if any.
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref().map(PathBuf::as_path)
+    }
+
+    /// Drop everything held IN MEMORY for `project_id` (the file is removed by the caller). Used
+    /// when a project and all its data are deleted, so nothing is served or written back after.
+    pub fn forget_project(&self, project_id: &str) {
+        self.lock().remove(project_id);
     }
 }
 
@@ -690,6 +872,15 @@ fn stamp_time(decided_at: &str, now: &str) -> String {
     } else {
         now.to_string()
     }
+}
+
+/// What a new record stores as its ruling scope: for a closing state the one the request named,
+/// `this_rule` when it named none; `None` for every other state (the field means nothing there).
+fn stored_scope(req: &NewDecisionReq) -> Option<camerata_api_types::decisions::RulingScope> {
+    use camerata_api_types::decisions::RulingScope;
+    req.state
+        .is_closing()
+        .then(|| req.ruling_scope.unwrap_or(RulingScope::ThisRule))
 }
 
 fn decider(by: &str) -> String {

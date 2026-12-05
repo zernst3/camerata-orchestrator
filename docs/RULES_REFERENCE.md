@@ -115,7 +115,7 @@ fastest way to predict what changing it does.
    `default_option`'s, else the rule `summary`/`title`
    (`inspect_cmd.rs:171-181`, `server/src/lib.rs:8663-8676`, `server/src/lib.rs:15083-15088`).
 
-4. **Scan passes** (`ai_audit.rs`, `onboard/audit.rs`, `scan_tools.rs`,
+4. **Scan passes** (`ai_audit.rs`, `onboard/audit.rs`, `scan_tools.rs` and `scan_tools/`,
    `onboard/architectural.rs`). Deterministic floor checks, external-tool previews
    (`enforcement = "mechanical"` + a routable `[[sources]].linter`, minus `layer3_only`), the
    architectural checkers, the semantic AI pass (EVERY selected code-auditable rule, as of W4,
@@ -133,7 +133,7 @@ fastest way to predict what changing it does.
 6. **Export** (`report_export.rs`, `xlsx_export.rs`). The severity floor/ceilings
    (`min_severity`, `max_severity`, `deviation_ceiling`) are applied here, at both exporters'
    partitions; `remediation`, `finding_headline`/`finding_detail`, `effort`, and `sources`
-   resolve into the client artifacts (PDF, xlsx, `findings.json`). Bucket routing
+   resolve into the client artifacts (PDF, xlsx, `json/inspection.json`). Bucket routing
    (`effective_bucket`, `report_export.rs:2607-2652`) decides whether a row is an action item,
    informational, or held for review.
 
@@ -233,8 +233,10 @@ fastest way to predict what changing it does.
     in `report_export::is_informational`, `report_export.rs:2928-2945`). This is gotcha 7.
   - `AI-` prefixed ids are invented by the model for novel findings (`ai_audit.rs:642`);
     they never resolve in the corpus and ride the P3 citation-class fallback instead.
+    Rule fit (#616, `docs/TECHNICAL.md` section 6p) may group such a row under a library rule
+    it genuinely fits; the row keeps its `AI-` id and still resolves as above.
 - **Client-facing?** Yes: rule ids appear in every artifact (PDF citations, xlsx columns,
-  `findings.json`).
+  `json/inspection.json`).
 
 ### 3.2 `title`
 
@@ -254,7 +256,7 @@ fastest way to predict what changing it does.
 - **What the engine does with it, per consumer:**
   - **Scan-time preview.** Only `Mechanical` rules are grouped to an external preview tool;
     `Architectural` is explicitly skipped ("no off-the-shelf linter") and `layer3_only` is
-    skipped (`scan_tools.rs:487-520`, the check at `scan_tools.rs:503`).
+    skipped (`scan_tools/routing.rs:311-348`, the check at `scan_tools/routing.rs:331`).
   - **Alternatives-pass eligibility.** `is_ci_enforced()` (`Mechanical` or `Architectural`,
     `lib.rs:108-113`) EXCLUDES a rule from the alternatives pass regardless of option count
     (`onboard/audit.rs:407-414`): a deterministic detector answers one behavior, so a wording
@@ -696,15 +698,15 @@ role.
     A grounded citation is what keeps an AI-tier finding out of the uncited-AI held/informational
     routing (`is_uncited_ai_finding`, `report_export.rs:1993-2010`) and what ranks the row in
     the provenance-tier sort (`provenance_tier_rank`, `report_export.rs:2837-2843`). Titles
-    and URLs reach the PDF, xlsx, and `findings.json`.
+    and URLs reach the PDF, xlsx, and `json/inspection.json`.
   - **Preview-tool wiring.** `sources[].linter` is how a mechanical rule gets a scan-time
     preview tool: `tool_for_rule` maps the first routable `linter` string through
     `tool_for_linter` (clippy/ruff/eslint-family/semgrep), with a fallback that claims Semgrep
-    coverage by rule id even with no `linter` source (`scan_tools.rs:118-128, 148-192`).
+    coverage by rule id even with no `linter` source (`scan_tools/routing.rs:69-79, 152-196`).
     `selector_for_linter` derives the exact `--rule`/`--select` argument from the text after
-    the colon (`scan_tools.rs:210+`). A `linter` string that is a prose description rather
+    the colon (`scan_tools/routing.rs:214+`). A `linter` string that is a prose description rather
     than a real rule id (e.g. `jest: testMatch default glob`) is deliberately not routed
-    (`looks_like_lint_rule_id`, `scan_tools.rs:140-144`).
+    (`looks_like_lint_rule_id`, `scan_tools/routing.rs:144-148`).
   - **Detector-channel accounting.** A linter source that `tool_for_linter` recognizes is
     channel 4 of `detector_channel` (`mechanical_gate.rs:58-110`), which decides whether a
     `mechanical` rule counts as having a wired detector for the build gate and the scan
@@ -718,7 +720,7 @@ role.
   via -tags flag at build/test time..."*). 19 sources across the 7 `go/testing/` rules carry
   one. **Parsed and reachable, but deliberately consumed by nothing today** - it is
   author/reviewer-facing provenance for re-verifying a citation without re-reading the source,
-  not deliverable text. It does NOT reach the PDF, xlsx, `findings.json`, the proposal
+  not deliverable text. It does NOT reach the PDF, xlsx, `json/inspection.json`, the proposal
   `RuleSourceView`, or `Rule::summary`, and it must never be concatenated into any of them.
   Added by W18; see the "artifact reach" note at the end of this bullet list.
 - **`qualifies` inside a `[[sources]]` block is a real trap, it bit 10 rules, and it is now a
@@ -773,8 +775,8 @@ role.
 - **Type / default.** Boolean, absent -> `false` (`lib.rs:585-590`). 6 rules on 2026-10-11.
 - **What the engine does with it.** Marks a CI-tier rule too heavy to run at scan time or
   layer 2 (e.g. CodeQL's whole-program DB build). Consumed by `group_by_tool`, which drops
-  the rule from the scan-time preview pass (`scan_tools.rs:503`; re-checked defensively in
-  `run_scan_tools`, `scan_tools.rs:1196`). It does NOT affect selection, the semantic prompt,
+  the rule from the scan-time preview pass (`scan_tools/routing.rs:331`; re-checked defensively in
+  `run_scan_tools`, `scan_tools.rs:152`). It does NOT affect selection, the semantic prompt,
   or export.
 - **Honest caveat.** The intended "layer-3 runner" consumer ("Part B", `lib.rs:928-930`) is
   carried-for-the-future; today the flag's only executed effect is the preview exclusion.
@@ -827,7 +829,7 @@ role.
   word in the ordinary chain:
   - PDF/JSON partition: normalize -> floor -> unlocated downgrade -> **max clamp** ->
     deviation clamp (`report_export.rs:3772-3789`).
-  - xlsx/`findings.json` partition: normalize -> floor -> **max clamp** -> deviation clamp
+  - xlsx/`json/inspection.json` partition: normalize -> floor -> **max clamp** -> deviation clamp
     (`xlsx_export.rs:325-342`).
   (The deviation clamp runs after it, but being itself a ceiling it can only go lower; the
   gate at `lib.rs:2457-2465` rejects a `deviation_ceiling` ranking ABOVE `max_severity` as
@@ -1118,7 +1120,7 @@ then never engages.
 
 - Required string; the human name. **Client-facing in several places:** the alternatives
   prompt (`ai_audit.rs:2318-2327`), and VERBATIM (corpus text, never model prose) in the
-  structured kind payloads that reach `findings.json`/xlsx - `DeviationKind::
+  structured kind payloads that reach `json/inspection.json`/xlsx - `DeviationKind::
   convention_label`, `ConventionObservedKind::convention_label`, `ObservedOptionUsage::label`
   (`api-types/src/audit.rs:154-207`; populated at `ai_audit.rs:6403-6410, 6494-6500,
   2529-2535`). Also the snippet fallback for a violates-option or convention-observed finding
@@ -1177,7 +1179,7 @@ then never engages.
   `chosen_option`, (3) the rule's `default_option` - and instantiates placeholder tokens from
   the finding's own `path`/`captures` (`instantiate_remediation`,
   `report_export.rs:2262-2313`). Surfaced as the PDF "Fix:" line, the workbook's
-  "Recommended Fix" column, and `findings.json`'s `fix` field - the same join for all three.
+  "Recommended Fix" column, and `json/inspection.json`'s `fix` field - the same join for all three.
 - **Placeholders.** `<path>`/`<file>` fill from the finding's path; any other
   `<token>` fills from `captures[token]`, else a readable generic
   (`generic_placeholder_filler`, `report_export.rs:2175-2199`). Tokens are lowercase
@@ -1340,7 +1342,7 @@ exports as the explicit `"unspecified"` tag, never silently as `"defect"`
 
 | Kind | Who produces it | Severity behavior | Where it renders |
 |---|---|---|---|
-| `defect` | Parse-time default for every model-reported fault (`ai_audit.rs:626-630`); every deterministic producer (floor checks `onboard/audit.rs:274, 332`, architectural checkers `onboard/architectural.rs:123`, previews `scan_tools.rs:934`, dep audit `dep_audit.rs:207`); the violates-option emission (`ai_audit.rs:6327`) | Unconstrained apart from floor/ceilings | Findings sheet / action buckets |
+| `defect` | Parse-time default for every model-reported fault (`ai_audit.rs:626-630`); every deterministic producer (floor checks `onboard/audit.rs:274, 332`, architectural checkers `onboard/architectural.rs:123`, previews `scan_tools/parsers.rs:415`, dep audit `dep_audit.rs:207`); the violates-option emission (`ai_audit.rs:6327`) | Unconstrained apart from floor/ceilings | Findings sheet / action buckets |
 | `deviation` | `assign_deviation_kinds` reclassifies every surviving row under a rule whose DECIDED option is genuine (non-violates) (`ai_audit.rs:6355-6425`). Payload: structurally counted numerator, model denominator only when >= numerator, authored option id + label | Capped at `deviation_ceiling` else `"medium"` (section 3.17); floor applies (accusing kind) | Findings sheet; Deviations summary |
 | `convention_observed` | One row per rule the scan decided a genuine option for with ZERO trace of violation anywhere in the final row set (`ai_audit.rs:6427-6513`) | Emitted at `info`; informational by kind; never floored | Conventions sheet; informational appendix. Ships in the product (A5.5: the derived decision set) |
 | `no_convention` | Exactly ONE row per rule whose recommendation honestly said "no convention adopted" - available only to `decision`-kind rules, with the per-site violation path severed structurally in three layers (`ai_audit.rs:6515-6568, 6791-6806`) | `info`; informational by kind | Conventions sheet; informational appendix |
@@ -1408,7 +1410,7 @@ marked points.
    (`ai_audit.rs:6312, 7160-7178`).
 
 **The bound chain, applied identically by the live scan, the PDF/JSON partition and the
-xlsx/`findings.json` partition (`severity_bounds::bounded_severity`), per finding:**
+xlsx/`json/inspection.json` partition (`severity_bounds::bounded_severity`), per finding:**
 1. `normalize_severity` (`report_export.rs:468-479`) - casing fixed; UNRECOGNIZED -> `"low"`.
 2. **`min_severity` raise** (`raise_to_rule_min_severity`) - only accusing-kinded, located
    rows.
@@ -1418,7 +1420,7 @@ xlsx/`findings.json` partition (`severity_bounds::bounded_severity`), per findin
 5. **`deviation_ceiling` clamp** (`clamp_deviation_severity`) - Deviation-kinded rows only.
 
 Until 2026-10-21 step 3 ran in the PDF partition only; it now runs in the shared chain, so
-the live scan, the PDF, the workbook, the CSV/JSON exports and `findings.json` all agree on an
+the live scan, the PDF, the workbook, the CSV/JSON exports and `json/inspection.json` all agree on an
 unlocated row (it is `info` everywhere). See `severity_bounds.rs` and section 11.
 
 Rank order for every comparison: `critical(0) < high(1) < medium(2) < low/info/anything(3)`
@@ -1457,7 +1459,7 @@ the informational appendix, NOT `curated_findings` - a test (or reader) consumin
 
 What reaches which artifact, per corpus field: see the per-field sections; summary table:
 
-| Corpus field | PDF | xlsx / findings.json | Prompt-only | Internal-only |
+| Corpus field | PDF | xlsx / json/inspection.json | Prompt-only | Internal-only |
 |---|---|---|---|---|
 | `title`, `id` | yes | yes | yes | |
 | `sources` (url/title/linter) | yes (citations) | yes | | linter also drives tooling |
@@ -2084,7 +2086,7 @@ block above so an old cross-reference still resolves.
 
 5. **Unlocated rows are `info` on every surface (fixed 2026-10-21).** This was an open
    cross-artifact asymmetry: the PDF/JSON partition applied the C4-R1 unlocated downgrade and
-   the live scan and xlsx/`findings.json` partition did not, so an unlocated
+   the live scan and xlsx/`json/inspection.json` partition did not, so an unlocated
    above-informational row (e.g. an operator-forced `violates` finding, which carries no
    evidence and anchors at high, `ai_audit.rs:6271-6278`) rendered `info` in the PDF and `high`
    elsewhere. C4-R1's rationale is about the finding (nothing concrete was established, so it

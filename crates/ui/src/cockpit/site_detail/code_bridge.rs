@@ -304,7 +304,7 @@ pub(crate) fn use_code_bridge(
         let Some(first) = rows.first() else {
             say(
                 ToastKind::Info,
-                "B stacks the sites of a sub-group. Open one and focus it first.".to_string(),
+                "B stacks the sites of a rule group. Open one and focus it first.".to_string(),
             );
             return;
         };

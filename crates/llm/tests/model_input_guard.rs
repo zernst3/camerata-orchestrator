@@ -81,42 +81,66 @@ struct Site {
 const SITES: &[Site] = &[
     // The transports: every wire builder reads the request through `model_input::guarded`.
     Site {
-        file: "crates/llm/src/llm.rs",
+        file: "crates/llm/src/llm/http.rs",
         builders: &[
             ("messages_request_body", "model_input::guarded("),
             ("count_tokens_body", "model_input::guarded("),
+        ],
+    },
+    Site {
+        file: "crates/llm/src/llm/batch.rs",
+        builders: &[
             ("build_batch_item", "model_input::guarded("),
-            ("build_openrouter_chat_body", "model_input::guarded("),
-            ("build_cli_command", "model_input::guarded("),
             ("batch_submit_body", "model_input::redact_json_for_model("),
+        ],
+    },
+    Site {
+        file: "crates/llm/src/llm/openrouter.rs",
+        builders: &[("build_openrouter_chat_body", "model_input::guarded(")],
+    },
+    Site {
+        file: "crates/llm/src/llm/cli_run.rs",
+        builders: &[
+            ("build_cli_command", "model_input::guarded("),
+            // The system prompt's private file is written from the same redacted copy.
+            ("build_cli_command", "SystemPromptFile::create("),
         ],
     },
     // The agentic API loop speaks to the provider directly (it sends tool schemas).
     Site {
-        file: "crates/server/src/api_agent_driver.rs",
+        file: "crates/server/src/api_agent_driver/anthropic_wire.rs",
         builders: &[
             ("build_anthropic_request_body", "redact_conversation("),
             ("build_openrouter_agent_body", "redact_conversation("),
             ("redact_conversation", "model_input::redact_json_for_model("),
         ],
     },
-    // The governed agent drivers hand the task to a CLI as an argument.
+    // The governed agent drivers hand the task to a CLI: `claude` on stdin (`stdin_prompt`), a
+    // generic third-party CLI as an argument (`build_args`).
     Site {
         file: "crates/agent/src/lib.rs",
-        builders: &[("build_args", "model_input::redact_for_model(")],
+        builders: &[
+            ("stdin_prompt", "model_input::redact_for_model("),
+            // The one place the task is sent goes through that function.
+            ("run", "stdin_prompt("),
+        ],
     },
     Site {
         file: "crates/agent/src/generic.rs",
         builders: &[("build_args", "model_input::redact_for_model(")],
     },
-    // The intake lead engineer and refinement reviewer.
+    // The intake lead engineer and refinement reviewer send their prompt on stdin: the one
+    // function that writes it redacts it first, and both callers go through that function.
     Site {
         file: "crates/intake/src/engine.rs",
-        builders: &[("build_command", "model_input::redact_for_model(")],
+        builders: &[
+            ("stdin_prompt", "model_input::redact_for_model("),
+            ("output_with_prompt", "stdin_prompt("),
+        ],
     },
     Site {
         file: "crates/intake/src/review.rs",
-        builders: &[("build_command", "model_input::redact_for_model(")],
+        builders: &[("run_claude", "output_with_prompt(")],
     },
 ];
 
@@ -139,6 +163,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "crates/llm/src/llm/model_input_tests.rs",
         "the chokepoint's own tests: they read the wire bodies and argv the builders make",
         &["reqwest::", ".spawn(", ".output("],
+    ),
+    (
+        "crates/llm/src/llm/part_c_tests.rs",
+        "the transports' test module that runs fake `claude` scripts from a scratch dir; the \
+         request itself goes through the transports",
+        &["reqwest::", ".post(", "api.anthropic.com"],
     ),
     (
         "crates/llm/src/llm/temperature_tests.rs",
@@ -360,7 +390,14 @@ fn a_known_builder_that_skips_the_chokepoint_is_caught() {
     let files: Vec<(String, String)> = workspace_sources()
         .into_iter()
         .map(|(path, text)| {
-            if path == "crates/llm/src/llm.rs" {
+            if [
+                "crates/llm/src/llm/http.rs",
+                "crates/llm/src/llm/batch.rs",
+                "crates/llm/src/llm/openrouter.rs",
+                "crates/llm/src/llm/cli_run.rs",
+            ]
+            .contains(&path.as_str())
+            {
                 // The bypass: the builder reads the request directly.
                 (
                     path,

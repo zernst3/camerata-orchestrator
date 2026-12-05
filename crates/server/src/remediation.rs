@@ -181,7 +181,8 @@ pub(crate) async fn corpus_rule_infos(ids: &BTreeSet<String>) -> HashMap<String,
     if ids.is_empty() || !path.exists() {
         return HashMap::new();
     }
-    let corpus = camerata_rules::load_corpus_lenient(&path).await.0;
+    let (corpus, errs) = camerata_rules::load_corpus_lenient(&path).await;
+    crate::log_corpus_load_errors("remediation rule info", &errs);
     ids.iter()
         .filter_map(|id| {
             corpus.get_by_id(id).map(|rule| {
@@ -354,7 +355,26 @@ async fn compute(
     // (junk, unverified evidence, restored with no decision, merged with no decision). A row the
     // seal throws out is not a row; a row the reviewer put back is.
     let (_, reviewed) = crate::edits::routes::review_of(state, &project.id, &entry);
-    let awaiting = crate::release_gate::holds::hold_set(&reviewed).awaiting_a_ruling;
+    // The work set leaves out rows awaiting a ruling, rows a rule raises to critical at export
+    // included, so a corpus that did not read in full stops it rather than letting such a row in.
+    let corpus = match crate::routes::load_review_corpus_strict(
+        state,
+        &project.id,
+        entry.report.run_id.as_deref(),
+    )
+    .await
+    {
+        Ok(corpus) => corpus,
+        Err(message) => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({ "error": message })),
+            )
+                .into_response());
+        }
+    };
+    let awaiting =
+        crate::release_gate::holds::hold_set_with(&reviewed, Some(&corpus)).awaiting_a_ruling;
     let (held, sound): (Vec<Finding>, Vec<Finding>) = reviewed
         .report()
         .findings

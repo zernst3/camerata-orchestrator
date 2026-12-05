@@ -1,0 +1,318 @@
+{
+  "before": {
+    "run_id": "insp-test-1",
+    "budget": {
+      "rate_per_kloc": 1.0,
+      "floor": 20,
+      "counted_lines": 10000,
+      "budget": 20,
+      "escalated": 3,
+      "over_budget": 0,
+      "candidates": 3
+    },
+    "over_budget_reasons": [
+      "unauthenticated_reach",
+      "secret_exposure",
+      "data_loss",
+      "cross_tenant",
+      "authorization_bypass",
+      "injection",
+      "evidence_unverified"
+    ],
+    "escalated": [
+      {
+        "candidate": {
+          "key": "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
+          "node_id": "rule:SEC-A",
+          "reason": "unauthenticated_reach",
+          "severity": "high",
+          "stage2_rank": 1,
+          "global_rank": 1,
+          "slot": 0,
+          "escalated": true,
+          "over_budget_reason": null,
+          "why": "reachable without signing in"
+        },
+        "node_path": [
+          {
+            "id": "cat:uncategorised",
+            "label": "Uncategorised"
+          },
+          {
+            "id": "rule:SEC-A",
+            "label": "SEC-A"
+          },
+          {
+            "id": "sub:SEC-A/0",
+            "label": "No shared cause found"
+          }
+        ],
+        "site": {
+          "site_key": "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
+          "repo": "acme/app",
+          "path": "src/a.rs",
+          "line": 5,
+          "rule_id": "SEC-A",
+          "severity": "high",
+          "kind": {
+            "kind": "defect"
+          },
+          "category": null,
+          "headline": "Title of SEC-A at 5",
+          "detail": "The call trusts the caller here.",
+          "why_business": "",
+          "fix": "",
+          "fix_type": "Standard fix",
+          "snippet": "run(\"SEC-A\", 5)",
+          "group_path": [
+            "cat:uncategorised",
+            "rule:SEC-A",
+            "sub:SEC-A/0"
+          ],
+          "group_primary": true,
+          "fix_id": "3cbbbb847eba",
+          "fix_rules": [
+            "SEC-A",
+            "SEC-B",
+            "SEC-C"
+          ],
+          "fix_siblings": [],
+          "place_id": "place:f7dc04d93bae",
+          "carries": [
+            {
+              "rule_id": "SEC-B",
+              "site_key": "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
+              "node_id": "sub:SEC-B/0",
+              "severity": "medium",
+              "kind": {
+                "kind": "defect"
+              },
+              "held": null,
+              "stage1_real": "",
+              "escalation_reason": "unauthenticated_reach",
+              "escalation_rank": 2,
+              "decision": null,
+              "needs_own_decision": false,
+              "decided_alone": false
+            },
+            {
+              "rule_id": "SEC-C",
+              "site_key": "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000",
+              "node_id": "sub:SEC-C/0",
+              "severity": "low",
+              "kind": {
+                "kind": "defect"
+              },
+              "held": null,
+              "stage1_real": "",
+              "escalation_reason": "unauthenticated_reach",
+              "escalation_rank": 3,
+              "decision": null,
+              "needs_own_decision": false,
+              "decided_alone": false
+            }
+          ],
+          "carried_by": null,
+          "stage1": {
+            "severity": "high",
+            "real": "",
+            "effort": null,
+            "confidence": null,
+            "reason": ""
+          },
+          "stage2": {
+            "state": "escalated",
+            "reason": "unauthenticated_reach",
+            "why": "reachable without signing in",
+            "stage2_rank": 1,
+            "global_rank": 1,
+            "over_budget_reason": null,
+            "outlier_reason": null,
+            "outlier_why": "",
+            "subgroup_label": "",
+            "subgroup_cause": "",
+            "disagreements": []
+          },
+          "markers": [
+            "escalated"
+          ],
+          "decision": null,
+          "edits": [],
+          "stale_decision": null,
+          "new_since_decision": null,
+          "moved_from": null,
+          "flagged_by": [],
+          "possible_duplicate_of": null,
+          "merged_into": null,
+          "held": null,
+          "needs_own_decision": false,
+          "decided_alone": false,
+          "review_level": "engine_verified",
+          "added_by_reviewer": false,
+          "thrown_out_reason": null,
+          "review_flags": []
+        }
+      }
+    ],
+    "show_below": true,
+    "below": [],
+    "below_total": 0,
+    "below_offset": 0,
+    "needed_me": {
+      "decided": 0,
+      "needed_me": 0,
+      "percent": 0
+    },
+    "group_reviewed": false
+  },
+  "after": {
+    "run_id": "insp-test-1",
+    "budget": {
+      "rate_per_kloc": 1.0,
+      "floor": 20,
+      "counted_lines": 10000,
+      "budget": 20,
+      "escalated": 3,
+      "over_budget": 0,
+      "candidates": 3
+    },
+    "over_budget_reasons": [
+      "unauthenticated_reach",
+      "secret_exposure",
+      "data_loss",
+      "cross_tenant",
+      "authorization_bypass",
+      "injection",
+      "evidence_unverified"
+    ],
+    "escalated": [
+      {
+        "candidate": {
+          "key": "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
+          "node_id": "rule:SEC-A",
+          "reason": "unauthenticated_reach",
+          "severity": "high",
+          "stage2_rank": 1,
+          "global_rank": 1,
+          "slot": 0,
+          "escalated": true,
+          "over_budget_reason": null,
+          "why": "reachable without signing in"
+        },
+        "node_path": [
+          {
+            "id": "cat:uncategorised",
+            "label": "Uncategorised"
+          },
+          {
+            "id": "rule:SEC-B",
+            "label": "SEC-B"
+          },
+          {
+            "id": "sub:SEC-B/0",
+            "label": "No shared cause found"
+          }
+        ],
+        "site": {
+          "site_key": "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
+          "repo": "acme/app",
+          "path": "src/a.rs",
+          "line": 5,
+          "rule_id": "SEC-B",
+          "severity": "medium",
+          "kind": {
+            "kind": "defect"
+          },
+          "category": null,
+          "headline": "Title of SEC-B at 5",
+          "detail": "The call trusts the caller here.",
+          "why_business": "",
+          "fix": "",
+          "fix_type": "Standard fix",
+          "snippet": "run(\"SEC-B\", 5)",
+          "group_path": [
+            "cat:uncategorised",
+            "rule:SEC-B",
+            "sub:SEC-B/0"
+          ],
+          "group_primary": true,
+          "fix_id": "3cbbbb847eba",
+          "fix_rules": [
+            "SEC-A",
+            "SEC-B",
+            "SEC-C"
+          ],
+          "fix_siblings": [],
+          "place_id": "place:f7dc04d93bae",
+          "carries": [
+            {
+              "rule_id": "SEC-C",
+              "site_key": "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000",
+              "node_id": "sub:SEC-C/0",
+              "severity": "low",
+              "kind": {
+                "kind": "defect"
+              },
+              "held": null,
+              "stage1_real": "",
+              "escalation_reason": "unauthenticated_reach",
+              "escalation_rank": 3,
+              "decision": null,
+              "needs_own_decision": false,
+              "decided_alone": false
+            }
+          ],
+          "carried_by": null,
+          "stage1": {
+            "severity": "medium",
+            "real": "",
+            "effort": null,
+            "confidence": null,
+            "reason": ""
+          },
+          "stage2": {
+            "state": "escalated",
+            "reason": "unauthenticated_reach",
+            "why": "reachable without signing in",
+            "stage2_rank": 2,
+            "global_rank": 2,
+            "over_budget_reason": null,
+            "outlier_reason": null,
+            "outlier_why": "",
+            "subgroup_label": "",
+            "subgroup_cause": "",
+            "disagreements": []
+          },
+          "markers": [
+            "escalated"
+          ],
+          "decision": null,
+          "edits": [],
+          "stale_decision": null,
+          "new_since_decision": null,
+          "moved_from": null,
+          "flagged_by": [],
+          "possible_duplicate_of": null,
+          "merged_into": null,
+          "held": null,
+          "needs_own_decision": false,
+          "decided_alone": false,
+          "review_level": "engine_verified",
+          "added_by_reviewer": false,
+          "thrown_out_reason": null,
+          "review_flags": []
+        }
+      }
+    ],
+    "show_below": true,
+    "below": [],
+    "below_total": 0,
+    "below_offset": 0,
+    "needed_me": {
+      "decided": 1,
+      "needed_me": 0,
+      "percent": 0
+    },
+    "group_reviewed": false
+  }
+}

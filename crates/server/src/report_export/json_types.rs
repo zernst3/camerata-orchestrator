@@ -2,6 +2,7 @@
 //! and the small helpers that sit beside them.
 
 use super::*;
+use camerata_api_types::package_paths::INSPECTION_JSON;
 
 /// Real pluralization for a count + noun pair (`"1 site"` / `"3 sites"`), replacing the
 /// `"N thing(s)"` CLI-ism that reads as sloppy in a flagship client PDF.
@@ -51,8 +52,8 @@ pub struct AuditedRefJson {
 
 /// Cover-page stat strip (nice-to-have): a one-line severity/disposition summary so the
 /// story starts on page 1 instead of the cover being ~60% dead space until "Executive
-/// summary". Counts are over `code_findings` (matches the scorecard's own severity totals)
-/// plus the dependency-snapshot row count.
+/// summary". `critical` to `low` count Fixes by the severity of the highest row each covers
+/// (#626); `accepted` counts Fixes accepted as risk; `dependency_advisories` counts advisory rows.
 #[derive(Debug, Clone, Serialize)]
 pub struct CoverStatsJson {
     pub critical: usize,
@@ -78,7 +79,7 @@ pub struct CodeVolumeJson {
     /// this is non-empty.
     pub by_language: Vec<crate::onboard::LanguageVolume>,
     /// Each repo's own line count, when the project has more than one repo. Absent from the JSON
-    /// otherwise, so a one-repo `findings.json` is byte for byte what it always was; the template
+    /// otherwise, so a one-repo `json/inspection.json` is byte for byte what it always was; the template
     /// guards for the key. Never merged into the total above without saying which repo holds
     /// what.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -107,19 +108,32 @@ pub struct CoverJson {
     pub audited_refs: Vec<AuditedRefJson>,
     pub audit_model: Option<String>,
     pub calibration_model: Option<String>,
+    /// Every model stage the run used and the model each ran on, from the run's own record
+    /// ([`super::model_stages()`]). The PDF's "How this was done" prints it, the workbook's
+    /// Start here prints the same list and `json/inspection.json`'s `provenance` carries it.
+    pub model_stages: super::ModelStagesJson,
     /// The model backend (`api` / `cli`) and provider that ran the inspection, e.g.
     /// `api (anthropic)`, from [`ReportOptions::model`]. `None` when the caller recorded none.
     pub model_backend: Option<String>,
     pub camerata_version: String,
     /// The git commit the exporting engine was built from ([`crate::ENGINE_COMMIT`]). `None`
     /// for a build outside a git checkout. Rendered in the PDF methodology and carried in
-    /// `findings.json`'s `provenance`.
+    /// `json/inspection.json`'s `provenance`.
     pub engine_commit: Option<String>,
     /// The rule-library lock hash ([`camerata_rules::corpus_version`]: the digest over every
     /// rule's id, version and content hash, exactly the content of `CORPUS_LOCK.toml`). The
     /// same value as `manifest.json`'s `inspection.corpus_version` and the README's "Corpus
     /// version" line. `None` when the export ran without a loaded corpus.
     pub corpus_version: Option<String>,
+    /// The build the inspection was SCANNED with, as the scan saved it
+    /// ([`crate::onboard::ScanProvenance::scanned_with`]); `None` for a report saved before it
+    /// was recorded. [`Self::engine_commit`] and [`Self::corpus_version`] keep meaning the
+    /// exporting build. Carried into `json/inspection.json` and `manifest.json`.
+    pub scanned_with: Option<crate::onboard::ScanBuild>,
+    /// The client PDF's one last-page sentence about the build (owner ruling Q2), from
+    /// [`Self::scanned_with`] ([`crate::onboard::ScanBuild::pdf_sentence`]); `None` (no
+    /// sentence) when the scanning build is not recorded or recorded no commit.
+    pub inspected_with: Option<String>,
     /// `%Y-%m-%d %H:%M UTC` (M5) — of when this PDF was generated (NOT the scan time —
     /// that's `audited_refs`/provenance; this is "as-of" for the export itself).
     pub generated_at: String,
@@ -142,10 +156,76 @@ pub struct CoverJson {
     /// nothing extra.
     pub incremental_note: Option<String>,
     /// Set only on an internal export of a run that did not complete: the line printed on the
-    /// cover and carried in `findings.json`. Absent otherwise, so a complete run's output is
+    /// cover and carried in `json/inspection.json`. Absent otherwise, so a complete run's output is
     /// unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub internal_incomplete: Option<String>,
+    /// Set only when this report is a new version of a complete run's report, which a client
+    /// already received (#646): "Replaces the report dated <date>.", the date the replaced
+    /// version was sealed (#720). Absent otherwise. The replaced version's seal and the builds it
+    /// was made with stay out of the client's files; the builds THIS report was made with are in
+    /// "How this was done" (#588, kept by the #721 ruling).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces_note: Option<String>,
+    /// The report version this is (#720): 1 for the report an inspection sealed, 2 and on for each
+    /// version a recheck of the complete run sealed ([`version_dates`]).
+    pub report_version: u32,
+    /// The date this version was sealed, in [`GENERATED_AT_FORMAT`] (#720). The cover prints
+    /// "Report version N, dated <this>"; [`Self::generated_at`] is the inspection date, printed on
+    /// its own line. The same for version 1.
+    pub version_dated: String,
+}
+
+/// The one line a report version adds for the client (#646): the date the replaced version was
+/// sealed (#720).
+pub fn replaces_cover_note(version: &crate::run_store::engine_pin::ReportVersion) -> String {
+    format!("Replaces the report dated {}.", version.replaces_dated)
+}
+
+/// The report version a report is and the dates it states (#720): the ONE source the cover, the
+/// README and the manifest read, so the three agree by construction and the release gate checks
+/// that they still do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionDates {
+    /// 1 for the report an inspection sealed; the number a recheck of the complete run gave it.
+    pub number: u32,
+    /// The date this version was sealed. Version 1 was sealed when the inspection ended, so it is
+    /// the inspection date.
+    pub dated: String,
+    /// When the inspection ran ([`generated_at_label`]): the same for every version.
+    pub inspection_date: String,
+}
+
+/// [`VersionDates`] of `report`, from its own ledger: the version a recheck recorded
+/// ([`crate::run_store::engine_pin::RerunRecord::version`]), else version 1.
+pub fn version_dates(report: &crate::onboard::ScanReport) -> VersionDates {
+    let inspection_date = generated_at_label(&report.provenance);
+    match report.ledger.rerun().and_then(|r| r.version.as_ref()) {
+        Some(v) => VersionDates {
+            number: v.number,
+            dated: if v.dated.is_empty() {
+                inspection_date.clone()
+            } else {
+                v.dated.clone()
+            },
+            inspection_date,
+        },
+        None => VersionDates {
+            number: 1,
+            dated: inspection_date.clone(),
+            inspection_date,
+        },
+    }
+}
+
+/// The date a version sealed now carries ([`VersionDates::dated`]), in [`GENERATED_AT_FORMAT`].
+pub fn version_date_now() -> String {
+    chrono::Utc::now().format(GENERATED_AT_FORMAT).to_string()
+}
+
+/// The cover's version line (#720): "Report version N, dated <date>".
+pub fn version_line(number: u32, dated: &str) -> String {
+    format!("Report version {number}, dated {dated}")
 }
 
 /// H11: the cover sentence for an incremental run. Plain words; each count is the ledger's.
@@ -293,9 +373,16 @@ pub struct FindingRefJson {
     /// The Fix the row's sub-group is in (empty for a report with no review tree).
     pub fix_id: String,
     pub rule_id: String,
+    /// The rule the row counts under: the library rule it was fitted to (#616, #696), else its
+    /// own. Read by the "three things" place; never part of the serialized report.
+    #[serde(skip)]
+    pub counted_rule_id: String,
     pub repo: String,
     pub path: String,
     pub line: usize,
+    /// The package of a dependency advisory row (empty for any other row): part of the place key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub place_subject: String,
     pub severity: String,
     /// The DEFECT at this specific object ("profiles table has no RLS: all member PII
     /// publicly readable and writable with the anon key."), never the rule's own invariant
@@ -478,6 +565,9 @@ pub(crate) fn problem_places(
 }
 
 impl crate::review_tree::PlaceRow for FindingRefJson {
+    fn place_subject(&self) -> &str {
+        &self.place_subject
+    }
     fn place_repo(&self) -> &str {
         &self.repo
     }
@@ -519,7 +609,11 @@ pub(crate) fn build_priority_grid(matrix: &MatrixJson, counts: &ReportCounts) ->
     let present_severities: Vec<&str> = SEVERITY_ORDER
         .iter()
         .copied()
-        .filter(|sev| action_findings.iter().any(|f| f.severity == *sev))
+        .filter(|sev| {
+            action_findings
+                .iter()
+                .any(|f| super::counts::tier_of(&f.severity) == *sev)
+        })
         .collect();
     let present_efforts: Vec<&str> = EFFORT_ORDER
         .iter()
@@ -540,7 +634,8 @@ pub(crate) fn build_priority_grid(matrix: &MatrixJson, counts: &ReportCounts) ->
                     let mut findings: Vec<GridTagJson> = action_findings
                         .iter()
                         .filter(|f| {
-                            f.severity == *sev && grid_effort_key(f.effort.as_deref()) == *eff
+                            super::counts::tier_of(&f.severity) == *sev
+                                && grid_effort_key(f.effort.as_deref()) == *eff
                         })
                         .map(|f| GridTagJson {
                             rule_id: f.rule_id.clone(),
@@ -620,7 +715,7 @@ pub struct CuratedSiteJson {
     /// identical to the parent [`CuratedGroupJson::citation`] shown once at the group header
     /// (which is that same call applied to the group's FIRST site only). Exists so a consumer
     /// needing the per-finding citation never has to assume group membership implies a shared
-    /// citation; the cross-artifact equality gate compares this against `findings.json`'s
+    /// citation; the cross-artifact equality gate compares this against `json/inspection.json`'s
     /// `FindingRow::citation_label`/`citation_urls` for the same finding.
     pub citation: CitationJson,
     /// Raw rule ids absorbed into this finding during P1 clustering — an INTERNAL/traceability
@@ -667,7 +762,7 @@ pub struct CuratedSiteJson {
     pub fix_for_this_finding: Option<String>,
     /// D8: the label printed beside this site's fix, [`TAILORED_FIX_LABEL`] or
     /// [`STANDARD_FIX_LABEL`] (see [`fix_type_label`]); empty when the site carries no fix text.
-    /// The same value `findings.json` and the datasets carry in `fix_type`.
+    /// The same value `json/inspection.json` and the datasets carry in `fix_type`.
     pub fix_type: String,
     /// Pass-1 W7 (C5): every evidence site a merge ABSORBED into this row
     /// (`Finding::also_locations`, verbatim) — carried in the PDF's own data so the three
@@ -699,7 +794,7 @@ pub struct CuratedSiteJson {
     /// not another site. `1` for an un-merged row.
     pub site_count: usize,
     /// WO8: whether the reviewer edited any field of this site's row. The PDF prints nothing for
-    /// it; the data carries it so the PDF's rows agree with `findings.json`'s.
+    /// it; the data carries it so the PDF's rows agree with `json/inspection.json`'s.
     pub reviewer_edited: bool,
     /// The ids of the edits applied to this site's row, in the order they were applied.
     pub edit_ids: Vec<String>,
@@ -802,7 +897,7 @@ pub const STANDARD_FIX_LABEL: &str = "Standard fix";
 /// The label every export prints beside a finding's fix (D8): [`TAILORED_FIX_LABEL`] when the fix
 /// was written for this code and passed the checks, [`STANDARD_FIX_LABEL`] when the fix is the
 /// rule's own guidance, and empty when the row carries no fix text at all. One definition, read
-/// by the PDF data, `findings.json`, every dataset and the workbook.
+/// by the PDF data, `json/inspection.json`, every dataset and the workbook.
 ///
 /// `specific_is_authored` is true when the finding's `fix_specific`, as the export prints it, is
 /// the same text as the rule's own authored fix. An old saved run, an old scan cache or a
@@ -1004,6 +1099,23 @@ pub struct DependencySnapshotJson {
     pub worst: Vec<DependencyFindingJson>,
     /// "and 12 more in the Dependencies sheet"; empty when none are left out.
     pub more_line: String,
+    /// Every dependency file (manifest or lockfile) the audit was given, vendored ones marked.
+    pub audited_files: Vec<AuditedDependencyFileJson>,
+    /// "Dependency files checked: 3. One of them is vendored, ..."; empty when none were checked.
+    pub checked_line: String,
+    /// The first few audited files as lines, each ending "(vendored)" when it is ([`PDF_MAX_AUDITED_FILES`]).
+    pub checked_listed: Vec<String>,
+    /// "and 5 more in the Dependencies sheet"; empty when none are left out.
+    pub checked_more_line: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditedDependencyFileJson {
+    pub repo: String,
+    /// Repo-relative path.
+    pub path: String,
+    /// The file sits inside a folder of bundled outside code such as `vendor/`.
+    pub vendored: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1066,7 +1178,7 @@ pub struct PdfWordsJson {
     pub area: String,
     /// How many skipped files the PDF names before it points at the Not checked sheet.
     pub skipped_files_cap: usize,
-    /// "and N more skipped files, listed in full on the Not checked sheet and in findings.json":
+    /// "and N more skipped files, listed in full on the Not checked sheet and in json/inspection.json":
     /// the part after "N".
     pub skipped_files_more: String,
     /// How many "not run" notes the PDF prints in each place before it points at the Not checked
@@ -1077,6 +1189,85 @@ pub struct PdfWordsJson {
     /// The sentence that opens "Where the details are".
     pub details_intro: String,
     pub patterns_across_services: String,
+    /// The key terms, in reading order, with their plain wording: the page after the executive
+    /// summary. The same list heads the workbook's Glossary sheet.
+    pub key_terms: Vec<KeyTermJson>,
+    /// The line under the heading of that page.
+    pub key_terms_intro: String,
+}
+
+/// One key term of the short glossary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyTermJson {
+    pub term: String,
+    pub meaning: String,
+}
+
+/// One box of the Key terms diagram (#743): a key term, its few words and the boxes inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagramBoxJson {
+    pub term: String,
+    pub note: String,
+    pub inside: Vec<DiagramBoxJson>,
+}
+
+impl From<&crate::xlsx_export::vocabulary::DiagramBox> for DiagramBoxJson {
+    fn from(b: &crate::xlsx_export::vocabulary::DiagramBox) -> Self {
+        Self {
+            term: b.term.to_string(),
+            note: b.note.to_string(),
+            inside: b.inside.iter().map(Self::from).collect(),
+        }
+    }
+}
+
+/// The counts the Key terms diagram states, from the counts object the cover prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DiagramCountsJson {
+    /// `counts.tasks.total`: the Tasks of the cover.
+    pub tasks: usize,
+    /// `counts.fixes.to_do`: the Fixes those Tasks cover.
+    pub fixes: usize,
+    /// `counts.problems.total`: every problem of the package.
+    pub problems: usize,
+}
+
+/// The Key terms diagram (#743): how a Task, its Fixes, their problems and each problem's place
+/// nest, drawn on the Key terms page beside those terms, with the package's own counts. The
+/// Glossary sheet draws the same boxes and prints the same `counts_line`
+/// ([`crate::xlsx_export::vocabulary::key_terms_diagram`]); the release gate holds both to its
+/// recount.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyTermsDiagramJson {
+    pub heading: String,
+    /// The key terms the diagram draws, in order: the template prints them beside it.
+    pub terms: Vec<String>,
+    pub diagram: DiagramBoxJson,
+    pub rules_line: String,
+    pub shape_line: String,
+    pub counts: DiagramCountsJson,
+    /// The counts in words ([`super::counts_prose::key_terms_diagram_line`]).
+    pub counts_line: String,
+}
+
+impl KeyTermsDiagramJson {
+    pub(crate) fn new(counts: &super::counts::ReportCounts) -> Self {
+        use crate::xlsx_export::vocabulary as v;
+        let diagram = v::key_terms_diagram();
+        Self {
+            heading: v::KEY_TERMS_DIAGRAM.to_string(),
+            terms: diagram.terms().into_iter().map(str::to_string).collect(),
+            diagram: DiagramBoxJson::from(&diagram),
+            rules_line: v::KEY_TERMS_DIAGRAM_RULES_LINE.to_string(),
+            shape_line: v::KEY_TERMS_DIAGRAM_SHAPE_LINE.to_string(),
+            counts: DiagramCountsJson {
+                tasks: counts.tasks.total,
+                fixes: counts.fixes.to_do,
+                problems: counts.problems.total,
+            },
+            counts_line: super::counts_prose::key_terms_diagram_line(counts),
+        }
+    }
 }
 
 impl PdfWordsJson {
@@ -1105,11 +1296,19 @@ impl PdfWordsJson {
                 v::START_HERE
             ),
             patterns_across_services: v::PATTERNS_ACROSS_SERVICES.to_string(),
+            key_terms: v::key_terms()
+                .into_iter()
+                .map(|(term, meaning)| KeyTermJson {
+                    term: term.to_string(),
+                    meaning: meaning.to_string(),
+                })
+                .collect(),
+            key_terms_intro: v::KEY_TERMS_INTRO.to_string(),
             failed_passes_cap: PDF_MAX_FAILED_PASS_NOTES,
             failed_passes_more: format!("more, listed on the {} sheet", v::NOT_CHECKED),
             skipped_files_cap: PDF_MAX_SKIPPED_FILES,
             skipped_files_more: format!(
-                "more skipped files, listed in full on the {} sheet and in findings.json",
+                "more skipped files, listed in full on the {} sheet and in {INSPECTION_JSON}",
                 v::NOT_CHECKED
             ),
         }
@@ -1124,7 +1323,7 @@ pub struct AuditReportJson {
     /// which stay for one release.
     pub counts: super::counts::ReportCounts,
     /// The package is for the operator's own review. Not part of the PDF's data: the exporters
-    /// that build from this value beside the PDF (`findings.json`) read it to decide whether the
+    /// that build from this value beside the PDF (`json/inspection.json`) read it to decide whether the
     /// group reviewer's triage columns go in.
     #[serde(skip)]
     pub internal: bool,
@@ -1133,14 +1332,16 @@ pub struct AuditReportJson {
     /// The words the PDF prints that the vocabulary module owns: the section titles, the labels,
     /// the sheet names of "Where the details are".
     pub words: PdfWordsJson,
+    /// The Key terms diagram with the package's own counts (#743).
+    pub key_terms_diagram: KeyTermsDiagramJson,
     /// The places the group reviewer escalated, with their decisions.
     pub escalations: EscalationsJson,
-    /// "The other fixes": one line for each Fix that is not one of the most serious problems.
-    pub other_fixes: OtherFixesJson,
+    /// The Tasks section (#690): the critical and high Tasks one by one, the rest rolled up.
+    pub tasks: TasksJson,
     /// "Your conventions": counts and short lines.
     pub conventions: ConventionsSummaryJson,
     /// One entry for each Fix: its summary, cause, fix once and a worked example. The workbook
-    /// and the tickets read it; the PDF prints [`Self::other_fixes`] and the escalations.
+    /// and the tickets read it; the PDF prints [`Self::tasks`] and the escalations.
     pub sub_group_patterns: Vec<PatternJson>,
     /// Said in the Patterns section when the report has findings and no review tree (so no
     /// pattern), empty otherwise.
@@ -1205,7 +1406,7 @@ pub struct AuditReportJson {
     pub dependency_snapshot: DependencySnapshotJson,
     pub methodology: MethodologyJson,
     /// H4: what this scan did not cover, by pass and by path (see [`coverage_gaps`]). Rendered
-    /// in the PDF's Coverage block, the workbook's Coverage sheet and `findings.json`.
+    /// in the PDF's Coverage block, the workbook's Coverage sheet and `json/inspection.json`.
     pub coverage_gaps: CoverageGapsJson,
     pub disclaimer: String,
 }

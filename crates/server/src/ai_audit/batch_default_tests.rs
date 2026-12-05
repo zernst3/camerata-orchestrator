@@ -35,12 +35,19 @@ pub(super) enum Reply {
     Missing,
     /// A failed item that was nevertheless billed (a model refusal).
     Refused,
+    /// A failed item the provider refused for credit (not billed): [`CREDIT_ERROR`].
+    CreditError,
 }
+
+/// The provider's row error when the account has no credit left. It is not billed.
+pub(super) const CREDIT_ERROR: &str =
+    "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing.";
 
 fn response(text: &str, truncated: bool, cost: f64) -> LlmResponse {
     LlmResponse {
         reported_model: None,
         cli_cost_usd: None,
+        elapsed_ms: None,
         text: text.to_string(),
         model: "stub".to_string(),
         backend: "api/batch".to_string(),
@@ -60,6 +67,18 @@ struct Realtime {
     max_tokens: Mutex<Vec<u32>>,
     /// Every real-time call fails on the transport (the provider is unreachable).
     fails: bool,
+}
+
+/// A submit the provider never saw: the connection was refused before anything was sent, the way
+/// a down provider fails. Typed as never sent (#582), so the batch runner may submit again; a
+/// submit that may have been accepted (a 5xx, a lost reply) is never sent twice.
+fn refused_before_sending(message: &str) -> anyhow::Error {
+    let mut f = camerata_llm::failure::LlmCallFailure::new(FailureClass::Transport, message);
+    f.attempts = vec![camerata_llm::failure::AttemptRecord {
+        not_sent: true,
+        ..camerata_llm::failure::AttemptRecord::default()
+    }];
+    anyhow::Error::new(f)
 }
 
 #[async_trait::async_trait]
@@ -192,7 +211,11 @@ impl FakeBatch {
             })
             .collect()
     }
-    fn submitted_ids(&self) -> Vec<Vec<String>> {
+    /// Real-time calls so far (the end-of-run second try and the truncation retry).
+    pub(super) fn realtime_calls(&self) -> usize {
+        self.realtime.calls.load(Ordering::SeqCst)
+    }
+    pub(super) fn submitted_ids(&self) -> Vec<Vec<String>> {
         self.submissions
             .lock()
             .unwrap()
@@ -226,7 +249,13 @@ impl BatchApi for FakeBatch {
     }
     async fn submit(&self, items: Vec<BatchItem>) -> anyhow::Result<String> {
         let attempt = self.submit_attempts.fetch_add(1, Ordering::SeqCst);
-        if self.submit_fails_always || self.submit_fails_on == Some(attempt) {
+        if self.submit_fails_always {
+            // The provider is down: nothing reaches it.
+            return Err(refused_before_sending(
+                "Message Batches API request failed: connection refused",
+            ));
+        }
+        if self.submit_fails_on == Some(attempt) {
             anyhow::bail!("Message Batches API HTTP 503: submission refused");
         }
         let mut subs = self.submissions.lock().unwrap();
@@ -285,21 +314,23 @@ impl BatchApi for FakeBatch {
                         billed: Some(self.reply("", false)),
                         ..row(None, Some("the model refused this request (refusal)"))
                     }),
+                    Reply::CreditError => Some(row(None, Some(CREDIT_ERROR))),
                 }
             })
             .collect())
     }
 }
 
-fn eff(batch_default: bool) -> EfficiencyConfig {
+pub(super) fn eff(batch_default: bool) -> EfficiencyConfig {
     EfficiencyConfig {
         batch_default,
         ..EfficiencyConfig::default()
     }
 }
 
-fn meter(efficiency: EfficiencyConfig, cap: Option<f64>) -> UsageMeter {
+pub(super) fn meter(efficiency: EfficiencyConfig, cap: Option<f64>) -> UsageMeter {
     UsageMeter::with_controls(RunControls {
+        scope: Default::default(),
         finder: Default::default(),
         finder_model: None,
         finder_force_pieces: None,
@@ -797,7 +828,7 @@ async fn a_failed_submit_is_the_only_failure_that_may_be_resubmitted() {
         }
         async fn submit(&self, items: Vec<BatchItem>) -> anyhow::Result<String> {
             if self.1.fetch_add(1, Ordering::SeqCst) == 0 {
-                anyhow::bail!("connection refused");
+                return Err(refused_before_sending("connection refused"));
             }
             self.0.submit(items).await
         }
@@ -1225,4 +1256,27 @@ async fn a_billed_batch_refusal_is_not_resubmitted_or_sent_again_in_real_time() 
         0,
         "no real-time second try"
     );
+}
+
+/// Batch mode (the API backend's default, `resolve_scan_mode`) has no per-call time: the stage's
+/// run figures come from the round, so a batched scan still saves a span and a wait.
+#[tokio::test(start_paused = true)]
+async fn a_batched_scan_stage_records_its_round_span() {
+    let api = FakeBatch::new(|_, _| Reply::Ok);
+    let m = meter(eff(true), None);
+    let _ = run(&api, &m).await;
+    let t = m.stage_telemetry(0);
+    let scan = &t
+        .stages
+        .iter()
+        .find(|s| s.stage == crate::stage_telemetry::Stage::ScanPass)
+        .expect("the scan stage ran")
+        .usage;
+    let (first, last) = (scan.first_call_unix_ms, scan.last_call_unix_ms);
+    assert!(
+        first.is_some() && last.is_some(),
+        "the round span is recorded"
+    );
+    assert!(last >= first);
+    assert_eq!(scan.busy_ms, 0, "batch rows have no call time");
 }

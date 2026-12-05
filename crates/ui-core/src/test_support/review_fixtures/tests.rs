@@ -69,7 +69,7 @@ fn fixture_30k_has_the_servers_shape() {
         .count();
     assert!(
         big >= 3,
-        "{big} sub-groups of more than {SITES_PAGE_SIZE} sites"
+        "{big} rule groups of more than {SITES_PAGE_SIZE} sites"
     );
 }
 
@@ -122,7 +122,7 @@ fn a_different_seed_gives_different_data() {
 fn fixtures_cover_every_state() {
     let unique: BTreeSet<&str> = FIXTURE_IDS.iter().copied().collect();
     assert_eq!(unique.len(), FIXTURE_IDS.len(), "no id is listed twice");
-    assert_eq!(FIXTURE_IDS.len(), 75);
+    assert_eq!(FIXTURE_IDS.len(), 78);
     for id in FIXTURE_IDS {
         assert!(fixture(id).is_some(), "no fixture for {id}");
     }
@@ -336,7 +336,7 @@ fn every_held_row_names_the_sub_group_it_sits_in() {
         assert_eq!(
             Some(&h.node_id),
             row.group_path.get(2),
-            "{} names its sub-group, as the server's held row does",
+            "{} names its rule group, as the server's held row does",
             h.key
         );
     }
@@ -921,14 +921,14 @@ fn the_base_set_has_a_fully_decided_sub_group_and_the_node_decided_state_opens_i
         .filter(|n| n.counts.decided == n.counts.sites && n.decision.is_some())
         .map(|n| n.id.as_str())
         .collect();
-    assert!(!whole.is_empty(), "no sub-group is decided whole");
+    assert!(!whole.is_empty(), "no rule group is decided whole");
     let fx = fixture("tree/node-decided").unwrap();
     let Body::Tree(t) = fx.body else {
         panic!("not a tree body");
     };
     assert!(
         whole.iter().any(|w| t.open_nodes.iter().any(|o| o == w)),
-        "the state opens a fully decided sub-group"
+        "the state opens a fully decided rule group"
     );
 }
 

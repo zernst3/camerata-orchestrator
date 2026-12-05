@@ -72,6 +72,12 @@ fn reviewed_of(
     apply_overlay(sealed, records, &[], &[])
 }
 
+/// [`reviewed_of`] for a test that releases the package: the rows the gate wants decided in person
+/// (critical or unsure) carry a decision, which the other tests leave out so a place stays open.
+fn reviewed_for_release(sealed: &SealedReport) -> ReviewedReport {
+    reviewed_of(sealed, &with_critical_and_unsure_decided(sealed, &[]))
+}
+
 fn options() -> ReportOptions {
     client_options()
 }
@@ -119,7 +125,11 @@ fn six_rules_at_one_line_and_the_file_are_one_fix_everywhere() {
     // The ticket: one, listing all seven rules and their citations.
     let t = tickets(&reviewed);
     assert_eq!(t.len() - 1, 1, "one ticket: {t:?}");
-    assert_eq!(t[0][5], v::H_FIX_ID, "the ticket column is the Fix id");
+    // A ticket is one Task (#690): it carries the Task id, then the Fix ids it covers. This Task
+    // is the one Fix, so both name it.
+    assert_eq!(t[0][5], v::H_TASK_ID, "the ticket's own id is the Task id");
+    assert_eq!(t[0][6], v::H_FIX_IDS, "the ticket names its Fixes");
+    assert_eq!(t[1][5], t[1][6], "a Task of one Fix has that Fix's id");
     let description = &t[1][col(&t, "Description")];
     for rule in RULES_AT_LINE.iter().chain(&[FILE_RULE]) {
         assert!(
@@ -304,6 +314,7 @@ fn a_fix_decision_writes_one_record_per_member_and_the_merge_gate_accepts_it() {
 
     let store = DecisionStore::new();
     let req = NewDecisionReq {
+        ruling_scope: None,
         key: node_id.clone(),
         scope: Scope::Node(node_id.clone()),
         state: DecisionState::Confirmed,
@@ -351,7 +362,7 @@ fn a_fix_decision_writes_one_record_per_member_and_the_merge_gate_accepts_it() {
 // ---- the release gate's one-fix-per-row check ------------------------------------------------
 
 fn released_secret_entries() -> std::collections::BTreeMap<String, Vec<u8>> {
-    let reviewed = reviewed_of(&secret_report(), &[]);
+    let reviewed = reviewed_for_release(&secret_report());
     released_entries(&reviewed, &options())
 }
 
@@ -375,10 +386,10 @@ fn every_open_row_has_a_fix_and_every_fix_member_exists() {
 
     // A row naming a Fix that is not in the list is refused.
     let mut tampered = entries.clone();
-    let mut findings = json_of(&entries, "findings.json");
+    let mut findings = json_of(&entries, "json/inspection.json");
     findings["findings"][0]["fix_id"] = serde_json::json!("not-a-fix");
     tampered.insert(
-        "findings.json".into(),
+        "json/inspection.json".into(),
         serde_json::to_vec(&findings).unwrap(),
     );
     let problems = crate::release_gate::fix_archive_problems(&tampered);
@@ -388,10 +399,10 @@ fn every_open_row_has_a_fix_and_every_fix_member_exists() {
     );
 
     // A row of a rule group with no Fix id is refused.
-    let mut findings = json_of(&entries, "findings.json");
+    let mut findings = json_of(&entries, "json/inspection.json");
     findings["findings"][0]["fix_id"] = serde_json::json!("");
     tampered.insert(
-        "findings.json".into(),
+        "json/inspection.json".into(),
         serde_json::to_vec(&findings).unwrap(),
     );
     let problems = crate::release_gate::fix_archive_problems(&tampered);
@@ -401,10 +412,10 @@ fn every_open_row_has_a_fix_and_every_fix_member_exists() {
     );
 
     // A Fix naming a rule group the tree does not have is refused.
-    let mut findings = json_of(&entries, "findings.json");
+    let mut findings = json_of(&entries, "json/inspection.json");
     findings["fixes"][0]["members"] = serde_json::json!(["sub:nowhere/0"]);
     tampered.insert(
-        "findings.json".into(),
+        "json/inspection.json".into(),
         serde_json::to_vec(&findings).unwrap(),
     );
     let problems = crate::release_gate::fix_archive_problems(&tampered);
@@ -452,7 +463,7 @@ fn tickets_equal_plan_rows_equal_fixes_with_open_places() {
 
 #[test]
 fn escalation_entries_equal_slots_and_top_three_fix_ids_are_distinct() {
-    let reviewed = reviewed_of(&secret_report(), &[]);
+    let reviewed = reviewed_for_release(&secret_report());
     let package = package_of(&reviewed, &options());
     let clean =
         crate::release_gate::fix_report_problems(&package.report_json, &package.findings_export);

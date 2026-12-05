@@ -151,6 +151,14 @@ pub(crate) async fn onboard_scan(
         return Json(r);
     }
 
+    // A project being deleted with all its data starts nothing.
+    if let Some(why) = state
+        .projects
+        .active()
+        .and_then(|p| state.source_ops.deleting_refusal(&p.id))
+    {
+        return Json(client_lock_blocked_report(&repos, why));
+    }
     // Local-first: scan reads the repos' local working trees, not GitHub. No token needed.
     // While it reads them, deleting that source is refused rather than raced (see `onboard_audit`).
     let _scan_claim = state
@@ -168,7 +176,23 @@ pub(crate) async fn onboard_scan(
         // report would show as a successful scan that found nothing.
         return Json(client_lock_blocked_report(&repos, why));
     }
-    let mut report = crate::onboard::scan_repos(&sources, notes).await;
+    // An unusable list refuses the scan with its reason: it must never run on zero files.
+    let scope = match crate::onboard::scope::ScanScope::of_project(state.projects.active().as_ref())
+    {
+        Ok(scope) => scope,
+        Err(why) => {
+            return Json(client_lock_blocked_report(
+                &repos,
+                format!("Cannot start: Excluded by agreement in the inspection settings cannot be used: {why}."),
+            ));
+        }
+    };
+    // A file over the 1 MB file size limit that Excluded by agreement does not name is not read
+    // for the inspection; it is a warning in the report notes, never a refusal.
+    let (_, file_warnings) = crate::onboard::scope::start_checks(&sources, &scope).await;
+    let mut notes = notes;
+    notes.extend(file_warnings);
+    let mut report = crate::onboard::scan_repos(&sources, notes, &scope).await;
     for (spec, why) in &unresolved {
         report.note_repo_not_inspected(spec, why, &[], None);
     }
@@ -187,7 +211,7 @@ pub(crate) async fn onboard_scan(
 /// `repos` means PROJECT-LEVEL (scanned against every repo); a non-empty `repos` scopes the
 /// rule to just those repos. The UI sends each repo's selections plus the project-level set,
 /// and the audit scopes each repo to the rules that apply to it.
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct AuditRuleReq {
     #[serde(default)]
     pub(crate) id: String,
@@ -199,7 +223,7 @@ pub(crate) struct AuditRuleReq {
     pub(crate) repos: Vec<String>,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct AuditReq {
     /// Go ahead when some repos have no local clone; the report then lists them as not
     /// inspected and the release gate refuses to package it. Without it the audit is refused
@@ -375,6 +399,24 @@ pub async fn split_scannable_rules_from(
     (scannable, excluded, preview, set, load_failures)
 }
 
+/// Item 4: the corpus loads outside a scan run (export citations, rule proposals, drift views,
+/// the alternatives rerun) cannot fail a run, but they must not drop a rule file silently either:
+/// each failure is logged at error level with the file and the parser's reason. A scan run itself
+/// records the same failures through [`record_corpus_load_failures`].
+pub fn log_corpus_load_errors(
+    site: &str,
+    errors: &[(std::path::PathBuf, camerata_rules::RulesError)],
+) {
+    for (path, error) in errors {
+        tracing::error!(
+            site,
+            path = %path.display(),
+            error = %error,
+            "a rule file did not load and is missing here",
+        );
+    }
+}
+
 /// W13 — ONE rule file the corpus loader could not parse, kept rather than discarded.
 ///
 /// The three fields are deliberately split by AUDIENCE, because conflating them is how this
@@ -471,7 +513,7 @@ pub const FIREBASE_SCOPE_COVERAGE_TOOL: &str = "firebase-scope";
 /// What "Firebase coverage" means in a report (client voice, no dashes): the honest scope of the
 /// Firebase rules, so a reader never mistakes a clean Firebase section for coverage of Dart client
 /// logic or of rules that live only in the console.
-pub const FIREBASE_SCOPE_SENTENCE: &str = "Firebase coverage in this inspection is the security rules files in the repository (Cloud Firestore, Cloud Storage and Realtime Database), the Firebase project configuration and Cloud Functions written in JavaScript or TypeScript. Dart and Flutter client code was read for committed secrets and by the advisory review, but it was not parsed structurally and no Flutter specific rule was applied. Rules and settings that exist only in the Firebase console are not visible to a repository inspection.";
+pub const FIREBASE_SCOPE_SENTENCE: &str = "Firebase coverage in this inspection is the security rules files in the repo (Cloud Firestore, Cloud Storage and Realtime Database), the Firebase project configuration and Cloud Functions written in JavaScript or TypeScript. Dart and Flutter client code was read for committed secrets and by the advisory review, but it was not parsed structurally and no Flutter specific rule was applied. Rules and settings that exist only in the Firebase console are not visible to a repo inspection.";
 
 /// W13 — route a scan's corpus-load failures to the four places built for exactly this, so a
 /// rule that never parsed can no longer disappear.

@@ -11,9 +11,12 @@ async fn body_json(resp: Response) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+mod chat_ask_finding;
 mod credentials_engagement;
 mod exports_context;
 mod lint_merge_severity;
+mod old_project_defaults;
+mod rule_snapshot_export;
 mod runs_feedback;
 mod scan_dedup_ci;
 mod settings_projects;
@@ -41,6 +44,7 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),
         recommendations_by_repo: Vec::new(),
+        conventions: Vec::new(),
         patterns_across_services: Default::default(),
         volume_by_repo: Default::default(),
         repos: vec!["owner/repo".to_string()],

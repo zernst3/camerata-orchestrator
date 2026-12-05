@@ -466,8 +466,138 @@ pub fn CredentialsSettings() -> Element {
             // ── Chat backend (CLI ⟷ API, chatbox only) ────────────────────
             ChatBackendSettings {}
 
+            // ── Chat input limit (per question, #454) ─────────────────────
+            ChatInputCapSettings {}
+
             // ── Bombe animation settings ──────────────────────────────────
             BombeSettings {}
+        }
+    }
+}
+
+// ── ChatInputCapSettings (#454) ──────────────────────────────────────────────
+
+/// The subset of `GET /api/settings` the chat input limit field reads.
+#[derive(Clone, PartialEq, serde::Deserialize)]
+struct ChatInputCapView {
+    #[serde(default)]
+    chat_input_token_cap: u64,
+    #[serde(default)]
+    chat_input_token_cap_default: u64,
+}
+
+async fn fetch_chat_input_cap() -> Option<ChatInputCapView> {
+    reqwest::get(format!("{}/api/settings", crate::bff_base()))
+        .await
+        .ok()?
+        .json::<ChatInputCapView>()
+        .await
+        .ok()
+}
+
+/// Save the limit via `POST /api/settings/chat-input-cap` (`None` restores the default). Returns
+/// the limit now in effect.
+async fn save_chat_input_cap(tokens: Option<u64>) -> Option<u64> {
+    let resp = reqwest::Client::new()
+        .post(format!("{}/api/settings/chat-input-cap", crate::bff_base()))
+        .json(&serde_json::json!({ "tokens": tokens }))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.json::<serde_json::Value>().await.ok()?["tokens"].as_u64()
+}
+
+/// What the typed limit means: a whole number of tokens, blank to restore the default, anything
+/// else refused with the reason.
+pub(crate) fn parse_chat_input_cap(typed: &str) -> Result<Option<u64>, String> {
+    let t = typed.trim().replace(',', "");
+    if t.is_empty() {
+        return Ok(None);
+    }
+    match t.parse::<u64>() {
+        Ok(0) | Err(_) => Err(
+            "Type a whole number of tokens above 0, or leave it blank for the default.".to_string(),
+        ),
+        Ok(n) => Ok(Some(n)),
+    }
+}
+
+/// The chat's per-question input limit (#454): the most tokens one question may send to the
+/// model, the guides, the project's layers, the focused row and the earlier turns together. Over
+/// it the chat refuses before calling the model and says by how much.
+#[component]
+fn ChatInputCapSettings() -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let mut view_res = use_resource(fetch_chat_input_cap);
+    let mut typed = use_signal(String::new);
+    let mut saving = use_signal(|| false);
+    let snapshot = view_res.read().clone();
+    let (now, default) = match snapshot {
+        Some(Some(v)) => (Some(v.chat_input_token_cap), v.chat_input_token_cap_default),
+        _ => (None, 0),
+    };
+    rsx! {
+        div { class: "credentials-field-section",
+            div { class: "credentials-field-header",
+                label { class: "credentials-label", r#for: "chat-input-cap", "Chat input limit" }
+            }
+            p { class: "credentials-intro",
+                "The most tokens one chat question may send to the model: the guides, the open project's context, the row asked about and the earlier turns together. Over it, the chat sends nothing and says by how much. Start a new chat or ask about less at once, or raise the limit here."
+            }
+            match now {
+                None => rsx! { p { class: "ink-soft", "Loading\u{2026}" } },
+                Some(n) => rsx! {
+                    p { class: "ink-soft",
+                        "Now: {n} tokens per question. Built-in default: {default}."
+                    }
+                },
+            }
+            div { class: "credentials-input-row",
+                input {
+                    id: "chat-input-cap",
+                    class: "credentials-input",
+                    r#type: "text",
+                    inputmode: "numeric",
+                    placeholder: "Tokens per question (blank for the default)",
+                    value: "{typed}",
+                    oninput: move |e| typed.set(e.value()),
+                }
+                button {
+                    class: "credentials-save-btn btn-primary",
+                    disabled: saving(),
+                    onclick: move |_| {
+                        match parse_chat_input_cap(&typed()) {
+                            Err(why) => push_toast(toasts, ToastKind::Error, why),
+                            Ok(tokens) => {
+                                saving.set(true);
+                                spawn(async move {
+                                    match save_chat_input_cap(tokens).await {
+                                        Some(n) => {
+                                            push_toast(
+                                                toasts,
+                                                ToastKind::Info,
+                                                format!("Chat input limit set to {n} tokens per question."),
+                                            );
+                                            typed.set(String::new());
+                                            view_res.restart();
+                                        }
+                                        None => push_toast(
+                                            toasts,
+                                            ToastKind::Error,
+                                            "Could not update the chat input limit.".to_string(),
+                                        ),
+                                    }
+                                    saving.set(false);
+                                });
+                            }
+                        }
+                    },
+                    "Save"
+                }
+            }
         }
     }
 }
@@ -1473,6 +1603,18 @@ mod tests {
         use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
         rsx! {
             ChatBackendSettings {}
+        }
+    }
+
+    /// #454: the chat input limit field takes a whole number (commas allowed), blank for the
+    /// default, and refuses anything else with the reason.
+    #[test]
+    fn the_chat_input_limit_field_reads_a_whole_number_or_blank() {
+        assert_eq!(super::parse_chat_input_cap("250,000"), Ok(Some(250_000)));
+        assert_eq!(super::parse_chat_input_cap("  "), Ok(None));
+        for bad in ["0", "-5", "lots", "1.5"] {
+            let why = super::parse_chat_input_cap(bad).expect_err(bad);
+            assert!(why.contains("whole number of tokens"), "{why}");
         }
     }
 

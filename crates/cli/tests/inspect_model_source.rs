@@ -27,15 +27,26 @@ const ENV_MODEL: &str = "env-picked-model";
 
 struct Recorder {
     requested: Arc<Mutex<Vec<String>>>,
+    calibration_calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[async_trait]
 impl LlmPort for Recorder {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.requested.lock().unwrap().push(req.model.clone());
+        let (kind, _, _) = camerata_server::run_store::journal::classify(&req);
+        if kind == camerata_server::run_store::PartKind::Calibration {
+            self.calibration_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text: camerata_server::ai_audit::group_review::stand_in_reply(req.system.as_deref(), &req.prompt)
                 .unwrap_or_else(|| r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#.to_string()),
             model: req.model.clone(),
@@ -54,6 +65,10 @@ impl LlmPort for Recorder {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -105,6 +120,7 @@ fn args(
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -116,16 +132,17 @@ fn args(
         run_client_tooling: false,
         consensus: false,
         finder: Default::default(),
+        exclude: Vec::new(),
     }
 }
 
-/// Runs the pipeline with every removed variable set; returns the models the requests named and
-/// the manifest's recorded models.
+/// Runs the pipeline with every removed variable set; returns the models the requests named, the
+/// manifest, and how many calibration calls were made.
 async fn run(
     model: Option<&str>,
     calibration_model: Option<&str>,
     fix_model: Option<&str>,
-) -> Option<(Vec<String>, serde_json::Value)> {
+) -> Option<(Vec<String>, serde_json::Value, usize)> {
     if !camerata_test_env::typst_on_path_for("inspect_model_source") {
         return None;
     }
@@ -141,8 +158,10 @@ async fn run(
     let out = tempfile::tempdir().unwrap();
     let export = out.path().join("inspect.zip");
     let requested = Arc::new(Mutex::new(Vec::new()));
+    let calibration_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let llm = Recorder {
         requested: requested.clone(),
+        calibration_calls: calibration_calls.clone(),
     };
     run_inspect_pipeline_with(
         args(repo.path(), &export, model, calibration_model, fix_model),
@@ -152,6 +171,7 @@ async fn run(
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|_| {},
+            tools: None,
         },
     )
     .await
@@ -166,19 +186,23 @@ async fn run(
         .unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
     let models = requested.lock().unwrap().clone();
-    Some((models, manifest))
+    Some((
+        models,
+        manifest,
+        calibration_calls.load(std::sync::atomic::Ordering::SeqCst),
+    ))
 }
 
 /// No flags: the built-in default runs everywhere, whatever the environment says.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn with_no_flags_the_built_in_default_runs_and_the_environment_is_ignored() {
-    let Some((requested, manifest)) = run(None, None, None).await else {
+    let Some((requested, manifest, calibration_calls)) = run(None, None, None).await else {
         return;
     };
     assert!(!requested.is_empty(), "the scan called the scripted model");
     // The scan, the fix stage and the clone judge keep their defaults; the two reviewers have
-    // defaults of their own (stage 1 on Opus 5.5, stage 2 on Fable 5.2).
+    // defaults of their own (stage 1 on Opus 5.5, stage 2 on Opus 5.5).
     let allowed = [
         camerata_server::llm::DEFAULT_MODEL.to_string(),
         camerata_api_types::project::FIX_STAGE_HAIKU_MODEL.to_string(),
@@ -200,6 +224,18 @@ async fn with_no_flags_the_built_in_default_runs_and_the_environment_is_ignored(
         "the export records the model that ran: {}",
         manifest["inspection"]
     );
+    // The scripted scan reports no problem, so calibration has nothing to rate and asks no model:
+    // the export then names no calibration model (#568: only a model that ran is named).
+    assert_eq!(calibration_calls, 0, "calibration asked no model");
+    assert!(
+        manifest["inspection"]["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["role"] != "calibration"),
+        "no calibration model is named when calibration made no call: {}",
+        manifest["inspection"]
+    );
 }
 
 /// Explicit flags are the only way to change a model: every request names a flag's model or a
@@ -207,7 +243,7 @@ async fn with_no_flags_the_built_in_default_runs_and_the_environment_is_ignored(
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn explicit_flags_are_the_only_source_and_the_export_records_them() {
-    let Some((requested, manifest)) = run(
+    let Some((requested, manifest, _)) = run(
         Some("claude-opus-5-5"),
         Some("claude-haiku-5-5"),
         Some("claude-sonnet-5-5"),

@@ -1,0 +1,388 @@
+//! The focused context of ONE finding for the chat (#454): what the reviewer asks about when they
+//! press "Ask about this finding" on a row.
+//!
+//! The review chat context ([`crate::chat_review_context`]) is a capped summary of the whole
+//! inspection. This is the opposite: everything about one row, read from the SAME sealed and
+//! overlaid report the review screen and the exports read ([`crate::edits::routes::review_of`]):
+//!
+//! 1. the rule's full text: its directive, why, enforcement kind, options and sources;
+//! 2. the evidence and the suggested fix;
+//! 3. why the row is held (the release gate's own holds);
+//! 4. the group reviewer's columns and the stage 2 verdict (the review context's own row block);
+//! 5. a possible duplicate, the row it was merged into and the rows merged into it;
+//! 6. the earlier decisions on rows of the same rule;
+//! 7. a wide code window: the enclosing function or [`WINDOW_RADIUS`] lines either side,
+//!    whichever is larger, capped at [`WINDOW_CAP`] lines (owner answer 2026-11-30).
+//!
+//! # Repository reads
+//!
+//! The code is read from the project's own clone and nowhere else: the repo must be one of the
+//! project's repositories, and the path a plain relative path inside it ([`read_refusal`]; the
+//! reader then refuses anything that resolves outside the clone, a symlink out of it included).
+//! It is read only, and it goes through the model-input checkpoint
+//! ([`crate::onboard::redact::files_for_model_with`], redaction forced on) before it is part of
+//! any text, so a secret value in the file never reaches the model. A file the project's
+//! exclusion list names is not read. The whole focused text then passes the checkpoint again,
+//! forced on whatever the feature flag says, so nothing the reviewer typed into the review (an
+//! added finding's snippet, a decision's reason) reaches the model raw either.
+
+use std::collections::BTreeMap;
+
+use camerata_api_types::decisions::Decision;
+
+use crate::onboard::Finding;
+use crate::report_export::ReviewedReport;
+
+/// Lines either side of the cited line when no larger enclosing function is found.
+pub(crate) const WINDOW_RADIUS: usize = 80;
+/// The most lines the window holds.
+pub(crate) const WINDOW_CAP: usize = 400;
+/// The most earlier decisions listed.
+const MAX_EARLIER: usize = 20;
+
+/// A window of a file around the cited line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CodeWindow {
+    /// 1-based, inclusive.
+    pub start: usize,
+    pub end: usize,
+    /// Whether the window is the enclosing function.
+    pub function: bool,
+    /// The lines, numbered, the cited line marked with `>`.
+    pub text: String,
+}
+
+/// The wide window around `line` (1-based) of `source`: the enclosing function or
+/// [`WINDOW_RADIUS`] lines either side, whichever is larger, capped at [`WINDOW_CAP`] lines and
+/// kept around the cited line. Line 0 (a whole-file problem) is the top of the file. `None` when
+/// the line is past the end of the file (it changed since the inspection).
+pub(crate) fn wide_window(path: &str, source: &str, line: usize) -> Option<CodeWindow> {
+    let lines: Vec<&str> = source.lines().collect();
+    let total = lines.len();
+    if total == 0 || line > total {
+        return None;
+    }
+    let at = line.max(1);
+    let mut start = at.saturating_sub(WINDOW_RADIUS).max(1);
+    let mut end = (at + WINDOW_RADIUS).min(total);
+    let mut function = false;
+    if line > 0 {
+        if let Some(block) = camerata_checks::extract::enclosing::enclosing_block(path, source, at)
+        {
+            let is_fn = block.kind == camerata_checks::extract::enclosing::BlockKind::Function;
+            if is_fn && block.end_line - block.start_line > end - start {
+                start = block.start_line;
+                end = block.end_line.min(total);
+                function = true;
+            }
+        }
+    }
+    if end - start + 1 > WINDOW_CAP {
+        // Keep the cited line inside, as near the middle as the bounds allow.
+        let mut from = at.saturating_sub(WINDOW_CAP / 2).max(start);
+        let mut to = from + WINDOW_CAP - 1;
+        if to > end {
+            to = end;
+            from = to + 1 - WINDOW_CAP;
+        }
+        start = from;
+        end = to;
+    }
+    let mut text = String::new();
+    for n in start..=end {
+        let marker = if n == line { ">" } else { " " };
+        text.push_str(&format!("{marker} {n}: {}\n", lines[n - 1]));
+    }
+    Some(CodeWindow {
+        start,
+        end,
+        function,
+        text,
+    })
+}
+
+/// Why a repository read is refused, or `None` when it may go ahead: the repo must be one of the
+/// project's, and the path a plain relative path (no root, no drive, no `..`, no NUL). A `:`
+/// elsewhere in the path is allowed.
+pub(crate) fn read_refusal(
+    project_repos: &[String],
+    repo: &str,
+    path: &str,
+) -> Option<&'static str> {
+    if !project_repos.iter().any(|r| r == repo) {
+        return Some("not_in_project");
+    }
+    // A `:` is an ordinary file-name character inside a relative path; only a drive prefix
+    // (`C:`) makes the path a root. The reader's jail still resolves the path inside the clone.
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let plain = !path.is_empty()
+        && !path.contains('\0')
+        && !path.starts_with('/')
+        && !path.starts_with('\\')
+        && !drive
+        && path
+            .split(['/', '\\'])
+            .all(|part| part != ".." && part != ".");
+    (!plain).then_some("outside_the_clone")
+}
+
+fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -> String {
+    let Some(rule) = rule else {
+        return format!(
+            "Rule {rule_id}: its text is not in the rule corpus (a model-named or tool rule). \
+             Say so if the question needs it.\n"
+        );
+    };
+    let mut out = format!(
+        "Rule {}: {}\nKind (how it is enforced): {}\nDirective: {}\n",
+        rule.id.0,
+        rule.title,
+        rule.enforcement.as_str(),
+        rule.summary.trim()
+    );
+    if let Some(q) = rule
+        .decision_question
+        .as_deref()
+        .filter(|q| !q.trim().is_empty())
+    {
+        out.push_str(&format!("Question it frames: {}\n", q.trim()));
+    }
+    if let Some(why) = rule
+        .decision_why
+        .as_deref()
+        .filter(|w| !w.trim().is_empty())
+    {
+        out.push_str(&format!("Why: {}\n", why.trim()));
+    }
+    if !rule.options.is_empty() {
+        out.push_str("Options:\n");
+        for o in &rule.options {
+            let default = if rule.default_option.as_deref() == Some(o.id.as_str()) {
+                " (the default)"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "  - {}{default}: {} Why: {}\n",
+                o.label,
+                o.directive.trim(),
+                o.why.trim()
+            ));
+        }
+    }
+    if !rule.sources.is_empty() {
+        out.push_str("Sources:\n");
+        for s in &rule.sources {
+            out.push_str(&format!("  - {} {}\n", s.title, s.url));
+        }
+    }
+    out
+}
+
+/// The focused context of the row with site key `key`, or `None` when the report has no such row.
+/// `rule` is the row's rule from the corpus, `decisions` every live decision record of the
+/// project, `window` the code around the cited line. The text is NOT redacted here: the route
+/// passes all of it through the model-input checkpoint ([`finding_route`]).
+pub(crate) fn focused_context(
+    reviewed: &ReviewedReport,
+    key: &str,
+    rule: Option<&camerata_rules::Rule>,
+    decisions: &[Decision],
+    window: Option<&CodeWindow>,
+) -> Option<String> {
+    let findings = &reviewed.report().findings;
+    let f: &Finding = findings.iter().find(|f| f.site_key == key)?;
+    let holds = crate::chat_review_context::holds_by_key(reviewed);
+    let mut out = String::new();
+    out.push_str(&rule_section(&f.rule_id, rule));
+    out.push_str("\nThe row, as the review screen shows it:\n");
+    out.push_str(&crate::chat_review_context::row_block(f, &holds, None));
+    out.push_str(&format!(
+        "\nEvidence (the code the finding cites): {}\nExplanation: {}\n",
+        f.snippet.trim(),
+        f.detail.trim()
+    ));
+    match f
+        .fix_specific
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(fix) => out.push_str(&format!("Suggested fix: {fix}\n")),
+        None => out.push_str("Suggested fix: none recorded.\n"),
+    }
+    match holds.get(key) {
+        Some(reasons) if !reasons.is_empty() => {
+            out.push_str("Why it is held:\n");
+            for (reason, detail) in reasons {
+                if detail.is_empty() {
+                    out.push_str(&format!("  - {}\n", reason.phrase()));
+                } else {
+                    out.push_str(&format!("  - {}: {detail}\n", reason.phrase()));
+                }
+            }
+        }
+        _ => out.push_str("Why it is held: it is not held.\n"),
+    }
+    let merged_here: Vec<&Finding> = findings
+        .iter()
+        .filter(|o| crate::report_export::overlay::merged_target(o) == Some(key))
+        .collect();
+    if !merged_here.is_empty() {
+        out.push_str("Rows merged into this one:\n");
+        for o in merged_here {
+            out.push_str(&format!("  - {} at {}:{}\n", o.rule_id, o.path, o.line));
+        }
+    }
+    let rule_of: BTreeMap<&str, &str> = findings
+        .iter()
+        .map(|o| (o.site_key.as_str(), o.rule_id.as_str()))
+        .collect();
+    let earlier: Vec<&Decision> = decisions
+        .iter()
+        .filter(|d| d.is_active() && d.key != key)
+        .filter(|d| rule_of.get(d.key.as_str()) == Some(&f.rule_id.as_str()))
+        .take(MAX_EARLIER)
+        .collect();
+    if earlier.is_empty() {
+        out.push_str("Earlier decisions on this rule: none.\n");
+    } else {
+        out.push_str("Earlier decisions on this rule (another row each):\n");
+        for d in earlier {
+            let at = findings
+                .iter()
+                .find(|o| o.site_key == d.key)
+                .map(|o| format!("{}:{}", o.path, o.line))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "  - {at}: {:?}, reason: {}\n",
+                d.state,
+                d.reason.trim()
+            ));
+        }
+    }
+    match window {
+        Some(w) => out.push_str(&format!(
+            "\nThe code, lines {} to {} of {} ({}):\n{}",
+            w.start,
+            w.end,
+            f.path,
+            if w.function {
+                "the enclosing function"
+            } else {
+                "around the cited line"
+            },
+            w.text
+        )),
+        None => out.push_str(
+            "\nThe code could not be read from the project's clone (the file moved, is excluded \
+             or the clone is gone). Say so if the question needs it.\n",
+        ),
+    }
+    Some(out)
+}
+
+/// `?key=` of the route: the site key of the row asked about.
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct FindingQuery {
+    pub key: String,
+}
+
+/// What the route answers.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct FocusedFinding {
+    pub key: String,
+    /// The focused context, for the chat's focused-finding layer.
+    pub text: String,
+    /// Whether the code window was read from the clone.
+    pub code_read: bool,
+}
+
+/// `GET /api/projects/:id/chat/finding?key=<site key>`: the focused context of one row of the
+/// project's latest inspection. Reads only the project's own clone, redacted.
+pub(crate) async fn finding_route(
+    axum::extract::State(state): axum::extract::State<crate::AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<FindingQuery>,
+) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    let refuse = |status: StatusCode, code: &str, message: &str| {
+        (
+            status,
+            axum::Json(serde_json::json!({ "ok": false, "code": code, "message": message })),
+        )
+            .into_response()
+    };
+    let Some(project) = state.projects.get(&id) else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "no_such_project",
+            "There is no such project.",
+        );
+    };
+    let Some(latest) = state.inspections.latest(&id) else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "no_inspection",
+            "The project has no inspection yet.",
+        );
+    };
+    let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &latest);
+    let Some(f) = reviewed
+        .report()
+        .findings
+        .iter()
+        .find(|f| f.site_key == q.key)
+        .cloned()
+    else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "no_such_row",
+            "The latest inspection has no such row.",
+        );
+    };
+    // The clone only, read only, through the model-input checkpoint (`source_of` redacts).
+    let window = match read_refusal(&project.repos, &f.repo, &f.path) {
+        Some(_) => None,
+        None => crate::edits::routes::source_of(&state, &id, &f.repo, &f.path)
+            .await
+            .into_iter()
+            .next()
+            .and_then(|(path, text)| {
+                // The checkpoint again, with redaction forced on whatever the feature flag says:
+                // the chat never sends raw code (idempotent on already redacted text).
+                let checked = crate::onboard::redact::files_for_model_with(&[(path, text)], true);
+                let (_, text) = checked.into_iter().next()?;
+                wide_window(&f.path, &text, f.line)
+            }),
+    };
+    let corpus = crate::routes::load_review_corpus_strict(&state, &id, Some(latest.id.as_str()))
+        .await
+        .ok();
+    let rule = corpus.as_ref().and_then(|c| c.get_by_id(&f.rule_id));
+    let decisions = state.decisions.active(&id);
+    let Some(text) = focused_context(&reviewed, &q.key, rule, &decisions, window.as_ref()) else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "no_such_row",
+            "The latest inspection has no such row.",
+        );
+    };
+    // The WHOLE focused text goes through the model-input checkpoint with redaction forced on,
+    // whatever the feature flag says: the row's text, evidence and fix, earlier decision reasons
+    // and merged rows come from the overlay applied after the seal (a reviewer-added finding's
+    // snippet and a decision's reason are stored as typed), and the code window. Idempotent on
+    // text already redacted.
+    let text = crate::onboard::redact::redact_visible(&text).into_owned();
+    axum::Json(FocusedFinding {
+        key: q.key,
+        text,
+        code_read: window.is_some(),
+    })
+    .into_response()
+}
+
+#[cfg(test)]
+mod tests;

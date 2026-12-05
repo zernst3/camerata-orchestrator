@@ -502,6 +502,11 @@ struct Seeding {
     store_dir: PathBuf,
     fixture: Fixture,
     project_id: String,
+    /// The rules the seeded inspection is kept with, as a scan's run keeps the rules it loaded
+    /// (#560): the bundled library, read once when the seed starts. The review screens, the
+    /// decision routes and the release gate read them from the inspection, never from the live
+    /// library.
+    rules: camerata_rules::RuleSet,
 }
 
 impl Seeding {
@@ -513,10 +518,20 @@ impl Seeding {
             store_dir,
             fixture,
             project_id: String::new(),
+            rules: camerata_rules::RuleSet::default(),
         }
     }
 
     async fn run(mut self, variant: Variant) -> Result<Seeded, SeedError> {
+        let (rules, errors) =
+            camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+        if !errors.is_empty() || rules.is_empty() {
+            return Err(SeedError::Store(format!(
+                "the bundled rule library did not load ({} rule files did not read)",
+                errors.len()
+            )));
+        }
+        self.rules = rules;
         let project = self
             .state
             .projects()
@@ -637,6 +652,11 @@ impl Seeding {
             .inspections()
             .append(entry)
             .map_err(|e| SeedError::Store(format!("cannot save the inspection: {e}")))?;
+        // Kept with the rules it ran with, as a scan's inspection is (#560).
+        self.state
+            .inspections()
+            .attach_rule_snapshot(&self.project_id, &self.rules)
+            .map_err(|e| SeedError::Store(format!("cannot keep the inspection's rules: {e}")))?;
         Ok(RunWritten {
             run_id: entry.id,
             keys,
@@ -778,6 +798,8 @@ impl Seeding {
                 escalated: false,
                 over_budget_reason: None,
                 why: c.why.clone(),
+                held: false,
+                lane: Default::default(),
             });
         }
         let mut budget = EscalationBudget::compute(
@@ -821,10 +843,15 @@ impl Seeding {
             },
             by_reason,
             over_budget_by_reason: over_by_reason,
+            over_budget_held: crate::scan_ledger::EscalationBlock::held_over_budget_rows(
+                candidates.iter(),
+                &EscalationReason::default_over_budget_set(),
+            ),
             over_budget_reasons: EscalationReason::default_over_budget_set()
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect(),
+            over_budget_set_recorded: true,
             unplaced: Vec::new(),
             rules_reviewed: tree
                 .nodes
@@ -844,7 +871,7 @@ impl Seeding {
                 .iter_mut()
                 .find(|n| n.level == NodeLevel::Subgroup && n.members.contains(&key))
                 .ok_or_else(|| {
-                    SeedError::Fixture(format!("{} is in no sub-group", s.subgroup_of))
+                    SeedError::Fixture(format!("{} is in no rule group", s.subgroup_of))
                 })?;
             node.summary = Some(s.text.clone());
         }
@@ -854,7 +881,7 @@ impl Seeding {
                 .nodes
                 .iter_mut()
                 .find(|n| n.level == NodeLevel::Subgroup && n.members.contains(&key))
-                .ok_or_else(|| SeedError::Fixture(format!("{} is in no sub-group", o.site)))?;
+                .ok_or_else(|| SeedError::Fixture(format!("{} is in no rule group", o.site)))?;
             node.outliers.push(Outlier {
                 key,
                 reason: o.reason,
@@ -972,6 +999,7 @@ impl Seeding {
             }
         };
         let req = NewDecisionReq {
+            ruling_scope: None,
             scope,
             key,
             state: d.state.clone(),

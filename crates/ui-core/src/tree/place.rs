@@ -118,12 +118,12 @@ pub struct PlaceTicks {
 impl PlaceTicks {
     /// Whether the carried rule would be covered by the next place decision.
     pub fn is_ticked(&self, rule: &CarriedRuleView) -> bool {
-        rule.held.is_none() && !self.unticked.contains(&rule.site_key)
+        rule.held.is_none() && !rule.needs_own_decision && !self.unticked.contains(&rule.site_key)
     }
 
     /// Tick or untick a carried rule. A held rule cannot be ticked: returns false.
     pub fn toggle(&mut self, rule: &CarriedRuleView) -> bool {
-        if rule.held.is_some() {
+        if rule.held.is_some() || rule.needs_own_decision {
             return false;
         }
         if !self.unticked.remove(&rule.site_key) {
@@ -152,13 +152,21 @@ pub fn place_plan(
         written: Vec::new(),
         left_out: Vec::new(),
         excluded_unticked: Vec::new(),
+        covers_needing_decision: 0,
         carried_elsewhere: 0,
+        ruling_scope: None,
+        decided_alone: Vec::new(),
+        by_name: None,
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {
         key: &'a str,
         rule: PlanRule,
         held: Option<camerata_api_types::review_view::HoldReason>,
+        /// The gate needs a decision on the row by name: a place decision leaves it alone.
+        needs_own: bool,
+        /// The reviewer decided the row on the row itself: a place decision never changes it.
+        decided_alone: bool,
         decision: Option<&'a DecisionState>,
         carried: bool,
     }
@@ -170,6 +178,8 @@ pub fn place_plan(
             kind: kind_tag(carrier.kind.as_ref()),
         },
         held: carrier.held,
+        needs_own: carrier.needs_own_decision,
+        decided_alone: carrier.decided_alone,
         decision: carrier.decision.as_ref().map(|d| &d.state),
         carried: false,
     }];
@@ -181,6 +191,8 @@ pub fn place_plan(
             kind: kind_tag(c.kind.as_ref()),
         },
         held: c.held,
+        needs_own: c.needs_own_decision,
+        decided_alone: c.decided_alone,
         decision: c.decision.as_ref().map(|d| &d.state),
         carried: true,
     }));
@@ -190,6 +202,15 @@ pub fn place_plan(
             plan.excluded_held.push(key);
             plan.left_out
                 .push((m.rule, LeftOutWhy::Held(hold.phrase().to_string())));
+        } else if m.decided_alone && !m.needs_own {
+            plan.decided_alone.push(key);
+            plan.left_out.push((m.rule, LeftOutWhy::KeptOwn));
+        } else if m.needs_own {
+            plan.excluded_held.push(key);
+            plan.left_out.push((
+                m.rule,
+                LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string()),
+            ));
         } else if matches!(m.decision, Some(DecisionState::MergedInto(_))) {
             plan.excluded_merged.push(key);
             plan.left_out.push((m.rule, LeftOutWhy::Merged));
@@ -205,6 +226,194 @@ pub fn place_plan(
         }
     }
     plan
+}
+
+/// Whether a carried rule is rated High or Critical: a ruling on the whole place may not close it.
+fn is_high_or_critical(rule: &CarriedRuleView) -> bool {
+    camerata_api_types::decisions::whole_place_blocked(&rule.severity)
+}
+
+/// The plan for a ruling at the place `carrier` heads, with what the ruling is about.
+///
+/// For a closing state (False positive, Ignored) a ruling is about ONE rule unless the reviewer
+/// chose, on purpose, "nothing is wrong at this place for any rule" (`whole_place`):
+///
+/// * `whole_place == false`: every carried rule starts unticked, so only the carrier's record is
+///   written and the other rules stay open (the request says `this_rule`);
+/// * `whole_place == true`: the reviewer's ticks apply, except that a carried rule rated High or
+///   Critical is left out whatever the ticks say (it needs a ruling by name); the request says
+///   `whole_place`.
+///
+/// Any other state (Confirm, tech debt) leaves nothing unremediated and keeps the old ticks and
+/// no scope.
+pub fn place_plan_ruling(
+    carrier: &SiteRow,
+    state: &DecisionState,
+    unticked: &BTreeSet<String>,
+    whole_place: bool,
+) -> BatchPlan {
+    use camerata_api_types::decisions::RulingScope;
+    if !state.is_closing() {
+        return place_plan(carrier, state, unticked);
+    }
+    let (effective, scope): (BTreeSet<String>, RulingScope) = if whole_place {
+        let mut left = unticked.clone();
+        left.extend(
+            carrier
+                .carries
+                .iter()
+                .filter(|c| is_high_or_critical(c))
+                .map(|c| c.site_key.clone()),
+        );
+        (left, RulingScope::WholePlace)
+    } else {
+        (
+            carrier.carries.iter().map(|c| c.site_key.clone()).collect(),
+            RulingScope::ThisRule,
+        )
+    };
+    let mut plan = place_plan(carrier, state, &effective);
+    plan.ruling_scope = Some(scope);
+    if scope == RulingScope::ThisRule {
+        rule_on_a_left_out_head_by_name(&mut plan, carrier);
+    }
+    plan
+}
+
+/// "Only this rule here" on a row a place decision leaves out (held, needing a decision of its
+/// own, or decided on the row itself; review round 2, item 5): the ruling is about exactly that
+/// row, so it is written on it by name, the ruling its hold needs. The plan then writes that row
+/// and nothing else. A merged row stays as it is: a merge is never overwritten.
+fn rule_on_a_left_out_head_by_name(plan: &mut BatchPlan, head: &SiteRow) {
+    let key = &head.site_key;
+    let left_out = plan.excluded_held.contains(key) || plan.decided_alone.contains(key);
+    if !left_out || !plan.keys.is_empty() {
+        return;
+    }
+    plan.excluded_held.retain(|k| k != key);
+    plan.decided_alone.retain(|k| k != key);
+    // The head is the first member the plan looked at, so its entry is the first one left out.
+    if let Some(at) = plan
+        .left_out
+        .iter()
+        .position(|(r, why)| r.rule_id == head.rule_id && !matches!(why, LeftOutWhy::Unticked))
+    {
+        let (rule, _) = plan.left_out.remove(at);
+        plan.written.push(rule);
+    }
+    plan.keys.push(key.clone());
+    plan.by_name = Some(key.clone());
+}
+
+/// Whether a ruling on the whole place may be made at a place whose head is rated `severity`.
+/// Owner ruling 2026-11-30 (#333): never when the row heading the place is High or Critical; each
+/// rule at that place is decided on its own. The head is the row the server's review view puts at
+/// the head of the place (the promoted row once the stored carrier is ruled out by name), the one
+/// the decision route checks and the package records. The ruling itself has one home,
+/// `camerata_api_types::decisions::whole_place_blocked`, which the server reads too.
+pub fn may_rule_whole_place(severity: &str) -> bool {
+    !camerata_api_types::decisions::whole_place_blocked(severity)
+}
+
+/// The one question a closing ruling at a place that carries other rules asks, or `None` when
+/// there is nothing to ask (a state that does not close, or a row that carries no rule).
+pub fn ruling_question(carrier: &SiteRow, state: &DecisionState) -> Option<RulingQuestion> {
+    if !state.is_closing() || carrier.carries.is_empty() {
+        return None;
+    }
+    let others = carrier.carries.len();
+    let offered = may_rule_whole_place(&carrier.severity);
+    let closable = 1 + carrier
+        .carries
+        .iter()
+        .filter(|c| !is_high_or_critical(c))
+        .count();
+    let kept = closable < others + 1;
+    Some(RulingQuestion {
+        heading: "What are you ruling out?".to_string(),
+        this_rule: format!(
+            "Only this rule here: \"{}\". The problem stays open under the other {others} {}.",
+            carrier.rule_id,
+            if others == 1 { "rule" } else { "rules" }
+        ),
+        whole_place: offered.then(|| {
+            if kept {
+                format!(
+                    "Nothing is wrong at this place, for any rule. This closes {closable} rules \
+                     here; a rule rated High or Critical stays open for its own ruling."
+                )
+            } else {
+                format!("Nothing is wrong at this place, for any rule. This closes all {closable} rules.")
+            }
+        }),
+        not_offered: (!offered).then(|| {
+            format!(
+                "A ruling on the whole place is not offered: {} is rated {}. Decide each rule \
+                 here on its own.",
+                carrier.rule_id,
+                carrier.severity.trim()
+            )
+        }),
+        whole_place_reason_label: "Why is this code not a problem at all?".to_string(),
+    })
+}
+
+/// The words of the ruling question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RulingQuestion {
+    pub heading: String,
+    pub this_rule: String,
+    /// The second answer, or `None` when it is not offered (a High or Critical carrier).
+    pub whole_place: Option<String>,
+    /// Why the second answer is not offered, when it is not.
+    pub not_offered: Option<String>,
+    /// The reason label once the second choice is picked.
+    pub whole_place_reason_label: String,
+}
+
+/// The question a closing ruling at a place asks, and the plan of the answer not picked now. The
+/// prompt's plan is always the plan of the answer picked. Shared by every lane that decides a
+/// place (the queue and the tree), so they ask the same question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RulingChoice {
+    pub question: RulingQuestion,
+    /// The plan of the answer that is not picked; `None` when there is no other answer.
+    pub other_plan: Option<BatchPlan>,
+    /// `true`: "nothing is wrong at this place, for any rule" is picked.
+    pub whole_place: bool,
+}
+
+impl RulingChoice {
+    /// Pick an answer: `plan` switches to that answer's plan. An answer that is not offered is
+    /// ignored.
+    pub fn pick(&mut self, plan: &mut BatchPlan, whole_place: bool) {
+        if self.whole_place == whole_place {
+            return;
+        }
+        if let Some(other) = self.other_plan.as_mut() {
+            std::mem::swap(plan, other);
+            self.whole_place = whole_place;
+        }
+    }
+}
+
+/// The plan a decision `state` at the place `carrier` heads starts with, and the ruling question
+/// when the state closes: "only this rule here" is picked first.
+pub fn place_ruling(
+    carrier: &SiteRow,
+    state: &DecisionState,
+    unticked: &BTreeSet<String>,
+) -> (BatchPlan, Option<RulingChoice>) {
+    let plan = place_plan_ruling(carrier, state, unticked, false);
+    let choice = ruling_question(carrier, state).map(|question| RulingChoice {
+        other_plan: question
+            .whole_place
+            .is_some()
+            .then(|| place_plan_ruling(carrier, state, unticked, true)),
+        question,
+        whole_place: false,
+    });
+    (plan, choice)
 }
 
 fn rule_text(r: &PlanRule) -> String {
@@ -234,11 +443,15 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
             list(&plan.written.iter().collect::<Vec<_>>())
         )
     };
+    if plan.by_name.is_some() {
+        s.push_str(" It is a ruling on that rule by name, the ruling its hold needs.");
+    }
     for (what, pick) in [
         ("held", 0usize),
         ("unticked", 1),
         ("merged", 2),
         ("already", 3),
+        ("kept", 4),
     ] {
         let rules: Vec<&PlanRule> = plan
             .left_out
@@ -250,6 +463,7 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
                         | (1, LeftOutWhy::Unticked)
                         | (2, LeftOutWhy::Merged)
                         | (3, LeftOutWhy::Already)
+                        | (4, LeftOutWhy::KeptOwn)
                 )
             })
             .map(|(r, _)| r)
@@ -272,9 +486,25 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
                     " Held and left out, each needs a ruling by name: {detail}."
                 ));
             }
-            "unticked" => s.push_str(&format!(" You unticked: {}.", list(&rules))),
+            "unticked" => s.push_str(&match plan.ruling_scope {
+                // #333: the reviewer unticked nothing; the ruling is about one rule.
+                Some(camerata_api_types::decisions::RulingScope::ThisRule) => format!(
+                    " Still open, each as a problem of its own: {}.",
+                    list(&rules)
+                ),
+                Some(camerata_api_types::decisions::RulingScope::WholePlace) => format!(
+                    " Left open: {}. A ruling on the whole place never closes a High or \
+                     Critical rule.",
+                    list(&rules)
+                ),
+                None => format!(" You unticked: {}.", list(&rules)),
+            }),
             "merged" => s.push_str(&format!(
                 " Merged into another row and left as it is: {}.",
+                list(&rules)
+            )),
+            "kept" => s.push_str(&format!(
+                " Kept its own decision and is left as it is: {}.",
                 list(&rules)
             )),
             _ => s.push_str(&format!(
@@ -293,6 +523,8 @@ mod tests {
     use crate::tree::tests::data;
     use camerata_api_types::review_view::{CarriedByView, DecisionView, HoldReason, Marker};
 
+    mod ruling;
+
     fn carried_rule(n: usize, severity: &str) -> CarriedRuleView {
         CarriedRuleView {
             rule_id: format!("SEC-{n}"),
@@ -305,7 +537,58 @@ mod tests {
             escalation_reason: None,
             escalation_rank: None,
             decision: None,
+            needs_own_decision: false,
+            decided_alone: false,
         }
+    }
+
+    /// A place decision leaves every rule the gate needs a decision on alone, decided or not: the
+    /// server keeps those rows out of a place decision.
+    #[test]
+    fn a_place_plan_leaves_rules_that_need_their_own_decision_out() {
+        let mut c = carrier();
+        c.carries[0].needs_own_decision = true;
+        c.carries[1].needs_own_decision = true;
+        c.carries[1].decided_alone = true;
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(
+            plan.keys,
+            vec!["key0".to_string(), "key3".to_string()],
+            "{plan:?}"
+        );
+        // A place decision never counts for a row the gate needs a decision on, decided alone or
+        // not, so none is offered the apply.
+        assert_eq!(
+            plan.excluded_held,
+            vec!["key1".to_string(), "key2".to_string()]
+        );
+        assert!(plan.decided_alone.is_empty());
+        // And the carrier itself, when it needs one.
+        c.needs_own_decision = true;
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(plan.keys, vec!["key3".to_string()], "{plan:?}");
+    }
+
+    /// A place decision never changes a rule the reviewer decided on the row itself, whatever its
+    /// severity, and the sentence says so.
+    #[test]
+    fn a_place_plan_keeps_a_non_critical_rule_decided_alone() {
+        let mut c = carrier();
+        c.carries[2].decided_alone = true;
+        assert!(!c.carries[2].needs_own_decision);
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(plan.decided_alone, vec!["key3".to_string()], "{plan:?}");
+        assert!(!plan.keys.contains(&"key3".to_string()));
+        assert!(plan_sentence(&plan).contains("Kept its own decision and is left as it is: SEC-3"));
+    }
+
+    #[test]
+    fn a_rule_that_needs_its_own_decision_cannot_be_ticked() {
+        let mut rule = carried_rule(1, "high");
+        rule.needs_own_decision = true;
+        let mut ticks = PlaceTicks::default();
+        assert!(!ticks.is_ticked(&rule));
+        assert!(!ticks.toggle(&rule));
     }
 
     fn carrier() -> SiteRow {
@@ -511,6 +794,83 @@ mod tests {
         assert!(
             s.contains("Already holds this decision and is left as it is: SEC-1"),
             "{s}"
+        );
+    }
+
+    /// #333: a ruling about one rule names the others as still open, not as unticked: the
+    /// reviewer unticked nothing. A ruling on the whole place leaves a High or Critical rule open.
+    #[test]
+    fn a_ruling_plan_names_the_rules_it_leaves_open() {
+        let row = carrier();
+        let none = BTreeSet::new();
+        let one = place_plan_ruling(&row, &DecisionState::FalsePositive, &none, false);
+        assert_eq!(one.keys, ["key0"]);
+        let s = plan_sentence(&one);
+        assert!(!s.contains("You unticked"), "{s}");
+        assert!(
+            s.contains("Still open, each as a problem of its own: SEC-1 (high, defect)"),
+            "{s}"
+        );
+        let whole = place_plan_ruling(&row, &DecisionState::Ignored, &none, true);
+        assert_eq!(whole.keys, ["key0", "key2", "key3"]);
+        let s = plan_sentence(&whole);
+        assert!(
+            s.contains("Left open: SEC-1 (high, defect). A ruling on the whole place never closes a High or Critical rule."),
+            "{s}"
+        );
+    }
+
+    /// Owner ruling 2026-11-30 (#333): no ruling on the whole place when the carrier itself is
+    /// rated High or Critical; each rule there is decided on its own. Otherwise both answers are
+    /// offered, and the whole-place answer counts only the rules it may close.
+    #[test]
+    fn the_whole_place_answer_is_offered_only_below_high_and_counts_what_it_closes() {
+        let mut row = carrier();
+        for sev in ["critical", "High"] {
+            row.severity = sev.to_string();
+            let (plan, choice) =
+                place_ruling(&row, &DecisionState::FalsePositive, &BTreeSet::new());
+            let choice = choice.expect("the question is still asked");
+            assert!(choice.question.whole_place.is_none(), "{sev}: not offered");
+            assert!(choice.other_plan.is_none(), "{sev}: no plan to switch to");
+            assert!(
+                choice
+                    .question
+                    .not_offered
+                    .as_deref()
+                    .is_some_and(|n| n.contains("SEC-0") && n.contains("on its own")),
+                "{sev}: {:?}",
+                choice.question.not_offered
+            );
+            assert_eq!(
+                plan.ruling_scope,
+                Some(camerata_api_types::decisions::RulingScope::ThisRule)
+            );
+            assert_eq!(plan.keys, ["key0"]);
+        }
+        row.severity = "medium".to_string();
+        let (plan, choice) = place_ruling(&row, &DecisionState::Ignored, &BTreeSet::new());
+        let mut choice = choice.unwrap();
+        assert!(choice.question.not_offered.is_none());
+        // Three carried rules, one rated High: the whole place closes the carrier and two.
+        assert_eq!(
+            choice.question.whole_place.as_deref(),
+            Some("Nothing is wrong at this place, for any rule. This closes 3 rules here; a rule rated High or Critical stays open for its own ruling.")
+        );
+        let mut plan = plan;
+        choice.pick(&mut plan, true);
+        assert_eq!(
+            plan.ruling_scope,
+            Some(camerata_api_types::decisions::RulingScope::WholePlace)
+        );
+        assert_eq!(plan.keys, ["key0", "key2", "key3"]);
+        choice.pick(&mut plan, false);
+        assert_eq!(plan.keys, ["key0"]);
+        // A state that closes nothing asks nothing.
+        assert!(
+            place_ruling(&row, &DecisionState::Confirmed, &BTreeSet::new())
+                .1
+                .is_none()
         );
     }
 }

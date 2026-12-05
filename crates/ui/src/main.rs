@@ -18,9 +18,13 @@ use camerata_ui::desktop_chrome::{self, CLIPBOARD_SHIM_SCRIPT, GOOGLE_FONTS_LINK
 
 mod agent_activity;
 mod bombe_bg;
+mod build_guard;
 mod chat;
+#[cfg(test)]
+mod chat_ui_tests;
 mod cockpit;
 mod credentials;
+mod delete_project_ui;
 mod design;
 mod gallery;
 pub mod loading;
@@ -40,19 +44,30 @@ mod workspace;
 
 use dioxus::prelude::*;
 
-/// Where the BFF subprocess binds, and the URL the cockpit fetches from. The desktop
+/// Where the BFF subprocess binds by default, and so the URL the cockpit fetches from. The desktop
 /// shell talks to this local server over HTTP (the same server that runs in the
 /// cloud later); the UI never calls the backend crates in-process for cockpit data.
 pub const BFF_ADDR: &str = "127.0.0.1:8787";
-pub const BFF_URL: &str = "http://127.0.0.1:8787";
 
-/// The BFF base URL the cockpit's HTTP helpers talk to. Production uses the embedded BFF at
-/// [`BFF_URL`]; tests override it via `CAMERATA_BFF_URL` to point a helper at a mock server
-/// (wiremock). New/converted network helpers should call this instead of `BFF_URL` directly so they
-/// are testable. (The override is process-global env, so mock-server tests that set it should not
-/// run concurrently with other helpers that read it — keep such tests narrowly scoped.)
+/// The address the app starts or attaches to its server on: `CAMERATA_SERVER_ADDR` when set (an
+/// inspection on its own address, beside a dev server on the default one; #566), else
+/// [`BFF_ADDR`].
+pub fn bff_addr() -> String {
+    server_process::bff_addr_from(
+        std::env::var(server_process::SERVER_ADDR_ENV)
+            .ok()
+            .as_deref(),
+        BFF_ADDR,
+    )
+}
+
+/// The BFF base URL the cockpit's HTTP helpers talk to: `http://` and [`bff_addr`]. Tests override
+/// it via `CAMERATA_BFF_URL` to point a helper at a mock server (wiremock). Network helpers call
+/// this, never a fixed address, so they are testable and follow the address the app runs on. (The
+/// override is process-global env, so mock-server tests that set it should not run concurrently
+/// with other helpers that read it — keep such tests narrowly scoped.)
 pub fn bff_base() -> String {
-    std::env::var("CAMERATA_BFF_URL").unwrap_or_else(|_| BFF_URL.to_string())
+    std::env::var("CAMERATA_BFF_URL").unwrap_or_else(|_| format!("http://{}", bff_addr()))
 }
 
 fn main() {
@@ -128,7 +143,7 @@ fn App() -> Element {
     use_hook(|| {
         std::thread::spawn(|| match tokio::runtime::Runtime::new() {
             Ok(rt) => rt.block_on(async {
-                let cfg = server_process::ServerLaunchConfig::for_addr(BFF_ADDR);
+                let cfg = server_process::ServerLaunchConfig::for_addr(&bff_addr());
                 match server_process::ensure_server_running(&cfg).await {
                     Ok(guard) => server_process::hold_for_app_lifetime(guard),
                     // ensure_server_running already exhausted the takeover retries;
@@ -141,6 +156,14 @@ fn App() -> Element {
         });
     });
 
+    rsx! { AppShell {} }
+}
+
+/// Everything the window shows once the launch side effects are under way: the shared contexts,
+/// the global chrome, and the cockpit behind the build guard. Split from `App` so a test can mount
+/// it (and prove the guard wraps the cockpit) without starting a server.
+#[component]
+fn AppShell() -> Element {
     // Global ref-counted in-flight loading count.  Any component or async
     // helper that holds a `loading::LoadingGuard` for its duration
     // increments this; the background Bombe machine watches it and activates
@@ -158,6 +181,11 @@ fn App() -> Element {
     // CockpitShell) and ChatBubble (reader, sibling of CockpitShell) share the
     // same signal. CockpitApp detects this via `try_consume_context` and skips
     // its own `use_context_provider` call when the parent already provides it.
+    // Which cockpit screen is showing (projects home or inside a project), lifted here so the chat
+    // bubble knows whether a project is open on screen. CockpitShell reads this same signal.
+    let screen = use_signal(|| cockpit::CockpitScreen::Projects);
+    use_context_provider(|| screen);
+
     let ask_finding = use_signal(|| Option::<chat::FindingContext>::None);
     use_context_provider(|| ask_finding);
 
@@ -195,27 +223,34 @@ fn App() -> Element {
         // below the app shell (z-index 1).
         bombe_bg::BombeBg {}
 
-        div { class: "app-root",
-            // Watches connection health and pushes warning/error toasts; renders nothing.
-            toast::ConnectionWatcher {}
-            // Drains the server-side event-ingest feed (tracker/deploy) into toasts.
-            toast::NotificationPoller {}
-            cockpit::CockpitShell {}
+        // The cockpit and its floating panels show only when the server answering on the BFF
+        // address is from the same build as this app (build_guard).
+        build_guard::BuildGuard { ui_build: build_guard::UI_COMMIT.map(str::to_string),
+            div { class: "app-root",
+                // Watches connection health and pushes warning/error toasts; renders nothing.
+                toast::ConnectionWatcher {}
+                // Drains the server-side event-ingest feed (tracker/deploy) into toasts.
+                toast::NotificationPoller {}
+                cockpit::CockpitShell {}
+            }
+            // The toast stack is a SEPARATE top-layer overlay — a sibling of app-root,
+            // position:fixed, pointer-events:none on the layer (so it never blocks the
+            // UI behind it) with pointer-events:auto on each toast.
+            toast::ToastHost {}
+            // The research chat bubble: a floating, always-available AI scratchpad.
+            // Receives the ask-a-finding signal: when any FindingsTable row's "Ask AI"
+            // button fires, it writes a FindingContext here and the panel auto-opens
+            // in Project mode focused on that finding.
+            chat::ChatBubble {
+                finding: ask_finding(),
+                project_open: screen() == cockpit::CockpitScreen::InProject,
+            }
+            // The in-app terminal: a floating PTY-backed shell panel with tab support.
+            // FAB sits to the LEFT of the chat FAB so both are reachable without overlap.
+            terminal::TerminalBubble {}
         }
-        // The toast stack is a SEPARATE top-layer overlay — a sibling of app-root,
-        // position:fixed, pointer-events:none on the layer (so it never blocks the
-        // UI behind it) with pointer-events:auto on each toast.
-        toast::ToastHost {}
-        // The research chat bubble: a floating, always-available AI scratchpad.
-        // Receives the ask-a-finding signal: when any FindingsTable row's "Ask AI"
-        // button fires, it writes a FindingContext here and the panel auto-opens
-        // in Project mode focused on that finding.
-        chat::ChatBubble {
-            finding: ask_finding(),
-            pulled_issues_section: cockpit::pulled_issues_chat_section(),
-        }
-        // The in-app terminal: a floating PTY-backed shell panel with tab support.
-        // FAB sits to the LEFT of the chat FAB so both are reachable without overlap.
-        terminal::TerminalBubble {}
     }
 }
+
+#[cfg(test)]
+mod key_semantics_tests;

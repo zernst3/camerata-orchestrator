@@ -177,11 +177,19 @@ pub(super) fn write_table(
     let tech_first = spacer + 1;
     // plain + spacer + technical = cols.len() + 1 columns, so the last index is cols.len().
     let last_col = table.cols.len() as u16;
-    let header_row = table.header_row();
+    // An internal export of an incomplete run prints its marking in the sheet's first row, and
+    // everything else moves down by that many rows (PO ruling on #582). Every table moves by the
+    // same amount, so a link into another table moves with it; Start here's own rows are linked
+    // only at its top.
+    let top = fmts.marking_rows();
+    let header_row = table.header_row() + top;
+    if let Some(marking) = &fmts.marking {
+        ws.write_text_with_format(0, 0, marking, &Formats::marking_format())?;
+    }
 
     if let Some((title, line)) = &table.banner {
-        ws.write_text_with_format(0, 0, title, &fmts.title)?;
-        ws.write_text(1, 0, line)?;
+        ws.write_text_with_format(top, 0, title, &fmts.title)?;
+        ws.write_text(top + 1, 0, line)?;
     }
 
     // Header cells: plain, then the spacer that carries the way back, then the technical band.
@@ -228,7 +236,7 @@ pub(super) fn write_table(
     let link_fmt = link_format();
     let mut links = 0usize;
     for (i, row) in table.rows.iter().enumerate() {
-        let r = table.data_row(i);
+        let r = table.data_row(i) + top;
         for (cell, at) in row.iter().zip(&col_of) {
             match cell {
                 Cell::Empty => {}
@@ -259,10 +267,15 @@ pub(super) fn write_table(
                 } => {
                     if links < LINKS_PER_SHEET_MAX {
                         links += 1;
+                        let target = if sheet == v::START_HERE {
+                            *target
+                        } else {
+                            *target + top
+                        };
                         ws.write_link_with_format(
                             r,
                             *at,
-                            &link_target(sheet, *target),
+                            &link_target(sheet, target),
                             label,
                             &link_fmt,
                         )?;

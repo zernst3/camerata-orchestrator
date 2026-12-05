@@ -295,7 +295,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
     /// are two of its doors (the `O` key and the modal's button are the others).
     #[props(default)]
     on_open_code: Callback<()>,
-    /// Open the STACKED GROUP VIEW on the focused finding's rule group (`B`): every row of the
+    /// Open the STACKED GROUP VIEW on the focused finding's rule (`B`): every row of the
     /// group as a card, to decide the same fix in many places from one screen.
     #[props(default)]
     on_open_stack: Callback<()>,
@@ -317,7 +317,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
         .unwrap_or_default();
     rsx! {
         aside {
-            class: "finding-pane",
+            class: if row.is_some() { "finding-pane" } else { "finding-pane finding-pane-empty" },
             id: "{DETAIL_PANE_ID}",
             "data-finding-key": "{pane_key}",
             // The pane is a focusable REGION: tabbing into it arms the keys, tabbing out
@@ -366,7 +366,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                     if r.stackable {
                         button {
                             class: "btn-edit-sm pane-stack",
-                            title: "Show every row of this rule group as a card with its code, to decide the same fix in many places at once (B).",
+                            title: "Show every row of this rule as a card with its code, to decide the same fix in many places at once (B).",
                             onclick: move |_| on_open_stack.call(()),
                             "Stack"
                         }
@@ -610,6 +610,72 @@ pub(in crate::cockpit) fn FindingDetailPane(
     }
 }
 
+/// The column that marks the rows the release gate holds (work order E). Present only when the
+/// screen provides [`crate::cockpit::export_gate::HeldRows`], so every other mount of the table is
+/// unchanged.
+pub(in crate::cockpit) const HELD_COLUMN: ColumnId = ColumnId("held");
+
+/// What the held column holds on a held row, and its filter's one option: the operator's own term
+/// for a row the release gate holds ("Needs a decision" is the client workbook's sheet and stays
+/// there).
+pub(in crate::cockpit) const HELD_WORD: &str = "Held";
+
+/// What the held cell says: the word and what to do about it. The words carry the meaning, so the
+/// red does not have to.
+pub(in crate::cockpit) const HELD_CELL_TEXT: &str = "Held: decide before export";
+
+/// What the held column holds on every other row. It sorts after [`HELD_WORD`], so an ascending
+/// sort puts the held rows first.
+/// The held column's width in pixels: wide enough for the whole pill, [`HELD_CELL_TEXT`].
+pub(in crate::cockpit) const HELD_COLUMN_WIDTH: f64 = 240.0;
+
+const NOT_HELD_WORD: &str = "Not held";
+
+/// The site keys the release gate holds, shared with the column's accessor and the row class. Both
+/// are `Send + Sync` closures that chorale keeps for the table's life, so the keys sit behind a
+/// lock and the table writes the gate's latest read into it on every render.
+pub(in crate::cockpit) type HeldStore =
+    std::sync::Arc<std::sync::RwLock<std::collections::HashSet<String>>>;
+
+/// Whether the gate holds this row. A poisoned lock reads as not held: the gate itself still
+/// refuses at export, and this only marks.
+pub(in crate::cockpit) fn is_held(store: &HeldStore, f: &FindingView) -> bool {
+    store
+        .read()
+        .is_ok_and(|keys| keys.contains(&finding_key(f)))
+}
+
+/// The held column: "Held" on a held row. Sortable (held rows first) and filterable.
+pub(in crate::cockpit) fn held_column(store: HeldStore) -> ColumnDef<FindingView> {
+    ColumnDef::new(HELD_COLUMN, "Held", move |f: &FindingView| {
+        CellValue::Text(
+            if is_held(&store, f) {
+                HELD_WORD
+            } else {
+                NOT_HELD_WORD
+            }
+            .to_string(),
+        )
+    })
+    .sortable()
+    .filter(FilterKind::MultiSelect {
+        options: vec![HELD_WORD.to_string()],
+    })
+    .initial_width(HELD_COLUMN_WIDTH)
+}
+
+/// The row class: the critical highlight, plus a red left edge on a row the gate holds.
+pub(in crate::cockpit) fn row_class_with_held(store: Option<HeldStore>) -> RowClass<FindingView> {
+    RowClass::new(move |f: &FindingView| {
+        let mut classes: Vec<String> = Vec::new();
+        classes.extend(finding_row_class(f));
+        if store.as_ref().is_some_and(|s| is_held(s, f)) {
+            classes.push("finding-row-held".to_string());
+        }
+        (!classes.is_empty()).then(|| classes.join(" "))
+    })
+}
+
 /// The findings table with TRIAGE: sort by repo/severity/type, filter, select rows
 /// and Ignore / Resolve / Accept-as-tech-debt (open a ticket) them. Virtualized by
 /// chorale, so a large audit doesn't choke the UI.
@@ -671,6 +737,17 @@ pub(in crate::cockpit) fn FindingsTable(
     on_open_stats: Callback<()>,
 ) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    // The rows the release gate holds, when the screen shares them (work order E): marked red in
+    // the status column and the row's edge. Only the gate's own read says which rows are held.
+    let held_ctx = try_use_context::<crate::cockpit::export_gate::HeldRows>();
+    let has_held = held_ctx.is_some();
+    let held_reasons: std::collections::HashMap<String, String> = held_ctx
+        .map(|h| camerata_ui_core::tree::export::held_reasons(&h.gate.read()))
+        .unwrap_or_default();
+    let held_store: HeldStore = use_hook(HeldStore::default);
+    if let Ok(mut keys) = held_store.write() {
+        *keys = held_reasons.keys().cloned().collect();
+    }
     // Whether the progress strip (and so the timer's two controls) is drawn above the table.
     let has_counts = counts.is_some();
     // Every queue row, before this table's triage-state filter: the viewer's gutter marks the
@@ -730,8 +807,129 @@ pub(in crate::cockpit) fn FindingsTable(
     // The column set is rebuilt for the order indicator below, so the repo list is cloned
     // before `use_table` takes ownership of its copy.
     let indicator_repos = filter_repos.clone();
-    let handle =
-        use_table(move || finding_table_state(rows.clone(), filter_repos.clone(), in_techdebt));
+    let held_for_table = held_store.clone();
+    let handle = use_table(move || {
+        let mut state = finding_table_state(rows.clone(), filter_repos.clone(), in_techdebt);
+        if has_held {
+            state.columns.insert(0, held_column(held_for_table.clone()));
+        }
+        state
+    });
+    // The site keys this table holds NOW, so the export panel can say how many held rows are here
+    // and how many are only in Review. Read off the table's own rows each time they change (a row
+    // decided and removed leaves the set, even if its write was never stored), not once at mount.
+    let rows_marker = use_memo(move || {
+        let signal = handle.signal();
+        let state = signal.read();
+        (
+            std::sync::Arc::as_ptr(&state.rows) as usize,
+            state.rows.len(),
+        )
+    });
+    use_effect(move || {
+        let _ = rows_marker();
+        if let Some(mut h) = held_ctx {
+            let keys: std::collections::HashSet<String> = handle
+                .signal()
+                .peek()
+                .rows
+                .iter()
+                .map(|(_, f)| finding_key(f))
+                .collect();
+            h.table_keys.set(Some(keys));
+        }
+    });
+    use_drop(move || {
+        if let Some(mut h) = held_ctx {
+            h.table_keys.set(None);
+        }
+    });
+    // The panel's "Show them": filter the table to exactly the held rows, after clearing every
+    // other column filter (a rule, repo or text filter would hide held rows the line counts).
+    // `applied` is whether this table put the held filter on. It is re-applied when the gate is
+    // read again, so a row decided elsewhere leaves the view. It is dropped, and the wish with it,
+    // when no held row remains. Nothing is re-applied after the operator clears the column filter
+    // by hand (the second effect notices and drops the wish).
+    let mut held_filter_applied = use_signal(|| false);
+    let mut seen_show_request = use_signal(|| 0u32);
+    let mut queue_rule_reset = queue_rule_filter;
+    let held_for_filter = held_store.clone();
+    use_effect(move || {
+        let Some(mut h) = held_ctx else { return };
+        let wanted = *h.filter.read();
+        let request = *h.show_requests.read();
+        // The gate's latest read goes into the shared keys first: the filter below is evaluated
+        // against them, whatever order the table's render and this effect ran in.
+        let gate_keys: std::collections::HashSet<String> =
+            camerata_ui_core::tree::export::held_keys(&h.gate.read())
+                .into_iter()
+                .collect();
+        if let Ok(mut store) = held_for_filter.write() {
+            *store = gate_keys.clone();
+        }
+        // chorale keeps the view it derived (filter and sort) until the table's data changes, and
+        // the held column's cells just did. Writing the first row back unchanged bumps the data
+        // generation, which makes it derive the view again against the new keys.
+        let first = handle.signal().peek().rows.first().cloned();
+        if let Some((id, row)) = first {
+            handle.update_row(id, row);
+        }
+        let any_here = handle
+            .signal()
+            .peek()
+            .rows
+            .iter()
+            .any(|(_, f)| gate_keys.contains(&finding_key(f)));
+        if wanted && gate_keys.is_empty() {
+            // Nothing is held any more: stop wanting the filter, and take it off.
+            held_filter_applied.set(false);
+            handle.set_filter(HELD_COLUMN, None);
+            h.filter.set(false);
+            return;
+        }
+        if request != *seen_show_request.peek() {
+            seen_show_request.set(request);
+            if wanted {
+                let others: Vec<ColumnId> = handle
+                    .signal()
+                    .peek()
+                    .filters
+                    .keys()
+                    .copied()
+                    .filter(|c| *c != HELD_COLUMN)
+                    .collect();
+                for column in others {
+                    handle.set_filter(column, None);
+                }
+                // The hub's rule jump believes its filter is still on; tell it it is not.
+                queue_rule_reset.set(None);
+            }
+        }
+        if wanted && any_here {
+            handle.set_filter(
+                HELD_COLUMN,
+                Some(FilterValue::MultiSelect(
+                    std::iter::once(HELD_WORD.to_string()).collect(),
+                )),
+            );
+            held_filter_applied.set(true);
+        } else if *held_filter_applied.peek() {
+            held_filter_applied.set(false);
+            handle.set_filter(HELD_COLUMN, None);
+        }
+    });
+    let held_filter_present =
+        use_memo(move || handle.signal().read().filters.contains_key(&HELD_COLUMN));
+    use_effect(move || {
+        let present = held_filter_present();
+        if !present && *held_filter_applied.peek() {
+            // The operator took the filter off in the column header: they no longer want it.
+            held_filter_applied.set(false);
+            if let Some(mut h) = held_ctx {
+                h.filter.set(false);
+            }
+        }
+    });
     // ── THE HUB'S QUEUE JUMP, applied to chorale's own column filter ────────────────────
     //
     // `applied` is PEEKED, never read, so this effect subscribes to exactly one signal
@@ -768,8 +966,14 @@ pub(in crate::cockpit) fn FindingsTable(
     // The column set the bar resolves sorted-column headers against. Built once per mount and
     // shared by `Rc`, so the bar's props stay cheap to compare (`ColumnDef` holds `Arc`'d
     // closures and is not `PartialEq`).
-    let order_columns =
-        use_hook(|| std::rc::Rc::new(finding_columns(indicator_repos.clone(), in_techdebt)));
+    let held_for_bar = held_store.clone();
+    let order_columns = use_hook(|| {
+        let mut cols = finding_columns(indicator_repos.clone(), in_techdebt);
+        if has_held {
+            cols.insert(0, held_column(held_for_bar));
+        }
+        std::rc::Rc::new(cols)
+    });
     // Subscribe to the disposition map so the bucket flag column re-renders when the architect
     // marks resolve-later/now (the renderer below captures this snapshot).
     let bucket_snapshot = dispositions.read().clone();
@@ -932,9 +1136,9 @@ pub(in crate::cockpit) fn FindingsTable(
     let pane_context: Option<PaneContext> =
         super::pane_context::use_pane_context(focused_target, project_id.clone());
 
-    // THE REVIEW TIMER's "opened a group": the rule group the cursor is in (INTERNAL, step 7a).
+    // THE REVIEW TIMER's "opened a group": the rule the cursor is in (INTERNAL, step 7a).
     // A memo, so the effect below runs when the GROUP changes and not on every move within it.
-    // Keyed on the rule group (repo and rule id), which does not change when the Queue is re-cut.
+    // Keyed on the rule (repo and rule id), which does not change when the Queue is re-cut.
     let focused_group = use_memo({
         let id_map = id_map.clone();
         let key_to_row_id = key_to_row_id.clone();
@@ -1015,8 +1219,12 @@ pub(in crate::cockpit) fn FindingsTable(
     // (which is what advances the cursor, and what makes a bulk decision shrink the table), and
     // where each came from is remembered so ONE undo puts all of them back on screen, not merely
     // in the map.
-    let apply_rows = use_callback(
-        move |(rows, state, reason): (Vec<FindingView>, TriageState, String)| -> bool {
+    // `group` is true for every door that decides rows the reviewer has not each opened (the
+    // toolbar, the group bars, the stacked view) and false for the focused row. A group action
+    // reads the release gate first: it leaves every row the gate lists as needing a decision of
+    // its own, and with no gate read it decides nothing (#615).
+    let apply_rows_for = use_callback(
+        move |(rows, state, reason, group): (Vec<FindingView>, TriageState, String, bool)| -> bool {
             // Every caller checks for an empty set first and says something suitable ("nothing
             // is checked", "no row is focused"), because only the caller knows what happened.
             // An empty set arriving here is therefore a bug in a new caller. In release it is
@@ -1031,7 +1239,71 @@ pub(in crate::cockpit) fn FindingsTable(
                 dispositions: dispositions.peek().clone(),
                 triage_view,
             };
-            let Some(entry) = model.dispose_with_undo(&rows, state, &reason, now) else {
+            // The rows the release gate says need a decision of their own, as the server lists
+            // them (export-time severity bounds included, decided or not), plus the rows it holds
+            // for a missing decision on a critical or unsure row.
+            let mut needs_decision = std::collections::HashSet::new();
+            if group {
+                let gate_read = held_ctx.is_some_and(|h| *h.loaded.peek());
+                let Some(h) = held_ctx.filter(|_| gate_read) else {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        "The release gate has not been read, so this group decision cannot tell \
+                         which findings need a decision of their own. Nothing was decided. Wait \
+                         for the export panel to load, then try again.",
+                    );
+                    return false;
+                };
+                let gate = h.gate.peek();
+                // A gate read on a rule corpus that did not read in full may lack the rows a rule
+                // raises to critical at export: the action waits rather than writing on them.
+                if let Some(problem) = gate.corpus_problem.clone() {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        format!(
+                            "{problem} Nothing was decided. Restore the rule corpus, then try \
+                             again."
+                        ),
+                    );
+                    return false;
+                }
+                needs_decision.extend(gate.needs_own_decision.iter().cloned());
+                needs_decision.extend(
+                    gate.held
+                        .iter()
+                        .filter(|r| {
+                            matches!(
+                                r.reason,
+                                camerata_api_types::review_view::HoldReason::CriticalWithoutDecision
+                                    | camerata_api_types::review_view::HoldReason::UnsureWithoutDecision
+                            )
+                        })
+                        .map(|r| r.key.clone()),
+                );
+                if rows
+                    .iter()
+                    .all(|f| camerata_ui_core::triage::group_keeps_out(f, &needs_decision))
+                {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        "Each of these findings needs a decision of its own (it is critical or \
+                         marked unsure). Open one and decide it, or decide its Fix. Nothing was \
+                         decided.",
+                    );
+                    return false;
+                }
+            }
+            let Some(entry) = model.dispose_with_undo_excluding(
+                &rows,
+                state,
+                &reason,
+                now,
+                &needs_decision,
+                group,
+            ) else {
                 // The required-reason invariant (or an empty row set). The same wording as
                 // every other refusal, and it names the count.
                 crate::toast::push_toast(
@@ -1041,6 +1313,14 @@ pub(in crate::cockpit) fn FindingsTable(
                 );
                 return false;
             };
+            // Only the rows that were written: a row the action left out stays in the table and
+            // is not logged as reviewed.
+            let written: std::collections::HashSet<String> =
+                entry.decided_keys().map(str::to_string).collect();
+            let rows: Vec<FindingView> = rows
+                .into_iter()
+                .filter(|f| written.contains(&finding_key(f)))
+                .collect();
             dispositions.set(model.dispositions);
             // The review timer observes the decision (INTERNAL, step 7a): the row is now
             // "reviewed by the operator, at this time, after this much active time".
@@ -1095,6 +1375,12 @@ pub(in crate::cockpit) fn FindingsTable(
             true
         },
     );
+    // The group door: every caller but the focused row. One name, so a new door is a group door.
+    let apply_rows = Callback::new(
+        move |(rows, state, reason): (Vec<FindingView>, TriageState, String)| {
+            apply_rows_for.call((rows, state, reason, true))
+        },
+    );
     // APPLY one disposition to the focused row. A single closure for every entry point of the
     // pane and the viewer, over the one write path above.
     //
@@ -1111,7 +1397,7 @@ pub(in crate::cockpit) fn FindingsTable(
         let Some(f) = focused_for_apply.clone() else {
             return false;
         };
-        if !apply_rows.call((vec![f], state, reason)) {
+        if !apply_rows_for.call((vec![f], state, reason, false)) {
             return false;
         }
         prompt.set(None);
@@ -1383,7 +1669,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // ── THE STACKED GROUP VIEW's doors and link (work order B.2) ───────────────────────────
     //
     // Two doors, one function: the pane's `B` and the bulk bar's "Review all N stacked" button
-    // both ask for a rule group by its header line. The rows are every row of that group in
+    // both ask for a rule by its header line. The rows are every row of that group in
     // THIS table, in the table's current order preset; the stack takes them as a snapshot, so a
     // card stays on screen after its row has been decided and has left the table.
     let open_stack = use_callback({
@@ -1727,6 +2013,32 @@ pub(in crate::cockpit) fn FindingsTable(
                 rsx! { span { class: "{cls}", title: "{tip}", "{label}" } }
             }) as RowCellRenderer<FindingView>,
         );
+        // The held column (work order E): a red status cell reading "Held: decide before export"
+        // with the gate's reason as its title. The words carry the meaning, so the red does not.
+        if has_held {
+            let reasons = held_reasons.clone();
+            m.insert(
+                HELD_COLUMN,
+                std::sync::Arc::new(move |f: &FindingView, val: &CellValue| {
+                    let held = matches!(val, CellValue::Text(t) if t == HELD_WORD);
+                    let reason = reasons.get(&finding_key(f)).cloned().unwrap_or_default();
+                    rsx! {
+                        if held {
+                            span { class: "held-status", title: "{reason}", "{HELD_CELL_TEXT}" }
+                        }
+                    }
+                }) as RowCellRenderer<FindingView>,
+            );
+        }
+        // #454: "Ask about this finding" on every row of every triage table. The button writes the
+        // chat's ask signal; it reads no state of the table, so the renderer captures nothing.
+        m.insert(
+            ASK_COLUMN,
+            std::sync::Arc::new(move |f: &FindingView, _val: &CellValue| {
+                let target = crate::cockpit::ask::AskTarget::of_finding(f);
+                rsx! { crate::cockpit::ask::AskButton { target } }
+            }) as RowCellRenderer<FindingView>,
+        );
         // REMOVED (design §9.3): the "Needs review" cell renderer — an orange chip followed by
         // the model's hedging SENTENCE, inline, at 300px, on every row that had one. It was
         // the only renderer in the Queue that drew prose it had recovered with a regex. The
@@ -2006,14 +2318,14 @@ pub(in crate::cockpit) fn FindingsTable(
         // not a docked panel, so an inline detail would reflow the table under the cursor on
         // every cursor-down. See `FindingDetailPane`'s doc comment.
         div { class: "queue-split",
-        div { class: "queue-split-table",
+        div { class: "queue-split-table", id: crate::cockpit::export_gate::TABLE_ANCHOR_ID,
         CamerataTable {
             handle,
             sort_enabled: true,
             filter_enabled: true,
             selection_enabled: true,
             resize_enabled: true,
-            // Grouped by RULE GROUP -> file; the wrapper collapses every group on mount so a
+            // Grouped by RULE -> file; the wrapper collapses every group on mount so a
             // long audit opens collapsed and the architect drills in deliberately.
             //
             // The outer key is `RULE_GROUP_COLUMN`, not the visible "type" column, because the
@@ -2033,7 +2345,7 @@ pub(in crate::cockpit) fn FindingsTable(
             // predicate is a named pure function rather than an inline closure: "the
             // highlight stays" is then an assertion a test can make, instead of a claim about
             // a closure no test can reach.
-            row_class: RowClass::new(finding_row_class),
+            row_class: row_class_with_held(has_held.then(|| held_store.clone())),
             // A row click FOCUSES the pane on that row; it no longer pops the modal
             // (design §9.6 — "the row-click modal for Queue rows, replaced by the docked
             // detail pane"). Mouse and keyboard drive the SAME `RowCursor`, so there is one
@@ -2130,4 +2442,109 @@ pub(in crate::cockpit) fn FindingsTable(
         }
         }
     }
+}
+
+// ── The gallery's held-rows pages (work order E) ─────────────────────────────────────────────
+
+/// Twelve findings of one repo, five of them held by the release gate, and the gate that holds
+/// them. The keys have the real shape (repo, path, fingerprint, ordinal, joined by NUL).
+fn held_gallery_data() -> (
+    Vec<FindingView>,
+    camerata_api_types::review_view::ExportGateView,
+) {
+    use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason};
+    let mut findings = Vec::new();
+    let mut gate = ExportGateView::default();
+    let held_at = [1usize, 3, 4, 7, 10];
+    for i in 0..12usize {
+        let path = format!("src/handlers/h{i:02}.ts");
+        let key = format!(
+            "acme/portal\0{path}\0{:016x}\0{i}",
+            0xA11C_E000_u64 + i as u64
+        );
+        let severity = ["critical", "high", "medium", "low"][i % 4];
+        let f: FindingView = serde_json::from_value(serde_json::json!({
+            "repo": "acme/portal", "path": path, "line": 10 + i,
+            "rule_id": format!("AI-RULE-{}", i % 3), "severity": severity,
+            "snippet": format!("call_{i}()"), "detail": "d", "status": "active",
+            "kind": "defect", "site_key": key,
+        }))
+        .expect("a gallery finding");
+        if held_at.contains(&i) {
+            gate.held.push(HeldRow {
+                key: key.clone(),
+                path: path.clone(),
+                line: 10 + i,
+                rule_id: format!("AI-RULE-{}", i % 3),
+                reason: HoldReason::EvidenceUnverified,
+                detail: String::new(),
+                node_id: String::new(),
+            });
+        }
+        findings.push(f);
+    }
+    (findings, gate)
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct HeldGalleryProps {
+    filter_on: bool,
+}
+
+/// The export line over the triage table, as the screen shows them when the gate holds rows.
+#[component]
+fn HeldGalleryPage(props: HeldGalleryProps) -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(|| Signal::new(None::<FindingView>));
+    let request = use_signal(|| Option::<String>::None);
+    use_context_provider(|| super::viewer::ViewerRequest(request));
+    let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
+    let order_preset = use_signal(|| OrderPreset::CriticalFirst);
+    let (findings, gate) = held_gallery_data();
+    let keys: std::collections::HashSet<String> = findings.iter().map(finding_key).collect();
+    use_context_provider({
+        let gate = gate.clone();
+        move || crate::cockpit::export_gate::HeldRows {
+            gate: Signal::new(gate),
+            filter: Signal::new(props.filter_on),
+            show_requests: Signal::new(0),
+            table_keys: Signal::new(None),
+            loaded: Signal::new(true),
+        }
+    });
+    rsx! {
+        div { class: "audit-export-panel",
+            crate::cockpit::export_gate::ExportGate {
+                gate,
+                table_keys: Some(keys),
+                button { class: "btn-run", "Export product" }
+            }
+        }
+        FindingsTable {
+            findings,
+            repos: vec!["acme/portal".to_string()],
+            descriptions: std::collections::HashMap::new(),
+            dispositions,
+            order_preset,
+        }
+    }
+}
+
+/// The page of the gallery state `findings/held-rows` (`filter_on` false) or
+/// `findings/held-filter-on`. The table's effects run before the page is read, so the filter the
+/// panel's button sets is applied, as it is on screen after the click.
+pub(crate) fn held_rows_gallery(filter_on: bool) -> String {
+    // The table starts tasks (its fix lookups); they need a runtime to be created in. It is
+    // entered and never polled, so nothing is fetched.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime for the gallery page");
+    let _entered = runtime.enter();
+    let mut vdom = VirtualDom::new_with_props(HeldGalleryPage, HeldGalleryProps { filter_on });
+    vdom.rebuild_in_place();
+    for _ in 0..4 {
+        let _ = vdom.render_immediate_to_vec();
+    }
+    crate::test_harness::document("Camerata gallery", &dioxus_ssr::render(&vdom))
 }

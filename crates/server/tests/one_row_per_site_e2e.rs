@@ -44,6 +44,10 @@ struct ConfirmsEverything {
 #[async_trait]
 impl LlmPort for ConfirmsEverything {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         *self.asked.lock().unwrap() += 1;
         let ids: Vec<String> = req
             .prompt
@@ -68,6 +72,7 @@ impl LlmPort for ConfirmsEverything {
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text: serde_json::json!({ "verdicts": items }).to_string(),
             model: req.model.clone(),
             backend: "stub".to_string(),
@@ -86,6 +91,11 @@ impl LlmPort for ConfirmsEverything {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+
+            return Ok(reply);
+        }
         let response = self.complete(req).await?;
         on_delta(&response.text);
         Ok(response)
@@ -190,6 +200,7 @@ async fn runtime_rows() -> Vec<Finding> {
     let dir = three_file_repo();
     audit_runtimes(
         &[("acme/app".to_string(), dir.path().to_path_buf())],
+        &camerata_server::onboard::scope::ScanScope::none(),
         &Feeds,
         None,
         Utc.with_ymd_and_hms(2026, 10, 28, 12, 0, 0).unwrap(),

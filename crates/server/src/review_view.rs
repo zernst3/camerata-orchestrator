@@ -56,6 +56,10 @@ mod severity_bounds;
 mod tree;
 
 #[cfg(test)]
+mod needs_own_tests;
+#[cfg(test)]
+mod promoted_tests;
+#[cfg(test)]
 mod severity_bounds_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -124,6 +128,8 @@ pub struct ReviewComposer<'a> {
     /// The rows the release gate refuses, and why (the first reason a row has).
     gate: ExportGateView,
     held: HashMap<String, HoldReason>,
+    /// The site keys of the rows the gate needs a decision on, decided or not.
+    needs_own: std::collections::HashSet<String>,
     verdicts: HashMap<&'a str, &'a EngineCheckVerdict>,
     /// The engine's reasons to doubt each kept row, worked out once for the report.
     fp: crate::possible_false_positive::FpIndex,
@@ -131,9 +137,19 @@ pub struct ReviewComposer<'a> {
     dup: crate::possible_duplicate::DupIndex,
     /// The second look at rows ruled out while flagged, worked out once on first use.
     second_look: std::cell::OnceCell<lane::SecondLook>,
+    /// Where the Fix counts are kept between two reads of one report (the process-wide cache,
+    /// unless a test gives its own).
+    fix_counts: &'a FixCountsCache,
 }
 
 impl<'a> ReviewComposer<'a> {
+    /// The composer with its own Fix counts cache (a test reads hits and misses from it).
+    #[cfg(test)]
+    pub(crate) fn with_fix_counts_cache(mut self, cache: &'a FixCountsCache) -> Self {
+        self.fix_counts = cache;
+        self
+    }
+
     /// Index the inputs. Linear in the rows, the nodes and the records.
     pub fn new(inputs: &'a ReviewInputs<'a>) -> Self {
         let report = inputs.reviewed.report().as_scan_report();
@@ -227,7 +243,20 @@ impl<'a> ReviewComposer<'a> {
 
         // What the release gate refuses, from its own refusal functions (the Engine Check's
         // pending No among them: the reviewed report carries the store's evidence).
-        let gate = crate::release_gate::holds::gate_holds(inputs.reviewed);
+        let shown = crate::xlsx_export::shown_critical_site_ids_of(inputs.reviewed, inputs.corpus);
+        let mut gate =
+            crate::release_gate::holds::gate_holds_with_shown(inputs.reviewed, &shown.ids);
+        let needs_own = crate::release_gate::needs_decision::needs_own_decision_keys(
+            &report.findings,
+            &shown.keys,
+        );
+        // The Queue leaves each of these rows alone in a group action: one set, from the gate's
+        // own rule, for every screen.
+        gate.needs_own_decision = {
+            let mut keys: Vec<String> = needs_own.iter().cloned().collect();
+            keys.sort();
+            keys
+        };
         let mut held: HashMap<String, HoldReason> = HashMap::new();
         for h in gate.held.iter().chain(&gate.merged_without_decision) {
             held.entry(h.key.clone()).or_insert(h.reason);
@@ -256,6 +285,7 @@ impl<'a> ReviewComposer<'a> {
             stale_edits,
             gate,
             held,
+            needs_own,
             verdicts,
             fp: crate::possible_false_positive::FpIndex::new(&report.findings),
             dup: crate::possible_duplicate::DupIndex::new(
@@ -264,6 +294,7 @@ impl<'a> ReviewComposer<'a> {
                 report.ledger.duplicate_checks(),
             ),
             second_look: std::cell::OnceCell::new(),
+            fix_counts: &FIX_COUNTS_CACHE,
         }
     }
 
@@ -276,6 +307,34 @@ impl<'a> ReviewComposer<'a> {
     fn place_of(&self, key: &str) -> Option<&'a PlaceNode> {
         let tree = self.tree?;
         self.place_at.get(key).map(|i| &tree.places[*i])
+    }
+
+    /// Whether the decision on a site now takes it off the client's action list (False positive
+    /// or Ignored).
+    fn is_closed(&self, key: &str) -> bool {
+        self.decision_of(key).is_some_and(|d| d.state.is_closing())
+    }
+
+    /// The row that heads `place` now (#333): the stored carrier while it is open, else the first
+    /// member, in the place's own order (best first), with no closing ruling: the ONE promoted
+    /// row. When every member is closed the stored carrier heads it, as before.
+    /// [`PlaceNode::head`], the one meaning the route, the export and the gate read too.
+    fn head_of(&self, place: &PlaceNode) -> String {
+        place.head(&|m: &str| self.is_closed(m)).to_string()
+    }
+
+    /// The rows the head of `place` carries: every other member while the stored carrier heads it;
+    /// once a promoted row heads it, only the open ones (a rule ruled out by name is carried by
+    /// nothing).
+    fn carried_now(&self, place: &PlaceNode) -> Vec<String> {
+        let head = self.head_of(place);
+        let promoted = head != place.carrier;
+        place
+            .members
+            .iter()
+            .filter(|m| **m != head && !(promoted && self.is_closed(m)))
+            .cloned()
+            .collect()
     }
 
     /// The escalation line as it stands under the project's current settings.
@@ -353,6 +412,7 @@ impl<'a> ReviewComposer<'a> {
             run_id: self.inputs.run_id.to_string(),
             engine_version: self.inputs.engine_version.to_string(),
             counts,
+            fixes: self.fix_headline(),
             budget: self.budget,
             lanes: LaneCounts {
                 tree_undecided: counts.unresolved,
@@ -367,6 +427,34 @@ impl<'a> ReviewComposer<'a> {
             group_reviewed: self.group_reviewed(),
             audited_shas: self.audited_shas(),
         }
+    }
+
+    /// The Fix counts of the report, as the client package states them (#626). Working them out
+    /// walks the whole report (a row partition and a Fix fold), so the answer is kept by what it
+    /// depends on and worked out again only when a decision, an edit, a new run or the corpus
+    /// changes it.
+    fn fix_headline(&self) -> camerata_api_types::review_view::FixHeadline {
+        let key = fix_counts_key(
+            self.inputs.reviewed,
+            self.inputs.corpus,
+            self.inputs.engine_version,
+        );
+        self.fix_counts.get_or_walk(key, || {
+            let c = crate::report_export::report_counts(
+                self.inputs.reviewed,
+                self.inputs.corpus,
+                &crate::report_export::ReportOptions::default(),
+            )
+            .fixes;
+            camerata_api_types::review_view::FixHeadline {
+                to_do: c.to_do,
+                critical: c.by_severity.critical,
+                high: c.by_severity.high,
+                medium: c.by_severity.medium,
+                low: c.by_severity.low,
+                accepted: c.accepted,
+            }
+        })
     }
 
     // ── section 10: the export gate ───────────────────────────────────────────────────────
@@ -398,6 +486,7 @@ impl<'a> ReviewComposer<'a> {
                 group_review,
                 fix: self.inputs.fix_model.to_string(),
                 finder_model: s.finder_model.clone(),
+                rule_fit: s.rule_fit_model.clone(),
                 duplicate_check: s.dup_check_model.clone(),
                 clone_judge: s.clone_judge_model.clone(),
                 finder: s.finder.as_str().to_string(),
@@ -455,4 +544,123 @@ impl<'a> ReviewComposer<'a> {
     fn over_budget_reasons(&self) -> Vec<EscalationReason> {
         self.inputs.settings.over_budget_reasons.clone()
     }
+}
+
+/// How many reports' Fix counts a cache keeps at once (the newest stay).
+const FIX_COUNTS_CACHE_ENTRIES: usize = 8;
+
+/// The Fix counts of recent reports, each under the SHA-256 digest of what the counts depend on
+/// ([`fix_counts_key`]). A hit is an equal digest, so a stale answer needs a hash collision of a
+/// strong hash.
+pub(crate) struct FixCountsCache {
+    entries: std::sync::Mutex<Vec<([u8; 32], camerata_api_types::review_view::FixHeadline)>>,
+    /// How many times the report was walked to work the counts out (a test reads hits and misses).
+    walks: std::sync::atomic::AtomicUsize,
+}
+
+static FIX_COUNTS_CACHE: FixCountsCache = FixCountsCache::new();
+
+impl FixCountsCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entries: std::sync::Mutex::new(Vec::new()),
+            walks: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn get_or_walk(
+        &self,
+        key: [u8; 32],
+        walk: impl FnOnce() -> camerata_api_types::review_view::FixHeadline,
+    ) -> camerata_api_types::review_view::FixHeadline {
+        let lock = || {
+            self.entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some(hit) = lock().iter().find(|(k, _)| *k == key).map(|(_, v)| *v) {
+            return hit;
+        }
+        self.walks
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let headline = walk();
+        let mut entries = lock();
+        if entries.len() >= FIX_COUNTS_CACHE_ENTRIES {
+            entries.remove(0);
+        }
+        entries.push((key, headline));
+        headline
+    }
+
+    /// How many times the report was walked.
+    #[cfg(test)]
+    pub(crate) fn walks(&self) -> usize {
+        self.walks.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// What the Fix counts depend on, as a SHA-256 digest: the engine version, the run, the corpus,
+/// every row's identity, place, severity, status and hold, the tree's stored Fix membership, and
+/// every decision's state. A decision, an edit, a restore, a regroup or a new run changes a row, a
+/// disposition or the Fixes, so it changes the key; nothing else reaches the counts. Each field is
+/// written with its length, so two different inputs cannot give the same bytes. It reads no client
+/// text beyond the rows' own place and rule, so it costs a pass over the rows and no more.
+fn fix_counts_key(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    engine_version: &str,
+) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut put = |text: &str| {
+        h.update((text.len() as u64).to_le_bytes());
+        h.update(text.as_bytes());
+    };
+    let report = reviewed.report();
+    put(engine_version);
+    put(report.run_id.as_deref().unwrap_or(""));
+    put(&corpus
+        .map(camerata_rules::corpus_version)
+        .unwrap_or_default());
+    put(&report.findings.len().to_string());
+    for f in &report.findings {
+        for part in [
+            f.site_key.as_str(),
+            &f.rule_id,
+            &f.repo,
+            &f.path,
+            &f.line.to_string(),
+            &f.severity,
+            &f.status,
+            if f.needs_review { "held" } else { "open" },
+            &f.group_path.join("\u{1f}"),
+            f.kind.as_ref().map_or("none", |k| k.tag()),
+            &f.also_matches.join("\u{1f}"),
+        ] {
+            put(part);
+        }
+    }
+    put(&report.discarded.len().to_string());
+    // The Fixes the tree stores: which sub-groups each holds, and its repository.
+    if let Some(tree) = report.tree.as_ref() {
+        for fx in &tree.fixes {
+            put(&fx.id);
+            put(&fx.repo);
+            put(&fx.members.join("\u{1f}"));
+        }
+    }
+    let mut decided: Vec<(&String, String)> = reviewed
+        .dispositions()
+        .iter()
+        .map(|(k, v)| (k, format!("{v:?}")))
+        .collect();
+    decided.sort();
+    for (k, v) in decided {
+        put(k);
+        put(&v);
+    }
+    for edit in reviewed.applied_edits() {
+        put(&edit.id);
+    }
+    h.finalize().into()
 }

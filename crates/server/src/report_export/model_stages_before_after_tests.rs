@@ -1,0 +1,183 @@
+//! #584 done-when: an export of a saved run made by this build differs from the export the build
+//! before the model stages list made of the same run ONLY by the new section, and by the one Key
+//! terms row the PO allowed with it (2026-12-01): "Model stages", which points to the list. The Key
+//! terms diagram (#743) came after it and is set aside the same way: its PDF data and its Glossary
+//! rows.
+//!
+//! `saved_runs.json` holds two synthetic saved runs (`report.json` as a run folder stores it): an
+//! older run with no stage record, and a run whose stages were recorded. `before_export.json` is
+//! what the build before #584 (feat/audit-report-export at the merge base of this branch) exported
+//! from each, reduced by [`super::export_surfaces::export_surfaces`]. To regenerate it, run that
+//! function over the same saved runs on that build.
+
+use serde_json::Value;
+
+use super::export_surfaces::export_surfaces;
+use super::{model_stages, ModelStagesJson};
+use crate::onboard::ScanReport;
+use crate::xlsx_export::vocabulary::{
+    GLOSSARY, KEY_TERMS_DIAGRAM, MODEL_STAGES, P_MODELS_BY_STAGE, START_HERE,
+};
+
+const SAVED_RUNS: &str =
+    include_str!("../../tests/fixtures/model_stages_before_after/saved_runs.json");
+const BEFORE_EXPORT: &str =
+    include_str!("../../tests/fixtures/model_stages_before_after/before_export.json");
+
+/// The rows the Start here sheet gains: the heading (with the note in column B when there is
+/// one), then one row per stage.
+fn section_rows(stages: &ModelStagesJson) -> Vec<Value> {
+    let mut heading = vec![serde_json::json!(["A", P_MODELS_BY_STAGE])];
+    if let Some(note) = &stages.note {
+        heading.push(serde_json::json!(["B", note]));
+    }
+    let mut rows = vec![Value::Array(heading)];
+    for stage in &stages.stages {
+        rows.push(serde_json::json!([["A", stage.label], ["B", stage.detail]]));
+    }
+    rows
+}
+
+#[test]
+fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
+    let saved: Value = serde_json::from_str(SAVED_RUNS).expect("saved runs");
+    let before: Value = serde_json::from_str(BEFORE_EXPORT).expect("the before export");
+    for name in ["older_run", "recorded_run"] {
+        let report: ScanReport =
+            serde_json::from_value(saved[name].clone()).expect("the saved run loads");
+        let stages = model_stages(&report);
+        assert!(!stages.stages.is_empty(), "{name}: the run used models");
+        let list = serde_json::to_value(&stages).expect("serializes");
+        let mut after = export_surfaces(&report);
+        let was = &before[name];
+
+        // The PDF data's cover gains the list; nothing else in the PDF data changes.
+        let added = after["pdf"]["cover"]
+            .as_object_mut()
+            .and_then(|c| c.remove("model_stages"));
+        assert_eq!(added.as_ref(), Some(&list), "{name}: the PDF data");
+        // The one Key terms row the PO allowed: last on the PDF's Key terms page.
+        let terms = after["pdf"]["words"]["key_terms"]
+            .as_array_mut()
+            .expect("the PDF's key terms");
+        let last = terms.pop().expect("a key term");
+        assert_eq!(
+            last["term"], MODEL_STAGES,
+            "{name}: the new key term is last"
+        );
+        // #646 (the report version, #720): the cover gains the version it is and the date that
+        // version was sealed. Neither saved run is a recheck, so each is version 1, dated the
+        // inspection date (a time, so `<time>` once normalized). `replaces_note` is absent.
+        let cover = after["pdf"]["cover"].as_object_mut().expect("the cover");
+        assert_eq!(
+            cover.remove("report_version"),
+            Some(serde_json::json!(1)),
+            "{name}: the cover's report version"
+        );
+        assert_eq!(
+            cover.remove("version_dated"),
+            Some(serde_json::json!("<time>")),
+            "{name}: the cover's version date"
+        );
+        // #743: the PDF data gains the Key terms diagram, with the run's own counts.
+        let diagram = after["pdf"]
+            .as_object_mut()
+            .and_then(|d| d.remove("key_terms_diagram"))
+            .expect("the Key terms diagram");
+        assert_eq!(diagram["heading"], KEY_TERMS_DIAGRAM, "{name}: the diagram");
+        assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
+
+        // json/inspection.json's provenance gains the same list; nothing else changes.
+        let added = after["inspection"]["provenance"]
+            .as_object_mut()
+            .and_then(|p| p.remove("model_stages"));
+        assert_eq!(added.as_ref(), Some(&list), "{name}: json/inspection.json");
+        // #646 (the report version, #720): the provenance is the same cover, so it gains the
+        // same two fields with the same values.
+        let provenance = after["inspection"]["provenance"]
+            .as_object_mut()
+            .expect("the provenance");
+        assert_eq!(
+            provenance.remove("report_version"),
+            Some(serde_json::json!(1)),
+            "{name}: json/inspection.json's report version"
+        );
+        assert_eq!(
+            provenance.remove("version_dated"),
+            Some(serde_json::json!("<time>")),
+            "{name}: json/inspection.json's version date"
+        );
+        assert_eq!(
+            after["inspection"], was["inspection"],
+            "{name}: the rest of json/inspection.json"
+        );
+
+        // The one Key terms row on the Glossary sheet: in its Key terms block and in the full
+        // list, so the Glossary's row count on Start here grows by two.
+        let sheets = after["workbook"].as_array_mut().expect("sheets");
+        let glossary = sheets
+            .iter_mut()
+            .find(|s| s["name"] == GLOSSARY)
+            .expect("a Glossary sheet");
+        let rows = glossary["rows"].as_array_mut().expect("rows");
+        // #743: the Key terms diagram heads the Glossary sheet: its heading row and every row
+        // that names it in the last column.
+        let diagram_len = rows.len();
+        rows.retain(|r| {
+            !r.as_array().is_some_and(|cells| {
+                cells
+                    .iter()
+                    .any(|c| c[1] == KEY_TERMS_DIAGRAM && (c[0] == "A" || c[0] == "C"))
+            })
+        });
+        let diagram_rows = diagram_len - rows.len();
+        assert_eq!(
+            diagram_rows,
+            // The heading, one row for each box, then the lines on rules and on the shape.
+            1 + crate::xlsx_export::vocabulary::key_terms_diagram()
+                .flatten(0)
+                .len()
+                + 2,
+            "{name}: the diagram's Glossary rows"
+        );
+        let before_len = rows.len();
+        rows.retain(|r| r[0] != serde_json::json!(["A", MODEL_STAGES]));
+        assert_eq!(before_len - rows.len(), 2, "{name}: two Glossary rows");
+        let start = sheets
+            .iter_mut()
+            .find(|s| s["name"] == START_HERE)
+            .expect("a Start here sheet");
+        let count = start["rows"]
+            .as_array_mut()
+            .expect("rows")
+            .iter_mut()
+            .find(|r| r[0] == serde_json::json!(["A", GLOSSARY]))
+            .expect("the Glossary's row on Start here");
+        let n: usize = count[2][1]
+            .as_str()
+            .expect("a count")
+            .parse()
+            .expect("a number");
+        count[2][1] = Value::String((n - 2 - diagram_rows).to_string());
+
+        // The workbook's Start here sheet gains the section's rows; every other row and sheet
+        // is as it was.
+        let sheets = after["workbook"].as_array_mut().expect("sheets");
+        let start = sheets
+            .iter_mut()
+            .find(|s| s["name"] == START_HERE)
+            .expect("a Start here sheet");
+        let rows = start["rows"].as_array_mut().expect("rows");
+        let at = rows
+            .iter()
+            .position(|r| r[0] == serde_json::json!(["A", P_MODELS_BY_STAGE]))
+            .expect("the section heading");
+        let want = section_rows(&stages);
+        let removed: Vec<Value> = rows.drain(at..at + want.len()).collect();
+        assert_eq!(removed, want, "{name}: the section's rows");
+        assert_eq!(
+            after["workbook"], was["workbook"],
+            "{name}: the rest of the workbook"
+        );
+    }
+}

@@ -13,6 +13,10 @@
 //! 3. `rows.problem + problems.beside_ruled_out = problems.total + rows.folded`
 //! 4. `for_action = first + next + later`
 //! 5. `problems.total = critical + high + medium + low`
+//! 6. `fixes.to_do = fixes.by_severity.critical + high + medium + low`
+//! 7. `fixes.to_do = tasks.total - tasks.of_several_fixes + tasks.fixes_in_those`: every Fix to do
+//!    is in exactly one Task (#690)
+//! 8. `tasks.total = tasks.by_severity.critical + high + medium + low`
 //!
 //! A place of another rule that a ruled-out row carries and that no problem row already holds
 //! (`open_beside_ruled_out`) is a problem that needs a decision (fail closed): it has no row of
@@ -29,13 +33,36 @@ use super::ReportOptions;
 use crate::review_tree::{place_key, places_of, PlaceClass};
 use crate::xlsx_export::{CountKind, CountingView};
 
-/// Every count of the package. Serialised whole as `counts` in the PDF data and `findings.json`.
+/// Every count of the package. Serialised whole as `counts` in the PDF data and `json/inspection.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportCounts {
     pub rows: RowCounts,
     pub problems: ProblemCounts,
     pub fixes: FixCounts,
+    /// The Tasks: the things to do, each addressing one or more Fixes (#690).
+    #[serde(default)]
+    pub tasks: TaskCounts,
     pub other: OtherCounts,
+    /// What was read in person, and the review budget.
+    #[serde(default)]
+    pub review: ReviewCounts,
+}
+
+/// What a person read, and the review budget that bounds it. The PDF and the workbook print these
+/// words from here ([`crate::xlsx_export::vocabulary::review_line`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewCounts {
+    /// Places (problems) where any row was reviewed in person: the number of "Reviewed in
+    /// person" cells marked on the All problems sheet.
+    pub reviewed_in_person: usize,
+    /// How many places the review budget allows a person to read: from the review tree. `None`
+    /// for a report with no review tree.
+    pub review_budget: Option<usize>,
+    /// No finding shown at critical severity and no finding the finder was unsure of lacks a
+    /// reviewer's decision of its own. The release gate refuses a package where this is false, so
+    /// a client package states what a person read only when it is true
+    /// ([`crate::release_gate::needs_decision`]).
+    pub every_critical_and_unsure_decided: bool,
 }
 
 /// Rows: for the reconciliation line and the tool files only, never a client headline.
@@ -105,6 +132,34 @@ pub struct FixCounts {
     pub total: usize,
     /// Fixes with at least one place or advisory still to change: the Fix plan rows.
     pub to_do: usize,
+    /// The Fixes to do (the Fix plan rows, `to_do`, including those that wait for a decision) by
+    /// the severity the plan prints for each: the worst of its places still to fix (#626). This is what the cover, the narrative and the
+    /// Start here sheet state as the headline: a package upgrade that covers 2,500 advisories is
+    /// one Fix, so one critical, not 2,500. A row in no Fix (a report with no review tree) is in
+    /// no Fix count, as it is on no plan row.
+    #[serde(default)]
+    pub by_severity: SeverityCounts,
+    /// Fixes with a problem and nothing left to do: every problem is accepted as risk or covered
+    /// by a baseline record or a waiver. They are not plan rows, so they are stated apart.
+    #[serde(default)]
+    pub accepted: usize,
+}
+
+/// Tasks (#690). A Task is one thing a developer needs to do: it covers one or more Fixes and is
+/// one ticket of `csv/tickets.csv`. Every Fix to do is in exactly one Task, so the Tasks never
+/// change a count of Fixes: `fixes.to_do = tasks.total - tasks.of_several_fixes +
+/// tasks.fixes_in_those`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCounts {
+    /// Every Task: the tickets, and the rows of the Tasks sheet.
+    pub total: usize,
+    /// The Tasks by severity, each once at the highest severity among its Fixes. This is what the
+    /// cover, the narrative and the Start here sheet state as the headline.
+    pub by_severity: SeverityCounts,
+    /// Tasks that cover several Fixes.
+    pub of_several_fixes: usize,
+    /// The Fixes those Tasks cover, together.
+    pub fixes_in_those: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,13 +176,45 @@ pub struct OtherCounts {
     pub client_suppressions_found: usize,
 }
 
+/// The one rule for where a problem's severity lands in the counts and in the severity-by-effort
+/// grid: critical, high and medium stand for themselves and anything else (low, and a confirmed
+/// info row) is low. The counts and the grid both call this, so they cannot disagree.
+pub(crate) fn tier_of(severity: &str) -> &'static str {
+    match severity {
+        "critical" => "critical",
+        "high" => "high",
+        "medium" => "medium",
+        _ => "low",
+    }
+}
+
+/// The rank of a severity tier, worst first: 0 critical, 1 high, 2 medium, 3 low.
+pub(crate) fn tier_rank(severity: &str) -> usize {
+    match tier_of(severity) {
+        "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        _ => 3,
+    }
+}
+
 impl SeverityCounts {
     /// One more problem of `severity` (anything but critical, high and medium is low).
     pub fn add(&mut self, severity: &str) {
-        match severity {
+        match tier_of(severity) {
             "critical" => self.critical += 1,
             "high" => self.high += 1,
             "medium" => self.medium += 1,
+            _ => self.low += 1,
+        }
+    }
+
+    /// One more of the tier at `rank` (0 critical to 3 low).
+    pub fn add_rank(&mut self, rank: usize) {
+        match rank {
+            0 => self.critical += 1,
+            1 => self.high += 1,
+            2 => self.medium += 1,
             _ => self.low += 1,
         }
     }
@@ -139,7 +226,7 @@ impl SeverityCounts {
 }
 
 impl ReportCounts {
-    /// The four identities, as the list of those that do not hold (empty when all hold).
+    /// The identities, as the list of those that do not hold (empty when all hold).
     pub fn identity_failures(&self) -> Vec<&'static str> {
         let (r, p) = (&self.rows, &self.problems);
         let mut out = Vec::new();
@@ -158,6 +245,19 @@ impl ReportCounts {
         }
         if p.for_action != p.first + p.next + p.later {
             out.push("for action is not first + next + later");
+        }
+        if self.fixes.by_severity.sum() != self.fixes.to_do {
+            out.push("Fixes by severity do not add up to the Fixes to do");
+        }
+        let t = &self.tasks;
+        if t.total + t.fixes_in_those != self.fixes.to_do + t.of_several_fixes
+            || t.of_several_fixes > t.total
+            || t.fixes_in_those < 2 * t.of_several_fixes
+        {
+            out.push("the Fixes to do are not each in exactly one Task");
+        }
+        if t.by_severity.sum() != t.total {
+            out.push("Tasks by severity do not add up to the Tasks");
         }
         if p.total
             != p.by_severity.critical
@@ -187,11 +287,12 @@ pub fn report_counts(
         .iter()
         .filter(|f| view.fix_ids_to_do.contains(&f.id))
         .count();
-    counts_of(
+    let mut counts = counts_of(
         &view,
         FixCounts {
             total: fixes_total,
             to_do: fixes_to_do,
+            ..FixCounts::default()
         },
         OtherCounts {
             files_scanned: report.files_scanned,
@@ -200,7 +301,13 @@ pub fn report_counts(
             rules_with_problems: 0,
             client_suppressions_found: report.ledger.client_suppressions_found(),
         },
-    )
+    );
+    counts.review.review_budget = report.tree.as_ref().map(|t| t.budget.budget);
+    counts.review.every_critical_and_unsure_decided =
+        crate::release_gate::needs_decision::undecided(&report.findings, reviewed)
+            .next()
+            .is_none();
+    counts
 }
 
 /// The counts of a counting view; split from [`report_counts`] so the arithmetic is testable on
@@ -230,6 +337,10 @@ pub(crate) fn counts_of(
         total: places.len(),
         ..ProblemCounts::default()
     };
+    let reviewed_in_person = places
+        .iter()
+        .filter(|place| place.members.iter().any(|m| m.reviewed_in_person))
+        .count();
     for place in &places {
         p.by_severity.add(&place.head.severity);
         match place.class {
@@ -259,12 +370,25 @@ pub(crate) fn counts_of(
     // a problem that needs a decision.
     let held_places: std::collections::HashSet<_> = places
         .iter()
-        .map(|pl| place_key(&pl.head.repo, &pl.head.path, pl.head.line, &pl.head.rule_id))
+        .map(|pl| {
+            place_key(
+                &pl.head.repo,
+                &pl.head.path,
+                pl.head.line,
+                &pl.head.rule_id,
+                &pl.head.place_subject,
+            )
+        })
         .collect();
-    let mut beside: std::collections::HashSet<(&str, &str, usize, &str)> =
-        std::collections::HashSet::new();
+    let mut beside: std::collections::HashSet<_> = std::collections::HashSet::new();
     for site in &view.open_beside_ruled_out {
-        let key = place_key(&site.repo, &site.path, site.line, &site.rule_id);
+        let key = place_key(
+            &site.repo,
+            &site.path,
+            site.line,
+            &site.rule_id,
+            &site.place_subject,
+        );
         if !held_places.contains(&key) && beside.insert(key) {
             p.total += 1;
             p.needs_decision += 1;
@@ -273,15 +397,36 @@ pub(crate) fn counts_of(
             p.beside_ruled_out += 1;
         }
     }
+    // A row fitted to a library rule counts under that rule (#696), as the gate recounts it.
     let distinct_rules: std::collections::BTreeSet<&str> =
-        problem_rows.iter().map(|r| r.rule_id.as_str()).collect();
+        problem_rows.iter().map(|r| r.counted_rule_id()).collect();
     other.rules_with_problems = distinct_rules.len();
 
+    let mut fixes = fixes;
+    for rank in &view.fix_severities_to_do {
+        fixes.by_severity.add_rank(*rank);
+    }
+    fixes.accepted = view.fixes_accepted;
+    let several = || view.tasks.iter().map(|(n, _)| *n).filter(|n| *n > 1);
+    let mut tasks = TaskCounts {
+        total: view.tasks.len(),
+        of_several_fixes: several().count(),
+        fixes_in_those: several().sum(),
+        ..TaskCounts::default()
+    };
+    for (_, rank) in &view.tasks {
+        tasks.by_severity.add_rank(*rank);
+    }
     let counts = ReportCounts {
         rows,
         problems: p,
         fixes,
+        tasks,
         other,
+        review: ReviewCounts {
+            reviewed_in_person,
+            ..ReviewCounts::default()
+        },
     };
     debug_assert!(
         counts.identity_failures().is_empty(),

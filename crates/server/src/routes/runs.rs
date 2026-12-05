@@ -3,8 +3,19 @@
 
 use crate::*;
 
+/// Liveness plus the build identity and the folders the server runs on: the app compares
+/// `commit` with its own, and `data_dir` and `state_dir` with the folders its own environment
+/// resolves, and refuses to run against a server that differs (#566). `commit` is `null` for a
+/// build outside a git checkout; `data_dir` is `null` when no data folder can be found.
 pub(crate) async fn health() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "status": "ok", "service": "camerata-server" }))
+    Json(serde_json::json!({
+        "status": "ok",
+        "service": "camerata-server",
+        "commit": ENGINE_COMMIT,
+        "dirty": ENGINE_DIRTY,
+        "data_dir": crate::app_dirs::camerata_dir().map(|d| d.display().to_string()),
+        "state_dir": crate::scan_cache::state_dir::dir().display().to_string(),
+    }))
 }
 
 /// The gate's enforced rules, minus the GOV-1 verification fixture (kept in the
@@ -121,6 +132,17 @@ pub(crate) async fn start_run(
             "active_run_id": active.id,
         }));
         return (StatusCode::CONFLICT, body).into_response();
+    }
+
+    // A project being deleted with all its data starts no governed work.
+    if let Some(why) =
+        crate::client_source::delete_project::story_deleting_refusal(&state, &story_id)
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": why, "reason": why, "story_id": story_id })),
+        )
+            .into_response();
     }
 
     // Repository pre-flight (live runs only; the scripted run writes no code): a unit that
@@ -566,9 +588,9 @@ pub(crate) async fn spawn_brownfield_dev_run(
     //   - `test_tamper_escalation`: the test-tamper rule's active spec specifically, driving its
     //     deterministic detector backstop. `None` when its selected option does not escalate.
     let (escalations_in_scope, test_tamper_escalation) = {
-        let corpus = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path())
-            .await
-            .0;
+        let (corpus, errs) =
+            camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+        crate::log_corpus_load_errors("dev run escalations", &errs);
         let selections = state
             .projects
             .active()

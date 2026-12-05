@@ -3,6 +3,8 @@
 
 use camerata_api_types::project::ProjectBackend;
 
+pub mod inspection_run;
+
 /// Human-readable token count by magnitude (900 -> "900", 2_000 -> "2k", 2_000_000 -> "2.0M").
 pub fn human_tokens(t: u64) -> String {
     if t >= 1_000_000 {
@@ -72,6 +74,19 @@ pub fn estimate_mode(mode: &str, backend: ProjectBackend) -> &str {
     }
 }
 
+/// The mode a SHOWN cost estimate is priced in (GitHub #336): the mode the engine really runs
+/// `mode` as on `backend`. [`estimate_mode`] first; then batch on the CLI backend, which cannot
+/// use Message Batches and runs the scan in real time (parallel), is priced as that real-time run.
+/// Every shown estimate is at API prices, so this mode is priced with the API backend's
+/// arithmetic ([`cockpit_run_estimate`]); the batch discount is in the figure exactly when this
+/// returns `batch`.
+pub fn priced_mode(mode: &str, backend: ProjectBackend) -> &str {
+    match (estimate_mode(mode, backend), backend) {
+        ("batch", ProjectBackend::Cli) => "parallel",
+        (other, _) => other,
+    }
+}
+
 /// How many findings one detail-regeneration call covers (rank 4, `terse_output`). The server's
 /// regeneration stage (`camerata_server::ai_audit::detail_regen`) takes its batch size from here,
 /// so the estimate and the stage cannot drift apart.
@@ -128,6 +143,11 @@ pub const GROUP_REVIEW_EFFORT: &str = "medium";
 /// The effort the alternatives stage asks for: pick one documented option per rule from the
 /// evidence shown, so `medium`.
 pub const ALTERNATIVES_EFFORT: &str = "medium";
+
+/// The effort the rule fit judge asks for (#616): for each finder-named id, pick one library rule
+/// from a short list or none. A wrong pick mislabels a client finding, so it reads with care, and
+/// the answer is one id and one sentence, so `medium`.
+pub const RULE_FIT_EFFORT: &str = "medium";
 
 /// The effort the fix stage asks for: one concrete sentence per finding, so `low`.
 pub const FIX_EFFORT: &str = "low";
@@ -282,9 +302,9 @@ pub fn calibration_estimate(sites: f64, backend: ProjectBackend) -> CalibrationE
 }
 
 /// Stage 2, the group reviewer (the server's `ai_audit::group_review`), is one real-time call per
-/// rule group. Each call carries the system prompt (about 5 KB of rules plus the untrusted-content
+/// rule. Each call carries the system prompt (about 5 KB of rules plus the untrusted-content
 /// clause), the rule text and one line per site (path, severity, what stage 1 said, its reason, the
-/// headline), and writes the summary, the sub-groups by index and the few escalations. No batch
+/// headline), and writes the summary, the rule groups by index and the few escalations. No batch
 /// discount and no cache breakpoint: the architect is waiting on it. Pinned to the real prompt by
 /// `group_review_tests::the_estimators_figures_cover_the_real_prompt`.
 pub const GROUP_REVIEW_SYSTEM_TOKENS: f64 = 2_100.0;
@@ -300,10 +320,10 @@ pub const GROUP_REVIEW_OUTPUT_TOKENS_PER_SITE: f64 = 40.0;
 /// a one-site group writes as much of as a big one. MEASURED: 90 calls of the faktura cli run
 /// averaged 1,048 output tokens at about 1.3 sites each.
 pub const GROUP_REVIEW_OUTPUT_TOKENS_PER_CALL: f64 = 950.0;
-/// The curve stage 2's rule groups are quoted from. A group is one rule, and a site lands in one
-/// of the rules in play, so the groups that get a site are `rules * (1 - exp(-sites / (k * rules)))`:
-/// close to one group per site while there are few sites, and approaching the rule count (never
-/// reaching it) as they pile up. A fixed number of sites to a group could not do that: it quoted
+/// The curve stage 2's calls are quoted from. A call reads one rule, and a site lands in one
+/// of the rules in play, so the rules that get a site are `rules * (1 - exp(-sites / (k * rules)))`:
+/// close to one rule per site while there are few sites, and approaching the rule count (never
+/// reaching it) as they pile up. A fixed number of sites to a call could not do that: it quoted
 /// every rule as soon as the sites passed 1.3 times the rules, 2x to 3x over for a repo in which
 /// few rules fire.
 ///
@@ -369,7 +389,7 @@ pub const RUN_FIT: RunFit = RunFit {
 /// What stage 2 costs over a number of sites.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroupReviewEstimate {
-    /// Model calls: one per rule group (never more than the rules), at least one per 150 sites.
+    /// Model calls: one per rule with a site (never more than the rules), at least one per 150 sites.
     pub calls: usize,
     /// Input tokens in full-price equivalents (nothing is shared between calls).
     pub input_tokens: f64,
@@ -1202,7 +1222,9 @@ pub fn estimate_run_cost_by_repo(
 /// router: each repo counts as ONE routing group (the command line's pre-flight, which has the
 /// files, counts the real groups), and the clone judge (two small calls) is not priced. Both make
 /// the cockpit's figure a little under the command line's for the same run; the arithmetic is
-/// the same.
+/// the same. The figure is at API prices whatever the project's backend (GitHub #336): priced in
+/// [`priced_mode`] with the API backend's arithmetic, so a CLI backend project is shown what the
+/// same run costs on the API, never the CLI's own call overhead and cache writes.
 pub fn cockpit_run_estimate(
     repos: &[RunRepoInput],
     mode: &str,
@@ -1212,6 +1234,13 @@ pub fn cockpit_run_estimate(
     fix: Option<PricedModel<'_>>,
     flags: RunFlags,
 ) -> AuditEstimate {
+    // GitHub #336: a shown estimate is at API prices, with the batch discount and the prompt
+    // cache the engine really applies, never at the CLI backend's own prices.
+    let mode = priced_mode(mode, flags.backend);
+    let flags = RunFlags {
+        backend: ProjectBackend::Api,
+        ..flags
+    };
     estimate_run_cost_by_repo(
         repos,
         mode,
@@ -1398,7 +1427,7 @@ fn estimate_run_stages_with_regeneration<'a>(
     let cal_in = calibration.input_tokens;
     let cal_out = calibration.output_tokens * cal_scale;
 
-    // ── Group review: stage 2 reads each rule group once, in real time, on its own model. ──
+    // ── Group review: stage 2 reads each rule once, in real time, on its own model. ──
     let (gr_in, gr_out, gr_dollars, gr_calls) = match models.group_review {
         Some(m) => {
             let e = group_review_estimate_with(fit, sites, repo.selected, flags.backend);
@@ -1590,7 +1619,7 @@ pub fn repo_estimate_line(
     let dollars = if row.dollars < 0.01 {
         "<$0.01".to_string()
     } else {
-        format!("~${:.2}", row.dollars)
+        format!("about ${:.2}", row.dollars)
     };
     format!(
         "{repo}: {code_chars} characters in {files} file(s), {dollars} ({} model calls)",
@@ -1614,20 +1643,159 @@ pub fn unreadable_repo_line(repo: &str, why: &str) -> String {
 
 // ── The agent finder's estimate (design section 7) ─────────────────────────────────────────────
 //
-// STARTING GUESSES taken from the raw runs, to be REFIT from the recorded fixture runs (which
-// keep every turn's tokens) before any larger run. They live here and nowhere else: the
-// command line estimate, the cockpit and the tests all read these names.
+// The estimate is a TOKEN fit priced at the finder model's API prices (GitHub #693, #715). For
+// each of the four kinds of token a piece uses (fresh input, cache reads, cache writes, output)
+// the fit holds tokens for each 1,000 counted lines and tokens for each piece. The fits are made on
+// the recorded fixture runs of the keyed fixtures that are not hold-outs; the data, the method,
+// the bar a model must clear for a fit of its own and every piece's error are in
+// `crates/server/tests/agent_finder_rate_fit.rs`, which fails when a constant here is no longer
+// the fit. A price change needs no refit: the prices come from the model registry at the time of
+// the estimate. The joints figure is a starting guess in dollars: the recorded runs keep no joints
+// usage, so the fitted figure excludes joints calls. These names live here and nowhere else: the
+// command line estimate, the per-piece spend ceiling, the cockpit and the tests all read them.
 
-/// Dollars for each 1,000 lines of code in a piece.
-pub const AGENT_FINDER_USD_PER_1000_LINES: f64 = 1.00;
-/// Dollars of fixed cost for each piece (the checklist, the context, the opening turns).
-pub const AGENT_FINDER_USD_PER_PIECE: f64 = 0.80;
+/// Tokens of the four kinds a finder piece uses. A fitted figure, so it is a whole number of
+/// tokens held as `f64`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FinderTokens {
+    /// Fresh input: input tokens neither read from nor written to the prompt cache.
+    pub input: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+    pub output: f64,
+}
+
+/// A token fit: the tokens of each kind for each 1,000 counted lines of a piece, and for each
+/// piece (the checklist, the context and the opening turns).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AgentFinderTokenFit {
+    pub per_1000_lines: FinderTokens,
+    pub per_piece: FinderTokens,
+}
+
+/// The pooled token fit: every recorded piece, whatever model ran it. A model with no fit of its
+/// own in [`AGENT_FINDER_MODEL_FITS`] is priced on this fit at its own prices, and its estimate
+/// says it is less certain.
+pub const AGENT_FINDER_POOLED_FIT: AgentFinderTokenFit = AgentFinderTokenFit {
+    per_1000_lines: FinderTokens {
+        input: 5.0,
+        cache_read: 382_146.0,
+        cache_write: 49_396.0,
+        output: 25_431.0,
+    },
+    per_piece: FinderTokens {
+        input: 13.0,
+        cache_read: 174_657.0,
+        cache_write: 110_884.0,
+        output: 51_554.0,
+    },
+};
+
+/// The models with enough recorded pieces of their own for a fit of their own (the bar is in the
+/// fit record), each with its token fit.
+pub const AGENT_FINDER_MODEL_FITS: [(&str, AgentFinderTokenFit); 1] = [(
+    "claude-fable-5-2",
+    AgentFinderTokenFit {
+        per_1000_lines: FinderTokens {
+            input: 3.0,
+            cache_read: 315_178.0,
+            cache_write: 44_884.0,
+            output: 24_400.0,
+        },
+        per_piece: FinderTokens {
+            input: 12.0,
+            cache_read: 172_695.0,
+            cache_write: 115_120.0,
+            output: 53_612.0,
+        },
+    },
+)];
+
 /// Dollars for each joints call (one for a repository that was cut into two or more pieces).
 pub const AGENT_FINDER_USD_PER_JOINTS_CALL: f64 = 1.50;
 /// The low end of the shown range, as a multiple of the expected figure.
 pub const AGENT_FINDER_LOW_FACTOR: f64 = 0.6;
 /// The high end of the shown range, as a multiple of the expected figure.
 pub const AGENT_FINDER_HIGH_FACTOR: f64 = 1.8;
+
+/// One model's API prices in US dollars per token, for the four kinds of token. Cache writes are
+/// at the API's five minute cache price (the finder's API loop writes its cache with it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FinderTokenPrices {
+    pub input: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+    pub output: f64,
+}
+
+impl FinderTokens {
+    /// What these tokens cost at `prices`.
+    pub fn usd(&self, prices: &FinderTokenPrices) -> f64 {
+        self.input * prices.input
+            + self.cache_read * prices.cache_read
+            + self.cache_write * prices.cache_write
+            + self.output * prices.output
+    }
+}
+
+/// `id` without a trailing `-YYYYMMDD` date, when it has one.
+fn undated(id: &str) -> Option<&str> {
+    let (base, suffix) = id.rsplit_once('-')?;
+    (suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
+/// The token fit of `model`, when it has one of its own.
+pub fn agent_finder_model_fit(model: &str) -> Option<&'static AgentFinderTokenFit> {
+    AGENT_FINDER_MODEL_FITS
+        .iter()
+        // A dated snapshot id has its base model's fit, as it has its base model's prices
+        // (`camerata_llm::model_registry::registry_entry_for`).
+        .find(|(id, _)| *id == model.trim() || Some(*id) == undated(model.trim()))
+        .map(|(_, fit)| fit)
+}
+
+/// What the agent finder's estimate is priced for: the finder model and its API prices. The server
+/// builds it from the model registry (`camerata_server::preflight::agent_finder_pricing`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AgentFinderPricing<'a> {
+    /// The finder model whose own token fit is used, when it has one. `None` (a caller that does
+    /// not know the model) uses the pooled fit.
+    pub model: Option<&'a str>,
+    /// The prices the tokens are priced at.
+    pub prices: FinderTokenPrices,
+}
+
+impl AgentFinderPricing<'_> {
+    /// The token fit this estimate uses, and whether it is the model's own.
+    pub fn fit(&self) -> (&'static AgentFinderTokenFit, bool) {
+        match self.model.and_then(agent_finder_model_fit) {
+            Some(fit) => (fit, true),
+            None => (&AGENT_FINDER_POOLED_FIT, false),
+        }
+    }
+
+    /// True when the model has too few recorded pieces for a fit of its own, so the figure is the
+    /// pooled fit at its prices and is less certain.
+    pub fn less_certain(&self) -> bool {
+        !self.fit().1
+    }
+
+    /// Dollars for each 1,000 counted lines in a piece.
+    pub fn usd_per_1000_lines(&self) -> f64 {
+        self.fit().0.per_1000_lines.usd(&self.prices)
+    }
+
+    /// Dollars of fixed cost for each piece.
+    pub fn usd_per_piece(&self) -> f64 {
+        self.fit().0.per_piece.usd(&self.prices)
+    }
+
+    /// The estimate of one piece of `lines` counted lines (no joints call): the figure the piece's
+    /// spend ceiling is four times.
+    pub fn piece_usd(&self, lines: usize) -> f64 {
+        self.usd_per_piece() + lines as f64 / 1_000.0 * self.usd_per_1000_lines()
+    }
+}
 
 /// One piece as the estimate needs it: its unit, how many files and how many lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1657,11 +1825,20 @@ pub struct AgentFinderEstimate {
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
+    /// The finder model has no token fit of its own ([`AgentFinderPricing::less_certain`]).
+    pub less_certain: bool,
+    /// The prices are the default finder model's because the registry has no prices for the
+    /// model that was asked for ([`AgentFinderPricing::model`] is `None`).
+    pub default_prices: bool,
 }
 
-/// The agent finder's estimate for the pieces of ONE repository: for each 1,000 lines, for each
-/// piece, and for the joints call a repository cut into two or more pieces needs.
-pub fn estimate_agent_finder(pieces: &[AgentFinderPieceSize]) -> AgentFinderEstimate {
+/// The agent finder's estimate for the pieces of ONE repository, priced by `pricing`: for each
+/// 1,000 counted lines, for each piece, and for the joints call a repository cut into two or more
+/// pieces needs.
+pub fn estimate_agent_finder(
+    pieces: &[AgentFinderPieceSize],
+    pricing: &AgentFinderPricing<'_>,
+) -> AgentFinderEstimate {
     let mut rows: Vec<AgentFinderUnitRow> = Vec::new();
     for p in pieces {
         match rows.iter_mut().find(|r| r.unit == p.unit) {
@@ -1680,8 +1857,8 @@ pub fn estimate_agent_finder(pieces: &[AgentFinderPieceSize]) -> AgentFinderEsti
     }
     let lines: usize = pieces.iter().map(|p| p.lines).sum();
     let joints_calls = usize::from(pieces.len() >= 2);
-    let expected_usd = lines as f64 / 1_000.0 * AGENT_FINDER_USD_PER_1000_LINES
-        + pieces.len() as f64 * AGENT_FINDER_USD_PER_PIECE
+    let expected_usd = lines as f64 / 1_000.0 * pricing.usd_per_1000_lines()
+        + pieces.len() as f64 * pricing.usd_per_piece()
         + joints_calls as f64 * AGENT_FINDER_USD_PER_JOINTS_CALL;
     AgentFinderEstimate {
         rows,
@@ -1690,6 +1867,8 @@ pub fn estimate_agent_finder(pieces: &[AgentFinderPieceSize]) -> AgentFinderEsti
         expected_usd,
         low_usd: expected_usd * AGENT_FINDER_LOW_FACTOR,
         high_usd: expected_usd * AGENT_FINDER_HIGH_FACTOR,
+        less_certain: pricing.less_certain(),
+        default_prices: pricing.model.is_none(),
     }
 }
 
@@ -1702,6 +1881,8 @@ pub fn sum_agent_finder(parts: &[AgentFinderEstimate]) -> AgentFinderEstimate {
         expected_usd: parts.iter().map(|p| p.expected_usd).sum(),
         low_usd: parts.iter().map(|p| p.low_usd).sum(),
         high_usd: parts.iter().map(|p| p.high_usd).sum(),
+        less_certain: parts.iter().any(|p| p.less_certain),
+        default_prices: parts.iter().any(|p| p.default_prices),
     }
 }
 
@@ -1765,7 +1946,7 @@ mod tests {
         };
         assert_eq!(
             repo_estimate_line("acme/api", 41, 360_000, &row),
-            "acme/api: 360000 characters in 41 file(s), ~$1.23 (4 model calls)"
+            "acme/api: 360000 characters in 41 file(s), about $1.23 (4 model calls)"
         );
         let cheap = RepoEstimate {
             dollars: 0.001,
@@ -3587,7 +3768,7 @@ mod tests {
         }
     }
 
-    // ── Stage 2 is one call per rule group ─────────────────────────────────────────────────
+    // ── Stage 2 is one call per rule ───────────────────────────────────────────────────────
 
     #[test]
     fn group_review_is_priced_as_one_call_per_rule_group() {
@@ -3597,7 +3778,7 @@ mod tests {
             (none.calls, none.input_tokens, none.output_tokens),
             (0, 0.0, 0.0)
         );
-        // 78 sites over 152 rules land in about 69 rule groups on the curve; each carries the
+        // 78 sites over 152 rules land in about 69 rules on the curve; each carries the
         // system prompt and its overhead, and the reply's fixed part.
         let e = group_review_estimate(78.0, 152, api);
         assert_eq!(e.calls, 69);
@@ -3656,7 +3837,7 @@ mod tests {
         assert_eq!(
             with.expected.2,
             without.expected.2 + e.calls,
-            "one call per rule group"
+            "one call per rule"
         );
         // The ceiling carries it too.
         assert!(with.ceiling_usd > without.ceiling_usd);
@@ -4109,14 +4290,14 @@ mod tests {
         let gr = group_review_estimate(sites, faktura().selected, ProjectBackend::Cli);
         assert!(
             (70..=110).contains(&gr.calls),
-            "90 rule groups were read: {}",
+            "90 rules were read: {}",
             gr.calls
         );
     }
     // ── Stage 2 groups follow a saturating curve, not a fixed number of sites to a group ────
 
     /// What the ledgers of the saved runs say: the sites stage 1 calibrated, the rules in play,
-    /// and the rule groups stage 2 read (`escalation.rules_reviewed + rules_failed`). The runs are
+    /// and the rules stage 2 read (`escalation.rules_reviewed + rules_failed`). The runs are
     /// the faktura cli run the constant was fitted to and the four accuracy-round runs. The rules
     /// selected are not stored in a ledger, so the rules that ran less the nine that run outside
     /// the library stand in (faktura: 161 ran, 152 selected).
@@ -4184,7 +4365,7 @@ mod tests {
             calls < rules,
             "{calls} calls for {sites} sites over {rules} rules"
         );
-        // Still an upper side of what such a repo does: a run that read 60 rule groups.
+        // Still an upper side of what such a repo does: a run that read 60 rules.
         assert!(calls >= 60);
         // And more sites never lowers the quote.
         let more = group_review_estimate(400.0, rules, ProjectBackend::Api).calls;

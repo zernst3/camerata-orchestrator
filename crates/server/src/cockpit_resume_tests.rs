@@ -15,18 +15,32 @@ use axum::extract::Query;
 use axum::http::Request;
 use http_body_util::BodyExt;
 
-const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
+pub(crate) const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
 import json, os, re, sys, time
 args = sys.argv[1:]
 # The run's pre-flight reads the Claude Code version before any model call; it is not a call.
 if args == ["--version"]:
     print(os.environ.get("FAKE_VERSION", "2.1.321 (Claude Code)"))
     sys.exit(0)
-prompt = args[args.index("-p") + 1] if "-p" in args else ""
-system = args[args.index("--system-prompt") + 1] if "--system-prompt" in args else ""
+# The system prompt is a private file named by --system-prompt-file (it is too big for argv).
+system = ""
+if "--system-prompt-file" in args:
+    with open(args[args.index("--system-prompt-file") + 1]) as f:
+        system = f.read()
 if os.environ.get("CAMERATA_FAKE_WARM"):
     sys.exit(0)
+# The prompt arrives on stdin (`claude -p` with no prompt argument). Read after the warm-up exit: a
+# warm-up run has the test harness's stdin, which never ends.
+prompt = sys.stdin.read() if "-p" in args else ""
 def note(stage):
+    drop = os.environ.get("FAKE_DROP_STAGE_FILE", "")
+    if drop and os.path.exists(drop) and open(drop).read().strip() == stage:
+        log = os.environ.get("FAKE_LOG")
+        if log:
+            with open(log, "a") as f:
+                f.write("dropped " + stage + "\n")
+        sys.stderr.write("API Error: Unable to connect to API (ECONNREFUSED): connection refused\\n")
+        sys.exit(1)
     down = os.environ.get("FAKE_503_STAGE_FILE", "")
     if down and os.path.exists(down) and open(down).read().strip() == stage:
         sys.stderr.write("API Error: 503 Service Unavailable\\n")
@@ -124,13 +138,13 @@ fn stage_fixture(dest: &std::path::Path) {
     g(&["commit", "-q", "-m", "fixture"]);
 }
 
-async fn body_json(resp: Response) -> serde_json::Value {
+pub(crate) async fn body_json(resp: Response) -> serde_json::Value {
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap()
 }
 
 /// Wait for the audit job `id` to leave `running`; the job's final state.
-async fn finished(state: &AppState, id: &str) -> crate::jobs::JobState {
+pub(crate) async fn finished(state: &AppState, id: &str) -> crate::jobs::JobState {
     let started = std::time::Instant::now();
     loop {
         let job = state.jobs.get(id).expect("the job exists");
@@ -143,6 +157,23 @@ async fn finished(state: &AppState, id: &str) -> crate::jobs::JobState {
         );
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+}
+
+/// The fake `claude` of these rigs plays the engine's scan passes, and a new project runs the
+/// agent finder, so the engine rigs choose the engine finder explicitly.
+fn use_engine_finder(state: &AppState, project_id: &str) {
+    let project = state.projects.get(project_id).unwrap();
+    state
+        .projects
+        .set_review_settings(
+            project_id,
+            camerata_api_types::project::ReviewSettings {
+                finder: camerata_api_types::project::ProjectFinder::Engine,
+                ..project.review
+            },
+        )
+        .unwrap()
+        .unwrap();
 }
 
 fn stage_calls(log: &std::path::Path) -> Vec<String> {
@@ -224,6 +255,7 @@ async fn a_cockpit_scan_with_a_failed_part_resumes_through_the_endpoint_and_the_
         .projects
         .create("Resume", vec!["acme/one".to_string()])
         .unwrap();
+    use_engine_finder(&state, &project.id);
     state
         .projects
         .set_backend(&project.id, crate::project::ProjectBackend::Cli)
@@ -275,6 +307,10 @@ async fn a_cockpit_scan_with_a_failed_part_resumes_through_the_endpoint_and_the_
         Some(project.id.as_str()),
         "a scan started from the cockpit records the project it was started in"
     );
+    // The app's scan job records the wall-clock segment of its session (run figures).
+    let first_segments = record.segments.clone();
+    assert_eq!(first_segments.len(), 1, "{first_segments:?}");
+    assert!(first_segments[0].finished_unix_ms >= first_segments[0].started_unix_ms);
     let audit_calls_before = stage_calls(&log).iter().filter(|s| *s == "audit").count();
     assert!(audit_calls_before > 0);
 
@@ -360,6 +396,11 @@ async fn a_cockpit_scan_with_a_failed_part_resumes_through_the_endpoint_and_the_
     );
     let record = crate::run_store::read_record(&run_id).unwrap();
     assert_eq!(record.status, crate::run_store::RunStatus::Complete);
+    assert_eq!(record.segments.len(), 2, "the resume appended a segment");
+    assert_eq!(
+        record.segments[0], first_segments[0],
+        "the first segment is kept as it was"
+    );
 
     // ── A complete run: the plan says so and the resume endpoint starts nothing ───────────
     let plan = body_json(
@@ -395,6 +436,204 @@ async fn a_cockpit_scan_with_a_failed_part_resumes_through_the_endpoint_and_the_
             .contains("already complete"),
         "{:?}",
         job.message
+    );
+}
+
+/// The fake `claude` of [`FAKE_CLAUDE`] with the rule fit judge added: it answers "no listed rule
+/// fits" for every item, or an unreadable reply while the flag file named by `FAKE_JUDGE_DOWN`
+/// exists.
+fn fake_claude_with_judge() -> String {
+    // The finder names its problem with an id of its own making (an `AI-` name).
+    let named = FAKE_CLAUDE.replace(
+        "\"rule\": \"unchecked-input\"",
+        "\"rule\": \"AI-UNCHECKED-INPUT\"",
+    );
+    named.replace(
+        "elif \"ONE concrete, codebase-specific fix\" in system:",
+        r#"elif "You sort findings from a code audit" in system:
+    note("rule_fit")
+    judge_down = os.environ.get("FAKE_JUDGE_DOWN", "")
+    if judge_down and os.path.exists(judge_down):
+        out = "I cannot sort these."
+    else:
+        out = json.dumps({"items": [{"n": int(n), "rule": None, "reason": "no listed rule fits"}
+                                    for n in re.findall(r'^Item (\d+)$', prompt, re.M)]})
+elif "ONE concrete, codebase-specific fix" in system:"#,
+    )
+}
+
+/// #712: an app run held because the judge could not be asked names the resume (not the command
+/// line's recheck, which refuses an app run), the resume shows its estimate first, asks the judge
+/// again, and ends with the hold cleared and every id judged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_resumed_app_run_held_for_ids_not_judged_ends_with_the_hold_cleared_and_every_id_judged()
+{
+    if !camerata_test_env::python3_on_path_for("a_resumed_app_run_held_for_ids_not_judged") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    let state_dir = root.path().join("state");
+    let repo = root.path().join("repo");
+    for d in [&bin, &state_dir, &repo] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let claude = bin.join("claude");
+        std::fs::write(&claude, fake_claude_with_judge()).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::process::Command::new(&claude)
+            .env("CAMERATA_FAKE_WARM", "1")
+            .status();
+    }
+    stage_fixture(&repo);
+    let log = root.path().join("calls.log");
+    let judge_down = root.path().join("judge-down");
+    std::fs::write(&judge_down, "down").unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let _path = camerata_test_env::EnvGuard::set("PATH", &path);
+    let _state_dir = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &state_dir);
+    let _dep = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let _semgrep =
+        camerata_test_env::EnvGuard::set(crate::scan_tools::DISABLE_SEMGREP_ENV_VAR, "1");
+    let _log = camerata_test_env::EnvGuard::set("FAKE_LOG", &log);
+    let _down = camerata_test_env::EnvGuard::set("FAKE_JUDGE_DOWN", &judge_down);
+    let _efficiency = camerata_test_env::EnvGuard::set(
+        crate::efficiency::EFFICIENCY_ENV,
+        "terse_output=off,warm_schedule=off",
+    );
+
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("Resume", vec!["acme/one".to_string()])
+        .unwrap();
+    use_engine_finder(&state, &project.id);
+    state
+        .projects
+        .set_backend(&project.id, crate::project::ProjectBackend::Cli)
+        .unwrap();
+    state
+        .projects
+        .set_client_engagement(&project.id, false, false)
+        .unwrap();
+    state
+        .settings
+        .set_repo_path("acme/one", Some(repo.to_string_lossy().into_owned()));
+
+    // ── The scan: the judge cannot be asked, so its ids are not judged and the run is held ────
+    let job_id = start_audit_job(&state, audit_request(), AuditJobOptions::default()).await;
+    let job = finished(&state, &job_id).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+    let first = state.get_last_scan(&project.id).unwrap();
+    let run_id = first.run_id.clone().expect("the scan was saved as a run");
+    let not_judged = crate::rule_fit::not_judged_ids(&first);
+    assert!(
+        !not_judged.is_empty(),
+        "the finder's ids are not judged: {:?} {:?}",
+        first
+            .findings
+            .iter()
+            .map(|f| f.rule_id.clone())
+            .collect::<Vec<_>>(),
+        first.ledger.rule_fit()
+    );
+    let hold = first
+        .incomplete_reasons()
+        .into_iter()
+        .find(|r| r.contains(crate::rule_fit::HOLD_REASON_WORDS))
+        .expect("the ids not judged hold the run");
+    assert!(
+        hold.contains("resume this inspection from the app (Run what remains)")
+            && hold.contains("asks the judge again")
+            && hold.contains("estimate before it runs"),
+        "{hold}"
+    );
+    assert!(
+        !hold.contains("--recheck-saved"),
+        "the command line's recheck refuses an app run: {hold}"
+    );
+    let record = crate::run_store::read_record(&run_id).unwrap();
+    assert!(
+        record.incomplete_reasons.contains(&hold),
+        "{:?}",
+        record.incomplete_reasons
+    );
+
+    // ── The plan the app shows before the resume runs: what remains and what it costs ──────────
+    let plan = run_resume_plan(State(state.clone()), Path(run_id.clone()))
+        .await
+        .into_response();
+    let plan = body_json(plan).await;
+    assert!(plan["refusal"].is_null(), "{plan}");
+    assert_eq!(plan["state"], "incomplete", "{plan}");
+    assert!(plan["estimate"]["usd"].is_number(), "{plan}");
+    let owed = plan["estimate"]["calls_to_send_again"]
+        .as_u64()
+        .unwrap_or(0);
+    let remaining = plan["estimate"]["remaining"].as_array().map_or(0, Vec::len);
+    assert!(
+        owed >= 1 || remaining >= 1,
+        "the plan names the judge's work still owed: {plan}"
+    );
+
+    // ── The resume: the judge is back and is asked again ───────────────────────────────────
+    std::fs::remove_file(&judge_down).unwrap();
+    let judge_calls_before = stage_calls(&log)
+        .iter()
+        .filter(|s| *s == "rule_fit")
+        .count();
+    let resume = run_resume_start(
+        State(state.clone()),
+        Path(run_id.clone()),
+        Query(ResumeQuery::default()),
+    )
+    .await
+    .into_response();
+    assert_eq!(resume.status(), StatusCode::OK);
+    let resume_job = body_json(resume).await["job_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let job = finished(&state, &resume_job).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+    let second = state.get_last_scan(&project.id).unwrap();
+    assert!(
+        crate::rule_fit::not_judged_ids(&second).is_empty(),
+        "every id is judged"
+    );
+    let block = second.ledger.rule_fit();
+    for id in &not_judged {
+        assert!(
+            block.of(id).is_some_and(|d| d.is_settled()),
+            "{id}: {block:?}"
+        );
+    }
+    assert!(
+        second.incomplete_reasons().is_empty(),
+        "the hold is cleared: {:?}",
+        second.incomplete_reasons()
+    );
+    assert!(
+        stage_calls(&log)
+            .iter()
+            .filter(|s| *s == "rule_fit")
+            .count()
+            > judge_calls_before,
+        "the resume asked the judge again"
+    );
+    let record = crate::run_store::read_record(&run_id).unwrap();
+    assert_eq!(record.status, crate::run_store::RunStatus::Complete);
+    assert!(
+        record.incomplete_reasons.is_empty(),
+        "{:?}",
+        record.incomplete_reasons
     );
 }
 
@@ -447,6 +686,8 @@ fn saved_cockpit_run(
 ) -> Arc<crate::run_store::RunStore> {
     use crate::run_store as rs;
     rs::RunStore::create(rs::NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "listing-test".to_string(),
         repos: vec![(name.to_string(), dir.to_path_buf())],
         models: rs::ModelsRecord {
@@ -458,12 +699,15 @@ fn saved_cockpit_run(
             resolved: true,
             group_review: String::new(),
             finder: String::new(),
+            finder_model: String::new(),
+            scan_exclusions: Vec::new(),
         },
         ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
         args,
         estimate_usd: None,
         include_alternatives: false,
         origin: rs::RunOrigin::Cockpit,
+        restarted_from: None,
         project_id: None,
     })
     .unwrap()
@@ -477,6 +721,8 @@ fn saved_cockpit_run_in(
 ) -> Arc<crate::run_store::RunStore> {
     use crate::run_store as rs;
     rs::RunStore::create(rs::NewRun {
+        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+        rules: None,
         project_key: "listing-test".to_string(),
         repos: repos
             .iter()
@@ -491,12 +737,15 @@ fn saved_cockpit_run_in(
             resolved: true,
             group_review: String::new(),
             finder: String::new(),
+            finder_model: String::new(),
+            scan_exclusions: Vec::new(),
         },
         ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
         args: serde_json::to_value(audit_request()).unwrap(),
         estimate_usd: None,
         include_alternatives: false,
         origin: rs::RunOrigin::Cockpit,
+        restarted_from: None,
         project_id: project_id.map(str::to_string),
     })
     .unwrap()
@@ -669,6 +918,62 @@ fn a_run_record_without_a_project_id_reads_as_no_project() {
     assert_eq!(crate::run_store::read_record(&id).unwrap().project_id, None);
 }
 
+/// #566: an inspection run under its own state folder (`CAMERATA_STATE_DIR`) is listed and
+/// previewed for resuming only while the server runs on that folder. A server on another folder
+/// lists none of its runs and does not find it by id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn resumes_find_only_the_runs_of_the_state_folder_the_server_runs_on() {
+    let root = tempfile::tempdir().unwrap();
+    let acme_state = root.path().join("acme-2026-state");
+    let other_state = root.path().join("dev-state");
+    let repo = root.path().join("repo");
+    for d in [&acme_state, &other_state, &repo] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    stage_fixture(&repo);
+
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("acme-isolated", vec!["acme/one".to_string()])
+        .unwrap();
+    state
+        .settings
+        .set_repo_path("acme/one", Some(repo.to_string_lossy().into_owned()));
+    let app = router(state.clone());
+    let listing = format!("/api/inspections?project_id={}", project.id);
+
+    let run_id = {
+        let _acme = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &acme_state);
+        let id = saved_cockpit_run_in(Some(&project.id), &[("acme/one", &repo)]).run_id();
+        let (_, body) = get_json(app.clone(), &listing).await;
+        let ids: Vec<&str> = body["inspections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["id"].as_str())
+            .collect();
+        assert_eq!(ids, [id.as_str()], "its own folder lists the run: {body}");
+        id
+    };
+
+    let _other = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &other_state);
+    let (status, body) = get_json(app.clone(), &listing).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["inspections"].as_array().unwrap().len(),
+        0,
+        "another state folder lists none of its runs: {body}"
+    );
+    let (status, _) = get_json(app.clone(), &format!("/api/inspections/{run_id}/plan")).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "another state folder does not find the run by id"
+    );
+}
+
 /// `GET /api/inspections` lists the open project's saved inspections with where each stands, a
 /// live one is never offered for resuming, another project's runs are not listed, the plan and
 /// resume live under the same namespace, and the two old `/api/runs/:id/...` paths still answer.
@@ -837,6 +1142,7 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
         .projects
         .create("Killed", vec!["acme/one".to_string()])
         .unwrap();
+    use_engine_finder(&state, &project.id);
     state
         .projects
         .set_backend(&project.id, crate::project::ProjectBackend::Cli)
@@ -1055,6 +1361,19 @@ async fn interrupted_scan_with_finder() -> InterruptedScan {
 }
 
 async fn scan_rig(mode: &str, agent_finder: bool) -> InterruptedScan {
+    scan_rig_hooked(mode, agent_finder, None).await
+}
+
+/// Called with the app state and the job's id as soon as a rig's job is started.
+type StartedHook<'a> = &'a (dyn Fn(&AppState, &str) + Sync);
+
+/// [`scan_rig`], calling `started` with the job's id as soon as the job is started (before it
+/// finishes). A hooked rig makes no assumption about how the scan ends.
+async fn scan_rig_hooked(
+    mode: &str,
+    agent_finder: bool,
+    started: Option<StartedHook<'_>>,
+) -> InterruptedScan {
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
     let state_dir = root.path().join("state");
@@ -1078,9 +1397,14 @@ async fn scan_rig(mode: &str, agent_finder: bool) -> InterruptedScan {
     let group_review_down = root.path().join("group-review-down");
     // `stage503:<stage>` takes that stage's calls down with a 503 instead of the group review's.
     let stage_down = root.path().join("stage-503");
+    // `drop:<stage>` drops that stage's connections (a transport failure) instead (#582).
+    let stage_drop = root.path().join("stage-drop");
     let outage_flag = if let Some(stage) = mode.strip_prefix("stage503:") {
         std::fs::write(&stage_down, stage).unwrap();
         stage_down.clone()
+    } else if let Some(stage) = mode.strip_prefix("drop:") {
+        std::fs::write(&stage_drop, stage).unwrap();
+        stage_drop.clone()
     } else {
         std::fs::write(&group_review_down, mode).unwrap();
         group_review_down.clone()
@@ -1093,6 +1417,7 @@ async fn scan_rig(mode: &str, agent_finder: bool) -> InterruptedScan {
     let guards = vec![
         camerata_test_env::EnvGuard::set("FAKE_GROUP_REVIEW_DOWN", &group_review_down),
         camerata_test_env::EnvGuard::set("FAKE_503_STAGE_FILE", &stage_down),
+        camerata_test_env::EnvGuard::set("FAKE_DROP_STAGE_FILE", &stage_drop),
         camerata_test_env::EnvGuard::set("PATH", &path),
         camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &state_dir),
         camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
@@ -1123,14 +1448,19 @@ async fn scan_rig(mode: &str, agent_finder: bool) -> InterruptedScan {
     state
         .settings
         .set_repo_path("acme/one", Some(repo.to_string_lossy().into_owned()));
-    if agent_finder {
+    // A new project runs the agent finder; the engine rigs choose the engine explicitly.
+    {
         let project = state.projects.get(&project.id).unwrap();
         state
             .projects
             .set_review_settings(
                 &project.id,
                 camerata_api_types::project::ReviewSettings {
-                    finder: camerata_api_types::project::ProjectFinder::Agent,
+                    finder: if agent_finder {
+                        camerata_api_types::project::ProjectFinder::Agent
+                    } else {
+                        camerata_api_types::project::ProjectFinder::Engine
+                    },
                     ..project.review
                 },
             )
@@ -1138,8 +1468,11 @@ async fn scan_rig(mode: &str, agent_finder: bool) -> InterruptedScan {
             .unwrap();
     }
     let job_id = start_audit_job(&state, audit_request(), AuditJobOptions::default()).await;
+    if let Some(started) = started {
+        started(&state, &job_id);
+    }
     let job = finished(&state, &job_id).await;
-    if agent_finder {
+    if agent_finder || started.is_some() {
         // Whatever the job's status, the run's folder is the only one in the state folder.
         let run_id = std::fs::read_dir(crate::run_store::runs_dir())
             .expect("the scan made a run folder")
@@ -1222,6 +1555,7 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
         .unwrap();
     std::fs::remove_file(&rig.group_review_down).unwrap();
     let calls_before = stage_calls(&rig.log).len();
+    let segments_before = crate::run_store::read_record(&rig.run_id).unwrap().segments;
 
     let resume = run_resume_start(
         State(rig.state.clone()),
@@ -1248,6 +1582,11 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
         stage_calls(&rig.log).len(),
         calls_before,
         "no model call was made"
+    );
+    assert_eq!(
+        crate::run_store::read_record(&rig.run_id).unwrap().segments,
+        segments_before,
+        "a refused resume leaves no segment of its own"
     );
 }
 
@@ -1279,7 +1618,7 @@ async fn resume_job(rig: &InterruptedScan) -> crate::jobs::JobState {
 }
 
 /// A run recorded on Fable 5.1, resumed in a project that has no pick of its own (it holds the
-/// built-in default, Fable 5.2), asks Fable 5.1 for its group review and says so on the run.
+/// built-in default, Opus 5.5), asks Fable 5.1 for its group review and says so on the run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn a_cockpit_resume_with_no_group_review_pick_stays_on_the_recorded_model_and_says_so() {
@@ -1329,7 +1668,8 @@ async fn a_cockpit_resume_with_a_different_group_review_pick_is_refused() {
         .set_review_settings(
             &rig.project_id,
             camerata_api_types::project::ReviewSettings {
-                group_review_model: "claude-opus-5-5".to_string(),
+                group_review_model: "claude-fable-5-2".to_string(),
+                finder: camerata_api_types::project::ProjectFinder::Engine,
                 ..camerata_api_types::project::ReviewSettings::default()
             },
         )
@@ -1341,7 +1681,7 @@ async fn a_cockpit_resume_with_a_different_group_review_pick_is_refused() {
     assert_eq!(job.status, "failed", "{:?}", job.message);
     let why = job.message.clone().unwrap_or_default();
     assert!(
-        why.contains("claude-fable-5-1") && why.contains("claude-opus-5-5"),
+        why.contains("claude-fable-5-1") && why.contains("claude-fable-5-2"),
         "{why}"
     );
     assert_eq!(
@@ -1485,31 +1825,47 @@ async fn group_review_outage_ends_in_bounded_time(mode: &str) {
         crate::run_store::read_record(&rig.run_id).unwrap().status,
         crate::run_store::RunStatus::Incomplete
     );
-    // What the policy decided: it waited, no single call spent more than its 60 s budget waiting,
-    // and each wait is one of the schedule's steps (5, 20, 60 clipped to 35 for a 503; 2, 8, 30
-    // for a lost connection).
+    // What the policy decided: it waited, each send spent no more than its 60 s budget on the
+    // transport's quick retries (5, 20, 60 clipped to 35 for a 503; 2, 8, 30 for a lost
+    // connection), and between sends the call waited the long network wait (#582: 30 seconds,
+    // then 1, 2, 4 and 8 minutes), six sends and about fifteen minutes of network wait a call.
     let waits = recorder.0.secs();
     assert!(!waits.is_empty(), "the outage was retried: {waits:?}");
-    let allowed: &[u64] = if mode == "transport" {
+    let quick: &[u64] = if mode == "transport" {
         &[2, 8, 30]
     } else {
         &[5, 20, 35]
     };
+    let network: Vec<u64> = crate::network_wait::NETWORK_WAIT_STEPS
+        .iter()
+        .map(std::time::Duration::as_secs)
+        .collect();
+    let allowed: Vec<u64> = quick
+        .iter()
+        .copied()
+        .chain(network.iter().copied())
+        .collect();
     for w in &waits {
         assert!(
             allowed.contains(w),
             "wait {w} is not a step of {allowed:?}: {waits:?}"
         );
     }
-    let per_call: u64 = if mode == "transport" { 40 } else { 60 };
+    let quick_per_send: u64 = quick.iter().sum();
+    let per_call: u64 = quick_per_send * (network.len() as u64 + 1)
+        + crate::network_wait::NETWORK_WAIT_TOTAL.as_secs();
     assert_eq!(
         waits.iter().sum::<u64>() % per_call,
         0,
         "every call ran its whole schedule and no more: {waits:?}"
     );
     assert!(
-        waits.contains(allowed.last().unwrap()),
+        waits.contains(quick.last().unwrap()),
         "the last step of the schedule was taken (a 503's is clipped to the 35 s left): {waits:?}"
+    );
+    assert!(
+        waits.contains(network.last().unwrap()),
+        "the whole network wait was taken before the call failed: {waits:?}"
     );
     // The failed part is listed, so a resume knows what to run.
     let scan = rig.state.get_last_scan(&rig.project_id).unwrap();
@@ -1604,6 +1960,48 @@ async fn a_server_scan_on_an_agent_project_runs_the_agent_finder() {
     );
 }
 
+/// Outside review Part 1 item 4, route level: an agent finder scan, started from the app, stops
+/// before any call or run spend when a rule file did not load, on both audit routes (the job and
+/// the synchronous one). This rig is an internal project; the command line test
+/// (`a_corrupt_rule_file_stops_every_agent_run_before_any_spend`) covers both kinds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn an_agent_scan_stops_on_both_audit_routes_when_a_rule_file_did_not_load() {
+    if !camerata_test_env::python3_on_path_for("an_agent_scan_stops_on_both_audit_routes") {
+        return;
+    }
+    let corpus = tempfile::tempdir().unwrap();
+    let dir = corpus.path().join("sec");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("sec-corrupt-1.toml"),
+        "id = \"SEC-CORRUPT-1\"\n[[[ not toml",
+    )
+    .unwrap();
+    let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
+    let rig = interrupted_scan_with_finder().await;
+    let message = rig.job.message.clone().unwrap_or_default();
+    assert_eq!(rig.job.status, "failed", "{message}");
+    assert!(
+        message.contains("SEC-CORRUPT-1") && message.contains("sec-corrupt-1.toml"),
+        "{message}"
+    );
+    assert!(
+        stage_calls(&rig.log).is_empty(),
+        "no model call: {:?}",
+        stage_calls(&rig.log)
+    );
+    let axum::Json(report) =
+        onboard_audit(State(rig.state.clone()), axum::Json(audit_request())).await;
+    let err = report.ai_error.clone().unwrap_or_default();
+    assert!(err.contains("SEC-CORRUPT-1"), "{err}");
+    assert!(
+        stage_calls(&rig.log).is_empty(),
+        "no model call: {:?}",
+        stage_calls(&rig.log)
+    );
+}
+
 #[test]
 fn a_resume_with_a_limit_raises_the_saved_runs_spend_limit() {
     let saved: AuditReq =
@@ -1678,4 +2076,666 @@ fn a_limit_that_is_not_a_positive_number_is_the_smallest_limit_never_no_limit() 
             "{bad} must not remove the guard"
         );
     }
+}
+
+// ---- Agent activity rows of the stages after the scan ----
+
+/// The group review shows in Agent activity on the saved background job path: its row is there
+/// (blocked, with the reason, because the fake model is down for it) and nothing is left running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_job_scan_shows_its_group_review_row_in_agent_activity() {
+    if !camerata_test_env::python3_on_path_for("a_job_scan_shows_its_group_review_row") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    let rows = rig.state.transcripts.get(crate::SCAN_AUDIT_KEY);
+    let review = rows
+        .iter()
+        .find(|r| r.role.starts_with("Group review ("))
+        .unwrap_or_else(|| panic!("no group review row: {rows:#?}"));
+    assert_eq!(review.status, "blocked", "{review:#?}");
+    assert!(
+        rows.iter().all(|r| r.status != "running"),
+        "no row is left running when the scan ends: {rows:#?}"
+    );
+}
+
+/// The same on the plain request path (`POST /api/onboard/audit`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_plain_request_scan_shows_its_group_review_row_in_agent_activity() {
+    if !camerata_test_env::python3_on_path_for("a_plain_request_scan_shows_its_group_review_row") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    // Start clean, so a row found afterwards is this request's own.
+    rig.state.transcripts.clear(crate::SCAN_AUDIT_KEY);
+    let _ = onboard_audit(State(rig.state.clone()), Json(audit_request())).await;
+    let rows = rig.state.transcripts.get(crate::SCAN_AUDIT_KEY);
+    assert!(
+        rows.iter().any(|r| r.role.starts_with("Group review (")),
+        "no group review row: {rows:#?}"
+    );
+    assert!(
+        rows.iter().all(|r| r.status != "running"),
+        "no row is left running when the scan ends: {rows:#?}"
+    );
+}
+
+// ---- the engine pin (V1 item 39): the build that starts an inspection finishes it ----
+
+/// The run folders under the state directory.
+fn run_folders() -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(crate::run_store::runs_dir())
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// A cockpit inspection saved on another build is not resumed on this one (issue #341):
+/// `/api/inspections` reports it as `other_build` and not `resumable_here`, the plan route returns
+/// the refusal in plain words, and "Run what remains" is refused by the route itself (409) with
+/// no job started, no run folder made and no model call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_inspection_started_on_another_build_cannot_be_continued() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_inspection_started_on_another_build") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["pin"]["build"]["commit"] = serde_json::json!("1234567890abcdef1234567890abcdef12345678");
+        v["pin"]["build"]["built_from"] = serde_json::json!("/Users/auditor/camerata-scan-acme");
+    });
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    let app = router(rig.state.clone());
+
+    let (status, listed) = get_json(app.clone(), "/api/inspections").await;
+    assert_eq!(status, StatusCode::OK);
+    let row = listed["inspections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == rig.run_id.as_str())
+        .unwrap_or_else(|| panic!("listed: {listed}"))
+        .clone();
+    assert_eq!(row["other_build"], true, "{row}");
+    assert_eq!(row["resumable_here"], false, "{row}");
+    assert_eq!(row["started_on_build"], "1234567890ab", "{row}");
+    assert_eq!(
+        row["built_from"], "/Users/auditor/camerata-scan-acme",
+        "{row}"
+    );
+    assert!(
+        row["build_refusal"].as_str().is_some_and(
+            |r| r.contains("must finish it") && r.contains("/Users/auditor/camerata-scan-acme")
+        ),
+        "{row}"
+    );
+
+    let (status, plan) = get_json(app, &format!("/api/inspections/{}/plan", rig.run_id)).await;
+    assert_eq!(status, StatusCode::OK);
+    let refusal = plan["refusal"].as_str().unwrap_or_default();
+    assert!(refusal.contains("started on build 1234567890ab"), "{plan}");
+
+    let calls_before = stage_calls(&rig.log).len();
+    let folders_before = run_folders();
+    let segments_before = crate::run_store::read_record(&rig.run_id).unwrap().segments;
+    let resume = run_resume_start(
+        State(rig.state.clone()),
+        Path(rig.run_id.clone()),
+        Query(ResumeQuery::default()),
+    )
+    .await
+    .into_response();
+    assert_eq!(resume.status(), StatusCode::CONFLICT);
+    let body = body_json(resume).await;
+    assert!(body["job_id"].is_null(), "no job is started: {body}");
+    assert_eq!(body["other_build"], true, "{body}");
+    let why = body["error"].as_str().unwrap_or_default();
+    assert!(why.contains("must finish it"), "{body}");
+    assert!(why.contains("/Users/auditor/camerata-scan-acme"), "{body}");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
+    );
+    assert_eq!(run_folders(), folders_before, "no run was made");
+    assert_eq!(
+        crate::run_store::read_record(&rig.run_id).unwrap().segments,
+        segments_before,
+        "the saved run was not opened"
+    );
+}
+
+/// "Start again on this build" (issue #341): `POST /api/inspections/:id/restart` starts the saved
+/// inspection again from scratch on this build, as a new run that records `restarted_from` and
+/// this build's pin. It reuses no stored reply: the scan's own model calls are sent again. The
+/// saved run another build started is left as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn an_inspection_another_build_started_is_started_again_on_this_build() {
+    if !camerata_test_env::python3_on_path_for("an_inspection_another_build_started_is_started") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["pin"]["build"]["commit"] = serde_json::json!("1234567890abcdef1234567890abcdef12345678");
+    });
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    let saved_before = std::fs::read(
+        crate::run_store::runs_dir()
+            .join(&rig.run_id)
+            .join("run.json"),
+    )
+    .unwrap();
+    let audit_calls = |log: &std::path::Path| {
+        stage_calls(log)
+            .iter()
+            .filter(|c| c.as_str() == "audit")
+            .count()
+    };
+    let audits_before = audit_calls(&rig.log);
+    assert!(audits_before > 0, "the first scan called the model");
+
+    let restart = run_restart_start(State(rig.state.clone()), Path(rig.run_id.clone()))
+        .await
+        .into_response();
+    assert_eq!(restart.status(), StatusCode::OK);
+    let job_id = body_json(restart).await["job_id"]
+        .as_str()
+        .expect("a job")
+        .to_string();
+    let job = finished(&rig.state, &job_id).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+
+    let report = rig.state.get_last_scan(&rig.project_id).unwrap();
+    let new_id = report
+        .run_id
+        .clone()
+        .expect("the restart is saved as a run");
+    assert_ne!(new_id, rig.run_id, "a new run, not the saved one");
+    let record = crate::run_store::read_record(&new_id).unwrap();
+    assert_eq!(record.restarted_from.as_deref(), Some(rig.run_id.as_str()));
+    assert_eq!(
+        record.pin.expect("pinned").build,
+        crate::run_store::engine_pin::BuildId::current(),
+        "started on this build"
+    );
+    assert_eq!(
+        audit_calls(&rig.log),
+        audits_before * 2,
+        "every scan call was sent again: no stored reply was reused"
+    );
+    assert_eq!(
+        report.provenance.scanned_with,
+        Some(crate::onboard::ScanBuild::from_pin(
+            &crate::run_store::read_record(&new_id).unwrap().pin.unwrap()
+        )),
+        "the report states the build that scanned it"
+    );
+    assert_eq!(
+        std::fs::read(
+            crate::run_store::runs_dir()
+                .join(&rig.run_id)
+                .join("run.json")
+        )
+        .unwrap(),
+        saved_before,
+        "the saved run is left as it was"
+    );
+    // A run that is not this project's, or not the app's, is refused with no job.
+    let missing = run_restart_start(State(rig.state.clone()), Path("no-such-run".to_string()))
+        .await
+        .into_response();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+/// The route is mounted where the app calls it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn the_restart_route_answers_under_the_inspections_namespace() {
+    use tower::ServiceExt;
+    let state_dir = tempfile::tempdir().unwrap();
+    let _g = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state_dir.path());
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let resp = router(state)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/inspections/no-such-run/restart")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// A saved inspection with no pin (started before builds were recorded) and one whose rule
+/// library changed are both refused at the start of the resume, with no model call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_with_no_pin_or_another_rule_library_is_refused() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_with_no_pin_or_another_rule") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    let calls_before = stage_calls(&rig.log).len();
+    patch_saved_run(&rig.run_id, |v| {
+        v["pin"]["corpus_version"] = serde_json::json!("sha256:not-this-library");
+    });
+    let job = resume_job(&rig).await;
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert!(
+        job.message
+            .clone()
+            .unwrap_or_default()
+            .contains("rule library changed"),
+        "{:?}",
+        job.message
+    );
+    patch_saved_run(&rig.run_id, |v| v["pin"] = serde_json::Value::Null);
+    let job = resume_job(&rig).await;
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert!(
+        job.message
+            .clone()
+            .unwrap_or_default()
+            .contains("before Camerata recorded which build ran it"),
+        "{:?}",
+        job.message
+    );
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
+    );
+}
+
+/// An internal inspection (the project is not a client engagement) still starts on a build with
+/// uncommitted changes and records it; the same build is refused for a client inspection, before
+/// any model call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_client_inspection_does_not_start_on_a_dirty_build_but_an_internal_one_does() {
+    if !camerata_test_env::python3_on_path_for("a_client_inspection_does_not_start_on_a_dirty") {
+        return;
+    }
+    use crate::run_store::engine_pin::{test_build, BuildId};
+    /// Puts the test build back even when an assertion below panics.
+    struct RestoreBuild;
+    impl Drop for RestoreBuild {
+        fn drop(&mut self) {
+            test_build::set(None);
+        }
+    }
+    let _restore = RestoreBuild;
+    test_build::set(Some(BuildId {
+        dirty: true,
+        ..BuildId::clean_test_build()
+    }));
+    let rig = interrupted_scan().await;
+    let record = crate::run_store::read_record(&rig.run_id).unwrap();
+    assert!(
+        record.pin.expect("pinned").build.dirty,
+        "an internal run starts on a dirty build"
+    );
+    // The same project as a client engagement: refused at the start.
+    rig.state
+        .projects
+        .set_client_engagement(&rig.project_id, true, false)
+        .unwrap();
+    rig.state
+        .projects
+        .set_backend(&rig.project_id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    let calls_before = stage_calls(&rig.log).len();
+    let job_id = start_audit_job(&rig.state, audit_request(), AuditJobOptions::default()).await;
+    let job = finished(&rig.state, &job_id).await;
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    let why = job.message.clone().unwrap_or_default();
+    assert!(
+        why.contains("cannot start an inspection for a client"),
+        "{why}"
+    );
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
+    );
+}
+
+/// A cockpit resume keeps the clone judge model the inspection started on, even when the project
+/// now names another (the app always passes its project's pick), and says so on the run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_keeps_the_clone_judge_the_inspection_started_on() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_keeps_the_clone_judge") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["pin"]["clone_judge_model"] = serde_json::json!("claude-haiku-5-5");
+    });
+    rig.state
+        .projects
+        .set_review_settings(
+            &rig.project_id,
+            camerata_api_types::project::ReviewSettings {
+                clone_judge_model: "claude-sonnet-5-5".to_string(),
+                finder: camerata_api_types::project::ProjectFinder::Engine,
+                ..camerata_api_types::project::ReviewSettings::default()
+            },
+        )
+        .expect("the project exists")
+        .expect("the setting is accepted");
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    let job = resume_job(&rig).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+    let record = crate::run_store::read_record(&rig.run_id).unwrap();
+    assert!(
+        record
+            .notes
+            .iter()
+            .any(|n| n.contains("The clone check stays on claude-haiku-5-5")),
+        "{:?}",
+        record.notes
+    );
+}
+
+/// The synchronous scan route refuses a client inspection on a dirty build, like the job route.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn the_synchronous_scan_route_refuses_a_client_inspection_on_a_dirty_build() {
+    use crate::run_store::engine_pin::{test_build, BuildId};
+    struct RestoreBuild;
+    impl Drop for RestoreBuild {
+        fn drop(&mut self) {
+            test_build::set(None);
+        }
+    }
+    let _restore = RestoreBuild;
+    let state_dir = tempfile::tempdir().unwrap();
+    let _g = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state_dir.path());
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("Sync", vec!["acme/one".to_string()])
+        .unwrap();
+    state
+        .projects
+        .set_backend(&project.id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    state
+        .projects
+        .set_client_engagement(&project.id, true, false)
+        .unwrap();
+    test_build::set(Some(BuildId {
+        dirty: true,
+        ..BuildId::clean_test_build()
+    }));
+    let Json(report) = onboard_audit(State(state), Json(audit_request())).await;
+    let why = report.message.clone().unwrap_or_default();
+    assert!(report.blocked, "{why}");
+    assert!(
+        why.contains("cannot start an inspection for a client"),
+        "{why}"
+    );
+}
+
+// ---- #582: the app job stops on a long outage and starts no later stage --------------------
+
+/// The app's job path, end to end: the fix stage's connections drop for good. Every call waits the
+/// long network wait (instant here), the run stops with the outage stop, and the group reviewer is
+/// never called. Once the network is back, "Run what remains" finishes the run and the group review
+/// runs then, over the whole set.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn an_app_scan_stopped_by_an_outage_starts_no_group_review_and_a_resume_runs_it() {
+    if !camerata_test_env::python3_on_path_for("an_app_scan_stopped_by_an_outage") {
+        return;
+    }
+    let waits = crate::network_wait::InstantWaits::install();
+    let rig = interrupted_scan_with("drop:fix").await;
+    let scan = rig.state.get_last_scan(&rig.project_id).unwrap();
+    assert!(
+        scan.ledger.is_outage_stopped(),
+        "the long drop stopped the run: {:?}",
+        scan.failed_passes
+    );
+    assert!(
+        waits
+            .waits()
+            .contains(crate::network_wait::NETWORK_WAIT_STEPS.last().unwrap()),
+        "the run waited the whole network wait first: {:?}",
+        waits.waits()
+    );
+    let calls = |log: &std::path::Path| std::fs::read_to_string(log).unwrap_or_default();
+    let group_reviews = |text: &str| text.lines().filter(|l| *l == "group_review").count();
+    assert_eq!(
+        group_reviews(&calls(&rig.log)),
+        0,
+        "the group reviewer was called after the outage stop: {}",
+        calls(&rig.log)
+    );
+
+    // The network is back: the resume finishes the run, and the group review runs then.
+    std::fs::remove_file(&rig.outage_flag).unwrap();
+    let job = resume_job(&rig).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+    assert_eq!(
+        crate::run_store::read_record(&rig.run_id).unwrap().status,
+        crate::run_store::RunStatus::Complete
+    );
+    assert!(group_reviews(&calls(&rig.log)) > 0, "{}", calls(&rig.log));
+}
+
+/// A sleeper for the long network wait that, at the first step, cancels the app's job the way the
+/// cockpit's Stop does (the job's cancel flag), lets a second pass, and records how many model
+/// calls had gone out by then. Every other wait is instant.
+struct CancelAtFirstWait {
+    job: std::sync::OnceLock<(crate::jobs::JobStore, String)>,
+    sent_at_cancel: std::sync::Mutex<Option<usize>>,
+}
+
+impl crate::network_wait::Sleeper for CancelAtFirstWait {
+    fn sleep<'a>(
+        &'a self,
+        d: std::time::Duration,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let first = d == crate::network_wait::NETWORK_WAIT_STEPS[0]
+                && self.sent_at_cancel.lock().unwrap().is_none();
+            if !first {
+                tokio::task::yield_now().await;
+                return;
+            }
+            while self.job.get().is_none() {
+                tokio::task::yield_now().await;
+            }
+            let (jobs, id) = self.job.get().unwrap();
+            // What the cockpit's Stop does (`routes::onboarding`): the job is canceled.
+            jobs.cancel(id);
+            // A call already on its way when the Stop came lands in the log meanwhile.
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let sent = std::fs::read_to_string(std::env::var("FAKE_LOG").unwrap_or_default())
+                .unwrap_or_default()
+                .lines()
+                .count();
+            *self.sent_at_cancel.lock().unwrap() = Some(sent);
+        })
+    }
+}
+
+/// The cockpit's Stop during an outage (#583): the job's cancel reaches the run's control, so a
+/// call that is waiting out the network never sends again, and nothing else is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn the_cockpit_stop_during_a_network_wait_sends_nothing_more() {
+    if !camerata_test_env::python3_on_path_for("the_cockpit_stop_during_a_network_wait") {
+        return;
+    }
+    let sleeper = Arc::new(CancelAtFirstWait {
+        job: std::sync::OnceLock::new(),
+        sent_at_cancel: std::sync::Mutex::new(None),
+    });
+    crate::network_wait::set_process_sleeper(Some(sleeper.clone()));
+    let hook = |state: &AppState, id: &str| {
+        let _ = sleeper.job.set((state.jobs.clone(), id.to_string()));
+    };
+    let rig = scan_rig_hooked("drop:fix", false, Some(&hook)).await;
+    // The job reads "cancelled" at once; its worker may still be running. Wait for the count
+    // taken at the Stop, then for the call log to stay quiet: a run that went on sending after
+    // the Stop (every later wait is instant here) would keep writing to it.
+    let read = || std::fs::read_to_string(&rig.log).unwrap_or_default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while sleeper.sent_at_cancel.lock().unwrap().is_none() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let mut last = read();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let now = read();
+        if now == last || std::time::Instant::now() > deadline {
+            break;
+        }
+        last = now;
+    }
+    crate::network_wait::set_process_sleeper(None);
+    let sent_at_cancel = sleeper
+        .sent_at_cancel
+        .lock()
+        .unwrap()
+        .expect("a fix call waited for the network and the job was canceled then");
+    let sent = read();
+    assert_eq!(
+        sent.lines().count(),
+        sent_at_cancel,
+        "a model call went out after the Stop: {sent}"
+    );
+    assert_eq!(rig.job.status, "cancelled", "{:?}", rig.job.message);
+}
+
+/// A finder wire whose every connection drops, counting the sends, and the sends made once the
+/// Stop had had time to land (`settled` set).
+#[derive(Default)]
+struct DroppingFinderWire {
+    sends: std::sync::atomic::AtomicUsize,
+    after_stop: std::sync::atomic::AtomicUsize,
+    settled: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl crate::ai_audit::agent_finder::api_agent::FinderWire for DroppingFinderWire {
+    async fn send(
+        &self,
+        _body: &serde_json::Value,
+        _use_caching: bool,
+    ) -> Result<crate::llm::LlmResponse, crate::api_agent_driver::AnthropicPostError> {
+        use std::sync::atomic::Ordering;
+        self.sends.fetch_add(1, Ordering::SeqCst);
+        if self.settled.load(Ordering::SeqCst) {
+            self.after_stop.fetch_add(1, Ordering::SeqCst);
+        }
+        Err(crate::api_agent_driver::AnthropicPostError::Network(
+            "Anthropic API request failed: connection reset by peer".to_string(),
+        ))
+    }
+}
+
+/// The cockpit's Stop while the agent finder waits out the network (#582, #583): the agent's wait
+/// honors the run's control, so the waiting piece never sends again and no other piece sends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_more() {
+    use std::sync::atomic::Ordering;
+    if !camerata_test_env::python3_on_path_for("the_cockpit_stop_during_the_agent_finders") {
+        return;
+    }
+    let job: Arc<std::sync::OnceLock<(crate::jobs::JobStore, String)>> = Arc::default();
+    let wire = Arc::new(DroppingFinderWire::default());
+    let canceled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pause: crate::ai_audit::agent_finder::api_agent::PauseFn = {
+        let (job, canceled, settled) = (job.clone(), canceled.clone(), wire.settled.clone());
+        Arc::new(move |d| {
+            let (job, canceled, settled) = (job.clone(), canceled.clone(), settled.clone());
+            Box::pin(async move {
+                let first_network_step = d >= crate::network_wait::NETWORK_WAIT_STEPS[0]
+                    && !canceled.swap(true, Ordering::SeqCst);
+                if !first_network_step {
+                    tokio::task::yield_now().await;
+                    return;
+                }
+                while job.get().is_none() {
+                    tokio::task::yield_now().await;
+                }
+                let (jobs, id) = job.get().unwrap();
+                // Long enough for the Stop to reach the run's control; from here no send may go.
+                // Marked from a task of its own: the Stop now wakes this very wait, which
+                // drops this future before a sleep in it could end.
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    settled.store(true, Ordering::SeqCst);
+                });
+                // What the cockpit's Stop does (`routes::onboarding`).
+                jobs.cancel(id);
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            })
+        })
+    };
+    let factory: crate::ai_audit::agent_finder::run::AgentFactoryOverride = {
+        let (wire, pause) = (wire.clone(), pause.clone());
+        Arc::new(move |meter| {
+            let agent = crate::ai_audit::agent_finder::api_agent::ApiPieceAgent::new(
+                "claude-sonnet-5-5",
+                "sk-test-not-a-real-key",
+            )
+            .with_meter(meter)
+            .with_wire(wire.clone())
+            .with_pause(pause.clone());
+            Arc::new(agent) as Arc<dyn crate::ai_audit::agent_finder::PieceAgent>
+        })
+    };
+    let hook = |state: &AppState, id: &str| {
+        let _ = job.set((state.jobs.clone(), id.to_string()));
+    };
+    let rig = crate::ai_audit::agent_finder::run::with_agent_factory_override(
+        factory,
+        scan_rig_hooked("down", true, Some(&hook)),
+    )
+    .await;
+    // The job reads "cancelled" at once; wait for the agent's sends to stay quiet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !wire.settled.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let mut last = wire.sends.load(Ordering::SeqCst);
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let now = wire.sends.load(Ordering::SeqCst);
+        if now == last || std::time::Instant::now() > deadline {
+            break;
+        }
+        last = now;
+    }
+    assert!(
+        wire.settled.load(Ordering::SeqCst),
+        "a finder request waited out the network and the job was cancelled then"
+    );
+    assert_eq!(
+        wire.after_stop.load(Ordering::SeqCst),
+        0,
+        "the agent finder sent after the Stop ({} sends in all)",
+        wire.sends.load(Ordering::SeqCst)
+    );
+    assert_eq!(rig.job.status, "cancelled", "{:?}", rig.job.message);
 }

@@ -107,6 +107,9 @@ pub(crate) async fn onboard_symbol_refs(
 #[derive(serde::Deserialize)]
 pub(crate) struct FindingFixQuery {
     pub(crate) rule_id: String,
+    /// The project whose inspection the modal shows; the active project when absent.
+    #[serde(default)]
+    pub(crate) project_id: Option<String>,
 }
 
 /// `GET /api/onboard/finding-fix?rule_id=` — the recommended-fix lookup for the scan-review
@@ -117,25 +120,32 @@ pub(crate) struct FindingFixQuery {
 /// byte-identical output across all three surfaces: one function, three callers, never a
 /// second divergent computation.
 ///
+/// The rules are the ones the project's latest inspection ran with (its run's snapshot, #560),
+/// never the live library, so the modal shows the fix the client package will carry. The
+/// project is `project_id` when given, else the active project.
+///
 /// Always 200; body is `{ "fix": "..." }` or `{ "fix": null }` — `null` (never a fabricated
-/// sentence, and never the rule's `directive`) when the corpus is absent, the rule id has no
-/// corpus entry, or the rule has no adopted default option/authored `remediation` — same
-/// degrade-soft contract as `resolve_fix` itself. No project/repo resolution needed (the corpus
-/// is global, not per-project), so unlike `onboard_finding_context` this handler takes no
-/// `State`. This is a RULE-level lookup (this modal has only a `rule_id`, no specific finding),
+/// sentence, and never the rule's `directive`) when there is no project, inspection or verified
+/// rule snapshot, the rule id has no entry in it, or the rule has no adopted default
+/// option/authored `remediation` — same degrade-soft contract as `resolve_fix` itself. This is
+/// a RULE-level lookup (this modal has only a `rule_id`, no specific finding),
 /// so it resolves `resolve_fix` against `Finding::default()` — an authored remediation's
 /// placeholder tokens render with their readable generic filler (e.g. "the affected table")
 /// rather than naming a real object, exactly like any other finding whose detector didn't
 /// capture one.
 pub(crate) async fn onboard_finding_fix(
+    State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<FindingFixQuery>,
 ) -> impl IntoResponse {
-    let corpus_path = camerata_rules::corpus_path();
-    let corpus = if corpus_path.exists() {
-        Some(camerata_rules::load_corpus_lenient(&corpus_path).await.0)
-    } else {
-        None
-    };
+    let project_id = q
+        .project_id
+        .clone()
+        .filter(|p| !p.trim().is_empty())
+        .or_else(|| state.projects.active().map(|p| p.id));
+    let corpus = project_id.as_deref().and_then(|id| {
+        let latest = state.inspections.latest(id)?;
+        crate::export_rules::rules_for_review(&state, id, latest.report.run_id.as_deref())
+    });
     let fix = crate::report_export::resolve_fix(
         &q.rule_id,
         corpus.as_ref(),
@@ -849,11 +859,37 @@ pub(crate) fn process_rule_config_for(
         .unwrap_or_default()
 }
 
-pub(crate) async fn onboard_draft_get(
-    State(state): State<AppState>,
-) -> Json<Option<serde_json::Value>> {
+pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::response::Response {
     let pid = active_project_id(&state);
-    Json(state.draft.load(&pid))
+    // A draft file that could not be read at start was set aside untouched: say so once,
+    // instead of answering "no draft" as though nothing had ever been saved. Told once, so the
+    // operator's next step (start again, save) is not blocked by the same message.
+    if state.draft.load(&pid).is_none() {
+        if let Some(message) = state.draft.take_unreadable_notice(&pid) {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "ok": false, "code": "draft_unreadable", "message": message
+                })),
+            )
+                .into_response();
+        }
+    }
+    // A draft with no review but a saved inspection of the same repos gets that inspection as
+    // its review, so "Continue where you left off" reopens a run whose results never reached
+    // the draft (the screen was closed while it ran, or the app restarted). Not while a run for
+    // this project is in flight: the screen has cleared its review to take the new run's, and
+    // the run adopts its own result when it finishes.
+    if !state.jobs.has_running_for_project(&pid) {
+        if let Some(report) = state.get_last_scan(&pid) {
+            state
+                .draft
+                .adopt_audit(&pid, &report.repos, &report.provenance.finished_at, || {
+                    serde_json::to_value(&report).unwrap_or(serde_json::Value::Null)
+                });
+        }
+    }
+    Json(state.draft.load(&pid)).into_response()
 }
 
 /// Save/replace the active project's onboarding draft (opaque blob; the UI owns its shape).
@@ -1066,7 +1102,11 @@ pub(crate) async fn project_suppressions(
     // moved a checkout past the inspected commit just by opening a screen (and cannot work on a
     // detached HEAD, where a re-fetch at the inspected commit leaves the tree). The Workspace
     // tab's "Clone / update all repos" is the deliberate way to refresh.
-    let entries = crate::onboard::suppression_registry(&sources).await;
+    let entries = crate::onboard::suppression_registry(
+        &sources,
+        &crate::onboard::scope::ScanScope::of_project_or_nothing(Some(&project)),
+    )
+    .await;
     Ok(Json(serde_json::json!({
         "ok": true,
         "source_deleted": !deleted.is_empty(),

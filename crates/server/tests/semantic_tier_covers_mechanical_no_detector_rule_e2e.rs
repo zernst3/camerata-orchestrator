@@ -104,9 +104,14 @@ fn answer(req: &LlmRequest, canned: String) -> String {
 #[async_trait]
 impl LlmPort for StubModel {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text: answer(&req, canned_finding_json()),
             model: "stub".to_string(),
             backend: "stub".to_string(),
@@ -125,6 +130,11 @@ impl LlmPort for StubModel {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+
+            return Ok(reply);
+        }
         let response = self.complete(req).await?;
         on_delta(&response.text);
         Ok(response)
@@ -152,6 +162,7 @@ fn minimal_report(
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),
         recommendations_by_repo: Vec::new(),
+        conventions: Vec::new(),
         patterns_across_services: Default::default(),
         volume_by_repo: Default::default(),
         repos: vec!["acme/payments".to_string()],

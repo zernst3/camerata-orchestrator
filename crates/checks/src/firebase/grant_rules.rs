@@ -352,7 +352,7 @@ pub(crate) fn test_mode(sites: &[Site<'_>], owned: &Owned, today: NaiveDate) -> 
             ));
         } else {
             let body = format!(
-                "{where_} is the console's test-mode scaffold with an expiry of {date}, which has passed. As written, every client request is now denied. If the app still works, the rules running in the console are not the rules in this repository; if the app does not, this is why. Either way, write real rules and deploy them."
+                "{where_} is the console's test-mode scaffold with an expiry of {date}, which has passed. As written, every client request is now denied. If the app still works, the rules running in the console are not the rules in this repo; if the app does not, this is why. Either way, write real rules and deploy them."
             );
             out.push(finding(
                 RULE_TEST_MODE,

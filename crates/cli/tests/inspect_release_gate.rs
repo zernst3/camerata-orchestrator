@@ -82,6 +82,7 @@ async fn cli_inspect_export_exits_3_and_writes_nothing_when_blocked() {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -93,11 +94,24 @@ async fn cli_inspect_export_exits_3_and_writes_nothing_when_blocked() {
         run_client_tooling: false,
         consensus: false,
         finder: Default::default(),
+        exclude: Vec::new(),
     };
 
+    let state = tempfile::tempdir().expect("state dir");
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
     let err = run_inspect_with_key_presence(args, false)
         .await
         .expect_err("the gate must refuse a package whose path carries a key");
+    // Here the AI review could not run (no key), so a part failed: the run is incomplete and is
+    // never read as a held export, whatever the gate said.
+    let runs = camerata_server::run_store::list_runs();
+    assert_eq!(runs.len(), 1);
+    let record = camerata_server::run_store::read_record(&runs[0].run_id).unwrap();
+    assert!(
+        !record.export_held(),
+        "a run with a failed part is not held: {:?}",
+        record.incomplete_reasons
+    );
 
     assert!(matches!(err, InspectError::ReleaseBlocked(_)), "{err}");
     assert_eq!(err.exit_code(), EXIT_RELEASE_BLOCKED);

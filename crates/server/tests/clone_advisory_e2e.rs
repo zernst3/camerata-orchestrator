@@ -78,6 +78,10 @@ fn asked_ids(req: &LlmRequest) -> Vec<String> {
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let system = req.system.clone().unwrap_or_default();
         let text = if system.contains(JUDGE_MARKER) {
             self.judge_calls.fetch_add(1, Ordering::SeqCst);
@@ -110,6 +114,7 @@ impl LlmPort for Scripted {
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text,
             model: req.model.clone(),
             backend: "stub".to_string(),
@@ -128,6 +133,11 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+
+            return Ok(reply);
+        }
         let response = self.complete(req).await?;
         on_delta(&response.text);
         Ok(response)
@@ -475,6 +485,10 @@ struct Forbidden;
 #[async_trait]
 impl LlmPort for Forbidden {
     async fn complete(&self, _req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&_req) {
+            return Ok(reply);
+        }
         panic!("no model call is allowed in this scan");
     }
     async fn complete_streaming(
@@ -482,6 +496,10 @@ impl LlmPort for Forbidden {
         _req: LlmRequest,
         _on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&_req) {
+            _on_delta(&reply.text);
+            return Ok(reply);
+        }
         panic!("no model call is allowed in this scan");
     }
     fn as_any(&self) -> &dyn std::any::Any {

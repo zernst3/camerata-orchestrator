@@ -452,6 +452,9 @@ pub struct Project {
     /// `cli_active` value sits alongside it in the same JSON blob: `cli_active` is simply an
     /// unknown, ignored key (`Project` carries no `#[serde(deny_unknown_fields)]`). See
     /// `legacy_cli_active_key_is_ignored_and_backend_defaults_to_cli` for the migration test.
+    /// The project store goes one step further when it loads its file (#565): a CLIENT
+    /// ENGAGEMENT with no `backend` key opens on `Api`, the only backend it may run on; see
+    /// `camerata_server::project::open_old_client_engagements_on_the_api`.
     #[serde(default)]
     pub backend: ProjectBackend,
     /// Who the inspection is FOR: the client company named in every export's confidentiality
@@ -485,10 +488,17 @@ pub struct Project {
     /// Absent from a project saved before the field existed.
     #[serde(default)]
     pub dev_run_spend_limit_cents: Option<u64>,
+    /// Files the client and the operator agreed are NOT part of the inspection (seed data, a
+    /// vendored export): glob patterns matched against `<repo name>/<path within the repo>`,
+    /// one pattern each, e.g. `acme-field-data/seeds/**`. One list decides what a run
+    /// reads and bills: an excluded file is not read, not counted, and named in the report as
+    /// "excluded by agreement". Absent from a project saved before the field existed (empty).
+    #[serde(default)]
+    pub scan_exclusions: Vec<String>,
     /// The review tree's settings: the escalation rate and floor, the reasons that may exceed
     /// the budget, and the group reviewer's model (design D3, D5, A3). Defaults to the design
-    /// values for a project written before the settings existed.
-    #[serde(default)]
+    /// values for a project written before the settings existed (on the engine finder, as it ran).
+    #[serde(default = "ReviewSettings::legacy")]
     pub review: ReviewSettings,
 }
 
@@ -1023,6 +1033,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset {
                 selections: vec![sel("OLD-1")],
@@ -1068,6 +1079,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset {
                 selections,
@@ -1168,6 +1180,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset {
                 selections: vec![],
@@ -1278,6 +1291,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset {
                 custom: vec![custom("a", "A1"), custom("b", "B1")],
@@ -1325,6 +1339,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset {
                 custom: vec![custom("keep", "K"), custom("gone", "G")],
@@ -1365,6 +1380,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset::default(),
         };
@@ -1537,6 +1553,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset {
                 selections: vec![sel("R-1")],
@@ -1609,6 +1626,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset::default(),
         };
@@ -1703,6 +1721,7 @@ mod tests {
             client_engagement: true,
             client_tooling_opt_in: false,
             dev_run_spend_limit_cents: None,
+            scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
             ruleset: ProjectRuleset::default(),
         };

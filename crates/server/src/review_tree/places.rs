@@ -27,9 +27,10 @@ use serde::{Deserialize, Serialize};
 use super::{is_thrown_out_id, ReviewTree};
 use crate::ai_audit::primary_rank;
 use crate::onboard::Finding;
+use camerata_api_types::decisions::Decision;
 
 /// The id prefix of a node-scope decision on a place (`place:<id>`).
-pub const PLACE_PREFIX: &str = "place:";
+pub const PLACE_PREFIX: &str = camerata_api_types::decisions::PLACE_PREFIX;
 
 /// The ledger stage name of the carrying.
 pub const PLACE_MERGE_STAGE: &str = "place-merge";
@@ -65,6 +66,63 @@ impl PlaceNode {
     pub fn carried(&self) -> impl Iterator<Item = &str> {
         self.members.iter().skip(1).map(String::as_str)
     }
+
+    /// The row that heads the place (#333), the ONE meaning every surface reads: the stored
+    /// carrier while it is open, else the first member, in the place's own order (best first),
+    /// with no closing ruling (the promoted row). When every member is closed the stored carrier
+    /// heads it. `is_closed` says whether a member stands under a closing ruling (False positive
+    /// or Ignored).
+    ///
+    /// The review view asks it about the decisions as they stand, the decision route asks it when
+    /// a ruling is made, and the package records the answer the route got as the ruling's
+    /// `carrier` ([`Self::head_when`]), which the release gate reads.
+    pub fn head(&self, is_closed: &dyn Fn(&str) -> bool) -> &str {
+        if !is_closed(&self.carrier) {
+            return &self.carrier;
+        }
+        self.members
+            .iter()
+            .find(|m| !is_closed(m))
+            .unwrap_or(&self.carrier)
+    }
+
+    /// [`Self::head`] under `records`, every decision record of the project in the order they
+    /// were written: a member is closed when its latest live site-level record closes it.
+    pub fn head_under(&self, records: &[Decision]) -> &str {
+        let live = camerata_api_types::decisions::live_by_key(records);
+        self.head(&|m: &str| {
+            live.get(m)
+                .and_then(|list| list.last())
+                .is_some_and(|d| d.state.is_closing())
+        })
+    }
+
+    /// The row that headed the place when `history[at]` was written: [`Self::head_under`] the
+    /// records written before it, each as it stood then (a record revoked later was still live).
+    /// `history` is every record, revoked ones included, in the order they were written.
+    ///
+    /// Revocation times are kept to the second, so a record revoked in the same second as the
+    /// ruling is read as still live then: an undo right after a ruling is far more common than an
+    /// undo in the second before one, and reading it the other way would make the gate refuse a
+    /// ruling the route accepted (it reads the head as the row the undo reopened).
+    pub fn head_when(&self, history: &[Decision], at: usize) -> &str {
+        let Some(ruling) = history.get(at) else {
+            return self.head_under(history);
+        };
+        let then: Vec<Decision> = history[..at]
+            .iter()
+            .filter(|d| {
+                d.revoked_at
+                    .as_deref()
+                    .is_none_or(|t| t >= ruling.decided_at.as_str())
+            })
+            .map(|d| Decision {
+                revoked_at: None,
+                ..d.clone()
+            })
+            .collect();
+        self.head_under(&then)
+    }
 }
 
 /// The carrying as the ledger records it: problem rows in equal places out plus rows carried.
@@ -85,9 +143,9 @@ impl PlaceMergeBlock {
     /// The block for the problem rows of `findings` and the multi-row `places` among them.
     pub fn of(findings: &[Finding], places: &[PlaceNode]) -> Self {
         let rows: Vec<&Finding> = findings.iter().filter(|f| is_place_row(f)).collect();
-        let distinct: BTreeSet<(&str, &str, usize, &str)> = rows
+        let distinct: BTreeSet<(&str, &str, usize, std::borrow::Cow<'_, str>)> = rows
             .iter()
-            .map(|f| place_key(&f.repo, &f.path, f.line, &f.rule_id))
+            .map(|f| place_key(&f.repo, &f.path, f.line, &f.rule_id, place_subject(f)))
             .collect();
         Self {
             stage: PLACE_MERGE_STAGE.to_string(),
@@ -95,6 +153,22 @@ impl PlaceMergeBlock {
             places_out: distinct.len(),
             carried: places.iter().map(|p| p.members.len() - 1).sum(),
         }
+    }
+}
+
+/// The package a dependency advisory row is about (`name` of the snippet `name@version`), and
+/// empty for any other row. A lockfile is one file but holds many packages, so the place of an
+/// advisory row is its package in its lockfile, not the whole lockfile (#610).
+pub fn place_subject(f: &Finding) -> &str {
+    place_subject_of(&f.rule_id, f.line, &f.snippet)
+}
+
+/// [`place_subject`] from the three facts it reads, for the export rows that carry no [`Finding`].
+pub fn place_subject_of<'a>(rule_id: &str, line: usize, snippet: &'a str) -> &'a str {
+    if line == 0 && rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
+        snippet.rsplit_once('@').map_or("", |(name, _)| name)
+    } else {
+        ""
     }
 }
 
@@ -143,12 +217,19 @@ pub fn merge_places_where(
 ) -> Vec<PlaceNode> {
     let n = findings.len();
     // The same key `places_of` uses: a whole-file problem (line 0) is a place of its own rule.
-    let mut at: BTreeMap<(&str, &str, usize, &str), Vec<usize>> = BTreeMap::new();
+    let mut at: BTreeMap<(&str, &str, usize, std::borrow::Cow<'_, str>), Vec<usize>> =
+        BTreeMap::new();
     for (i, f) in findings.iter().enumerate() {
         if is_place_row(f) && !excluded(f) {
-            at.entry(place_key(&f.repo, &f.path, f.line, &f.rule_id))
-                .or_default()
-                .push(i);
+            at.entry(place_key(
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                place_subject(f),
+            ))
+            .or_default()
+            .push(i);
         }
     }
     at.into_iter()
@@ -160,8 +241,12 @@ pub fn merge_places_where(
                 rows.iter().map(|&i| findings[i].rule_id.clone()).collect();
             let fix_ids: BTreeSet<String> = rows
                 .iter()
-                .filter_map(|&i| findings[i].group_path.get(2))
-                .filter_map(|sub| tree.fix_of(sub))
+                .filter_map(|&i| {
+                    let f = &findings[i];
+                    f.group_path
+                        .get(2)
+                        .and_then(|sub| tree.fix_of_row(sub, &f.repo))
+                })
                 .map(|fx| fx.id.clone())
                 .collect();
             let members: Vec<String> = rows.iter().map(|&i| findings[i].site_key.clone()).collect();
@@ -241,6 +326,11 @@ pub trait PlaceRow {
     fn place_line(&self) -> usize;
     /// The rule of the row. It is part of the place key only for a whole-file problem (line 0).
     fn place_rule_id(&self) -> &str;
+    /// The package of a dependency advisory row, else empty. It is part of the place key for a
+    /// whole-file problem ([`place_key`]).
+    fn place_subject(&self) -> &str {
+        ""
+    }
     fn place_severity(&self) -> &str;
     /// `"do_now"` | `"do_next"` | `"plan"` | `"accepted"` | `"informational"` | `"held"`.
     fn place_bucket(&self) -> &str;
@@ -352,14 +442,24 @@ impl From<PlaceClass> for FixClass {
 
 /// The key of a place: (repo, path, line), and for a whole-file problem (line 0) the rule id as
 /// well, so the whole-file problems of different rules in one file are separate places. A
-/// whole-file row and a line row never share a place.
+/// whole-file row and a line row never share a place. A dependency advisory row also has the
+/// `subject` (its package, [`place_subject`]) after the rule id, so a lockfile is one place for
+/// each package and not one place for all of them (#610); every other row has no subject and its
+/// key is unchanged.
 pub fn place_key<'a>(
     repo: &'a str,
     path: &'a str,
     line: usize,
     rule_id: &'a str,
-) -> (&'a str, &'a str, usize, &'a str) {
-    (repo, path, line, if line == 0 { rule_id } else { "" })
+    subject: &str,
+) -> (&'a str, &'a str, usize, std::borrow::Cow<'a, str>) {
+    use std::borrow::Cow;
+    let rule = match (line, subject.is_empty()) {
+        (0, true) => Cow::Borrowed(rule_id),
+        (0, false) => Cow::Owned(format!("{rule_id}\n{subject}")),
+        _ => Cow::Borrowed(""),
+    };
+    (repo, path, line, rule)
 }
 
 /// THE place rule: one place for each [`place_key`] of the problem rows given, in the order the
@@ -368,7 +468,7 @@ pub fn place_key<'a>(
 /// the stable key (repo, path, line, rule id). The caller passes problem rows only (it knows what
 /// a problem is: a defect or a departure that is not ruled out); this function never drops a row.
 pub fn places_of<'a, T: PlaceRow>(rows: impl IntoIterator<Item = &'a T>) -> Vec<Place<'a, T>> {
-    type Key<'k> = (&'k str, &'k str, usize, &'k str);
+    type Key<'k> = (&'k str, &'k str, usize, std::borrow::Cow<'k, str>);
     let mut order: Vec<Key<'a>> = Vec::new();
     let mut at: std::collections::HashMap<Key<'a>, Vec<&'a T>> = std::collections::HashMap::new();
     for r in rows {
@@ -377,8 +477,9 @@ pub fn places_of<'a, T: PlaceRow>(rows: impl IntoIterator<Item = &'a T>) -> Vec<
             r.place_path(),
             r.place_line(),
             r.place_rule_id(),
+            r.place_subject(),
         );
-        at.entry(key)
+        at.entry(key.clone())
             .or_insert_with(|| {
                 order.push(key);
                 Vec::new()

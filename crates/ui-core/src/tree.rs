@@ -298,7 +298,7 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                         .as_ref()
                         .map(|s| s.outlier_why.clone())
                         .filter(|w| !w.is_empty())
-                        .unwrap_or_else(|| "Does not share its sub-group's cause.".to_string()),
+                        .unwrap_or_else(|| "Does not share its rule group's cause.".to_string()),
                 }
             }
             Marker::NewSinceDecision => {

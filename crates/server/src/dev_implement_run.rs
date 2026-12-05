@@ -39,8 +39,10 @@
 //! # Commit / push
 //!
 //! The SERVER commits after the agent finishes (the agent is explicitly forbidden from
-//! committing or pushing). Push follows when a GitHub token is available; otherwise the
-//! commit stays local for the architect to push manually.
+//! committing or pushing). Whether the run then pushes is [`crate::governed_push`]'s one
+//! decision (#415): on a client engagement, or when the project cannot be read, the run never
+//! pushes on its own and the push waits for the operator; on a non-client project it pushes when
+//! a GitHub token is available, and otherwise the commit stays local for the operator to push.
 //!
 //! # Dispatch predicate
 //!
@@ -215,6 +217,66 @@ pub(crate) fn greenfield_client_lock_refusal(
         .into_iter()
         .filter(|m| seen.insert(m.clone()))
         .find_map(|m| dev_loop_client_lock_refusal(project, &m))
+}
+
+/// The dev implement run's last step after the server's local commit (#415): push the branch or
+/// hold it, as [`crate::governed_push::governed_run_push`] decides, and record which on the run's
+/// trail (through `event`) and the unit's history.
+///
+/// `project` is the run's project read at this point (`None` when it cannot be read, which holds
+/// the push). `push` is `workspace::push_branch` in the run and a recording fake in tests; it is
+/// called only on a non-client project with a token.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn publish_implementation<F, Fut>(
+    runs: &RunStore,
+    uow: &UowStore,
+    event: &(dyn Fn(&RunStore, &str, String) + Sync),
+    story_id: &str,
+    target_branch: &str,
+    approved_count: usize,
+    project: Option<&crate::project::Project>,
+    token: Option<&str>,
+    push: F,
+) where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    use crate::governed_push::{push_unless_held, PushOutcome};
+    let (verdict, detail, history) = match push_unless_held(project, token, push).await {
+        PushOutcome::Pushed => (
+            "info",
+            format!("Pushed `{target_branch}` — ready for review / CI."),
+            format!(
+                "Implemented story on `{target_branch}` and pushed ({approved_count} approved \
+                 decision(s) honoured)."
+            ),
+        ),
+        // The implementation IS committed locally; only the push failed.
+        PushOutcome::PushFailed(e) => (
+            "error",
+            format!(
+                "Committed locally but the push failed: {e} (push `{target_branch}` manually)."
+            ),
+            format!("Implemented story on `{target_branch}` (committed locally; push failed)."),
+        ),
+        PushOutcome::NoToken => (
+            "info",
+            format!("No GitHub token: committed locally — push `{target_branch}` when ready."),
+            format!(
+                "Implemented story on `{target_branch}` (committed locally; no token to push)."
+            ),
+        ),
+        PushOutcome::WaitingForOperator(reason) => (
+            "info",
+            format!("Committed locally. {}", reason.explain(target_branch)),
+            format!(
+                "Implemented story on `{target_branch}` (committed locally; the push waits for \
+                 the operator)."
+            ),
+        ),
+    };
+    event(runs, verdict, detail);
+    uow.append_history(story_id, "dev_implement", &history);
 }
 
 async fn record_governance(
@@ -1141,14 +1203,16 @@ pub fn is_brownfield(worktree: Option<&std::path::Path>) -> bool {
 ///
 /// `dir` is the UoW's WORKTREE (resolved by the caller via `resolve_uow_worktree`);
 /// `target_branch` is the UoW's branch; `repo` is `owner/repo`; `token` is the GitHub
-/// token used ONLY for the post-implement push (`None` → commit locally, no push).
+/// token used ONLY for the post-implement push (`None` → commit locally, no push). A client
+/// engagement never pushes on its own, whatever the token (see [`crate::governed_push`]).
 /// `decisions` are the UoW's APPROVED decisions — they drive the agent's task prompt.
 /// `model` pins the implementation agent's model. `max_iterations` is the layer-2
 /// bounce-and-revise ceiling (from the active project, default 1).
 ///
-/// The run walks: Executing → (agent implements) → server commits → optional push →
-/// AwaitingQa. Poll `GET /api/runs/:id` to watch it. Events surface layer-1 gate
-/// decisions, layer-2 check results, StageStarted/Finished, and the bounce loop.
+/// The run walks: Executing → (agent implements) → server commits → push (non-client
+/// project with a token only) → AwaitingQa. Poll `GET /api/runs/:id` to watch it. Events
+/// surface layer-1 gate decisions, layer-2 check results, StageStarted/Finished and the
+/// bounce loop.
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_dev_implement_run(
     runs: RunStore,
@@ -2323,61 +2387,26 @@ pub async fn execute_dev_implement_run(
         return;
     }
 
-    // Optionally push so the branch is available for CI / PR opening. Token-gated:
-    // with no token, the commit is local and the operator pushes manually.
-    match token.as_deref() {
-        Some(t) => {
-            match crate::workspace::push_branch(&dir, &repo, &target_branch, t).await {
-                Ok(()) => {
-                    event(
-                        &runs,
-                        "info",
-                        format!("Pushed `{target_branch}` — ready for review / CI."),
-                    );
-                    uow.append_history(
-                        &story_id,
-                        "dev_implement",
-                        &format!(
-                            "Implemented story on `{target_branch}` and pushed ({approved_count} \
-                             approved decision(s) honoured)."
-                        ),
-                    );
-                }
-                Err(e) => {
-                    // The implementation IS committed locally; only the push failed.
-                    event(
-                        &runs,
-                        "error",
-                        format!(
-                            "Committed locally but the push failed: {e} \
-                             (push `{target_branch}` manually)."
-                        ),
-                    );
-                    uow.append_history(
-                        &story_id,
-                        "dev_implement",
-                        &format!(
-                            "Implemented story on `{target_branch}` (committed locally; push failed)."
-                        ),
-                    );
-                }
-            }
-        }
-        None => {
-            event(
-                &runs,
-                "info",
-                format!("No GitHub token: committed locally — push `{target_branch}` when ready."),
-            );
-            uow.append_history(
-                &story_id,
-                "dev_implement",
-                &format!(
-                    "Implemented story on `{target_branch}` (committed locally; no token to push)."
-                ),
-            );
-        }
-    }
+    // #415: push only where `governed_push::governed_run_push` allows it. A client engagement (or
+    // a project that cannot be read) never pushes on its own; the push waits for the operator.
+    // The project is read again here, so a run that started before the operator turned Client
+    // engagement on still holds.
+    let push_project = crate::governed_push::run_project(&projects, project_id.as_deref());
+    publish_implementation(
+        &runs,
+        &uow,
+        &event,
+        &story_id,
+        &target_branch,
+        approved_count,
+        push_project.as_ref(),
+        token.as_deref(),
+        |t| {
+            let (dir, repo, branch) = (dir.clone(), repo.clone(), target_branch.clone());
+            async move { crate::workspace::push_branch(&dir, &repo, &branch, &t).await }
+        },
+    )
+    .await;
 
     runs.set_status(&run_id, RunStatus::AwaitingQa, true);
 }
@@ -2439,6 +2468,162 @@ mod tests {
         )
         .expect("an unpriced model cannot be held to a limit");
         assert!(why.contains("price"), "{why}");
+    }
+
+    // ── #415: a governed run never pushes to a client repository on its own ──
+
+    const PUSH_STORY: &str = "acme/api#7";
+    const PUSH_BRANCH: &str = "camerata/story-7";
+
+    /// Drive the dev implement run's push step (the step after the server's local commit) with a
+    /// recording pusher. Returns the run's trail and the unit's history texts.
+    async fn implement_push_step(
+        project: Option<&crate::project::Project>,
+        token: Option<&str>,
+        pusher: &crate::governed_push::fake::RecordingPusher,
+    ) -> (Vec<GateEvent>, Vec<String>) {
+        let runs = RunStore::new();
+        let uow = UowStore::new();
+        let run_id = runs.create(PUSH_STORY, "dev-implement", crate::run::RunKind::Watched);
+        let seq = AtomicUsize::new(0);
+        let event = |runs: &RunStore, verdict: &str, detail: String| {
+            runs.push_event(
+                &run_id,
+                GateEvent {
+                    seq: seq.fetch_add(1, Ordering::SeqCst) + 1,
+                    layer: "dev-implement".to_string(),
+                    verdict: verdict.to_string(),
+                    rule: None,
+                    detail,
+                    content_hash: None,
+                },
+            );
+        };
+        publish_implementation(
+            &runs,
+            &uow,
+            &event,
+            PUSH_STORY,
+            PUSH_BRANCH,
+            2,
+            project,
+            token,
+            pusher.push(),
+        )
+        .await;
+        let events = runs.get(&run_id).expect("run exists").events;
+        let history = uow
+            .get(PUSH_STORY)
+            .map(|u| u.history.into_iter().map(|h| h.text).collect())
+            .unwrap_or_default();
+        (events, history)
+    }
+
+    #[tokio::test]
+    async fn a_dev_run_on_a_client_engagement_with_a_token_never_pushes() {
+        let pusher = crate::governed_push::fake::RecordingPusher::default();
+        let client = lock_project("api", true, true);
+        let (events, history) = implement_push_step(Some(&client), Some("tok"), &pusher).await;
+        assert!(
+            pusher.calls().is_empty(),
+            "a client engagement pushed on its own: {:?}",
+            pusher.calls()
+        );
+        assert_eq!(events.len(), 1, "one event on the trail");
+        assert_eq!(events[0].verdict, "info");
+        assert!(
+            events[0].detail.contains(
+                "pushing `camerata/story-7` waits for the operator: push it yourself when ready"
+            ),
+            "{}",
+            events[0].detail
+        );
+        assert_eq!(
+            history,
+            vec![
+                "Implemented story on `camerata/story-7` (committed locally; the push waits for \
+                 the operator)."
+                    .to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dev_run_on_a_non_client_project_still_pushes_exactly_as_before() {
+        let own = lock_project("api", false, false);
+
+        let pusher = crate::governed_push::fake::RecordingPusher::default();
+        let (events, history) = implement_push_step(Some(&own), Some("tok"), &pusher).await;
+        assert_eq!(pusher.calls(), vec!["tok".to_string()]);
+        assert_eq!(events.len(), 1, "one event on the trail");
+        assert_eq!(events[0].verdict, "info");
+        assert_eq!(
+            events[0].detail,
+            "Pushed `camerata/story-7` — ready for review / CI."
+        );
+        assert_eq!(
+            history,
+            vec![
+                "Implemented story on `camerata/story-7` and pushed (2 approved decision(s) \
+                 honoured)."
+                    .to_string()
+            ]
+        );
+
+        let pusher = crate::governed_push::fake::RecordingPusher::failing("remote said no");
+        let (events, history) = implement_push_step(Some(&own), Some("tok"), &pusher).await;
+        assert_eq!(pusher.calls(), vec!["tok".to_string()]);
+        assert_eq!(events[0].verdict, "error");
+        assert_eq!(
+            events[0].detail,
+            "Committed locally but the push failed: remote said no (push `camerata/story-7` \
+             manually)."
+        );
+        assert_eq!(
+            history,
+            vec![
+                "Implemented story on `camerata/story-7` (committed locally; push failed)."
+                    .to_string()
+            ]
+        );
+
+        let pusher = crate::governed_push::fake::RecordingPusher::default();
+        let (events, history) = implement_push_step(Some(&own), None, &pusher).await;
+        assert!(pusher.calls().is_empty());
+        assert_eq!(events[0].verdict, "info");
+        assert_eq!(
+            events[0].detail,
+            "No GitHub token: committed locally — push `camerata/story-7` when ready."
+        );
+        assert_eq!(
+            history,
+            vec![
+                "Implemented story on `camerata/story-7` (committed locally; no token to push)."
+                    .to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dev_run_whose_project_cannot_be_read_does_not_push() {
+        let pusher = crate::governed_push::fake::RecordingPusher::default();
+        let (events, history) = implement_push_step(None, Some("tok"), &pusher).await;
+        assert!(
+            pusher.calls().is_empty(),
+            "an unreadable engagement kind pushed: {:?}",
+            pusher.calls()
+        );
+        assert!(
+            events[0].detail.contains("could not be read"),
+            "{}",
+            events[0].detail
+        );
+        assert!(
+            events[0].detail.contains("waits for the operator"),
+            "{}",
+            events[0].detail
+        );
+        assert!(history[0].contains("the push waits for the operator"));
     }
 
     #[test]
@@ -2891,7 +3076,7 @@ mod tests {
             None,
         )
         .expect("session prepares");
-        let args = spawn.driver.build_args(&role, "implement");
+        let args = spawn.driver.build_args(&role);
 
         // cwd + --add-dir bound to the worktree → on-demand read of the whole repo.
         let add_idx = args
@@ -3562,6 +3747,7 @@ mod tests {
             Ok(crate::llm::LlmResponse {
                 reported_model: None,
                 cli_cost_usd: None,
+                elapsed_ms: None,
                 text: "PASS".to_string(),
                 model: "stub".to_string(),
                 backend: "stub".to_string(),
@@ -3600,6 +3786,7 @@ mod tests {
             Ok(crate::llm::LlmResponse {
                 reported_model: None,
                 cli_cost_usd: None,
+                elapsed_ms: None,
                 text: "MISMATCH\n- backend omits email field required by contract".to_string(),
                 model: "stub".to_string(),
                 backend: "stub".to_string(),
@@ -3923,6 +4110,7 @@ mod tests {
                 Ok(text) => Ok(crate::llm::LlmResponse {
                     reported_model: None,
                     cli_cost_usd: None,
+                    elapsed_ms: None,
                     text,
                     model: "stub".to_string(),
                     backend: "stub".to_string(),

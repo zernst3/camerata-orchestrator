@@ -5,7 +5,7 @@
 //! The scan stub reports the SAME line twice under different rule names, so the real merge folds
 //! one report into the other and the absorbed site lands in `also_locations`. The real production
 //! functions then run (`ai_audit::audit_repo` -> `ai_audit::group_semantic` -> the report,
-//! workbook, `findings.json` and dataset builders), and every client-visible surface is read: no
+//! workbook, `json/inspection.json` and dataset builders), and every client-visible surface is read: no
 //! surface may hold the key, and the merged row must really be there (anti-vacuity).
 //!
 //! ZERO API SPEND: the stub never makes a network call.
@@ -44,6 +44,10 @@ fn scan_response(code_line: &str) -> String {
 #[async_trait]
 impl LlmPort for StubModel {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         let system = req.system.as_deref().unwrap_or_default();
         let text = if system.starts_with("You are a senior software architect") {
             scan_response(&self.code_line)
@@ -54,6 +58,7 @@ impl LlmPort for StubModel {
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
+            elapsed_ms: None,
             text,
             model: "stub".to_string(),
             backend: "stub".to_string(),
@@ -72,6 +77,11 @@ impl LlmPort for StubModel {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+
+            return Ok(reply);
+        }
         let response = self.complete(req).await?;
         on_delta(&response.text);
         Ok(response)
@@ -89,6 +99,7 @@ fn report(findings: Vec<Finding>, ledger: ScanLedger) -> ScanReport {
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),
         recommendations_by_repo: Vec::new(),
+        conventions: Vec::new(),
         patterns_across_services: Default::default(),
         volume_by_repo: Default::default(),
         repos: vec!["acme/shop".to_string()],
@@ -133,6 +144,7 @@ async fn surfaces(terse_output: bool, p: &Planted) -> (Vec<(String, String)>, Ve
     let mut efficiency = EfficiencyConfig::default();
     efficiency.set("terse_output", terse_output).unwrap();
     let meter = UsageMeter::with_controls(RunControls {
+        scope: Default::default(),
         finder: Default::default(),
         finder_model: None,
         finder_force_pieces: None,
@@ -208,7 +220,7 @@ async fn surfaces(terse_output: bool, p: &Planted) -> (Vec<(String, String)>, Ve
         &HashMap::new(),
     );
     out.push((
-        "findings.json".to_string(),
+        "json/inspection.json".to_string(),
         serde_json::to_string_pretty(&export).unwrap(),
     ));
     for (name, bytes) in xlsx_export::build_csv_exports(
@@ -260,8 +272,8 @@ async fn assert_redacted_everywhere(terse_output: bool) {
             "terse_output={terse_output}: the fixture must produce two rows: {merged:#?}"
         );
         assert!(
-            surfaces.iter().any(|(n, _)| n == "findings.json"),
-            "findings.json was not built"
+            surfaces.iter().any(|(n, _)| n == "json/inspection.json"),
+            "json/inspection.json was not built"
         );
         for (name, text) in &surfaces {
             assert!(

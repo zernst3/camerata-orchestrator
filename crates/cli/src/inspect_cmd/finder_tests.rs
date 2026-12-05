@@ -22,6 +22,7 @@ fn args(dir: &Path) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: false,
@@ -33,6 +34,7 @@ fn args(dir: &Path) -> InspectArgs {
         run_client_tooling: false,
         consensus: false,
         finder: FinderArgs::default(),
+        exclude: Vec::new(),
     }
 }
 

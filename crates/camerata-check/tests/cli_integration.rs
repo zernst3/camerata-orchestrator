@@ -40,6 +40,13 @@ fn bin() -> Command {
     cmd.env(
         "CAMERATA_CORPUS_PATH",
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rules/principles"),
+    )
+    // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
+    .env(
+        "CAMERATA_STATE_DIR",
+        std::env::temp_dir()
+            .join("camerata-check-tests")
+            .join("state"),
     );
     cmd
 }

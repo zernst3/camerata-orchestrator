@@ -41,8 +41,16 @@ pub struct StorageRoots {
     pub home: Option<PathBuf>,
     /// `<data_dir>/camerata`: where `scan-cache.json`, the inspections and the records live.
     pub data_dir: Option<PathBuf>,
-    /// The CLI's cache directory ([`crate::scan_cache::state_dir::dir`]).
+    /// The run state folder: saved runs and the CLI's scan caches and ledgers
+    /// ([`crate::scan_cache::state_dir::dir`]). On a default install it is the same folder as
+    /// `data_dir`.
     pub cli_state_dir: Option<PathBuf>,
+    /// The other folders that may hold run state: on a default install the other default folder
+    /// (the cache folder every earlier version used, or the app data folder while the move to it
+    /// waits) and the move's staging folder. A move that was interrupted, refused or left a run
+    /// in both folders leaves client excerpts there, so deletion searches them too
+    /// ([`crate::scan_cache::state_dir::search_dirs`]).
+    pub other_state_dirs: Vec<PathBuf>,
     /// Claude Code's `~/.claude/projects`.
     pub claude_projects_dir: Option<PathBuf>,
     /// The running executable's directory (never deletable: it may be the Camerata repo itself).
@@ -53,11 +61,13 @@ impl StorageRoots {
     /// The real locations on this machine. Production only; see the module docs.
     pub fn from_environment() -> Self {
         let home = dirs::home_dir();
+        let mut state_dirs = camerata_api_types::state_dir::search_dirs().into_iter();
         Self {
             claude_projects_dir: home.as_ref().map(|h| h.join(".claude").join("projects")),
             home,
             data_dir: crate::app_dirs::camerata_dir(),
-            cli_state_dir: Some(crate::scan_cache::state_dir::dir()),
+            cli_state_dir: state_dirs.next(),
+            other_state_dirs: state_dirs.collect(),
             exe_dir: std::env::current_exe()
                 .ok()
                 .and_then(|e| e.parent().map(Path::to_path_buf)),
@@ -73,8 +83,23 @@ impl StorageRoots {
             home: Some(home),
             data_dir: Some(root.join("data")),
             cli_state_dir: Some(root.join("cli-state").join("camerata")),
+            other_state_dirs: vec![
+                root.join("cli-state-old").join("camerata"),
+                root.join("cli-state")
+                    .join("camerata")
+                    .join(".state-migration-staging"),
+            ],
             exe_dir: Some(root.join("bin")),
         }
+    }
+
+    /// Every folder that may hold run state: the one in use first, then the others.
+    pub fn state_dirs(&self) -> Vec<PathBuf> {
+        self.cli_state_dir
+            .iter()
+            .chain(self.other_state_dirs.iter())
+            .cloned()
+            .collect()
     }
 }
 
@@ -137,10 +162,28 @@ pub fn known_storage_locations(roots: &StorageRoots) -> Vec<KnownLocation> {
                 treatment: *treatment,
             });
         }
+        // Each project's draft has its own file (`onboarding-draft-<id>.json` with its `.bak`
+        // and set-aside copies), so they are found on disk, not named in the table. Kept, like
+        // the shared draft file they came from.
+        if let Ok(read) = std::fs::read_dir(data) {
+            let mut files: Vec<PathBuf> = read
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("onboarding-draft-"))
+                })
+                .collect();
+            files.sort();
+            out.extend(files.into_iter().map(|path| KnownLocation {
+                path,
+                treatment: Treatment::Kept,
+            }));
+        }
     }
-    if let Some(cli) = &roots.cli_state_dir {
+    for cli in roots.state_dirs() {
         out.push(KnownLocation {
-            path: cli.clone(),
+            path: cli,
             treatment: Treatment::Purged,
         });
     }
@@ -362,6 +405,10 @@ mod tests {
         ] {
             assert!(p.as_ref().unwrap().starts_with(root), "{p:?}");
         }
+        assert_eq!(roots.other_state_dirs.len(), 2);
+        for p in &roots.other_state_dirs {
+            assert!(p.starts_with(root), "{p:?}");
+        }
     }
 
     /// A new store cannot be added to `AppState` without someone deciding whether it can hold
@@ -419,7 +466,9 @@ mod tests {
     fn known_locations_cover_the_data_dir_table_the_cli_cache_and_claude_sessions() {
         let roots = StorageRoots::sandboxed(Path::new("/sandbox"));
         let known = known_storage_locations(&roots);
-        assert_eq!(known.len(), DATA_DIR_ENTRIES.len() + 2);
+        // The data dir table, the three run state folders (in use, the other default folder and
+        // the move's staging folder, issue 342) and Claude Code's sessions.
+        assert_eq!(known.len(), DATA_DIR_ENTRIES.len() + 4);
         let treatment = |p: &str| {
             known
                 .iter()
@@ -438,9 +487,42 @@ mod tests {
             treatment("/sandbox/data/projects.json"),
             Some(Treatment::NoClientCode)
         );
-        assert_eq!(
-            treatment("/sandbox/cli-state/camerata"),
-            Some(Treatment::Purged)
-        );
+        for state in [
+            "/sandbox/cli-state/camerata",
+            "/sandbox/cli-state-old/camerata",
+            "/sandbox/cli-state/camerata/.state-migration-staging",
+        ] {
+            assert_eq!(treatment(state), Some(Treatment::Purged), "{state}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod per_project_draft_tests {
+    use super::*;
+
+    #[test]
+    fn per_project_draft_files_on_disk_are_known_locations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = StorageRoots::sandboxed(tmp.path());
+        let data = roots.data_dir.clone().unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        for f in [
+            "onboarding-draft-p1.json",
+            "onboarding-draft-p1.json.bak",
+            "unrelated.json",
+        ] {
+            std::fs::write(data.join(f), "{}").unwrap();
+        }
+        let known = known_storage_locations(&roots);
+        for f in ["onboarding-draft-p1.json", "onboarding-draft-p1.json.bak"] {
+            assert!(
+                known
+                    .iter()
+                    .any(|k| k.path == data.join(f) && k.treatment == Treatment::Kept),
+                "{f} is known"
+            );
+        }
+        assert!(!known.iter().any(|k| k.path == data.join("unrelated.json")));
     }
 }

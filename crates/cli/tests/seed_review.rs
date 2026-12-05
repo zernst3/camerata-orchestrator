@@ -13,6 +13,10 @@ fn camerata(cwd: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_camerata"))
         .current_dir(cwd)
         .env("CAMERATA_NO_KEYCHAIN", "1")
+        // No test downloads (#587).
+        .env("CAMERATA_OFFLINE", "1")
+        // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
+        .env("CAMERATA_STATE_DIR", cwd.join("state"))
         .args(args)
         .output()
         .expect("the binary runs")
@@ -37,7 +41,7 @@ fn seed_review_writes_a_project_and_a_second_run_into_the_same_folder_is_refused
     );
     assert!(stdout.contains("Seeded project proj-1"), "{stdout}");
     assert!(
-        stdout.contains("held 5"),
+        stdout.contains("held 7"),
         "the report carries the counts: {stdout}"
     );
     for store in [
