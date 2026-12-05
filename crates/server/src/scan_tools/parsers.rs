@@ -466,6 +466,11 @@ pub(super) fn preview_finding(
 /// A path that is already relative, or that is a synthetic placeholder like `"(repo)"`, or
 /// that lies outside `repo_root` (which [`is_in_repo_scope`] drops anyway) is returned
 /// unchanged — this function narrows paths, it never invents one.
+///
+/// Like [`is_in_repo_scope`], it compares real (canonical) paths when the plain prefix does not
+/// match ([`relative_to_root`]): on macOS a tool reports `/private/var/...` for a root given as
+/// `/var/...`, and a row the scope check keeps must not then carry the auditor's absolute path
+/// into the report.
 pub fn repo_relative_path(repo_root: &Path, finding_path: &str) -> String {
     if finding_path.starts_with('(') {
         return finding_path.to_string();
@@ -474,13 +479,32 @@ pub fn repo_relative_path(repo_root: &Path, finding_path: &str) -> String {
     if !p.is_absolute() {
         return finding_path.replace('\\', "/");
     }
-    match p.strip_prefix(repo_root) {
-        Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+    match relative_to_root(p, repo_root) {
+        Some(rel) => rel,
         // Outside the repo: left alone deliberately. `is_in_repo_scope` is the component that
         // decides such a row has no business in the results; silently reshaping it here would
         // hide that decision from whoever reads the filter.
-        Err(_) => finding_path.replace('\\', "/"),
+        None => finding_path.replace('\\', "/"),
     }
+}
+
+/// `path` relative to `root`, forward-slashed: directly, else through the root's real
+/// (canonical) path, else through both real paths. `None` when it is not under the root either
+/// way.
+///
+/// Only the last step resolves the path itself, so it applies only when the path reaches the
+/// root through a link the root's real path does not share. A link inside the repository met
+/// that way comes back as its target's relative path, which is still inside the repository.
+pub fn relative_to_root(path: &Path, root: &Path) -> Option<String> {
+    let under = |p: &Path, r: &Path| {
+        p.strip_prefix(r)
+            .ok()
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+    };
+    under(path, root).or_else(|| {
+        let root_c = root.canonicalize().ok()?;
+        under(path, &root_c).or_else(|| under(&path.canonicalize().ok()?, &root_c))
+    })
 }
 
 /// Pure and side-effect-free; all filtering decisions are deterministic.

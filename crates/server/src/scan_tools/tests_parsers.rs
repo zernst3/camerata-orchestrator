@@ -605,6 +605,41 @@ fn scope_compares_canonical_forms_under_a_real_symlinked_root() {
     ));
 }
 
+/// The same symlinked root for the path a finding carries: a row that
+/// [`is_in_repo_scope`] keeps because its canonical path is inside the repo must also be made
+/// repo-relative, or the auditor's own folder (`/private/var/...` on macOS) reaches the report.
+#[cfg(unix)]
+#[test]
+fn repo_relative_path_compares_canonical_forms_under_a_real_symlinked_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real-repo");
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(real.join("src")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(real.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(outside.join("c.rs"), "fn c() {}\n").unwrap();
+    let link = tmp.path().join("linked-repo");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let real_c = real.canonicalize().unwrap();
+
+    // Symlinked root, canonical finding path (a tool that reports `/private/var/...`).
+    assert_eq!(
+        repo_relative_path(&link, &real_c.join("src/a.rs").to_string_lossy()),
+        "src/a.rs"
+    );
+    // Canonical root, finding reported through the symlink.
+    assert_eq!(
+        repo_relative_path(&real_c, &link.join("src/a.rs").to_string_lossy()),
+        "src/a.rs"
+    );
+    // Outside the repo either way: left alone, for `is_in_repo_scope` to drop.
+    let outside_c = outside.canonicalize().unwrap().join("c.rs");
+    assert_eq!(
+        repo_relative_path(&link, &outside_c.to_string_lossy()),
+        outside_c.to_string_lossy()
+    );
+}
+
 /// Rust stdlib paths emitted by clippy (absolute, outside any repo) are dropped.
 #[test]
 fn scope_excludes_rustc_stdlib_path() {

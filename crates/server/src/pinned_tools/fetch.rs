@@ -352,14 +352,29 @@ pub fn entry_point(tooling: &Path, artifact: &ArtifactPins, platform: Platform) 
 ///
 /// Steps: probe; refuse a test process aimed at the real tooling folder; take the artifact's
 /// provisioning lock and probe again; download; verify the checksum; unpack into a staging
-/// folder; check every listed file is there; write the marker; rename the staging folder into
-/// place. A failure at any step leaves no install behind (the staging folder is removed), so the
-/// next attempt starts clean and a half-unpacked tree is never run.
+/// folder; check every listed file is there; rename the staging folder into place; write the
+/// marker. A failure at any step leaves no install behind (the staging folder is removed, and a
+/// folder without its marker is not installed), so the next attempt starts clean and a
+/// half-unpacked tree is never run.
 pub async fn ensure_artifact(
     tooling: &Path,
     artifact: &'static ArtifactPins,
     platform: Platform,
     source: &dyn ArtifactSource,
+) -> Result<PathBuf, ProvisionError> {
+    ensure_artifact_started(tooling, artifact, platform, source, None).await
+}
+
+/// [`ensure_artifact`], and when `first_start` is given (the child `PATH`), a fresh install's
+/// entry point is started once with `--version` ([`super::first_start`]) after it is in place and
+/// BEFORE its marker is written. A start that fails leaves no marker, so the next attempt
+/// installs and checks again instead of running a binary that never answered.
+pub(crate) async fn ensure_artifact_started(
+    tooling: &Path,
+    artifact: &'static ArtifactPins,
+    platform: Platform,
+    source: &dyn ArtifactSource,
+    first_start: Option<&std::ffi::OsStr>,
 ) -> Result<PathBuf, ProvisionError> {
     let dir = install_dir(tooling, artifact);
     if is_installed(tooling, artifact, platform) {
@@ -413,6 +428,16 @@ pub async fn ensure_artifact(
         let _ = tokio::fs::remove_dir_all(&staging).await;
     }
     published?;
+    if let Some(path_env) = first_start {
+        let entry = entry_point(tooling, artifact, platform).ok_or(
+            ProvisionError::NoArtifactForPlatform {
+                tool: artifact.name,
+                platform: platform.label(),
+            },
+        )?;
+        super::first_start(&entry, path_env, artifact.name).await?;
+    }
+    tokio::fs::write(dir.join(INSTALL_MARKER), marker_text(artifact, pin)).await?;
     Ok(dir)
 }
 
@@ -425,7 +450,8 @@ pub fn offline(tool: &'static str, tooling: &Path) -> ProvisionError {
     }
 }
 
-/// Unpack (or write) the verified bytes into `staging`, check the listed files, write the marker.
+/// Unpack (or write) the verified bytes into `staging`, check the listed files and record their
+/// hashes. The marker is written by [`ensure_artifact_started`], once the install is in place.
 async fn build_install(
     staging: &Path,
     artifact: &'static ArtifactPins,
@@ -476,7 +502,6 @@ async fn build_install(
             })??
     };
     tokio::fs::write(staging.join(INSTALLED_HASHES), hashes).await?;
-    tokio::fs::write(staging.join(INSTALL_MARKER), marker_text(artifact, pin)).await?;
     Ok(())
 }
 
