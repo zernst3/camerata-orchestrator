@@ -20,12 +20,17 @@ pub(in crate::cockpit) fn verif_sources_tooltip(sources: &[RuleSourceView]) -> S
 }
 
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub(in crate::cockpit) struct StackView {
+pub(crate) struct StackView {
     pub repo: String,
     #[serde(default)]
     pub languages: Vec<String>,
     #[serde(default)]
     pub frameworks: Vec<String>,
+    /// Why the `AI app` framework is there (#370, #723): the server's evidence, shown as the
+    /// "Found in" line under the chip. Empty for a stack without AI use or saved before the
+    /// server sent it.
+    #[serde(default)]
+    pub ai_signals: Vec<camerata_ui_core::scan::ai_app::AiSignalView>,
 }
 
 /// True when a rule id is a user-authored custom rule (so apply routes it through the project's

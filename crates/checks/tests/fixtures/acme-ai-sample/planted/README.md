@@ -16,4 +16,5 @@ expect = "entry"                     # "finding", "no finding", "entry" or "not 
 - `not determined` means the map must hold the entry with the fact marked not determined, and
   the coverage statement must count it.
 
-No cases yet: each extractor and rule story adds its own.
+Each extractor and rule story adds its own cases. The first is #723's
+`edge-function-provider-fetch`, which stack detection reads too.

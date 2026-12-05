@@ -33,6 +33,9 @@ camerata-llm = { path = "../llm" }
 # The one secret-shape detector + redactor (construction-time finding redaction, the model-prompt
 # choke point, the export release gate). Leaf crate, no camerata deps.
 camerata-secrets = { path = "../secrets" }
+# The pure AI detection stack detection calls for every file (#370, #723); `onboard` re-exports its
+# `AiSignal` and `AiSignalKind`.
+camerata-ai-detect = { path = "../ai-detect" }
 axum = { version = "0.7", features = ["ws"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "process", "io-util"] }
 tower = "0.5"

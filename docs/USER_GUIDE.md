@@ -333,6 +333,18 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Actions, GitLab CI, CircleCI, Azure Pipelines, Travis, Bitbucket, Drone, Jenkins). It proposes a
    starter ruleset **per repo**.
 
+   **AI app.** A repo that builds on a model API (an AI library in a dependency file, a Deno
+   import of a model SDK such as `npm:openai` or a string in the code naming a model provider's
+   API host) shows the chip **AI app** in the detected stack list, and a line under it says why:
+   "Found in:" with up to three signals and "and N more", for example "package.json (openai)",
+   "package.json (openai, dev dependency)", "npm:openai in supabase/functions/chat/index.ts" or
+   "calls api.openai.com in src/ai.ts". The chip means the AI rules (the `ai-app` domain) apply to
+   that repo. A repo with no such signal shows no chip and no line, and a package only named like
+   a library (`openai-notes`) does not count. Test files and fixtures count like any other file.
+   Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
+   `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
+   inspected, billed or counted. What Coverage says about them is unchanged.
+
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
    not check out or select a branch for the operator. Switch branches first if the operator wants a different branch
    scanned.

@@ -14,6 +14,7 @@ tests would not catch a real bug.
 | governed-run push guard (#415) | 2026-12-04 | `governed_push.rs` plus the two run push steps (`publish_implementation`, `publish_resolution`): 4 caught, 2 unviable, 0 missed | cargo-mutants 27.1.0 generates only whole-function mutants here; the two engagement checks inside `governed_run_push` were removed by hand for the failing-first run, and nine tests failed. The run's name filter also matched two `DriverControls` field mutants in `execute_dev_implement_run` that this change does not touch; the filtered tests do not cover them |
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
+| camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed (both ledgered as equivalent below), 18 timeouts, 16 unviable; catch rate 99.0% | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -55,5 +56,39 @@ cargo mutants -p camerata-rules
 cargo mutants -p camerata-secrets
 ```
 
+The AI detection code is its own crate so that its run rebuilds only that crate (about two
+seconds per mutant instead of about four minutes for a mutant inside `camerata-server`).
+`--in-place` reuses the checkout's build folder and runs one mutant at a time; incremental builds
+are on for this run only.
+
+```
+CARGO_INCREMENTAL=1 cargo mutants -p camerata-ai-detect --in-place
+```
+
+The new branch in the server that sets the `AI app` label (`detect_frameworks` and
+`detect_stack_with_ai_manifests` in `onboard/propose.rs`) is not mutated, since each mutant would
+rebuild the server. A test per branch outcome covers it instead (`ai_signal_tests.rs`: a file with a
+signal adds the label and one without does not; an unread dependency file adds the label and its
+signal only when it names an AI library).
+
 Survivors judged equivalent (a change that cannot alter behaviour) should be listed here with the
 reason, so the next run does not chase them again.
+
+## camerata-ai-detect
+
+The first run missed 13 mutants, all in the comment and string lexer. The "round 3" tests in
+`edge.rs` kill 11: a comment is removed exactly from its opener to its closer (XML and Gradle), code
+right after a block comment is read from its first byte, a lone Rust lifetime does not open a
+string, scanning resumes right after an escaped character literal, an escape skips exactly one
+character and a file cut off inside a string or character literal is still read. `find_bytes` now
+uses `bytes.get(from..)?`, which drops a bounds guard no caller could reach.
+
+Two survivors are equivalent and are ledgered here:
+
+- `worth_lexing` returning `true`. It is a speed filter only: it skips lexing a file that holds no
+  provider host and no specifier scheme or CDN, and with no such word in the file no literal can
+  match either, so lexing every file gives the same signals.
+- `< i + 10` becoming `<= i + 10` in the escaped character literal of `string_literals`. The bound
+  only decides whether a backslash literal that closes 10 bytes later is skipped whole or byte by
+  byte, and the two differ only when that literal holds a `"`, which no valid character literal of
+  that length does.

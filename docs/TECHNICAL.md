@@ -88,6 +88,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-maintenance` | lib | Tier-2 standing post-publish ops agent (dependency upgrades, security patches, secret rotation). |
 | `camerata-deploy` | lib | Tier-2 BYO-infra publish: `DeployTarget` seam + local + Azure adapter. |
 | `camerata-linter-registry` | lib | Citation validator: canonical linter rule-id lists per tool, plus a corpus-scan report used to ground `mechanical` rules to real linter ids (`Verification::Grounded`). |
+| `camerata-ai-detect` | lib | Leaf crate: the deterministic AI detection of stack detection (#370, #723). Given one file's path and text it returns the AI evidence in it (`ai_signals`); the server re-exports its `AiSignal` and `AiSignalKind`. Depends only on `serde`, `serde_json` and `toml`, no `camerata-*` crate; its own crate so a mutation run rebuilds it alone instead of the server (see "AI detection" below). |
 | `camerata-secrets` | lib | Leaf crate: the one secret-shape detector and redactor shared by the gateway, the scan floor, the chat scrubber and the export release gate. No `camerata-*` dependencies. |
 | `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
@@ -111,7 +112,7 @@ version of the same graph.
 Read it bottom-up. `camerata-api-types` is the true floor: a pure-serde leaf with zero
 `camerata-*` dependencies, so `camerata-app-core`, `camerata-ui-core`, `camerata-llm` and
 `camerata-client` can all depend on it directly with no cycle between each other.
-`camerata-core`, `camerata-secrets` and the leaf utilities (`liveness`, `linter-registry`,
+`camerata-core`, `camerata-secrets`, `camerata-ai-detect` and the leaf utilities (`liveness`, `linter-registry`,
 `preview`, `deploy`, `maintenance`) also depend on nothing in the workspace. Adapters
 (`persistence`, `worktracker`) and capabilities (`agent`, `gateway`, `checks`, `intake`,
 `fleet`) build on the floor. `camerata-server` is the **composition root** that wires them
@@ -1843,6 +1844,97 @@ separates scan-coverage information from actual violations.
 
 `Finding` and `ProposedRule` are the output shapes. Both the deterministic and AI
 audit tiers emit the same shapes so the cockpit table renders them uniformly.
+
+### AI detection (`crates/ai-detect`, #370 and #723)
+
+The detection itself is its own leaf crate, `camerata-ai-detect` (`crates/ai-detect`). It takes
+one file's path and text and returns the AI evidence in it (`ai_signals`) and says which files
+are dependency files it parses (`is_dependency_file`). It depends only on `serde`, `serde_json`
+and `toml`: no file system, network, clock, async runtime or other camerata crate. It is separate
+from the server for one reason: mutation testing. A mutant of code inside `camerata-server`
+rebuilds the whole server test binary (minutes per mutant, about 17 hours for this code), while a
+mutant of this crate rebuilds this crate alone (seconds), so the detection gets a full mutation run
+(docs/MUTATION_TESTING.md). The server calls it from `detect_frameworks` and
+`detect_stack_with_ai_manifests` in `onboard/propose.rs` and re-exports `AiSignal` and
+`AiSignalKind` from `onboard`, so the JSON shape and every caller are unchanged. The table-driven
+and edge tests live in the crate (`crates/ai-detect/src/tests/`); the server keeps the tests
+through `detect_stack`, the file reader and the audit (`ai_detect_tests.rs`,
+`ai_signal_tests.rs`, `ai_reader_tests.rs` and `tests/ai_manifest_audit_e2e.rs`).
+
+Stack detection sets one framework label, `AI app`, when a repo builds on a model API.
+`FRAMEWORK_DOMAINS` maps it to the `ai-app` domain, so the existing path
+(`detect_stack`, `domains_for_stack`, `propose_corpus_rules`) arms the whole family and a
+repo with no signal never sees it. Detection is deterministic: no model, network or clock.
+Three kinds of signal arm it. `detect_stack` also returns the signals themselves in
+`RepoStack::ai_signals`, one `AiSignal` (file, library, kind) per file, library and kind, sorted
+by kind (dependency, dev dependency, import, provider host), then file. The kind says which row of
+the table below found it; `library` is the library name, the import specifier without its version
+(`npm:openai`, `jsr:@openai/openai`, `esm.sh/openai`) or the host as the code writes it
+(`api.openai.com`, `my-resource.openai.azure.com`). The field is left out of the JSON when empty,
+so a stack without AI use serializes as before.
+
+| Signal | Where it is read | What counts |
+|---|---|---|
+| An AI library in a dependency file | `package.json` (all four dependency sections), `requirements*.txt`, `pyproject.toml` (`[project]`, optional dependencies, dependency groups, Poetry, uv), `Pipfile`, `go.mod`, `Cargo.toml`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `build.sbt`, `.csproj`, `.fsproj`, `.vbproj`, `Directory.Packages.props`, `Gemfile` | The package name equals a library in the reviewed lists (model SDKs, agent frameworks, vector stores, Hugging Face, the MCP SDKs), or sits under a stated prefix such as `@langchain/` or `langchain-`. The file is parsed first, so a package called `openai-notes`, a keyword, a comment or a `[[source]] name` never counts. A library found only in dev dependencies arms the family, and one found in a single sub-folder of a monorepo arms the whole repo (owner defaults, 2026-11-27). |
+| A Deno import of a model SDK | Source files, `deno.json`, `deno.jsonc`, import maps | An `npm:`, `jsr:`, `esm.sh`, Skypack, unpkg, jsDelivr or `deno.land/x` specifier naming a library in the same list. A `jsr:` name counts when it is in `JSR_PACKAGES` (official JSR names that differ from npm, such as `@openai/openai`) or is a scoped name from the npm list (`@anthropic-ai/sdk`, `@langchain/core`). This is the signal for Supabase edge functions, which have no `package.json` entry. |
+| A call to a model provider host | String literals in `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.py`, `.rb`, `.php`, `.go`, `.rs`, `.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.c`, `.cpp`, `.h` | A literal holds a host from `PROVIDER_HOSTS` (OpenAI, Anthropic, Google, Mistral, Cohere, Groq, Together, Perplexity, DeepSeek, xAI, Fireworks, Cerebras, DeepInfra, AI21, Voyage, Jina, Replicate, OpenRouter, Hugging Face inference, Azure OpenAI, Vertex AI, Bedrock). Each row of the table names the provider's API documentation as its source. Comments, Python triple-quoted blocks and documentation files never count. |
+
+Which kind of dependency a signal is: `devDependencies`, Pipfile `[dev-packages]`, Python
+dependency groups, `[tool.uv] dev-dependencies`, Poetry's `dev-dependencies` and `group.*`
+tables and Cargo `[dev-dependencies]` are dev dependencies; every other section, including npm
+peer and optional dependencies, Python optional dependencies (extras) and Cargo build
+dependencies, is a dependency. Every other ecosystem reports dependencies only.
+
+Detection does not judge what a file is for. A provider host in a test file and an AI library in
+a fixture's `package.json` both arm the family: #370 does not exempt tests, and a false arm costs a
+few rules that find nothing. A lockfile alone (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`,
+`poetry.lock`, `Cargo.lock`, `go.sum`, `Gemfile.lock`) never arms it: only the file the repo
+writes its choices in counts.
+
+Where each dependency file comes from in a real inspection: the file reader admits `package.json`,
+`requirements*.txt`, `pyproject.toml`, `Cargo.toml`, `pom.xml`, `build.gradle`,
+`build.gradle.kts`, `deno.json` and import maps, which are inspected files. The others are of a
+type the inspection does not read (`Pipfile`, `go.mod`, `Gemfile`, `build.sbt`, `deno.jsonc`,
+`Directory.Packages.props`, `.csproj`, `.fsproj` and `.vbproj`; `is_admissible_text` in
+`onboard/files.rs` declines them, and `Pipfile`, `Gemfile`, `.props` and the three .NET project
+types are in `NOT_INSPECTED_TYPES`). The walk names each of those that AI detection parses
+(`propose::is_ai_dependency_file`, derived from the parser table in `camerata-ai-detect`) in
+`ExtractedRepo::ai_detection_only`: paths only, never a noise path, a file excluded by agreement
+or one over `MAX_FILE_BYTES`. Stack detection opens them (`files::read_for_ai_detection`, in the
+blocking task of `scan_repos` and `audit_repos` and in the grounding digest; never through a link)
+and hands them to AI detection alone (`detect_stack_with_ai_manifests`): they can add `AI app`
+and its signals, never a language or another framework. They are not inspected, billed, counted,
+searched for secrets or sent to a model. They stay listed under Coverage as before. `camerata
+count` and the pre-start check never open them, so a repo with no AI library reads, bills and
+detects exactly what it did before (owner principle and #370 option 2, 2026-12-04).
+`ai_reader_tests.rs` runs the inspection setup's scan over a temp repo with each of these files,
+and `tests/ai_manifest_audit_e2e.rs` runs the real audit over a repo with an AI `Gemfile` (and
+one with an AI `go.mod`): the requests sent to the model and the billed lines are those of the same
+repo without the file, and Coverage is that of the same repo whose file names no AI library (the
+file is listed by name as not inspected either way, as before #370).
+Nothing from them reaches a model prompt in the audit: its calibration line about the repo's
+shape uses `detect_stack` over the files the audit holds, so it names the frameworks of the
+inspected files only (the report's stack does show `AI app`). The project grounding the in-project agents receive (`grounding::render_repo_digest`)
+reads the repo from disk and does name `AI app` from an unread file.
+
+Not detected, and to be named in the AI coverage statement (#725): a model reached through a proxy
+host this table does not list, a library imported in source with no dependency-file entry, a
+library named only in a Gradle version catalog (`gradle/libs.versions.toml`, which is not read; the
+build file names an alias, not a coordinate) and a host that appears only in a shell script,
+notebook, YAML or `.env` file.
+
+**On screen.** The inspection setup's detected stack list (`DetectedStacks` in
+`crates/ui/src/cockpit/scan/detected_stacks.rs`) shows `AI app` as a chip instead of in the plain
+framework text, and under it the line "Found in:" with up to three signals and "and N more"
+(`camerata_ui_core::scan::ai_app`): "package.json (openai)", "package.json (openai, dev
+dependency)", "npm:openai in supabase/functions/chat/index.ts" or "calls api.openai.com in
+src/ai.ts". A repo with no signal shows neither. The `ai-app` group in the rule table follows when
+the corpus has its first `ai-app` rule (#371).
+
+Until the first `ai-app` rule lands, the corpus has no `ai-app` folder. The `DOMAIN_WITNESSES`
+row for `ai-app` is in place, and `DOMAINS_AWAITING_FIRST_RULE` in `propose.rs` exempts it from
+the "no witness names a missing domain" gate; a test fails when the folder appears, which is the
+reminder to delete the exemption.
 
 ### `ai_audit.rs` — LLM architectural audit
 
@@ -5922,7 +6014,7 @@ What a run reads is what it bills, from one list. A project's Excluded by agreem
 
 **Secret search over files the inspection prunes (#619, `onboard/secret_only.rs`).** Files `is_noise_path` prunes (build output, dependencies, lockfiles, minified bundles, source maps, codegen) are still opened by the secret-shaped floor rules (`audit::SECRET_SHAPED_RULES`: `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`), with no model call. `WalkSink::classify` names each one after the exclusion check (an agreed exclusion wins, so none is named) and before the noise return: `secret_only::class_of` gives its class (`SecretOnlyClass`: `Lockfile` by `NOISE_FILES`, `Vendored` by `VENDORED_DIRS` such as `node_modules`, `vendor`, `Pods`, `.venv`, else `Generated` by name or folder) or `None` for version control's data (`.git`, `.svn`, `.hg`), the engine's own output, a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS` and a binary extension (`BINARY_EXTS`). The list is `ExtractedRepo::secret_only` (path, class, size; never content) and is not part of `files`, the counted lines, the billed count or `excluded_noise_paths`. Limits: a file over `MAX_SECRET_SCAN_BYTES` (20 MB) is counted and never opened (not searched, and its name is not checked either: it never reaches `audit_unread_paths`); one run opens at most `MAX_SECRET_ONLY_TOTAL_BYTES` (256 MB, a budget of its own so a vendored tree cannot use up the over-limit files' 200 MB) in path order, every read is charged, whether or not the file decodes (a file that does not fit is not searched); a repository names at most `MAX_SECRET_ONLY_FILES` (100,000), the rest are counted in `ExtractedRepo::secret_only_unnamed` (tests set a small limit with `files::with_secret_only_limit`). Untracked files that are not ignored are walked and searched as well as tracked ones; ignored and never committed ones are not walked. Binary extensions, `.git`/`.svn`/`.hg`, the engine's own output and folders in `CAMERATA_SCAN_EXCLUDE_DIRS` are in no count. A search task that panics keeps the run's byte budget, is not recorded as having run, and records a failed pass (`secret_only::settle_join`, `FAILED_PASS_NAME`). `enrich_secret_context` builds the `.gitignore` matcher once per call and `attach_secret_history_capture` asks git once per distinct path. **Measured (not a gate):** on a synthetic vendored tree built in a temp dir (20,000 package folders of about 10 KB each, 195 MB, ignored harness `secret_only_perf_on_a_large_synthetic_vendored_tree`), a debug build on a loaded laptop took 1.8 s to walk and name the files and 37.9 s to search them, which is the worst case the 256 MB budget allows; a release build is faster. `secret_only::search` opens one file at a time (blocking IO, one `spawn_blocking` per repo) and returns the rows (the same `secret_findings_in` and `enrich_secret_context` steps as the over-limit files) and the counts per class. The counts are `SkippedTotals::secret_only` (`SecretOnlyTotals`: `files` met and `searched` per class), outside `SkippedTotals::total` because these files are in the excluded-noise figure, not in the files-not-read list; `coverage_gaps::skipped_summary_sentence` states them with `secret_only::coverage_sentence`, which names the limits and, when a file the architectural check may be given as reference text was met (`SecretOnlyTotals::reference_files`, counted in the walk from `is_generated_only_noise`; not for `dist/`, minified bundles or source maps), that generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still reach the architectural check as reference text (`ReferenceFiles`, unchanged). The method text (`inspected_types_sentence(pruned_searched)`) claims the search only when `skipped_totals.secret_only.ran` is true and says "were not searched for secrets in this run" otherwise, and "the secret search met none of them in this run" when it ran and met none (`inspected_types_sentence(Option<bool>)`). A link or a path that is no longer a regular file is never opened and is not charged to the budget. The list-limit test hook (`with_secret_only_limit`) is `cfg(test)` and resets itself when the test panics. The non-git walk (`read_local_repo_files_noise_denylist`) still does not descend into noise folders (it cannot tell committed from installed), so there only lockfiles and files named as generated are searched; the git walk sees exactly the tracked files (`git ls-files` union) plus untracked, non-ignored ones. The label of a file that declares itself generated is `GENERATED_FILES_LABEL` ("generated: searched for secrets and by the linters, not billed"): the linters run over the folder as they do over any file, so "secrets only" was wrong.
 
-Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
+Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
 
 * `CAMERATA_DISABLE_DEP_AUDIT` (turns the dependency audit off; a test seam, never for production), `dep_audit.rs`;
 * `CAMERATA_NO_KEYCHAIN` (do not read the OS keychain; a test seam that adds no credential source), `crates/llm/src/credentials.rs`;
@@ -7287,7 +7379,7 @@ What still changes an id on purpose: reordering two calls in one function swaps 
 
 **Registration slots.** `ai_app/registry.rs` holds two traits and two slot lists. An `AiExtractor` has `locate` (adds call sites and stores to `Found` before ids exist) and `enrich` (fills sections of the built map; it cannot add or remove entries, and `build_map` returns `MapBuildError::EntriesChanged` if an extractor replaced or reordered entries, so no id or location changes after the build). An `AiMapCheck` has `rule_ids` and `check(map, repo)`, which returns an `AiCheckReport`: `violations` (the usual `ArchViolation`, with the lines cited) and `coverage_notes` (the rule, the entry and the reason the map does not settle the question). `build_map` runs every extractor's `locate`, builds the map, then runs every `enrich`; `run_checks` runs the checks and sorts their results. Each extractor and check lives in its own file under `ai_app/extractors/` or `ai_app/checks/` with one function, `register`, returning `None` until its story fills it. The files and their slot lines (`EXTRACTOR_SLOTS`, `CHECK_SLOTS`) already exist for the thin slice: extractors #458, #459, #460, #461 and #724 (the call-site extractor first), and checks #371, #374, #375, #381, #382, #726, #727 and #729 (item 1). A story edits only its own file. A test fails when a file has no slot or a slot has no file.
 
-**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. It has no cases yet.
+**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
 
 ## 7. Persistence
 

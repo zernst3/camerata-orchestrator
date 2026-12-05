@@ -437,6 +437,7 @@ async fn saved_run(spec: Spec) -> Saved {
             repo: REPO.to_string(),
             languages: vec!["JavaScript".to_string()],
             frameworks: vec!["Next.js".to_string()],
+            ai_signals: Vec::new(),
         });
     }
     report.conventions = records;
