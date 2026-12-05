@@ -321,7 +321,7 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
         // A repo root that is a symlink (or reached through one) is compared by its real path
         // too; a path that still cannot be made relative stays absolute and is dropped when the
         // project excludes files ([`drop_excluded`]).
-        let lockfile_rel = relative_to_root(Path::new(lockfile_abs), repo_root)
+        let lockfile_rel = crate::scan_tools::relative_to_root(Path::new(lockfile_abs), repo_root)
             .unwrap_or_else(|| lockfile_abs.to_string());
         // Normalise to forward slashes (matters on Windows).
         let lockfile_rel = lockfile_rel.replace('\\', "/");
@@ -852,20 +852,6 @@ async fn run_dep_audit_in(
     Ok((findings, note))
 }
 
-/// `path` relative to `root`, forward-slashed: directly, else through their real (canonical)
-/// paths. `None` when it is not under the root either way.
-fn relative_to_root(path: &Path, root: &Path) -> Option<String> {
-    let rel = |p: &Path, r: &Path| {
-        p.strip_prefix(r)
-            .ok()
-            .map(|x| x.to_string_lossy().replace('\\', "/"))
-    };
-    rel(path, root).or_else(|| {
-        let r = root.canonicalize().ok()?;
-        rel(path, &r).or_else(|| rel(&path.canonicalize().ok()?, &r))
-    })
-}
-
 /// Drop every finding about a lockfile the project's Excluded by agreement list names. A finding
 /// whose path is still absolute (it could not be made relative to the repo) cannot be matched
 /// against the list, so with a list set it is dropped too: fail closed.
@@ -1191,8 +1177,9 @@ pub fn record_audited_files(
 ///
 /// osv-scanner is provisioned FIRST, outside the limit: a slow first download is never cut short
 /// into a "timed out" coverage note, and a provisioning failure is a [`ToolProvisioningStop`] (the
-/// run-integrity rule), never a note. Only the scan itself is bounded; a scan past the limit is the
-/// disclosed timeout note it always was.
+/// run-integrity rule), never a note. Its first start after install is part of provisioning too
+/// ([`crate::pinned_tools::ToolEnv::ensure_osv_scanner`]). Only the scan itself is bounded; a scan
+/// past the limit is the disclosed timeout note it always was.
 pub async fn run_dep_audit_bounded(
     repo: &str,
     repo_dir: &Path,
@@ -2076,6 +2063,91 @@ mod tests {
         .expect_err("a failed download stops the run");
         assert_eq!(stop.tool, "osv-scanner");
         assert!(stop.reason.contains("unreachable"), "{}", stop.reason);
+    }
+
+    /// The first start of a just-installed osv-scanner is slow on macOS (the system checks a new
+    /// program once before it runs). That wait is provisioning, not the scan: the fake here is
+    /// slow on its first start only, on every platform, and the scan's limit must not cut the
+    /// scan short because of it.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_slow_first_start_of_a_new_osv_scanner_is_not_charged_to_the_scan() {
+        let _on = camerata_test_env::EnvGuard::remove(DISABLE_ENV_VAR);
+        let repo = tempfile::tempdir().unwrap();
+        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(
+            "#!/bin/sh\n\
+             if [ ! -e \"$0.started\" ]; then : > \"$0.started\"; sleep 2; fi\n\
+             if [ \"$1\" = \"--version\" ]; then echo \"osv-scanner version: 1.9.2\"; exit 0; fi\n\
+             echo '{\"results\":[]}'\n",
+        );
+        let (_, note, _) = run_dep_audit_bounded(
+            "acme/test",
+            repo.path(),
+            &RepoScope::none(),
+            &tools.env,
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("not a stop");
+        assert!(
+            note.as_ref()
+                .is_none_or(|n| !n.message.contains("timed out")),
+            "the first start was charged to the scan's limit: {note:?}"
+        );
+    }
+
+    /// The first start belongs to the install, not to each scan: two scans in one process start
+    /// the fake osv-scanner three times (one warm-up, then one scan each), never four. A hung
+    /// binary therefore costs at most one capped wait, not one per repository.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn two_scans_in_one_process_warm_up_osv_scanner_once() {
+        let _on = camerata_test_env::EnvGuard::remove(DISABLE_ENV_VAR);
+        let repo = tempfile::tempdir().unwrap();
+        let tools = crate::pinned_tools::fixtures::FakeTools::new();
+        for _ in 0..2 {
+            let (_, note, _) = run_dep_audit_bounded(
+                "acme/test",
+                repo.path(),
+                &RepoScope::none(),
+                &tools.env,
+                Duration::from_secs(60),
+            )
+            .await
+            .expect("not a stop");
+            assert!(
+                note.as_ref()
+                    .is_none_or(|n| !n.message.contains("timed out")),
+                "{note:?}"
+            );
+        }
+        let runs = crate::pinned_tools::fixtures::FakeTools::runs_of(
+            &tools.entry(crate::pinned_tools::Artifact::OsvScanner),
+        );
+        assert_eq!(runs.len(), 3, "one warm-up and two scans: {runs:?}");
+    }
+
+    /// A freshly installed osv-scanner that does not answer `--version` is a provisioning
+    /// failure: the run stops, as for a failed download, instead of a silent wait.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_fresh_osv_scanner_that_does_not_answer_stops_the_run() {
+        let _on = camerata_test_env::EnvGuard::remove(DISABLE_ENV_VAR);
+        let repo = tempfile::tempdir().unwrap();
+        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(
+            "#!/bin/sh\necho 'broken build (fixture)' >&2\nexit 3\n",
+        );
+        let stop = run_dep_audit_bounded(
+            "acme/test",
+            repo.path(),
+            &RepoScope::none(),
+            &tools.env,
+            Duration::from_secs(60),
+        )
+        .await
+        .expect_err("the run stops");
+        assert_eq!(stop.tool, "osv-scanner");
+        assert!(stop.reason.contains("--version"), "{}", stop.reason);
     }
 
     #[tokio::test]

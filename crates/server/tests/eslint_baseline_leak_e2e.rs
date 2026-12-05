@@ -10,7 +10,7 @@
 //!
 //! The scan here selects ONLY the two React Hooks rules over a file that violates a hooks rule
 //! AND the baseline rules. Skips (never fails, never provisions) when this machine has no
-//! cached Camerata eslint workspace with the hooks plugin.
+//! cached Camerata eslint workspace with the hooks plugin, or no pinned Node.js to run it with.
 
 use std::path::Path;
 
@@ -21,12 +21,28 @@ use camerata_server::onboard::{self, SelectedRule};
 /// package installed, config current), so a stale or half-installed workspace makes this test
 /// skip instead of letting `audit_repos` drive a re-provision of the tree every other scan and
 /// test is using. (A test process is also refused provisioning into the real tooling dir.)
+///
+/// The scan runs eslint on the PINNED Node.js from the tooling folder, never a `node` on the
+/// user's `PATH`, so the probe asks the same: the pinned Node.js is installed and the launcher
+/// answers through the product's child `PATH`. A development Mac with a cached workspace and a
+/// `node` on its own `PATH` but no pinned Node.js used to pass the probe and then fail the scan
+/// on the refused Node.js provisioning.
 async fn workspace_with_hooks_plugin_is_cached() -> bool {
     let Some(tooling) = camerata_server::tool_provisioning::tooling_dir() else {
         return false;
     };
+    let Ok(tools) = camerata_server::pinned_tools::ToolEnv::product() else {
+        return false;
+    };
+    if !tools.is_installed(camerata_server::pinned_tools::Artifact::Node) {
+        return false;
+    }
     let workspace = camerata_server::tool_provisioning::eslint_workspace_dir(&tooling);
-    camerata_server::tool_provisioning::eslint_is_provisioned(&workspace).await
+    camerata_server::tool_provisioning::eslint_is_provisioned_with(
+        &workspace,
+        Some(&tools.child_path()),
+    )
+    .await
         && workspace
             .join("node_modules")
             .join("eslint-plugin-react-hooks")
@@ -52,8 +68,8 @@ fn write(root: &Path, rel: &str, content: &str) {
 async fn a_scan_that_selects_only_the_hooks_rules_reports_no_baseline_eslint_rows() {
     if !workspace_with_hooks_plugin_is_cached().await {
         eprintln!(
-            "skipping: no cached Camerata eslint workspace with eslint-plugin-react-hooks on this \
-             machine (this test never provisions over the network)"
+            "skipping: no cached Camerata eslint workspace with eslint-plugin-react-hooks, or no \
+             pinned Node.js, on this machine (this test never provisions over the network)"
         );
         return;
     }
@@ -126,8 +142,9 @@ async fn a_scan_that_selects_only_the_hooks_rules_reports_no_baseline_eslint_row
         eslint_rows
             .iter()
             .any(|f| f.rule_id == "react-hooks/exhaustive-deps"),
-        "the selected hooks rule must report: {:?}",
-        report.findings
+        "the selected hooks rule must report: {:?}\ncoverage notes: {:?}",
+        report.findings,
+        report.coverage_notes
     );
     // Nothing else did.
     let leaked: Vec<&str> = eslint_rows

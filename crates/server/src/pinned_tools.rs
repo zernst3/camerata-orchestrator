@@ -276,8 +276,19 @@ impl ToolEnv {
     }
 
     /// The pinned osv-scanner binary, provisioned if it is not there yet.
+    ///
+    /// A fresh install ends with one start of the new binary (`--version`), as semgrep's install
+    /// does. On macOS the first start of a program just written to disk waits for the system's
+    /// one-time check of it (about 0.2 s for a small script, longer for a large binary); that wait
+    /// belongs to provisioning, never to the dependency scan's time limit. It runs once per
+    /// install, not once per scan. A binary that does not answer is a provisioning failure.
     pub async fn ensure_osv_scanner(&self) -> Result<PathBuf, ProvisionError> {
-        self.ensure(Artifact::OsvScanner).await
+        let fresh = !self.is_installed(Artifact::OsvScanner);
+        let bin = self.ensure(Artifact::OsvScanner).await?;
+        if fresh {
+            first_start(&bin, &self.child_path(), "osv-scanner").await?;
+        }
+        Ok(bin)
     }
 
     /// The pinned Node.js runtime, provisioned if it is not there yet.
@@ -306,6 +317,45 @@ impl ToolEnv {
             offline: self.source.offline(),
             home: Some(self.tooling.join("npm")),
         }
+    }
+}
+
+/// The most the first start of a freshly installed program may take: the same cap the
+/// dependency scan's own osv-scanner process has.
+const FIRST_START_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Start a freshly installed program once with `--version` and the child `PATH`
+/// ([`ToolEnv::ensure_osv_scanner`]). `Err` when it does not start, exits non-zero or runs past
+/// [`FIRST_START_LIMIT`].
+async fn first_start(
+    bin: &Path,
+    path_env: &std::ffi::OsStr,
+    tool: &'static str,
+) -> Result<(), ProvisionError> {
+    let failed = |detail: String| ProvisionError::InstallFailed { tool, detail };
+    let run = tokio::process::Command::new(bin)
+        .arg("--version")
+        .env("PATH", path_env)
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(FIRST_START_LIMIT, run).await {
+        Ok(Ok(out)) if out.status.success() => Ok(()),
+        Ok(Ok(out)) => Err(failed(format!(
+            "the installed {tool} answering --version exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+                .trim()
+                .chars()
+                .take(600)
+                .collect::<String>()
+        ))),
+        Ok(Err(e)) => Err(failed(format!(
+            "the installed {tool} could not be started: {e}"
+        ))),
+        Err(_) => Err(failed(format!(
+            "the installed {tool} did not answer --version within {} s",
+            FIRST_START_LIMIT.as_secs()
+        ))),
     }
 }
 
