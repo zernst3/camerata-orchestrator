@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 /// shows it as a chip instead of in the plain framework text.
 pub const AI_APP: &str = "AI app";
 
+/// The chip's hover text. It says only what was detected: the `ai-app` rules arrive with #371,
+/// which adds the sentence about them.
+pub const AI_APP_TITLE: &str =
+    "Detected as an AI app: this repo uses an AI library or calls a model API.";
+
 /// How many signals the line names before it says "and N more".
 pub const SIGNALS_SHOWN: usize = 3;
 

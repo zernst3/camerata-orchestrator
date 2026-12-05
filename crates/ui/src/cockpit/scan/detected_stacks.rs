@@ -4,7 +4,9 @@
 //! `camerata_ui_core::scan::ai_app`.
 
 use super::*;
-use camerata_ui_core::scan::ai_app::{found_in_line, frameworks_without_ai_app, AI_APP};
+use camerata_ui_core::scan::ai_app::{
+    found_in_line, frameworks_without_ai_app, AI_APP, AI_APP_TITLE,
+};
 
 /// The detected stack list, one row per repo. Renders nothing when no stack was detected.
 #[component]
@@ -33,7 +35,7 @@ pub(crate) fn DetectedStacks(stacks: Vec<StackView>) -> Element {
                                 if ai_app {
                                     span {
                                         class: "scan-stack-chip scan-stack-ai",
-                                        title: "This repo uses an AI library or calls a model API, so the ai-app rules apply to it.",
+                                        title: AI_APP_TITLE,
                                         "{AI_APP}"
                                     }
                                 }

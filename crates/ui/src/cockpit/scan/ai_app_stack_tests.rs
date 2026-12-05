@@ -106,6 +106,14 @@ fn a_repo_with_an_ai_library_shows_the_chip_and_the_found_in_line() {
     assert!(entry.contains("Found in: package.json (openai)"), "{entry}");
     // The chip is not repeated in the plain framework text.
     assert!(entry.contains("JavaScript · Express"), "{entry}");
+    // The chip's hover text says only what was detected: no ai-app rule exists until #371.
+    assert!(
+        html.contains(
+            r#"title="Detected as an AI app: this repo uses an AI library or calls a model API.""#
+        ),
+        "{html}"
+    );
+    assert!(!html.contains("rules apply"), "{html}");
 }
 
 #[test]

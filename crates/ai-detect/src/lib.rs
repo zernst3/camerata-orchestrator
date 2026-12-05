@@ -891,9 +891,7 @@ fn string_literals(src: &str, syntax: Syntax) -> Vec<String> {
                 // A character literal (`'x'`, `'\n'`) or a lifetime (`'a`): never a URL, so skip it
                 // without letting a stray quote open a string.
                 i = if bytes.get(i + 1) == Some(&b'\\') {
-                    find_bytes(bytes, i + 2, b"'")
-                        .filter(|end| *end < i + 10)
-                        .map_or(i + 1, |end| end + 1)
+                    escaped_char_end(bytes, i).map_or(i + 1, |end| end + 1)
                 } else if bytes.get(i + 2) == Some(&b'\'') {
                     i + 3
                 } else {
@@ -904,6 +902,18 @@ fn string_literals(src: &str, syntax: Syntax) -> Vec<String> {
         }
     }
     out
+}
+
+/// The closing quote of the escaped character literal whose opening quote is at `at` (`'\n'`,
+/// `'\x7f'`, Rust's `'\u{10FFFF}'`, C's `'\U0001F600'`), or `None` when the quote opens no such
+/// literal. A `\u{...}` escape runs to its `}` (one to six hex digits); any other escape closes
+/// within 11 bytes (C's `\U` and eight hex digits is the longest).
+fn escaped_char_end(bytes: &[u8], at: usize) -> Option<usize> {
+    if bytes.get(at + 2) == Some(&b'u') && bytes.get(at + 3) == Some(&b'{') {
+        let brace = find_bytes(bytes, at + 4, b"}").filter(|end| *end <= at + 10)?;
+        return (bytes.get(brace + 1) == Some(&b'\'')).then_some(brace + 1);
+    }
+    find_bytes(bytes, at + 2, b"'").filter(|end| *end <= at + 11)
 }
 
 /// Read one string starting at the opening quote `at`; push its content and return the index

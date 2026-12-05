@@ -1127,7 +1127,7 @@ html, body {
 .scan-stack-repo { font-weight: 700; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .scan-stack-tech { color: var(--ink-soft); }
 .scan-stack-entry { display: flex; flex-direction: column; gap: 2px; }
-/* The AI app chip (#370): the stack's one chip, so the reason the ai-app rules apply is seen. */
+/* The AI app chip (#370): the stack's one chip, so the reason the repo counts as an AI app is seen. */
 .scan-stack-chip { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .scan-stack-ai { border-color: var(--accent); background: var(--accent-wash); color: var(--ink); }
 .scan-stack-found { font-size: 12px; color: var(--ink-soft); margin: 0; overflow-wrap: anywhere; }

@@ -268,6 +268,25 @@ fn scanning_resumes_right_after_an_escaped_character_literal() {
 }
 
 #[test]
+fn scanning_resumes_right_after_a_five_digit_unicode_escape_literal() {
+    let code = format!("let c = ['\\u{{FFFFF}}','\"']; let u = \"{HOST}\";\n");
+    assert_eq!(signals(&[("src/a.rs", &code)]), host_in("src/a.rs"));
+}
+
+#[test]
+fn scanning_resumes_right_after_a_six_digit_unicode_escape_literal() {
+    let code = format!("let c = ['\\u{{10FFFF}}','\"']; let u = \"{HOST}\";\n");
+    assert_eq!(signals(&[("src/a.rs", &code)]), host_in("src/a.rs"));
+}
+
+#[test]
+fn scanning_resumes_right_after_an_eight_digit_c_unicode_escape_literal() {
+    // C's longest character escape: `\U` and eight hex digits, its closing quote 11 bytes on.
+    let code = format!("char32_t c[] = {{U'\\U0001F600','\"'}}; char *u = \"{HOST}\";\n");
+    assert_eq!(signals(&[("src/a.c", &code)]), host_in("src/a.c"));
+}
+
+#[test]
 fn an_escape_skips_exactly_one_character_even_at_the_start_of_the_file() {
     let code = format!("\"\\\"\" + \"{HOST}\";\n");
     assert_eq!(signals(&[("src/a.ts", &code)]), host_in("src/a.ts"));
