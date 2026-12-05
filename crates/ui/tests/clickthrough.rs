@@ -7,6 +7,11 @@
 //!
 //! Run them with `scripts/clickthrough.sh`. They need Google Chrome (a missing Chrome fails, never
 //! skips) and the `liveview-review` feature.
+//!
+//! The whole-app tests (`full_app.rs`, #757) open the whole app from the Projects home instead of
+//! the review lanes, against the server in this process, and can start an inspection that calls no
+//! model. A story's own seed and screen live in its own file (`story_extension.rs` is the worked
+//! example); see `docs/UI_TESTING.md`.
 
 #[path = "clickthrough/support.rs"]
 mod support;
@@ -16,6 +21,21 @@ mod place_ruling;
 
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
+
+/// The whole-app server: the router in this process, with the recorded judgments in scope.
+#[path = "clickthrough/app_server.rs"]
+mod app_server;
+
+/// The command line's zero-token rehearsal kit (#568), shared, not copied: its recorded judgments
+/// answer every model pass of an inspection a whole-app test starts.
+#[path = "../../cli/tests/rehearsal/mod.rs"]
+mod rehearsal;
+
+#[path = "clickthrough/full_app.rs"]
+mod full_app;
+
+#[path = "clickthrough/story_extension.rs"]
+mod story_extension;
 
 use support::{Seed, Stack};
 
@@ -707,18 +727,43 @@ fn open_site(stack: &Stack, category: &str, rule: &str, place: &str) {
 /// Click Export (the gate must be clear), script the save dialog, and return the zip the app
 /// saved through the platform.
 fn export_zip(stack: &Stack) -> Vec<u8> {
-    let path = stack
-        .data
-        .path()
-        .join(format!("export-{}.zip", stack.platform_calls().len()));
+    let export = start_export(stack);
+    finish_export(stack, export)
+}
+
+/// An export that was pressed: where the save dialog writes, and how many platform calls came
+/// before it.
+struct Export {
+    path: std::path::PathBuf,
+    calls_before: usize,
+}
+
+/// Script the save dialog and press Export.
+fn start_export(stack: &Stack) -> Export {
+    let calls_before = stack.platform_calls().len();
+    let path = stack.data.path().join(format!("export-{calls_before}.zip"));
     stack.script_platform(&serde_json::json!({ "saves": [path] }));
     stack.click(".export-clear .btn-run", "Export product");
-    stack.wait_for(
+    Export { path, calls_before }
+}
+
+/// Wait for the pressed export to be saved and return the zip. The platform's record of the
+/// save is waited on, not the saved toast: the toast leaves after a few seconds.
+fn finish_export(stack: &Stack, export: Export) -> Vec<u8> {
+    let save = stack.wait_for_platform_call(
         "the save dialog to have been asked",
-        "T.has('.toast-host', 'Product export saved.')",
+        export.calls_before,
+        "save_file",
     );
-    std::fs::read(&path)
-        .unwrap_or_else(|e| panic!("the app saved nothing at {}: {e}", path.display()))
+    assert_eq!(save["outcome"], "Saved", "{save}");
+    assert_eq!(save["path"], serde_json::json!(export.path), "{save}");
+    // The button is back before the next step presses anything.
+    stack.wait_for(
+        "the Export button to be back",
+        "T.has('.export-clear .btn-run', 'Export product')",
+    );
+    std::fs::read(&export.path)
+        .unwrap_or_else(|e| panic!("the app saved nothing at {}: {e}", export.path.display()))
 }
 
 /// The names of the files in a zip.
@@ -845,6 +890,25 @@ fn workbook_sheet_rows(zip_bytes: &[u8], sheet_name: &str) -> Vec<Vec<String>> {
         rows.push(cells);
     }
     rows
+}
+
+/// The saved toast is gone after a few seconds and a burst of other toasts pushes it out
+/// sooner, so a loaded machine can look for it too late. The export is waited on through the
+/// save itself.
+#[test]
+fn an_export_is_seen_saved_after_its_toast_has_gone() {
+    let stack = Stack::open(Seed::Clean);
+    let export = start_export(&stack);
+    stack.wait_for(
+        "the saved toast",
+        "T.has('.toast-host', 'Product export saved.')",
+    );
+    stack.wait_for(
+        "the saved toast to go",
+        "!T.has('.toast-host', 'Product export saved.')",
+    );
+    let zip_bytes = finish_export(&stack, export);
+    assert!(zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).is_ok());
 }
 
 #[test]
@@ -2106,5 +2170,23 @@ fn a_click_survives_the_target_being_redrawn_under_it() {
              e.replaceWith(e.cloneNode(true)); return true; })()"
         ));
     });
+    stack.wait_text(".review-queue-budget", "Budget");
+}
+
+#[test]
+fn a_press_that_lands_off_its_target_is_pressed_again() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, something covers the page (as a scroll or a re-draw moves
+    // what is under the pointer): the first press lands on the cover, which then goes away. The
+    // tab never got the press, so it is pressed again.
+    stack.click_with(".triage-tab", "Escalations", |s| {
+        assert!(s.js_bool(
+            "(() => { const c = document.createElement('div'); c.id = 't-cover'; \
+             c.style.cssText = 'position:fixed;inset:0;z-index:2147483647;'; \
+             c.addEventListener('click', () => c.remove()); \
+             document.body.appendChild(c); return true; })()"
+        ));
+    });
+    assert_eq!(stack.js("T.count('#t-cover')").as_u64(), Some(0));
     stack.wait_text(".review-queue-budget", "Budget");
 }
