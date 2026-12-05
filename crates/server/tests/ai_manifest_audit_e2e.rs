@@ -6,7 +6,9 @@
 //! AI module) sends the model exactly the requests and bills exactly the lines of the same repo
 //! without that file. Coverage lists a file of a type the inspection does not read by name, as it
 //! did before #370, so its baseline is the same repo with that file naming no AI library: Coverage
-//! is the same, field for field. Only the report's stack changes: it shows `AI app`, which proves
+//! is the same, field for field, except the file's own listed size (its AI line makes it longer).
+//! Each request's random delimiter token is masked before requests are compared. Only the
+//! report's stack changes: it shows `AI app`, which proves
 //! the file was really seen. No model is called.
 
 use std::collections::HashMap;
@@ -33,10 +35,13 @@ struct RecordsRequests {
 #[async_trait]
 impl LlmPort for RecordsRequests {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
-        self.requests
-            .lock()
-            .unwrap()
-            .push(format!("{:?}\n{}", req.system, req.prompt));
+        let mut recorded = format!("{:?}\n{}", req.system, req.prompt);
+        // Each request frames client content under its own random delimiter token (the
+        // prompt-injection defence), so two audits never send byte-equal text: mask it.
+        if let Some(token) = delimiter_token(&req) {
+            recorded = recorded.replace(&token, "<token>");
+        }
+        self.requests.lock().unwrap().push(recorded);
         // The rule fit judge (#616) is answered "no listed rule fits".
         if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
             return Ok(reply);
@@ -69,6 +74,14 @@ impl LlmPort for RecordsRequests {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+}
+
+/// The delimiter token a system prompt names, if it names one.
+fn delimiter_token(req: &LlmRequest) -> Option<String> {
+    let system = req.system.as_deref()?;
+    let (_, after) = system.split_once("delimiter token is ")?;
+    let token: String = after.chars().take_while(char::is_ascii_hexdigit).collect();
+    (!token.is_empty()).then_some(token)
 }
 
 fn git(dest: &Path, args: &[&str]) {
@@ -165,12 +178,24 @@ async fn audit(root: &Path, corpus: &camerata_rules::RuleSet) -> Audit {
     }
 }
 
-/// The Coverage the export states for this audit.
-fn coverage(audit: &Audit) -> serde_json::Value {
-    serde_json::to_value(
+/// The Coverage the export states for this audit. The listed size of `manifest` is masked: the
+/// AI version of the file is longer by its AI line, so its size differs by design, and only the
+/// size may differ.
+fn coverage(audit: &Audit, manifest: &str) -> serde_json::Value {
+    let mut value = serde_json::to_value(
         camerata_server::report_export::coverage_gaps::coverage_gaps(&audit.report),
     )
-    .unwrap()
+    .unwrap();
+    if let Some(skipped) = value
+        .get_mut("skipped_files")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for entry in skipped.iter_mut().filter(|e| e["path"] == manifest) {
+            entry["size_bytes"] = serde_json::Value::Null;
+            entry["size"] = serde_json::Value::Null;
+        }
+    }
+    value
 }
 
 /// The requests with the repo's own temp path (which differs between audits) masked.
@@ -238,8 +263,13 @@ async fn the_unread_manifest_changes_nothing_the_audit_sends_bills_or_states(
         assert_eq!(ai.report.code_chars, other.report.code_chars);
     }
 
-    // What Coverage states: the same, field for field, as when the file names no AI library.
-    assert_eq!(coverage(&ai), coverage(&plain), "{path} changed Coverage");
+    // What Coverage states: the same, field for field (the file's own size aside), as when the
+    // file names no AI library.
+    assert_eq!(
+        coverage(&ai, path),
+        coverage(&plain, path),
+        "{path} changed Coverage"
+    );
 }
 
 #[tokio::test]
