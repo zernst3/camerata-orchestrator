@@ -2150,6 +2150,42 @@ mod tests {
         assert!(stop.reason.contains("--version"), "{}", stop.reason);
     }
 
+    /// A failed first start leaves no install behind: a rerun checks the binary again and stops
+    /// again, instead of running the broken binary in the scan and turning the provisioning
+    /// failure into a coverage note.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_rerun_after_a_failed_first_start_checks_again_and_stops_again() {
+        let _on = camerata_test_env::EnvGuard::remove(DISABLE_ENV_VAR);
+        let repo = tempfile::tempdir().unwrap();
+        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(
+            "#!/bin/sh\necho 'broken build (fixture)' >&2\nexit 3\n",
+        );
+        for attempt in 1..=2 {
+            let outcome = run_dep_audit_bounded(
+                "acme/test",
+                repo.path(),
+                &RepoScope::none(),
+                &tools.env,
+                Duration::from_secs(60),
+            )
+            .await;
+            let stop = match outcome {
+                Err(stop) => stop,
+                Ok((_, note, _)) => panic!("run {attempt} did not stop: {note:?}"),
+            };
+            assert_eq!(stop.tool, "osv-scanner");
+            assert!(
+                stop.reason.contains("--version"),
+                "run {attempt}: {}",
+                stop.reason
+            );
+        }
+        assert!(!tools
+            .env
+            .is_installed(crate::pinned_tools::Artifact::OsvScanner));
+    }
+
     #[tokio::test]
     #[serial_test::serial(process_env)]
     async fn no_build_for_this_machine_is_a_disclosed_note_known_before_the_run() {

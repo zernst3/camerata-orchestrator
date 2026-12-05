@@ -253,9 +253,26 @@ impl ToolEnv {
 
     /// Install (or verify) one downloaded artifact and return its entry point.
     pub async fn ensure(&self, artifact: Artifact) -> Result<PathBuf, ProvisionError> {
+        self.ensure_started(artifact, None).await
+    }
+
+    /// [`Self::ensure`], with a first start of a fresh install before its marker is written when
+    /// `first_start` (the child `PATH`) is given ([`fetch::ensure_artifact_started`]).
+    async fn ensure_started(
+        &self,
+        artifact: Artifact,
+        first_start: Option<&std::ffi::OsStr>,
+    ) -> Result<PathBuf, ProvisionError> {
         let pins = self.pins(artifact);
         let platform = self.require_platform(pins.name)?;
-        fetch::ensure_artifact(&self.tooling, pins, platform, self.source.as_ref()).await?;
+        fetch::ensure_artifact_started(
+            &self.tooling,
+            pins,
+            platform,
+            self.source.as_ref(),
+            first_start,
+        )
+        .await?;
         fetch::entry_point(&self.tooling, pins, platform).ok_or(
             ProvisionError::NoArtifactForPlatform {
                 tool: pins.name,
@@ -277,18 +294,20 @@ impl ToolEnv {
 
     /// The pinned osv-scanner binary, provisioned if it is not there yet.
     ///
-    /// A fresh install ends with one start of the new binary (`--version`), as semgrep's install
-    /// does. On macOS the first start of a program just written to disk waits for the system's
-    /// one-time check of it (about 0.2 s for a small script, longer for a large binary); that wait
-    /// belongs to provisioning, never to the dependency scan's time limit. It runs once per
-    /// install, not once per scan. A binary that does not answer is a provisioning failure.
+    /// A fresh install starts the new binary once (`--version`) before its install marker is
+    /// written, as semgrep's install does. On macOS the first start of a program just written to
+    /// disk waits for the system's one-time check of it (about 0.2 s for a small script, longer
+    /// for a large binary); that wait belongs to provisioning, never to the dependency scan's time
+    /// limit. It runs once per install, not once per scan. A binary that does not answer is a
+    /// provisioning failure and leaves no marker, so every later run installs and checks it
+    /// again (and stops again) instead of running it.
     pub async fn ensure_osv_scanner(&self) -> Result<PathBuf, ProvisionError> {
-        let fresh = !self.is_installed(Artifact::OsvScanner);
-        let bin = self.ensure(Artifact::OsvScanner).await?;
-        if fresh {
-            first_start(&bin, &self.child_path(), "osv-scanner").await?;
+        if self.is_installed(Artifact::OsvScanner) {
+            return self.ensure(Artifact::OsvScanner).await;
         }
-        Ok(bin)
+        let path_env = self.child_path();
+        self.ensure_started(Artifact::OsvScanner, Some(&path_env))
+            .await
     }
 
     /// The pinned Node.js runtime, provisioned if it is not there yet.

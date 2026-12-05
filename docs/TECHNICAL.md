@@ -1022,8 +1022,10 @@ scan (`run_dep_audit_bounded`) starts after osv-scanner is provisioned. A fresh 
 osv-scanner ends with one start of the new binary (`ToolEnv::ensure_osv_scanner`, `--version`,
 capped at 120 s), once per install and never once per scan: on macOS the first start of a
 program just written to disk waits for the system's one-time check of it, and that wait belongs
-to provisioning, not to the scan. A fresh binary that does not answer is a provisioning failure,
-which stops the run.
+to provisioning, not to the scan. That start runs before the install marker is written
+(`fetch::ensure_artifact_started`), as semgrep's install does. A fresh binary that does not
+answer is a provisioning failure, which stops the run and leaves no marker, so a rerun installs
+and checks it again (and stops again) instead of running it in the scan.
 On timeout, `run_dep_audit_with_tooling`
 returns an empty findings list with a `CoverageNote` — fail-soft, not a hang.
 (`CAMERATA_DISABLE_DEP_AUDIT` provides a test-isolation escape hatch; never set it
@@ -4581,7 +4583,9 @@ Python check runs the pinned ruff through the provider the server's router regis
 (`register_ruff_for_layer2_checks`).
 
 Downloads are HTTPS only, from each artifact's official location only (`fetch::is_official_url`),
-capped at 256 MB. An install goes verify, stage, record, marker, rename, under a per-tool lock; a stale
+capped at 256 MB. An install goes verify, stage, record, rename, marker, under a per-tool lock (osv-scanner
+starts once with `--version` between rename and marker, so a binary that never answered is never
+marked installed); a stale
 staging folder is swept. The record (`.camerata-files.sha256`) holds the SHA-256 of every file the pin
 lists, and `fetch::is_installed` requires each file to still match it (hashes are cached per process
 by path, size and modification time), so a corrupted install is reinstalled, or refused offline,
