@@ -157,7 +157,7 @@ fn undo_of(id: &str, state: &TreeState) -> Option<UndoBanner> {
     };
     Some(UndoBanner {
         message: format!("{covered} rows confirmed."),
-        seconds_left: 4,
+        seconds_left: Some(4),
     })
 }
 

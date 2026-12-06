@@ -1658,3 +1658,32 @@ fn the_bounds_line_sits_beside_the_group_reviewers_disagreement_and_does_not_rep
     assert!(html.contains("stage 2 disagrees"), "{html}");
     assert!(html.contains("raised from medium"), "{html}");
 }
+
+/// #779: pressing Undo leaves the bar in place, spent, inside its window.
+#[test]
+fn a_used_undo_is_spent_inside_its_window_and_keeps_its_role_and_hidden_words() {
+    let mut entry = DetailUndo::new(
+        UndoAction::DiscardEdit("e1".into()),
+        "Edit reapplied.".into(),
+        1_000,
+    );
+    assert_eq!(
+        undo_banner(Some(&entry), 2_000).unwrap().seconds_left,
+        Some(4)
+    );
+    entry.spend();
+    let spent = undo_banner(Some(&entry), 2_000).expect("the bar stays");
+    assert_eq!(spent.seconds_left, None);
+    let html = page(
+        plain(),
+        DetailPanel {
+            mode: DetailMode::Viewing,
+            undo: Some(spent),
+            notice: None,
+        },
+    );
+    let at = html.find("site-detail-undo spent").expect("a spent bar");
+    let bar = &html[at..];
+    assert!(html.contains(r#"role="status""#), "{html}");
+    assert!(bar.contains("Undo no longer available"), "{bar}");
+}

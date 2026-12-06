@@ -437,9 +437,16 @@ pub struct TreeUndo {
     pub decision_id: String,
     pub message: String,
     pub armed_at_ms: u64,
+    /// Set once the undo was pressed: the dock stays in place, spent (#779).
+    pub used: bool,
 }
 
 impl TreeUndo {
+    /// The bar after its undo was pressed: no live window, nothing left to press.
+    pub fn spend(&mut self) {
+        self.used = true;
+    }
+
     /// The bar after a batch decision: `12 rows confirmed. Undo`.
     pub fn for_batch(decision_id: &str, count: usize, state: TriageState, now_ms: u64) -> Self {
         Self {
@@ -451,6 +458,7 @@ impl TreeUndo {
                 past_tense(state)
             ),
             armed_at_ms: now_ms,
+            used: false,
         }
     }
 
@@ -460,11 +468,15 @@ impl TreeUndo {
             decision_id: decision_id.to_string(),
             message: format!("1 row {}.", past_tense(state)),
             armed_at_ms: now_ms,
+            used: false,
         }
     }
 
     /// Whole seconds left in the five second window at `now_ms`, or `None` once it has closed.
     pub fn seconds_left(&self, now_ms: u64) -> Option<u64> {
+        if self.used {
+            return None;
+        }
         let spent = now_ms.saturating_sub(self.armed_at_ms);
         (spent < UNDO_WINDOW_MS).then(|| (UNDO_WINDOW_MS - spent).div_ceil(1000))
     }

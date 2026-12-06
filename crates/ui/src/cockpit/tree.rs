@@ -147,7 +147,9 @@ impl TreePrompt {
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct UndoBanner {
     pub message: String,
-    pub seconds_left: u64,
+    /// Whole seconds left in the window; `None` once it has closed or was used. A closed bar is
+    /// drawn spent: it keeps its place, so nothing moves under the pointer (#779).
+    pub seconds_left: Option<u64>,
 }
 
 /// The offer after a group decision left rows with their own decision: how many, and the decision
@@ -1222,16 +1224,39 @@ fn PromptButtons(
     }
 }
 
-/// The five second undo bar, in the Queue's markup.
+/// The five second undo bar, in the Queue's markup. Once its window closes (or Undo was pressed)
+/// it stays in place, drawn spent with its button disabled and hidden: the dock sits above both
+/// columns, so removing it would move the detail pane up under the pointer, and a press aimed at
+/// Reapply could land on Confirmed (#779).
 #[component]
-fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element {
+pub(super) fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element {
+    let live = banner.seconds_left.is_some();
     rsx! {
-        div { class: "pane-undo",
+        div {
+            class: if live { "pane-undo" } else { "pane-undo spent" },
+            role: "status",
             span { class: "pane-undo-msg", "{banner.message}" }
-            button { class: "btn-edit-sm pane-undo-btn", onclick: move |_| on_undo.call(()), "Undo" }
-            span { class: "pane-undo-left", "{banner.seconds_left}s" }
+            if !live {
+                span { class: "visually-hidden", "Undo no longer available" }
+            }
+            button {
+                class: "btn-edit-sm pane-undo-btn",
+                disabled: !live,
+                onclick: move |_| on_undo.call(()),
+                "Undo"
+            }
+            span { class: "pane-undo-left", "{banner.seconds_left.unwrap_or(0)}s" }
         }
     }
+}
+
+/// The dock's bar at `now_ms`, if any. A closed bar is kept (spent) until the next decision
+/// replaces it or the lane is left; dropping it on a cursor move would move the pane again.
+pub(crate) fn dock_banner(undo: Option<&TreeUndo>, now_ms: u64) -> Option<UndoBanner> {
+    undo.map(|u| UndoBanner {
+        message: u.message.clone(),
+        seconds_left: u.seconds_left(now_ms),
+    })
 }
 
 // ── The host ──────────────────────────────────────────────────────────────────────────────
@@ -1337,11 +1362,17 @@ pub(crate) fn TreeHost(
         }
     });
 
-    // The undo clock: four ticks a second, only while an undo is armed.
+    // The undo clock: four ticks a second, only while an undo's window is open (the last tick
+    // lands after it closes and draws the bar spent).
     use_future(move || async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            if undo.peek().is_some() {
+            let shown = *now_ms.peek();
+            if undo
+                .peek()
+                .as_ref()
+                .is_some_and(|u| u.seconds_left(shown).is_some())
+            {
                 now_ms.set(epoch.elapsed().as_millis() as u64);
             }
         }
@@ -1458,12 +1489,7 @@ pub(crate) fn TreeHost(
         TreeStatus::Empty
     };
     let group_reviewed = loaded_tree.read().as_ref().is_none_or(|t| t.group_reviewed);
-    let banner = undo.read().as_ref().and_then(|u| {
-        u.seconds_left(now_ms()).map(|seconds_left| UndoBanner {
-            message: u.message.clone(),
-            seconds_left,
-        })
-    });
+    let banner = dock_banner(undo.read().as_ref(), now_ms());
 
     // One site decision: apply now, or raise the reason prompt.
     // A ruling the server would refuse on a thrown-out row (anything but a false positive) is
@@ -1906,7 +1932,17 @@ pub(crate) fn TreeHost(
             let Some(entry) = undo.peek().clone() else {
                 return;
             };
-            undo.set(None);
+            // A spent dock's button is disabled; a press that raced the close does nothing.
+            if entry
+                .seconds_left(epoch.elapsed().as_millis() as u64)
+                .is_none()
+            {
+                return;
+            }
+            // The dock stays, spent, rather than going at once (it would move the columns).
+            let mut spent = entry.clone();
+            spent.spend();
+            undo.set(Some(spent));
             let api = api.clone();
             spawn(async move {
                 match api.writes.revoke_decision(&entry.decision_id).await {

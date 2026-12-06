@@ -1115,6 +1115,13 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         "the stale chip to go",
         "T.count('.site-row .mark-stale') === 0",
     );
+    assert!(
+        stack
+            .text(".site-detail-undo")
+            .contains("Confirmed reapplied."),
+        "{}",
+        stack.text(".site-detail-undo")
+    );
     let decisions = stack.store("decisions");
     let rec = decisions["decisions"]
         .as_array()
@@ -1171,6 +1178,12 @@ fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
     stack.wait_for("the stale edit", "T.count('.site-detail-stale') === 1");
     stack.click(".site-detail-stale .site-detail-line-action", "Reapply");
     stack.wait_for("the live undo bar", &format!("{LIVE_UNDO} === 1"));
+    // The reload that follows the write removes the stale line and moves the buttons up: measure
+    // only once it has landed, or the close below would be blamed for a move that is not its own.
+    stack.wait_for(
+        "the stale line to go",
+        "T.count('.site-detail-stale') === 0",
+    );
     let before = top_of_confirmed(&stack);
 
     // The window closes: nothing below the bar moves, and the bar still says what was done.
@@ -1193,6 +1206,124 @@ fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
         "T.count('.site-detail-decision .site-detail-line-action') === 2",
     );
     assert_eq!(stack.js("T.count('.site-detail-undo')"), 0);
+    stack.assert_no_model_calls();
+}
+
+/// A live undo dock above the columns: its window is still open.
+const LIVE_DOCK: &str = "T.count('.tree-undo-dock .pane-undo-btn:not([disabled])')";
+
+/// #779, one level up: the Tree's undo dock sits above both columns, so when its window closed it
+/// went away and the whole detail pane moved up by its height. Press Confirmed on one row (it arms
+/// the dock), open a row with a stale decision, and the Reapply under the pointer became Confirmed
+/// when the dock closed: the row was saved as Confirmed with no reason. The closed dock now keeps
+/// its place, spent, so nothing moves.
+#[test]
+fn the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Moved);
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    let (other, decided) = (moved_place(&model, "sql-01"), moved_place(&model, "sql-03"));
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    let tops = |stack: &Stack| {
+        stack.js(
+            "[T.find('.site-detail-actions .pane-dispose', 'Confirmed'), T.find('.site-detail-decision .site-detail-line-action', 'Reapply')].map(e => e.getBoundingClientRect().top).join()",
+        )
+    };
+
+    // Confirm one row: the dock is live above the columns.
+    stack.click(".site-row .col-loc", &other);
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
+
+    // Open the row with the stale decision, and wait for the reloads to settle.
+    stack.click(".site-row .col-loc", &decided);
+    stack.wait_for(
+        "the stale decision",
+        "T.count('.site-detail-decision .site-detail-line-action') === 2",
+    );
+    let before = tops(&stack);
+
+    // The window closes: nothing moves, and the dock still says what was done.
+    stack.wait_for("the dock's window to close", &format!("{LIVE_DOCK} === 0"));
+    assert_eq!(
+        tops(&stack),
+        before,
+        "the detail moved when the undo dock closed"
+    );
+    assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
+    assert!(
+        stack.text(".tree-undo-dock").contains("confirmed"),
+        "{}",
+        stack.text(".tree-undo-dock")
+    );
+
+    // Reapply, where it was: the decision comes back with its reason, not an empty one.
+    stack.click(".site-detail-decision .site-detail-line-action", "Reapply");
+    stack.wait_for(
+        "the stale chip to go",
+        "T.count('.site-row .mark-stale') === 0",
+    );
+    let decisions = stack.store("decisions");
+    let rec = decisions["decisions"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        rec["reason"], "the status comes straight from the query string",
+        "{rec}"
+    );
+    stack.assert_no_model_calls();
+}
+
+/// #779: pressing Undo edit leaves the bar in place, spent, instead of removing it at once: a
+/// double click on the button would otherwise land on the Headline row's edit pencil that moved up
+/// under it.
+#[test]
+fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Moved);
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    let edited = moved_place(&model, "sql-04");
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    stack.click(".site-row .col-loc", &edited);
+    stack.wait_for("the stale edit", "T.count('.site-detail-stale') === 1");
+    stack.click(".site-detail-stale .site-detail-line-action", "Reapply");
+    stack.wait_for("the live undo bar", &format!("{LIVE_UNDO} === 1"));
+
+    // Undo edit: the edit is discarded and the bar stays, spent, with no live button, so a second
+    // click of a double click meets the inert bar and not the field that moved up under it.
+    stack.click(".site-detail-undo .pane-undo-btn", "Undo edit");
+    stack.wait_for(
+        "the edit to be discarded",
+        "T.count('.site-row .mark-stale') === 2",
+    );
+    assert_eq!(stack.js("T.count('.site-detail-undo.spent')"), 1);
+    assert_eq!(stack.js(LIVE_UNDO), 0);
+    assert!(
+        stack
+            .text(".site-detail-undo")
+            .contains("Undo no longer available"),
+        "{}",
+        stack.text(".site-detail-undo")
+    );
     stack.assert_no_model_calls();
 }
 

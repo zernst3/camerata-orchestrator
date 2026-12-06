@@ -942,3 +942,63 @@ mod kept_own {
         ));
     }
 }
+
+// ── The undo dock keeps its place (#779) ──────────────────────────────────────────────────
+
+mod undo_dock {
+    use super::*;
+    use camerata_ui_core::tree::batch::TreeUndo;
+
+    #[component]
+    fn LiveBar() -> Element {
+        let banner = dock_banner(
+            Some(&TreeUndo::for_site("d", TriageState::Confirmed, 1_000)),
+            2_000,
+        )
+        .unwrap();
+        rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
+    }
+
+    #[component]
+    fn SpentBar() -> Element {
+        let banner = dock_banner(
+            Some(&TreeUndo::for_site("d", TriageState::Confirmed, 1_000)),
+            6_000,
+        )
+        .unwrap();
+        rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
+    }
+
+    fn render(app: fn() -> Element) -> String {
+        let mut vdom = VirtualDom::new(app);
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    }
+
+    #[test]
+    fn a_closed_dock_bar_keeps_its_place_spent_with_a_disabled_button_and_a_status_role() {
+        let live = render(LiveBar);
+        assert!(live.contains(r#"role="status""#), "{live}");
+        assert!(!live.contains("spent"), "{live}");
+        assert!(!live.contains("Undo no longer available"), "{live}");
+
+        let spent = render(SpentBar);
+        assert!(spent.contains("pane-undo spent"), "{spent}");
+        assert!(spent.contains(r#"role="status""#), "{spent}");
+        assert!(spent.contains("Undo no longer available"), "{spent}");
+        assert!(spent.contains("1 row confirmed."), "{spent}");
+        let button = &spent[spent.find("pane-undo-btn").unwrap()..];
+        assert!(button[..button.find('>').unwrap()].contains("disabled"));
+    }
+
+    #[test]
+    fn a_used_undo_is_spent_inside_its_window() {
+        let mut undo = TreeUndo::for_site("d", TriageState::Confirmed, 1_000);
+        assert_eq!(
+            dock_banner(Some(&undo), 2_000).unwrap().seconds_left,
+            Some(4)
+        );
+        undo.spend();
+        assert_eq!(dock_banner(Some(&undo), 2_000).unwrap().seconds_left, None);
+    }
+}

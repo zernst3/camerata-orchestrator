@@ -5870,7 +5870,21 @@ when the cursor moves to another site (`keeps_undo_on_site_change`, called from 
 Removing it moved everything under it up by its height: a press aimed at a stale decision's Reapply
 could land on **Confirmed** and record the row as Confirmed with no reason. The click-through
 `the_undo_window_closing_does_not_move_the_pane_under_the_pointer` pins the decision buttons'
-position across the close.
+position across the close. The detail's bar is a `role="status"` region; spent, it adds the
+visually hidden text "Undo no longer available". Pressing the undo (`undo_now`) marks the entry used
+(`DetailUndo::spend`) and leaves the bar spent instead of removing it at once, so a double click
+cannot land on the Headline row's edit pencil.
+
+The same rule covers the undo docks above the columns: `tree-undo-dock` in the Tree
+(`crates/ui/src/cockpit/tree.rs`) and in the Escalations lane (`queue.rs`; both draw `TreeUndoBar`
+from `dock_banner`). The dock sits above the detail column, and the detail's Confirmed and Tech debt
+buttons arm it through `decide_site`, so a dock that vanished with its window moved the whole pane
+up about 50 px. The dock now stays, drawn spent (`.pane-undo.spent`, button disabled and hidden),
+until the next decision replaces it or the lane is left. It is not dropped on a cursor move: that
+would move the pane under the pointer again. `TreeUndo::spend` marks a pressed undo used, and the
+undo clock ticks only while a window is open. Click-through:
+`the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer`, and
+`pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere` for the detail.
 
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 

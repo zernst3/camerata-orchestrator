@@ -244,7 +244,11 @@ pub(crate) fn SiteDetailView(
             if let Some(banner) = panel.undo.clone() {
                 div {
                     class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
+                    role: "status",
                     span { class: "pane-undo-msg", "{banner.message}" }
+                    if banner.seconds_left.is_none() {
+                        span { class: "visually-hidden", "Undo no longer available" }
+                    }
                     button {
                         class: "btn-edit-sm pane-undo-btn",
                         disabled: banner.seconds_left.is_none(),
@@ -1467,7 +1471,11 @@ impl DetailCtl {
         if entry.seconds_left(self.now()).is_none() {
             return;
         }
-        undo.set(None);
+        // The bar stays, spent, instead of going at once: a double click on Undo edit would
+        // otherwise land on whatever moves up under it (the Headline row's edit pencil).
+        let mut spent = entry.clone();
+        spent.spend();
+        undo.set(Some(spent));
         let this = *self;
         spawn(async move {
             let writes = this.api.peek().writes.clone();
