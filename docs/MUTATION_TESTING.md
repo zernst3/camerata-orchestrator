@@ -13,7 +13,7 @@ tests would not catch a real bug.
 | camerata-secrets | 2026-10-28 | survivors in `detect.rs` and `firebase.rs` (count not recorded) | `crates/secrets/src/tests/` detector_edges.rs, firebase_spans.rs, twin_boundaries.rs and json_walk.rs |
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
-| camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
+| camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -94,3 +94,8 @@ bytes on, so the old bound read it byte by byte and a `'"'` after it opened a st
 next host. The bound is now `<= i + 11` (Rust's `'\u{10FFFF}'` and C's `'\U0001F600'` are the
 longest escaped literals), and `edge.rs` has a five-digit, a six-digit and a C case, each failing
 before the fix. The rerun of `string_literals` misses nothing.
+
+cargo-mutants does not change the `+ 3` where the search for an escaped literal's closing quote
+starts, so a review found that bug by hand: starting at `+ 2` let `'\''` close on the quote it
+escapes, and a `'"'` after it then hid the next host. `edge.rs` has a Rust and a C case for it,
+each failing before the fix.

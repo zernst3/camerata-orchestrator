@@ -891,9 +891,10 @@ fn string_literals(src: &str, syntax: Syntax) -> Vec<String> {
                 // A character literal (`'x'`, `'\n'`) or a lifetime (`'a`): never a URL, so skip it
                 // without letting a stray quote open a string.
                 // An escaped one closes at most 11 bytes on: Rust's `'\u{10FFFF}'` and C's
-                // `'\U0001F600'` are the longest.
+                // `'\U0001F600'` are the longest. The search starts past the escaped character, so
+                // `'\''` closes on its real closing quote, not on the quote it escapes.
                 i = if bytes.get(i + 1) == Some(&b'\\') {
-                    find_bytes(bytes, i + 2, b"'")
+                    find_bytes(bytes, i + 3, b"'")
                         .filter(|end| *end <= i + 11)
                         .map_or(i + 1, |end| end + 1)
                 } else if bytes.get(i + 2) == Some(&b'\'') {

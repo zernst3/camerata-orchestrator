@@ -22,7 +22,7 @@ pub const SIGNALS_SHOWN: usize = 3;
 pub enum AiSignalKind {
     /// A runtime dependency in a dependency file.
     Dependency,
-    /// A dependency only for development. It still arms the AI rules.
+    /// A dependency only for development. It still arms the `ai-app` domain.
     DevDependency,
     /// An `npm:`, `jsr:` or CDN import specifier (a Deno edge function, for example).
     DenoImport,

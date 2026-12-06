@@ -268,6 +268,23 @@ fn scanning_resumes_right_after_an_escaped_character_literal() {
 }
 
 #[test]
+fn an_escaped_quote_literal_closes_on_its_real_closing_quote() {
+    // `'\''`: the escaped quote is the character itself, not the close.
+    for (path, code) in [
+        (
+            "src/a.rs",
+            format!("let c = ['\\'','\"']; let u = \"{HOST}\";\n"),
+        ),
+        (
+            "src/a.c",
+            format!("char c[] = {{'\\'','\"'}}; char *u = \"{HOST}\";\n"),
+        ),
+    ] {
+        assert_eq!(signals(&[(path, &code)]), host_in(path), "{path}");
+    }
+}
+
+#[test]
 fn scanning_resumes_right_after_a_five_digit_unicode_escape_literal() {
     let code = format!("let c = ['\\u{{FFFFF}}','\"']; let u = \"{HOST}\";\n");
     assert_eq!(signals(&[("src/a.rs", &code)]), host_in("src/a.rs"));

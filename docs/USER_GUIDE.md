@@ -339,8 +339,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    "Found in:" with up to three signals and "and N more", for example "package.json (openai)",
    "package.json (openai, dev dependency)", "npm:openai in supabase/functions/chat/index.ts" or
    "calls api.openai.com in src/ai.ts". The chip says only that the repo was detected as an AI
-   app; there are no AI rules (the `ai-app` domain) to propose yet. A repo with no such signal shows no chip and no line, and a package only named like
-   a library (`openai-notes`) does not count. Test files and fixtures count like any other file.
+   app; there are no AI rules (the `ai-app` domain) to propose yet. A repo with no such signal
+   shows no chip and no line, and a package only named like a library (`openai-notes`) does not
+   count. Test files and fixtures count like any other file.
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
    inspected, billed or counted. What Coverage says about them is unchanged.
