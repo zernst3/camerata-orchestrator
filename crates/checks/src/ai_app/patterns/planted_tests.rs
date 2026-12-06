@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::checkers;
 use crate::ai_app::sample_tests::{planted_cases, sample_root, Expect, PlantedCase};
-use crate::arch_checker::{ArchViolation, RepoView};
+use crate::arch_checker::{checker_applies, ArchViolation, RepoView};
 
 /// Every source file of the sample app, as (path relative to the sample root, text). The key
 /// and the READMEs are not part of the app.
@@ -43,13 +43,29 @@ fn marker_line(case: &PlantedCase) -> usize {
         .unwrap_or_else(|| panic!("{}: marker not found", case.id))
 }
 
+/// The pattern findings in the sample app, gathered the way an inspection gathers them: a
+/// checker runs only when one of its rule ids is selected (here, the rules the key plants) and
+/// one of its interest globs matches a file of the app.
 fn findings() -> Vec<ArchViolation> {
     let files = sample_files();
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
     };
-    checkers().iter().flat_map(|c| c.check(&repo)).collect()
+    let selected: Vec<String> = planted_cases()
+        .into_iter()
+        .filter_map(|c| c.rule_id)
+        .collect();
+    checkers()
+        .iter()
+        .filter(|c| {
+            c.rule_ids()
+                .iter()
+                .any(|id| selected.iter().any(|s| s == id))
+        })
+        .filter(|c| checker_applies(c.as_ref(), &files))
+        .flat_map(|c| c.check(&repo))
+        .collect()
 }
 
 #[test]
@@ -88,6 +104,7 @@ fn every_rule_case_of_a_pattern_rule_holds_in_the_sample_app() {
 #[test]
 fn every_pattern_rule_has_a_planted_case_and_a_twin() {
     let cases = planted_cases();
+    assert!(!checkers().is_empty(), "no pattern checker is registered");
     for checker in checkers() {
         for rule in checker.rule_ids() {
             let of_rule = || cases.iter().filter(|c| c.rule_id.as_deref() == Some(*rule));

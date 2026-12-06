@@ -82,6 +82,56 @@ fn the_flag_in_a_comment_or_a_string_is_not_caught() {
 }
 
 #[test]
+fn the_flag_assigned_true_after_construction_is_caught() {
+    let v = one(
+        "web/src/components/ChatBox.tsx",
+        "const opts = {};\nopts.dangerouslyAllowBrowser = true;\n",
+    );
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].line, 2);
+}
+
+/// A file cut off inside the constructor (no closing parenthesis): the call runs to the end of
+/// the file, so the key is still read.
+#[test]
+fn a_constructor_left_open_still_reads_its_key() {
+    let v = one(
+        "web/src/components/ChatBox.tsx",
+        "const c = new OpenAI({\n  apiKey: process.env.NEXT_PUBLIC_OPENAI_KEY,\n  dangerouslyAllowBrowser: true,\n",
+    );
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(
+        v[0].message.contains(RULE_PUBLIC_ENV_PREFIX),
+        "{}",
+        v[0].message
+    );
+}
+
+/// The same for a fetch cut off before its closing parenthesis: the header is still read.
+#[test]
+fn a_fetch_left_open_still_reads_its_header() {
+    let v = one(
+        "web/src/components/QuickAsk.tsx",
+        "\"use client\";\nfetch(\"https://api.openai.com/v1/responses\", {\n  headers: { Authorization: key },\n",
+    );
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].line, 2);
+}
+
+#[test]
+fn the_checker_answers_for_its_rule_over_js_and_ts_files() {
+    use crate::arch_checker::ArchChecker;
+    assert_eq!(
+        BrowserProviderChecker.rule_ids(),
+        &[RULE_BROWSER_PROVIDER_CALLS]
+    );
+    assert_eq!(
+        BrowserProviderChecker.interest_globs(),
+        crate::ai_app::patterns::JS_TS_GLOBS
+    );
+}
+
+#[test]
 fn the_flag_set_to_false_or_to_a_variable_is_not_caught() {
     for src in [
         "const c = new OpenAI({ dangerouslyAllowBrowser: false });\n",
@@ -256,6 +306,34 @@ export const ask = () => fetch(ACME_URL, { method: \"POST\", headers });\n";
     let v = one("web/src/components/A.tsx", src);
     assert_eq!(v.len(), 1, "{v:?}");
     assert_eq!(v[0].line, 2, "reported at the host literal");
+}
+
+/// The whole call is read, up to its closing parenthesis: a binding passed as the last
+/// argument is followed like any other.
+#[test]
+fn the_options_passed_last_are_followed_one_step() {
+    let src = "\"use client\";\n\
+const options = { method: \"POST\", headers: { \"x-api-key\": acmeKey } };\n\
+export const ask = () => fetch(\"https://api.anthropic.com/v1/messages\", options);\n";
+    let v = one("web/src/components/A.tsx", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].line, 3);
+}
+
+/// The same for the switch: the call it sits in is read whole, so a public key passed after
+/// it, last, is still pointed to.
+#[test]
+fn the_key_passed_last_in_the_switchs_call_is_pointed_to() {
+    let src = "\"use client\";\n\
+const keyConfig = { apiKey: process.env.VITE_ACME_OPENAI_KEY };\n\
+export const client = new OpenAI(Object.assign({ dangerouslyAllowBrowser: true }, keyConfig));\n";
+    let v = one("web/src/components/ChatBox.tsx", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(
+        v[0].message.contains(RULE_PUBLIC_ENV_PREFIX),
+        "{}",
+        v[0].message
+    );
 }
 
 #[test]

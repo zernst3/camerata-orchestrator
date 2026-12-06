@@ -283,6 +283,87 @@ mod tests {
     }
 
     #[test]
+    fn the_enclosing_parenthesis_skips_closed_pairs_before_the_offset() {
+        let src = "f(a, g(b), h(), c)";
+        let v = view("a.js", src);
+        assert_eq!(v.enclosing_paren(src.find('c').unwrap()), Some(1));
+        assert_eq!(v.enclosing_paren(src.find('b').unwrap()), Some(6));
+        assert_eq!(v.enclosing_paren(0), None);
+    }
+
+    #[test]
+    fn identifiers_are_listed_once_and_numbers_are_not_identifiers() {
+        let src = "f(_key, $env, 1x, plain, plain, 2)";
+        let v = view("a.js", src);
+        assert_eq!(
+            v.identifiers_in(0..src.len()),
+            vec!["f", "_key", "$env", "plain"]
+        );
+        assert!(v.identifiers_in(0..src.len() + 1).is_empty());
+    }
+
+    #[test]
+    fn the_initializer_is_exactly_the_bound_value() {
+        let src = "const URL: string = \"https://x\";\nlet headers = {\n  a: 1,\n};\n";
+        let v = view("a.ts", src);
+        assert_eq!(
+            &src[v.initializer_of("URL").unwrap()].trim(),
+            &"\"https://x\""
+        );
+        assert_eq!(
+            &src[v.initializer_of("headers").unwrap()].trim(),
+            &"{\n  a: 1,\n}"
+        );
+    }
+
+    #[test]
+    fn a_use_before_the_binding_is_not_a_binding() {
+        let src = "KEY;\nconst KEY = \"a\";\n";
+        let v = view("a.ts", src);
+        assert_eq!(&src[v.initializer_of("KEY").unwrap()].trim(), &"\"a\"");
+    }
+
+    #[test]
+    fn the_equals_sign_may_open_the_next_line() {
+        let src = "const KEY\n  = \"a\";\n";
+        let v = view("a.ts", src);
+        assert_eq!(&src[v.initializer_of("KEY").unwrap()].trim(), &"\"a\"");
+    }
+
+    #[test]
+    fn a_declaration_without_a_value_has_no_initializer() {
+        let src = "let token;\ntoken = \"a\";\n";
+        let v = view("a.ts", src);
+        assert_eq!(v.initializer_of("token"), None);
+    }
+
+    /// Where a statement ends, from just after its `=`: the index returned, on each shape.
+    #[test]
+    fn a_statement_ends_at_its_semicolon_or_line_end_outside_brackets() {
+        let end = |text: &str| statement_end(text.as_bytes(), 0);
+        // A `;` ends it; one inside brackets does not.
+        assert_eq!(end(" \"a\";\nnext"), 4);
+        assert_eq!(end(" f(a; b);"), 8);
+        // A line end ends it once the value has started, not before.
+        assert_eq!(end(" 1\nnext"), 2);
+        assert_eq!(end(" \n 1\nnext"), 4);
+        // A bracket spanning lines holds the statement open until it closes.
+        assert_eq!(end(" {\n a: 1,\n}\nnext"), 11);
+        // A closing bracket the statement did not open ends it (a binding inside a call).
+        assert_eq!(end(" 1)"), 2);
+        // No end: the rest of the file.
+        assert_eq!(end(" 1"), 2);
+    }
+
+    #[test]
+    fn every_quote_kind_is_taken_off() {
+        assert_eq!(unquote("\"x\""), "x");
+        assert_eq!(unquote("'x'"), "x");
+        assert_eq!(unquote("`x`"), "x");
+        assert_eq!(unquote(" x "), "x");
+    }
+
+    #[test]
     fn a_file_without_a_grammar_gives_no_view() {
         assert!(CodeView::new("README.md", "fetch()").is_none());
     }

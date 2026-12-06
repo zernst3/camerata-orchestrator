@@ -15,6 +15,7 @@ tests would not catch a real bug.
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
+| AI pattern rules (#371: `crates/checks/src/ai_app/patterns/`) | 2026-12-06 | 230 mutants: 141 caught, 53 missed, 36 unviable, 0 timeouts. Rerun of the 53 after the kill tests: 49 caught, 4 missed, all four ledgered as equivalent below (190 caught over 194 caught and missed, 97.9%) | cargo-mutants 27.1.0, about 22 minutes, `--in-place` on `runtime.rs`, `browser_provider.rs`, `code.rs` and `mod.rs`, the `ai_app::patterns` tests only. Every `runtime.rs` mutant was caught in the first run |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -100,3 +101,24 @@ cargo-mutants does not change the `+ 3` where the search for an escaped literal'
 starts, so a review found that bug by hand: starting at `+ 2` let `'\''` close on the quote it
 escapes, and a `'"'` after it then hid the next host. `edge.rs` has a Rust and a C case for it,
 each failing before the fix.
+
+## AI pattern rules (#371)
+
+The first run missed 53 mutants. The checker's rule ids and interest globs were never asked for:
+`planted_tests.rs` now gathers findings the way an inspection does (a checker runs only when a
+selected rule is one of its ids and one of its globs matches a file), and the registry test asserts
+the list is not empty. `browser_provider/tests.rs` adds three cases: the `= true` assignment form, a
+constructor or fetch cut off before its closing parenthesis and a binding passed as a call's last
+argument. `code.rs` adds exact tests for `enclosing_paren`, `identifiers_in`, `initializer_of`,
+`statement_end` and `unquote`, which the checker tests had only reached through `contains`.
+
+Four survivors are equivalent and are ledgered here:
+
+- `worth_reading` returning `true`. It is a speed filter only: a file without the switch's name
+  and without a provider host cannot hold either case, so reading every file gives the same
+  findings.
+- The `*next != b'='` guard in `set_to_true` replaced with `true`. Without it `== true` leaves
+  `= true` after the first `=`, which does not start with `true`, so the answer is the same.
+- `close + 1` becoming `close * 1` in `enclosing_call` and in `call_arguments`. The range then
+  ends before the closing parenthesis instead of after it, and a parenthesis holds no identifier
+  and starts no string.
