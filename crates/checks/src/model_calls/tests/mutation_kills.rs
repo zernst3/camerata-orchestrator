@@ -665,3 +665,39 @@ fn a_python_environ_subscript_names_its_variable() {
         model_reason(&site)
     );
 }
+
+#[test]
+fn python_lambdas_take_the_name_or_the_call_they_are_given_to() {
+    use crate::ai_app::inventory::Scope;
+    let found = sites(&[(
+        "app/routes.py",
+        "from openai import OpenAI\n\nclient = OpenAI()\nreply = lambda: client.chat.completions.create(model=\"acme-chat-1\", messages=[])\napp.add_route(\"/chat\", lambda: client.chat.completions.create(model=\"acme-chat-2\", messages=[]))\napp.register(\"/draft\", handler=lambda: client.chat.completions.create(model=\"acme-chat-3\", messages=[]))\n",
+    )]);
+    let scopes: Vec<Scope> = found.iter().map(|s| s.location().scope.clone()).collect();
+    assert_eq!(
+        scopes,
+        vec![
+            Scope::function(["reply"]),
+            Scope::function([Scope::callback_segment("app.add_route", Some("/chat"))]),
+            Scope::function([Scope::callback_segment("app.register", Some("/draft"))]),
+        ],
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn the_length_and_key_shape_limits_sit_exactly_where_documented() {
+    let at_limit = "a".repeat(MAX_MODEL_ID_CHARS);
+    let key_length = "a1".repeat(16);
+    let found = sites(&[(
+        "src/chat.ts",
+        &format!("import OpenAI from 'openai';\nconst c = new OpenAI();\nc.chat.completions.create({{ model: '{at_limit}' }});\nc.chat.completions.create({{ model: 'acme4' }});\nc.chat.completions.create({{ model: '{key_length}' }});\n"),
+    )]);
+    assert_eq!(found[0].model, literal(&at_limit));
+    assert_eq!(found[1].model, literal("acme4"));
+    assert!(
+        model_reason(&found[2]).contains("key or token"),
+        "{}",
+        model_reason(&found[2])
+    );
+}
