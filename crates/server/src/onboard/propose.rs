@@ -5,6 +5,13 @@ use super::{Finding, ProposedRule, RepoStack, RuleOptionView, RuleSourceView, AU
 
 use super::audit::title_for;
 
+#[cfg(test)]
+mod ai_detect_tests;
+#[cfg(test)]
+mod ai_reader_tests;
+#[cfg(test)]
+mod ai_signal_tests;
+
 /// Map a file extension to a language label.
 pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
     let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -57,11 +64,23 @@ pub(crate) fn count_source_lines(
     (total, by_lang)
 }
 
-/// Detect frameworks from a manifest file's path + content.
+/// Detect frameworks from a manifest file's path + content. The tests' view of one file;
+/// [`detect_stack`] also keeps the AI evidence.
+#[cfg(test)]
 pub(crate) fn detect_frameworks(
     path: &str,
     content: &str,
     out: &mut std::collections::BTreeSet<String>,
+) {
+    detect_frameworks_and_ai(path, content, out, &mut Vec::new());
+}
+
+/// [`detect_frameworks`], also keeping the AI evidence (#370, #723) the file gave in `ai`.
+fn detect_frameworks_and_ai(
+    path: &str,
+    content: &str,
+    out: &mut std::collections::BTreeSet<String>,
+    ai: &mut Vec<super::AiSignal>,
 ) {
     let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
     let lc = content.to_ascii_lowercase();
@@ -243,6 +262,16 @@ pub(crate) fn detect_frameworks(
             }
         }
     }
+    // AI use (#370, #723): an AI library in a dependency file, a Deno import of a model SDK or a
+    // string literal naming a model provider host. Parsed and matched exactly, never as a bare
+    // substring; see the `camerata-ai-detect` crate. Arms the `ai-app` domain through
+    // `FRAMEWORK_DOMAINS`, and the evidence goes to `RepoStack::ai_signals` for the inspection
+    // setup's "Found in" line.
+    let signals = camerata_ai_detect::ai_signals(path, file, content, &lc);
+    if !signals.is_empty() {
+        add("AI app");
+        ai.extend(signals);
+    }
     // Path/extension signals that aren't keyed on a manifest basename. These are detected by
     // PATH/basename across ANY file (not just manifests), and every match maps to the `iac`
     // or `ci-cd` corpus domain in domains_for_stack. Detection was previously GitHub-Actions-
@@ -324,22 +353,57 @@ pub(crate) fn detect_frameworks(
     }
 }
 
-/// Detect a repo's stack from its files: languages from extensions, frameworks
-/// from manifests. Pure and deterministic.
-pub fn detect_stack(repo: &str, files: &[(String, String)]) -> RepoStack {
+/// Whether AI detection parses `path` as a dependency file (`package.json`, `Pipfile`, `go.mod`,
+/// a .NET project file and the rest; `camerata_ai_detect`). The file reader asks this for a file
+/// it does not inspect, to name it in `ExtractedRepo::ai_detection_only` (#370).
+pub(crate) fn is_ai_dependency_file(path: &str) -> bool {
+    camerata_ai_detect::is_dependency_file(path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path))
+}
+
+/// [`detect_stack`] over the files an inspection reads, plus the dependency files it does not
+/// read that the walk named for AI detection only (`ExtractedRepo::ai_detection_only`, opened by
+/// `files::read_for_ai_detection`). Those files go to AI detection alone: they can add the
+/// `AI app` label and its signals, never a language or another framework, so a repo with no AI
+/// library gets exactly the stack [`detect_stack`] gives it (#370).
+pub fn detect_stack_with_ai_manifests(
+    repo: &str,
+    files: &[(String, String)],
+    ai_manifests: &[(String, String)],
+) -> RepoStack {
     let mut languages = std::collections::BTreeSet::new();
     let mut frameworks = std::collections::BTreeSet::new();
+    let mut ai_signals = Vec::new();
     for (path, content) in files {
         if let Some(lang) = lang_for_ext(path) {
             languages.insert(lang.to_string());
         }
-        detect_frameworks(path, content, &mut frameworks);
+        detect_frameworks_and_ai(path, content, &mut frameworks, &mut ai_signals);
     }
+    for (path, content) in ai_manifests {
+        let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
+        let signals =
+            camerata_ai_detect::ai_signals(path, file, content, &content.to_ascii_lowercase());
+        if !signals.is_empty() {
+            frameworks.insert("AI app".to_string());
+            ai_signals.extend(signals);
+        }
+    }
+    // The order the inspection setup lists them in: by kind (dependencies first), then file,
+    // then library; one entry for each.
+    ai_signals.sort_by(|a, b| (a.kind, &a.file, &a.library).cmp(&(b.kind, &b.file, &b.library)));
+    ai_signals.dedup();
     RepoStack {
         repo: repo.to_string(),
         languages: languages.into_iter().collect(),
         frameworks: frameworks.into_iter().collect(),
+        ai_signals,
     }
+}
+
+/// Detect a repo's stack from its files: languages from extensions, frameworks
+/// from manifests. Pure and deterministic.
+pub fn detect_stack(repo: &str, files: &[(String, String)]) -> RepoStack {
+    detect_stack_with_ai_manifests(repo, files, &[])
 }
 
 /// The `<lang>:testing` corpus domain for a detected language, if one exists. Idiomatic
@@ -520,6 +584,12 @@ const FRAMEWORK_DOMAINS: &[(&str, &[&str])] = &[
     // One flat `firebase` domain holds every Firebase rule (the Functions rules reach JS/TS repos
     // only through this row; they carry no `extra_domains`, so a plain Express app never sees them).
     ("Firebase", &["firebase"]),
+    // ── AI ──────────────────────────────────────────────────────────────────────────────────
+    // A model SDK, agent framework, vector store, Hugging Face or MCP library in a dependency
+    // file, a Deno import of one or a call to a model provider host (`camerata_ai_detect`). The
+    // `ai-app` rules are about AI features in the client's own product code, so they apply to no
+    // other repo.
+    ("AI app", &["ai-app"]),
     // ── Infrastructure-as-code → `iac` ──────────────────────────────────────────────────────
     // The eight Terraform security rules live in `iac:terraform`, so a Bicep, Pulumi or
     // CloudFormation repo never selects (or counts) them.
@@ -1249,7 +1319,19 @@ mod tests {
             "firebase",
             &[("firebase.json", r#"{"firestore":{"rules":"firestore.rules"}}"#)],
         ),
+        // ── AI: a model SDK in a dependency file ────────────────────────────────────────────
+        (
+            "ai-app",
+            &[("package.json", r#"{"dependencies":{"openai":"4.0.0"}}"#)],
+        ),
     ];
+
+    /// Domains that have a mapping row and a witness but no corpus folder yet, because the first
+    /// rule of the family has not landed (`ai-app`, epic #369). Exempt from the "no witness names
+    /// a domain the corpus does not have" gate below, and
+    /// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one`
+    /// fails the build when the corpus gains the folder, so the exemption cannot outlive its reason.
+    const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &["ai-app"];
 
     /// req_a6: every corpus domain has a witness repo in [`DOMAIN_WITNESSES`], AND that witness
     /// really does produce the domain through the PRODUCTION pipeline (`detect_stack` →
@@ -1308,12 +1390,50 @@ mod tests {
         let stale: Vec<&str> = DOMAIN_WITNESSES
             .iter()
             .map(|(d, _)| *d)
-            .filter(|d| !corpus.contains(*d))
+            .filter(|d| !corpus.contains(*d) && !DOMAINS_AWAITING_FIRST_RULE.contains(d))
             .collect();
         assert!(
             stale.is_empty(),
             "witnesses for domains not in the corpus: {stale:?}"
         );
+    }
+
+    /// The exemption in [`DOMAINS_AWAITING_FIRST_RULE`] ends with the first rule: once the corpus
+    /// has the folder, the domain is held to the ordinary witness gates and must leave the list.
+    #[tokio::test]
+    async fn req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one()
+    {
+        let Some(corpus) = corpus_domains().await else {
+            return;
+        };
+        let landed: Vec<&str> = DOMAINS_AWAITING_FIRST_RULE
+            .iter()
+            .copied()
+            .filter(|d| corpus.contains(*d))
+            .collect();
+        assert!(
+            landed.is_empty(),
+            "these domains now have corpus rules: delete them from DOMAINS_AWAITING_FIRST_RULE: \
+             {landed:?}"
+        );
+    }
+
+    /// The corpus gate cannot check a domain it does not have yet, so the witness of every domain
+    /// in [`DOMAINS_AWAITING_FIRST_RULE`] is proved here instead, through the production pipeline.
+    #[test]
+    fn req_a6_a_domain_awaiting_its_first_rule_still_has_a_working_witness() {
+        for domain in DOMAINS_AWAITING_FIRST_RULE {
+            let (_, witness) = DOMAIN_WITNESSES
+                .iter()
+                .find(|(d, _)| d == domain)
+                .unwrap_or_else(|| panic!("{domain} has no witness"));
+            let stack = detect_stack(&format!("witness/{domain}"), &files(witness));
+            let emitted = domains_for_stack(&stack);
+            assert!(
+                emitted.iter().any(|d| d == domain),
+                "{domain}: witness detected as {stack:?} which emitted {emitted:?}"
+            );
+        }
     }
 
     /// One manifest file per framework label [`FRAMEWORK_DOMAINS`] maps: `(label, path,
@@ -1468,6 +1588,11 @@ mod tests {
         ),
         ("Drone CI", ".drone.yml", "kind: pipeline\n"),
         ("Jenkins", "Jenkinsfile", "pipeline { agent any }\n"),
+        (
+            "AI app",
+            "package.json",
+            r#"{"dependencies":{"openai":"4.0.0"}}"#,
+        ),
     ];
 
     /// req_a6: every framework label in the mapping table is producible by
@@ -2375,6 +2500,7 @@ mod tests {
             "rust:tokio",
             "rust:axum",
             "rust:sqlx",
+            "ai-app",
         ] {
             assert!(
                 !domains.iter().any(|d| d == forbidden),

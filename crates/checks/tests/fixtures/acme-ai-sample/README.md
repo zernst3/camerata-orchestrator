@@ -15,6 +15,8 @@ produce.
 - `js-service/`: the JavaScript and TypeScript service (added by the first story that plants a
   case in it).
 - `py-service/`: the Python service (added the same way).
+- `supabase/functions/`: Supabase edge functions (Deno), such as the greeting function that
+  calls a model API over plain HTTP (#723).
 
 Stack detection (#370) adds its dependency files here too, so the sample arms the `ai-app`
 domain the same way a client repository does.

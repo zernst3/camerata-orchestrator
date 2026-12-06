@@ -509,9 +509,20 @@ async fn read_gate(source: StartSource) -> TourGate {
 // ── The Help menu ────────────────────────────────────────────────────────────────────────
 
 /// Hears the Help menu's "Start walkthrough" and calls [`TourHandle::start`], the function the
-/// palette's line calls. Renders nothing.
+/// palette's line calls. Renders nothing. The menu bar is the desktop window's: where the app runs
+/// without one (the liveview build a click-through test drives in a browser), there is no menu to
+/// hear and nothing is registered.
 #[component]
 pub(crate) fn HelpMenuListener() -> Element {
+    if try_consume_context::<dioxus::desktop::DesktopContext>().is_none() {
+        return rsx! {};
+    }
+    rsx! { MenuBarListener {} }
+}
+
+/// The desktop half of [`HelpMenuListener`]: registers the menu handler with the window.
+#[component]
+fn MenuBarListener() -> Element {
     let handle = try_use_context::<TourHandle>();
     dioxus::desktop::use_muda_event_handler(move |event| {
         if event.id().0 == camerata_ui::desktop_chrome::HELP_START_WALKTHROUGH_ID {

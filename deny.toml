@@ -99,6 +99,7 @@ exceptions = [
     # the same identifier. A new workspace crate needs a line here.
     { crate = "camerata", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-agent", allow = ["PolyForm-Noncommercial-1.0.0"] },
+    { crate = "camerata-ai-detect", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-api-types", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-app-core", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-check", allow = ["PolyForm-Noncommercial-1.0.0"] },

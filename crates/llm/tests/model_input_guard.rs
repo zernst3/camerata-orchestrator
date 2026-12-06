@@ -213,6 +213,59 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
          prompt",
         &[".post(", "Command::new"],
     ),
+    // AI-app detection (#370): these name model API hosts as DATA, to recognize them in a
+    // client's code. The crate has no network or process dependency at all.
+    (
+        "crates/ai-detect/src/lib.rs",
+        "AI-app detection: lists model API hosts to find them in a client's source; it reads \
+         text and opens no connection or process",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ai-detect/src/tests/ecosystems.rs",
+        "AI-app detection tests: client-source fixtures that name model API hosts and HTTP \
+         calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ai-detect/src/tests/edge.rs",
+        "AI-app detection tests: client-source fixtures that name model API hosts and HTTP \
+         calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ai-detect/src/tests/tables.rs",
+        "AI-app detection tests: client-source fixtures that name model API hosts and HTTP \
+         calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/onboard/propose/ai_detect_tests.rs",
+        "onboarding tests: client-source fixtures that name model API hosts, fed to AI-app \
+         detection",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/onboard/propose/ai_signal_tests.rs",
+        "onboarding tests: client-source fixtures that name model API hosts, fed to AI-app \
+         detection",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ui-core/src/scan/ai_app.rs",
+        "the AI-app stack view model: shows a detected model host as text; it sends nothing",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ui/src/cockpit/scan/ai_app_stack_tests.rs",
+        "UI tests: render a detected model host as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ui/src/gallery/stack_states.rs",
+        "the component gallery: sample AI-app stack states that show a model host as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
 ];
 
 fn not_a_sender(file: &str) -> Option<&'static [&'static str]> {
