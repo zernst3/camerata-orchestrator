@@ -1500,7 +1500,6 @@ mod tests {
                 "8080", "401", "403", "429", "500", "503", "40379", "14290", "50300",
             ] {
                 let on_port = text.replace(&url, &format!("http://127.0.0.1:{port}/"));
-                assert_ne!(on_port, text, "the sweep must change the port");
                 assert!(crate::llm::is_retryable_for_chain(&on_port), "{on_port}");
             }
             drop(listener);

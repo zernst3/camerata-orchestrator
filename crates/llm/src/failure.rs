@@ -483,11 +483,11 @@ pub fn without_urls(text: &str) -> String {
 }
 
 /// Whether `text` carries `code` as a whole number outside every URL: no ASCII digit right before
-/// or after it. A port (`:40311`), a request id or a byte count that merely contains the digits
-/// is not a status. Case is the caller's business (the digits have none). The classifiers read
-/// a status with [`mentions_status`], which also asks for the status position: a request id or
-/// a byte count that equals a status is a whole number too.
-pub fn mentions_code(text: &str, code: &str) -> bool {
+/// or after it. Test-only: it pins the whole-number half of the rule. No classifier may use it,
+/// since a request id or a byte count that equals a status is a whole number too; they read a
+/// status with [`mentions_status`], which also asks for the status position (#684).
+#[cfg(test)]
+pub(crate) fn mentions_code(text: &str, code: &str) -> bool {
     whole_number_at(&without_urls(text), code).next().is_some()
 }
 

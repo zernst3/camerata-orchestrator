@@ -4778,7 +4778,7 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   `auth_or_billing`, `content`, `spend_limit`, `outage_stop`, `io` or `rate_limited`.
 * A status code in error text (401, 403, 429, 500 and the rest) counts only as a whole number
   outside a URL, in the status position: no digit right before or after it, nothing inside
-  `http://` or `https://` text, and either right after "HTTP", "status" or "error" (or a JSON
+  `http://` or `https://` text and either right after "HTTP", "status" or "error" (or a JSON
   `"status"` or `"code"` key), right before its reason phrase ("403 Forbidden") or as a whole
   colon-separated part of the message ("403: ..." or "...: 503"). A random port (40379), a
   request id ("request id 403") or a byte count ("read 429 bytes") is therefore never a status,

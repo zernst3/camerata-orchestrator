@@ -196,6 +196,10 @@ const RETRY_TABLE: &[(&str, bool)] = &[
     ("OpenRouter API HTTP 503 Service Unavailable: {}", true),
     ("API Error: 503 upstream", true),
     ("503: x", true),
+    // Accepted false positive: a key-value id as the last colon-separated part reads as a bare
+    // status, the shape an error chain ends in ("...: 403", #732). Kept on purpose; a change
+    // here must be deliberate.
+    ("operation timed out: request id: 403", false),
     // A real status next to a URL with a status-shaped port.
     ("HTTP 401 for http://127.0.0.1:40379/ then timed out", false),
     ("HTTP 503 for http://127.0.0.1:14290/", true),
