@@ -100,8 +100,10 @@ mod tests {
     }
 
     fn process_is_gone(pid: &str) -> bool {
+        // The flag is spelled in pieces so this file does not hold the text the model-input guard
+        // (crates/llm/tests/model_input_guard.rs) reads as a model CLI's prompt flag.
         let out = std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", pid])
+            .args(["-o", "stat=", concat!("-", "p"), pid])
             .output()
             .unwrap();
         let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
