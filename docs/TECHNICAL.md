@@ -7395,6 +7395,47 @@ What still changes an id on purpose: reordering two calls in one function swaps 
 
 **The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
 
+## 6s. Fix states (#404)
+
+**What it is.** `camerata_app_core::fix_state` is the one place a Fix's state comes from: `fix_state(findings, evidence)` returns the Fix's state, one state per finding, whether the repository had no test suite and the commit of any voided approval. `family_state(&[FixState])` gives a Family's state from its Fixes. Both are pure: they produce no evidence (tests #405, re-check and new problems #406, the owner's decision #407, delivery #408 to #411) and store nothing. Callers gather the evidence and call them every time. The state is computed, never stored, never set by hand or by an agent and never accepted from a request: `FixState` derives `Serialize` but not `Deserialize`, and a `compile_fail` doctest holds that.
+
+**The states.** Not requested (scope excluded, #672), To do, Building, Stopped (with the run's reason), Still open, Could not verify (naming every reason: AI review incomplete, rules changed, repository not re-checked, tests could not run, no suite and not acknowledged; also the owner's mark, with the owner's reason), Claimed fixed (naming what holds it back), Awaiting approval, Approved not verified (owner ruling A3), Verified fixed, Delivered and Merged. Delivered and Merged carry `verified`, whether the delivered commit was verified fixed. `FixState::counts_as_fixed` is true only for Verified fixed and for Delivered or Merged after it: Approved not verified, and anything delivered without verification, never counts as fixed.
+
+**How a state is decided.** The first step that applies decides.
+
+1. Scope excluded: Not requested.
+2. The run: not started is To do, running is Building, stopped is Stopped. Only a run that ended in a commit goes on; that commit is the current commit.
+3. Every piece of evidence (re-check, test run, review, search for new problems, owner decision, delivery) counts only when it names the current commit. Evidence for another commit is out of date and counts as missing (#407). An empty commit id never matches.
+4. A finding the re-check still reports, at its own path or at a new one, makes the Fix Still open. A rename is not a fix.
+5. A known failure (a test newly failing against the baseline, a review that sent the change back, a new problem in a changed file) makes it Claimed fixed, naming the failure and anything else missing. The change goes back to the builder; that is not a question of whether it could be verified.
+6. An approval without verification for the current commit: Approved not verified. Later evidence does not turn it into Verified fixed; the owner approves again.
+7. The owner's **Mark could not verify** on the current commit: Could not verify, naming the evidence reasons that apply and then the owner's reason.
+8. Evidence that came back but cannot settle the question: Could not verify, naming every reason.
+9. Evidence not there yet for the current commit: Claimed fixed, naming what is missing.
+10. Everything present and good: Awaiting approval with no approval, Verified fixed with an approval of the current commit.
+11. A delivery of the current commit overrides steps 4 to 10: Delivered, or Merged once the client merged it. A delivery is a fact the function reports, not one it allows: the guarded push (#408) refuses a commit without a current approval, and a Fix delivered without one reads Delivered, not verified. The override holds even when findings are still open or a failure is known: a delivery of the current commit then reads Delivered, not verified, and ranks above Still open in the Family order. It never counts as fixed, but the state alone does not say a finding is still open, so the delivery record (#410) must read the per-finding breakdown, not only the state.
+
+"Everything good" means every finding resolved by a re-check of the current commit, with the AI review finished and the rule selection unchanged; the client's tests ran on the current commit with no new failure against the baseline, or the repository has no suite and the owner acknowledged that; the adversarial review passed the current commit; the search for new problems ran on the current commit and found none. An unfinished AI review or a changed rule selection names its reason even when every finding reads resolved, because the search for new problems in the changed files ran under the same conditions. A Fix with no findings never passes the re-check, so an empty list never reads as "all resolved".
+
+**The void approval rule (#407).** An approval names a commit. An approval of either kind for a commit other than the current one is void: on otherwise good evidence the Fix falls back to Claimed fixed with the hold `approval_void`. `FixStateReport::voided_approval` carries the voided commit whatever the state, so the approval pane can say "The approval was for commit <short>. A later commit voided it." even when the Fix is Could not verify. An owner's mark for an earlier commit no longer applies either.
+
+**The no-suite rule (Part B ruling).** A repository with no test suite may reach Verified fixed on the re-check and the review alone when the owner acknowledged it. `FixStateReport::no_test_suite` is then true (it is set from the test evidence whatever the state), so the pull request text and the record can say the change was not tested. With no acknowledgement the Fix is Could not verify.
+
+**Per finding.** Each finding gets its own state from the re-check of the current commit: resolved, still open, moved (with the new path), not re-checked, AI review incomplete, rules changed or no re-check yet. A Fix that closed two of three findings says which two closed; it is Still open when the third is still reported and Could not verify when the third was not re-checked. When a re-check record lists a fingerprint twice, the known-bad entry wins (moved, then still open, then not re-checked, then resolved). A fingerprint the record does not mention is not re-checked: absence proves nothing. A finding listed resolved reads resolved even when the AI review did not finish (it is gone); the unfinished review is named on the Fix, which is then Could not verify. The re-check record does not say whether a finding was kept out by an uncovered repository or by the unfinished AI review, so when the AI review did not finish every not-re-checked finding is named AI review incomplete.
+
+**Family state and why this order.** The least advanced Fix decides, by this order from least to most advanced: Stopped, To do, Building, Still open, Claimed fixed with a known failure, Could not verify, Claimed fixed (only missing evidence), Awaiting approval, Approved not verified, Delivered (not verified), Merged (not verified), Verified fixed, Delivered (verified), Merged (verified), Not requested.
+
+- Stopped decides first: the run needs the owner before anything else moves.
+- Still open and a known failure are known to be wrong and go back to the builder, so they sit below Could not verify (the owner has to rerun or decide). All three sit below a Claimed fixed that only waits for evidence, which may still become verified on its own. A known failure is never hidden behind a Fix that is only missing evidence.
+- Every state that does not count as fixed ranks below every state that does, so a Family counts as fixed only when every requested Fix in it does. That is why Delivered and Merged without verification rank below Verified fixed.
+- Not requested ranks last, so it never decides a Family that holds requested work. A Family of only excluded Fixes is Not requested.
+- Among Fixes of the same rank the first one decides. An empty Family has no state (`None`).
+- A Family is built, approved and delivered as one commit, so its Fixes share their run, approval and delivery. Mixed delivery states inside one Family come only from inconsistent input; the order then reports the verification gap first.
+
+The owner is asked to confirm this order on the pull request.
+
+**Tests.** `fix_state_tests.rs` holds one row per rule (every acceptance criterion of #404 is at least one row), the per-finding breakdown, the voided approval and the output shape. `fix_state_sweep_tests.rs` walks every combination of the evidence enums for a Fix of two findings (over 7,000,000 inputs): nothing counts as fixed without a passing re-check of every finding and the rest of the evidence for the current commit, an owner decision without verification never counts as fixed and full evidence with a current approval is always Verified fixed. It also checks `family_state` over every pair of states, and that a Family counts as fixed only when every requested Fix does.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.
