@@ -525,3 +525,51 @@ fn init_chat_model_reads_only_a_plain_provider_prefix() {
         "{found:#?}"
     );
 }
+
+/// `n + 1` module-level names in a chain, `C0` holding `value`, as Python source lines.
+fn python_chain(n: usize, value: &str) -> String {
+    let mut out = format!("C0 = {value}\n");
+    for i in 1..=n {
+        out.push_str(&format!("C{i} = C{}\n", i - 1));
+    }
+    out
+}
+
+#[test]
+fn a_python_chain_of_eight_names_resolves_and_nine_do_not() {
+    let head = "from openai import OpenAI\n\nclient = OpenAI()\n";
+    let model = |n: usize, arg: &str| {
+        one(
+            "app/chat.py",
+            &format!(
+                "{head}{}client.chat.completions.create(model={arg}, messages=[])\n",
+                python_chain(n, "\"acme-chat-1\"")
+            ),
+        )
+        .model
+    };
+    let resolved = ModelId::FromConstant {
+        name: "C0".into(),
+        value: "acme-chat-1".into(),
+    };
+    assert_eq!(model(7, "C7"), resolved);
+    assert!(matches!(model(8, "C8"), ModelId::NotDetermined { .. }));
+    let env = ModelId::EnvironmentDefault {
+        variable: "ACME_MODEL".into(),
+        default: "acme-chat-1".into(),
+    };
+    // An environment default counts its constants toward the same limit, both as a `getenv`
+    // default and after `or`.
+    assert_eq!(model(6, "os.getenv(\"ACME_MODEL\", C6)"), env);
+    assert_eq!(model(6, "os.getenv(\"ACME_MODEL\") or C6"), env);
+    for deep in [
+        "os.getenv(\"ACME_MODEL\", C7)",
+        "os.getenv(\"ACME_MODEL\") or C7",
+    ] {
+        let site = model(7, deep);
+        assert!(
+            matches!(&site, ModelId::NotDetermined { reason } if reason.as_str().contains("ACME_MODEL")),
+            "{deep}: {site:?}"
+        );
+    }
+}
