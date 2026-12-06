@@ -3080,7 +3080,15 @@ async fn sign_off_non_critical_evidence_not_blocked() {
 #[tokio::test]
 async fn post_pr_comment_gracefully_degrades_without_token() {
     // An empty token must not panic or return Err — it returns Ok(None).
-    let result = crate::arm::post_pr_comment("owner", "repo", 42, "# Test\nno token", "").await;
+    let result = crate::arm::post_pr_comment(
+        &crate::project::ProjectStore::new(),
+        "owner",
+        "repo",
+        42,
+        "# Test\nno token",
+        "",
+    )
+    .await;
     assert!(result.is_ok(), "must not error without a token");
     assert!(
         result.unwrap().is_none(),

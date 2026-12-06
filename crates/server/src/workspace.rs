@@ -2479,7 +2479,15 @@ mod tests {
     async fn push_and_pull_refuse_a_repository_that_is_not_owner_slash_repo() {
         let dir = std::env::temp_dir();
         for bad in ["../../other", "a/b/c", "acme/a pi"] {
-            let err = push_branch(&dir, bad, "main", "tok").await.unwrap_err();
+            let err = push_branch(
+                &crate::project::ProjectStore::new(),
+                &dir,
+                bad,
+                "main",
+                "tok",
+            )
+            .await
+            .unwrap_err();
             assert!(err.to_string().contains("not a valid repository"), "{err}");
             let err = pull_branch(&dir, bad, "main", "tok").await.unwrap_err();
             assert!(err.to_string().contains("not a valid repository"), "{err}");
@@ -4223,9 +4231,15 @@ mod tests {
         // An owner that merely looks similar is a real GitHub owner.
         assert!(!is_non_github_repo("non-github/acme-api"));
         let errs = [
-            push_branch(dir.path(), repo, "main", "tok")
-                .await
-                .unwrap_err(),
+            push_branch(
+                &crate::project::ProjectStore::new(),
+                dir.path(),
+                repo,
+                "main",
+                "tok",
+            )
+            .await
+            .unwrap_err(),
             pull_branch(dir.path(), repo, "main", "tok")
                 .await
                 .map(|_| ())
@@ -4237,14 +4251,30 @@ mod tests {
                 .await
                 .map(|_| ())
                 .unwrap_err(),
-            open_pr_with_base(repo, "feat", None, "t", "b", "tok")
-                .await
-                .map(|_| ())
-                .unwrap_err(),
-            ship(repo, "feat", "t", "b", dir.path(), "tok")
-                .await
-                .map(|_| ())
-                .unwrap_err(),
+            open_pr_with_base(
+                &crate::project::ProjectStore::new(),
+                repo,
+                "feat",
+                None,
+                "t",
+                "b",
+                "tok",
+            )
+            .await
+            .map(|_| ())
+            .unwrap_err(),
+            ship(
+                &crate::project::ProjectStore::new(),
+                repo,
+                "feat",
+                "t",
+                "b",
+                dir.path(),
+                "tok",
+            )
+            .await
+            .map(|_| ())
+            .unwrap_err(),
         ];
         for e in errs {
             let msg = e.to_string();
