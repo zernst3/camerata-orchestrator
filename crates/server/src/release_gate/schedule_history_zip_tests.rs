@@ -54,10 +54,31 @@ fn history() -> Vec<HistoryLine> {
         reason: reason.to_string(),
     };
     vec![
-        l(&oct, Trigger::Monthly, 2, None, Event::Outcome(Outcome::Missed), REASONS[3]),
+        l(
+            &oct,
+            Trigger::Monthly,
+            2,
+            None,
+            Event::Outcome(Outcome::Missed),
+            REASONS[3],
+        ),
         l(&nov, Trigger::CatchUp, 3, None, Event::Claimed, REASONS[0]),
-        l(&nov, Trigger::CatchUp, 3, run(), Event::Outcome(Outcome::Running), REASONS[1]),
-        l(&nov, Trigger::CatchUp, 4, run(), Event::Outcome(Outcome::WaitingForReview), REASONS[2]),
+        l(
+            &nov,
+            Trigger::CatchUp,
+            3,
+            run(),
+            Event::Outcome(Outcome::Running),
+            REASONS[1],
+        ),
+        l(
+            &nov,
+            Trigger::CatchUp,
+            4,
+            run(),
+            Event::Outcome(Outcome::WaitingForReview),
+            REASONS[2],
+        ),
     ]
 }
 
@@ -111,7 +132,10 @@ fn history_hits(zip: &[u8], data_json: &str, lines: &[String]) -> Vec<String> {
             hits.push(format!("member name {name}"));
         }
         if name.ends_with(".xlsx") {
-            for part in read_zip_entries(bytes).expect("the workbook is a zip").values() {
+            for part in read_zip_entries(bytes)
+                .expect("the workbook is a zip")
+                .values()
+            {
                 hits.extend(scan(name, &String::from_utf8_lossy(part)));
             }
             for cell in xlsx_strings(bytes).expect("the workbook reads") {
@@ -152,7 +176,10 @@ async fn a_released_client_zip_holds_no_file_or_line_from_the_schedule_history()
 
     let (zip, data_json) = released_client_zip();
     let hits = history_hits(&zip, &data_json, &lines);
-    assert!(hits.is_empty(), "the client package carries the schedule history: {hits:?}");
+    assert!(
+        hits.is_empty(),
+        "the client package carries the schedule history: {hits:?}"
+    );
 }
 
 /// The control: the scan finds the history when it is in a zip, as a file or as one line inside
@@ -171,9 +198,16 @@ async fn the_scan_finds_the_history_when_it_is_planted() {
         .collect();
     let (zip, data_json) = released_client_zip();
 
-    let as_file = with_member(&zip, &format!("{DIR_NAME}/{PROJECT}.{FILE_EXTENSION}"), &file);
+    let as_file = with_member(
+        &zip,
+        &format!("{DIR_NAME}/{PROJECT}.{FILE_EXTENSION}"),
+        &file,
+    );
     let hits = history_hits(&as_file, &data_json, &lines);
-    assert!(hits.iter().any(|h| h.starts_with("member name")), "{hits:?}");
+    assert!(
+        hits.iter().any(|h| h.starts_with("member name")),
+        "{hits:?}"
+    );
     assert!(hits.iter().any(|h| h.contains(REASONS[0])), "{hits:?}");
 
     let entries = read_zip_entries(&zip).unwrap();

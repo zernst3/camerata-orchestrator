@@ -64,10 +64,7 @@ fn successors(state: SlotState) -> Vec<Event> {
 fn the_transition_table_is_exactly_the_documented_one() {
     use Outcome::*;
     let allowed: Vec<(SlotState, Vec<Event>)> = vec![
-        (
-            SlotState::Unclaimed,
-            vec![Event::Claimed, outcome(Missed)],
-        ),
+        (SlotState::Unclaimed, vec![Event::Claimed, outcome(Missed)]),
         (
             SlotState::Claimed,
             vec![
@@ -135,7 +132,10 @@ fn the_transition_table_is_exactly_the_documented_one() {
             } else {
                 assert_eq!(
                     got,
-                    Err(TransitionRefused { from: *state, event }),
+                    Err(TransitionRefused {
+                        from: *state,
+                        event
+                    }),
                     "{state:?} then {event:?} is refused"
                 );
             }
@@ -157,8 +157,11 @@ fn a_slot_is_claimed_once() {
 
 #[test]
 fn a_refusal_names_both_ends_in_one_sentence() {
-    let refused = transition(SlotState::Outcome(Outcome::Released), outcome(Outcome::Running))
-        .unwrap_err();
+    let refused = transition(
+        SlotState::Outcome(Outcome::Released),
+        outcome(Outcome::Running),
+    )
+    .unwrap_err();
     assert_eq!(refused.to_string(), "Running cannot follow Released.");
 }
 
@@ -179,7 +182,8 @@ fn every_path_from_a_claim_reaches_exactly_one_closing_outcome() {
         for state in &states {
             let reaches = successors(*state).into_iter().any(|e| {
                 let next = SlotState::of_event(e);
-                e.outcome().is_some_and(Outcome::closes_the_slot) || can_close.contains(&index(next))
+                e.outcome().is_some_and(Outcome::closes_the_slot)
+                    || can_close.contains(&index(next))
             });
             if reaches {
                 can_close.insert(index(*state));
@@ -276,9 +280,21 @@ fn a_slots_outcome_is_its_latest_line() {
     let history = vec![
         line(&oct, Event::Claimed, 1, None, "claimed"),
         line(&nov, Event::Claimed, 3, None, "claimed"),
-        line(&nov, outcome(Outcome::Running), 3, Some("run-nov"), "started"),
+        line(
+            &nov,
+            outcome(Outcome::Running),
+            3,
+            Some("run-nov"),
+            "started",
+        ),
         line(&oct, outcome(Outcome::Missed), 4, None, "missed"),
-        line(&nov, outcome(Outcome::WaitingForReview), 4, Some("run-nov"), "draft"),
+        line(
+            &nov,
+            outcome(Outcome::WaitingForReview),
+            4,
+            Some("run-nov"),
+            "draft",
+        ),
     ];
     assert_eq!(latest_line(&history, &nov).unwrap().reason, "draft");
     assert_eq!(latest_line(&history, &oct).unwrap().reason, "missed");
@@ -296,7 +312,13 @@ fn a_line_that_does_not_follow_the_one_before_is_found() {
     ];
     assert_eq!(first_refusal(&good, &nov), None);
     let mut bad = good.clone();
-    bad.push(line(&nov, outcome(Outcome::Released), 4, Some("r"), "released"));
+    bad.push(line(
+        &nov,
+        outcome(Outcome::Released),
+        4,
+        Some("r"),
+        "released",
+    ));
     bad.push(line(&nov, Event::Claimed, 5, None, "claimed again"));
     assert_eq!(
         first_refusal(&bad, &nov),
@@ -312,7 +334,13 @@ fn a_line_that_does_not_follow_the_one_before_is_found() {
 #[test]
 fn a_run_with_no_claim_is_refused() {
     let nov = month("2026-11");
-    let history = vec![line(&nov, outcome(Outcome::Running), 3, Some("r"), "started")];
+    let history = vec![line(
+        &nov,
+        outcome(Outcome::Running),
+        3,
+        Some("r"),
+        "started",
+    )];
     assert_eq!(
         first_refusal(&history, &nov),
         Some(TransitionRefused {
@@ -337,7 +365,11 @@ fn a_claim_with_no_outcome_and_no_live_run_becomes_interrupted_and_starts_nothin
     let nov = month("2026-11");
     let mut history = vec![line(&nov, Event::Claimed, 3, None, "claimed")];
     let check = check_claim(&history, &nov, live, at(3, 10));
-    let ClaimCheck::Interrupted { line: added, resume } = check else {
+    let ClaimCheck::Interrupted {
+        line: added,
+        resume,
+    } = check
+    else {
         panic!("a claim with no run is never live: {check:?}");
     };
     assert_eq!(resume, None, "no run existed, so there is none to resume");
@@ -370,10 +402,20 @@ fn a_running_slot_whose_run_is_not_live_is_offered_for_resume() {
     let nov = month("2026-11");
     let mut history = vec![
         line(&nov, Event::Claimed, 3, None, "claimed"),
-        line(&nov, outcome(Outcome::Running), 3, Some("run-nov"), "started"),
+        line(
+            &nov,
+            outcome(Outcome::Running),
+            3,
+            Some("run-nov"),
+            "started",
+        ),
     ];
     let check = check_claim(&history, &nov, not_live, at(4, 9));
-    let ClaimCheck::Interrupted { line: added, resume } = check else {
+    let ClaimCheck::Interrupted {
+        line: added,
+        resume,
+    } = check
+    else {
         panic!("{check:?}");
     };
     assert_eq!(resume, Some(run("run-nov")));
@@ -393,7 +435,13 @@ fn the_liveness_asked_is_the_slots_own_run() {
     let nov = month("2026-11");
     let history = vec![
         line(&nov, Event::Claimed, 3, None, "claimed"),
-        line(&nov, outcome(Outcome::Running), 3, Some("run-nov"), "started"),
+        line(
+            &nov,
+            outcome(Outcome::Running),
+            3,
+            Some("run-nov"),
+            "started",
+        ),
     ];
     let only_nov_live = |id: &RunId| {
         if id.as_str() == "run-nov" {
@@ -415,7 +463,10 @@ fn a_live_run_is_left_alone_and_a_settled_slot_is_not_touched() {
         line(&nov, Event::Claimed, 3, None, "claimed"),
         line(&nov, outcome(Outcome::Running), 3, Some("r"), "started"),
     ];
-    assert_eq!(check_claim(&running, &nov, live, at(3, 10)), ClaimCheck::InFlight);
+    assert_eq!(
+        check_claim(&running, &nov, live, at(3, 10)),
+        ClaimCheck::InFlight
+    );
     for o in Outcome::ALL.into_iter().filter(|o| *o != Outcome::Running) {
         let mut settled = running.clone();
         settled.push(line(&nov, outcome(o), 4, Some("r"), "done"));
@@ -440,10 +491,18 @@ fn the_newest_run_id_is_the_one_offered() {
         line(&nov, Event::Claimed, 3, None, "claimed"),
         line(&nov, outcome(Outcome::Running), 3, Some("first"), "started"),
         line(&nov, outcome(Outcome::Failed), 3, Some("first"), "failed"),
-        line(&nov, outcome(Outcome::Running), 4, Some("second"), "run again"),
+        line(
+            &nov,
+            outcome(Outcome::Running),
+            4,
+            Some("second"),
+            "run again",
+        ),
     ];
-    let ClaimCheck::Interrupted { resume, line: added } =
-        check_claim(&history, &nov, not_live, at(5, 9))
+    let ClaimCheck::Interrupted {
+        resume,
+        line: added,
+    } = check_claim(&history, &nov, not_live, at(5, 9))
     else {
         panic!("not live");
     };
@@ -460,14 +519,50 @@ fn rows_are_one_per_slot_newest_first_with_the_latest_outcome() {
     let nov = month("2026-11");
     let history = vec![
         line(&sep, Event::Claimed, 1, None, "claimed"),
-        line(&sep, outcome(Outcome::Running), 1, Some("run-sep"), "started"),
-        line(&sep, outcome(Outcome::WaitingForReview), 2, Some("run-sep"), "draft"),
-        line(&sep, outcome(Outcome::SignedOff), 5, Some("run-sep"), "signed"),
-        line(&sep, outcome(Outcome::Released), 6, Some("run-sep"), "Released to the client."),
+        line(
+            &sep,
+            outcome(Outcome::Running),
+            1,
+            Some("run-sep"),
+            "started",
+        ),
+        line(
+            &sep,
+            outcome(Outcome::WaitingForReview),
+            2,
+            Some("run-sep"),
+            "draft",
+        ),
+        line(
+            &sep,
+            outcome(Outcome::SignedOff),
+            5,
+            Some("run-sep"),
+            "signed",
+        ),
+        line(
+            &sep,
+            outcome(Outcome::Released),
+            6,
+            Some("run-sep"),
+            "Released to the client.",
+        ),
         line(&oct, outcome(Outcome::Missed), 7, None, "No check ran."),
         line(&nov, Event::Claimed, 8, None, "claimed"),
-        line(&nov, outcome(Outcome::Running), 8, Some("run-nov"), "started"),
-        line(&nov, outcome(Outcome::Failed), 9, Some("run-nov"), "Stopped by a provider outage."),
+        line(
+            &nov,
+            outcome(Outcome::Running),
+            8,
+            Some("run-nov"),
+            "started",
+        ),
+        line(
+            &nov,
+            outcome(Outcome::Failed),
+            9,
+            Some("run-nov"),
+            "Stopped by a provider outage.",
+        ),
     ];
     let got = rows(&history);
     assert_eq!(
@@ -550,7 +645,13 @@ fn a_line_round_trips_in_the_documented_shape() {
     );
     assert_eq!(serde_json::from_str::<HistoryLine>(&text).unwrap(), l);
 
-    let claim = line(&Slot::Release(ReleaseTag::new("2026-11").unwrap()), Event::Claimed, 3, None, "c");
+    let claim = line(
+        &Slot::Release(ReleaseTag::new("2026-11").unwrap()),
+        Event::Claimed,
+        3,
+        None,
+        "c",
+    );
     let text = serde_json::to_string(&claim).unwrap();
     assert!(text.contains(r#""slot":{"release":"2026-11"}"#), "{text}");
     assert!(!text.contains("run_id"), "{text}");
@@ -596,7 +697,10 @@ fn the_labels_are_the_flows_words() {
             "Dismissed",
         ]
     );
-    assert_eq!(Trigger::ALL.map(Trigger::label), ["Monthly", "Release", "Catch-up"]);
+    assert_eq!(
+        Trigger::ALL.map(Trigger::label),
+        ["Monthly", "Release", "Catch-up"]
+    );
 }
 
 #[test]
@@ -607,8 +711,20 @@ fn a_month_is_exactly_four_digits_a_dash_and_two_digits() {
     let m = MonthSlot::parse("2026-11").unwrap();
     assert_eq!((m.year(), m.month()), (2026, 11));
     for bad in [
-        "", "2026", "2026-1", "2026-13", "2026-00", "26-11", "2026-11-03", " 2026-11", "2026-11 ",
-        "2026/11", "+026-11", "2026-+1", "２０２６-11", "0999-11",
+        "",
+        "2026",
+        "2026-1",
+        "2026-13",
+        "2026-00",
+        "26-11",
+        "2026-11-03",
+        " 2026-11",
+        "2026-11 ",
+        "2026/11",
+        "+026-11",
+        "2026-+1",
+        "２０２６-11",
+        "0999-11",
     ] {
         assert!(MonthSlot::parse(bad).is_err(), "{bad:?} is not a month");
     }
@@ -622,11 +738,43 @@ fn a_month_is_exactly_four_digits_a_dash_and_two_digits() {
 #[test]
 fn a_tag_and_a_run_id_refuse_what_cannot_be_one() {
     assert!(ReleaseTag::new("v1.4.0").is_ok());
-    for bad in ["", "v1 4", "v1\t4", "v1\n", &"v".repeat(ReleaseTag::MAX_LEN + 1)] {
+    for bad in [
+        "",
+        "v1 4",
+        "v1\t4",
+        "v1\n",
+        &"v".repeat(ReleaseTag::MAX_LEN + 1),
+    ] {
         assert!(ReleaseTag::new(bad).is_err(), "{bad:?}");
     }
     assert!(ReleaseTag::new("v".repeat(ReleaseTag::MAX_LEN)).is_ok());
     assert!(RunId::new("").is_err());
     assert!(RunId::new("  ").is_err());
     assert!(serde_json::from_str::<RunId>(r#""""#).is_err());
+}
+
+#[test]
+fn the_plain_forms_are_the_values_themselves() {
+    let tag = ReleaseTag::new("v1.4.0").unwrap();
+    assert_eq!(tag.as_str(), "v1.4.0");
+    assert_eq!(Slot::Release(tag).to_string(), "v1.4.0");
+    assert_eq!(month("2026-11").to_string(), "2026-11");
+    assert_eq!(run("run-7").to_string(), "run-7");
+    assert_eq!(
+        at(6, 23).date(),
+        NaiveDate::from_ymd_opt(2026, 11, 6).unwrap()
+    );
+    assert_eq!(at(6, 23).to_string(), "2026-11-06T23:00:00Z");
+    assert_eq!(
+        MonthSlot::parse("2026-13").unwrap_err().to_string(),
+        "\"2026-13\" is not a month written YYYY-MM"
+    );
+    assert_eq!(
+        ReleaseTag::new("v 1").unwrap_err().to_string(),
+        "\"v 1\" is not a release tag"
+    );
+    assert_eq!(
+        RunId::new("").unwrap_err().to_string(),
+        "a run id cannot be empty"
+    );
 }

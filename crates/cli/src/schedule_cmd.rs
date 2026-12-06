@@ -37,15 +37,79 @@ pub const COLUMNS: [&str; 6] = [
 /// Render `read`, the history of `project` read from `file`. Pure, so the table is tested without
 /// a file.
 pub fn render_history(project: &str, file: &Path, read: &ReadHistory) -> Rendered {
-    let _ = (project, file, read);
-    todo!("render_history")
+    let mut out = Rendered::default();
+    let rows = read.rows();
+    if rows.is_empty() {
+        out.stdout = format!("Schedule history for {project}: {NO_SLOT_YET}\n");
+    } else {
+        out.stdout = format!("Schedule history for {project}, newest first:\n");
+        let mut table: Vec<[String; 6]> = vec![COLUMNS.map(str::to_string)];
+        for row in &rows {
+            table.push([
+                row.slot.to_string(),
+                row.trigger.label().to_string(),
+                row.claimed_at.map_or_else(
+                    || "-".to_string(),
+                    |at| at.instant().format("%Y-%m-%d %H:%M UTC").to_string(),
+                ),
+                row.latest.label().to_string(),
+                row.reason.clone(),
+                row.released_on
+                    .map_or_else(|| "-".to_string(), |d| d.format("%Y-%m-%d").to_string()),
+            ]);
+        }
+        let mut widths = [0usize; 6];
+        for cells in &table {
+            for (width, cell) in widths.iter_mut().zip(cells) {
+                *width = (*width).max(cell.chars().count());
+            }
+        }
+        for cells in &table {
+            let mut text = String::new();
+            for (i, cell) in cells.iter().enumerate() {
+                if i + 1 == cells.len() {
+                    text.push_str(cell);
+                } else {
+                    let pad = widths[i] - cell.chars().count();
+                    text.push_str(cell);
+                    text.push_str(&" ".repeat(pad + 2));
+                }
+            }
+            out.stdout.push_str(text.trim_end());
+            out.stdout.push('\n');
+        }
+    }
+    let file = file.display();
+    for bad in &read.unreadable {
+        out.stderr.push_str(&format!(
+            "Note: line {} of {file} could not be read and was skipped: {}\n",
+            bad.line_number, bad.error
+        ));
+    }
+    if let Some(torn) = &read.torn_last_line {
+        out.stderr.push_str(&format!(
+            "Note: the last line of {file} (line {}) was cut off part way and was skipped. Every \
+             line before it is shown.\n",
+            torn.line_number
+        ));
+    }
+    for row in &rows {
+        if let Some(refused) = &row.refused {
+            out.stderr.push_str(&format!(
+                "Note: slot {} has a line out of order: {refused} Its outcome is still its latest \
+                 line.\n",
+                row.slot
+            ));
+        }
+    }
+    out
 }
 
 /// `camerata schedule history <project>`.
 pub async fn run_history(project: &str) -> anyhow::Result<Rendered> {
-    let _ = project;
-    let _ = ScheduleHistoryStore::in_data_dir;
-    todo!("run_history")
+    let store = ScheduleHistoryStore::in_data_dir()?;
+    let read = store.read(project).await?;
+    Ok(render_history(project, &store.file_for(project), &read))
 }
 
 #[cfg(test)]
@@ -75,7 +139,12 @@ mod tests {
     fn the_table_has_the_six_columns_in_order_and_pads_every_column_but_the_last() {
         let text = [
             line("2026-10", Event::Claimed, 1, "Claimed."),
-            line("2026-10", Event::Outcome(Outcome::NotRun), 1, "Refused: no key."),
+            line(
+                "2026-10",
+                Event::Outcome(Outcome::NotRun),
+                1,
+                "Refused: no key.",
+            ),
             line("2026-11", Event::Claimed, 3, "Claimed."),
         ]
         .join("\n");
@@ -101,8 +170,15 @@ mod tests {
 
     #[test]
     fn no_line_is_the_empty_state() {
-        let out = render_history("nobody", &PathBuf::from("/d/nobody.jsonl"), &ReadHistory::default());
-        assert_eq!(out.stdout, format!("Schedule history for nobody: {NO_SLOT_YET}\n"));
+        let out = render_history(
+            "nobody",
+            &PathBuf::from("/d/nobody.jsonl"),
+            &ReadHistory::default(),
+        );
+        assert_eq!(
+            out.stdout,
+            format!("Schedule history for nobody: {NO_SLOT_YET}\n")
+        );
         assert_eq!(out.stderr, "");
     }
 
@@ -115,10 +191,18 @@ mod tests {
         );
         let read = parse_history(text.as_bytes());
         let out = render_history("p", &PathBuf::from("/d/p.jsonl"), &read);
-        assert!(out.stdout.contains("Released  Released.  2026-11-04"), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("Released  Released.  2026-11-04"),
+            "{}",
+            out.stdout
+        );
         let notes: Vec<&str> = out.stderr.lines().collect();
         assert_eq!(notes.len(), 3, "{}", out.stderr);
-        assert!(notes[0].starts_with("Note: line 2 of /d/p.jsonl could not be read and was skipped:"), "{}", notes[0]);
+        assert!(
+            notes[0].starts_with("Note: line 2 of /d/p.jsonl could not be read and was skipped:"),
+            "{}",
+            notes[0]
+        );
         assert_eq!(
             notes[1],
             "Note: the last line of /d/p.jsonl (line 4) was cut off part way and was skipped. Every line before it is shown."

@@ -48,7 +48,10 @@ fn history_prints_the_rows_newest_first_with_their_outcomes_and_reasons() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stdout}\n{stderr}");
-    assert!(!stderr.contains("Note:"), "a clean file has no notes: {stderr}");
+    assert!(
+        !stderr.contains("Note:"),
+        "a clean file has no notes: {stderr}"
+    );
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines[0], "Schedule history for acme-shop, newest first:");
     for column in [
@@ -61,11 +64,19 @@ fn history_prints_the_rows_newest_first_with_their_outcomes_and_reasons() {
     ] {
         assert!(lines[1].contains(column), "{}", lines[1]);
     }
-    assert_eq!(lines.len(), 5, "a heading, the column line and three rows:\n{stdout}");
+    assert_eq!(
+        lines.len(),
+        5,
+        "a heading, the column line and three rows:\n{stdout}"
+    );
 
     let row = |i: usize, want: &[&str]| {
         for part in want {
-            assert!(lines[i].contains(part), "row {i} lacks {part:?}: {}", lines[i]);
+            assert!(
+                lines[i].contains(part),
+                "row {i} lacks {part:?}: {}",
+                lines[i]
+            );
         }
     };
     row(
@@ -78,10 +89,19 @@ fn history_prints_the_rows_newest_first_with_their_outcomes_and_reasons() {
             "Stopped by a provider outage. Not complete: 1 part did not run.",
         ],
     );
-    assert!(lines[2].trim_end().ends_with('-'), "not released: {}", lines[2]);
+    assert!(
+        lines[2].trim_end().ends_with('-'),
+        "not released: {}",
+        lines[2]
+    );
     row(
         3,
-        &["2026-10", "Monthly", "Missed", "No check ran while this slot was due."],
+        &[
+            "2026-10",
+            "Monthly",
+            "Missed",
+            "No check ran while this slot was due.",
+        ],
     );
     row(
         4,

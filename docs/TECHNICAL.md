@@ -6085,6 +6085,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
 | `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean] [--force]` | Write a demo review project into a data directory through the server's own stores. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
+| `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at, outcome, reason and released on. Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A cut-off last line or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
@@ -7395,6 +7396,59 @@ What still changes an id on purpose: reordering two calls in one function swaps 
 
 **The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
 
+## 6w. Schedule history (#493)
+
+**What it is.** Every scheduled slot ends with exactly one recorded outcome, kept for the operator only, so a silent month looks different from a quiet one. The model is pure, in `crates/app-core/src/schedule_history.rs`; the file and the mapping from a run's result are in `crates/server/src/schedule_history.rs`; `camerata schedule history <project>` prints it (section 6i). The Schedule history view of the inspections table comes later (#419, #500).
+
+**Slot and trigger.** A slot is one occurrence of a schedule: a calendar month written `YYYY-MM` for a monthly schedule, or a release tag for a release schedule (#498). On disk the kind is named (`{"month":"2026-11"}` or `{"release":"v1.4.0"}`), so a tag that looks like a month is never read as one. A slot is named by its date, never its instant. The trigger is Monthly, Release or Catch-up. There is no "run now": the attended Re-inspect button is the owner's "now". #492 reuses both types.
+
+**The file.** `<data_dir>/camerata/schedule-history/<project_id>.jsonl`, one line per event:
+
+```json
+{"slot":{"month":"2026-11"},"trigger":"catch_up","at":"2026-11-03T09:05:00Z","event":"claimed","reason":"Claimed by the hourly check as the one catch-up."}
+{"slot":{"month":"2026-11"},"trigger":"catch_up","at":"2026-11-03T10:40:00Z","run_id":"run-acme-shop-1103","event":"failed","reason":"Stopped by a provider outage. Not complete: 1 part did not run."}
+```
+
+`event` is `claimed` or an outcome. `run_id` is left out until a run exists. Times are UTC to the second and always passed in. Lines are only ever added: the file is opened to append, a line is written in one write and synced before the append returns. When the file ends part way through a line (a write cut off by a crash), the next line starts on a line of its own, so it is not glued to the cut one. Reading keeps every line that reads; a cut-off last line is reported as torn and any other unreadable line as unreadable; blank lines are skipped. A caller that decides from the history (the due decision, #492) must refuse on an unreadable line, because it may have been a claim. A project with no file has an empty history; any other read failure is an error, never an empty history.
+
+**Outcomes.** Running, Waiting for review, Signed off, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Six close the slot and nothing may follow them: Released, Nothing changed, Not run, Missed, Skipped and Dismissed. Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
+
+**Transitions.** A slot's outcome is its latest line. `transition` holds the table, and a test writes it out in full:
+
+| From | May be followed by |
+|---|---|
+| no line | Claimed, Missed |
+| Claimed | Running, Nothing changed, Not run, Failed, Interrupted |
+| Running | Waiting for review, Nothing changed, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted |
+| Waiting for review | Signed off, Dismissed |
+| Signed off | Released |
+| Paused, Failed, Stopped at the spend limit, Stalled, Interrupted | Running (the resume or a new run), Skipped |
+| Released, Nothing changed, Not run, Missed, Skipped, Dismissed | nothing |
+
+A slot is claimed once. A walk over every path from a claim proves each reaches exactly one closing outcome. A line that breaks the table (a hand edit or a bug) is shown to the operator (`first_refusal`); the slot's outcome is still its latest line.
+
+**The interrupted rule.** `check_claim`: a slot whose latest line is the claim or Running, and whose run is not live, was cut off. The check appends one Interrupted line at the time passed in and offers the run for resume. A claim with no run id has no run, so it is never live, and its line says no run was started. Nothing is started: the decision has no variant that starts a run, and once the Interrupted line is written the next check finds the slot settled. Liveness is the run store's: only a live process (`Liveness::Live`) counts; no lock and a stale lock are not live. The caller holds the check lock (#499), so no other check sits between a claim and its run's start.
+
+**The run mapping.** `outcome_of_run(record, liveness, report)` gives the outcome and its reason sentence. It decides nothing about completeness itself: it reads `RunRecord::state` and the client export's complete-run check (`report_export::require_complete_run`), whose refusal carries the ledger's spend limit and outage flags.
+
+| The run | Outcome |
+|---|---|
+| running, a live process | Running |
+| running, no live process (not a recheck left running) | Interrupted |
+| partial, the spend limit stopped it | Stopped at the spend limit |
+| partial, a provider outage stopped it | Failed ("Stopped by a provider outage.") |
+| partial, anything else | Failed ("Did not run to completion.") |
+| every part done, held for the owner's decisions | Waiting for review |
+| complete | Waiting for review |
+
+Partial means the run store's state is incomplete or the check refuses the report; either one wins over the other's "complete". A spend limit stop during an outage is the spend limit stop, because no automatic resume may follow it (#504). An incomplete run with no report at hand is Failed with the run's own reasons. A partial run can never map to a complete outcome: a test crosses every run status, liveness, held and reopened state with every kind of report and checks it; the mapping is mutation tested (docs/MUTATION_TESTING.md).
+
+**Operator only.** The history is never part of a client file. The package is built from the inspection report alone, and `crates/server/src/release_gate/schedule_history_zip_tests.rs` pins that a released client zip holds no history file and no history line, with a planted control that proves the scan finds one (`DATA_HANDLING.md`).
+
+**Smoke test.** Set `CAMERATA_DATA_DIR` to an empty temporary folder, copy the made-up fixture `crates/cli/tests/schedule_history/acme-shop.jsonl` (three slots) into `<dir>/camerata/schedule-history/`, run `camerata schedule history acme-shop`, expect three rows newest first: 2026-11 Catch-up Failed, 2026-10 Monthly Missed, 2026-09 Monthly Released on 2026-09-05, each with its reason.
+
+**Later.** The claim under a file lock and the due decision (#492, which extends this store), the run-due command that writes the lines (#499), the Schedule history view (#419, #500) and the failure report (#504).
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.
@@ -7525,6 +7579,7 @@ JSON files in `dirs::data_dir()/camerata/`:
 | `escalations.json` | `EscalationStore` (`crates/server/src/escalation.rs`) | Routine escalations: a blocked run's reason/options/suggestions, the human↔lead-engineer conversation, status (open/resolved), and the translated resume directive. |
 | `inspections/<project_id>.json` | `InspectionStore` (`crates/server/src/inspections.rs`) | One file per project: every completed inspection as an `InspectionEntry` (id, `InspectionKind` Full or DeltaRetest, the audited refs with commit, branch, origin and default branch, the sealed report with its finding excerpts, the Claude Code sessions its model calls created, the `PackageRecord` of the client package generated from it, and `rule_digest`, the rules it ran with). The durable twin of the in-memory last scan: `AppState::get_last_scan` falls back to the latest entry after a restart, so exports and the review screen never need the source. Written atomically (temp file and rename). |
 | `inspections/rule-snapshots/sha256-<hex>.json` | `InspectionStore::keep_rule_snapshot` (`crates/server/src/inspections/rule_snapshots.rs`) | The rule snapshot of each inspection's run, copied when the inspection is recorded, one file per distinct rule library. Every export and review screen reads its rules from here (section 14). |
+| `schedule-history/<project_id>.jsonl` | `ScheduleHistoryStore` (`crates/server/src/schedule_history.rs`) | One append-only JSON lines file per project (the name through `inspections::file_stem`): one line per event of a scheduled slot (the slot, the trigger, the time, the run id once a run exists, the claim or the outcome and one reason sentence). Lines are only added, each in one write and synced. No in-memory mirror. Operator only, never in a client file (section 6w). Not opened by `AppState` yet: #492 and #499 wire it in. |
 | `source-records.json` | `SourceRecordStore` (`crates/server/src/client_source/records.rs`) | Machine-local proof of source deletion (`DeletionRecord`: what was removed from where and when, byte and file counts, outcome per location, the method sentence, residuals) and re-fetch records. Per-project strictly increasing `seq` decides whether a repo is deleted or fetched back; timestamps are never compared. Never exported with a project. |
 | `scan-cache.json` | `ScanCacheStore` (`crates/server/src/scan_cache.rs`) | Per-project incremental-scan manifest (file fingerprints and the last AI findings). Holds finding excerpts, so source deletion purges the repo's slice (`remove_repo`). |
 

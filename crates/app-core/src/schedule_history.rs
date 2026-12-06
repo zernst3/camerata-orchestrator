@@ -14,7 +14,7 @@
 //!   the owner's "now" is the attended Re-inspect button (#271 judgment call 11).
 //! - Each line records one [`Event`] of a slot: the claim, or an [`Outcome`]. A slot's outcome is
 //!   its latest line ([`latest_line`]). Every line also carries the time, the run id once a run
-//!   exists, and one plain reason sentence.
+//!   exists and one plain reason sentence.
 //!
 //! # The state machine
 //!
@@ -84,8 +84,15 @@ impl MonthSlot {
 
     /// Parse exactly `YYYY-MM`: four digits, a dash, two digits, nothing else.
     pub fn parse(text: &str) -> Result<Self, SlotError> {
-        let _ = text;
-        todo!("MonthSlot::parse")
+        let refused = || SlotError::NotAMonth(text.to_string());
+        let bytes = text.as_bytes();
+        let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
+        if bytes.len() != 7 || bytes[4] != b'-' || !digits(0..4) || !digits(5..7) {
+            return Err(refused());
+        }
+        let year = text[0..4].parse::<u16>().map_err(|_| refused())?;
+        let month = text[5..7].parse::<u8>().map_err(|_| refused())?;
+        Self::new(year, month).map_err(|_| refused())
     }
 
     /// The month of `date`.
@@ -318,19 +325,30 @@ impl Outcome {
     /// True for every outcome but Running: no process is working on the slot's run any more.
     /// "Final for the run".
     pub fn ends_the_run(self) -> bool {
-        todo!("Outcome::ends_the_run")
+        self != Self::Running
     }
 
     /// True for the outcomes nothing may follow: Released, Nothing changed, Not run, Missed,
     /// Skipped and Dismissed. Every claimed slot ends with exactly one of them.
     pub fn closes_the_slot(self) -> bool {
-        todo!("Outcome::closes_the_slot")
+        matches!(
+            self,
+            Self::Released
+                | Self::NothingChanged
+                | Self::NotRun
+                | Self::Missed
+                | Self::Skipped
+                | Self::Dismissed
+        )
     }
 
     /// True for the outcomes that say the run did all its work: Waiting for review, Signed off,
     /// Released and Nothing changed. A partial run never maps to one of these.
     pub fn is_complete(self) -> bool {
-        todo!("Outcome::is_complete")
+        matches!(
+            self,
+            Self::WaitingForReview | Self::SignedOff | Self::Released | Self::NothingChanged
+        )
     }
 }
 
@@ -542,22 +560,70 @@ impl fmt::Display for TransitionRefused {
 impl std::error::Error for TransitionRefused {}
 
 /// The state after `event`, or the refusal when `event` may not follow `from`.
+///
+/// | From | May be followed by |
+/// |---|---|
+/// | Unclaimed | Claimed, Missed |
+/// | Claimed | Running, Nothing changed, Not run, Failed, Interrupted |
+/// | Running | Waiting for review, Nothing changed, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted |
+/// | Waiting for review | Signed off, Dismissed |
+/// | Signed off | Released |
+/// | Paused, Failed, Stopped at the spend limit, Stalled, Interrupted | Running (resume or run again), Skipped |
+/// | Released, Nothing changed, Not run, Missed, Skipped, Dismissed | nothing: they close the slot |
 pub fn transition(from: SlotState, event: Event) -> Result<SlotState, TransitionRefused> {
-    let _ = (from, event);
-    todo!("transition")
+    use Outcome::*;
+    let allowed = match (from, event) {
+        (SlotState::Unclaimed, Event::Claimed | Event::Outcome(Missed)) => true,
+        (SlotState::Unclaimed, Event::Outcome(_)) => false,
+        (SlotState::Claimed | SlotState::Outcome(_), Event::Claimed) => false,
+        (SlotState::Claimed, Event::Outcome(next)) => {
+            matches!(
+                next,
+                Running | NothingChanged | NotRun | Failed | Interrupted
+            )
+        }
+        (SlotState::Outcome(now), Event::Outcome(next)) => match now {
+            Running => matches!(
+                next,
+                WaitingForReview
+                    | NothingChanged
+                    | Paused
+                    | Failed
+                    | StoppedAtSpendLimit
+                    | Stalled
+                    | Interrupted
+            ),
+            WaitingForReview => matches!(next, SignedOff | Dismissed),
+            SignedOff => next == Released,
+            Paused | Failed | StoppedAtSpendLimit | Stalled | Interrupted => {
+                matches!(next, Running | Skipped)
+            }
+            Released | NothingChanged | NotRun | Missed | Skipped | Dismissed => false,
+        },
+    };
+    if allowed {
+        Ok(SlotState::of_event(event))
+    } else {
+        Err(TransitionRefused { from, event })
+    }
 }
 
 /// The latest line of `slot` in `history` (file order): the slot's outcome.
 pub fn latest_line<'a>(history: &'a [HistoryLine], slot: &Slot) -> Option<&'a HistoryLine> {
-    let _ = (history, slot);
-    todo!("latest_line")
+    history.iter().rev().find(|l| l.slot == *slot)
 }
 
 /// The first refused transition among `slot`'s lines, replayed in file order from Unclaimed.
 /// `None` when every line followed the one before.
 pub fn first_refusal(history: &[HistoryLine], slot: &Slot) -> Option<TransitionRefused> {
-    let _ = (history, slot);
-    todo!("first_refusal")
+    let mut state = SlotState::Unclaimed;
+    for line in history.iter().filter(|l| l.slot == *slot) {
+        match transition(state, line.event) {
+            Ok(next) => state = next,
+            Err(refused) => return Some(refused),
+        }
+    }
+    None
 }
 
 // ── The interrupted rule ─────────────────────────────────────────────────────────────────────
@@ -597,9 +663,48 @@ pub fn check_claim(
     run_liveness: impl Fn(&RunId) -> RunLiveness,
     now: HistoryTime,
 ) -> ClaimCheck {
-    let _ = (history, slot, now);
-    let _ = &run_liveness;
-    todo!("check_claim")
+    let Some(latest) = latest_line(history, slot) else {
+        return ClaimCheck::NotClaimed;
+    };
+    // Only an in-flight line (the claim or Running) can be cut off; every other line already
+    // ended the run.
+    if let Event::Outcome(o) = latest.event {
+        if o.ends_the_run() {
+            return ClaimCheck::Settled(o);
+        }
+    }
+    let run = newest_run_id(history, slot);
+    let live = run
+        .as_ref()
+        .is_some_and(|id| run_liveness(id) == RunLiveness::Live);
+    if live {
+        return ClaimCheck::InFlight;
+    }
+    let reason = if run.is_some() {
+        INTERRUPTED_RUN
+    } else {
+        INTERRUPTED_BEFORE_RUN
+    };
+    ClaimCheck::Interrupted {
+        line: HistoryLine {
+            slot: slot.clone(),
+            trigger: latest.trigger,
+            at: now,
+            run_id: run.clone(),
+            event: Event::Outcome(Outcome::Interrupted),
+            reason: reason.to_string(),
+        },
+        resume: run,
+    }
+}
+
+/// The newest run id among `slot`'s lines.
+fn newest_run_id(history: &[HistoryLine], slot: &Slot) -> Option<RunId> {
+    history
+        .iter()
+        .rev()
+        .filter(|l| l.slot == *slot)
+        .find_map(|l| l.run_id.clone())
 }
 
 /// The reason sentence of an Interrupted line whose claim had no run yet.
@@ -637,8 +742,33 @@ pub struct SlotRow {
 /// reversed: the file is append-only, so its order is the order things happened, whatever the
 /// clock said.
 pub fn rows(history: &[HistoryLine]) -> Vec<SlotRow> {
-    let _ = history;
-    todo!("rows")
+    let mut slots: Vec<&Slot> = Vec::new();
+    for line in history {
+        if !slots.contains(&&line.slot) {
+            slots.push(&line.slot);
+        }
+    }
+    slots
+        .into_iter()
+        .rev()
+        .filter_map(|slot| {
+            let latest = latest_line(history, slot)?;
+            let mine = || history.iter().filter(move |l| l.slot == *slot);
+            Some(SlotRow {
+                slot: slot.clone(),
+                trigger: latest.trigger,
+                claimed_at: mine().find(|l| l.event == Event::Claimed).map(|l| l.at),
+                latest: latest.event,
+                reason: latest.reason.clone(),
+                released_on: mine()
+                    .rev()
+                    .find(|l| l.event == Event::Outcome(Outcome::Released))
+                    .map(|l| l.at.date()),
+                run_id: newest_run_id(history, slot),
+                refused: first_refusal(history, slot),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

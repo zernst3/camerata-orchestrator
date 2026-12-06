@@ -143,7 +143,11 @@ fn a_spend_limit_stop_maps_to_stopped_at_the_spend_limit() {
     let r = incomplete("the spend limit stopped the run");
     let got = outcome_of_run(&r, Liveness::None, Some(&spend_limit_report()));
     assert_eq!(got.outcome, Outcome::StoppedAtSpendLimit);
-    assert!(got.reason.starts_with("Stopped at the spend limit."), "{}", got.reason);
+    assert!(
+        got.reason.starts_with("Stopped at the spend limit."),
+        "{}",
+        got.reason
+    );
     assert!(!got.outcome.is_complete());
 }
 
@@ -152,7 +156,11 @@ fn an_outage_maps_to_failed() {
     let r = incomplete("the run stopped because the provider was unreachable");
     let got = outcome_of_run(&r, Liveness::None, Some(&outage_report()));
     assert_eq!(got.outcome, Outcome::Failed);
-    assert!(got.reason.starts_with("Stopped by a provider outage."), "{}", got.reason);
+    assert!(
+        got.reason.starts_with("Stopped by a provider outage."),
+        "{}",
+        got.reason
+    );
 }
 
 #[test]
@@ -160,7 +168,11 @@ fn a_failed_part_maps_to_failed() {
     let r = incomplete("1 part failed");
     let got = outcome_of_run(&r, Liveness::None, Some(&failed_part_report()));
     assert_eq!(got.outcome, Outcome::Failed);
-    assert!(got.reason.starts_with("Did not run to completion."), "{}", got.reason);
+    assert!(
+        got.reason.starts_with("Did not run to completion."),
+        "{}",
+        got.reason
+    );
     assert!(got.reason.contains("1 part failed"), "{}", got.reason);
 }
 
@@ -169,16 +181,18 @@ fn a_spend_limit_stop_during_an_outage_is_the_spend_limit_stop() {
     // Both stops on one report: the spend limit wins, because no automatic resume may follow it
     // (#504).
     let mut report = spend_limit_report();
-    report.ledger.record_outage(crate::run_health::OutageRecord {
-        trigger: crate::run_health::OutageTrigger {
-            class: FailureClass::OutageStop,
-            detail: "provider unreachable".to_string(),
-            at: "2026-11-03T09:30:00Z".to_string(),
-        },
-        not_run_passes: Vec::new(),
-        not_run_stages: Vec::new(),
-        repos_not_finished: Vec::new(),
-    });
+    report
+        .ledger
+        .record_outage(crate::run_health::OutageRecord {
+            trigger: crate::run_health::OutageTrigger {
+                class: FailureClass::OutageStop,
+                detail: "provider unreachable".to_string(),
+                at: "2026-11-03T09:30:00Z".to_string(),
+            },
+            not_run_passes: Vec::new(),
+            not_run_stages: Vec::new(),
+            repos_not_finished: Vec::new(),
+        });
     assert_eq!(
         mapped(&incomplete("stopped"), Liveness::None, Some(&report)),
         Outcome::StoppedAtSpendLimit
@@ -187,9 +201,16 @@ fn a_spend_limit_stop_during_an_outage_is_the_spend_limit_stop() {
 
 #[test]
 fn a_complete_run_is_a_draft_waiting_for_review() {
-    let got = outcome_of_run(&record(RunStatus::Complete), Liveness::None, Some(&clean_report()));
+    let got = outcome_of_run(
+        &record(RunStatus::Complete),
+        Liveness::None,
+        Some(&clean_report()),
+    );
     assert_eq!(got.outcome, Outcome::WaitingForReview);
-    assert_eq!(got.reason, "The run completed. Its draft is waiting for your review.");
+    assert_eq!(
+        got.reason,
+        "The run completed. Its draft is waiting for your review."
+    );
     assert_eq!(
         mapped(&record(RunStatus::Complete), Liveness::None, None),
         Outcome::WaitingForReview,
@@ -263,14 +284,22 @@ fn a_run_called_complete_whose_report_is_partial_is_never_complete() {
     // The run store and the report disagree (a report from another attempt, a hand edit): the
     // partial side wins.
     for (name, report, want) in [
-        ("spend limit", spend_limit_report(), Outcome::StoppedAtSpendLimit),
+        (
+            "spend limit",
+            spend_limit_report(),
+            Outcome::StoppedAtSpendLimit,
+        ),
         ("outage", outage_report(), Outcome::Failed),
         ("failed part", failed_part_report(), Outcome::Failed),
     ] {
         for status in [RunStatus::Complete, RunStatus::Incomplete] {
             let mut r = record(status);
             r.export_held = status == RunStatus::Incomplete;
-            assert_eq!(mapped(&r, Liveness::None, Some(&report)), want, "{name} {status:?}");
+            assert_eq!(
+                mapped(&r, Liveness::None, Some(&report)),
+                want,
+                "{name} {status:?}"
+            );
         }
     }
 }
@@ -278,7 +307,7 @@ fn a_run_called_complete_whose_report_is_partial_is_never_complete() {
 #[test]
 fn a_ledger_stop_flag_alone_is_never_complete() {
     // The ledger says the spend limit stopped the run but no stopped part reached the report's
-    // list: the flag behind the check still makes it partial.
+    // list of failed parts: the flag behind the check still makes it partial.
     let mut capped = clean_report();
     capped
         .ledger
@@ -286,7 +315,7 @@ fn a_ledger_stop_flag_alone_is_never_complete() {
             repos_not_finished: vec!["acme/shop".to_string()],
             ..Default::default()
         });
-    assert!(capped.incomplete_reasons().is_empty());
+    assert!(capped.failed_passes.is_empty());
     assert_eq!(
         mapped(&record(RunStatus::Complete), Liveness::None, Some(&capped)),
         Outcome::StoppedAtSpendLimit
@@ -323,7 +352,11 @@ fn a_partial_run_never_maps_to_a_complete_outcome() {
         ("failed part", Some(failed_part_report())),
     ];
     let mut records = Vec::new();
-    for status in [RunStatus::Running, RunStatus::Complete, RunStatus::Incomplete] {
+    for status in [
+        RunStatus::Running,
+        RunStatus::Complete,
+        RunStatus::Incomplete,
+    ] {
         for held in [false, true] {
             for reopened in [
                 None,
@@ -407,7 +440,12 @@ async fn appended_lines_read_back_and_show_newest_first() {
     let written = vec![
         line("2026-09", Event::Claimed, 1, "Claimed."),
         line("2026-09", Event::Outcome(Outcome::Running), 1, "Started."),
-        line("2026-10", Event::Outcome(Outcome::Missed), 2, "No check ran."),
+        line(
+            "2026-10",
+            Event::Outcome(Outcome::Missed),
+            2,
+            "No check ran.",
+        ),
         line("2026-11", Event::Claimed, 3, "Claimed."),
     ];
     for l in &written {
@@ -441,11 +479,17 @@ async fn an_append_never_rewrites_what_is_there() {
         .unwrap();
     let before = std::fs::read(store.file_for("p")).unwrap();
     store
-        .append("p", &line("2026-11", Event::Outcome(Outcome::NotRun), 3, "Refused."))
+        .append(
+            "p",
+            &line("2026-11", Event::Outcome(Outcome::NotRun), 3, "Refused."),
+        )
         .await
         .unwrap();
     let after = std::fs::read(store.file_for("p")).unwrap();
-    assert!(after.starts_with(&before), "the earlier bytes are untouched");
+    assert!(
+        after.starts_with(&before),
+        "the earlier bytes are untouched"
+    );
 }
 
 #[tokio::test]
@@ -463,7 +507,10 @@ async fn a_torn_last_line_is_reported_and_earlier_lines_kept() {
 
     let read = store.read("p").await.unwrap();
     assert_eq!(read.lines, vec![first.clone(), second.clone()]);
-    let torn = read.torn_last_line.clone().expect("the cut line is reported");
+    let torn = read
+        .torn_last_line
+        .clone()
+        .expect("the cut line is reported");
     assert_eq!(torn.line_number, 3);
     assert!(read.unreadable.is_empty());
     assert!(!read.is_clean());
@@ -476,7 +523,10 @@ async fn a_torn_last_line_is_reported_and_earlier_lines_kept() {
     assert_eq!(read.lines, vec![first, second, third]);
     assert_eq!(read.torn_last_line, None);
     assert_eq!(
-        read.unreadable.iter().map(|u| u.line_number).collect::<Vec<_>>(),
+        read.unreadable
+            .iter()
+            .map(|u| u.line_number)
+            .collect::<Vec<_>>(),
         vec![3]
     );
 }
@@ -491,9 +541,16 @@ fn parsing_keeps_every_line_that_reads_and_reports_the_rest() {
 
     let text = format!("{good}\nnot json\n\n{good}\n{{\"slot\":");
     let read = parse_history(text.as_bytes());
-    assert_eq!(read.lines.len(), 2, "blank lines are skipped, good lines kept");
     assert_eq!(
-        read.unreadable.iter().map(|u| u.line_number).collect::<Vec<_>>(),
+        read.lines.len(),
+        2,
+        "blank lines are skipped, good lines kept"
+    );
+    assert_eq!(
+        read.unreadable
+            .iter()
+            .map(|u| u.line_number)
+            .collect::<Vec<_>>(),
         vec![2]
     );
     assert_eq!(read.torn_last_line.map(|t| t.line_number), Some(5));
@@ -505,7 +562,11 @@ fn parsing_keeps_every_line_that_reads_and_reports_the_rest() {
 
     assert_eq!(parse_history(b""), ReadHistory::default());
     let read = parse_history(b"\xff\xfe\n");
-    assert_eq!(read.unreadable.len(), 1, "bytes that are not text are one unreadable line");
+    assert_eq!(
+        read.unreadable.len(),
+        1,
+        "bytes that are not text are one unreadable line"
+    );
 }
 
 #[tokio::test]
