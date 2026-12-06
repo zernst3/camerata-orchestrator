@@ -456,7 +456,8 @@ fn extract_version_token(output: &str) -> Option<String> {
 
 // ─── tests (ORCH-NEW-PATH-TESTS-1) ───────────────────────────────────────────
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod probe_deadline_tests;
 
 #[cfg(test)]

@@ -1120,5 +1120,6 @@ async fn publish_eslint_generation(tooling: &Path, id: &str) -> std::io::Result<
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod probe_deadline_tests;

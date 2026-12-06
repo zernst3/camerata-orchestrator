@@ -55,7 +55,8 @@ mod integrity_tests;
 mod layer2_ruff_tests;
 #[cfg(test)]
 mod notices_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod probe_deadline_tests;
 #[cfg(test)]
 mod tests;
