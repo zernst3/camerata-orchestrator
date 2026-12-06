@@ -365,7 +365,7 @@ pub fn is_overloaded(e: &anyhow::Error) -> bool {
 
 fn text_says_overloaded(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower.contains("overloaded") || mentions_code(&lower, "529")
+    lower.contains("overloaded") || mentions_status(&lower, &["529"])
 }
 
 /// The text the provider put in an error response body: `(error type, message)`.
@@ -484,20 +484,23 @@ pub fn without_urls(text: &str) -> String {
 
 /// Whether `text` carries `code` as a whole number outside every URL: no ASCII digit right before
 /// or after it. A port (`:40311`), a request id or a byte count that merely contains the digits
-/// is not a status. Case is the caller's business (the digits have none).
+/// is not a status. Case is the caller's business (the digits have none). The classifiers read
+/// a status with [`mentions_status`], which also asks for the status position: a request id or
+/// a byte count that equals a status is a whole number too.
 pub fn mentions_code(text: &str, code: &str) -> bool {
-    mentions_whole_number(&without_urls(text), code)
+    whole_number_at(&without_urls(text), code).next().is_some()
 }
 
-fn mentions_whole_number(text: &str, code: &str) -> bool {
+/// Where `code` stands as a whole number in `text`: no digit right before or after it, and not
+/// a decimal ("took 1.403s", "403.5") or a measured count ("after 401 ms").
+fn whole_number_at<'a>(text: &'a str, code: &'a str) -> impl Iterator<Item = usize> + 'a {
     let bytes = text.as_bytes();
-    text.match_indices(code).any(|(i, _)| {
+    text.match_indices(code).map(|(i, _)| i).filter(move |&i| {
         let before = i.checked_sub(1).map(|j| bytes[j]);
         let after = bytes.get(i + code.len()).copied();
         if before.is_some_and(|b| b.is_ascii_digit()) || after.is_some_and(|b| b.is_ascii_digit()) {
             return false;
         }
-        // A decimal ("took 1.403s", "403.5") or a measured count ("after 401 ms") is not a status.
         let digit_at =
             |j: Option<usize>| j.and_then(|j| bytes.get(j)).is_some_and(u8::is_ascii_digit);
         if before == Some(b'.') && digit_at(i.checked_sub(2)) {
@@ -516,37 +519,66 @@ fn mentions_whole_number(text: &str, code: &str) -> bool {
     })
 }
 
-/// Whether `lower` carries one of `codes` as an HTTP status: after "http", "status" or "error",
-/// or followed by a reason phrase. A bare number in the text (a token count, an id) does not count.
-fn mentions_status(lower: &str, codes: &[&str]) -> bool {
-    let lower = &without_urls(lower);
-    const PREFIXES: [&str; 6] = [
-        "http ",
-        "status ",
-        "status: ",
-        "status code ",
-        "error: ",
-        "error ",
-    ];
-    const PHRASES: [&str; 8] = [
-        " internal",
-        " too many",
-        " bad gateway",
-        " service unavailable",
-        " gateway timeout",
-        " overloaded",
-        " server error",
-        " rate limit",
-    ];
-    codes.iter().any(|c| {
-        // The digits sit at one end of each needle, so the digit check on the whole needle
-        // is the check on the code itself; the other end is a letter or a space.
-        PREFIXES
-            .iter()
-            .any(|p| mentions_whole_number(lower, &format!("{p}{c}")))
-            || PHRASES
-                .iter()
-                .any(|p| mentions_whole_number(lower, &format!("{c}{p}")))
+/// Words that put the number right after them in the status position.
+const STATUS_PREFIXES: [&str; 17] = [
+    "http ",
+    "http/1.0 ",
+    "http/1.1 ",
+    "http/2 ",
+    "status ",
+    "status: ",
+    "status=",
+    "status code ",
+    "status code: ",
+    "error ",
+    "error: ",
+    "error code ",
+    "error code: ",
+    "\"status\":",
+    "\"status\": ",
+    "\"code\":",
+    "\"code\": ",
+];
+
+/// Reason phrases that put the number right before them in the status position.
+const STATUS_PHRASES: [&str; 12] = [
+    " unauthorized",
+    " forbidden",
+    " payment required",
+    " request timeout",
+    " too many",
+    " internal",
+    " bad gateway",
+    " service unavailable",
+    " gateway timeout",
+    " overloaded",
+    " server error",
+    " rate limit",
+];
+
+/// Whether `lower` (lowercase text) carries one of `codes` as an HTTP status: a whole number,
+/// outside every URL, in the status position. That is right after "HTTP", "status" or "error"
+/// (or a JSON `"status"` or `"code"` key), right before a reason phrase ("403 forbidden") or as
+/// a whole colon-separated part of the message ("403: ...", "...: 503"). A port, a request id or
+/// a byte count holding the digits (`:40379`, "request id 403", "read 429 bytes") is not one
+/// (#732, #684). Where the error carries the typed status, read that instead.
+pub(crate) fn mentions_status(lower: &str, codes: &[&str]) -> bool {
+    let text = without_urls(lower);
+    codes.iter().any(|code| {
+        whole_number_at(&text, code).any(|i| {
+            let head = &text[..i];
+            let tail = &text[i + code.len()..];
+            let after_label = STATUS_PREFIXES.iter().any(|p| head.ends_with(p));
+            let before_phrase = STATUS_PHRASES.iter().any(|p| {
+                tail.strip_prefix(p)
+                    .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphanumeric()))
+            });
+            let head = head.trim_end_matches(' ');
+            let tail = tail.trim_start_matches(' ');
+            let whole_part = (head.is_empty() || head.ends_with(':'))
+                && (tail.is_empty() || tail.starts_with(':'));
+            after_label || before_phrase || whole_part
+        })
     })
 }
 
