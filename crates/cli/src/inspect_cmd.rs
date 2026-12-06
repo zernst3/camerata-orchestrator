@@ -2150,18 +2150,22 @@ async fn run_inspect_pipeline_as(
     let rules = match camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&report)
         .and_then(|()| {
             store.as_ref().map_or_else(
-        || {
-            if args.client_engagement {
-                Err(
-                    camerata_server::run_store::rule_snapshot::SnapshotRefusal::new(
-                        None,
-                        camerata_server::run_store::rule_snapshot::RefusalKind::NoRun,
-                    ),
-                )
-            } else {
-                snapshot_beside_ledger(&ledger_file, corpus.as_ref(), &engine_pin.corpus_version)
-            }
-        },
+                || {
+                    if args.client_engagement {
+                        Err(
+                            camerata_server::run_store::rule_snapshot::SnapshotRefusal::new(
+                                None,
+                                camerata_server::run_store::rule_snapshot::RefusalKind::NoRun,
+                            ),
+                        )
+                    } else {
+                        snapshot_beside_ledger(
+                            &ledger_file,
+                            corpus.as_ref(),
+                            &engine_pin.corpus_version,
+                        )
+                    }
+                },
                 |s| camerata_server::run_store::rule_snapshot::read_run_dir(s.dir()),
             )
         }) {

@@ -138,9 +138,29 @@ async fn inspect(corpus_dir: &std::path::Path) -> Inspected {
 /// What a refusal must say: the file (or, for a missing corpus, the folder) by its path.
 fn names(message: &str, kind: Corpus, corpus_dir: &std::path::Path) -> bool {
     match kind {
-        Corpus::OneFileBroken => message.contains(&corpus_dir.join(BROKEN_FILE).display().to_string()),
+        Corpus::OneFileBroken => {
+            message.contains(&corpus_dir.join(BROKEN_FILE).display().to_string())
+        }
         Corpus::Missing => message.contains(&corpus_dir.display().to_string()),
     }
+}
+
+/// A group decision on the rule group `group`.
+fn group_decision(group: &str) -> serde_json::Value {
+    serde_json::to_value(NewDecisionReq {
+        ruling_scope: None,
+        scope: Scope::Node(group.to_string()),
+        key: String::new(),
+        state: DecisionState::Confirmed,
+        reason: "real".to_string(),
+        decided_by: "reviewer".to_string(),
+        decided_at: String::new(),
+        needed_me: None,
+        sample_verdict: None,
+        except: Vec::new(),
+        run_id: String::new(),
+    })
+    .unwrap()
 }
 
 async fn send(
@@ -273,21 +293,7 @@ async fn the_decision_route_is_refused(kind: Corpus) {
         &app,
         "POST",
         &format!("/api/projects/{}/decisions", fx.project),
-        Some(
-            serde_json::to_value(NewDecisionReq {
-                ruling_scope: None,
-                scope: Scope::Node(fx.group.clone()),
-                key: String::new(),
-                state: DecisionState::Confirmed,
-                reason: "real".to_string(),
-                decided_by: "reviewer".to_string(),
-                needed_me: None,
-                sample_verdict: None,
-                except: Vec::new(),
-                run_id: String::new(),
-            })
-            .unwrap(),
-        ),
+        Some(group_decision(&fx.group)),
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
@@ -328,9 +334,7 @@ async fn a_corpus_that_loaded_in_full_refuses_nothing() {
     .unwrap();
     let fx = inspect(&dir).await;
     assert!(camerata_server::unloaded_rule_files(&fx.report).is_empty());
-    assert!(
-        camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&fx.report).is_ok()
-    );
+    assert!(camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&fx.report).is_ok());
 
     // The gate's assembly goes past the rule check (whatever stops it later, it is not that).
     let mut options = camerata_server::report_export::ReportOptions::default();
@@ -340,12 +344,9 @@ async fn a_corpus_that_loaded_in_full_refuses_nothing() {
         &sealed,
         &std::collections::HashMap::new(),
     );
-    if let Err(error) = camerata_server::release_gate::build_product_package(
-        &reviewed,
-        fx.rules.as_ref(),
-        &options,
-    )
-    .await
+    if let Err(error) =
+        camerata_server::release_gate::build_product_package(&reviewed, fx.rules.as_ref(), &options)
+            .await
     {
         assert!(
             error
@@ -378,21 +379,7 @@ async fn a_corpus_that_loaded_in_full_refuses_nothing() {
         &app,
         "POST",
         &format!("/api/projects/{}/decisions", fx.project),
-        Some(
-            serde_json::to_value(NewDecisionReq {
-                ruling_scope: None,
-                scope: Scope::Node(fx.group.clone()),
-                key: String::new(),
-                state: DecisionState::Confirmed,
-                reason: "real".to_string(),
-                decided_by: "reviewer".to_string(),
-                needed_me: None,
-                sample_verdict: None,
-                except: Vec::new(),
-                run_id: String::new(),
-            })
-            .unwrap(),
-        ),
+        Some(group_decision(&fx.group)),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -404,14 +391,21 @@ async fn a_corpus_that_loaded_in_full_refuses_nothing() {
 #[tokio::test]
 async fn every_file_that_did_not_load_is_named_once() {
     let (_root, dir) = corpus(Corpus::OneFileBroken);
-    std::fs::write(dir.join("made-up/made-up-other-1.toml"), "id = \"MADE-UP-OTHER-1\n").unwrap();
+    std::fs::write(
+        dir.join("made-up/made-up-other-1.toml"),
+        "id = \"MADE-UP-OTHER-1\n",
+    )
+    .unwrap();
     let (_, failures) = camerata_server::load_corpus_for_scan(&dir).await;
     let mut report = ScanReport::gated(&["acme/app".to_string()]);
     camerata_server::record_corpus_load_failures(&mut report, &failures);
     // The same failure recorded twice (a resumed run records again) is still one file.
     camerata_server::record_corpus_load_failures(&mut report, &failures);
     let broken = dir.join(BROKEN_FILE).display().to_string();
-    let other = dir.join("made-up/made-up-other-1.toml").display().to_string();
+    let other = dir
+        .join("made-up/made-up-other-1.toml")
+        .display()
+        .to_string();
     assert_eq!(
         camerata_server::unloaded_rule_files(&report),
         vec![other.clone(), broken.clone()]
@@ -420,10 +414,15 @@ async fn every_file_that_did_not_load_is_named_once() {
         camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&report).unwrap_err();
     let message = refusal.to_string();
     assert!(
-        message.contains(&format!("{other} and {broken} were missing or could not be parsed")),
+        message.contains(&format!(
+            "{other} and {broken} were missing or could not be parsed"
+        )),
         "{message}"
     );
-    assert!(message.contains("The rules in them did not run"), "{message}");
+    assert!(
+        message.contains("The rules in them did not run"),
+        "{message}"
+    );
 }
 
 /// One file reads in the singular, and a missing folder is named as the folder.
@@ -438,7 +437,9 @@ async fn one_file_and_a_missing_folder_read_plainly() {
         .to_string();
     let broken = dir.join(BROKEN_FILE).display().to_string();
     assert!(
-        message.contains(&format!(": {broken} was missing or could not be parsed. The rules in it did not run")),
+        message.contains(&format!(
+            ": {broken} was missing or could not be parsed. The rules in it did not run"
+        )),
         "{message}"
     );
 
@@ -458,7 +459,9 @@ async fn one_file_and_a_missing_folder_read_plainly() {
 #[test]
 fn a_ledger_record_without_its_note_still_refuses() {
     let mut report = ScanReport::gated(&["acme/app".to_string()]);
-    report.ledger.record_corpus_load_failure("MADE-UP-LEDGER-ONLY-1");
+    report
+        .ledger
+        .record_corpus_load_failure("MADE-UP-LEDGER-ONLY-1");
     assert_eq!(
         camerata_server::unloaded_rule_files(&report),
         vec!["the rule file of MADE-UP-LEDGER-ONLY-1".to_string()]
@@ -472,19 +475,23 @@ fn a_ledger_record_without_its_note_still_refuses() {
 #[test]
 fn a_note_in_other_words_is_named_whole() {
     let mut report = ScanReport::gated(&["acme/app".to_string()]);
-    report.coverage_notes.push(camerata_server::onboard::CoverageNote {
-        tool_failed: false,
-        repo: None,
-        tool: camerata_server::RULE_CORPUS_COVERAGE_TOOL.to_string(),
-        message: "x.toml was unreadable".to_string(),
-    });
+    report
+        .coverage_notes
+        .push(camerata_server::onboard::CoverageNote {
+            tool_failed: false,
+            repo: None,
+            tool: camerata_server::RULE_CORPUS_COVERAGE_TOOL.to_string(),
+            message: "x.toml was unreadable".to_string(),
+        });
     // A note of another tool is not a rule corpus failure.
-    report.coverage_notes.push(camerata_server::onboard::CoverageNote {
-        tool_failed: true,
-        repo: None,
-        tool: "made-up-tool".to_string(),
-        message: "y.toml did not parse, so rule Y-1 was not loaded".to_string(),
-    });
+    report
+        .coverage_notes
+        .push(camerata_server::onboard::CoverageNote {
+            tool_failed: true,
+            repo: None,
+            tool: "made-up-tool".to_string(),
+            message: "y.toml did not parse, so rule Y-1 was not loaded".to_string(),
+        });
     assert_eq!(
         camerata_server::unloaded_rule_files(&report),
         vec!["x.toml was unreadable".to_string()]
