@@ -35,10 +35,19 @@ cannot do (macOS signing, the visual and click checks, deny) plus fmt, and, on t
 since the last push, clippy, nextest and `cargo test --doc`. Every change is pushed to a
 throwaway branch first, and the gate pushes the real branch only when CI is green for that exact
 commit. The full size rehearsal (an `#[ignore]`d wall time harness) stays in the local gate: run on a
-GitHub runner from the test archive it failed (its spend limit assertion), so it is not a CI job yet.
-There are two full size rehearsals, the command line's (`scan_rehearsal_e2e`) and the app's routes
-(`app_rehearsal_e2e`, which also checks its export against the command line's); each runs alone as
-`RUSTFLAGS="-D warnings" cargo test -p camerata --locked --test <file> -- --ignored --exact <test name>`.
+GitHub runner from the test archive it failed (its spend limit assertion, #631), so it is not a CI
+job yet. There are two full size rehearsals, the command line's (`scan_rehearsal_e2e`) and the
+app's routes (`app_rehearsal_e2e`, which also checks its export against the command line's); each
+runs alone.
+
+Every wall time ignore is run by a named step of the local gate, and the step's commands are the
+`gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
+`full-size-rehearsal` (the two rehearsals), `30000-row-export` (the 30,000-row workbook and PDF
+export) and `compiled-pdf-key-check` (a key printed only in a compiled PDF is refused). The gate
+runs each command with `RUSTFLAGS="-D warnings"`, as it runs its other cargo steps. The
+allowlist check (`cargo test -p camerata-test-env --test ignore_allowlist`, also the CI job
+`ignores`) refuses a wall time row whose step is missing or does not run the test with
+`--ignored`; see [CONTRIBUTING.md](../CONTRIBUTING.md#ignored-tests).
 
 For the crates you touched, locally:
 `CARGO_BUILD_JOBS=3 CAMERATA_NO_KEYCHAIN=1 cargo nextest run -p <crate> --locked --no-fail-fast -j 4`,
