@@ -60,5 +60,9 @@ tree-sitter-highlight = "0.25"
 tree-sitter-rust = "0.24"
 
 [dev-dependencies]
+# The model call-site tests (#458) decide whether a sample repo arms the `ai-app` domain with the
+# same detection stack detection runs (`ai_signals`), so the "no AI library, no inventory" case
+# tests the real gate. A leaf crate with no camerata dependency.
+camerata-ai-detect = { path = "../ai-detect" }
 # subprocess streaming tests (spawn sh to emit lines and verify heartbeat fires).
 tempfile = "3"

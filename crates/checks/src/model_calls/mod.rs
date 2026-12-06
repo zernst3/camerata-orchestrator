@@ -1,0 +1,268 @@
+//! The model call-site extractor (#458): every call to a model SDK in a repository's
+//! JavaScript, TypeScript and Python code, with the model id when the code states it.
+//!
+//! It answers the first question of any AI due diligence, "which models does this product
+//! call", from the code alone. Deterministic: no model, no network, no clock. It builds the AI
+//! surface map's call sites ([`AiInventory`], #457) and fills, for each one, the library, the
+//! provider, the operation and the model id. Every other section stays "not extracted" for the
+//! stories that fill it (#459 to #461, #724).
+//!
+//! # What it reads
+//!
+//! The syntax tree of each file (the tree-sitter grammars the highlighter and the extractor
+//! layer already use), so a comment or a string that mentions an SDK is never a call. A call is
+//! recognized from the one table of SDK shapes in [`table`]:
+//!
+//! - a method on a client the same file constructs (`const client = new OpenAI()`, then
+//!   `client.chat.completions.create(...)`), on an inline construction, or on a module that is
+//!   itself a client (Python `openai.chat.completions.create`);
+//! - a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`,
+//!   `generateText({ model: openai("...") })`, `GenerativeModel("...")`);
+//! - a method whose path is a table method but whose client is made in another file
+//!   (`import { openai } from "./lib/openai"`), when the call names a model. The entry names the
+//!   library by the call's shape and says the provider is not determined, because imports are
+//!   not followed.
+//!
+//! Test code ([`crate::extract::paths::is_test_path`]) and vendored or built code are not read.
+//!
+//! # The model id
+//!
+//! Exactly one of ([`ModelId`]): a string literal at the call; a module-level constant (or a
+//! property of a module-level constant object) in the same file, resolved to its literal, with
+//! the constant's name; the default of an environment lookup (`process.env.X ?? "..."`,
+//! `os.getenv("X", "...")`) with the variable's name; or not determined with the reason (a
+//! function parameter, an import from another file, an environment variable with no default, no
+//! model named at all). Imports are never followed into another file: a model id defined in
+//! another module is not determined (the default on #458's open question). A literal longer than
+//! [`MAX_MODEL_ID_CHARS`] or shaped like a key or token is never copied.
+//!
+//! # Gate and absence
+//!
+//! It runs only when the `ai-app` domain is armed ([`AiAppDomain`]): the caller passes the
+//! decision stack detection made (#370). A repository the domain is not armed on has no
+//! inventory at all (`None`), not an empty one. An armed repository with no call site has an
+//! empty map.
+//!
+//! # Fail closed
+//!
+//! A file it cannot read (nested too deeply to walk safely, or a path that cannot be made
+//! repository-relative) is never silently dropped: [`ModelCallInventory::unread`] names it with
+//! the reason, for the coverage statement (#725).
+
+mod ecma;
+mod ecma_values;
+mod python;
+mod python_values;
+mod resolve;
+mod scoped;
+pub mod table;
+
+#[cfg(test)]
+mod tests;
+
+use crate::ai_app::inventory::{
+    AiInventory, CallSite, Fact, Found, Language, Location, ModelId, Operation, Reason, RepoPath,
+    Scope,
+};
+use crate::ai_app::registry::AiExtractor;
+use crate::arch_checker::RepoView;
+use crate::extract::paths::is_test_path;
+
+pub use resolve::MAX_MODEL_ID_CHARS;
+
+/// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor
+/// does not decide this itself: the caller passes the decision the inspection already made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiAppDomain {
+    Armed,
+    NotArmed,
+}
+
+/// What the extractor produced for one repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelCallInventory {
+    /// The map with its call sites. The sections other stories fill are not extracted yet.
+    pub map: AiInventory,
+    /// Files that may hold a model call but could not be read, with the reason, sorted by path.
+    pub unread: Vec<UnreadFile>,
+}
+
+/// A source file the extractor could not read.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnreadFile {
+    pub file: String,
+    pub reason: Reason,
+}
+
+/// The model call sites of `repo`, or `None` when the `ai-app` domain is not armed on it.
+pub fn model_call_inventory(
+    repo: &RepoView<'_>,
+    domain: AiAppDomain,
+) -> Option<ModelCallInventory> {
+    if domain == AiAppDomain::NotArmed {
+        return None;
+    }
+    let (call_sites, mut unread) = locate(repo);
+    unread.sort();
+    let map = AiInventory::build(Found {
+        call_sites,
+        vector_stores: Vec::new(),
+    });
+    Some(ModelCallInventory { map, unread })
+}
+
+/// The extractor in the AI map's registry shape ([`AiExtractor`]). Its slot is
+/// `ai_app::extractors::call_sites`; the registry cannot carry unread files, so a caller that
+/// needs them uses [`model_call_inventory`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ModelCallExtractor;
+
+impl AiExtractor for ModelCallExtractor {
+    fn locate(&self, repo: &RepoView<'_>, found: &mut Found) {
+        let (call_sites, _unread) = locate(repo);
+        found.call_sites.extend(call_sites);
+    }
+}
+
+/// One call the language walkers recognized, before it becomes a [`CallSite`].
+#[derive(Debug, Clone)]
+pub(crate) struct Recognized {
+    /// 1-based line and byte column of the call.
+    pub line: u32,
+    pub column: u32,
+    pub scope: Scope,
+    pub library: String,
+    pub provider: Fact<String>,
+    pub operation: Fact<Operation>,
+    pub model: ModelId,
+}
+
+/// Every call site in the repository, and the files that could not be read. Files are read in
+/// parallel; the map's build sorts the result, so the order never reaches the output.
+fn locate(repo: &RepoView<'_>) -> (Vec<CallSite>, Vec<UnreadFile>) {
+    let files: Vec<&(String, String)> = repo
+        .files
+        .iter()
+        .filter(|(path, _)| source_language(path).is_some() && !skipped(path))
+        .collect();
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    let chunk = files.len().div_ceil(workers).max(1);
+    let results: Vec<(Vec<CallSite>, Vec<UnreadFile>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = files
+            .chunks(chunk)
+            .map(|part| (part, scope.spawn(move || read_files(part))))
+            .collect();
+        handles
+            .into_iter()
+            .map(|(part, handle)| handle.join().unwrap_or_else(|_| stopped(part)))
+            .collect()
+    });
+    let mut sites = Vec::new();
+    let mut unread = Vec::new();
+    for (s, u) in results {
+        sites.extend(s);
+        unread.extend(u);
+    }
+    (sites, unread)
+}
+
+/// A group of files whose reader stopped unexpectedly: every file in it is named unread, so a
+/// fault never turns into a silently missing call site.
+fn stopped(files: &[&(String, String)]) -> (Vec<CallSite>, Vec<UnreadFile>) {
+    let unread = files
+        .iter()
+        .map(|(path, _)| UnreadFile {
+            file: path.clone(),
+            reason: resolve::because(
+                "the extractor stopped unexpectedly while reading this file's group, so its model \
+                 calls were not extracted",
+            ),
+        })
+        .collect();
+    (Vec::new(), unread)
+}
+
+fn read_files(files: &[&(String, String)]) -> (Vec<CallSite>, Vec<UnreadFile>) {
+    let mut sites = Vec::new();
+    let mut unread = Vec::new();
+    for (path, content) in files {
+        match read_file(path, content) {
+            Ok(found) => sites.extend(found),
+            Err(reason) => unread.push(UnreadFile {
+                file: path.clone(),
+                reason,
+            }),
+        }
+    }
+    (sites, unread)
+}
+
+/// The call sites in one file. `Err` with the reason when the file may hold a call but cannot
+/// be read.
+fn read_file(path: &str, content: &str) -> Result<Vec<CallSite>, Reason> {
+    let Some(language) = source_language(path) else {
+        return Ok(Vec::new());
+    };
+    let recognized = match language {
+        Language::Python => python::calls(content)?,
+        Language::JavaScript | Language::TypeScript => ecma::calls(path, content)?,
+    };
+    if recognized.is_empty() {
+        return Ok(Vec::new());
+    }
+    let file = RepoPath::new(path).map_err(|e| {
+        resolve::because(format!(
+            "the path cannot be used as a repository path ({e})"
+        ))
+    })?;
+    Ok(recognized
+        .into_iter()
+        .map(|r| {
+            let location = Location {
+                file: file.clone(),
+                line: r.line,
+                column: r.column,
+                scope: r.scope,
+            };
+            let mut site = CallSite::new(location, language, r.library);
+            site.provider = r.provider;
+            site.operation = r.operation;
+            site.model = r.model;
+            site
+        })
+        .collect())
+}
+
+/// The map's language for a path, for the three languages the extractor reads.
+fn source_language(path: &str) -> Option<Language> {
+    use crate::extract::{lang_for_path, SourceLang};
+    match lang_for_path(path)? {
+        SourceLang::TypeScript | SourceLang::Tsx => Some(Language::TypeScript),
+        SourceLang::JavaScript => Some(Language::JavaScript),
+        SourceLang::Python => Some(Language::Python),
+        SourceLang::Rust => None,
+    }
+}
+
+/// Test code, and vendored or built code, which is not the product's own.
+fn skipped(path: &str) -> bool {
+    const FRAGMENTS: &[&str] = &[
+        "/node_modules/",
+        "/dist/",
+        "/build/",
+        "/.next/",
+        "/vendor/",
+        "/site-packages/",
+        "/.venv/",
+        "/venv/",
+        "/__pycache__/",
+    ];
+    if is_test_path(path) || path.ends_with(".min.js") || path.ends_with(".d.ts") {
+        return true;
+    }
+    let padded = format!("/{}", path.replace('\\', "/"));
+    FRAGMENTS.iter().any(|f| padded.contains(f))
+}

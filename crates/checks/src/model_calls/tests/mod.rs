@@ -1,0 +1,72 @@
+//! Tests for the model call-site extractor (#458). Every test goes through the production entry
+//! point, [`model_call_inventory`], with the domain armed unless it is testing the gate.
+
+mod acceptance;
+mod ecma_sdks;
+mod edges;
+mod python_sdks;
+mod sample;
+
+use super::*;
+use crate::ai_app::inventory::{CallSite, ModelId, Operation};
+
+/// The inventory of `files` with the domain armed.
+pub(super) fn inventory(files: &[(&str, &str)]) -> ModelCallInventory {
+    let owned: Vec<(String, String)> = files
+        .iter()
+        .map(|(p, c)| (p.to_string(), c.to_string()))
+        .collect();
+    let repo = RepoView {
+        spec: "acme/acme-shop",
+        files: &owned,
+    };
+    model_call_inventory(&repo, AiAppDomain::Armed).expect("armed gives a map")
+}
+
+/// The call sites of `files`, in map order.
+pub(super) fn sites(files: &[(&str, &str)]) -> Vec<CallSite> {
+    inventory(files).map.call_sites().to_vec()
+}
+
+/// The one call site of a one-file repository.
+#[track_caller]
+pub(super) fn one(path: &str, source: &str) -> CallSite {
+    let found = sites(&[(path, source)]);
+    assert_eq!(found.len(), 1, "expected one call site, got {found:#?}");
+    found.into_iter().next().unwrap()
+}
+
+/// A one-file repository with no call site and nothing unread.
+#[track_caller]
+pub(super) fn none(path: &str, source: &str) {
+    let inv = inventory(&[(path, source)]);
+    assert!(
+        inv.map.call_sites().is_empty(),
+        "expected no call site, got {:#?}",
+        inv.map.call_sites()
+    );
+    assert!(inv.unread.is_empty(), "{:?}", inv.unread);
+}
+
+pub(super) fn literal(value: &str) -> ModelId {
+    ModelId::Literal {
+        value: value.to_string(),
+    }
+}
+
+pub(super) fn provider(site: &CallSite) -> Option<&str> {
+    site.provider.value().map(String::as_str)
+}
+
+pub(super) fn operation(site: &CallSite) -> Option<Operation> {
+    site.operation.value().copied()
+}
+
+/// The not-determined reason of a call site's model id, or a panic naming what it was.
+#[track_caller]
+pub(super) fn model_reason(site: &CallSite) -> String {
+    match &site.model {
+        ModelId::NotDetermined { reason } => reason.as_str().to_string(),
+        other => panic!("expected a not-determined model id, got {other:?}"),
+    }
+}

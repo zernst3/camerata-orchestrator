@@ -239,6 +239,40 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
          calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
+    // The model call-site extractor (#458): names model SDKs, their client classes and their
+    // methods as DATA, to recognize calls in a client's code. It reads syntax trees and opens no
+    // connection or process.
+    (
+        "crates/checks/src/model_calls/table.rs",
+        "the model call-site extractor's SDK table: lists model SDK modules, client classes and \
+         methods to find them in a client's source; it reads text and opens no connection or \
+         process",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/acceptance.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/ecma_sdks.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/python_sdks.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/edges.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside a fixture string)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
     (
         "crates/server/src/onboard/propose/ai_detect_tests.rs",
         "onboarding tests: client-source fixtures that name model API hosts, fed to AI-app \

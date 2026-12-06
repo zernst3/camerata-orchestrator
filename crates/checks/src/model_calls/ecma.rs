@@ -1,0 +1,587 @@
+//! JavaScript and TypeScript: model calls read from the syntax tree.
+//!
+//! One pass collects what the file binds (imports, `require` calls, module-level constants and
+//! the SDK clients it constructs); a second pass looks at every call and `new` expression and
+//! matches it against the table ([`super::table`]). The model id is then resolved by
+//! [`super::ecma_values`].
+
+use std::collections::HashMap;
+
+use tree_sitter::Node;
+
+use super::ecma_values::{self as values, Names};
+use super::resolve;
+use super::scoped::{Scoped, EVERYWHERE};
+use super::table::{self, Client, Sdk, SdkLang, Shape};
+use super::Recognized;
+use crate::ai_app::inventory::{Fact, Reason};
+use crate::extract::ecma_walk::{
+    descendants, import_bindings, named_children, namespace_imports, parse_path, text, unquote,
+};
+
+/// Every model call in one JavaScript or TypeScript file.
+pub(super) fn calls(path: &str, source: &str) -> Result<Vec<Recognized>, Reason> {
+    if !worth_parsing(source) {
+        return Ok(Vec::new());
+    }
+    let tree = parse_path(path, source).ok_or_else(resolve::too_nested)?;
+    let root = tree.root_node();
+    let mut imports = Imports::default();
+    for (local, binding) in import_bindings(&tree, source) {
+        let module = normalize_specifier(&binding.specifier);
+        imports.0.insert(local, (module, vec![binding.origin]));
+    }
+    for (local, specifier) in namespace_imports(&tree, source) {
+        imports
+            .0
+            .insert(local, (normalize_specifier(&specifier), Vec::new()));
+    }
+    let nodes = descendants(root);
+    for node in &nodes {
+        if node.kind() == "variable_declarator" {
+            imports.add_require(*node, source);
+        }
+    }
+    let names = Names::read(root, source, &imports);
+    let mut file = File {
+        source,
+        imports,
+        names,
+        clients: Scoped::default(),
+        factories: HashMap::new(),
+    };
+    for node in &nodes {
+        if matches!(node.kind(), "new_expression" | "call_expression") {
+            file.bind_construction(*node);
+        }
+    }
+    Ok(nodes
+        .iter()
+        .filter(|n| matches!(n.kind(), "new_expression" | "call_expression"))
+        .filter_map(|n| file.recognize(*n))
+        .collect())
+}
+
+/// Whether the file names anything the table looks for. Most files do not, and are not parsed.
+fn worth_parsing(source: &str) -> bool {
+    table::hints(SdkLang::Ecma)
+        .iter()
+        .any(|hint| source.contains(hint))
+}
+
+/// The SDK module of an import specifier: `npm:` and `jsr:` prefixes, CDN hosts and versions
+/// dropped (`npm:openai@4` and `https://esm.sh/openai@4.20.0` are both `openai`).
+pub(super) fn normalize_specifier(specifier: &str) -> String {
+    let mut s = specifier.trim();
+    for prefix in ["npm:", "jsr:"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest;
+        }
+    }
+    if let Some(rest) = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+    {
+        s = rest.split_once('/').map_or("", |(_, path)| path);
+        s = s.strip_prefix("npm/").unwrap_or(s);
+    }
+    let s = s.trim_start_matches('/');
+    let mut parts = s.split('/');
+    let mut package = Vec::new();
+    if let Some(first) = parts.next() {
+        if first.starts_with('@') {
+            package.push(first.to_string());
+            if let Some(second) = parts.next() {
+                package.push(strip_version(second).to_string());
+            }
+        } else {
+            package.push(strip_version(first).to_string());
+        }
+    }
+    package.extend(parts.map(str::to_string));
+    package.join("/")
+}
+
+fn strip_version(segment: &str) -> &str {
+    segment.split('@').next().unwrap_or(segment)
+}
+
+/// The file's imports by local name: the module and the export path (`["default"]` for a default
+/// import, `["OpenAI"]` for a named one, `[]` for a namespace or `require` of the whole module).
+#[derive(Debug, Default)]
+pub(super) struct Imports(HashMap<String, (String, Vec<String>)>);
+
+impl Imports {
+    pub(super) fn get(&self, local: &str) -> Option<&(String, Vec<String>)> {
+        self.0.get(local)
+    }
+
+    /// Every imported local name with its module.
+    pub(super) fn modules(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(|(local, (module, _))| (local.as_str(), module.as_str()))
+    }
+
+    /// `const X = require("m")`, `const { X } = require("m")`, `const { X } = await import("m")`
+    /// and `const X = require("m").default`.
+    fn add_require(&mut self, declarator: Node<'_>, source: &str) {
+        let (Some(name), Some(value)) = (
+            declarator.child_by_field_name("name"),
+            declarator.child_by_field_name("value"),
+        ) else {
+            return;
+        };
+        let mut value = unwrap(value);
+        let mut tail = Vec::new();
+        if value.kind() == "member_expression" {
+            if let (Some(object), Some(property)) = (
+                value.child_by_field_name("object"),
+                value.child_by_field_name("property"),
+            ) {
+                tail.push(text(property, source).to_string());
+                value = unwrap(object);
+            }
+        }
+        let Some(module) = required_module(value, source) else {
+            return;
+        };
+        match name.kind() {
+            "identifier" => {
+                self.0
+                    .insert(text(name, source).to_string(), (module, tail));
+            }
+            "object_pattern" => {
+                for part in named_children(name) {
+                    let (key, local) = match part.kind() {
+                        "shorthand_property_identifier_pattern" => (part, part),
+                        "pair_pattern" => match (
+                            part.child_by_field_name("key"),
+                            part.child_by_field_name("value"),
+                        ) {
+                            (Some(k), Some(v)) if v.kind() == "identifier" => (k, v),
+                            _ => continue,
+                        },
+                        _ => continue,
+                    };
+                    self.0.insert(
+                        text(local, source).to_string(),
+                        (module.clone(), vec![text(key, source).to_string()]),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The module of `require("m")` or `import("m")`.
+fn required_module(call: Node<'_>, source: &str) -> Option<String> {
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let callee = call.child_by_field_name("function")?;
+    let is_loader = matches!(text(callee, source), "require" | "import");
+    let arg = named_children(call.child_by_field_name("arguments")?)
+        .into_iter()
+        .next()?;
+    (is_loader && arg.kind() == "string").then(|| normalize_specifier(unquote(text(arg, source))))
+}
+
+/// Strip the wrappers that do not change a value: `await`, parentheses, `as`, `satisfies`, `!`.
+pub(super) fn unwrap(mut node: Node<'_>) -> Node<'_> {
+    while matches!(
+        node.kind(),
+        "await_expression"
+            | "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+            | "type_assertion"
+    ) {
+        match named_children(node).into_iter().next() {
+            Some(inner) => node = inner,
+            None => break,
+        }
+    }
+    node
+}
+
+/// What a name refers to after imports: the SDK module and the path inside it.
+pub(super) type Qualified = (String, Vec<String>);
+
+/// The base of a callee chain.
+enum Base<'t> {
+    /// A name: an import, a client variable, a parameter, anything.
+    Name(String),
+    /// `this`.
+    This,
+    /// An inline construction or call: `new OpenAI().chat...`.
+    Inline(Node<'t>),
+}
+
+/// A callee as its base and the property names after it: `this.client.chat.completions.create`
+/// is `(This, ["client", "chat", "completions", "create"])`.
+fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
+    let node = unwrap(node);
+    match node.kind() {
+        "identifier" => (Base::Name(text(node, source).to_string()), Vec::new()),
+        "this" => (Base::This, Vec::new()),
+        "member_expression" => {
+            let (Some(object), Some(property)) = (
+                node.child_by_field_name("object"),
+                node.child_by_field_name("property"),
+            ) else {
+                return (Base::Inline(node), Vec::new());
+            };
+            let (base, mut segments) = chain(object, source);
+            segments.push(text(property, source).to_string());
+            (base, segments)
+        }
+        _ => (Base::Inline(node), Vec::new()),
+    }
+}
+
+/// A client the file constructs, by the expression it is stored in (`client`, `this.client`).
+/// `None` marks a construction of something that is not an SDK client.
+#[derive(Clone, Copy)]
+struct ClientBinding {
+    sdk: &'static Sdk,
+    client: &'static Client,
+    base_url: bool,
+}
+
+/// A Vercel AI SDK provider made by a factory (`const acme = createOpenAI({...})`).
+#[derive(Clone, Copy)]
+pub(super) struct FactoryBinding {
+    pub(super) sdk: &'static Sdk,
+    pub(super) base_url: bool,
+}
+
+struct File<'s, 't> {
+    source: &'s str,
+    imports: Imports,
+    names: Names<'t>,
+    /// Clients by the expression they are stored in. `None` marks a construction of an imported
+    /// class that is not an SDK client.
+    clients: Scoped<Option<ClientBinding>>,
+    factories: HashMap<String, FactoryBinding>,
+}
+
+impl<'s, 't> File<'s, 't> {
+    /// What a name resolves to through the file's imports.
+    fn qualify(&self, base: &Base<'_>, segments: &[String]) -> Option<Qualified> {
+        let Base::Name(name) = base else {
+            return None;
+        };
+        let (module, path) = self.imports.get(name)?;
+        let mut full = path.clone();
+        full.extend(segments.iter().cloned());
+        Some((module.clone(), full))
+    }
+
+    /// The SDK client a `new` expression constructs, if it constructs one.
+    fn client_of(&self, construction: Node<'_>) -> Option<(&'static Sdk, &'static Client)> {
+        if construction.kind() != "new_expression" {
+            return None;
+        }
+        let callee = construction.child_by_field_name("constructor")?;
+        let (base, segments) = chain(callee, self.source);
+        let (module, path) = self.qualify(&base, &segments)?;
+        table::sdks_for(SdkLang::Ecma)
+            .filter(|sdk| sdk.modules.contains(&module.as_str()))
+            .find_map(|sdk| {
+                sdk.clients
+                    .iter()
+                    .find(|c| names_export(&path, c.name))
+                    .map(|c| (sdk, c))
+            })
+    }
+
+    /// Record the client or provider factory a construction is stored in.
+    fn bind_construction(&mut self, node: Node<'t>) {
+        let Some(key) = assigned_key(node, self.source) else {
+            return;
+        };
+        if node.kind() == "call_expression" {
+            if let Some(binding) = self.factory_of(node) {
+                self.factories.insert(key, binding);
+            }
+            return;
+        }
+        let binding = match self.client_of(node) {
+            Some((sdk, client)) => Some(ClientBinding {
+                sdk,
+                client,
+                base_url: values::has_option(node, &["baseURL"], self.source),
+            }),
+            // An imported class that is not an SDK client: its methods are known not to be
+            // model calls. A class the file defines itself stays open to the shape rule.
+            None if self.constructs_import(node) => None,
+            None => return,
+        };
+        let visible = visible_range(node, &key);
+        self.clients.insert(key, visible, binding);
+    }
+
+    /// Whether a `new` expression constructs an imported class.
+    fn constructs_import(&self, construction: Node<'_>) -> bool {
+        construction
+            .child_by_field_name("constructor")
+            .is_some_and(|callee| {
+                let (base, segments) = chain(callee, self.source);
+                self.qualify(&base, &segments).is_some()
+            })
+    }
+
+    /// A Vercel AI SDK provider factory call (`createOpenAI({...})`).
+    fn factory_of(&self, call: Node<'_>) -> Option<FactoryBinding> {
+        let callee = call.child_by_field_name("function")?;
+        let (base, segments) = chain(callee, self.source);
+        let (module, path) = self.qualify(&base, &segments)?;
+        table::sdks_for(SdkLang::Ecma)
+            .filter(|sdk| sdk.modules.contains(&module.as_str()))
+            .find(|sdk| {
+                sdk.provider_factories
+                    .iter()
+                    .any(|f| names_export(&path, f))
+            })
+            .map(|sdk| FactoryBinding {
+                sdk,
+                base_url: values::has_option(call, &["baseURL"], self.source),
+            })
+    }
+
+    /// The call site `node` is, if it is one.
+    fn recognize(&self, node: Node<'t>) -> Option<Recognized> {
+        if node.kind() == "new_expression" {
+            let callee = node.child_by_field_name("constructor")?;
+            let (base, segments) = chain(callee, self.source);
+            let (module, path) = self.qualify(&base, &segments)?;
+            let (sdk, shape) = find_shape(&module, &path, |sdk| sdk.constructors)?;
+            return Some(self.bound(node, sdk, shape, None));
+        }
+        let callee = node.child_by_field_name("function")?;
+        let (base, segments) = chain(callee, self.source);
+        if let Some((module, path)) = self.qualify(&base, &segments) {
+            if let Some((sdk, shape)) = find_shape(&module, &path, |sdk| sdk.functions) {
+                return Some(self.bound(node, sdk, shape, None));
+            }
+        }
+        // A method on a client: the longest stored prefix of the chain, or an inline `new`.
+        let receiver_key = match &base {
+            Base::Name(name) => Some(name.clone()),
+            Base::This => Some("this".to_string()),
+            Base::Inline(inline) => {
+                let (sdk, client) = self.client_of(*inline)?;
+                let binding = ClientBinding {
+                    sdk,
+                    client,
+                    base_url: values::has_option(*inline, &["baseURL"], self.source),
+                };
+                return self.client_method(node, binding, &segments.join("."));
+            }
+        };
+        let receiver_key = receiver_key?;
+        for split in (0..=segments.len()).rev() {
+            let mut key = receiver_key.clone();
+            for segment in &segments[..split] {
+                key.push('.');
+                key.push_str(segment);
+            }
+            if let Some(binding) = self.clients.get(&key, node.start_byte()) {
+                // A client of an SDK, or a construction of something else: either way the
+                // receiver is known, and only the table decides.
+                return binding
+                    .and_then(|b| self.client_method(node, b, &segments[split..].join(".")));
+            }
+        }
+        if let Base::Name(name) = &base {
+            if self
+                .imports
+                .get(name)
+                .is_some_and(|(module, _)| is_sdk_module(module))
+            {
+                return None;
+            }
+        }
+        self.by_shape(node, &segments)
+    }
+
+    /// A method `path` on a known SDK client.
+    fn client_method(
+        &self,
+        node: Node<'t>,
+        binding: ClientBinding,
+        path: &str,
+    ) -> Option<Recognized> {
+        let shape = binding.sdk.methods.iter().find(|m| m.name == path)?;
+        let provider = if binding.client.hosted {
+            Some(resolve::hosted_client(binding.client.name))
+        } else if binding.base_url {
+            Some(resolve::own_base_url())
+        } else {
+            None
+        };
+        Some(self.bound(node, binding.sdk, shape, provider))
+    }
+
+    /// A recognized call of `sdk`. The provider is the SDK's own (or, for the Vercel AI SDK, the
+    /// one the model value names) unless `provider` overrides it.
+    fn bound(
+        &self,
+        node: Node<'t>,
+        sdk: &'static Sdk,
+        shape: &'static Shape,
+        provider: Option<Fact<String>>,
+    ) -> Recognized {
+        let args = node.child_by_field_name("arguments");
+        let resolved = values::model_of_call(
+            args,
+            shape.model,
+            sdk,
+            &self.names,
+            &self.factories,
+            self.source,
+        );
+        let provider = provider.unwrap_or_else(|| match (sdk.provider, resolved.provider) {
+            (Some(p), _) => resolve::provider(p),
+            (None, Some(from_call)) => from_call,
+            (None, None) => resolve::provider_not_determined(
+                "the call does not name the provider, and the model value does not show it",
+            ),
+        });
+        let model = resolved.model.unwrap_or_else(resolve::no_model_named);
+        values::recognized(
+            node,
+            self.source,
+            sdk.modules[0],
+            provider,
+            resolve::operation(shape),
+            model,
+        )
+    }
+
+    /// A call recognized by its shape alone: its client is made elsewhere. Needs a visible model.
+    fn by_shape(&self, node: Node<'t>, segments: &[String]) -> Option<Recognized> {
+        // Paths of two segments or more: a one-word method says too little on its own.
+        let matches = (0..segments.len().saturating_sub(1)).find_map(|start| {
+            let found = table::methods_named(SdkLang::Ecma, &segments[start..].join("."));
+            (!found.is_empty()).then_some(found)
+        })?;
+        let (first_sdk, first_shape) = matches[0];
+        let args = node.child_by_field_name("arguments");
+        let resolved = values::model_of_call(
+            args,
+            first_shape.model,
+            first_sdk,
+            &self.names,
+            &self.factories,
+            self.source,
+        );
+        let model = resolved.model?;
+        if !resolved.visible {
+            return None;
+        }
+        let mut libraries: Vec<&str> = matches.iter().map(|(sdk, _)| sdk.modules[0]).collect();
+        libraries.dedup();
+        let shapes: Vec<&Shape> = matches.iter().map(|(_, s)| *s).collect();
+        Some(values::recognized(
+            node,
+            self.source,
+            &libraries.join(" or "),
+            resolve::client_elsewhere(),
+            resolve::shared_operation(&shapes),
+            model,
+        ))
+    }
+}
+
+/// Whether an import path names the export `name` (`default` also matches a `require` or
+/// namespace binding used whole).
+fn names_export(path: &[String], name: &str) -> bool {
+    match path {
+        [] => name == "default",
+        [only] => only == name,
+        _ => false,
+    }
+}
+
+fn is_sdk_module(module: &str) -> bool {
+    table::sdks_for(SdkLang::Ecma).any(|sdk| sdk.modules.contains(&module))
+}
+
+/// The constructor or function shape named by an import path.
+fn find_shape(
+    module: &str,
+    path: &[String],
+    shapes: impl Fn(&'static Sdk) -> &'static [Shape],
+) -> Option<(&'static Sdk, &'static Shape)> {
+    let joined = path.join(".");
+    table::sdks_for(SdkLang::Ecma)
+        .filter(|sdk| sdk.modules.contains(&module))
+        .find_map(|sdk| {
+            shapes(sdk)
+                .iter()
+                .find(|s| s.name == joined)
+                .map(|s| (sdk, s))
+        })
+}
+
+/// The expression a construction is stored in: `client` for `const client = new X()`,
+/// `this.client` for `this.client = new X()` and for a class field `client = new X()`.
+fn assigned_key(node: Node<'_>, source: &str) -> Option<String> {
+    let mut value = node;
+    let mut parent = value.parent()?;
+    while matches!(
+        parent.kind(),
+        "await_expression"
+            | "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+    ) {
+        value = parent;
+        parent = value.parent()?;
+    }
+    let is = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "variable_declarator" if is("value") => parent
+            .child_by_field_name("name")
+            .filter(|n| n.kind() == "identifier")
+            .map(|n| text(n, source).to_string()),
+        "assignment_expression" if is("right") => parent
+            .child_by_field_name("left")
+            .map(|l| text(l, source).split_whitespace().collect::<String>()),
+        "public_field_definition" | "field_definition" if is("value") => parent
+            .child_by_field_name("name")
+            .or_else(|| parent.child_by_field_name("property"))
+            .map(|n| format!("this.{}", text(n, source))),
+        _ => None,
+    }
+}
+
+/// Where a stored construction is visible: a `this.` field in its class, a variable declared in
+/// a function in that function, anything else in the whole file.
+fn visible_range(node: Node<'_>, key: &str) -> std::ops::Range<usize> {
+    let class_kinds = ["class_declaration", "class", "abstract_class_declaration"];
+    let mut declared = false;
+    let mut current = node.parent();
+    while let Some(n) = current {
+        if key.starts_with("this.") && class_kinds.contains(&n.kind()) {
+            return n.byte_range();
+        }
+        if n.kind() == "variable_declarator" {
+            declared = true;
+        }
+        if declared && crate::extract::ecma_walk::is_function_like(n) {
+            return n.byte_range();
+        }
+        current = n.parent();
+    }
+    EVERYWHERE
+}
