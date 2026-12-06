@@ -701,3 +701,16 @@ fn the_length_and_key_shape_limits_sit_exactly_where_documented() {
         model_reason(&found[2])
     );
 }
+
+#[test]
+fn a_name_defined_nowhere_in_the_file_says_so() {
+    let site = one(
+        "src/chat.ts",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nopenai.chat.completions.create({ model: CHAT_MODEL, messages: [] });\n",
+    );
+    assert!(
+        model_reason(&site).contains("`CHAT_MODEL`, which is not defined in this file"),
+        "{}",
+        model_reason(&site)
+    );
+}
