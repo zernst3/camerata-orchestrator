@@ -716,7 +716,7 @@ fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
         undo: Some(DetailBanner {
             message: "Headline edited.".into(),
             button: "Undo edit",
-            seconds_left: 4,
+            seconds_left: Some(4),
         }),
         notice: Some(DetailNotice {
             warn: true,
@@ -730,6 +730,60 @@ fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
     let bar = html.find("site-detail-undo").unwrap();
     let headline = html.find("site-detail-edit").unwrap();
     assert!(bar < headline, "the bar sits above the first field");
+}
+
+/// #779: the undo window closing must not move the pane under the pointer. The bar sits above the
+/// fields; when it went away, everything under it moved up by its height, and a press aimed at a
+/// stale decision's Reapply landed on Confirmed: the row was confirmed with no reason.
+#[test]
+fn a_closed_undo_bar_keeps_its_place_without_a_live_button_until_the_pane_moves_on() {
+    let entry = DetailUndo::new(
+        UndoAction::DiscardEdit("e1".into()),
+        "Edit reapplied.".into(),
+        1_000,
+    );
+    let live = undo_banner(Some(&entry), 2_000).expect("a live bar");
+    assert_eq!(live.seconds_left, Some(4));
+    let closed =
+        undo_banner(Some(&entry), 6_000).expect("the bar keeps its place once the window closes");
+    assert_eq!(closed.seconds_left, None);
+    assert_eq!(closed.message, "Edit reapplied.");
+
+    // Drawn, the closed bar keeps its words and the same parts, and its button is disabled.
+    let html = page(
+        plain(),
+        DetailPanel {
+            mode: DetailMode::Viewing,
+            undo: Some(closed),
+            notice: None,
+        },
+    );
+    clean(&html);
+    let at = html
+        .find("site-detail-undo spent")
+        .unwrap_or_else(|| panic!("a spent bar: {html}"));
+    let bar = &html[at..];
+    assert!(bar.contains("Edit reapplied."), "{bar}");
+    let button = &bar[bar.find("pane-undo-btn").unwrap()..];
+    let button = &button[..button.find('>').unwrap()];
+    assert!(button.contains("disabled"), "{button}");
+    assert!(bar.contains("pane-undo-left"), "{bar}");
+    let live_html = page(
+        plain(),
+        DetailPanel {
+            undo: Some(live),
+            ..DetailPanel::default()
+        },
+    );
+    assert!(
+        !live_html.contains(" spent"),
+        "a live bar is not drawn spent"
+    );
+
+    // Another site: a live bar goes with the pane (it can still be undone there); a closed one
+    // is dropped, since that pane is drawn anew and nothing moves under the pointer.
+    assert!(keeps_undo_on_site_change(&entry, 2_000));
+    assert!(!keeps_undo_on_site_change(&entry, 6_000));
 }
 
 #[test]

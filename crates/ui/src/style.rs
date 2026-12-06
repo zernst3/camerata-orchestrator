@@ -7487,6 +7487,10 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .site-detail-notice.warn { border-left-color: var(--warning-color); color: var(--warning-color); font-weight: 600; }
 .site-detail-undo { margin: 4px 0; }
+/* A closed undo window: the bar keeps its place (so nothing moves under the pointer) and its
+   words, quietly, with no live button (#779). */
+.site-detail-undo.spent { border-color: var(--line); background: transparent; color: var(--ink-faint); }
+.site-detail-undo.spent .pane-undo-btn, .site-detail-undo.spent .pane-undo-left { visibility: hidden; }
 .site-detail-line {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 2px 0;
 }

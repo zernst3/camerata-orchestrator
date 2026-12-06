@@ -1347,6 +1347,11 @@ server refuses a blank reason either way.
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."
 
+**The undo bar.** After an edit, a merge or a **Reapply**, a bar above the fields says what was done,
+with an undo button for five seconds. When the five seconds are up the bar stays where it is, greyed
+and without its button, until you open another site, so nothing in the pane moves under the pointer.
+**Reapply** on a stale decision records the earlier decision again with its state and its reason.
+
 **Merge into (key M).** Opens "Merge this site into another (the row stays in the tree)". Search by
 `path:line` or rule, pick the target, give a reason ("Why these are one problem (required)").
 A site cannot be merged into itself. The merged row stays in the tree; the export shows it as merged.
