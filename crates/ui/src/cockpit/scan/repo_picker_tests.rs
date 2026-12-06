@@ -39,6 +39,11 @@ fn dialog() -> &'static Arc<RecordingPlatform> {
     })
 }
 
+/// The notice as the rendered page holds it (the apostrophe escaped).
+fn notice_html() -> String {
+    NOTICE.replace('\'', "&#39;")
+}
+
 fn pick_next(folder: &str) {
     dialog().script(Script {
         folders: [Some(std::path::PathBuf::from(folder))].into(),
@@ -200,10 +205,15 @@ async fn a_subfolder_shows_the_notice_and_use_instead_picks_the_repository_root(
     pick_next(SUB);
     ui.click("browse-repo-folder");
     let html = ui
-        .until("the notice under the picker", |h| h.contains(NOTICE))
+        .until("the notice under the picker", |h| {
+            h.contains(&notice_html())
+        })
         .await;
     assert!(html.contains("Use acme/widgets instead"), "{html}");
-    assert!(html.contains("rows=[]"), "a refused folder adds no row: {html}");
+    assert!(
+        html.contains("rows=[]"),
+        "a refused folder adds no row: {html}"
+    );
     assert!(
         repo_path_posts(&server).await.is_empty(),
         "a refused folder saved a path"
@@ -213,7 +223,7 @@ async fn a_subfolder_shows_the_notice_and_use_instead_picks_the_repository_root(
     let html = ui
         .until("the root added", |h| h.contains("rows=[acme/widgets]"))
         .await;
-    assert!(!html.contains(NOTICE), "the notice stayed: {html}");
+    assert!(!html.contains(&notice_html()), "the notice stayed: {html}");
     assert_eq!(
         repo_path_posts(&server).await,
         vec![json!({ "repo": "acme/widgets", "path": ROOT })],
@@ -232,7 +242,7 @@ async fn use_instead_goes_through_the_already_onboarded_rule() {
     let mut ui = Mounted::mount();
     pick_next(SUB);
     ui.click("browse-repo-folder");
-    ui.until("the notice", |h| h.contains(NOTICE)).await;
+    ui.until("the notice", |h| h.contains(&notice_html())).await;
     ui.click("use-enclosing-repository");
     let html = ui
         .until("the already onboarded refusal", |h| {

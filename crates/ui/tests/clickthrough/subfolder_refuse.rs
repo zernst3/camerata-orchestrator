@@ -104,6 +104,10 @@ fn another_clone_of_a_repository_a_project_uses_asks_first_and_cancel_changes_no
         stack.js_bool("document.querySelector('.onboard-repo-chip-name') === null"),
         "Cancel added the row"
     );
-    assert_eq!(saved_folder(&stack), before, "Cancel changed the saved folder");
+    assert_eq!(
+        saved_folder(&stack),
+        before,
+        "Cancel changed the saved folder"
+    );
     stack.assert_no_model_calls();
 }

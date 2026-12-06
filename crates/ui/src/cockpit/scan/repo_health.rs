@@ -59,7 +59,7 @@ async fn resolve_repo_path(
 /// (the Rules view today); the same data backs an import's "resolve paths" prompt.
 #[component]
 pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
-    let mut refresh = use_signal(|| 0u32);
+    let refresh = use_signal(|| 0u32);
     // The notice under one repo's row: (repo, what the server said about the folder picked).
     let mut notice = use_signal(|| Option::<(String, super::repo_picker::PathNotice)>::None);
     let pid = project_id.clone();

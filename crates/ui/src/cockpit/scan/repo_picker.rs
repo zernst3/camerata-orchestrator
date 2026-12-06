@@ -12,6 +12,17 @@
 
 use super::*;
 
+/// The `data-control` marks of the picker's controls (dynamic, so a click test sees them).
+pub(in crate::cockpit) mod mark {
+    pub const BROWSE: &str = "browse-repo-folder";
+    pub const NOTICE: &str = "repo-path-notice";
+    pub const USE_ENCLOSING: &str = "use-enclosing-repository";
+    pub const CONFIRM: &str = "repo-path-confirm";
+    pub const CHANGE_FOR_ALL: &str = "change-for-all";
+    pub const CANCEL: &str = "cancel-change";
+    pub const REFUSED: &str = "repo-path-refused";
+}
+
 /// What the server said about a picked folder it would not take as it is.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::cockpit) enum PathNotice {
@@ -118,35 +129,35 @@ pub(in crate::cockpit) fn PathNoticeView(
             root,
             message,
         } => rsx! {
-            div { class: "repo-path-notice", "data-control": "repo-path-notice",
+            div { class: "repo-path-notice", "data-control": mark::NOTICE,
                 p { class: "src-refusal", "{message}" }
                 button {
                     class: "btn-edit-sm",
-                    "data-control": "use-enclosing-repository",
+                    "data-control": mark::USE_ENCLOSING,
                     onclick: move |_| on_use.call(root.clone()),
                     "Use {name} instead"
                 }
             }
         },
         PathNotice::Confirm { message, .. } => rsx! {
-            div { class: "repo-path-notice", "data-control": "repo-path-confirm",
+            div { class: "repo-path-notice", "data-control": mark::CONFIRM,
                 p { class: "src-refusal", "{message}" }
                 button {
                     class: "btn-delete-sm",
-                    "data-control": "change-for-all",
+                    "data-control": mark::CHANGE_FOR_ALL,
                     onclick: move |_| on_change_all.call(()),
                     "Change for all"
                 }
                 button {
                     class: "btn-edit-sm",
-                    "data-control": "cancel-change",
+                    "data-control": mark::CANCEL,
                     onclick: move |_| on_cancel.call(()),
                     "Cancel"
                 }
             }
         },
         PathNotice::Refused(message) => rsx! {
-            div { class: "repo-path-notice", "data-control": "repo-path-refused",
+            div { class: "repo-path-notice", "data-control": mark::REFUSED,
                 p { class: "src-refusal", "{message}" }
             }
         },
@@ -230,7 +241,7 @@ async fn add_folder(
 pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut notice = use_signal(|| Option::<PathNotice>::None);
-    let adopt = move |folder: String, confirm: bool| {
+    let mut adopt = move |folder: String, confirm: bool| {
         notice.set(None);
         spawn(async move {
             let next = add_folder(folder, confirm, repo, toasts).await;
@@ -241,7 +252,7 @@ pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>) -> Element {
         button {
             class: "btn-edit-sm onboard-browse",
             "data-tour": camerata_ui_core::walkthrough::target::REPO_ADD,
-            "data-control": "browse-repo-folder",
+            "data-control": mark::BROWSE,
             onclick: move |_| {
                 spawn(async move {
                     if let Some(folder) = pick_local_folder().await {

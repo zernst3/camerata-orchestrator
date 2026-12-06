@@ -165,7 +165,10 @@ async fn a_subfolder_of_a_repository_not_on_github_is_refused_too() {
     assert_eq!(body["code"], INSIDE_REPOSITORY, "{body}");
     assert_eq!(
         body["root"],
-        std::fs::canonicalize(&local).unwrap().to_string_lossy().as_ref(),
+        std::fs::canonicalize(&local)
+            .unwrap()
+            .to_string_lossy()
+            .as_ref(),
         "{body}"
     );
 }
@@ -183,7 +186,11 @@ async fn saving_a_subfolder_as_a_repositorys_folder_is_refused_and_nothing_chang
     .await;
     assert_eq!(body["ok"], false, "{body}");
     assert_eq!(body["code"], INSIDE_REPOSITORY, "{body}");
-    assert_eq!(saved(&fx), before, "a refused save changed the saved folder");
+    assert_eq!(
+        saved(&fx),
+        before,
+        "a refused save changed the saved folder"
+    );
 }
 
 // ── Rule 2: changing a saved folder is never silent ─────────────────────────────────────────
@@ -194,7 +201,11 @@ async fn a_browse_never_changes_the_saved_folder_of_a_repository_in_another_proj
     let fx = known_repository();
     let before = saved(&fx);
     // Every pick the onboarding browse can make: the subfolder, then the repository's root.
-    for picked in [fx.clone.join("src/api"), fx.clone.join("src"), fx.clone.clone()] {
+    for picked in [
+        fx.clone.join("src/api"),
+        fx.clone.join("src"),
+        fx.clone.clone(),
+    ] {
         let (_, found) = post(
             &fx.state,
             "/api/git/detect-repo",
@@ -208,7 +219,10 @@ async fn a_browse_never_changes_the_saved_folder_of_a_repository_in_another_proj
                 json!({ "repo": found["repo"], "path": picked.to_string_lossy() }),
             )
             .await;
-            assert_eq!(set["ok"], true, "the same folder again needs no confirm: {set}");
+            assert_eq!(
+                set["ok"], true,
+                "the same folder again needs no confirm: {set}"
+            );
         }
         assert_eq!(
             saved(&fx),
@@ -236,8 +250,7 @@ async fn a_second_clone_needs_a_confirm_naming_the_projects_and_cancel_changes_n
     assert_eq!(body["code"], CONFIRM_CHANGE, "{body}");
     assert_eq!(body["projects"], json!(["Acme Portal"]), "{body}");
     assert_eq!(
-        body["message"],
-        "This changes the local folder of acme/widgets for: Acme Portal.",
+        body["message"], "This changes the local folder of acme/widgets for: Acme Portal.",
         "{body}"
     );
     assert_eq!(saved(&fx), before, "an unconfirmed change was saved");
@@ -286,7 +299,10 @@ async fn the_project_the_pick_is_for_is_not_another_project() {
     let second = fx
         .state
         .projects
-        .create("Example Client Ltd Portal", vec!["acme/widgets".to_string()])
+        .create(
+            "Example Client Ltd Portal",
+            vec!["acme/widgets".to_string()],
+        )
         .unwrap();
     let (_, body) = post(
         &fx.state,
