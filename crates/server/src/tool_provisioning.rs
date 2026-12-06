@@ -789,20 +789,39 @@ pub(crate) async fn ensure_eslint_with(
     tooling: &Path,
     npm: &NpmCommand,
 ) -> Result<PathBuf, ProvisionError> {
-    ensure_eslint_within(tooling, npm, VERSION_PROBE_DEADLINE).await
+    ensure_eslint_within(
+        tooling,
+        npm,
+        ProbeDeadlines {
+            eslint: VERSION_PROBE_DEADLINE,
+            npm: VERSION_PROBE_DEADLINE,
+        },
+    )
+    .await
 }
 
-/// [`ensure_eslint_with`] with the probes' deadline given, so a test need not wait the full one.
+/// The `--version` deadline of each tool eslint provisioning probes. One per tool, so a test can
+/// give the hung tool a short deadline and every healthy one a generous deadline that a slow
+/// spawn on a loaded machine never races.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProbeDeadlines {
+    /// eslint's own probe, before and after an install.
+    pub eslint: Duration,
+    /// The pinned npm's probe, before an install.
+    pub npm: Duration,
+}
+
+/// [`ensure_eslint_with`] with the probes' deadlines given, so a test need not wait the full one.
 pub(crate) async fn ensure_eslint_within(
     tooling: &Path,
     npm: &NpmCommand,
-    probe_deadline: Duration,
+    deadlines: ProbeDeadlines,
 ) -> Result<PathBuf, ProvisionError> {
     let workspace = eslint_workspace_dir(tooling);
     let bin = eslint_bin(&workspace);
     let path_env = npm.path_env.as_deref();
 
-    if eslint_probe(&workspace, path_env, probe_deadline).await? {
+    if eslint_probe(&workspace, path_env, deadlines.eslint).await? {
         return Ok(bin);
     }
 
@@ -812,7 +831,7 @@ pub(crate) async fn ensure_eslint_within(
     refuse_real_tooling_in_test_process(tooling, "eslint")?;
 
     npm.prepare_home().await?;
-    if !npm.answers_version(probe_deadline).await? {
+    if !npm.answers_version(deadlines.npm).await? {
         return Err(ProvisionError::InstallFailed {
             tool: "eslint",
             detail: "the pinned Node.js npm did not answer --version".to_string(),
@@ -820,11 +839,11 @@ pub(crate) async fn ensure_eslint_within(
     }
 
     let _lock = acquire_provision_lock(tooling, "eslint", PROVISION_LOCK_TIMEOUT).await?;
-    if eslint_probe(&workspace, path_env, probe_deadline).await? {
+    if eslint_probe(&workspace, path_env, deadlines.eslint).await? {
         return Ok(bin);
     }
 
-    install_eslint_generation(tooling, npm, probe_deadline).await?;
+    install_eslint_generation(tooling, npm, deadlines.eslint).await?;
     Ok(bin)
 }
 

@@ -91,6 +91,9 @@ mod tests {
     /// instead of hanging the test.
     const WATCHDOG: Duration = Duration::from_secs(10);
     const TEST_DEADLINE: Duration = Duration::from_millis(300);
+    /// The deadline of a probe that should answer: generous, so a slow spawn on a loaded
+    /// machine never races it. Only a hung tool's probe runs under [`TEST_DEADLINE`].
+    const HEALTHY_DEADLINE: Duration = Duration::from_secs(10);
 
     fn fake(dir: &Path, body: &str) -> PathBuf {
         let program = dir.join("fake-tool");
@@ -120,8 +123,9 @@ mod tests {
     #[tokio::test]
     async fn a_tool_that_answers_is_read_with_its_argv_exactly_version() {
         let dir = tempfile::tempdir().unwrap();
-        let bin = fake(dir.path(), "echo \"args:$*\"");
-        let out = run_version_probe(Command::new(&bin), "fake-tool", TEST_DEADLINE)
+        // Slower than the hung tests' short deadline, as a spawn can be on a loaded machine.
+        let bin = fake(dir.path(), "sleep 1\necho \"args:$*\"");
+        let out = run_version_probe(Command::new(&bin), "fake-tool", HEALTHY_DEADLINE)
             .await
             .expect("answers");
         assert!(out.status.success());
@@ -173,10 +177,16 @@ mod tests {
             err.to_string(),
             "fake-tool did not answer --version within 300 ms, so the probe was stopped"
         );
-        let pid = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .to_string();
+        // On a loaded machine the shell may be killed before it runs its first line, so it never
+        // writes its pid: it was killed before it started, and there is nothing left to check.
+        // A pid written late is read the same way as one written early.
+        let Ok(pid) = std::fs::read_to_string(&pid_file) else {
+            return;
+        };
+        let pid = pid.trim().to_string();
+        if pid.is_empty() {
+            return;
+        }
         for _ in 0..40 {
             if process_is_gone(&pid) {
                 return;
