@@ -154,7 +154,7 @@ fn leading_directive(content: &str) -> Option<&str> {
     }
     let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
     let body = &rest[1..];
-    let end = body.find(|c| c == quote || c == '\n')?;
+    let end = body.find([quote, '\n'])?;
     (body[end..].starts_with(quote)).then(|| body[..end].trim())
 }
 
