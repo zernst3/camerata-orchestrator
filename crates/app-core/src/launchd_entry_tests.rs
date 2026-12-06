@@ -197,12 +197,34 @@ fn sixty_minutes_is_a_start_interval_of_3600_seconds() {
 }
 
 #[test]
-fn the_largest_interval_does_not_overflow() {
-    let entry = build_launchd_entry(&inputs(PROGRAM, u32::MAX, LOG_FOLDER, HOME)).expect("valid");
-    let seconds = u64::from(u32::MAX) * 60;
+fn the_longest_interval_fits_the_seconds_launchd_counts() {
+    // StartInterval is counted in seconds as an unsigned 32-bit number; the longest interval
+    // accepted must stay inside it.
+    assert_eq!(MAX_CHECK_INTERVAL_MINUTES, u32::MAX / 60);
+    let entry = build_launchd_entry(&inputs(
+        PROGRAM,
+        MAX_CHECK_INTERVAL_MINUTES,
+        LOG_FOLDER,
+        HOME,
+    ))
+    .expect("valid");
+    let seconds = u64::from(MAX_CHECK_INTERVAL_MINUTES) * 60;
+    assert!(seconds <= u64::from(u32::MAX));
     assert!(entry
         .text
         .contains(&format!("<integer>{seconds}</integer>")));
+}
+
+#[test]
+fn an_interval_too_long_for_launchd_is_refused_with_its_sentence() {
+    for minutes in [MAX_CHECK_INTERVAL_MINUTES + 1, u32::MAX] {
+        let err = build_launchd_entry(&inputs(PROGRAM, minutes, LOG_FOLDER, HOME)).unwrap_err();
+        assert_eq!(err, EntryError::IntervalTooLong, "minutes {minutes}");
+        assert_eq!(
+            err.to_string(),
+            "The check interval must be at most 71582788 minutes."
+        );
+    }
 }
 
 #[test]
@@ -258,16 +280,16 @@ fn a_path_with_a_control_character_is_refused_with_its_sentence() {
         HOME,
     ))
     .unwrap_err();
-    assert_eq!(err, EntryError::ControlCharacter(PathRole::Program));
+    assert_eq!(err, EntryError::UnsafeCharacter(PathRole::Program));
     assert_eq!(
         err.to_string(),
-        "The Camerata program path holds a control character, which the entry cannot hold."
+        "The Camerata program path holds a control or invisible character, which the entry cannot hold."
     );
     let err = build_launchd_entry(&inputs(PROGRAM, 60, "/Users/auditor/Lo\ngs", HOME)).unwrap_err();
-    assert_eq!(err, EntryError::ControlCharacter(PathRole::LogFolder));
+    assert_eq!(err, EntryError::UnsafeCharacter(PathRole::LogFolder));
     assert_eq!(
         err.to_string(),
-        "The log folder path holds a control character, which the entry cannot hold."
+        "The log folder path holds a control or invisible character, which the entry cannot hold."
     );
 }
 
@@ -391,4 +413,64 @@ fn the_label_is_in_the_repository_dev_camerata_form() {
 #[test]
 fn building_twice_gives_the_same_text() {
     assert_eq!(default_entry(), default_entry());
+}
+
+#[test]
+fn a_path_with_an_invisible_or_non_xml_character_is_refused() {
+    // Each would make the text the owner reads differ from what launchd runs (a direction
+    // override, a zero-width or soft character, a line or paragraph separator), or is not
+    // allowed in XML 1.0 at all (a noncharacter), or is a control character outside ASCII.
+    for c in [
+        '\u{7F}',
+        '\u{85}',
+        '\u{9F}',
+        '\u{AD}',
+        '\u{61C}',
+        '\u{180E}',
+        '\u{200B}',
+        '\u{200E}',
+        '\u{2028}',
+        '\u{2029}',
+        '\u{202E}',
+        '\u{2066}',
+        '\u{FEFF}',
+        '\u{FDD0}',
+        '\u{FFFE}',
+        '\u{FFFF}',
+        '\u{1FFFE}',
+        '\u{E0041}',
+        '\u{10FFFF}',
+    ] {
+        let program = format!("/Applications/Camerata.app/Contents/MacOS/came{c}rata");
+        let err = build_launchd_entry(&inputs(&program, 60, LOG_FOLDER, HOME)).unwrap_err();
+        assert_eq!(
+            err,
+            EntryError::UnsafeCharacter(PathRole::Program),
+            "U+{:04X}",
+            u32::from(c)
+        );
+        let log_folder = format!("/Library/Logs/Came{c}rata");
+        let err = build_launchd_entry(&inputs(PROGRAM, 60, &log_folder, HOME)).unwrap_err();
+        assert_eq!(
+            err,
+            EntryError::UnsafeCharacter(PathRole::LogFolder),
+            "U+{:04X}",
+            u32::from(c)
+        );
+    }
+}
+
+#[test]
+fn ordinary_non_ascii_letters_are_kept() {
+    let entry = build_launchd_entry(&inputs(
+        "/Applications/Caméra Ünïcode 日本.app/camerata",
+        60,
+        LOG_FOLDER,
+        HOME,
+    ))
+    .expect("valid");
+    assert_eq!(
+        strings_of(&entry.text)[1],
+        "/Applications/Caméra Ünïcode 日本.app/camerata"
+    );
 }

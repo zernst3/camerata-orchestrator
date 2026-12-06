@@ -25,6 +25,10 @@ pub const LABEL: &str = "dev.camerata.schedule-run-due";
 /// The check interval when the owner has not chosen one. The setting itself is #499's.
 pub const DEFAULT_CHECK_INTERVAL_MINUTES: u32 = 60;
 
+/// The longest check interval the entry can hold. launchd counts `StartInterval` in seconds as
+/// an unsigned 32-bit number, so a longer interval would not fit it.
+pub const MAX_CHECK_INTERVAL_MINUTES: u32 = u32::MAX / 60;
+
 /// The arguments after the program path: the entry runs `<program> schedule run-due`.
 pub const RUN_DUE_ARGS: [&str; 2] = ["schedule", "run-due"];
 
@@ -139,11 +143,17 @@ pub enum EntryError {
     HomeNotAbsolute,
     /// A check every 0 minutes is not an interval.
     IntervalZero,
+    /// Longer than [`MAX_CHECK_INTERVAL_MINUTES`]: the seconds would not fit the number launchd
+    /// reads.
+    IntervalTooLong,
     /// The text is UTF-8, so a path that is not cannot be written into it faithfully.
     NotUtf8(PathRole),
-    /// XML 1.0 cannot hold most control characters even escaped, so the file would not be valid
-    /// XML, and a line break would change the path the owner reads in the dialog.
-    ControlCharacter(PathRole),
+    /// A control character, an invisible formatting character (a direction override, a
+    /// zero-width or soft character), a line or paragraph separator or a Unicode noncharacter.
+    /// XML 1.0 cannot hold control characters or noncharacters even escaped, so the file would
+    /// not be valid XML, and the others would make the path the owner reads in the dialog differ
+    /// from the path launchd runs.
+    UnsafeCharacter(PathRole),
 }
 
 impl fmt::Display for EntryError {
@@ -161,14 +171,18 @@ impl fmt::Display for EntryError {
             EntryError::IntervalZero => {
                 f.write_str("The check interval must be at least 1 minute.")
             }
+            EntryError::IntervalTooLong => write!(
+                f,
+                "The check interval must be at most {MAX_CHECK_INTERVAL_MINUTES} minutes."
+            ),
             EntryError::NotUtf8(role) => write!(
                 f,
                 "{} is not valid UTF-8 text, which the entry cannot hold.",
                 role.name()
             ),
-            EntryError::ControlCharacter(role) => write!(
+            EntryError::UnsafeCharacter(role) => write!(
                 f,
-                "{} holds a control character, which the entry cannot hold.",
+                "{} holds a control or invisible character, which the entry cannot hold.",
                 role.name()
             ),
         }
@@ -188,8 +202,11 @@ pub fn build_launchd_entry(inputs: &EntryInputs<'_>) -> Result<LaunchdEntry, Ent
     if inputs.check_interval_minutes == 0 {
         return Err(EntryError::IntervalZero);
     }
+    if inputs.check_interval_minutes > MAX_CHECK_INTERVAL_MINUTES {
+        return Err(EntryError::IntervalTooLong);
+    }
 
-    // u64, so the largest u32 minute count cannot overflow when turned into seconds.
+    // At most `u32::MAX / 60` minutes, so the seconds fit in u32; u64 keeps the product exact.
     let start_interval_seconds = u64::from(inputs.check_interval_minutes) * 60;
     let log_path = Path::new(log_folder).join(LOG_FILE_NAME);
     // `log_folder` is checked UTF-8 and the file name is ASCII, so the joined path is UTF-8.
@@ -215,7 +232,7 @@ fn entry_path(home: &Path) -> PathBuf {
     home.join(LAUNCH_AGENTS_DIR).join(format!("{LABEL}.plist"))
 }
 
-/// Refuses a path that is not absolute, not UTF-8 or holds a control character; returns its
+/// Refuses a path that is not absolute, not UTF-8 or holds an unsafe character; returns its
 /// text otherwise. The absolute check comes first so its sentence is the one a relative path
 /// gets, whatever else is wrong with it.
 fn checked_path(path: &Path, role: PathRole) -> Result<&str, EntryError> {
@@ -227,10 +244,52 @@ fn checked_path(path: &Path, role: PathRole) -> Result<&str, EntryError> {
         });
     }
     let text = path.to_str().ok_or(EntryError::NotUtf8(role))?;
-    if text.chars().any(char::is_control) {
-        return Err(EntryError::ControlCharacter(role));
+    if text.chars().any(is_unsafe_char) {
+        return Err(EntryError::UnsafeCharacter(role));
     }
     Ok(text)
+}
+
+/// A character the entry refuses in a path: one XML 1.0 cannot hold, or one that makes the text
+/// the owner reads differ from the path launchd runs.
+///
+/// - Control characters (Unicode Cc: C0, DEL and C1).
+/// - Invisible formatting characters (Unicode Cf), listed by range from the Unicode character
+///   database, among them the soft hyphen, the zero-width characters, the direction marks,
+///   embeddings, overrides and isolates and the byte order mark.
+/// - The line and paragraph separators U+2028 and U+2029.
+/// - Unicode noncharacters (U+FDD0 to U+FDEF and the last two code points of every plane).
+fn is_unsafe_char(c: char) -> bool {
+    const FORMAT_RANGES: &[(u32, u32)] = &[
+        (0x00AD, 0x00AD),
+        (0x0600, 0x0605),
+        (0x061C, 0x061C),
+        (0x06DD, 0x06DD),
+        (0x070F, 0x070F),
+        (0x0890, 0x0891),
+        (0x08E2, 0x08E2),
+        (0x180E, 0x180E),
+        (0x200B, 0x200F),
+        (0x2028, 0x202E),
+        (0x2060, 0x2064),
+        (0x2066, 0x206F),
+        (0xFEFF, 0xFEFF),
+        (0xFFF9, 0xFFFB),
+        (0x110BD, 0x110BD),
+        (0x110CD, 0x110CD),
+        (0x13430, 0x1343F),
+        (0x1BCA0, 0x1BCA3),
+        (0x1D173, 0x1D17A),
+        (0xE0001, 0xE0001),
+        (0xE0020, 0xE007F),
+    ];
+    let code = u32::from(c);
+    c.is_control()
+        || FORMAT_RANGES
+            .iter()
+            .any(|&(low, high)| (low..=high).contains(&code))
+        || (0xFDD0..=0xFDEF).contains(&code)
+        || code & 0xFFFE == 0xFFFE
 }
 
 /// Writes [`TEMPLATE`] with each placeholder replaced by its value, in one pass.
