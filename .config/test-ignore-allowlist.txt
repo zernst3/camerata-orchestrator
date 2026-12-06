@@ -8,7 +8,9 @@
 #   external tool, wall time (gate step <name>)
 # Wall time is for a correctness test that is ignored only because it is slow. The full gate
 # runs it as the named step: each `gate step <name>: <command>` line below is one command of
-# that step, and the check refuses a step whose commands do not run the test with --ignored.
+# that step. A command is one `cargo test` with no shell operator, and the check refuses a step
+# with no command that names the test's package, its target, --ignored and --exact with the
+# test's full path.
 #
 # Format: `path::test_name  # reason: what the harness needs or measures`.
 # The text after the reason never names a vendor or a client.

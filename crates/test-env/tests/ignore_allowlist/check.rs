@@ -3,6 +3,7 @@
 //! file it cannot read, or a tree with no Rust file, is a refusal too.
 
 use crate::list::{self, Allowlist, Reason, Row};
+use crate::paths::{self, ModuleIndex};
 use crate::scan;
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,8 +23,10 @@ pub struct Outcome {
     pub refusals: Vec<String>,
 }
 
-/// An ignored test: its file and name, with the line and reason of its first ignore attribute.
+/// An ignored test: its file and name, with its full path inside its test target and the line
+/// and reason of its first ignore attribute.
 struct Found {
+    full_path: String,
     line: usize,
     reason: String,
 }
@@ -41,32 +44,61 @@ pub fn check_tree(root: &Path, list_text: &str, label: &str) -> Outcome {
         ));
     }
 
-    // (file, test) -> the first ignore attribute on it.
-    let mut found: BTreeMap<(String, String), Found> = BTreeMap::new();
+    // Every file is scanned first: a `#[path]` declaration in one file sets the module path
+    // of another.
+    let mut scans = Vec::new();
     for path in &files {
         let rel = relative(root, path);
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) => {
-                refusals.push(format!(
-                    "{rel}: the file could not be read ({e}), so its ignored tests cannot be checked."
-                ));
-                continue;
-            }
-        };
-        for ignore in scan::ignores_in(&text) {
+        match fs::read_to_string(path) {
+            Ok(text) => scans.push((rel, scan::scan(&text))),
+            Err(e) => refusals.push(format!(
+                "{rel}: the file could not be read ({e}), so its ignored tests cannot be checked."
+            )),
+        }
+    }
+    let mut declarations = Vec::new();
+    let mut ignores = Vec::new();
+    for (rel, scanned) in scans {
+        ignores.push((rel.clone(), scanned.ignores));
+        declarations.push((rel, scanned.path_mods));
+    }
+    let modules = ModuleIndex::new(&declarations);
+
+    // (file, test) -> the first ignore attribute on it.
+    let mut found: BTreeMap<(String, String), Found> = BTreeMap::new();
+    for (rel, file_ignores) in ignores {
+        for ignore in file_ignores {
             let Some(name) = ignore.name else {
                 refusals.push(format!(
-                    "{rel}: no fn follows the #[ignore] at line {}, so no test can be named; \
-                     ignore only a test fn. Its ignore reason: {}",
+                    "{rel}: the ignore at line {} cannot be tied to a named test fn (no fn follows \
+                     it directly, or a macro makes the fn), so no row can cover it; ignore only a \
+                     plain test fn. Its ignore reason: {}",
                     ignore.line, ignore.reason
                 ));
                 continue;
             };
-            found.entry((rel.clone(), name)).or_insert(Found {
-                line: ignore.line,
-                reason: ignore.reason,
-            });
+            let mut full = modules.module_of(root, &rel);
+            full.extend(ignore.inline_mods);
+            full.push(name.clone());
+            let full_path = full.join("::");
+            match found.get(&(rel.clone(), name.clone())) {
+                Some(first) if first.full_path != full_path => refusals.push(format!(
+                    "{rel}: two ignored tests are named {name} ({} at line {} and {full_path} at \
+                     line {}), and a row names a test by file and name; rename one.",
+                    first.full_path, first.line, ignore.line
+                )),
+                Some(_) => {}
+                None => {
+                    found.insert(
+                        (rel.clone(), name),
+                        Found {
+                            full_path,
+                            line: ignore.line,
+                            reason: ignore.reason,
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -98,7 +130,7 @@ pub fn check_tree(root: &Path, list_text: &str, label: &str) -> Outcome {
             ));
         }
     }
-    check_steps(root, &list, &rows, label, &mut refusals);
+    check_steps(root, &list, &rows, &found, label, &mut refusals);
 
     Outcome {
         files: files.len(),
@@ -135,6 +167,7 @@ fn check_steps(
     root: &Path,
     list: &Allowlist,
     rows: &BTreeMap<(String, String), &Row>,
+    found: &BTreeMap<(String, String), Found>,
     label: &str,
     refusals: &mut Vec<String>,
 ) {
@@ -161,7 +194,11 @@ fn check_steps(
             ));
             continue;
         }
-        let needs = command_needs(root, &row.file, &row.name);
+        // A row with no ignored test is refused above; its step cannot be judged.
+        let Some(test) = found.get(&(row.file.clone(), row.name.clone())) else {
+            continue;
+        };
+        let needs = command_needs(root, &row.file, &test.full_path);
         if !commands.iter().any(|c| runs(c, &needs)) {
             refusals.push(format!(
                 "{at} names the gate step {step}, but the step does not run it: one of its \
@@ -181,92 +218,44 @@ fn check_steps(
     }
 }
 
-/// The words a command must hold to run `name` from `file`: `-p <package>`, the target
-/// (`--test <stem>` for a file under `tests/`, `--lib` for one under `src/`), `--ignored`, and
-/// the test name. A filter that matches nothing makes `cargo test` pass, so a step that names
-/// the wrong package or target would pass without running the test.
-fn command_needs(root: &Path, file: &str, name: &str) -> Vec<String> {
+/// The words a command must hold to run the test at `full_path` from `file`: `-p <package>`,
+/// the target (`--test <stem>` for a file under `tests/`, `--lib` for one under `src/`),
+/// `--ignored`, and `--exact` with the full test path. A filter that matches nothing makes
+/// `cargo test` pass with no test run, so a step that names the wrong package, target or path
+/// would pass without running the test.
+fn command_needs(root: &Path, file: &str, full_path: &str) -> Vec<String> {
     let mut needs = Vec::new();
-    if let Some((crate_dir, package)) = owning_package(root, file) {
-        needs.push(format!("-p {package}"));
-        let inner = file
-            .strip_prefix(&crate_dir)
-            .unwrap_or(file)
-            .trim_start_matches('/');
-        if let Some(rest) = inner.strip_prefix("tests/") {
-            let stem = rest
-                .split('/')
-                .next()
-                .unwrap_or(rest)
-                .trim_end_matches(".rs");
-            needs.push(format!("--test {stem}"));
-        } else if inner.starts_with("src/")
-            && !inner.starts_with("src/bin/")
-            && inner != "src/main.rs"
-        {
-            needs.push("--lib".to_string());
+    match paths::target_of(root, file) {
+        Some(target) => {
+            needs.push(format!("-p {}", target.package));
+            needs.extend(target.selector);
         }
-    } else {
-        needs.push("-p <the package of the file, which has no Cargo.toml above it>".to_string());
+        None => {
+            needs.push("-p <the package of the file, which has no Cargo.toml above it>".to_string())
+        }
     }
     needs.push("--ignored".to_string());
-    needs.push(format!("the test name {name}"));
+    needs.push(format!("--exact {full_path}"));
     needs
 }
 
-/// True when `command` holds every need, each as whole words.
+/// True when `command` holds every need: `--exact <path>` as the two words anywhere, the
+/// others as adjacent whole words.
 fn runs(command: &str, needs: &[String]) -> bool {
     let words: Vec<&str> = command.split_whitespace().collect();
     needs.iter().all(|need| {
-        if let Some(name) = need.strip_prefix("the test name ") {
-            // The name as a whole path segment of a filter: `name` or `module::name`.
-            return words
-                .iter()
-                .any(|w| *w == name || w.ends_with(&format!("::{name}")));
+        if let Some(path) = need.strip_prefix("--exact ") {
+            return words.contains(&"--exact") && words.contains(&path);
         }
         let parts: Vec<&str> = need.split_whitespace().collect();
         words.windows(parts.len()).any(|w| w == parts.as_slice())
     })
 }
 
-/// The crate folder (relative to `root`) and package name of the nearest `Cargo.toml` with a
-/// `[package]` table above `file`.
-fn owning_package(root: &Path, file: &str) -> Option<(String, String)> {
-    let mut dir = Path::new(file).parent();
-    while let Some(d) = dir {
-        if let Ok(text) = fs::read_to_string(root.join(d).join("Cargo.toml")) {
-            if let Some(package) = package_name(&text) {
-                return Some((d.to_string_lossy().replace('\\', "/"), package));
-            }
-        }
-        dir = d.parent();
-    }
-    None
-}
-
-/// The `name` of the `[package]` table.
-fn package_name(cargo_toml: &str) -> Option<String> {
-    let mut in_package = false;
-    for line in cargo_toml.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            in_package = line == "[package]";
-            continue;
-        }
-        if !in_package {
-            continue;
-        }
-        if let Some(value) = line.strip_prefix("name").map(str::trim_start) {
-            if let Some(value) = value.strip_prefix('=') {
-                return Some(value.trim().trim_matches('"').to_string());
-            }
-        }
-    }
-    None
-}
-
-/// Every `.rs` file under `dir`, skipping build output (`target`), hidden folders (other
-/// worktrees, editor state) and the embedded template trees.
+/// Every `.rs` file under `dir`, tracked or not, skipping build output (`target`),
+/// `node_modules`, hidden folders (other worktrees, editor state) and the embedded template
+/// trees. An untracked scratch file with an ignore fails the check locally; CI reads a clean
+/// checkout.
 fn collect_rust_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, refusals: &mut Vec<String>) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -293,11 +282,19 @@ fn collect_rust_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, refusals:
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        // A symbolic link to a file is read through; a linked folder is not followed (a link
-        // back up the tree would loop), and the workspace has none.
+        // A symbolic link to a file is read through. A linked folder is not followed (a link
+        // back up the tree would loop), so it is refused rather than left unchecked.
         let kind = match entry.file_type() {
             Ok(kind) if kind.is_symlink() => match fs::metadata(&path) {
                 Ok(meta) if meta.is_file() => meta.file_type(),
+                Ok(meta) if meta.is_dir() => {
+                    refusals.push(format!(
+                        "{}: a linked folder. The check does not follow links, so the tests \
+                         under it would go unchecked; replace the link with the folder.",
+                        relative(root, &path)
+                    ));
+                    continue;
+                }
                 _ => continue,
             },
             Ok(kind) => kind,
@@ -311,6 +308,7 @@ fn collect_rust_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, refusals:
         };
         if kind.is_dir() {
             if name == "target"
+                || name == "node_modules"
                 || name.starts_with('.')
                 || TEMPLATE_TREES.contains(&relative(root, &path).as_str())
             {

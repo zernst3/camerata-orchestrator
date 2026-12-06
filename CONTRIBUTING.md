@@ -48,7 +48,9 @@ crates/x/tests/big.rs::measures_throughput  # perf: what the harness measures or
 
 Wall time is for a correctness test that is ignored only because it is slow. Its row names the
 step of the full gate that runs it, and a `gate step` line on the same list gives that step's
-command, which runs the test alone with `--ignored`:
+command: one `cargo test` with no shell operator, naming the package, the test target,
+`--ignored` and `--exact` with the test's full path inside its target (cargo passes a filter that
+matches nothing, so a near miss would run no test and pass):
 
 ```
 crates/x/tests/big.rs::a_slow_test  # wall time (gate step big-run): why it is slow
@@ -64,7 +66,9 @@ file of the workspace, and CI runs it as the Test-ignore allowlist gate. It refu
 sentence naming the test and its file, an ignored test with no row, a row whose test is gone or
 no longer ignored, a reason that is not permitted, a wall time row whose gate step is missing or
 does not run it and a vendor or client name in a reason. Comments and string literals that
-mention `#[ignore]` are not read as ignores.
+mention `#[ignore]` are not read as ignores. It reads every `.rs` file in the checkout, tracked
+or not (build output, `node_modules` and hidden folders aside), so remove a scratch file with an
+ignore before you run it.
 
 ## Running the benchmark tests locally
 

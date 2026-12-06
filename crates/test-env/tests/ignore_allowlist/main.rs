@@ -13,9 +13,10 @@
 //!    whose command does not run that test with `--ignored`;
 //! 5. a reason that names a vendor or a client.
 //!
-//! `scan` finds the ignore attributes with a small Rust tokenizer (comments and string
+//! `scan` finds the ignore attributes over the tokens of `tokenize` (comments and string
 //! literals are skipped, so a mention of `#[ignore]` in prose or in a fixture string is not an
-//! ignore), `list` reads the allowlist and `check` compares the two. `criteria` proves each
+//! ignore), `list` reads the allowlist, `paths` works out each test's package, target and full
+//! path, and `check` compares the two. `criteria` proves each
 //! refusal on made-up source files in a temporary folder (`fixture`), and `scanner_cases` what
 //! the scanner does and does not count.
 #![allow(clippy::unwrap_used)]
@@ -24,8 +25,10 @@ mod check;
 mod criteria;
 mod fixture;
 mod list;
+mod paths;
 mod scan;
 mod scanner_cases;
+mod tokenize;
 
 use std::path::{Path, PathBuf};
 

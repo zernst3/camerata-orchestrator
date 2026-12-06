@@ -200,3 +200,92 @@ fn a_raw_identifier_test_is_named_without_its_prefix() {
     );
     assert_passes(&fx.check("crates/a/src/lib.rs::match  # perf: a harness\n"));
 }
+
+// ---- Round 1: forms that ignore a test and that a line match would miss. ----
+
+#[test]
+fn inner_raw_and_macro_ignores_are_found() {
+    let fx = Fixture::new("rareforms");
+    fx.file(
+        "crates/a/src/lib.rs",
+        r#"#[test]
+fn inner_ignore() {
+    #![ignore]
+}
+
+#[test]
+fn inner_conditional() {
+    #![cfg_attr(all(), ignore = "x")]
+}
+
+#[test]
+#[r#ignore]
+fn raw_ignore() {}
+
+#[test]
+#[cfg_attr(all(), r#ignore)]
+fn raw_conditional() {}
+"#,
+    );
+    let outcome = fx.check("");
+    assert_eq!(outcome.ignored, 4, "{}", all(&outcome));
+    assert_refuses(
+        &outcome,
+        &[
+            "inner_ignore",
+            "inner_conditional",
+            "raw_ignore",
+            "raw_conditional",
+        ],
+    );
+}
+
+#[test]
+fn a_test_fn_whose_attribute_comes_from_a_macro_argument_is_refused() {
+    let fx = Fixture::new("metaattr");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "macro_rules! mk {\n    ($m:meta, $n:ident) => {\n        #[test]\n        #[$m]\n        fn $n() {}\n    };\n}\nmk!(ignore, x);\n\nmacro_rules! fields {\n    ($( $(#[$meta:meta])* $f:ident ),*) => { struct S { $( $(#[$meta])* $f: bool, )* } };\n}\n",
+    );
+    assert_refuses(&fx.check(""), &["crates/a/src/lib.rs", "line 4", "macro"]);
+}
+
+#[test]
+fn an_ignore_not_followed_directly_by_a_fn_is_not_pinned_on_a_later_test() {
+    let fx = Fixture::new("macroarg");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "mk2!(#[ignore] slow);\n#[test]\nfn other() {}\n",
+    );
+    let outcome = fx.check("");
+    assert_refuses(&outcome, &["line 1", "no fn follows it directly"]);
+    assert!(
+        !all(&outcome).contains("the test other"),
+        "{}",
+        all(&outcome)
+    );
+}
+
+#[test]
+fn node_modules_is_not_read() {
+    let fx = Fixture::new("nodemods");
+    fx.file("crates/a/src/lib.rs", "#[test]\nfn fine() {}\n");
+    fx.file(
+        "ui/node_modules/x/build.rs",
+        "#[test]\n#[ignore]\nfn vendored() {}\n",
+    );
+    assert_passes(&fx.check(""));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_refused_by_name() {
+    let fx = Fixture::new("linkdir");
+    fx.file("crates/a/src/lib.rs", "#[test]\nfn fine() {}\n");
+    std::os::unix::fs::symlink(
+        fx.root.join("crates/a/src"),
+        fx.root.join("crates/a/linked"),
+    )
+    .unwrap();
+    assert_refuses(&fx.check(""), &["crates/a/linked", "linked folder"]);
+}

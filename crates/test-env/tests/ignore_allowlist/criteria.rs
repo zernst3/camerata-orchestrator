@@ -285,3 +285,80 @@ fn acronyms_numbers_and_variable_names_in_a_reason_pass() {
          API, named by CAMERATA_STORED_RUNS\n",
     ));
 }
+
+// ---- Round 1: a gate step must select its test, not only mention it. ----
+
+const LIB_IN_MOD: &str =
+    "#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore]\n    fn slow_lib() {}\n}\n";
+const LIB_ROW: &str = "crates/a/src/scale.rs::slow_lib  # wall time (gate step s): slow\n";
+
+#[test]
+fn a_gate_step_must_name_the_full_test_path_with_exact() {
+    let fx = Fixture::new("fullpath");
+    fx.file("crates/a/src/scale.rs", LIB_IN_MOD);
+    assert_passes(&fx.check(&format!(
+        "{LIB_ROW}gate step s: cargo test -p pkg-a --lib -- --ignored --exact scale::tests::slow_lib\n"
+    )));
+    for step in [
+        // The bare name matches nothing under --exact: cargo passes with 0 tests run.
+        "gate step s: cargo test -p pkg-a --lib -- --ignored --exact slow_lib\n",
+        // A wrong module path matches nothing either.
+        "gate step s: cargo test -p pkg-a --lib -- --ignored --exact wrong::slow_lib\n",
+        // Without --exact the filter is a substring and can run other tests too.
+        "gate step s: cargo test -p pkg-a --lib -- --ignored scale::tests::slow_lib\n",
+    ] {
+        assert_refuses(
+            &fx.check(&format!("{LIB_ROW}{step}")),
+            &[
+                "slow_lib",
+                "does not run it",
+                "--exact scale::tests::slow_lib",
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_gate_step_with_a_shell_operator_is_refused() {
+    let fx = Fixture::new("shellop");
+    fx.file("crates/a/tests/slow.rs", SLOW);
+    for tail in [" || true", " | tail", "; true", " > out.txt", " && echo ok"] {
+        let step = format!(
+            "gate step big-run: cargo test -p pkg-a --test slow -- --ignored --exact a_slow_correct_test{tail}\n"
+        );
+        assert_refuses(
+            &fx.check(&format!("{SLOW_ROW}{step}")),
+            &["allow.txt line 2", "big-run", "one cargo test command"],
+        );
+    }
+}
+
+#[test]
+fn a_module_loaded_through_a_path_attribute_gets_its_declared_path() {
+    let fx = Fixture::new("pathattr");
+    fx.file(
+        "crates/a/src/export.rs",
+        "#[cfg(test)]\n#[path = \"export_scale_tests.rs\"]\nmod scale;\n",
+    );
+    fx.file(
+        "crates/a/src/export_scale_tests.rs",
+        "#[test]\n#[ignore]\nfn big() {}\n",
+    );
+    let row = "crates/a/src/export_scale_tests.rs::big  # wall time (gate step s): slow\n";
+    assert_passes(&fx.check(&format!(
+        "{row}gate step s: cargo test -p pkg-a --lib -- --ignored --exact export::scale::big\n"
+    )));
+}
+
+#[test]
+fn two_ignored_tests_with_one_name_in_one_file_are_refused() {
+    let fx = Fixture::new("samename");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "mod a {\n    #[test]\n    #[ignore]\n    fn t() {}\n}\nmod b {\n    #[test]\n    #[ignore]\n    fn t() {}\n}\n",
+    );
+    assert_refuses(
+        &fx.check("crates/a/src/lib.rs::t  # perf: a harness\n"),
+        &["crates/a/src/lib.rs", "a::t", "b::t", "rename one"],
+    );
+}

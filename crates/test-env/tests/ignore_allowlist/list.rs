@@ -98,6 +98,19 @@ pub fn parse(text: &str, label: &str) -> Allowlist {
         if let Some(step) = trimmed.strip_prefix("gate step ") {
             match step.split_once(':') {
                 Some((name, command)) if is_step_name(name.trim()) && !command.trim().is_empty() => {
+                    let command = command.trim();
+                    if !command.starts_with("cargo test ")
+                        || command.contains(['|', '&', ';', '<', '>', '`', '\n'])
+                        || command.contains("$(")
+                    {
+                        list.refusals.push(format!(
+                            "{label} line {line}: the gate step {} must be one cargo test command \
+                             with no shell operator (|, &, ;, <, > or a substitution), so that a \
+                             failing test fails the step: {command}",
+                            name.trim()
+                        ));
+                        continue;
+                    }
                     list.steps.push(Step {
                         line,
                         name: name.trim().to_string(),
@@ -182,8 +195,9 @@ pub fn parse(text: &str, label: &str) -> Allowlist {
 
 /// The words of a reason that read as a vendor or client name: a known vendor in any case, or
 /// any word with a capital letter that is not a listed acronym, an environment variable name
-/// (capitals with an underscore) or a number with a unit (`200K`). A client name is a proper
-/// noun, so the capital letter rule catches one without the list ever naming a client.
+/// (capitals with an underscore) or a number with a unit (`200K`). A client name written as the
+/// proper noun it is gets caught without this file ever naming a client; one written all in
+/// lower case does not, so a reviewer still reads every new row.
 pub fn named_words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|w| !w.is_empty())
