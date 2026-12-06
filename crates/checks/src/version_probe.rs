@@ -5,9 +5,9 @@
 //! `eslint --version` probe froze in the operating system's loader before it ran a single
 //! instruction, and the gate's full-size rehearsal waited on it for almost three hours with no
 //! message. A client's tool that hangs would freeze a real inspection the same way. Every probe
-//! now goes through [`run_version_probe`]: past its deadline the probe is given up on, the child
-//! is killed, and the caller gets [`VersionProbeError::NoAnswer`], which it must treat as a stop
-//! (fail closed), never as an installed or matching tool.
+//! now goes through [`run_version_probe`]: past its deadline the probe is given up on and the
+//! child is killed. The caller gets [`VersionProbeError::NoAnswer`], which it must treat as a
+//! stop (fail closed), never as an installed or matching tool.
 
 use std::process::{Output, Stdio};
 use std::time::Duration;
@@ -84,7 +84,6 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-    use std::time::Instant;
 
     /// The most a test waits on a probe that should have been given up on: far past the test
     /// deadline, far below the fake's sleep, so a probe that ignores its deadline fails here
@@ -93,13 +92,23 @@ mod tests {
     const TEST_DEADLINE: Duration = Duration::from_millis(300);
     /// The deadline of a probe that should answer: generous, so a slow spawn on a loaded
     /// machine never races it. Only a hung tool's probe runs under [`TEST_DEADLINE`].
-    const HEALTHY_DEADLINE: Duration = Duration::from_secs(10);
+    const HEALTHY_DEADLINE: Duration = Duration::from_secs(5);
 
     fn fake(dir: &Path, body: &str) -> PathBuf {
         let program = dir.join("fake-tool");
         std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         program
+    }
+
+    /// The fake started as `/bin/sh <script>`, so the probe appends `--version` as the script's
+    /// argument. Not the script itself: macOS assesses a newly written executable on its first
+    /// start, which under load took 16 s on the build Mac (2026-12-06), so a direct start would
+    /// race every deadline here for a reason that has nothing to do with the probe.
+    fn sh(script: &Path) -> Command {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg(script);
+        cmd
     }
 
     fn process_is_gone(pid: &str) -> bool {
@@ -125,7 +134,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // Slower than the hung tests' short deadline, as a spawn can be on a loaded machine.
         let bin = fake(dir.path(), "sleep 1\necho \"args:$*\"");
-        let out = run_version_probe(Command::new(&bin), "fake-tool", HEALTHY_DEADLINE)
+        let out = run_version_probe(sh(&bin), "fake-tool", HEALTHY_DEADLINE)
             .await
             .expect("answers");
         assert!(out.status.success());
@@ -152,7 +161,7 @@ mod tests {
     }
 
     /// The 2026-12-06 hang: a tool that never answers. The probe gives up at the deadline, says
-    /// which tool did not answer within how long, and kills the child.
+    /// which tool did not answer within how long and kills the child.
     #[tokio::test]
     async fn a_hung_tool_is_given_up_on_at_the_deadline_and_killed() {
         let dir = tempfile::tempdir().unwrap();
@@ -161,13 +170,11 @@ mod tests {
             dir.path(),
             &format!("echo $$ > '{}'\nexec sleep 30", pid_file.display()),
         );
-        let started = Instant::now();
-        let probe = run_version_probe(Command::new(&bin), "fake-tool", TEST_DEADLINE);
+        let probe = run_version_probe(sh(&bin), "fake-tool", TEST_DEADLINE);
         let err = tokio::time::timeout(WATCHDOG, probe)
             .await
             .expect("the probe ignored its deadline and hung")
             .expect_err("a hung tool is never a success");
-        assert!(started.elapsed() < WATCHDOG);
         assert!(
             matches!(&err, VersionProbeError::NoAnswer { tool, deadline }
                 if tool == "fake-tool" && *deadline == TEST_DEADLINE),
@@ -177,15 +184,22 @@ mod tests {
             err.to_string(),
             "fake-tool did not answer --version within 300 ms, so the probe was stopped"
         );
-        // On a loaded machine the shell may be killed before it runs its first line, so it never
-        // writes its pid: it was killed before it started, and there is nothing left to check.
-        // A pid written late is read the same way as one written early.
-        let Ok(pid) = std::fs::read_to_string(&pid_file) else {
-            return;
-        };
-        let pid = pid.trim().to_string();
+        // The kill is sent before the probe returns, so a killed shell never writes its pid
+        // after this point; a shell that survived the kill does. On a loaded machine the shell
+        // may be killed before it runs its first line, so a missing pid is looked for again for
+        // about 2 s: one that appears late means the kill failed, and the check below fails.
+        let mut pid = String::new();
+        for _ in 0..20 {
+            if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                pid = text.trim().to_string();
+                if !pid.is_empty() {
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         if pid.is_empty() {
-            return;
+            return; // killed before it ran its first line
         }
         for _ in 0..40 {
             if process_is_gone(&pid) {

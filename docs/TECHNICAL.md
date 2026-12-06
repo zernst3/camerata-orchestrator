@@ -4689,26 +4689,30 @@ staging folder is swept. The record (`.camerata-files.sha256`) holds the SHA-256
 lists, and `fetch::is_installed` requires each file to still match it (hashes are cached per process
 by path, size and modification time), so a corrupted install is reinstalled, or refused offline,
 never run. A run that finds another run holding a tool's lock prints "Waiting for another Camerata
-run to finish installing <tool>." once. **Version probe deadline (#801).** Every `--version` probe of a tool goes
-through one helper, `camerata_checks::version_probe::run_version_probe`, which appends
-`--version`, closes stdin, sets `kill_on_drop` and waits at most a deadline. The steady-state
-deadline is `VERSION_PROBE_DEADLINE` (60 s) for eslint's own probe, the pinned npm's probe and
-the manifest checks' pinned-tool probe. The first start of a freshly installed program uses
-`FIRST_START_LIMIT` (120 s), because a first start can wait on the system's one-time check of a
-new binary: the downloaded artifacts start through `first_start`, semgrep through
-`semgrep_answers_version` after its pip install. A probe that does not answer in time is killed,
-and provisioning stops with `ProvisionError::NoAnswer`: "<tool> did not answer --version within
-<deadline>, so the probe was stopped and <tool> was not used". It never reads as an installed
-tool. An already provisioned eslint that does not answer is that stop too, not a reinstall. The Claude Code version check (`crates/llm/src/claude_version.rs`) has its own bound of
-20 s with the same kill and the same refusal; it lives in a crate that cannot reach the shared
-helper. The first-run harness's source
+run to finish installing <tool>." once. The first-run harness's source
 (`OfficialReleaseSource::for_the_first_run_harness`) exists only in test builds. Every downloaded
 program and package is listed in `docs/THIRD_PARTY_NOTICES.md`, which
-`pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements. `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and
-a cargo test process can neither reach the official fetcher nor provision into the real tooling
-folder (`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve
-fake archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
+`pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements.
+`CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and a cargo test process can
+neither reach the official fetcher nor provision into the real tooling folder
+(`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve fake
+archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
 `camerata` binary reads offline (with a copy of the test machine's Typst, so its PDFs are real).
+
+**Version probe deadline (#801).** Every tool `--version` probe the engine runs, except the Claude
+Code version check named at the end of this paragraph, goes through one helper,
+`camerata_checks::version_probe::run_version_probe`, which appends `--version`, closes stdin, sets
+`kill_on_drop` and waits at most a deadline. The steady-state deadline is `VERSION_PROBE_DEADLINE`
+(60 s) for eslint's own probe, the pinned npm's probe and the manifest checks' pinned-tool probe.
+The first start of a freshly installed program uses `FIRST_START_LIMIT` (120 s), because a first
+start can wait on the system's one-time check of a new binary: the downloaded artifacts start
+through `first_start`, semgrep through `semgrep_answers_version` after its pip install. A probe that
+does not answer in time is killed, and provisioning stops with `ProvisionError::NoAnswer`: "<tool>
+did not answer --version within <deadline>, so the probe was stopped and <tool> was not used". It
+never reads as an installed tool. An already provisioned eslint that does not answer is that stop
+too, not a reinstall. The Claude Code version check (`crates/llm/src/claude_version.rs`) has its own
+bound of 20 s with the same kill and the same refusal; it lives in a crate that cannot reach the
+shared helper.
 
 **Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
 utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean

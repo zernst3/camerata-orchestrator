@@ -5,7 +5,7 @@ use super::*;
 use crate::manifest::ManifestCheck;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const TEST_DEADLINE: Duration = Duration::from_millis(300);
 /// Far past [`TEST_DEADLINE`], far below the fake's sleep: a probe that ignores its deadline
@@ -25,14 +25,12 @@ async fn a_hung_version_probe_is_no_answer_naming_the_tool_never_a_match() {
     let dir = tempfile::tempdir().unwrap();
     let tool = hung_tool(dir.path());
     let tool = tool.to_str().unwrap();
-    let started = Instant::now();
     let outcome = tokio::time::timeout(
         WATCHDOG,
         check_tool_version_within(tool, "1.0.0", TEST_DEADLINE),
     )
     .await
     .expect("the probe ignored its deadline and hung");
-    assert!(started.elapsed() < WATCHDOG);
     let VersionCheckOutcome::NoAnswer { reason } = outcome else {
         panic!("a hung probe must be NoAnswer, got {outcome:?}");
     };
@@ -42,8 +40,8 @@ async fn a_hung_version_probe_is_no_answer_naming_the_tool_never_a_match() {
     );
 }
 
-/// Through the runner: the check is a violation, its command is never run, and the
-/// diagnostics say which tool did not answer within how long.
+/// Through the runner: the check is a violation, its command is never run and the diagnostics
+/// say which tool did not answer within how long.
 #[tokio::test]
 async fn the_runner_fails_the_check_closed_and_does_not_run_its_command() {
     let dir = tempfile::tempdir().unwrap();
