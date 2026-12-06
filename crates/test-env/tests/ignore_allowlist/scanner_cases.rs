@@ -1,0 +1,202 @@
+//! The scanner and the folder walk: what is and is not an ignore, and which files are read.
+
+use crate::fixture::{all, assert_passes, assert_refuses, Fixture, ONE_IGNORE};
+
+// ---- The scanner: what is and is not an ignore. ----
+
+#[test]
+fn multi_line_and_escaped_reasons_are_read_and_the_test_is_named() {
+    let fx = Fixture::new("multiline");
+    fx.file(
+        "crates/a/src/keys.rs",
+        r#"#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "touches the real OS keychain and may wait on a permission dialog; run with \
+                --ignored in an attended session"]
+    fn production_store_round_trips() {
+        let _ = 1;
+    }
+
+    #[tokio::test]
+    #[ignore = "first line of a long reason, \
+                a \"quoted\" middle line, \
+                and the last line"]
+    async fn async_reason_spans_three_lines() {}
+}
+"#,
+    );
+    let outcome = fx.check("");
+    assert_eq!(outcome.ignored, 2, "{}", all(&outcome));
+    assert_refuses(
+        &outcome,
+        &[
+            "crates/a/src/keys.rs",
+            "production_store_round_trips",
+            "may wait on a permission dialog; run with --ignored in an attended session",
+            "async_reason_spans_three_lines",
+            "a \"quoted\" middle line",
+        ],
+    );
+}
+
+#[test]
+fn comments_and_string_literals_that_mention_ignore_are_not_ignores() {
+    let fx = Fixture::new("mentions");
+    fx.file(
+        "crates/a/src/lib.rs",
+        r###"//! This module's slow test is `#[ignore]`d.
+//! #[ignore = "a module doc line that looks like an attribute"]
+
+/// #[ignore]
+#[test]
+fn documented_but_not_ignored() {}
+
+// #[ignore]
+#[test]
+fn commented_out_ignore() {}
+
+/* #[ignore] /* nested */ #[ignore] */
+#[test]
+fn block_comment_mention() {
+    let src = concat!(
+        "#[test]\n#[ignore]",
+        "#[ignore = \"inside a string\"]",
+    );
+    let raw = r#"
+#[ignore]
+fn inside_a_raw_string() {}
+"#;
+    let quote = '"';
+    let hash = '#';
+    let _ = (src, raw, quote, hash);
+}
+
+fn lifetimes<'a>(x: &'a str) -> &'a str {
+    x
+}
+"###,
+    );
+    let outcome = fx.check("");
+    assert_eq!(outcome.ignored, 0, "{}", all(&outcome));
+    assert_passes(&outcome);
+}
+
+#[test]
+fn bare_same_line_commented_and_conditional_ignores_are_found() {
+    let fx = Fixture::new("forms");
+    fx.file(
+        "crates/a/src/lib.rs",
+        r#"#[tokio::test]
+#[ignore]
+async fn spawns_a_real_server() {}
+
+#[test] #[ignore] fn same_line_ignore() {}
+
+#[test]
+#[ignore] // flaky on slow machines
+fn trailing_comment_ignore() {}
+
+#[test]
+#[cfg_attr(miri, ignore)]
+fn one_line_conditional() {}
+
+#[test]
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "a long reason that rustfmt wrapped onto its own line"
+)]
+fn wrapped_conditional() {}
+
+#[test]
+#[cfg_attr(
+    target_os = "windows",
+    should_panic
+)]
+fn wrapped_without_ignore() {}
+
+#[test]
+fn r#raw_named() {}
+"#,
+    );
+    let outcome = fx.check("");
+    assert_eq!(outcome.ignored, 5, "{}", all(&outcome));
+    assert_refuses(
+        &outcome,
+        &[
+            "spawns_a_real_server",
+            "(no reason given)",
+            "same_line_ignore",
+            "trailing_comment_ignore",
+            "one_line_conditional",
+            "wrapped_conditional",
+            "rustfmt wrapped onto its own line",
+        ],
+    );
+    assert!(!all(&outcome).contains("wrapped_without_ignore"));
+    assert!(!all(&outcome).contains("raw_named"));
+}
+
+#[test]
+fn two_ignore_attributes_on_one_test_need_one_row() {
+    let fx = Fixture::new("doubled");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "#[test]\n#[cfg_attr(miri, ignore)]\n#[ignore = \"perf\"]\nfn doubly_ignored() {}\n",
+    );
+    let outcome = fx.check("crates/a/src/lib.rs::doubly_ignored  # perf: a harness\n");
+    assert_passes(&outcome);
+    assert_eq!(outcome.ignored, 1);
+}
+
+#[test]
+fn build_output_and_hidden_folders_are_not_read() {
+    let fx = Fixture::new("skipped");
+    fx.file("crates/a/src/lib.rs", "#[test]\nfn fine() {}\n");
+    fx.file(
+        "target/debug/build/gen.rs",
+        "#[test]\n#[ignore]\nfn generated() {}\n",
+    );
+    fx.file(
+        ".claude/worktrees/x/src/lib.rs",
+        "#[test]\n#[ignore]\nfn other_tree() {}\n",
+    );
+    let outcome = fx.check("");
+    assert_passes(&outcome);
+    assert_eq!(outcome.files, 1);
+}
+
+#[test]
+fn a_tree_with_no_rust_files_is_refused() {
+    let fx = Fixture::new("empty");
+    assert_refuses(&fx.check(""), &["no .rs file"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_rust_file_is_read_through_the_link() {
+    let fx = Fixture::new("symlink");
+    fx.file("elsewhere/real.rs", ONE_IGNORE);
+    std::fs::create_dir_all(fx.root.join("crates/a/src")).unwrap();
+    std::os::unix::fs::symlink(
+        fx.root.join("elsewhere/real.rs"),
+        fx.root.join("crates/a/src/lib.rs"),
+    )
+    .unwrap();
+    let outcome = fx.check("elsewhere/real.rs::totals_add_up  # perf: a harness\n");
+    assert_refuses(
+        &outcome,
+        &["crates/a/src/lib.rs", "totals_add_up", "no row"],
+    );
+    assert_eq!(outcome.files, 2);
+}
+
+#[test]
+fn a_raw_identifier_test_is_named_without_its_prefix() {
+    let fx = Fixture::new("rawident");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "#[test]\n#[ignore]\nfn r#match() {}\n",
+    );
+    assert_passes(&fx.check("crates/a/src/lib.rs::match  # perf: a harness\n"));
+}
