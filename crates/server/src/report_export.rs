@@ -3068,6 +3068,8 @@ pub use row_facts::{internal_triage, site_id, InternalTriage, RowFacts, RowFacts
 #[cfg(test)]
 mod addition_tests;
 #[cfg(test)]
+mod count_surfaces_drift_tests;
+#[cfg(test)]
 mod counts_surfaces_tests;
 #[cfg(test)]
 mod order_rule_tests;
