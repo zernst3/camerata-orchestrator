@@ -16,7 +16,7 @@
 //! temp name carries the process id and a counter, because the app and the command line may
 //! both write a schedule: with one shared temp name one writer could rename the other's
 //! half-written file into place. Within one process a lock serializes read-modify-write
-//! changes (pause, resume, and a save that keeps the paused flag).
+//! changes (pause, resume and a save that keeps the paused flag).
 //!
 //! # Reads
 //!
