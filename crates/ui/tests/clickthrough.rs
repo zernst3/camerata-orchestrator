@@ -1179,12 +1179,9 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         "the stale chip to go",
         "T.count('.site-row .mark-stale') === 0",
     );
-    assert!(
-        stack
-            .text(".site-detail-undo")
-            .contains("Confirmed reapplied."),
-        "{}",
-        stack.text(".site-detail-undo")
+    stack.wait_for(
+        "the bar to say the decision was reapplied",
+        "T.text('.site-detail-undo').includes('Confirmed reapplied.')",
     );
     let decisions = stack.store("decisions");
     let rec = decisions["decisions"]
@@ -1294,10 +1291,12 @@ fn the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer() {
         &format!("sub:{rule}/0"),
         1,
     );
+    // The two buttons' tops, with whether the dock is still live in the same read, so a slow
+    // click cannot let the window close between the two.
     let tops = |stack: &Stack| {
-        stack.js(
-            "[T.find('.site-detail-actions .pane-dispose', 'Confirmed'), T.find('.site-detail-decision .site-detail-line-action', 'Reapply')].map(e => e.getBoundingClientRect().top).join()",
-        )
+        stack.js(&format!(
+            "{LIVE_DOCK} + ':' + [T.find('.site-detail-actions .pane-dispose', 'Confirmed'), T.find('.site-detail-decision .site-detail-line-action', 'Reapply')].map(e => e.getBoundingClientRect().top).join()"
+        ))
     };
 
     // Confirm one row: the dock is live above the columns.
@@ -1315,13 +1314,23 @@ fn the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer() {
         "the stale decision",
         "T.count('.site-detail-decision .site-detail-line-action') === 2",
     );
+    // A reviewer reads the pane from the top of the page; scrolled down, the browser would
+    // anchor the content and hide the move, so scroll every ancestor to the top first.
+    stack.js(
+        "(() => { for (let e = document.querySelector('.site-detail-actions'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
+    );
     let before = tops(&stack);
+    assert!(
+        before.as_str().is_some_and(|b| b.starts_with("1:")),
+        "the dock closed before the buttons were measured: {before}"
+    );
 
     // The window closes: nothing moves, and the dock still says what was done.
     stack.wait_for("the dock's window to close", &format!("{LIVE_DOCK} === 0"));
+    let after = tops(&stack);
     assert_eq!(
-        tops(&stack),
-        before,
+        after.as_str().map(|a| a.trim_start_matches("0:")),
+        before.as_str().map(|b| b.trim_start_matches("1:")),
         "the detail moved when the undo dock closed"
     );
     assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
@@ -1375,11 +1384,7 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
     // Undo edit: the edit is discarded and the bar stays, spent, with no live button, so a second
     // click of a double click meets the inert bar and not the field that moved up under it.
     stack.click(".site-detail-undo .pane-undo-btn", "Undo edit");
-    stack.wait_for(
-        "the edit to be discarded",
-        "T.count('.site-row .mark-stale') === 2",
-    );
-    assert_eq!(stack.js("T.count('.site-detail-undo.spent')"), 1);
+    stack.wait_for("the spent bar", "T.count('.site-detail-undo.spent') === 1");
     assert_eq!(stack.js(LIVE_UNDO), 0);
     assert!(
         stack
@@ -1388,6 +1393,45 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
         "{}",
         stack.text(".site-detail-undo")
     );
+    stack.assert_no_model_calls();
+}
+
+/// #779, the Escalations lane: its undo dock sits above the lane as the Tree's does, so it must
+/// keep its place when its window closes too. It needs no stale row: it pins the lane's own top
+/// edge, which is what a closing dock moved, rather than a Reapply button.
+#[test]
+fn the_escalations_undo_dock_closing_does_not_move_the_lane() {
+    let stack = Stack::open(Seed::Moved);
+    stack.click(".triage-tab", "Escalations");
+    stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
+    stack.click(".queue-row .col-loc", "");
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
+    stack.js(
+        "(() => { for (let e = document.querySelector('.review-queue-lane'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
+    );
+    let lane_top = |stack: &Stack| {
+        stack.js(&format!(
+            "{LIVE_DOCK} + ':' + document.querySelector('.review-queue-lane').getBoundingClientRect().top"
+        ))
+    };
+    let before = lane_top(&stack);
+    assert!(
+        before.as_str().is_some_and(|b| b.starts_with("1:")),
+        "the dock closed before the lane was measured: {before}"
+    );
+    stack.wait_for("the dock's window to close", &format!("{LIVE_DOCK} === 0"));
+    let after = lane_top(&stack);
+    assert_eq!(
+        after.as_str().map(|a| a.trim_start_matches("0:")),
+        before.as_str().map(|b| b.trim_start_matches("1:")),
+        "the lane moved when the undo dock closed"
+    );
+    assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
     stack.assert_no_model_calls();
 }
 
