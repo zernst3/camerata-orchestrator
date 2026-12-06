@@ -4391,8 +4391,8 @@ read from the failures the scan recorded on its report). The rules such an inspe
 short of the rules that did not load, so a row one of them would raise to critical at export would
 ship as an ordinary row and could be covered by a group decision. The refusal is a
 `SnapshotRefusal` with the reason `rules_not_loaded`; the app returns it as the 422 `{ ok: false,
-gate: "rule_snapshot", reason, message }` every rule snapshot refusal uses, `camerata inspect`
-fails with the same message, and the message names each file (or the corpus folder) by its path,
+gate: "rule_snapshot", reason, message }` every rule snapshot refusal uses and `camerata inspect`
+fails with the same message. The message names each file (or the corpus folder) by its path,
 never client data. The fix is the corpus and a new inspection: the rules that did not load never
 ran. An internal export is refused the same way. Section 14 has the read side.
 
@@ -10065,7 +10065,7 @@ missing corpus folder is recorded the same way, as one failure naming the folder
 rules that did not load. `rules_for_run` therefore asks the inspection's report first
 (`InspectionStore::refuse_unloaded_rules_for_run`, which reads `unloaded_rule_files`) and refuses
 with the reason `rules_not_loaded`, naming each file by its path: the export routes refuse with
-the 422 above, the export-gate panel shows it as `corpus_problem`, and the decision routes refuse
+the 422 above, the export-gate panel shows it as `corpus_problem` and the decision routes refuse
 with the 503 `corpus_unavailable`, recording nothing. The release gate's assembly makes the same
 check (section 6c), so `camerata inspect` and a recheck refuse too; `camerata inspect` asks the
 report before it reads the snapshot, so a run with no corpus folder names the folder rather than

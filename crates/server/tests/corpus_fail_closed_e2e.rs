@@ -5,7 +5,7 @@
 //! Since #560 those three read the rules an inspection ran with (its rule snapshot), not the
 //! live library. The snapshot is the corpus the inspection loaded at its start, and that load
 //! is lenient: a rule file that does not parse is recorded on the report and left out. So the
-//! snapshot of such an inspection verifies, reads back short of the failed rule, and a row that
+//! snapshot of such an inspection verifies and reads back short of the failed rule, and a row that
 //! rule would raise to critical at export reads as an ordinary row. These tests build that state
 //! the way an inspection does (the scan's own loader over a made-up corpus in a temp folder, its
 //! failures recorded on the report, the rules it did load kept as the snapshot) and hold each
@@ -145,6 +145,14 @@ fn names(message: &str, kind: Corpus, corpus_dir: &std::path::Path) -> bool {
     }
 }
 
+/// Export options for a made-up client, so the client name check is not what stops an export.
+fn client_options() -> camerata_server::report_export::ReportOptions {
+    camerata_server::report_export::ReportOptions {
+        client_name: "Made Up Client".to_string(),
+        ..Default::default()
+    }
+}
+
 /// A group decision on the rule group `group`.
 fn group_decision(group: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
@@ -234,8 +242,7 @@ async fn the_release_gate_is_refused(kind: Corpus) {
 
     // The gate's own assembly, as every caller reaches it (the app's routes and the command
     // line alike), handed whatever rules the inspection kept: it refuses before it builds.
-    let mut options = camerata_server::report_export::ReportOptions::default();
-    options.client_name = "Made Up Client".to_string();
+    let options = client_options();
     let sealed = fx.report.clone().seal();
     let reviewed = camerata_server::report_export::ReviewedReport::unreviewed(
         &sealed,
@@ -337,8 +344,7 @@ async fn a_corpus_that_loaded_in_full_refuses_nothing() {
     assert!(camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&fx.report).is_ok());
 
     // The gate's assembly goes past the rule check (whatever stops it later, it is not that).
-    let mut options = camerata_server::report_export::ReportOptions::default();
-    options.client_name = "Made Up Client".to_string();
+    let options = client_options();
     let sealed = fx.report.clone().seal();
     let reviewed = camerata_server::report_export::ReviewedReport::unreviewed(
         &sealed,

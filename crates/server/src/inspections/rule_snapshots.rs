@@ -76,7 +76,7 @@ impl InspectionStore {
         })
     }
 
-    /// #628 — why the newest entry of `project_id` made from the run `run_id` must not be used
+    /// #628: why the newest entry of `project_id` made from the run `run_id` must not be used
     /// on its rules: the corpus it loaded at its start did not load in full
     /// ([`rule_snapshot::refuse_unloaded_rules`]). `Ok` when it loaded in full, or when there
     /// is no such entry (its rules then refuse on their own).

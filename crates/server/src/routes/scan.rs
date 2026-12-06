@@ -582,7 +582,7 @@ pub fn record_corpus_load_failures(
 /// writes, shared with [`unloaded_rule_files`], which reads the file back out of it.
 const NOT_LOADED_MARK: &str = " did not parse, so rule ";
 
-/// #628 — the rule corpus files the inspection behind `report` recorded as not loaded when it
+/// #628: the rule corpus files the inspection behind `report` recorded as not loaded when it
 /// started ([`record_corpus_load_failures`]), each named by its path (the corpus folder itself
 /// when the folder was missing or unreadable). Empty when its corpus loaded in full.
 ///

@@ -199,7 +199,7 @@ fn join_plain(items: &[String]) -> String {
     }
 }
 
-/// #628 — refuse the inspection behind `report` when the corpus it loaded at its start did not
+/// #628: refuse the inspection behind `report` when the corpus it loaded at its start did not
 /// load in full ([`crate::unloaded_rule_files`]): the one check the export, the release gate and
 /// the decision routes share. `Ok` when it loaded in full.
 pub fn refuse_unloaded_rules(report: &crate::onboard::ScanReport) -> Result<(), SnapshotRefusal> {
