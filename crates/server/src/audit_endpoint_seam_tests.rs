@@ -11,6 +11,11 @@ use super::*;
 use crate::cockpit_resume_tests::{app_rig, audit_request};
 use crate::network_wait::{NETWORK_WAIT_STEPS, NETWORK_WAIT_TOTAL};
 
+/// A step only the long network wait sleeps (one minute). Its first step, 30 seconds, is also the
+/// transport's last quick retry (2, 8 and 30 seconds, `camerata_llm::retry`), so a sleeper keyed
+/// on it would fire on a client with no network wait at all.
+const NETWORK_WAIT_ONLY_STEP: std::time::Duration = NETWORK_WAIT_STEPS[1];
+
 /// The model calls the fake answered, one line each (its stage), and `dropped <stage>` for each
 /// connection it dropped.
 fn calls(log: &std::path::Path) -> Vec<String> {
@@ -41,7 +46,7 @@ fn rows(report: &crate::onboard::ScanReport) -> Vec<(String, usize, String, Stri
 }
 
 /// A sleeper for the long network wait that ends the outage (removes the fake's flag file) at the
-/// first step of the wait, as a network that comes back within half a minute would. Every wait
+/// wait's one minute step, as a network that comes back within two minutes would. Every wait
 /// returns at once and is recorded.
 struct NetworkBackAtFirstStep {
     outage_flag: std::path::PathBuf,
@@ -54,7 +59,7 @@ impl crate::network_wait::Sleeper for NetworkBackAtFirstStep {
         d: std::time::Duration,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         self.waits.lock().unwrap().push(d);
-        if d == NETWORK_WAIT_STEPS[0] {
+        if d == NETWORK_WAIT_ONLY_STEP {
             let _ = std::fs::remove_file(&self.outage_flag);
         }
         Box::pin(tokio::task::yield_now())
@@ -71,7 +76,7 @@ impl Drop for ClearSleeper {
 }
 
 /// A brief drop costs the synchronous route a wait, never the run: the fix stage's connections
-/// drop, the network is back within the wait's first step, and the scan finishes exactly like
+/// drop, the network is back within the wait's second step, and the scan finishes exactly like
 /// an uninterrupted one (the same findings and fixes, no failed part).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
@@ -101,7 +106,7 @@ async fn the_synchronous_route_waits_out_a_brief_drop_and_finishes_like_an_unint
     );
     let clean_calls = calls(&rig.log);
 
-    // The same scan with the fix stage's connections dropping until the first step of the wait.
+    // The same scan with the fix stage's connections dropping until the wait's one minute step.
     std::fs::write(&rig.outage_flag, &flag_text).unwrap();
     std::fs::write(&rig.log, "").unwrap();
     let sleeper = Arc::new(NetworkBackAtFirstStep {
@@ -119,7 +124,7 @@ async fn the_synchronous_route_waits_out_a_brief_drop_and_finishes_like_an_unint
     );
     let waits = sleeper.waits.lock().unwrap().clone();
     assert!(
-        waits.contains(&NETWORK_WAIT_STEPS[0]),
+        waits.contains(&NETWORK_WAIT_ONLY_STEP),
         "the dropped call waited for the network: {waits:?}"
     );
     assert!(
@@ -184,7 +189,7 @@ async fn a_long_drop_stops_the_synchronous_route_and_no_later_stage_runs() {
     );
 }
 
-/// A sleeper that, at the first step of the network wait, says so once and then never returns:
+/// A sleeper that, at the network wait's one minute step, says so once and then never returns:
 /// the caller stops the request while a call is waiting out the network. Every other wait
 /// returns at once.
 struct StopAtFirstWait {
@@ -196,7 +201,7 @@ impl crate::network_wait::Sleeper for StopAtFirstWait {
         &'a self,
         d: std::time::Duration,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-        if d == NETWORK_WAIT_STEPS[0] {
+        if d == NETWORK_WAIT_ONLY_STEP {
             if let Some(tx) = self.waiting.lock().unwrap().take() {
                 let _ = tx.send(());
                 return Box::pin(std::future::pending());
