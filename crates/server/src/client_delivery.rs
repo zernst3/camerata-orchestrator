@@ -24,7 +24,18 @@
 //! The guard FAILS CLOSED. A project that cannot be read (an unknown id, no active project, a
 //! store that cannot be locked) is treated as a client engagement and refuses.
 //!
+//! # The repository check
+//!
+//! The route gate decides by a project (the one in the URL, else the active one), but a request
+//! names its repository in the body, so a gate keyed on the project alone can be walked around: a
+//! client repository named under an internal project id. [`refuse_client_repo`] decides by the
+//! repository instead (is any client engagement listing it, or can the store not be read), and it
+//! sits INSIDE every delivery primitive (push, ship, pull request, file write, comment, issue
+//! write), which is the real stop. The route gate stays for the early refusal with the notice.
+//!
 //! # The refusal
+//!
+//! (`emit-local` is the one exception: like all its other errors it answers `200` with the same body.)
 //!
 //! `409 Conflict` with `{ "ok": false, "refused": "client_delivery", "message": NOTICE, "error":
 //! NOTICE }`. The UI shows [`NOTICE`] under the control that was clicked and sends nothing more.
@@ -70,6 +81,15 @@ pub const GUARDED_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/onboard/apply"),
     ("POST", "/api/onboard/open-pr"),
     ("POST", "/api/onboard/ignore"),
+    // Pull request comments (round 2): the Ship panel's "Comment link on story".
+    ("POST", "/api/uow/:story_id/pr/comment"),
+    // Issue writes on the client's repository (round 2): comment, assign, sub-issue link, and
+    // the two publishes that create issues (a unit's, a design tree's).
+    ("POST", "/api/workitems/comment"),
+    ("POST", "/api/workitems/assign"),
+    ("POST", "/api/workitems/set-parent"),
+    ("POST", "/api/uow/:story_id/publish"),
+    ("POST", "/api/designs/:id/publish"),
 ];
 
 /// Why a delivery was refused.
@@ -85,6 +105,11 @@ impl Refusal {
             "refused": REFUSED,
             "message": NOTICE,
             "error": NOTICE,
+            // Why, for a log or a test: the notice is the owner's one sentence either way.
+            "reason": match self.0 {
+                HoldReason::ClientEngagement => "client_engagement",
+                HoldReason::EngagementUnknown => "engagement_unknown",
+            },
         })
     }
 }
@@ -111,6 +136,49 @@ pub fn refuse_client_delivery(
     match engagement_hold(project.as_ref()) {
         Some(reason) => Err(Refusal(reason)),
         None => Ok(()),
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(NOTICE)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// The refusal inside `err`, when `err` is one a delivery primitive raised (so a route can answer
+/// 409 with the notice instead of a generic failure).
+pub fn refusal_in(err: &anyhow::Error) -> Option<Refusal> {
+    err.downcast_ref::<Refusal>().copied()
+}
+
+/// The repository a name stands for, normalized so two spellings of one repository compare equal:
+/// trimmed, a leading `https://github.com/` and a trailing `.git` or `/` dropped, lower case (the
+/// hosting service treats names case-insensitively).
+pub fn normalize_repo(repo: &str) -> String {
+    let r = repo.trim();
+    let r = r
+        .strip_prefix("https://github.com/")
+        .or_else(|| r.strip_prefix("http://github.com/"))
+        .or_else(|| r.strip_prefix("git@github.com:"))
+        .unwrap_or(r);
+    let r = r.trim_end_matches('/');
+    let r = r.strip_suffix(".git").unwrap_or(r);
+    r.to_ascii_lowercase()
+}
+
+/// THE repository-keyed guard (#785, round 2): may the operator deliver to `repo`? It decides by
+/// the repository the bytes go to, NOT by the project a request names: a repository that any
+/// client engagement lists is refused whichever project id the URL carries, and a store that
+/// cannot be read refuses (fail closed). The delivery primitives (push, ship, pull request, file
+/// write, comment, issue write) call it first, so it is the real stop; the route gate is the early
+/// refusal that shows the notice. #408 replaces this body with the approval check.
+pub fn refuse_client_repo(projects: &ProjectStore, repo: &str) -> Result<(), Refusal> {
+    match projects.is_client_repo(&normalize_repo(repo)) {
+        Some(false) => Ok(()),
+        Some(true) => Err(Refusal(HoldReason::ClientEngagement)),
+        None => Err(Refusal(HoldReason::EngagementUnknown)),
     }
 }
 

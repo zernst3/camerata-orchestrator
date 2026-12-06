@@ -2688,6 +2688,15 @@ code to the client's repository from any control.
   governance PR**, arming, ignoring a finding (it writes the baseline file) and **Emit rules
   locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
   ticked only writes into your working copy and still works.
+- **Pull request comments:** the Ship panel's **Comment link on story**. Signing off a run still
+  records your sign-off, but the evidence comment it would post on the pull request is skipped, and
+  the unit's history carries the notice.
+- **Issue writes on the client's repository:** commenting on an issue, assigning it, setting its
+  parent, and publishing a unit or a design as issues.
+
+**It is decided by the repository.** A repository that any client engagement lists is closed
+whichever project is open: a request that names a client repository under one of your own projects
+is refused too, and so is a unit that names one when your project lists no repositories.
 
 **What you see.** Every one of these controls stays visible and enabled, so it can explain itself.
 Click it and nothing is sent. A notice appears directly under the control: "Not sent. On a client

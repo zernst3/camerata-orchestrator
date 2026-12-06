@@ -194,6 +194,18 @@ impl ProjectStore {
             .unwrap_or_default()
     }
 
+    /// Is `repo` (already normalized, see `client_delivery::normalize_repo`) listed by any client
+    /// engagement? `None` when the store cannot be read (the caller fails closed).
+    pub fn is_client_repo(&self, repo: &str) -> Option<bool> {
+        let s = self.inner.lock().ok()?;
+        Some(s.projects.iter().any(|p| {
+            p.client_engagement
+                && p.repos
+                    .iter()
+                    .any(|r| crate::client_delivery::normalize_repo(r) == repo)
+        }))
+    }
+
     /// Make every later read of this store fail: poison its lock, the way a panic inside a
     /// writer would. For the fail-closed tests (#785): the engagement lookup errors.
     #[cfg(test)]

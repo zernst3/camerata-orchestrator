@@ -182,3 +182,45 @@ async fn ship_all_on_a_client_engagement_shows_the_notice_and_sends_nothing_more
     assert_refused_and_nothing_else_sent(&mut page, &server, CTRL_SHIP_ALL, OPEN_ROUTE).await;
     assert!(page.html().contains("Ship all repos"), "the control stays");
 }
+
+/// A stub whose open-PR route succeeds, for the internal-project twins.
+async fn internal_stub() -> MockServer {
+    stub(
+        false,
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "pr_number": 7, "pr_url": "https://github.com/acme/app/pull/7",
+        })),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn push_branch_on_an_internal_project_pushes_with_no_notice() {
+    let server = internal_stub().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(ShipPanelPage);
+    page.until("the Ship panel", |h| h.contains("Push branch"))
+        .await;
+    page.click(CTRL_PUSH_BRANCH);
+    page.pump(400).await;
+    assert_eq!(delivery_posts(&server).await, vec![OPEN_ROUTE.to_string()]);
+    assert!(!page.html().contains("delivery-notice"), "{}", page.html());
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn ship_all_on_an_internal_project_ships_with_no_notice() {
+    let server = internal_stub().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(ShipPanelPage);
+    page.until("the Ship panel", |h| h.contains("Ship all repos"))
+        .await;
+    page.click(CTRL_SHIP_ALL);
+    page.pump(400).await;
+    assert!(
+        !delivery_posts(&server).await.is_empty(),
+        "the ship went out"
+    );
+    assert!(!page.html().contains("delivery-notice"), "{}", page.html());
+}

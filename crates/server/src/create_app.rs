@@ -74,7 +74,7 @@ pub trait RepoPusher: Send + Sync {
 /// helpers, mirroring that module's authed-URL-never-persisted-to-disk pattern (the
 /// token is used only for the transient `git push` argument; `origin` is set to the
 /// tokenless URL).
-pub struct LiveRepoPusher;
+pub struct LiveRepoPusher(pub crate::project::ProjectStore);
 
 #[async_trait]
 impl RepoPusher for LiveRepoPusher {
@@ -87,7 +87,7 @@ impl RepoPusher for LiveRepoPusher {
         crate::workspace::init_repo_with_initial_commit(local_dir, "Initial scaffold (Camerata)")
             .await?;
         crate::workspace::set_origin(local_dir, repo_full_name).await?;
-        crate::workspace::push_branch(local_dir, repo_full_name, "main", token).await?;
+        crate::workspace::push_branch(&self.0, local_dir, repo_full_name, "main", token).await?;
         Ok(())
     }
 }

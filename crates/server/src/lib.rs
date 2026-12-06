@@ -1982,15 +1982,24 @@ pub fn router(state: AppState) -> Router {
         // ref) and drive it through the EXISTING governed-dev endpoints (the gate).
         .route("/api/workitems/pull", post(workitems_pull))
         .route("/api/workitems/refresh", post(workitems_refresh))
-        .route("/api/workitems/comment", post(workitems_comment))
+        .route(
+            "/api/workitems/comment",
+            post(workitems_comment).layer(delivery_gate.clone()),
+        )
         .route("/api/workitems/comments", post(workitems_comments))
         .route("/api/workitems/assignees", post(workitems_assignees))
-        .route("/api/workitems/assign", post(workitems_assign))
+        .route(
+            "/api/workitems/assign",
+            post(workitems_assign).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/workitems/updated-check",
             post(workitems_updated_check),
         )
-        .route("/api/workitems/set-parent", post(workitems_set_parent))
+        .route(
+            "/api/workitems/set-parent",
+            post(workitems_set_parent).layer(delivery_gate.clone()),
+        )
         .route("/api/me", get(me))
         .route("/api/uows", get(uows_list))
         .route("/api/uow/from-workitem", post(uow_from_workitem))
@@ -2027,7 +2036,10 @@ pub fn router(state: AppState) -> Router {
             "/api/designs/:id/nodes/:node_id",
             axum::routing::delete(design_delete_node),
         )
-        .route("/api/designs/:id/publish", post(design_publish))
+        .route(
+            "/api/designs/:id/publish",
+            post(design_publish).layer(delivery_gate.clone()),
+        )
         .route("/api/designs/:id/status", post(design_set_status))
         .route("/api/designs/:id", axum::routing::delete(design_delete))
         .route("/api/projects/:id/designs", get(list_project_designs))
@@ -2035,7 +2047,10 @@ pub fn router(state: AppState) -> Router {
             "/api/uow/:story_id/set-draft-parent",
             post(uow_set_draft_parent),
         )
-        .route("/api/uow/:story_id/publish", post(uow_publish))
+        .route(
+            "/api/uow/:story_id/publish",
+            post(uow_publish).layer(delivery_gate.clone()),
+        )
         .route("/api/uow", get(uow_list))
         .route("/api/uow/:story_id", get(uow_get).delete(uow_delete))
         .route("/api/uow/:story_id/status", post(uow_set_status))
@@ -2092,7 +2107,10 @@ pub fn router(state: AppState) -> Router {
             post(uow_pr_open).layer(delivery_gate.clone()),
         )
         .route("/api/uow/:story_id/pr", get(uow_pr_get))
-        .route("/api/uow/:story_id/pr/comment", post(uow_pr_comment))
+        .route(
+            "/api/uow/:story_id/pr/comment",
+            post(uow_pr_comment).layer(delivery_gate.clone()),
+        )
         .route("/api/uow/:story_id/pr/resolve", post(uow_pr_resolve))
         .route(
             "/api/uow/:story_id/begin-investigation",
@@ -5814,6 +5832,10 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        // A delivery primitive refused a client repository (#785): answer the one refusal shape.
+        if let Some(refusal) = crate::client_delivery::refusal_in(&self.err) {
+            return refusal.into_response();
+        }
         let body = Json(serde_json::json!({ "error": self.err.to_string() }));
         (self.status, body).into_response()
     }

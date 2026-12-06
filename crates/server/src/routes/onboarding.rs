@@ -487,7 +487,15 @@ pub(crate) async fn onboard_arm(
     // the team is unblocked at onboarding and the gate enforces only on new code.
     let baselines = baselines_from_findings(&req.findings, "architect");
 
-    let results = emit_to_repos(&repos, &repo_local, &custom, &baselines, &token).await;
+    let results = emit_to_repos(
+        &state.projects,
+        &repos,
+        &repo_local,
+        &custom,
+        &baselines,
+        &token,
+    )
+    .await;
     Json(serde_json::json!({ "ok": true, "results": results }))
 }
 
@@ -605,6 +613,7 @@ pub(crate) async fn onboard_apply(
         };
         let msg = format!("chore(governance): apply Camerata ruleset to {repo}");
         match crate::workspace::apply_local_and_push(
+            &state.projects,
             &dir,
             repo,
             clone_root,
@@ -960,8 +969,15 @@ pub(crate) async fn onboard_open_pr(
     }
     let mut results = Vec::new();
     for repo in &repos {
-        match crate::workspace::open_branch_pr(repo, crate::arm::ARM_BRANCH, title, body, &token)
-            .await
+        match crate::workspace::open_branch_pr(
+            &state.projects,
+            repo,
+            crate::arm::ARM_BRANCH,
+            title,
+            body,
+            &token,
+        )
+        .await
         {
             Ok(url) => results.push(serde_json::json!({ "repo": repo, "ok": true, "url": url })),
             Err(e) => results
@@ -1065,6 +1081,7 @@ pub(crate) async fn onboard_ignore(
     let json = serde_json::to_string_pretty(&baseline)
         .map_err(|e| AppError(anyhow::anyhow!("serialize baseline: {e}")))?;
     let url = crate::arm::arm_repo(
+        &state.projects,
         owner,
         name,
         &token,
@@ -2179,6 +2196,7 @@ pub(crate) fn save_armed_to_project(
 /// governance PR per repo. Shared by initial arm and re-emit. Each repo receives the
 /// rules bound to it plus the domain-matching custom rules.
 pub(crate) async fn emit_to_repos(
+    projects: &crate::project::ProjectStore,
     repos: &[String],
     rules: &[crate::arm::ArmRule],
     custom: &[crate::project::CustomRule],
@@ -2208,7 +2226,7 @@ pub(crate) async fn emit_to_repos(
         if let Some(baseline_json) = baselines.get(repo) {
             files.push((".camerata/baseline.json".to_string(), baseline_json.clone()));
         }
-        match crate::arm::arm_repo(owner, name, token, &files).await {
+        match crate::arm::arm_repo(projects, owner, name, token, &files).await {
             Ok(url) => results.push(serde_json::json!({ "repo": repo, "ok": true, "url": url })),
             Err(e) => results
                 .push(serde_json::json!({ "repo": repo, "ok": false, "message": format!("{e}") })),
@@ -2372,6 +2390,7 @@ pub(crate) async fn emit_project(
     // Re-emit carries no new baseline (it's a ruleset refresh, not onboarding).
     let no_baselines = std::collections::HashMap::new();
     let results = emit_to_repos(
+        &state.projects,
         &repos,
         &rules,
         &project.ruleset.custom,
@@ -2500,6 +2519,7 @@ pub(crate) async fn emit_project_local(
         };
         let msg = format!("chore(governance): re-emit Camerata ruleset to {repo}");
         match crate::workspace::apply_local(
+            &state.projects,
             &dir,
             repo,
             clone_root,
@@ -2533,6 +2553,7 @@ pub(crate) async fn emit_project_local(
                         entry["vcs_gate"] = record.into();
                     }
                     match crate::workspace::open_branch_pr(
+                        &state.projects,
                         repo,
                         crate::arm::ARM_BRANCH,
                         &title,

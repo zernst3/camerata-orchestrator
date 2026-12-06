@@ -380,6 +380,7 @@ pub fn existing_governance_files(dir: &std::path::Path, will_write: &[String]) -
 /// or network failure); `Err(e)` only on an unambiguous API-level error where retrying
 /// would help (currently unused — all failures degrade gracefully via `Ok(None)`).
 pub async fn post_pr_comment(
+    projects: &crate::project::ProjectStore,
     owner: &str,
     repo: &str,
     pr_number: u64,
@@ -388,6 +389,13 @@ pub async fn post_pr_comment(
 ) -> anyhow::Result<Option<String>> {
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
 
+    crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    #[cfg(test)]
+    if let Some(e) =
+        crate::workspace::outbound::intercept("post_pr_comment", &format!("{owner}/{repo}"))
+    {
+        return Err(e);
+    }
     if token.trim().is_empty() {
         eprintln!("[evidence] no GitHub token — PR comment skipped for {owner}/{repo}#{pr_number}");
         return Ok(None);
@@ -453,6 +461,7 @@ pub const ARM_BRANCH: &str = "camerata/onboard-governance";
 /// the "Open governance PR" button. Needs Contents write on the token. Tolerant of a
 /// pre-existing branch (updates the files in place).
 pub async fn arm_repo(
+    projects: &crate::project::ProjectStore,
     owner: &str,
     repo: &str,
     token: &str,
@@ -461,6 +470,7 @@ pub async fn arm_repo(
     use base64::Engine as _;
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
 
+    crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
     #[cfg(test)]
     if let Some(e) = crate::workspace::outbound::intercept("arm_repo", &format!("{owner}/{repo}")) {
         return Err(e);
