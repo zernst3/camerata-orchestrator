@@ -171,26 +171,34 @@ Two mounts:
   client is pointed at the harness's own proxy (`Refusals`), which refuses each connection and keeps
   what it asked for: a call that went around the seams never succeeds, so the meter alone could not
   show it. In a whole-app stack `assert_no_model_calls` therefore also fails when a model provider
-  (Anthropic, OpenRouter, OpenAI) was asked anything after the stack opened (saving a provider key in the seed makes the app read that
-  provider's model list, which is listed but allowed). `full_app.rs` is the smoke test: open Projects, open the seeded project, click every
-  nav tab, start an inspection and land on Review.
+  (Anthropic, OpenRouter, OpenAI) was asked anything after the stack opened (saving a provider key
+  in the seed makes the app read that provider's model list, which is listed but allowed).
+  `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,
+  start an inspection and land on Review.
 
 **Settling.** A screen draws before its first reads return, so a test that clicks or marks the
 request log right after a screen opens can race those reads (#747). `Stack::open`,
 `Stack::open_project` and `Stack::open_screen` return only once the screen has settled: every boot
-read the screen names has landed, nothing is in flight at the proxy, no loading marker is on the page
-and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POLLS`: the usage
+read the screen names has landed, nothing is in flight at the proxy, no loading marker is on the
+page and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POLLS`: the usage
 meter, the health and notification watchers) are logged but never waited on. A click is pressed
-again only when its target never had the press: Chrome found the marked node gone, or the page
-moved under the pointer and the press landed on something inert. The mark puts a listener on the
-target and the page records where each press landed. A press on the copy the app re-drew in the
-target's place (the same kind, role, label and route) counts as landed and is never repeated, since
-a second press would export or start twice. A press that landed on another control fails the test
-at once, naming the control: the app may have acted on it. Wait on what stays, not on a toast: a toast leaves
-after a few seconds and a burst of others pushes it out sooner, so a loaded machine can look for it
-too late. A save or copy is waited on through the platform's call log
-(`Stack::wait_for_platform_call`). Never widen `PATIENCE` to get a test through: a wait that runs
-out is a bug to find.
+again only when its target never had the press: Chrome found the marked node gone, or the page moved
+under the pointer and the press landed on something inert. The mark puts a listener on the target
+and the page judges where each press landed as it lands. A control's identity is what it is (its
+kind, role, label or text, route and class) and where it sits (the ids of it and of every element
+holding it, innermost first; the app gives each row, card and tree node an id built from what it
+shows). Where two twins share both (rows with no id), the target's row text (its file and line, say)
+must match too. A press on the copy the app re-drew in the target's place, with the same identity,
+or on a control holding the target counts as landed and is never repeated, since a second press
+would export or start twice. A press that lands on anything else that acts fails the test at once,
+naming what it hit, since the app may have acted on it. That covers a twin in another row, any other
+control or focusable region and any node the app listens on: a row, card, tree node or overlay with
+a click handler that does not hold the target (the liveview marks each such node with
+`data-dioxus-id`). Only a press on something inert (the target's own row or region, or a node
+nothing listens on) is pressed again. Wait on what stays, not on a toast: a toast leaves after a few
+seconds and a burst of others pushes it out sooner, so a loaded machine can look for it too late. A
+save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). Never
+widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
 
 **Adding a story's seed and screen.** A story extends the harness from its own test file, with no
 change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked example.

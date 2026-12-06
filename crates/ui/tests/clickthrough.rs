@@ -2240,3 +2240,80 @@ fn a_press_that_lands_on_another_control_fails_the_test() {
         ));
     });
 }
+
+/// Put two rows on top of the page, each with a Tick button of the same kind, label and class,
+/// as the outlier tick boxes and the per-card Prev and Next buttons are. `keyed` gives each row an
+/// id, as the app does; without one the rows differ only by their text (a file and line). With
+/// `aside`, the second row's Tick sits further right, and the row itself listens for clicks (the
+/// liveview's own mark, `data-dioxus-id`), as a site row does.
+fn add_twin_rows(stack: &Stack, keyed: bool, aside: bool) {
+    assert!(stack.js_bool(&format!(
+        "(() => {{ const keyed = {keyed}, aside = {aside}; \
+         const box = document.createElement('div'); box.id = 't-rows'; \
+         box.style.cssText = 'position:fixed;top:120px;left:120px;width:420px;\
+           z-index:2147483647;background:#fff;'; \
+         for (const [n, place] of [[1, 'src/a.rs:10'], [2, 'src/b.rs:20']]) {{ \
+           const row = document.createElement('div'); row.className = 't-row'; \
+           if (keyed) row.id = 't-row-' + n; \
+           row.style.cssText = 'display:flex;height:40px;align-items:center;'; \
+           const tick = document.createElement('button'); tick.className = 't-twin'; \
+           tick.textContent = 'Tick'; \
+           tick.addEventListener('click', () => {{ window.tTicked = n; }}); \
+           const where = document.createElement('span'); where.textContent = place; \
+           if (aside && n === 2) {{ \
+             where.style.cssText = 'display:inline-block;width:240px;'; row.append(where, tick); \
+             row.setAttribute('data-dioxus-id', '9999'); \
+             row.addEventListener('click', () => {{ window.tRowPressed = n; }}); \
+           }} else {{ row.append(tick, where); }} \
+           box.appendChild(row); \
+         }} \
+         document.body.appendChild(box); return true; }})()"
+    )));
+}
+
+/// Remove the first twin row when the pointer arrives, so the second slides under it.
+fn remove_the_first_row_on_arrival(stack: &Stack) {
+    assert!(stack.js_bool(
+        "(() => { document.addEventListener('mousemove', () => { \
+           const row = document.querySelector('#t-rows .t-row'); \
+           if (row) row.remove(); \
+         }, { capture: true, once: true }); return true; })()"
+    ));
+}
+
+#[test]
+#[should_panic(expected = "a control that acts")]
+fn a_press_on_a_twin_in_another_row_fails_the_test() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, the target's row is removed (a poll re-drew the list) and
+    // the next row's Tick slides under the pointer. It is the same kind of control with the same
+    // label, but in another row: ticking it acts on the wrong row, so the test cannot go on.
+    add_twin_rows(&stack, true, false);
+    stack.click_with("#t-rows .t-twin", "", remove_the_first_row_on_arrival);
+}
+
+#[test]
+#[should_panic(expected = "a control that acts")]
+fn a_press_on_a_twin_in_another_row_with_no_id_fails_the_test() {
+    let stack = Stack::open(Seed::Base);
+    // As above, with rows the app gives no id: the rows' own text (a file and line) tells them
+    // apart.
+    add_twin_rows(&stack, false, false);
+    stack.click_with("#t-rows .t-twin", "", remove_the_first_row_on_arrival);
+}
+
+#[test]
+#[should_panic(expected = "a node the app listens on")]
+fn a_press_inside_another_row_that_listens_fails_the_test() {
+    let stack = Stack::open(Seed::Base);
+    // The liveview marks each node it listens on, as it does a tree node's click handler.
+    assert!(
+        stack.js_bool("!!document.querySelector('.tree-node[data-dioxus-id]')"),
+        "the liveview no longer marks the nodes it listens on"
+    );
+    // Between the find and the press, the target's row is removed and the press lands on the
+    // next row's text. Nothing there is a control, but the row has a click handler (a site row
+    // focuses its site): the app may have acted on it, so the test cannot go on.
+    add_twin_rows(&stack, true, true);
+    stack.click_with("#t-rows .t-twin", "", remove_the_first_row_on_arrival);
+}

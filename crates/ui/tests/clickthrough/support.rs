@@ -790,6 +790,7 @@ impl Stack {
             .env("CAMERATA_STATE_DIR", &state_dir)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENROUTER_API_KEY")
+            .env_remove("OPENAI_API_KEY")
             .current_dir(work.path())
             .stdout(Stdio::from(lv_log))
             .stderr(Stdio::from(lv_err))
@@ -1094,10 +1095,10 @@ impl Stack {
     /// Mark the target with `mark_expr` (waiting for it to exist), find the marked node and press
     /// it. The app can re-draw the target between the find and the press, and Chrome then says
     /// the node is detached; or the page can move under the pointer between Chrome's reading of
-    /// where the target is and the press, and the press lands on something else (the target's own
+    /// where the target is and the press, and the press lands on something inert (the target's own
     /// click listener, set by the mark, says whether it had it). Either way: mark again and retry,
-    /// at most [`CLICK_RETRIES`] times, then panic with the first message and the last. Any other
-    /// failure panics at once.
+    /// at most [`CLICK_RETRIES`] times, then panic with the first message and the last. A press
+    /// on something else that acts, and any other failure, panics at once.
     fn click_marked(&self, what: &str, mark_expr: &str, between: impl FnOnce(&Self)) {
         let mut between = Some(between);
         let mut first_failure: Option<String> = None;
@@ -1118,18 +1119,20 @@ impl Stack {
                     }
                     match el.click().map(|_| self.press_verdict()) {
                         // The press is real mouse input at the target's middle: whatever is under
-                        // the pointer then gets it. The target had it, or the copy the app re-drew
-                        // in its place did: done, and never pressed again (a second press would
-                        // export or start twice).
+                        // the pointer then gets it. The target had it (or the copy the app re-drew
+                        // in its place, the same control in the same row, or a control holding
+                        // the target): done, and never pressed again (a second press would export
+                        // or start twice).
                         Ok(verdict) if verdict == "landed" => {
                             self.js("T.unmark()");
                             return;
                         }
-                        // Another control had it: the app may have acted on it, so the test is
-                        // no longer where it thinks it is.
+                        // Something else that acts had it (another control, a twin in another
+                        // row, a row or overlay with a click handler): the app may have acted on
+                        // it, so the test is no longer where it thinks it is.
                         Ok(verdict) if verdict.starts_with("stray:") => panic!(
-                            "the press on {what} landed on {}, a control that acts: the app may \
-                             have acted on it, so the test cannot go on",
+                            "the press on {what} landed on {}: the app may have acted on it, so \
+                             the test cannot go on",
                             &verdict["stray:".len()..]
                         ),
                         // The page moved between the find and the press and something inert had
@@ -1580,57 +1583,103 @@ window.T = {
     (e) => !text || (e.textContent || '').includes(text)),
   has: (sel, text) => !!window.T.find(sel, text),
   text: (sel) => { const e = document.querySelector(sel); return e ? e.innerText : ''; },
-  // What a press can act on. A press that lands on one of these (other than the target or a
-  // region holding it) may have made the app do something.
-  INTERACTIVE: 'button, a[href], input, select, textarea, label, summary, [role=button], ' +
-    '[role=tab], [role=link], [role=menuitem], [role=checkbox], [role=option], ' +
-    '[tabindex]:not([tabindex="-1"])',
-  // What makes a control the same control to a reviewer: its kind, role, label and route.
+  // A control: a press on one acts. A press that lands on one other than the target (or a
+  // control holding it) may have made the app do something.
+  CONTROL: 'button, a[href], input, select, textarea, label, summary, [role=button], ' +
+    '[role=tab], [role=link], [role=menuitem], [role=checkbox], [role=option]',
+  // A focusable region. A press in the target's own region is inert; in another, it acts.
+  REGION: '[tabindex]:not([tabindex="-1"])',
+  // What a control is: its kind, role, label (or text), route and class.
   sig: (e) => !e || !e.tagName ? '' : [e.tagName, e.getAttribute('role') || '',
     e.getAttribute('aria-label') || (e.textContent || '').trim(), e.getAttribute('href') || '',
     typeof e.className === 'string' ? e.className.trim() : ''].join('|'),
+  // Where an element sits: the ids of it and of every element holding it, innermost first. The
+  // app gives each row, card and tree node an id built from what it shows, so twin controls in
+  // two rows differ here and the copy the app re-draws in the same row does not.
+  place: (e) => {
+    const ids = [];
+    for (let a = e; a; a = a.parentElement) if (a.id) ids.push(a.id);
+    return ids.join('<');
+  },
+  // The same control to a reviewer: what it is and where it sits.
+  ident: (e) => window.T.sig(e) + '@' + window.T.place(e),
+  // A row's kind and text (its file and line, say): what sets apart twins whose rows have no id.
+  row: (e) => e.tagName + '|' + (e.textContent || '').trim(),
   describe: (t) => !t || !t.tagName ? 'nothing' : t.tagName.toLowerCase() + (t.id ? '#' + t.id : '') +
     (typeof t.className === 'string' && t.className.trim()
       ? '.' + t.className.trim().split(/\s+/).join('.') : ''),
   // Tag `e` as the target of the next press and listen for the press. The target's own listener
-  // says whether it had the press; the page's records where any press landed, so a press on a
-  // copy the app re-drew in its place counts, and a press on another control is named.
+  // says whether it had the press; the page's judges where any press landed (`judge`), so a press
+  // on the copy the app re-drew in its place counts, and a press on anything else that acts is
+  // named.
   arm: (e) => {
     const T = window.T;
     T.pressed = false;
-    T.lastClick = null;
-    T.lastPath = [];
-    T.lastControl = null;
+    T.lastVerdict = null;
     T.target = e;
-    T.targetSig = T.sig(e);
+    T.targetIdent = T.ident(e);
+    // Twins with the same identity (rows with no id): the child of the lowest element that also
+    // holds a twin is the target's row, and a re-drawn copy must sit in a row with its text.
+    const twins = [...document.getElementsByTagName(e.tagName)]
+      .filter((x) => x !== e && T.ident(x) === T.targetIdent);
+    let row = e;
+    if (twins.length) {
+      for (let a = e.parentElement; a && !twins.some((t) => a.contains(t)); a = a.parentElement) {
+        row = a;
+      }
+    }
+    T.targetRow = row === e ? '' : T.row(row);
     T.targetAncestors = [];
-    for (let a = e.parentElement; a; a = a.parentElement) T.targetAncestors.push(a);
+    T.targetAncestorIds = [];
+    for (let a = e.parentElement; a; a = a.parentElement) {
+      T.targetAncestors.push(a);
+      if (a.id) T.targetAncestorIds.push(a.id);
+    }
     T.armed = new AbortController();
     e.setAttribute('data-t-click', '1');
     e.addEventListener('click', () => { T.pressed = true; },
       { capture: true, signal: T.armed.signal });
     if (!T.watching) {
       T.watching = true;
-      document.addEventListener('click', (ev) => {
-        const t = ev.target;
-        T.lastClick = t;
-        T.lastPath = ev.composedPath().filter((n) => n && n.tagName).map((n) => T.sig(n));
-        T.lastControl = t && t.closest ? t.closest(T.INTERACTIVE) : null;
-      }, { capture: true });
+      document.addEventListener('click', (ev) => { T.lastVerdict = T.judge(ev); },
+        { capture: true });
     }
   },
-  // Where the last press went: `landed` (the target, or the copy the app re-drew in its place),
-  // `stray:<what>` (another control), `inert:<what>` (something that does not act) or `none`.
-  verdict: () => {
+  // Where a press landed, judged as it lands (the app may re-draw the page right after):
+  // - `landed`: the target, the copy the app re-drew in its place (the same control in the same
+  //   place) or a control holding the target;
+  // - `stray:<what>`: another control or focusable region, or a node the app listens on (a row,
+  //   card, tree node or overlay with a click handler that does not hold the target; the
+  //   liveview marks each with `data-dioxus-id`);
+  // - `inert:<what>`: nothing that acts.
+  judge: (ev) => {
     const T = window.T;
-    if (T.pressed) return 'landed';
-    if (!T.lastClick) return 'none';
-    if (T.target && !T.target.isConnected && T.lastPath.includes(T.targetSig)) return 'landed';
-    if (T.lastControl && !T.targetAncestors.includes(T.lastControl)) {
-      return 'stray:' + T.describe(T.lastControl);
+    const path = ev.composedPath().filter((n) => n && n.tagName);
+    if (T.target && path.includes(T.target)) return 'landed';
+    if (T.target && !T.target.isConnected) {
+      const at = path.findIndex((n) => T.ident(n) === T.targetIdent);
+      if (at >= 0 && (!T.targetRow || path.slice(at + 1).some((n) => T.row(n) === T.targetRow))) {
+        return 'landed';
+      }
     }
-    return 'inert:' + T.describe(T.lastClick);
+    for (const n of path) {
+      // An element holding the target (or the copy the app re-drew of one, by its id).
+      if (T.targetAncestors.includes(n) || (n.id && T.targetAncestorIds.includes(n.id))) {
+        if (n.matches(T.CONTROL)) return 'landed';
+        continue;
+      }
+      if (n.matches(T.CONTROL) || n.matches(T.REGION)) {
+        return 'stray:' + T.describe(n) + ', a control that acts';
+      }
+      if (n.hasAttribute('data-dioxus-id')) {
+        return 'stray:' + T.describe(n) + ', a node the app listens on';
+      }
+    }
+    return 'inert:' + T.describe(path[0]);
   },
+  // Where the last press went: `landed`, `stray:<what>`, `inert:<what>` (see `judge`) or `none`
+  // (no press reached the page yet).
+  verdict: () => window.T.pressed ? 'landed' : (window.T.lastVerdict || 'none'),
   mark: (sel, text) => {
     window.T.unmark();
     const e = window.T.find(sel, text);
