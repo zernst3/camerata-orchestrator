@@ -623,3 +623,45 @@ fn a_python_dict_entry_counts_toward_the_constant_limit() {
     );
     assert!(matches!(model(7), ModelId::NotDetermined { .. }));
 }
+
+#[test]
+fn every_python_parameter_form_is_a_parameter() {
+    let found = sites(&[(
+        "app/chat.py",
+        "from openai import OpenAI\n\nclient = OpenAI()\nmodel = \"acme-chat-1\"\n\n\ndef plain(model):\n    return client.chat.completions.create(model=model, messages=[])\n\n\ndef defaulted(model=\"acme-chat-2\"):\n    return client.chat.completions.create(model=model, messages=[])\n\n\ndef typed(model: str):\n    return client.chat.completions.create(model=model, messages=[])\n\n\ndef typed_defaulted(model: str = \"acme-chat-2\"):\n    return client.chat.completions.create(model=model, messages=[])\n\n\ndef splat(*model):\n    return client.chat.completions.create(model=model, messages=[])\n\n\ndef keywords(**model):\n    return client.chat.completions.create(model=model, messages=[])\n",
+    )]);
+    assert_eq!(found.len(), 6, "{found:#?}");
+    for site in &found {
+        assert!(
+            model_reason(site).contains("parameter `model`"),
+            "{:?}: {}",
+            site.location().scope,
+            model_reason(site)
+        );
+    }
+}
+
+#[test]
+fn a_python_name_assigned_in_the_function_shadows_the_module_one() {
+    let head = "from openai import OpenAI\n\nclient = OpenAI()\nMODEL = \"acme-chat-1\"\nSETTINGS = {\"chat_model\": \"acme-chat-1\"}\n";
+    let found = sites(&[(
+        "app/chat.py",
+        &format!("{head}\n\ndef reply(kind):\n    MODEL = kind\n    SETTINGS = {{\"chat_model\": kind}}\n    client.chat.completions.create(model=MODEL, messages=[])\n    return client.chat.completions.create(model=SETTINGS[\"chat_model\"], messages=[])\n"),
+    )]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(model_reason(&found[0]).contains("inside the function"));
+    assert!(model_reason(&found[1]).contains("inside the function"));
+}
+
+#[test]
+fn a_python_environ_subscript_names_its_variable() {
+    let site = one(
+        "app/chat.py",
+        "import os\nfrom openai import OpenAI\n\nclient = OpenAI()\nclient.chat.completions.create(model=os.environ[\"ACME_CHAT_MODEL\"], messages=[])\n",
+    );
+    assert!(
+        model_reason(&site).contains("environment variable `ACME_CHAT_MODEL`"),
+        "{}",
+        model_reason(&site)
+    );
+}
