@@ -4777,10 +4777,21 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   the retries is a failure with a class (`camerata_llm::failure::FailureClass`): `transport`,
   `auth_or_billing`, `content`, `spend_limit`, `outage_stop`, `io` or `rate_limited`.
 * A status code in error text (401, 403, 429, 500 and the rest) counts only as a whole number
-  outside a URL: no digit right before or after it, and nothing inside `http://` or `https://`
-  text. A random port or a request id that contains "403" is not an auth error. Where the error
-  carries the real HTTP status (a typed failure), the status decides, and the fallback chain
-  reads the text only without one (`is_retryable_for_chain_error`, `failure::mentions_code`).
+  outside a URL, in the status position: no digit right before or after it, nothing inside
+  `http://` or `https://` text, and either right after "HTTP", "status" or "error" (or a JSON
+  `"status"` or `"code"` key), right before its reason phrase ("403 Forbidden") or as a whole
+  colon-separated part of the message ("403: ..." or "...: 503"). A random port (40379), a
+  request id ("request id 403") or a byte count ("read 429 bytes") is therefore never a status,
+  so it changes no retry decision. Where the error carries the real HTTP status (a typed
+  failure), the status decides, and the fallback chain reads the text only without one
+  (`is_retryable_for_chain_error`). The same rule (`failure::mentions_status`) serves every text
+  classifier: the fallback chain's retry check, `classify_text`, the overload check
+  (`is_overloaded`), the CLI retry reason and the usage ledger's rate-limit signal.
+* The fallback chain's retry classes, read in this order: auth (401, 403, "unauthorized",
+  "forbidden") is never retried; rate limit and quota (429, 402, "rate limit", "quota") and
+  provider errors (500, 502, 503, 504 and their reason phrases) move to the next model, as do
+  network failures (timeouts, refused or reset connections) and capability limits (context
+  length, tool use not supported). Any other error, a plain 400 included, ends the chain.
 * `transport` and `rate_limited` parts get one more try at the end of their stage. A `content`
   failure (the model answered and the answer was unusable) is never sent again unchanged. Each
   stage changes the request in its own rounds instead.

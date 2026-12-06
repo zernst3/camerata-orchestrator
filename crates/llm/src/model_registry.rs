@@ -1492,10 +1492,14 @@ mod tests {
             let err = bounded.get(&url).send().await.expect_err("must time out");
             assert!(err.is_timeout(), "{err:?}");
             let text = format!("{:#}", anyhow::Error::from(err));
-            assert!(crate::llm::is_retryable_for_chain(&text), "{text}");
-            // The port is random: the answer must not depend on it.
-            for code in ["401", "402", "403", "429", "500", "502", "503", "504"] {
-                let on_port = text.replace(&url, &format!("http://127.0.0.1:{code}/"));
+            assert!(text.contains(&url), "the error must name the url: {text}");
+            // The port is random, so the assertions read the same error on fixed ports: the
+            // test's result cannot depend on which port the listener got (#684). The ports
+            // include ones whose digits hold a status (40379 failed CI once as a 403).
+            for port in [
+                "8080", "401", "403", "429", "500", "503", "40379", "14290", "50300",
+            ] {
+                let on_port = text.replace(&url, &format!("http://127.0.0.1:{port}/"));
                 assert_ne!(on_port, text, "the sweep must change the port");
                 assert!(crate::llm::is_retryable_for_chain(&on_port), "{on_port}");
             }
