@@ -14,7 +14,7 @@
 //! from the project settings when `camerata schedule run-due` runs, never from the entry.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The entry's launchd label, which also names its file (`<label>.plist`).
 ///
@@ -146,13 +146,21 @@ pub enum EntryError {
     /// Longer than [`MAX_CHECK_INTERVAL_MINUTES`]: the seconds would not fit the number launchd
     /// reads.
     IntervalTooLong,
+    /// A `.` or `..` part makes the path read like one place and resolve to another: a program
+    /// path that starts like the app could run something elsewhere, and a home folder of
+    /// `/Users/auditor/../..` would place the entry in the machine-wide folder for every user.
+    DotPart(PathRole),
+    /// The path is only `/`. A home folder of `/` would place the entry in the machine-wide
+    /// `/Library/LaunchAgents`, not the owner's own, and `/` is neither a program nor a log
+    /// folder.
+    BareRoot(PathRole),
     /// The text is UTF-8, so a path that is not cannot be written into it faithfully.
     NotUtf8(PathRole),
     /// A control character, an invisible formatting character (a direction override, a
     /// zero-width or soft character), a line or paragraph separator or a Unicode noncharacter.
-    /// XML 1.0 cannot hold control characters or noncharacters even escaped, so the file would
-    /// not be valid XML, and the others would make the path the owner reads in the dialog differ
-    /// from the path launchd runs.
+    /// XML 1.0 cannot hold most control characters or U+FFFE and U+FFFF even escaped, and it
+    /// discourages the other noncharacters, so the file might not be valid XML. The others
+    /// would make the path the owner reads in the dialog differ from the path launchd runs.
     UnsafeCharacter(PathRole),
 }
 
@@ -174,6 +182,18 @@ impl fmt::Display for EntryError {
             EntryError::IntervalTooLong => write!(
                 f,
                 "The check interval must be at most {MAX_CHECK_INTERVAL_MINUTES} minutes."
+            ),
+            EntryError::DotPart(role) => {
+                write!(f, "{} must not contain . or .. parts.", role.name())
+            }
+            EntryError::BareRoot(role) => write!(
+                f,
+                "{} must name {}, not /.",
+                role.name(),
+                match role {
+                    PathRole::Program => "a program",
+                    PathRole::LogFolder | PathRole::Home => "a folder",
+                }
             ),
             EntryError::NotUtf8(role) => write!(
                 f,
@@ -232,9 +252,12 @@ fn entry_path(home: &Path) -> PathBuf {
     home.join(LAUNCH_AGENTS_DIR).join(format!("{LABEL}.plist"))
 }
 
-/// Refuses a path that is not absolute, not UTF-8 or holds an unsafe character; returns its
-/// text otherwise. The absolute check comes first so its sentence is the one a relative path
-/// gets, whatever else is wrong with it.
+/// Refuses a path that is not absolute, holds a `.` or `..` part, is only `/`, is not UTF-8 or
+/// holds an unsafe character; returns its text otherwise. The absolute check comes first so its
+/// sentence is the one a relative path gets, whatever else is wrong with it.
+///
+/// An accepted path is the root followed by one or more plain names, so it reads as exactly
+/// the place it resolves to.
 fn checked_path(path: &Path, role: PathRole) -> Result<&str, EntryError> {
     if !path.is_absolute() {
         return Err(match role {
@@ -243,7 +266,28 @@ fn checked_path(path: &Path, role: PathRole) -> Result<&str, EntryError> {
             PathRole::Home => EntryError::HomeNotAbsolute,
         });
     }
+    let mut components = path.components();
+    if components.next() != Some(Component::RootDir) {
+        return Err(EntryError::DotPart(role));
+    }
+    let mut names = 0usize;
+    for component in components {
+        match component {
+            Component::Normal(_) => names += 1,
+            Component::ParentDir
+            | Component::CurDir
+            | Component::RootDir
+            | Component::Prefix(_) => return Err(EntryError::DotPart(role)),
+        }
+    }
     let text = path.to_str().ok_or(EntryError::NotUtf8(role))?;
+    // `components()` drops a `.` that is not the first part, so the text is checked as well.
+    if text.split('/').any(|part| part == "." || part == "..") {
+        return Err(EntryError::DotPart(role));
+    }
+    if names == 0 {
+        return Err(EntryError::BareRoot(role));
+    }
     if text.chars().any(is_unsafe_char) {
         return Err(EntryError::UnsafeCharacter(role));
     }

@@ -271,6 +271,107 @@ fn a_relative_home_folder_is_refused_with_its_sentence() {
     );
 }
 
+/// Calls the builder with `path` in `role` and the made-up valid values everywhere else.
+fn build_with(role: PathRole, path: &str) -> Result<LaunchdEntry, EntryError> {
+    match role {
+        PathRole::Program => build_launchd_entry(&inputs(path, 60, LOG_FOLDER, HOME)),
+        PathRole::LogFolder => build_launchd_entry(&inputs(PROGRAM, 60, path, HOME)),
+        PathRole::Home => build_launchd_entry(&inputs(PROGRAM, 60, LOG_FOLDER, path)),
+    }
+}
+
+const ROLES: [PathRole; 3] = [PathRole::Program, PathRole::LogFolder, PathRole::Home];
+
+#[test]
+fn a_path_with_a_dot_dot_part_is_refused_for_every_role() {
+    // `/Applications/Camerata.app/../../tmp/x/camerata` reads like the app but runs elsewhere,
+    // and a home of `/Users/auditor/../..` would write the entry into the machine-wide folder.
+    for role in ROLES {
+        for path in [
+            "/a/../b",
+            "/Applications/Camerata.app/../../tmp/x/camerata",
+            "/Users/auditor/../..",
+            "/a/b/..",
+            "/..",
+        ] {
+            let err = build_with(role, path).unwrap_err();
+            assert_eq!(err, EntryError::DotPart(role), "{role:?} {path:?}");
+            assert_eq!(
+                err.to_string(),
+                format!("{} must not contain . or .. parts.", role.name()),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_path_with_a_single_dot_part_is_refused_for_every_role() {
+    // `Path::components` drops an interior `.`, so this is caught on the text.
+    for role in ROLES {
+        for path in ["/a/./b", "/a/b/.", "/./a", "/a//./b"] {
+            let err = build_with(role, path).unwrap_err();
+            assert_eq!(err, EntryError::DotPart(role), "{role:?} {path:?}");
+        }
+    }
+}
+
+#[test]
+fn the_bare_root_is_refused_for_every_role_with_its_sentence() {
+    for role in ROLES {
+        for path in ["/", "//", "///"] {
+            let err = build_with(role, path).unwrap_err();
+            assert_eq!(err, EntryError::BareRoot(role), "{role:?} {path:?}");
+        }
+    }
+    assert_eq!(
+        EntryError::BareRoot(PathRole::Program).to_string(),
+        "The Camerata program path must name a program, not /."
+    );
+    assert_eq!(
+        EntryError::BareRoot(PathRole::LogFolder).to_string(),
+        "The log folder path must name a folder, not /."
+    );
+    assert_eq!(
+        EntryError::BareRoot(PathRole::Home).to_string(),
+        "The home folder path must name a folder, not /."
+    );
+}
+
+#[test]
+fn no_accepted_home_places_the_entry_in_the_machine_wide_folder() {
+    // Every home that would resolve to the root is refused, so the entry path can never start
+    // with `/Library/LaunchAgents`.
+    for home in [
+        "/",
+        "//",
+        "/.",
+        "/..",
+        "/Users/..",
+        "/Users/auditor/../..",
+        "/./",
+    ] {
+        match build_with(PathRole::Home, home) {
+            Ok(entry) => panic!("home {home:?} accepted, entry at {:?}", entry.path),
+            Err(err) => assert!(
+                matches!(err, EntryError::DotPart(_) | EntryError::BareRoot(_)),
+                "home {home:?}: {err:?}"
+            ),
+        }
+    }
+    assert!(!default_entry()
+        .path
+        .starts_with(Path::new("/").join(LAUNCH_AGENTS_DIR)));
+}
+
+#[test]
+fn names_that_only_start_with_dots_are_kept() {
+    for role in ROLES {
+        for path in ["/a/.hidden/b", "/a/..b/c", "/a/b.../c"] {
+            build_with(role, path).unwrap_or_else(|err| panic!("{role:?} {path:?}: {err}"));
+        }
+    }
+}
+
 #[test]
 fn a_path_with_a_control_character_is_refused_with_its_sentence() {
     let err = build_launchd_entry(&inputs(
@@ -310,6 +411,26 @@ fn a_path_that_is_not_utf8_is_refused_with_its_sentence() {
     assert_eq!(
         err.to_string(),
         "The Camerata program path is not valid UTF-8 text, which the entry cannot hold."
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_folder_that_is_not_utf8_is_refused_with_its_sentence() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let home = Path::new(OsStr::from_bytes(b"/Users/audit\xffor"));
+    let err = build_launchd_entry(&EntryInputs {
+        program: Path::new(PROGRAM),
+        check_interval_minutes: 60,
+        log_folder: Path::new(LOG_FOLDER),
+        home,
+    })
+    .unwrap_err();
+    assert_eq!(err, EntryError::NotUtf8(PathRole::Home));
+    assert_eq!(
+        err.to_string(),
+        "The home folder path is not valid UTF-8 text, which the entry cannot hold."
     );
 }
 
@@ -417,9 +538,10 @@ fn building_twice_gives_the_same_text() {
 
 #[test]
 fn a_path_with_an_invisible_or_non_xml_character_is_refused() {
-    // Each would make the text the owner reads differ from what launchd runs (a direction
-    // override, a zero-width or soft character, a line or paragraph separator), or is not
-    // allowed in XML 1.0 at all (a noncharacter), or is a control character outside ASCII.
+    // Each is refused for one of three reasons. Some make the text the owner reads differ
+    // from what launchd runs: a direction override, a zero-width or soft character and a line
+    // or paragraph separator. Some are noncharacters, which XML 1.0 forbids or discourages.
+    // The rest are control characters outside ASCII.
     for c in [
         '\u{7F}',
         '\u{85}',
@@ -454,6 +576,14 @@ fn a_path_with_an_invisible_or_non_xml_character_is_refused() {
         assert_eq!(
             err,
             EntryError::UnsafeCharacter(PathRole::LogFolder),
+            "U+{:04X}",
+            u32::from(c)
+        );
+        let home = format!("/Users/audi{c}tor");
+        let err = build_launchd_entry(&inputs(PROGRAM, 60, LOG_FOLDER, &home)).unwrap_err();
+        assert_eq!(
+            err,
+            EntryError::UnsafeCharacter(PathRole::Home),
             "U+{:04X}",
             u32::from(c)
         );
