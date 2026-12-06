@@ -1,0 +1,376 @@
+//! Tests written against the survivors of the targeted mutation run on `model_calls`
+//! (docs/MUTATION_TESTING.md). Each one pins a behaviour the first tests left open: how
+//! `require` destructuring binds, which constructions are SDK clients, where a stored client is
+//! visible, how options objects and constants are read, and where the constant-hop limit sits.
+
+use super::*;
+
+/// `n + 1` constants in a chain, `C0` holding `value`, as JavaScript source lines. A resolved
+/// chain is named by `C0`, the constant whose value is written in the code.
+fn ecma_chain(n: usize, value: &str) -> String {
+    let mut out = format!("const C0 = {value};\n");
+    for i in 1..=n {
+        out.push_str(&format!("const C{i} = C{};\n", i - 1));
+    }
+    out
+}
+
+// ── require and import bindings ─────────────────────────────────────────────────────────────
+
+#[test]
+fn a_renamed_require_destructuring_binds_the_client_class() {
+    let site = one(
+        "src/chat.js",
+        "const { OpenAI: Client } = require('openai');\nconst client = new Client();\nclient.chat.completions.create({ model: 'acme-chat-1', messages: [] });\n",
+    );
+    assert_eq!(site.library, "openai");
+    assert_eq!(provider(&site), Some("openai"));
+    assert_eq!(site.model, literal("acme-chat-1"));
+}
+
+#[test]
+fn a_local_function_given_a_package_name_is_not_a_require() {
+    // `makeClient("openai")` is not `require("openai")`: the client is the helper's, so the call
+    // is recognized by its shape alone and its provider is not settled.
+    let site = one(
+        "src/chat.js",
+        "const client = makeClient('openai');\nclient.chat.completions.create({ model: 'acme-chat-1', messages: [] });\n",
+    );
+    assert_eq!(site.model, literal("acme-chat-1"));
+    let reason = site.provider.reason().expect("provider not determined");
+    assert!(reason.as_str().contains("another file"), "{reason}");
+}
+
+#[test]
+fn a_whole_module_require_is_not_a_named_client_class() {
+    // `@google/genai` has no default export: `new` on the module object is no client.
+    none(
+        "src/gen.js",
+        "const genai = require('@google/genai');\nconst client = new genai();\nclient.models.generateContent({ model: 'acme-flash-1', contents: 'x' });\n",
+    );
+}
+
+#[test]
+fn a_method_on_the_sdk_module_itself_is_not_a_call() {
+    none(
+        "src/chat.ts",
+        "import * as mistral from '@mistralai/mistralai';\nmistral.chat.complete({ model: 'acme-small-1', messages: [] });\n",
+    );
+}
+
+#[test]
+fn an_imported_class_that_is_no_sdk_client_hides_a_model_shaped_call() {
+    // A messaging client's `messages.create` that happens to carry a `model` field is the
+    // messaging library's call, not a model call.
+    none(
+        "src/notify.ts",
+        "import { Courier } from 'acme-courier';\nconst courier = new Courier();\ncourier.messages.create({ model: 'acme-template-1', to: 'x' });\n",
+    );
+}
+
+// ── Where a stored client is visible ────────────────────────────────────────────────────────
+
+#[test]
+fn a_client_assigned_to_this_in_the_constructor_serves_the_other_methods() {
+    let site = one(
+        "src/assistant.ts",
+        "import Anthropic from '@anthropic-ai/sdk';\nexport class Assistant {\n  constructor() {\n    this.client = new Anthropic();\n  }\n  reply() {\n    return this.client.messages.create({ model: 'acme-sonnet-1', max_tokens: 5, messages: [] });\n  }\n}\n",
+    );
+    assert_eq!(site.library, "@anthropic-ai/sdk");
+    assert_eq!(provider(&site), Some("anthropic"));
+}
+
+// ── Options objects ─────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_request_held_in_a_module_constant_resolves_through_it() {
+    let site = one(
+        "src/chat.ts",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nconst REQUEST = { model: 'acme-chat-1', messages: [] };\nopenai.chat.completions.create(REQUEST);\n",
+    );
+    assert_eq!(
+        site.model,
+        ModelId::FromConstant {
+            name: "REQUEST.model".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+}
+
+#[test]
+fn a_request_from_a_constant_that_is_no_object_is_built_elsewhere() {
+    let site = one(
+        "src/chat.ts",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nconst REQUEST = buildRequest();\nopenai.chat.completions.create(REQUEST);\n",
+    );
+    assert!(
+        model_reason(&site).contains("built outside"),
+        "{}",
+        model_reason(&site)
+    );
+}
+
+#[test]
+fn a_shorthand_base_url_option_leaves_the_provider_open() {
+    let site = one(
+        "src/chat.ts",
+        "import OpenAI from 'openai';\nconst baseURL = 'https://llm.acme.example/v1';\nconst openai = new OpenAI({ baseURL });\nopenai.chat.completions.create({ model: 'acme-chat-1', messages: [] });\n",
+    );
+    let reason = site.provider.reason().expect("provider not determined");
+    assert!(reason.as_str().contains("base URL"), "{reason}");
+}
+
+#[test]
+fn a_shorthand_model_option_names_the_constant_that_holds_the_value() {
+    let site = one(
+        "src/chat.ts",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nconst model = 'acme-chat-1';\nconst REQUEST = { model, messages: [] };\nopenai.chat.completions.create(REQUEST);\n",
+    );
+    assert_eq!(
+        site.model,
+        ModelId::FromConstant {
+            name: "model".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+}
+
+// ── Module variables and calls in the model position ────────────────────────────────────────
+
+#[test]
+fn a_var_at_module_level_is_a_variable_not_an_undefined_name() {
+    let site = one(
+        "src/chat.js",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nvar MODEL = 'acme-chat-1';\nopenai.chat.completions.create({ model: MODEL, messages: [] });\n",
+    );
+    assert!(
+        model_reason(&site).contains("not a constant"),
+        "{}",
+        model_reason(&site)
+    );
+}
+
+#[test]
+fn a_deno_environment_read_with_no_default_names_its_variable() {
+    let site = one(
+        "supabase/functions/chat/index.ts",
+        "import OpenAI from 'npm:openai';\nconst openai = new OpenAI();\nopenai.chat.completions.create({ model: Deno.env.get('ACME_CHAT_MODEL'), messages: [] });\n",
+    );
+    assert!(
+        model_reason(&site).contains("environment variable `ACME_CHAT_MODEL`"),
+        "{}",
+        model_reason(&site)
+    );
+}
+
+#[test]
+fn a_model_returned_by_a_local_function_is_computed() {
+    let site = one(
+        "src/chat.ts",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nopenai.chat.completions.create({ model: pickModel(), messages: [] });\n",
+    );
+    assert!(
+        model_reason(&site).contains("computed at runtime"),
+        "{}",
+        model_reason(&site)
+    );
+}
+
+// ── The Vercel AI SDK model value ───────────────────────────────────────────────────────────
+
+#[test]
+fn a_gateway_string_says_the_gateway_chooses_the_provider() {
+    let site = one(
+        "src/chat.ts",
+        "import { generateText } from 'ai';\nawait generateText({ model: 'anthropic/acme-sonnet-1', prompt: 'x' });\n",
+    );
+    assert_eq!(site.model, literal("anthropic/acme-sonnet-1"));
+    let reason = site.provider.reason().expect("provider not determined");
+    assert!(reason.as_str().contains("gateway"), "{reason}");
+}
+
+#[test]
+fn a_provider_model_held_in_a_constant_keeps_its_provider() {
+    let site = one(
+        "src/chat.ts",
+        "import { generateText } from 'ai';\nimport { anthropic } from '@ai-sdk/anthropic';\nconst MODEL = anthropic('acme-sonnet-1');\nawait generateText({ model: MODEL, prompt: 'x' });\n",
+    );
+    assert_eq!(provider(&site), Some("anthropic"));
+    assert_eq!(
+        site.model,
+        ModelId::FromConstant {
+            name: "MODEL".into(),
+            value: "acme-sonnet-1".into()
+        }
+    );
+}
+
+#[test]
+fn a_parameter_that_shadows_a_provider_model_constant_is_the_parameter() {
+    let site = one(
+        "src/chat.ts",
+        "import { generateText } from 'ai';\nimport { anthropic } from '@ai-sdk/anthropic';\nconst MODEL = anthropic('acme-sonnet-1');\nexport function reply(MODEL) {\n  return generateText({ model: MODEL, prompt: 'x' });\n}\n",
+    );
+    assert!(
+        model_reason(&site).contains("parameter `MODEL`"),
+        "{}",
+        model_reason(&site)
+    );
+}
+
+// ── The constant-hop limit ──────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_chain_of_eight_constants_resolves_and_nine_do_not() {
+    let call = "import OpenAI from 'openai';\nconst openai = new OpenAI();\n";
+    let resolved = one(
+        "src/chat.ts",
+        &format!(
+            "{call}{}openai.chat.completions.create({{ model: C7, messages: [] }});\n",
+            ecma_chain(7, "'acme-chat-1'")
+        ),
+    );
+    assert_eq!(
+        resolved.model,
+        ModelId::FromConstant {
+            name: "C0".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+    let too_deep = one(
+        "src/chat.ts",
+        &format!(
+            "{call}{}openai.chat.completions.create({{ model: C8, messages: [] }});\n",
+            ecma_chain(8, "'acme-chat-1'")
+        ),
+    );
+    assert!(
+        model_reason(&too_deep).contains("more than 8 constants"),
+        "{}",
+        model_reason(&too_deep)
+    );
+}
+
+#[test]
+fn an_environment_default_counts_its_constants_toward_the_limit() {
+    let call = "import OpenAI from 'openai';\nconst openai = new OpenAI();\n";
+    let resolved = one(
+        "src/chat.ts",
+        &format!(
+            "{call}{}openai.chat.completions.create({{ model: process.env.ACME_MODEL ?? C6, messages: [] }});\n",
+            ecma_chain(6, "'acme-chat-1'")
+        ),
+    );
+    assert_eq!(
+        resolved.model,
+        ModelId::EnvironmentDefault {
+            variable: "ACME_MODEL".into(),
+            default: "acme-chat-1".into()
+        }
+    );
+    let too_deep = one(
+        "src/chat.ts",
+        &format!(
+            "{call}{}openai.chat.completions.create({{ model: process.env.ACME_MODEL ?? C7, messages: [] }});\n",
+            ecma_chain(7, "'acme-chat-1'")
+        ),
+    );
+    assert!(model_reason(&too_deep).contains("ACME_MODEL"));
+}
+
+#[test]
+fn a_provider_model_chain_of_eight_constants_resolves_and_nine_do_not() {
+    let head = "import { generateText } from 'ai';\nimport { openai } from '@ai-sdk/openai';\n";
+    let resolved = one(
+        "src/chat.ts",
+        &format!(
+            "{head}{}await generateText({{ model: C7, prompt: 'x' }});\n",
+            ecma_chain(7, "openai('acme-chat-1')")
+        ),
+    );
+    assert_eq!(provider(&resolved), Some("openai"));
+    assert_eq!(
+        resolved.model,
+        ModelId::FromConstant {
+            name: "C0".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+    let too_deep = one(
+        "src/chat.ts",
+        &format!(
+            "{head}{}await generateText({{ model: C8, prompt: 'x' }});\n",
+            ecma_chain(8, "openai('acme-chat-1')")
+        ),
+    );
+    assert!(
+        model_reason(&too_deep).contains("more than 8 constants"),
+        "{}",
+        model_reason(&too_deep)
+    );
+}
+
+#[test]
+fn constants_that_refer_to_each_other_stop_at_the_limit() {
+    let site = one(
+        "src/chat.ts",
+        "import { generateText } from 'ai';\nconst A = B;\nconst B = A;\nawait generateText({ model: A, prompt: 'x' });\n",
+    );
+    assert!(
+        model_reason(&site).contains("more than 8 constants"),
+        "{}",
+        model_reason(&site)
+    );
+}
+
+#[test]
+fn a_subscript_into_a_constant_object_resolves_and_a_computed_one_does_not() {
+    let head = "import OpenAI from 'openai';\nconst openai = new OpenAI();\nconst CONFIG = { fallback: 'acme-old-1', models: { draft: 'acme-draft-1', chat: 'acme-chat-1' } };\n";
+    let site = one(
+        "src/chat.ts",
+        &format!("{head}openai.chat.completions.create({{ model: CONFIG.models['chat'], messages: [] }});\n"),
+    );
+    assert_eq!(
+        site.model,
+        ModelId::FromConstant {
+            name: "CONFIG.models.chat".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+    let computed = one(
+        "src/chat.ts",
+        &format!("{head}openai.chat.completions.create({{ model: CONFIG.models[kind], messages: [] }});\n"),
+    );
+    assert!(model_reason(&computed).contains("computed at runtime"));
+}
+
+#[test]
+fn a_property_counts_toward_the_constant_limit() {
+    let call = "import OpenAI from 'openai';\nconst openai = new OpenAI();\n";
+    let resolved = one(
+        "src/chat.ts",
+        &format!(
+            "{call}{}const CONFIG = {{ chat: C6 }};\nopenai.chat.completions.create({{ model: CONFIG.chat, messages: [] }});\n",
+            ecma_chain(6, "'acme-chat-1'")
+        ),
+    );
+    assert_eq!(
+        resolved.model,
+        ModelId::FromConstant {
+            name: "C0".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+    let too_deep = one(
+        "src/chat.ts",
+        &format!(
+            "{call}{}const CONFIG = {{ chat: C7 }};\nopenai.chat.completions.create({{ model: CONFIG.chat, messages: [] }});\n",
+            ecma_chain(7, "'acme-chat-1'")
+        ),
+    );
+    assert!(
+        model_reason(&too_deep).contains("more than 8 constants"),
+        "{}",
+        model_reason(&too_deep)
+    );
+}

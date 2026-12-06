@@ -4,6 +4,7 @@
 mod acceptance;
 mod ecma_sdks;
 mod edges;
+mod mutation_kills;
 mod python_sdks;
 mod sample;
 
