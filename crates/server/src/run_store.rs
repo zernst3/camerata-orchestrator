@@ -871,6 +871,8 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 pub(crate) enum LockPoint {
     /// The instant before this process takes the run's lock to work on it.
     BeforeTake,
+    /// A reader found the lock not held and is about to read the file.
+    FoundUnheld,
     /// A step of [`RunLock`]'s drop, named; `"unlocked"` is the last.
     DropStep(&'static str),
 }
@@ -994,9 +996,16 @@ pub fn liveness_of(run_dir: &Path) -> Liveness {
         Some(true) => return Liveness::Live,
         // Not held: an empty file is a lock let go, content is a holder that ended without
         // letting go. A taker that locked and wrote since the probe is live, so it is asked again.
-        Some(false) if lock_file_is_empty(&path) => return Liveness::None,
-        Some(false) if os_lock_held(&path) == Some(true) => return Liveness::Live,
-        Some(false) => return Liveness::Stale,
+        Some(false) => {
+            lock_hook(LockPoint::FoundUnheld, run_dir);
+            if lock_file_is_empty(&path) {
+                return Liveness::None;
+            }
+            if os_lock_held(&path) == Some(true) {
+                return Liveness::Live;
+            }
+            return Liveness::Stale;
+        }
         None => {}
     }
     // The lock could not be probed: judge by the file's content.

@@ -160,6 +160,31 @@ fn a_lock_being_let_go_never_reads_as_free_while_it_is_still_held() {
     assert_eq!(liveness_of(&dir), Liveness::None, "a run let go cleanly");
 }
 
+/// A worker that takes the lock over from a dead holder while a reader is looking at the run (after
+/// the reader found the lock free, before it read the file) reads as live, not as the dead holder.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_taker_that_locks_while_a_reader_looks_reads_as_live() {
+    let (_s, _g, _repo, id) = a_saved_run();
+    let dir = runs_dir().join(&id);
+    let dead = serde_json::json!({ "pid": u32::MAX, "started_at": now(), "heartbeat_at": now() });
+    std::fs::write(dir.join("lock.json"), dead.to_string()).unwrap();
+    assert_eq!(liveness_of(&dir), Liveness::Stale, "a dead holder's file");
+    let taker: Rc<RefCell<Option<RunLock>>> = Rc::default();
+    let hook = {
+        let taker = taker.clone();
+        set_lock_hook(Box::new(move |point, at| {
+            if point == LockPoint::FoundUnheld && taker.borrow().is_none() {
+                *taker.borrow_mut() = Some(RunLock::acquire(at).expect("the taker takes it over"));
+            }
+        }))
+    };
+    assert_eq!(liveness_of(&dir), Liveness::Live);
+    drop(hook);
+    drop(taker.borrow_mut().take());
+    assert_eq!(liveness_of(&dir), Liveness::None);
+}
+
 /// The cleanup takes a run only under its lock: a worker that opens the run between the cleanup's
 /// look at it and its delete keeps the run.
 #[test]

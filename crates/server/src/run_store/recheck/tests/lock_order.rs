@@ -11,6 +11,7 @@ const OTHER_NOTE: &str = "written by the other worker";
 #[serial_test::serial(process_env)]
 async fn a_write_that_lands_before_the_recheck_takes_the_lock_is_kept() {
     let saved = saved_run(NORMAL).await;
+    let before = read_record(&saved.run_id).unwrap();
     let mut once = true;
     let _hook = set_lock_hook(Box::new(move |point, dir| {
         if point != LockPoint::BeforeTake || !std::mem::take(&mut once) {
@@ -35,6 +36,11 @@ async fn a_write_that_lands_before_the_recheck_takes_the_lock_is_kept() {
         on_disk.notes.iter().any(|n| n == OTHER_NOTE),
         "the other worker's write is not put back over: {:?}",
         on_disk.notes
+    );
+    assert_eq!(
+        (on_disk.attempt, on_disk.status),
+        (before.attempt, before.status),
+        "the refused recheck put the run back as it found it under the lock"
     );
     assert_eq!(llm.calls(), 0);
     assert!(
