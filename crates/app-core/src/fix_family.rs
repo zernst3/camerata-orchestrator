@@ -19,10 +19,10 @@
 //!
 //! # The rules
 //!
-//! 1. **A shared file joins.** Two Fixes that touch the same file of the same repository are in
+//! 1. **The same file joins.** Two Fixes that touch the same file of the same repository are in
 //!    one Family, transitively: if A and B share one file and B and C share another, A, B and C
 //!    are one Family.
-//! 2. **No shared file, no join.** A Fix that shares no file with another is a Family of its own.
+//! 2. **No file in common, no join.** A Fix that shares no file with another is a Family of its own.
 //! 3. **Families never cross repositories.** The same path in two repositories is two files.
 //! 4. **Dependency upgrades join per package manager.** Upgrades of one package manager in one
 //!    repository share its lockfile, so they are one Family even when their predicted files do
@@ -38,7 +38,9 @@
 //!
 //! Of the Families that touch a shared file, the owner is the one whose first Fix comes latest in
 //! the package order (ties broken by repository, then Fix id, so the choice is always the same).
-//! That puts the owner where the merge order already wants it: last. An owner is always a Family
+//! That puts the owner where the merge order already wants it: last. Because the owner and the
+//! merge order use the same key (a Family's first Fix), the owner of a shared file merges after
+//! every Family that touches that file, other owners included, so it can carry every entry. An owner is always a Family
 //! of real Fixes; the planner never makes a Family that holds only shared files. A Fix whose
 //! predicted files are all shared, in a Family that owns none of them, has an empty write scope:
 //! the plan shows it as is, and the coordinator decides.
@@ -59,15 +61,20 @@
 //! The input is sorted before anything is grouped, and every list in the output is sorted, so the
 //! same Fixes in any order give the same plan. File paths are compared after a light spelling
 //! clean-up ([`normalize_path`]: `\` becomes `/`, empty and `.` segments are dropped, `..` removes
-//! the segment before it), because a missed overlap is the failure that leads to a merge cascade.
+//! the segment before it and a path that still starts with `..` is refused), because a missed overlap is the failure that leads to a merge cascade.
 //! Case is kept: `src/Cart.ts` and `src/cart.ts` are two files, as on a case-sensitive checkout.
 //! Shared files and package manager names read from JSON go through the same clean-up.
 //!
 //! # Refused input
 //!
-//! A Fix id given twice ([`PlanError::DuplicateFix`]) and an upgrade with a blank package manager
-//! ([`PlanError::BlankPackageManager`]) are refused, naming the smallest such Fix id, so the
-//! error does not depend on the input order either.
+//! A Fix id given twice ([`PlanError::DuplicateFix`]), an upgrade with a blank package manager
+//! ([`PlanError::BlankPackageManager`]) and a Fix with a predicted file that leaves the
+//! repository ([`PlanError::PathOutsideRepository`], a path that still starts with `..` after
+//! clean-up) are refused, naming the smallest such Fix id, so the error does not depend on the
+//! input order either. A shared file that leaves its repository is refused too
+//! ([`PlanError::SharedFileOutsideRepository`], the first by repository then path). A path
+//! outside the repository could name a file of another repository, so it never enters a write
+//! scope.
 //!
 //! # What comes later
 //!
@@ -211,13 +218,28 @@ impl SharedFiles {
     }
 
     /// Adds `path` of `repository`. A path that is empty after [`normalize_path`] is ignored.
+    /// A path that leaves the repository is kept as cleaned up, so [`plan_families`] refuses the
+    /// whole set ([`PlanError::SharedFileOutsideRepository`]); it never matches a Fix's file.
     pub fn insert(&mut self, repository: impl Into<String>, path: &str) {
-        if let Some(path) = normalize_path(path) {
-            self.by_repository
-                .entry(repository.into())
-                .or_default()
-                .insert(path);
-        }
+        let path = match normalize_path(path) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(OutsideRepository(path)) => path,
+        };
+        self.by_repository
+            .entry(repository.into())
+            .or_default()
+            .insert(path);
+    }
+
+    /// The first shared file, by repository then path, that leaves its repository.
+    fn first_outside(&self) -> Option<(&str, &str)> {
+        self.by_repository.iter().find_map(|(repository, paths)| {
+            paths
+                .iter()
+                .find(|path| is_outside(path))
+                .map(|path| (repository.as_str(), path.as_str()))
+        })
     }
 
     /// Whether `path` (already normalized) of `repository` is shared.
@@ -330,6 +352,12 @@ pub enum PlanError {
     DuplicateFix(FixId),
     /// A dependency upgrade named no package manager, so its lockfile is unknown.
     BlankPackageManager(FixId),
+    /// A predicted file of this Fix leaves the repository (it starts with `..` after
+    /// [`normalize_path`]). It could name a file of another repository, so it never enters a
+    /// write scope.
+    PathOutsideRepository(FixId),
+    /// A shared file leaves its repository (it starts with `..` after [`normalize_path`]).
+    SharedFileOutsideRepository { repository: String, path: String },
 }
 
 impl fmt::Display for PlanError {
@@ -342,18 +370,30 @@ impl fmt::Display for PlanError {
                     "Fix {id} is a dependency upgrade with no package manager"
                 )
             }
+            PlanError::PathOutsideRepository(id) => {
+                write!(f, "Fix {id} names a file outside its repository")
+            }
+            PlanError::SharedFileOutsideRepository { repository, path } => write!(
+                f,
+                "The shared file {path} of {repository} is outside its repository"
+            ),
         }
     }
 }
 
 impl std::error::Error for PlanError {}
 
+/// A repository-relative path that leaves the repository: after [`normalize_path`] it still
+/// starts with `..`. Holds that cleaned-up spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutsideRepository(pub String);
+
 /// Cleans up the spelling of a repository-relative path so two spellings of one file compare
 /// equal: `\` becomes `/`, empty and `.` segments are dropped and `..` removes the segment
-/// before it (`./src//a.ts` and `lib/../src/a.ts` are `src/a.ts`). A `..` with nothing before it
-/// is kept, so a path that leaves the repository never reads as a file inside it. `None` when
-/// nothing is left.
-pub fn normalize_path(path: &str) -> Option<String> {
+/// before it (`./src//a.ts` and `lib/../src/a.ts` are `src/a.ts`). `Ok(None)` when nothing is
+/// left. A path that still starts with `..` leaves the repository and is refused
+/// ([`OutsideRepository`]), so it never reads as a file inside it.
+pub fn normalize_path(path: &str) -> Result<Option<String>, OutsideRepository> {
     let unified = path.trim().replace('\\', "/");
     let mut segments: Vec<&str> = Vec::new();
     for segment in unified.split('/') {
@@ -366,10 +406,17 @@ pub fn normalize_path(path: &str) -> Option<String> {
         }
     }
     if segments.is_empty() {
-        None
+        Ok(None)
+    } else if segments[0] == ".." {
+        Err(OutsideRepository(segments.join("/")))
     } else {
-        Some(segments.join("/"))
+        Ok(Some(segments.join("/")))
     }
+}
+
+/// Whether a stored path (already through [`normalize_path`]) leaves its repository.
+fn is_outside(path: &str) -> bool {
+    path == ".." || path.starts_with("../")
 }
 
 /// A Fix after its input is checked and its files cleaned up.
@@ -437,6 +484,21 @@ pub fn plan_families(fixes: &[FixInput], shared: &SharedFiles) -> Result<FamilyP
     if let Some(id) = blank.first() {
         return Err(PlanError::BlankPackageManager((*id).clone()));
     }
+    let mut outside: Vec<&FixId> = fixes
+        .iter()
+        .filter(|input| input.files.iter().any(|path| normalize_path(path).is_err()))
+        .map(|input| &input.id)
+        .collect();
+    outside.sort();
+    if let Some(id) = outside.first() {
+        return Err(PlanError::PathOutsideRepository((*id).clone()));
+    }
+    if let Some((repository, path)) = shared.first_outside() {
+        return Err(PlanError::SharedFileOutsideRepository {
+            repository: repository.to_string(),
+            path: path.to_string(),
+        });
+    }
 
     // Sort first, so nothing below depends on the input order.
     let mut planned: Vec<Planned<'_>> = fixes
@@ -445,7 +507,8 @@ pub fn plan_families(fixes: &[FixInput], shared: &SharedFiles) -> Result<FamilyP
             let (shared_files, own_files) = input
                 .files
                 .iter()
-                .filter_map(|path| normalize_path(path))
+                // Checked above: no file leaves the repository.
+                .filter_map(|path| normalize_path(path).ok().flatten())
                 .partition(|path| shared.contains(&input.repository, path));
             Planned {
                 input,

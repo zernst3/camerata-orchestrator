@@ -130,13 +130,25 @@ fn a_parent_segment_cannot_hide_an_overlap() {
 #[test]
 fn normalize_path_resolves_parent_segments_inside_the_repository_only() {
     assert_eq!(
-        normalize_path("lib/../src/./a.ts").as_deref(),
-        Some("src/a.ts")
+        normalize_path("lib/../src/./a.ts"),
+        Ok(Some("src/a.ts".to_string()))
     );
-    assert_eq!(normalize_path("../a.ts").as_deref(), Some("../a.ts"));
-    assert_eq!(normalize_path("src/../../a.ts").as_deref(), Some("../a.ts"));
-    assert_eq!(normalize_path("src/.."), None);
-    assert_eq!(normalize_path(" ./ "), None);
+    assert_eq!(
+        normalize_path("../a.ts"),
+        Err(OutsideRepository("../a.ts".to_string()))
+    );
+    assert_eq!(
+        normalize_path("src/../../a.ts"),
+        Err(OutsideRepository("../a.ts".to_string()))
+    );
+    assert_eq!(
+        normalize_path(".."),
+        Err(OutsideRepository("..".to_string()))
+    );
+    assert_eq!(normalize_path("src/.."), Ok(None));
+    assert_eq!(normalize_path(" ./ "), Ok(None));
+    // A name that only starts with dots stays inside.
+    assert_eq!(normalize_path("..a/b.ts"), Ok(Some("..a/b.ts".to_string())));
 }
 
 #[test]
@@ -424,6 +436,89 @@ fn an_upgrade_with_a_blank_package_manager_is_refused() {
     assert_eq!(result, Err(PlanError::BlankPackageManager(FixId::new("a"))));
 }
 
+#[test]
+fn a_fix_with_a_path_that_leaves_the_repository_is_refused() {
+    // `../other/src/a.ts` could name a file of another repository of the same engagement, the
+    // one way a Family would reach across repositories, so it never enters a write scope.
+    for path in [
+        "../other/src/a.ts",
+        "src/../../a.ts",
+        "..",
+        "./../a.ts",
+        "..\\a.ts",
+    ] {
+        let result = plan_families(
+            &[
+                fix("a", 1, REPO, &["src/a.ts", path]),
+                fix("b", 2, REPO, &["src/b.ts"]),
+            ],
+            &SharedFiles::new(),
+        );
+        assert_eq!(
+            result,
+            Err(PlanError::PathOutsideRepository(FixId::new("a"))),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        PlanError::PathOutsideRepository(FixId::new("a")).to_string(),
+        "Fix a names a file outside its repository"
+    );
+}
+
+#[test]
+fn the_fix_named_for_a_path_outside_does_not_depend_on_the_input_order() {
+    let a = fix("a", 2, REPO, &["../a.ts"]);
+    let b = fix("b", 1, REPO, &["../b.ts"]);
+    let c = fix("c", 3, REPO, &["src/c.ts"]);
+    let shared = SharedFiles::new();
+    let forward = plan_families(&[a.clone(), b.clone(), c.clone()], &shared);
+    let backward = plan_families(&[c.clone(), b.clone(), a.clone()], &shared);
+    let middle = plan_families(&[b, c, a], &shared);
+
+    assert_eq!(
+        forward,
+        Err(PlanError::PathOutsideRepository(FixId::new("a")))
+    );
+    assert_eq!(backward, forward);
+    assert_eq!(middle, forward);
+}
+
+#[test]
+fn a_shared_file_that_leaves_the_repository_is_refused() {
+    let shared = SharedFiles::new()
+        .with(REPO, "CHANGELOG.md")
+        .with(REPO, "../CHANGELOG.md");
+    let result = plan_families(&[fix("a", 1, REPO, &["src/a.ts"])], &shared);
+
+    assert_eq!(
+        result,
+        Err(PlanError::SharedFileOutsideRepository {
+            repository: REPO.to_string(),
+            path: "../CHANGELOG.md".to_string(),
+        })
+    );
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "The shared file ../CHANGELOG.md of acme/shop is outside its repository"
+    );
+}
+
+#[test]
+fn a_shared_file_that_leaves_the_repository_is_refused_when_read_from_json() {
+    let shared: SharedFiles =
+        serde_json::from_str(r#"{"by_repository":{"acme/shop":["src/../../x.md"]}}"#).unwrap();
+    let result = plan_families(&[fix("a", 1, REPO, &["src/a.ts"])], &shared);
+
+    assert_eq!(
+        result,
+        Err(PlanError::SharedFileOutsideRepository {
+            repository: REPO.to_string(),
+            path: "../x.md".to_string(),
+        })
+    );
+}
+
 // ---- Determinism and the sweep ----
 
 /// A small deterministic generator, so the sweep needs no new dependency.
@@ -614,7 +709,7 @@ fn assert_plan_holds(fixes: &[FixInput], shared: &SharedFiles, plan: &FamilyPlan
         input
             .files
             .iter()
-            .filter_map(|f| normalize_path(f))
+            .filter_map(|f| normalize_path(f).ok().flatten())
             .filter(|f| !shared.contains(&input.repository, f))
             .collect()
     };
@@ -662,12 +757,15 @@ fn assert_plan_holds(fixes: &[FixInput], shared: &SharedFiles, plan: &FamilyPlan
             if a.repository != b.repository {
                 continue;
             }
-            let files_a: BTreeSet<String> =
-                a.files.iter().filter_map(|f| normalize_path(f)).collect();
+            let files_a: BTreeSet<String> = a
+                .files
+                .iter()
+                .filter_map(|f| normalize_path(f).ok().flatten())
+                .collect();
             let shares = b
                 .files
                 .iter()
-                .filter_map(|f| normalize_path(f))
+                .filter_map(|f| normalize_path(f).ok().flatten())
                 .any(|f| files_a.contains(&f) && !shared.contains(&a.repository, &f));
             let same_lock = a.upgrade.is_some() && a.upgrade == b.upgrade;
             if shares || same_lock {
@@ -688,7 +786,11 @@ fn assert_plan_holds(fixes: &[FixInput], shared: &SharedFiles, plan: &FamilyPlan
     // Every touched shared file has exactly one owner, which writes it.
     let mut touched: BTreeSet<(String, String)> = BTreeSet::new();
     for input in fixes {
-        for file in input.files.iter().filter_map(|f| normalize_path(f)) {
+        for file in input
+            .files
+            .iter()
+            .filter_map(|f| normalize_path(f).ok().flatten())
+        {
             if shared.contains(&input.repository, &file) {
                 touched.insert((input.repository.clone(), file));
             }
