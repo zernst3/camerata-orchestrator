@@ -2,7 +2,8 @@
 //!
 //! `camerata schedule history <project>` prints one project's schedule history (#493): one row
 //! per slot, newest first, with its trigger, when it was claimed, its outcome (the slot's latest
-//! line), the reason sentence and the date it was released. It reads
+//! line), the reason sentence and the date it was released. "Claimed at" is UTC and says so;
+//! "Released on" is the owner's local date, the date the flow's banner reads. It reads
 //! `<data_dir>/camerata/schedule-history/<project>.jsonl` (`CAMERATA_DATA_DIR` moves it) and
 //! changes nothing. It makes no model call and needs no network. The history is for the operator
 //! only; nothing here goes into a client file.
@@ -13,6 +14,7 @@
 use std::path::Path;
 
 use camerata_server::schedule_history::{ReadHistory, ScheduleHistoryStore};
+use chrono::TimeZone;
 
 /// What the command prints: the table to stdout, the notes to stderr.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -34,9 +36,15 @@ pub const COLUMNS: [&str; 6] = [
     "Released on",
 ];
 
-/// Render `read`, the history of `project` read from `file`. Pure, so the table is tested without
-/// a file.
-pub fn render_history(project: &str, file: &Path, read: &ReadHistory) -> Rendered {
+/// Render `read`, the history of `project` read from `file`, with "Released on" as a date in
+/// `zone` (the command passes `chrono::Local`). Pure, so the table is tested without a file or
+/// the machine's time zone.
+pub fn render_history<Tz: TimeZone>(
+    project: &str,
+    file: &Path,
+    read: &ReadHistory,
+    zone: &Tz,
+) -> Rendered {
     let mut out = Rendered::default();
     let rows = read.rows();
     if rows.is_empty() {
@@ -54,8 +62,10 @@ pub fn render_history(project: &str, file: &Path, read: &ReadHistory) -> Rendere
                 ),
                 row.latest.label().to_string(),
                 row.reason.clone(),
-                row.released_on
-                    .map_or_else(|| "-".to_string(), |d| d.format("%Y-%m-%d").to_string()),
+                row.released_at.map_or_else(
+                    || "-".to_string(),
+                    |at| at.date_in(zone).format("%Y-%m-%d").to_string(),
+                ),
             ]);
         }
         let mut widths = [0usize; 6];
@@ -109,7 +119,12 @@ pub fn render_history(project: &str, file: &Path, read: &ReadHistory) -> Rendere
 pub async fn run_history(project: &str) -> anyhow::Result<Rendered> {
     let store = ScheduleHistoryStore::in_data_dir()?;
     let read = store.read(project).await?;
-    Ok(render_history(project, &store.file_for(project), &read))
+    Ok(render_history(
+        project,
+        &store.file_for(project),
+        &read,
+        &chrono::Local,
+    ))
 }
 
 #[cfg(test)]
@@ -149,7 +164,12 @@ mod tests {
         ]
         .join("\n");
         let read = parse_history(text.as_bytes());
-        let out = render_history("acme-shop", &PathBuf::from("/d/acme-shop.jsonl"), &read);
+        let out = render_history(
+            "acme-shop",
+            &PathBuf::from("/d/acme-shop.jsonl"),
+            &read,
+            &Utc,
+        );
         assert_eq!(out.stderr, "");
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines[0], "Schedule history for acme-shop, newest first:");
@@ -168,12 +188,52 @@ mod tests {
         assert_eq!(lines.len(), 4);
     }
 
+    /// "Released on" is the date in the zone passed: a release at 01:30 UTC on 4 November is the
+    /// evening of 3 November five hours west of UTC. "Claimed at" stays UTC and says so.
+    #[test]
+    fn released_on_is_the_date_in_the_owners_zone() {
+        let text = [
+            line("2026-10", Event::Claimed, 1, "Claimed."),
+            line("2026-10", Event::Outcome(Outcome::Running), 1, "Started."),
+            line(
+                "2026-10",
+                Event::Outcome(Outcome::WaitingForReview),
+                2,
+                "Draft.",
+            ),
+            line("2026-10", Event::Outcome(Outcome::SignedOff), 3, "Signed."),
+            serde_json::to_string(&HistoryLine {
+                slot: Slot::Month(MonthSlot::parse("2026-10").unwrap()),
+                trigger: Trigger::Monthly,
+                at: HistoryTime::new(Utc.with_ymd_and_hms(2026, 11, 4, 1, 30, 0).unwrap()),
+                run_id: None,
+                event: Event::Outcome(Outcome::Released),
+                reason: "Released.".to_string(),
+            })
+            .unwrap(),
+        ]
+        .join("\n");
+        let read = parse_history(text.as_bytes());
+        let file = PathBuf::from("/d/p.jsonl");
+        let west = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
+        let row = |zone_out: Rendered| zone_out.stdout.lines().nth(2).unwrap().to_string();
+        let local = row(render_history("p", &file, &read, &west));
+        assert!(
+            local.ends_with("Released  Released.  2026-11-03"),
+            "{local}"
+        );
+        assert!(local.contains("2026-11-01 09:30 UTC"), "{local}");
+        let utc = row(render_history("p", &file, &read, &Utc));
+        assert!(utc.ends_with("2026-11-04"), "{utc}");
+    }
+
     #[test]
     fn no_line_is_the_empty_state() {
         let out = render_history(
             "nobody",
             &PathBuf::from("/d/nobody.jsonl"),
             &ReadHistory::default(),
+            &Utc,
         );
         assert_eq!(
             out.stdout,
@@ -190,7 +250,7 @@ mod tests {
             line("2026-11", Event::Outcome(Outcome::Released), 4, "Released."),
         );
         let read = parse_history(text.as_bytes());
-        let out = render_history("p", &PathBuf::from("/d/p.jsonl"), &read);
+        let out = render_history("p", &PathBuf::from("/d/p.jsonl"), &read, &Utc);
         assert!(
             out.stdout.contains("Released  Released.  2026-11-04"),
             "{}",

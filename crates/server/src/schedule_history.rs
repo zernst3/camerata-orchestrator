@@ -6,7 +6,9 @@
 //! `<data_dir>/camerata/schedule-history/<project_id>.jsonl` (the name through
 //! [`crate::inspections::file_stem`], so any project id is one safe path component). One
 //! [`HistoryLine`] per line. Lines are only ever added: a line is written whole in one write and
-//! synced before [`ScheduleHistoryStore::append`] returns, so a claim survives a crash.
+//! synced before [`ScheduleHistoryStore::append`] returns. When that append created the file (or
+//! its folder), the folder that names it is synced too, so a claim survives a crash, the first
+//! claim of a project included.
 //!
 //! Reading tolerates a torn last line (a write cut off by a crash or a full disk): the line is
 //! skipped and reported in [`ReadHistory::torn_last_line`], every earlier line is kept. Any other
@@ -23,8 +25,13 @@
 //! [`outcome_of_run`] turns a saved run into the outcome the history records. It decides nothing
 //! about completeness itself: it reads the run's state ([`RunRecord::state`]) and the client
 //! export's complete-run check ([`crate::report_export::require_complete_run`]), whose refusal
-//! carries the ledger's stop flags, and a run either calls partial maps to a partial outcome. A partial
-//! run can never map to a complete outcome ([`Outcome::is_complete`]).
+//! carries the ledger's stop flags, and whichever of the two calls the run partial makes the
+//! outcome partial. A partial run can never map to a complete outcome ([`Outcome::is_complete`]).
+//!
+//! The outcome is not enough to decide the #504 automatic resume. With no report at hand, an
+//! incomplete run maps to Failed with the run's own reasons, even when the spend limit stopped it
+//! (only the report's ledger says so). A spend limit stop must never be resumed automatically, so
+//! the resume decision reads the run's ledger, never the outcome alone.
 
 use std::path::{Path, PathBuf};
 
@@ -170,16 +177,12 @@ fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryE
         path: path.to_path_buf(),
         error,
     };
+    let created_folders = missing_folders(dir);
     std::fs::create_dir_all(dir).map_err(|error| HistoryError::Io {
         path: dir.to_path_buf(),
         error,
     })?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .read(true)
-        .open(path)
-        .map_err(io)?;
+    let (mut file, file_is_new) = open_to_append(path).map_err(io)?;
     let len = file.metadata().map_err(io)?.len();
     if len > 0 {
         let mut last = [0u8; 1];
@@ -190,7 +193,71 @@ fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryE
         }
     }
     file.write_all(text.as_bytes()).map_err(io)?;
-    file.sync_data().map_err(io)
+    file.sync_data().map_err(io)?;
+    for folder in folders_to_sync(dir, &created_folders, file_is_new) {
+        std::fs::File::open(&folder)
+            .and_then(|f| f.sync_all())
+            .map_err(|error| HistoryError::Io {
+                path: folder.clone(),
+                error,
+            })?;
+    }
+    Ok(())
+}
+
+/// Open `path` to append and read, creating it when it does not exist. The flag says whether
+/// this call created it: only then does a folder entry need to reach the disk.
+fn open_to_append(path: &Path) -> std::io::Result<(std::fs::File, bool)> {
+    use std::io::ErrorKind;
+    let open = || {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .read(true)
+            .open(path)
+    };
+    match open() {
+        Ok(file) => Ok((file, false)),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            match std::fs::OpenOptions::new()
+                .append(true)
+                .read(true)
+                .create_new(true)
+                .open(path)
+            {
+                Ok(file) => Ok((file, true)),
+                // Another writer created it between the two opens: it is not new to this call.
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => open().map(|f| (f, false)),
+                Err(e) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The folders `create_dir_all(dir)` would create, `dir` first.
+fn missing_folders(dir: &Path) -> Vec<PathBuf> {
+    dir.ancestors()
+        .take_while(|folder| !folder.as_os_str().is_empty() && !folder.is_dir())
+        .map(Path::to_path_buf)
+        .collect()
+}
+
+/// The folders to sync after an append so the file's name survives a crash: `dir` when the file
+/// is new (it holds the file's entry) and the parent of every folder the append created (each
+/// holds the entry of the folder below it). Nothing when the file was already there.
+fn folders_to_sync(dir: &Path, created_folders: &[PathBuf], file_is_new: bool) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    if file_is_new {
+        folders.push(dir.to_path_buf());
+    }
+    for created in created_folders {
+        if let Some(parent) = created.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if !folders.iter().any(|f| f == parent) {
+                folders.push(parent.to_path_buf());
+            }
+        }
+    }
+    folders
 }
 
 /// Read history file bytes: the pure part of [`ScheduleHistoryStore::read`]. Blank lines are
@@ -257,6 +324,11 @@ pub struct MappedOutcome {
 /// the report (which counts the ledger's spend limit and outage stops). When the spend limit and
 /// an outage both stopped it, the spend limit stop is the outcome, because no automatic
 /// resume may follow it (#504).
+///
+/// With no report, an incomplete run is Failed with the run's own reasons: the run store does
+/// not record which stop it was, so a spend limit stop reads as Failed here. Completeness stays
+/// fail-closed, but the #504 resume decision must read the ledger, never this outcome alone: a
+/// spend limit stop is never resumed automatically.
 pub fn outcome_of_run(
     record: &RunRecord,
     liveness: Liveness,

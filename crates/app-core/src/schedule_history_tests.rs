@@ -345,7 +345,7 @@ fn a_line_that_does_not_follow_the_one_before_is_found() {
 }
 
 /// The lines the flow's buttons write follow the table: Run again and Skip this slot on a Not
-/// run row, Dismiss on a Missed item, and a second sign-off after a row changed (#271: #496,
+/// run row, Dismiss on a Missed item and a second sign-off after a row changed (#271: #496,
 /// #501, #502). None of them is a line out of order.
 #[test]
 fn the_lines_the_flows_buttons_write_are_never_out_of_order() {
@@ -676,7 +676,7 @@ fn rows_are_one_per_slot_newest_first_with_the_latest_outcome() {
     assert_eq!(got[0].latest, outcome(Outcome::Failed));
     assert_eq!(got[0].reason, "Stopped by a provider outage.");
     assert_eq!(got[0].claimed_at, Some(at(8, 9)));
-    assert_eq!(got[0].released_on, None);
+    assert_eq!(got[0].released_at, None);
     assert_eq!(got[0].run_id, Some(run("run-nov")));
     assert_eq!(got[0].refused, None);
 
@@ -685,7 +685,7 @@ fn rows_are_one_per_slot_newest_first_with_the_latest_outcome() {
     assert_eq!(got[1].run_id, None);
 
     assert_eq!(got[2].latest, outcome(Outcome::Released));
-    assert_eq!(got[2].released_on, Some(at(6, 9).date()));
+    assert_eq!(got[2].released_at, Some(at(6, 9)));
     assert_eq!(got[2].claimed_at, Some(at(1, 9)));
 }
 
@@ -722,6 +722,27 @@ fn a_row_shows_a_line_that_broke_the_rules_and_still_its_latest_line() {
             from: SlotState::Claimed,
             event: outcome(Outcome::Released),
         })
+    );
+}
+
+/// A release written at 01:10 UTC on 7 November is the evening of 6 November for an owner five
+/// hours west of UTC, and the morning of 7 November east of it.
+#[test]
+fn the_release_date_is_read_in_the_owners_zone() {
+    let released = HistoryTime::new(Utc.with_ymd_and_hms(2026, 11, 7, 1, 10, 0).unwrap());
+    let west = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
+    let east = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+    assert_eq!(
+        released.date_in(&west),
+        NaiveDate::from_ymd_opt(2026, 11, 6).unwrap()
+    );
+    assert_eq!(
+        released.date_in(&east),
+        NaiveDate::from_ymd_opt(2026, 11, 7).unwrap()
+    );
+    assert_eq!(
+        released.date_in(&Utc),
+        NaiveDate::from_ymd_opt(2026, 11, 7).unwrap()
     );
 }
 
@@ -865,7 +886,7 @@ fn the_plain_forms_are_the_values_themselves() {
     assert_eq!(month("2026-11").to_string(), "2026-11");
     assert_eq!(run("run-7").to_string(), "run-7");
     assert_eq!(
-        at(6, 23).date(),
+        at(6, 23).date_in(&Utc),
         NaiveDate::from_ymd_opt(2026, 11, 6).unwrap()
     );
     assert_eq!(at(6, 23).to_string(), "2026-11-06T23:00:00Z");

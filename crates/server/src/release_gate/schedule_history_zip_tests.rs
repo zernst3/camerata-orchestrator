@@ -163,6 +163,9 @@ fn with_member(zip: &[u8], name: &str, bytes: &[u8]) -> Vec<u8> {
 
 /// The made-up history as written to disk, for the scan to look for.
 struct Planted {
+    // Fields drop in the order declared: the data folder setting is restored before the folder
+    // goes.
+    _data_dir_env: camerata_test_env::EnvGuard,
     _data_dir: tempfile::TempDir,
     /// The whole file.
     file: Vec<u8>,
@@ -170,10 +173,20 @@ struct Planted {
     lines: Vec<String>,
 }
 
-/// Write the made-up history for the pin's project.
+/// Write the made-up history for the pin's project where production looks for it: the data
+/// folder (`CAMERATA_DATA_DIR`) points at a temp folder for the test, and the lines go through
+/// `ScheduleHistoryStore::in_data_dir`. Every test that calls this carries
+/// `#[serial_test::serial(process_env)]`.
 async fn plant_history() -> Planted {
     let data_dir = tempfile::tempdir().unwrap();
-    let store = ScheduleHistoryStore::at(data_dir.path().join("camerata").join(DIR_NAME));
+    let data_dir_env =
+        camerata_test_env::EnvGuard::set(crate::app_dirs::DATA_DIR_ENV, data_dir.path());
+    let store = ScheduleHistoryStore::in_data_dir().expect("the data folder is set");
+    assert_eq!(
+        store.dir(),
+        data_dir.path().join("camerata").join(DIR_NAME),
+        "the history sits where production reads it"
+    );
     for line in history() {
         store.append(PROJECT, &line).await.unwrap();
     }
@@ -184,6 +197,7 @@ async fn plant_history() -> Planted {
         .collect();
     assert_eq!(lines.len(), history().len(), "the history is on disk");
     Planted {
+        _data_dir_env: data_dir_env,
         _data_dir: data_dir,
         file,
         lines,

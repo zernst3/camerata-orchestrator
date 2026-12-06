@@ -20,10 +20,12 @@
 //!
 //! [`transition`] says which event may follow which. A slot starts [`SlotState::Unclaimed`]; the
 //! claim or a Missed record is the only way out of it. From the claim every path reaches exactly
-//! one outcome that closes the slot ([`Outcome::closes_the_slot`]); nothing may follow such an
-//! outcome. An outcome that ends the run but needs the owner (Failed, Stopped at the spend limit,
-//! Stalled, Paused, Interrupted) may be followed by a new run (Running) or by Skipped. The table is
-//! in [`transition`]'s body and in `docs/TECHNICAL.md` section 6w.
+//! one outcome that closes the slot ([`Outcome::closes_the_slot`]): Released, Nothing changed,
+//! Skipped or Dismissed. Nothing may follow such an outcome. An outcome that ends the run but
+//! needs the owner (Not run, Failed, Stopped at the spend limit, Stalled, Paused, Interrupted) may
+//! be followed by a new run (Running) or by Skipped; Missed may be followed by Dismissed; Signed
+//! off may be signed off again after a row changed (#501). The table is in [`transition`]'s body
+//! and in `docs/TECHNICAL.md` section 6w.
 //!
 //! # The interrupted rule
 //!
@@ -34,7 +36,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 // ── Slot ─────────────────────────────────────────────────────────────────────────────────────
@@ -44,8 +46,8 @@ use serde::{Deserialize, Serialize};
 pub enum SlotError {
     /// Not a calendar month written `YYYY-MM` (four digit year, month 01 to 12).
     NotAMonth(String),
-    /// Not a usable release tag: empty, longer than [`ReleaseTag::MAX_LEN`] bytes, or holding a
-    /// space or a control character.
+    /// Not a usable release tag: it is empty, it is longer than [`ReleaseTag::MAX_LEN`] bytes or
+    /// it holds a space or a control character.
     NotATag(String),
     /// An empty run id.
     EmptyRunId,
@@ -243,7 +245,8 @@ pub enum Outcome {
     Released,
     /// Nothing changed since the last released inspection: the clean stop, no spend (#420).
     NothingChanged,
-    /// The slot was refused before a run started; the reason says why.
+    /// The slot was refused before a run started; the reason says why. The owner may run it
+    /// again or skip it (#496, #502).
     NotRun,
     /// The unattended run stopped on a question it may not wait on (#497).
     Paused,
@@ -255,7 +258,7 @@ pub enum Outcome {
     Stalled,
     /// The claim or the run was cut off before an outcome was written ([`check_claim`]).
     Interrupted,
-    /// The slot passed with no check (#505).
+    /// The slot passed with no check (#505). The owner dismisses it with a reason (#502).
     Missed,
     /// The owner skipped the slot, with a reason (#504).
     Skipped,
@@ -328,17 +331,14 @@ impl Outcome {
         self != Self::Running
     }
 
-    /// True for the outcomes nothing may follow: Released, Nothing changed, Not run, Missed,
-    /// Skipped and Dismissed. Every claimed slot ends with exactly one of them.
+    /// True for the outcomes nothing may follow: Released, Nothing changed, Skipped and
+    /// Dismissed. Every claimed slot ends with exactly one of them. Not run and Missed do not
+    /// close the slot: the flow on #271 offers Run again and Skip this slot on a Not run row and
+    /// Dismiss on a Missed item, and the lines those buttons write follow them.
     pub fn closes_the_slot(self) -> bool {
         matches!(
             self,
-            Self::Released
-                | Self::NothingChanged
-                | Self::NotRun
-                | Self::Missed
-                | Self::Skipped
-                | Self::Dismissed
+            Self::Released | Self::NothingChanged | Self::Skipped | Self::Dismissed
         )
     }
 
@@ -452,7 +452,7 @@ impl From<RunId> for String {
 }
 
 /// When a line was written, in UTC. On disk RFC 3339 to the second (`2026-11-03T09:00:00Z`).
-/// Always passed in: nothing here reads the clock.
+/// Always passed in: nothing here reads the clock, nor the local time zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct HistoryTime(DateTime<Utc>);
@@ -466,9 +466,10 @@ impl HistoryTime {
         self.0
     }
 
-    /// The UTC date.
-    pub fn date(self) -> NaiveDate {
-        self.0.date_naive()
+    /// The date in `zone`. The owner reads dates in their own zone (`chrono::Local` in the
+    /// command and the view), so a release on a US evening is that day, not the next UTC one.
+    pub fn date_in<Tz: TimeZone>(self, zone: &Tz) -> NaiveDate {
+        self.0.with_timezone(zone).date_naive()
     }
 }
 
@@ -567,9 +568,10 @@ impl std::error::Error for TransitionRefused {}
 /// | Claimed | Running, Nothing changed, Not run, Failed, Interrupted |
 /// | Running | Waiting for review, Nothing changed, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted |
 /// | Waiting for review | Signed off, Dismissed |
-/// | Signed off | Released |
-/// | Paused, Failed, Stopped at the spend limit, Stalled, Interrupted | Running (resume or run again), Skipped |
-/// | Released, Nothing changed, Not run, Missed, Skipped, Dismissed | nothing: they close the slot |
+/// | Signed off | Signed off (again, after a row changed, #501), Released |
+/// | Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted | Running (resume or run again), Skipped |
+/// | Missed | Dismissed |
+/// | Released, Nothing changed, Skipped, Dismissed | nothing: they close the slot |
 pub fn transition(from: SlotState, event: Event) -> Result<SlotState, TransitionRefused> {
     use Outcome::*;
     let allowed = match (from, event) {
@@ -594,11 +596,12 @@ pub fn transition(from: SlotState, event: Event) -> Result<SlotState, Transition
                     | Interrupted
             ),
             WaitingForReview => matches!(next, SignedOff | Dismissed),
-            SignedOff => next == Released,
-            Paused | Failed | StoppedAtSpendLimit | Stalled | Interrupted => {
+            SignedOff => matches!(next, SignedOff | Released),
+            NotRun | Paused | Failed | StoppedAtSpendLimit | Stalled | Interrupted => {
                 matches!(next, Running | Skipped)
             }
-            Released | NothingChanged | NotRun | Missed | Skipped | Dismissed => false,
+            Missed => next == Dismissed,
+            Released | NothingChanged | Skipped | Dismissed => false,
         },
     };
     if allowed {
@@ -729,8 +732,9 @@ pub struct SlotRow {
     pub latest: Event,
     /// The reason sentence of the latest line.
     pub reason: String,
-    /// The date of the slot's Released line, when it has one.
-    pub released_on: Option<NaiveDate>,
+    /// When the slot's Released line was written, when it has one. Shown as "Released on" in
+    /// the owner's local date ([`HistoryTime::date_in`]).
+    pub released_at: Option<HistoryTime>,
     /// The newest run id the slot's lines name.
     pub run_id: Option<RunId>,
     /// The first line that did not follow the one before it (a hand edit or a bug), so the
@@ -760,10 +764,10 @@ pub fn rows(history: &[HistoryLine]) -> Vec<SlotRow> {
                 claimed_at: mine().find(|l| l.event == Event::Claimed).map(|l| l.at),
                 latest: latest.event,
                 reason: latest.reason.clone(),
-                released_on: mine()
+                released_at: mine()
                     .rev()
                     .find(|l| l.event == Event::Outcome(Outcome::Released))
-                    .map(|l| l.at.date()),
+                    .map(|l| l.at),
                 run_id: newest_run_id(history, slot),
                 refused: first_refusal(history, slot),
             })

@@ -579,3 +579,50 @@ async fn a_folder_that_cannot_be_read_is_an_error_not_an_empty_history() {
     assert!(matches!(err, HistoryError::Io { .. }), "{err}");
     assert!(err.to_string().contains("p.jsonl"), "{err}");
 }
+
+// ── The folder entry survives a crash ────────────────────────────────────────────────────────
+
+#[test]
+fn a_new_file_syncs_its_folder_and_a_new_folder_syncs_the_one_above() {
+    let root = PathBuf::from("/d");
+    let dir = root.join("camerata").join("schedule-history");
+    // The file was already there: the data sync is enough.
+    assert!(folders_to_sync(&dir, &[], false).is_empty());
+    // A new file: its folder holds the new entry.
+    assert_eq!(folders_to_sync(&dir, &[], true), vec![dir.clone()]);
+    // A new file in new folders: each new folder's entry is in the folder above it.
+    let created = vec![dir.clone(), root.join("camerata")];
+    assert_eq!(
+        folders_to_sync(&dir, &created, true),
+        vec![dir.clone(), root.join("camerata"), root.clone()]
+    );
+}
+
+#[tokio::test]
+async fn the_first_append_creates_and_syncs_the_folders_and_later_appends_reuse_the_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("camerata").join("schedule-history");
+    assert_eq!(
+        missing_folders(&dir),
+        vec![dir.clone(), tmp.path().join("camerata")],
+        "the folders the first append makes, the history folder first"
+    );
+    let store = ScheduleHistoryStore::at(dir.clone());
+    store
+        .append("acme-shop", &line("2026-11", Event::Claimed, 3, "Claimed."))
+        .await
+        .unwrap();
+    assert!(missing_folders(&dir).is_empty());
+    let (_, created) = open_to_append(&store.file_for("acme-shop")).unwrap();
+    assert!(!created, "the file is there now, so it is not new");
+    let (_, created) = open_to_append(&store.file_for("acme-other")).unwrap();
+    assert!(created, "a project with no file gets a new one");
+    store
+        .append(
+            "acme-shop",
+            &line("2026-11", Event::Outcome(Outcome::NotRun), 3, "Refused."),
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.read("acme-shop").await.unwrap().lines.len(), 2);
+}
