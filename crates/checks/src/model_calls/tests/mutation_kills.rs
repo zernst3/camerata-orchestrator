@@ -573,3 +573,53 @@ fn a_python_chain_of_eight_names_resolves_and_nine_do_not() {
         );
     }
 }
+
+#[test]
+fn a_python_dict_entry_resolves_by_its_key_and_a_parameter_shadows_the_dict() {
+    let head = "from openai import OpenAI\n\nclient = OpenAI()\nSETTINGS = {\"draft_model\": \"acme-draft-1\", \"chat_model\": \"acme-chat-1\"}\n";
+    let site = one(
+        "app/chat.py",
+        &format!(
+            "{head}client.chat.completions.create(model=SETTINGS[\"chat_model\"], messages=[])\n"
+        ),
+    );
+    assert_eq!(
+        site.model,
+        ModelId::FromConstant {
+            name: "SETTINGS[\"chat_model\"]".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+    let shadowed = one(
+        "app/chat.py",
+        &format!("{head}\n\ndef reply(SETTINGS):\n    return client.chat.completions.create(model=SETTINGS[\"chat_model\"], messages=[])\n"),
+    );
+    assert!(
+        model_reason(&shadowed).contains("parameter `SETTINGS`"),
+        "{}",
+        model_reason(&shadowed)
+    );
+}
+
+#[test]
+fn a_python_dict_entry_counts_toward_the_constant_limit() {
+    let head = "from openai import OpenAI\n\nclient = OpenAI()\n";
+    let model = |n: usize| {
+        one(
+            "app/chat.py",
+            &format!(
+                "{head}{}SETTINGS = {{\"chat_model\": C{n}}}\nclient.chat.completions.create(model=SETTINGS[\"chat_model\"], messages=[])\n",
+                python_chain(n, "\"acme-chat-1\"")
+            ),
+        )
+        .model
+    };
+    assert_eq!(
+        model(6),
+        ModelId::FromConstant {
+            name: "C0".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+    assert!(matches!(model(7), ModelId::NotDetermined { .. }));
+}
