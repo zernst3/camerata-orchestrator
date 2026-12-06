@@ -414,3 +414,22 @@ fn other_locals_and_a_method_of_the_same_name_do_not_shadow_a_constant() {
         }
     );
 }
+
+#[test]
+fn an_object_of_handlers_bound_to_a_name_adds_that_name_to_the_scope() {
+    use crate::ai_app::inventory::Scope;
+    let found = sites(&[(
+        "src/handlers.ts",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nexport const handlers = {\n  chat: () => openai.chat.completions.create({ model: 'acme-chat-1', messages: [] }),\n};\nexport default {\n  draft() {\n    return openai.chat.completions.create({ model: 'acme-draft-1', messages: [] });\n  },\n};\nexport const warmup = { first: openai.embeddings.create({ model: 'acme-embed-1', input: 'x' }) };\n",
+    )]);
+    let scopes: Vec<Scope> = found.iter().map(|s| s.location().scope.clone()).collect();
+    assert_eq!(
+        scopes,
+        vec![
+            Scope::function(["handlers", "chat"]),
+            Scope::function(["draft"]),
+            Scope::Module,
+        ],
+        "{found:#?}"
+    );
+}
