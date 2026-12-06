@@ -1942,6 +1942,9 @@ pub enum UndoAction {
     RevokeDecision(String),
 }
 
+/// The words of an undo bar once its undo was pressed (one short line, so the bar keeps its height).
+pub const UNDONE_MESSAGE: &str = "Undone.";
+
 /// The five second undo bar of the detail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetailUndo {
@@ -1962,9 +1965,11 @@ impl DetailUndo {
         }
     }
 
-    /// The bar after its undo was pressed: no live window, nothing left to press.
+    /// The bar after its undo was pressed: no live window, nothing left to press. Its words
+    /// become "Undone." (one line, so the height holds).
     pub fn spend(&mut self) {
         self.used = true;
+        self.message = UNDONE_MESSAGE.to_string();
     }
 
     /// The button's label.

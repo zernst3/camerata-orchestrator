@@ -717,6 +717,7 @@ fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
             message: "Headline edited.".into(),
             button: "Undo edit",
             seconds_left: Some(4),
+            undone: false,
         }),
         notice: Some(DetailNotice {
             warn: true,
@@ -728,7 +729,9 @@ fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
     assert!(html.contains("Headline edited.") && html.contains("Undo edit") && html.contains("4s"));
     assert!(html.contains("site-detail-notice warn"));
     let bar = html.find("site-detail-undo").unwrap();
+    let head = html.find("site-detail-head").unwrap();
     let headline = html.find("site-detail-edit").unwrap();
+    assert!(bar < head, "the bar is first in the pane, above the head");
     assert!(bar < headline, "the bar sits above the first field");
 }
 
@@ -1684,6 +1687,43 @@ fn a_used_undo_is_spent_inside_its_window_and_keeps_its_role_and_hidden_words() 
     );
     let at = html.find("site-detail-undo spent").expect("a spent bar");
     let bar = &html[at..];
-    assert!(html.contains(r#"role="status""#), "{html}");
-    assert!(bar.contains("Undo no longer available"), "{bar}");
+    // A pressed undo: the words are "Undone." and the hidden text is "Undone".
+    assert!(bar.contains("Undone."), "{bar}");
+    assert!(!bar.contains("Edit reapplied."), "{bar}");
+    assert!(!bar.contains("Undo no longer available"), "{bar}");
+    let region = &bar[bar.find(r#"role="status""#).expect("a status region")..];
+    let region = &region[..region.find("pane-undo-btn").unwrap()];
+    assert!(region.contains("Undone"), "{region}");
+    assert!(
+        !region.contains("pane-undo-left"),
+        "the countdown is outside the announced region: {region}"
+    );
+    let left = &bar[bar.find("pane-undo-left").unwrap()..];
+    assert!(left[..left.find('>').unwrap()].contains(r#"aria-hidden="true""#));
+}
+
+/// A bar spent by its window closing keeps its words and says the undo is gone.
+#[test]
+fn a_bar_spent_by_its_window_keeps_its_words_and_says_undo_no_longer_available() {
+    let entry = DetailUndo::new(
+        UndoAction::DiscardEdit("e1".into()),
+        "Edit reapplied.".into(),
+        1_000,
+    );
+    let closed = undo_banner(Some(&entry), 6_000).expect("the bar stays");
+    assert!(!closed.undone);
+    let html = page(
+        plain(),
+        DetailPanel {
+            mode: DetailMode::Viewing,
+            undo: Some(closed),
+            notice: None,
+        },
+    );
+    let bar = &html[html.find("site-detail-undo spent").unwrap()..];
+    let region = &bar[bar.find(r#"role="status""#).unwrap()..];
+    let region = &region[..region.find("pane-undo-btn").unwrap()];
+    assert!(region.contains("Edit reapplied."), "{region}");
+    assert!(region.contains("Undo no longer available"), "{region}");
+    assert!(!region.contains("pane-undo-left"), "{region}");
 }

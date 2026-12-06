@@ -150,6 +150,8 @@ pub(crate) struct UndoBanner {
     /// Whole seconds left in the window; `None` once it has closed or was used. A closed bar is
     /// drawn spent: it keeps its place, so nothing moves under the pointer (#779).
     pub seconds_left: Option<u64>,
+    /// The undo was pressed (the words say "Undone."), as against the window running out.
+    pub undone: bool,
 }
 
 /// The offer after a group decision left rows with their own decision: how many, and the decision
@@ -1232,12 +1234,16 @@ fn PromptButtons(
 pub(super) fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element {
     let live = banner.seconds_left.is_some();
     rsx! {
-        div {
-            class: if live { "pane-undo" } else { "pane-undo spent" },
-            role: "status",
-            span { class: "pane-undo-msg", "{banner.message}" }
-            if !live {
-                span { class: "visually-hidden", "Undo no longer available" }
+        div { class: if live { "pane-undo" } else { "pane-undo spent" },
+            // Only the words are announced; the countdown beside them is not, or a screen reader
+            // would read the bar again every second.
+            span { class: "pane-undo-msg", role: "status",
+                "{banner.message}"
+                if !live {
+                    span { class: "visually-hidden",
+                        if banner.undone { "Undone" } else { "Undo no longer available" }
+                    }
+                }
             }
             button {
                 class: "btn-edit-sm pane-undo-btn",
@@ -1245,7 +1251,7 @@ pub(super) fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element 
                 onclick: move |_| on_undo.call(()),
                 "Undo"
             }
-            span { class: "pane-undo-left", "{banner.seconds_left.unwrap_or(0)}s" }
+            span { class: "pane-undo-left", aria_hidden: "true", "{banner.seconds_left.unwrap_or(0)}s" }
         }
     }
 }
@@ -1256,6 +1262,7 @@ pub(crate) fn dock_banner(undo: Option<&TreeUndo>, now_ms: u64) -> Option<UndoBa
     undo.map(|u| UndoBanner {
         message: u.message.clone(),
         seconds_left: u.seconds_left(now_ms),
+        undone: u.used,
     })
 }
 

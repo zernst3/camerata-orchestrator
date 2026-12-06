@@ -1381,18 +1381,53 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
     stack.click(".site-detail-stale .site-detail-line-action", "Reapply");
     stack.wait_for("the live undo bar", &format!("{LIVE_UNDO} === 1"));
 
-    // Undo edit: the edit is discarded and the bar stays, spent, with no live button, so a second
-    // click of a double click meets the inert bar and not the field that moved up under it.
+    // The reload after the Reapply must have landed before anything is measured.
+    stack.wait_for(
+        "the stale line to go",
+        "T.count('.site-detail-stale') === 0",
+    );
+    let discarded = |stack: &Stack| {
+        stack.store("edits")["edits"]
+            .as_array()
+            .map(|all| all.iter().filter(|e| !e["discarded_at"].is_null()).count())
+            .unwrap_or(0)
+    };
+    // The bar's place: a double click on Undo edit lands here twice. (The head loses its
+    // "edited" chip when the edit goes and can wrap onto one line less, so the fields below move;
+    // the bar, first in the pane, does not.)
+    let bar_top = |stack: &Stack| {
+        stack.js("document.querySelector('.site-detail-undo').getBoundingClientRect().top")
+    };
+    let (discarded_before, bar_before) = (discarded(&stack), bar_top(&stack));
+
+    // Undo edit: the bar stays, spent, and reads "Undone."; no live button is left, so a second
+    // click of a double click meets the inert bar and not whatever moved up under it.
     stack.click(".site-detail-undo .pane-undo-btn", "Undo edit");
     stack.wait_for("the spent bar", "T.count('.site-detail-undo.spent') === 1");
     assert_eq!(stack.js(LIVE_UNDO), 0);
-    assert!(
-        stack
-            .text(".site-detail-undo")
-            .contains("Undo no longer available"),
-        "{}",
-        stack.text(".site-detail-undo")
+
+    // Wait for the discard write to land (the edits file holds one more discarded edit) and the
+    // reload after it, then check the bar: it still reads "Undone." and is
+    // where it was.
+    let start = std::time::Instant::now();
+    while discarded(&stack) <= discarded_before {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "the discard never landed: {}",
+            stack.store("edits")
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let bar = stack.text(".site-detail-undo");
+    assert!(bar.contains("Undone."), "{bar}");
+    assert!(!bar.contains("Edit reapplied."), "{bar}");
+    assert_eq!(
+        bar_top(&stack),
+        bar_before,
+        "the spent bar moved after Undo edit, so a second click would land elsewhere"
     );
+    assert_eq!(stack.js("T.count('.site-detail-undo.spent')"), 1);
     stack.assert_no_model_calls();
 }
 
@@ -1432,6 +1467,51 @@ fn the_escalations_undo_dock_closing_does_not_move_the_lane() {
         "the lane moved when the undo dock closed"
     );
     assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
+    stack.assert_no_model_calls();
+}
+
+/// #779: pressing the dock's own Undo leaves the bar in place, reading "Undone.", and the lane does
+/// not move: the dock is not removed at once, so nothing slides up under a second click.
+#[test]
+fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
+    let stack = Stack::open(Seed::Moved);
+    stack.click(".triage-tab", "Escalations");
+    stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
+    stack.click(".queue-row .col-loc", "");
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
+    stack.js(
+        "(() => { for (let e = document.querySelector('.review-queue-lane'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
+    );
+    let lane_top = |stack: &Stack| {
+        stack.js("document.querySelector('.review-queue-lane').getBoundingClientRect().top")
+    };
+    let before = lane_top(&stack);
+
+    stack.click(".tree-undo-dock .pane-undo-btn", "Undo");
+    stack.wait_for(
+        "the dock to read Undone.",
+        "T.text('.tree-undo-dock').includes('Undone.')",
+    );
+    assert_eq!(stack.js(LIVE_DOCK), 0);
+    assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
+    // The revoke's reload lands (the row is back in the queue and the decision is revoked), and
+    // the dock still reads "Undone." with the lane where it was.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(
+        stack.text(".tree-undo-dock").contains("Undone."),
+        "{}",
+        stack.text(".tree-undo-dock")
+    );
+    assert_eq!(
+        lane_top(&stack),
+        before,
+        "the lane moved after the dock's Undo"
+    );
     stack.assert_no_model_calls();
 }
 

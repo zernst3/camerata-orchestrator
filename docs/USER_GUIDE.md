@@ -1347,14 +1347,16 @@ server refuses a blank reason either way.
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."
 
-**The undo bar.** After an edit, a merge or a **Reapply**, a bar above the fields says what was done,
+**The undo bar.** After an edit, a merge or a **Reapply**, a bar at the very top of the pane, above the site's header line, says what was done,
 with an undo button for five seconds. When the five seconds are up the bar stays where it is, greyed
 and without its button, until you open another site, so nothing in the pane moves under the pointer.
-Pressing **Undo edit** (or **Undo**) leaves the bar in place the same way, greyed, so a double click
-cannot land on a field that moved up. The bar above the Tree and the Escalations lanes, which says
-"1 row confirmed." after a decision on the row, behaves the same: when its five seconds are up, or
-after you press its **Undo**, it stays greyed in place until the next decision replaces it. Screen
-readers read the bars as status messages, with "Undo no longer available" once one is spent.
+Pressing **Undo edit** (or **Undo**) leaves the bar in place the same way, greyed, and its words
+become "Undone.", so a double click cannot land on a field that moved up. The bar above the Tree and
+the Escalations lanes, which says "1 row confirmed." after a decision on the row, behaves the same:
+when its five seconds are up it stays greyed in place with its words, and after you press its
+**Undo** it reads "Undone.", until the next decision replaces it. Screen readers read the words of
+the bars as status messages, not the countdown, and add "Undo no longer available" once the window
+has closed, or "Undone" once the undo was pressed.
 **Reapply** on a stale decision records the earlier decision again with its state and its reason.
 
 **Merge into (key M).** Opens "Merge this site into another (the row stays in the tree)". Search by

@@ -969,6 +969,32 @@ mod undo_dock {
         rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
     }
 
+    #[component]
+    fn UsedBar() -> Element {
+        let mut undo = TreeUndo::for_site("d", TriageState::Confirmed, 1_000);
+        undo.spend();
+        let banner = dock_banner(Some(&undo), 2_000).unwrap();
+        rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
+    }
+
+    /// The text the status region announces, and whether the countdown is outside it.
+    fn announced(html: &str) -> String {
+        let at = html.find(r#"role="status""#).expect("a status region");
+        let region = &html[at..];
+        let end = region.find("pane-undo-btn").expect("the button");
+        let region = &region[..end];
+        assert!(
+            !region.contains("pane-undo-left"),
+            "countdown inside: {html}"
+        );
+        let left = &html[html.find("pane-undo-left").unwrap()..];
+        assert!(
+            left[..left.find('>').unwrap()].contains(r#"aria-hidden="true""#),
+            "the countdown is hidden from readers: {html}"
+        );
+        region.to_string()
+    }
+
     fn render(app: fn() -> Element) -> String {
         let mut vdom = VirtualDom::new(app);
         vdom.rebuild_in_place();
@@ -981,12 +1007,14 @@ mod undo_dock {
         assert!(live.contains(r#"role="status""#), "{live}");
         assert!(!live.contains("spent"), "{live}");
         assert!(!live.contains("Undo no longer available"), "{live}");
+        announced(&live);
 
         let spent = render(SpentBar);
         assert!(spent.contains("pane-undo spent"), "{spent}");
         assert!(spent.contains(r#"role="status""#), "{spent}");
         assert!(spent.contains("Undo no longer available"), "{spent}");
         assert!(spent.contains("1 row confirmed."), "{spent}");
+        assert!(announced(&spent).contains("Undo no longer available"));
         let button = &spent[spent.find("pane-undo-btn").unwrap()..];
         assert!(button[..button.find('>').unwrap()].contains("disabled"));
     }
@@ -999,6 +1027,19 @@ mod undo_dock {
             Some(4)
         );
         undo.spend();
-        assert_eq!(dock_banner(Some(&undo), 2_000).unwrap().seconds_left, None);
+        let banner = dock_banner(Some(&undo), 2_000).unwrap();
+        assert_eq!(banner.seconds_left, None);
+        assert!(banner.undone);
+        assert_eq!(banner.message, "Undone.");
+    }
+
+    #[test]
+    fn a_pressed_undo_reads_undone_and_announces_undone() {
+        let used = render(UsedBar);
+        assert!(used.contains("Undone."), "{used}");
+        assert!(!used.contains("1 row confirmed."), "{used}");
+        let said = announced(&used);
+        assert!(said.contains("Undone"), "{said}");
+        assert!(!said.contains("Undo no longer available"), "{said}");
     }
 }

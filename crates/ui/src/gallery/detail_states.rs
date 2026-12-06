@@ -82,6 +82,7 @@ fn panel_of(id: &str, mode: DetailMode, row: &SiteRow) -> DetailPanel {
         ),
         button: "Undo edit",
         seconds_left: Some(4),
+        undone: false,
     });
     let notice = (id == "detail/added").then(|| DetailNotice {
         warn: false,

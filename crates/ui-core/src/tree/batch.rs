@@ -445,6 +445,7 @@ impl TreeUndo {
     /// The bar after its undo was pressed: no live window, nothing left to press.
     pub fn spend(&mut self) {
         self.used = true;
+        self.message = crate::edits::UNDONE_MESSAGE.to_string();
     }
 
     /// The bar after a batch decision: `12 rows confirmed. Undo`.

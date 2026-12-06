@@ -86,6 +86,8 @@ pub(crate) struct DetailBanner {
     /// Whole seconds left in the window; `None` once it has closed. A closed bar is drawn spent:
     /// its words stay and its button is disabled.
     pub seconds_left: Option<u64>,
+    /// The undo was pressed (the words say "Undone."), as against the window running out.
+    pub undone: bool,
 }
 
 /// The undo bar to draw at `now_ms`, if any. The bar sits above the fields, so it keeps its place
@@ -97,6 +99,7 @@ pub(crate) fn undo_banner(undo: Option<&DetailUndo>, now_ms: u64) -> Option<Deta
         message: u.message.clone(),
         button: u.button(),
         seconds_left: u.seconds_left(now_ms),
+        undone: u.used,
     })
 }
 
@@ -202,6 +205,31 @@ pub(crate) fn SiteDetailView(
     let thrown_out = is_thrown_out(&row);
     rsx! {
         div { class: "site-detail",
+            // First in the pane, above even the head: the head's chips change with an edit or a
+            // decision (a "stale" or "edited" chip comes or goes, and the head can wrap onto
+            // another line), and anything below it moves with them. The bar is the one thing a
+            // second click of a double click must still find in the same place.
+            if let Some(banner) = panel.undo.clone() {
+                div {
+                    class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
+                    // Only the words are announced; the countdown beside them is not.
+                    span { class: "pane-undo-msg", role: "status",
+                        "{banner.message}"
+                        if banner.seconds_left.is_none() {
+                            span { class: "visually-hidden",
+                                if banner.undone { "Undone" } else { "Undo no longer available" }
+                            }
+                        }
+                    }
+                    button {
+                        class: "btn-edit-sm pane-undo-btn",
+                        disabled: banner.seconds_left.is_none(),
+                        onclick: move |_| on_event.call(DetailEvent::Undo),
+                        "{banner.button}"
+                    }
+                    span { class: "pane-undo-left", aria_hidden: "true", "{banner.seconds_left.unwrap_or(0)}s" }
+                }
+            }
             div { class: "site-detail-head",
                 span { class: "pane-rule", "{row.rule_id}" }
                 span { class: "{kind_class}", title: "{kind_tip}", "{kind_label}" }
@@ -239,23 +267,6 @@ pub(crate) fn SiteDetailView(
                 p { class: "site-detail-line site-detail-thrown",
                     span { class: "site-detail-label", "Thrown out" }
                     span { class: "site-detail-value", "{reason}" }
-                }
-            }
-            if let Some(banner) = panel.undo.clone() {
-                div {
-                    class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
-                    role: "status",
-                    span { class: "pane-undo-msg", "{banner.message}" }
-                    if banner.seconds_left.is_none() {
-                        span { class: "visually-hidden", "Undo no longer available" }
-                    }
-                    button {
-                        class: "btn-edit-sm pane-undo-btn",
-                        disabled: banner.seconds_left.is_none(),
-                        onclick: move |_| on_event.call(DetailEvent::Undo),
-                        "{banner.button}"
-                    }
-                    span { class: "pane-undo-left", "{banner.seconds_left.unwrap_or(0)}s" }
                 }
             }
             if let Some(notice) = panel.notice.clone() {
@@ -1471,8 +1482,8 @@ impl DetailCtl {
         if entry.seconds_left(self.now()).is_none() {
             return;
         }
-        // The bar stays, spent, instead of going at once: a double click on Undo edit would
-        // otherwise land on whatever moves up under it (the Headline row's edit pencil).
+        // The bar stays, spent ("Undone."), instead of going at once: a double click on Undo edit
+        // would otherwise land on whatever moves up under it (the Headline row's edit pencil).
         let mut spent = entry.clone();
         spent.spend();
         undo.set(Some(spent));
