@@ -965,6 +965,19 @@ fn secret_lines(step: &SecretStep, done: bool) -> Vec<String> {
     }
 }
 
+/// Whether `opened`, the record read under the run's lock, is the record `checked` that the
+/// recheck's checks were made on. A record that cannot be compared (nothing was opened, or either
+/// side cannot be written out) is not the same: the recheck is refused, never assumed to match.
+fn opened_as_checked(checked: &super::RunRecord, opened: Option<&super::RunRecord>) -> bool {
+    match (
+        serde_json::to_value(checked),
+        opened.map(serde_json::to_value),
+    ) {
+        (Ok(checked), Some(Ok(opened))) => checked == opened,
+        _ => false,
+    }
+}
+
 /// Finish an incomplete saved run on this build; see the module doc. `llm` is used only for the
 /// parts [`ReaskFlag::Allow`] lets be asked again, once each, after `announce` has listed them.
 pub async fn recheck_saved_run(
@@ -998,11 +1011,7 @@ pub async fn recheck_saved_run(
     store.restore_run_json_as_opened_on_drop();
     // Every check above was made on the record read before the lock: refuse if the run is not
     // that record any more (another process worked on it in between).
-    let as_checked = serde_json::to_value(&record).ok();
-    let as_opened = store
-        .record_as_opened()
-        .and_then(|r| serde_json::to_value(r).ok());
-    if as_checked.is_none() || as_checked != as_opened {
+    if !opened_as_checked(&record, store.record_as_opened().as_ref()) {
         return Err(RecheckError::Refused(format!(
             "run {run_id} changed while the recheck was being prepared (another process worked \
              on it); nothing was changed, run the recheck again"

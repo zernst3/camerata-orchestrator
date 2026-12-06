@@ -51,3 +51,24 @@ async fn a_write_that_lands_before_the_recheck_takes_the_lock_is_kept() {
          {refusal:?}"
     );
 }
+
+/// The comparison that decides the refusal above (review round 1, nit 7): the recheck goes ahead
+/// only on the record it checked. A record changed in any field refuses, and so does no record at
+/// all (a run this process created has none as opened).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_recheck_goes_ahead_only_on_the_record_it_checked() {
+    let saved = saved_run(NORMAL).await;
+    let checked = read_record(&saved.run_id).unwrap();
+    assert!(opened_as_checked(&checked, Some(&checked.clone())));
+    let mut changed = checked.clone();
+    changed.notes.push(OTHER_NOTE.to_string());
+    assert!(
+        !opened_as_checked(&checked, Some(&changed)),
+        "a changed record refuses"
+    );
+    assert!(
+        !opened_as_checked(&checked, None),
+        "no record as opened refuses"
+    );
+}

@@ -10096,10 +10096,16 @@ that worker's write. The recheck, whose checks run before it opens the run, is r
 record it opens is not the one it checked. Letting a lock go empties `lock.json` while the lock
 is still held and then releases it; the file is never removed. An empty file that nobody holds
 reads as nothing working on the run, a file with content that nobody holds is a holder that died
-(stale, taken over as before), and a reader never finds the file gone while its holder still
-holds the lock. Removing the file in either order would let a second taker lock a new file at the
-same path while the first still held the old one. The cleanup deletes a run under its lock,
-`run.json` first, so nothing can open the run between the decision and the delete. Batches: an
+(stale, taken over as before), and letting a lock go never removes the file while its holder
+still holds the lock. Removing the file in either order would let a second taker lock a new file at
+the same path while the first still held the old one. The file goes only with the deletes of a
+whole run: the cleanup, under the lock; a project delete or a checkout purge, which delete the run
+folders they cover without taking the lock (#815). The cleanup deletes a run under its lock,
+`run.json` first, so nothing can open the run between the decision and the delete. It rules a run
+out on the listed record without its lock and locks only a run the listing allows, deciding again on
+the record read under the lock; a resume of that run in the instant the lock is held is refused as
+busy and goes ahead when asked again. A run whose folder is deleted between the look for its record
+and the lock is no saved run, the same answer as a run that was never there. Batches: an
 already submitted batch is polled and fetched, never submitted again. A batch whose results
 expired, or that the provider no longer has, before they were fetched is recorded as gone on its
 batch file (`BatchFile::gone`; also a batch whose last poll ended with nothing succeeded or errored

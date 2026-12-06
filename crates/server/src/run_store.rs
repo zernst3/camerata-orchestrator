@@ -45,9 +45,16 @@
 //!   file while the holder still holds its lock, and a second taker creates a new file at the
 //!   same path and locks that one while the first still holds the old one. Removed after the
 //!   unlock, a second taker can lock the old file in between, and a third then creates a new file
-//!   and locks it too: two holders of one run. A kept file is one file, so one lock. The one
-//!   place the file goes is the cleanup's delete of a whole run, made under the run's lock with
-//!   `run.json` removed first, so the run is no longer one anything can open.
+//!   and locks it too: two holders of one run. A kept file is one file, so one lock. The file
+//!   goes only with the delete of a whole run: the cleanup's, made under the run's lock with
+//!   `run.json` removed first, so the run is no longer one anything can open; and a project
+//!   delete or a checkout purge, which delete the run folders they cover without taking the lock
+//!   (moving them to the lock is #815).
+//! * **The cleanup locks only what it may delete.** The listed record rules a run out (not
+//!   complete with no newer complete run of the same commits, or a client engagement's) without
+//!   its lock; only a run the listing allows is locked, and then decided again on the record read
+//!   under the lock. For the instant that lock is held, a resume of that run is refused as busy
+//!   rather than waiting; asking again a moment later goes ahead.
 //!
 //! # How a resume works
 //!
@@ -1055,6 +1062,11 @@ impl RunLock {
     pub fn acquire(run_dir: &Path) -> Result<Self, RunStoreError> {
         let path = run_dir.join("lock.json");
         let file = open_lock_file(&path).map_err(|e| RunStoreError::Io(e.to_string()))?;
+        Self::take(path, file)
+    }
+
+    /// Take the lock on `file`, the lock file at `path` already opened ([`open_lock_file`]).
+    fn take(path: PathBuf, file: std::fs::File) -> Result<Self, RunStoreError> {
         match file.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
@@ -1630,8 +1642,12 @@ impl RunStore {
 
     /// [`Self::restore_run_json_on_drop`] with `run.json` as this process read it under the lock
     /// when it opened the run: a write another worker finished before the lock was taken is part
-    /// of it, so it is never put back over.
+    /// of it, so it is never put back over. Does nothing for a run this process created: there was
+    /// no `run.json` before it, and an empty one is never written.
     pub(crate) fn restore_run_json_as_opened_on_drop(&self) {
+        if self.run_json_as_opened.is_empty() {
+            return;
+        }
         self.restore_run_json_on_drop(self.run_json_as_opened.clone());
     }
 
@@ -2199,7 +2215,15 @@ fn lock_saved_run(dir: &Path) -> Result<RunLock, RunStoreError> {
         return Err(no_saved_run(dir));
     }
     lock_hook(LockPoint::BeforeTake, dir);
-    RunLock::acquire(dir)
+    let path = dir.join("lock.json");
+    // The folder can be deleted between the look above and here (a delete of the whole run): that
+    // is no saved run, the same answer as above, and nothing is made in its place.
+    let file = match open_lock_file(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(no_saved_run(dir)),
+        Err(e) => return Err(RunStoreError::Io(e.to_string())),
+    };
+    RunLock::take(path, file)
 }
 
 fn load_record(dir: &Path) -> Result<RunRecord, RunStoreError> {
@@ -2692,14 +2716,16 @@ pub fn open_for_resume(
     models: &ModelsRecord,
     pin: &engine_pin::EnginePin,
 ) -> Result<(Arc<RunStore>, String), RunStoreError> {
-    // The lock first, then the record the checks are made on (see the module docs).
-    let dir = runs_dir().join(run_id);
-    let lock = lock_saved_run(&dir)?;
-    let (record, bytes) = load_record_bytes(&dir)?;
+    // The trees do not depend on the record, so they are read before the lock, which keeps the
+    // time the lock refuses a second opener short.
     let trees = sources
         .iter()
         .map(|(name, dir)| (name.clone(), tree_state(dir)))
         .collect();
+    // The lock first, then the record the checks are made on (see the module docs).
+    let dir = runs_dir().join(run_id);
+    let lock = lock_saved_run(&dir)?;
+    let (record, bytes) = load_record_bytes(&dir)?;
     check_resume_as(
         &ResumeCheck {
             record: &record,
@@ -2740,6 +2766,12 @@ pub fn open_for_rerun(
     pin: &engine_pin::EnginePin,
     client_engagement: bool,
 ) -> Result<(Arc<RunStore>, String), RunStoreError> {
+    // The trees do not depend on the record, so they are read before the lock, which keeps the
+    // time the lock refuses a second opener short.
+    let trees = sources
+        .iter()
+        .map(|(name, dir)| (name.clone(), tree_state(dir)))
+        .collect();
     // The lock first, then the record the checks are made on (see the module docs).
     let dir = runs_dir().join(run_id);
     let lock = lock_saved_run(&dir)?;
@@ -2747,10 +2779,6 @@ pub fn open_for_rerun(
     if let Some(why) = engine_pin::client_start_refusal(client_engagement, &pin.build) {
         return Err(RunStoreError::Refused(why));
     }
-    let trees = sources
-        .iter()
-        .map(|(name, dir)| (name.clone(), tree_state(dir)))
-        .collect();
     check_resume_as(
         &ResumeCheck {
             record: &record,
@@ -2917,6 +2945,7 @@ pub fn finish_run(
 /// The saved runs under `runs_root` that cover `checkout` (a run lists the folders it inspected).
 /// A run holds model answers derived from the client's code, so deleting a checkout deletes
 /// these too. A multi-repo run that includes the checkout goes whole, as the project cache does.
+/// The list is read without any run's lock, and the purge that deletes it takes none (#815).
 pub fn runs_covering(runs_root: &Path, checkout: &Path) -> Vec<PathBuf> {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let wanted = canon(checkout);
@@ -2955,6 +2984,8 @@ pub struct ProjectRuns {
 /// project and belongs to it and to no other, whatever repos two projects share; a command line
 /// run (no project recorded) belongs to the project when it covers one of `own_dirs`, unless it
 /// also covers one of `other_dirs` (another project's checkout), when it is `shared` and kept.
+/// `live` is a look at each run's lock, not the lock itself: the project delete that follows takes
+/// no run's lock (#815).
 pub fn runs_of_project(
     runs_root: &Path,
     project_id: &str,
@@ -3020,33 +3051,42 @@ pub fn prune_runs_in(root: &Path, project_key: &str, keep: usize) -> Vec<String>
     let commits = |r: &RunRecord| -> Vec<Option<String>> {
         r.repos.iter().map(|x| x.commit.clone()).collect()
     };
-    let mut deleted = Vec::new();
-    for (idx, listed) in runs.iter().enumerate().skip(keep) {
-        let dir = root.join(&listed.run_id);
-        // The lock first (see the module docs): a run a live process works on is refused here,
-        // and nothing can open the run between this decision and the delete. What decides is the
-        // record read under the lock, not the one listed above.
-        let Ok(lock) = lock_saved_run(&dir) else {
-            continue;
-        };
-        let Ok(run) = load_record(&dir) else {
-            continue;
-        };
+    // Whether `run` may be deleted, given the `newer` runs of the project.
+    let deletable = |run: &RunRecord, newer: &[RunRecord]| -> bool {
         // A client engagement's run holds the only copy of its sealed report: never cleaned up.
         let client_engagement = run
             .args
             .get("client_engagement")
             .and_then(serde_json::Value::as_bool);
         if client_engagement == Some(true) {
+            return false;
+        }
+        run.status == RunStatus::Complete
+            || newer
+                .iter()
+                .any(|n| n.status == RunStatus::Complete && commits(n) == commits(run))
+    };
+    let mut deleted = Vec::new();
+    for (idx, listed) in runs.iter().enumerate().skip(keep) {
+        let newer = &runs[..idx];
+        // The listed record is enough to rule a run out, so a run that may not go is passed over
+        // without its lock: a resume of it is never refused as busy by the cleanup.
+        if !deletable(listed, newer) {
             continue;
         }
-        let allowed = run.status == RunStatus::Complete
-            || runs[..idx].iter().any(|newer| {
-                newer.status == RunStatus::Complete && commits(newer) == commits(&run)
-            });
+        let dir = root.join(&listed.run_id);
+        // Then the lock (see the module docs): a run a live process works on is refused here,
+        // and nothing can open the run between this decision and the delete. What rules the run
+        // in is the record read under the lock, not the one listed above.
+        let Ok(lock) = lock_saved_run(&dir) else {
+            continue;
+        };
+        let Ok(run) = load_record(&dir) else {
+            continue;
+        };
         // The record goes first, under the lock: from then on the folder is no run anything can
         // open or list, even if the rest of it cannot be deleted.
-        if allowed && std::fs::remove_file(dir.join("run.json")).is_ok() {
+        if deletable(&run, newer) && std::fs::remove_file(dir.join("run.json")).is_ok() {
             let _ = std::fs::remove_dir_all(&dir);
             deleted.push(run.run_id.clone());
         }

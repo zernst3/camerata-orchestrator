@@ -160,6 +160,127 @@ fn a_lock_being_let_go_never_reads_as_free_while_it_is_still_held() {
     assert_eq!(liveness_of(&dir), Liveness::None, "a run let go cleanly");
 }
 
+/// The identity of the file at `path` (its inode), to tell "the same file" from "a new file at the
+/// same path". `None` where the platform has no inode; the test then checks the rest.
+#[cfg(unix)]
+fn file_id(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(std::fs::metadata(path).expect("lock.json is there").ino())
+}
+
+#[cfg(not(unix))]
+fn file_id(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// Letting a lock go keeps `lock.json` (review round 1, must-fix 1): after the drop the file is
+/// still there and empty, and it is the same file through a release and a retake. A drop that
+/// removed the file (before or after the unlock) would let a second taker lock a new file at the
+/// same path while the first still held the old one; a reader alone cannot tell, because a missing
+/// file reads as no holder too.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_lock_let_go_keeps_its_file_empty_and_the_same_file_through_a_retake() {
+    let (_s, _g, _repo, id) = a_saved_run();
+    let dir = runs_dir().join(&id);
+    let path = dir.join("lock.json");
+    let first = RunLock::acquire(&dir).expect("the free lock is taken");
+    let held = file_id(&path);
+    assert!(
+        !lock_file_is_empty(&path),
+        "the holder wrote itself into the file"
+    );
+    drop(first);
+    assert!(path.is_file(), "lock.json is kept when the lock is let go");
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().len(),
+        0,
+        "the kept lock.json is emptied"
+    );
+    assert_eq!(
+        file_id(&path),
+        held,
+        "the kept file is the one that was held"
+    );
+    let second = RunLock::acquire(&dir).expect("the lock let go is taken again");
+    assert_eq!(
+        file_id(&path),
+        held,
+        "the retake locks the same file, not a new one at the same path"
+    );
+    drop(second);
+    assert!(path.is_file(), "lock.json is kept after the retake too");
+    assert_eq!(file_id(&path), held);
+    assert_eq!(liveness_of(&dir), Liveness::None);
+}
+
+/// The rerun checks the record it opens (review round 1, must-fix 2), the twin of
+/// [`a_resume_checks_the_record_read_under_the_lock`]: a run another worker released a package
+/// from just before the lock is taken is refused, and the release stays on disk.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_rerun_checks_the_record_read_under_the_lock() {
+    let (_s, _g, _repo, record, newer, sources) = rerun_fixture();
+    let _hook = once_before_take(|dir| {
+        another_worker_writes(dir, |r| {
+            r.released_seal = Some("sha256-released".to_string())
+        });
+    });
+    let result = open_for_rerun(&record.run_id, &sources, &key(), &models(), &newer, false);
+    assert!(
+        matches!(&result, Err(RunStoreError::Refused(m)) if m.contains("already released")),
+        "the rerun is refused on the run as it is now: {:?}",
+        result.as_ref().err()
+    );
+    drop(result);
+    let on_disk = read_record(&record.run_id).unwrap();
+    assert_eq!(
+        on_disk.released_seal.as_deref(),
+        Some("sha256-released"),
+        "the release is not written over"
+    );
+    assert!(on_disk.reruns.is_empty(), "no rerun was recorded");
+}
+
+/// A run whose folder is deleted after the look for its record and before its lock is taken is
+/// no saved run, the same answer as a run that was never there (review round 1, nit 8), and no
+/// folder is made for it.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_deleted_before_its_lock_is_taken_is_no_saved_run() {
+    let (_s, _g, _repo, id) = a_saved_run();
+    let dir = runs_dir().join(&id);
+    let _hook = once_before_take(|dir| std::fs::remove_dir_all(dir).unwrap());
+    let result = RunStore::open(&id);
+    assert!(
+        matches!(&result, Err(RunStoreError::NotFound(_))),
+        "a run deleted before the lock is no saved run: {:?}",
+        result.as_ref().err()
+    );
+    assert!(!dir.exists(), "nothing is made in its place");
+}
+
+/// Asking a run this process created to put back its record as opened leaves the run as it is
+/// (review round 1, nit 4): there was no record before this process, so there is nothing to put
+/// back, and an empty `run.json` is never written.
+#[test]
+#[serial_test::serial(process_env)]
+fn restoring_the_record_as_opened_does_nothing_for_a_run_this_process_created() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    store.add_note("kept by the created run");
+    store.restore_run_json_as_opened_on_drop();
+    drop(store);
+    let on_disk = read_record(&id).expect("run.json is still the run's record");
+    assert!(
+        on_disk.notes.iter().any(|n| n == "kept by the created run"),
+        "the created run's own writes stay: {:?}",
+        on_disk.notes
+    );
+}
+
 /// A worker that takes the lock over from a dead holder while a reader is looking at the run (after
 /// the reader found the lock free, before it read the file) reads as live, not as the dead holder.
 #[test]
@@ -260,6 +381,36 @@ fn the_cleanup_never_deletes_a_run_a_worker_takes_after_the_look() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(left, vec!["20261002".to_string()], "no leftover folder");
+}
+
+/// The cleanup takes no lock on a run its listing already rules out (review round 1, nit 6): a run
+/// that is not complete and has no newer complete run of the same commits is passed over without
+/// its lock, so a resume of it at that instant is never refused as busy by the cleanup.
+#[test]
+fn the_cleanup_takes_no_lock_on_a_run_the_listing_rules_out() {
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    make_run(r, "20261003", "p", "c0", RunStatus::Complete);
+    make_run(r, "20261002", "p", "c1", RunStatus::Incomplete);
+    make_run(r, "20261001", "p", "c0", RunStatus::Complete);
+    let taken: Rc<RefCell<Vec<String>>> = Rc::default();
+    let _hook = {
+        let taken = taken.clone();
+        set_lock_hook(Box::new(move |point, dir| {
+            if point == LockPoint::BeforeTake {
+                taken
+                    .borrow_mut()
+                    .push(dir.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }))
+    };
+    assert_eq!(prune_runs_in(r, "p", 1), vec!["20261001".to_string()]);
+    assert_eq!(
+        *taken.borrow(),
+        vec!["20261001".to_string()],
+        "only the run the listing allows is locked"
+    );
+    assert!(r.join("20261002").join("run.json").is_file());
 }
 
 /// The name of the helper below, as the test harness filters it.
