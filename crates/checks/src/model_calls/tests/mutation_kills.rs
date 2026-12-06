@@ -399,3 +399,18 @@ fn a_destructured_parameter_is_a_parameter_and_a_default_value_is_not() {
         }
     );
 }
+
+#[test]
+fn other_locals_and_a_method_of_the_same_name_do_not_shadow_a_constant() {
+    let site = one(
+        "src/chat.ts",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nconst MODEL = 'acme-chat-1';\nexport function reply() {\n  const messages = [];\n  const helpers = { MODEL() { return 1; } };\n  return openai.chat.completions.create({ model: MODEL, messages, helpers });\n}\n",
+    );
+    assert_eq!(
+        site.model,
+        ModelId::FromConstant {
+            name: "MODEL".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+}
