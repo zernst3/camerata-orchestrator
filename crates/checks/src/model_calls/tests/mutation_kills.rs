@@ -374,3 +374,28 @@ fn a_property_counts_toward_the_constant_limit() {
         model_reason(&too_deep)
     );
 }
+
+#[test]
+fn a_destructured_parameter_is_a_parameter_and_a_default_value_is_not() {
+    let head = "import OpenAI from 'openai';\nconst openai = new OpenAI();\nconst MODEL = 'acme-chat-1';\n";
+    let destructured = one(
+        "src/chat.ts",
+        &format!("{head}export function reply({{ model }}) {{\n  return openai.chat.completions.create({{ model, messages: [] }});\n}}\n"),
+    );
+    assert!(
+        model_reason(&destructured).contains("parameter `model`"),
+        "{}",
+        model_reason(&destructured)
+    );
+    let defaulted = one(
+        "src/chat.ts",
+        &format!("{head}export function reply(tone = MODEL) {{\n  return openai.chat.completions.create({{ model: MODEL, messages: [tone] }});\n}}\n"),
+    );
+    assert_eq!(
+        defaulted.model,
+        ModelId::FromConstant {
+            name: "MODEL".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+}
