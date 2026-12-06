@@ -5864,6 +5864,8 @@ mod git_read_notes_tests;
 #[cfg(test)]
 mod intel_refusal_tests;
 #[cfg(test)]
+mod audit_endpoint_seam_tests;
+#[cfg(test)]
 mod site_key_paths_tests;
 
 #[cfg(test)]
