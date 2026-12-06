@@ -17,9 +17,15 @@
 //!    and an auth header: an `Authorization` key, or a string `Authorization`, `x-api-key`,
 //!    `api-key` or `x-goog-api-key`. An identifier among the arguments is followed one step to
 //!    its same-file `const`, `let` or `var` initializer, so `fetch(URL, { headers })` with both
-//!    bound above counts. The finding is at the host literal's line, once per line. A fetch
-//!    from a file whose runtime is not determined is not reported: a plain call says nothing
-//!    about where it runs.
+//!    bound above counts. The finding is at the host literal's line, once per line. A call
+//!    inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is
+//!    server code and is skipped. The same call in a file whose runtime is not determined is
+//!    never a Defect, since a plain call says nothing about where it runs, but it is not
+//!    silent either: it is one `NotAssessed` row at the host line, with the reason the runtime
+//!    is not determined.
+//!
+//! A file worth reading (it names the switch or a provider host) that the highlighter cannot
+//! read within its budget is one `NotAssessed` row at line 1, unless it is server code.
 //!
 //! # Not reported here
 //!
@@ -29,8 +35,8 @@
 //!   or through a same-file binding), the switch's finding points to that rule instead of
 //!   repeating it, and this checker reports nothing for the key. Hard-coded key literals stay
 //!   with the secret rules.
-//! - Comments and strings that only mention the switch or a host ([`CodeView`]), test code,
-//!   vendored and built code, and a file the highlighter cannot read in its budget.
+//! - Comments and strings that only mention the switch or a host ([`CodeView`]), test code and
+//!   vendored or built code.
 //! - A key in a URL query (`?key=`), a call through a wrapper the file does not show, an axios
 //!   instance used after `axios.create`, and a host only a proxy knows: false negatives by
 //!   design, stated in the rule's `qualifies`.
@@ -41,11 +47,12 @@ use std::ops::Range;
 use camerata_ai_detect::provider_host_in;
 
 use super::code::{word_boundary, CodeView};
-use super::runtime::RepoRuntimes;
+use super::runtime::{RepoRuntimes, NOT_SHOWN};
 use super::{skipped_path, JS_TS_GLOBS};
 use crate::ai_app::inventory::Runtime;
 use crate::arch_checker::{
     matches_any_glob, ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH,
+    SEVERITY_INFO,
 };
 use crate::extract::paths::is_test_path;
 
@@ -106,17 +113,28 @@ impl ArchChecker for BrowserProviderChecker {
         let runtimes = RepoRuntimes::new(repo.files);
         let mut out = Vec::new();
         for (path, content) in candidates {
+            let fact = runtimes.runtime_of(path);
+            let runtime = fact.value();
+            let server_code = matches!(runtime, Some(Runtime::Server | Runtime::EdgeFunction));
             let Some(view) = CodeView::new(path, content) else {
+                // Worth reading but unreadable: what it holds is not known, so say so once.
+                if !server_code {
+                    out.push(not_assessed(path, 1, unreadable_message()));
+                }
                 continue;
             };
-            let runtime = runtimes.runtime_of(path);
-            let runtime = runtime.value();
-            let server_code = matches!(runtime, Some(Runtime::Server | Runtime::EdgeFunction));
             if !server_code {
                 out.extend(switch_findings(&view));
             }
-            if runtime == Some(&Runtime::Browser) {
-                out.extend(call_findings(&view));
+            match runtime {
+                Some(Runtime::Browser) => out.extend(call_findings(&view)),
+                Some(_) => {}
+                None => {
+                    let reason = fact.reason().map_or(NOT_SHOWN, |r| r.as_str());
+                    out.extend(call_hits(&view).into_iter().map(|(line, host)| {
+                        not_assessed(path, line, undetermined_message(&host, reason))
+                    }));
+                }
             }
         }
         out
@@ -209,8 +227,8 @@ fn switch_message(public_key: bool) -> String {
     );
     if public_key {
         text.push_str(&format!(
-            " The key itself is read from a public-prefixed environment variable, which is \
-             reported under {RULE_PUBLIC_ENV_PREFIX} and not repeated here."
+            " The key itself is read from a public-prefixed environment variable, which \
+             {RULE_PUBLIC_ENV_PREFIX} covers, so it is not repeated here."
         ));
     }
     text
@@ -219,8 +237,21 @@ fn switch_message(public_key: bool) -> String {
 // ── Case 2: a direct call to a model host ───────────────────────────────────────────────────
 
 fn call_findings(view: &CodeView<'_>) -> Vec<ArchViolation> {
+    call_hits(view)
+        .into_iter()
+        .map(|(line, host)| violation(view.path, line, call_message(&host)))
+        .collect()
+}
+
+/// Each model host line a fetch or axios call with an auth header names, once per line, with
+/// the host. A call inside a `pages/` file's server data function is server code and skipped.
+fn call_hits(view: &CodeView<'_>) -> Vec<(usize, String)> {
+    let server_bodies = server_data_bodies(view);
     let mut hits: BTreeSet<(usize, String)> = BTreeSet::new();
     for args in call_arguments(view) {
+        if server_bodies.iter().any(|body| body.contains(&args.start)) {
+            continue;
+        }
         let followed: Vec<Range<usize>> = view
             .identifiers_in(args.clone())
             .iter()
@@ -241,8 +272,82 @@ fn call_findings(view: &CodeView<'_>) -> Vec<ArchViolation> {
     let mut lines = BTreeSet::new();
     hits.into_iter()
         .filter(|(line, _)| lines.insert(*line))
-        .map(|(line, host)| violation(view.path, line, call_message(&host)))
         .collect()
+}
+
+/// The Next.js pages-router functions that run only on the server and are removed from the
+/// client bundle.
+pub const SERVER_DATA_FUNCTIONS: &[&str] =
+    &["getServerSideProps", "getStaticProps", "getStaticPaths"];
+
+/// The body ranges of the [`SERVER_DATA_FUNCTIONS`] a `pages/` file defines
+/// (`function getServerSideProps(..) {..}` or `const getStaticProps = async (..) => {..}`, with
+/// or without `export`, `async` and a type). Only a definition counts, never a call. Empty for
+/// a file outside `pages/`. A body that is not in braces is not found, so a call in it is still
+/// read as browser code: a false finding, never a missed one.
+fn server_data_bodies(view: &CodeView<'_>) -> Vec<Range<usize>> {
+    let in_pages = view
+        .path
+        .to_ascii_lowercase()
+        .split('/')
+        .rev()
+        .skip(1)
+        .any(|dir| dir == "pages");
+    if !in_pages {
+        return Vec::new();
+    }
+    let code = view.code.as_str();
+    let mut out = Vec::new();
+    for name in SERVER_DATA_FUNCTIONS {
+        for at in view.word_offsets(name) {
+            let before = code[..at].trim_end();
+            let defines = ["function", "const", "let", "var"].iter().any(|kw| {
+                before.ends_with(kw) && word_boundary(code, before.len() - kw.len(), before.len())
+            });
+            if !defines {
+                continue;
+            }
+            if let Some(body) = braced_body_after(code, at + name.len()) {
+                out.push(body);
+            }
+        }
+    }
+    out
+}
+
+/// The first `{ .. }` block after `from` that is outside every parenthesis (the function body,
+/// past its parameters), or `None` when a `;` ends the statement first or it never closes.
+fn braced_body_after(code: &str, from: usize) -> Option<Range<usize>> {
+    let bytes = code.as_bytes();
+    let mut parens = 0usize;
+    let mut open = None;
+    for (i, b) in bytes.iter().enumerate().skip(from) {
+        match b {
+            b'(' => parens += 1,
+            b')' => parens = parens.checked_sub(1)?,
+            b';' if parens == 0 => return None,
+            b'{' if parens == 0 => {
+                open = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let open = open?;
+    let mut depth = 0usize;
+    for (i, b) in bytes.iter().enumerate().skip(open) {
+        match b {
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(open..i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The argument range (parentheses included) of every fetch and axios call in the code.
@@ -298,6 +403,37 @@ fn call_message(host: &str) -> String {
          behind the app's own server endpoint, rotate any key that shipped and re-run the \
          inspection."
     )
+}
+
+fn undetermined_message(host: &str, reason: &str) -> String {
+    format!(
+        "Not assessed: a request to the model API at {host} carries an auth header, but {reason}, \
+         so whether the key ships to every visitor is not known. If this file runs in the \
+         browser, move the call behind the app's own server endpoint, rotate any key that \
+         shipped and re-run the inspection."
+    )
+}
+
+fn unreadable_message() -> String {
+    "Not assessed: this file could not be read within the time budget, so whether it switches \
+     an AI SDK client on for the browser or calls a model API with an auth header is not known. \
+     Check it by hand, move any such call behind the app's own server endpoint, rotate any key \
+     that shipped and re-run the inspection."
+        .to_string()
+}
+
+/// A Not assessed row: the rule could not decide here, so the coverage statement says so
+/// instead of the rule reading as clean.
+fn not_assessed(path: &str, line: usize, message: String) -> ArchViolation {
+    ArchViolation {
+        grade: ViolationGrade::NotAssessed,
+        rule_id: RULE_BROWSER_PROVIDER_CALLS.to_string(),
+        file: path.to_string(),
+        line,
+        object: None,
+        message,
+        severity: SEVERITY_INFO,
+    }
 }
 
 fn violation(path: &str, line: usize, message: String) -> ArchViolation {

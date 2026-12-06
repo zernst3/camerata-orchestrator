@@ -10,7 +10,10 @@
 //! 2. **Server paths.** A Supabase or Netlify function folder is an edge function. `pages/api/`,
 //!    `app/api/`, a route handler file (`route.ts` under `app/`), any `server/` folder, a top-level
 //!    `api/` folder and a `*.server.*` file are server code.
-//! 3. **Browser paths.** `pages/` outside `pages/api/` and `src/components/` are browser code.
+//! 3. **Browser paths.** `pages/` outside `pages/api/` is browser code, and so is
+//!    `src/components/` in a repo with no app router. In a repo with an app router (any
+//!    `app/**/page.*` or `app/**/layout.*`), a `src/components/` file without `"use client"` is a
+//!    server component unless a client component imports it, so its path decides nothing there.
 //! 4. **Imports.** A file the steps above leave open, that is imported only by browser files, is
 //!    browser code; one imported only by server code (server or edge function) is server code.
 //!    Repeated until nothing changes. Imports from test files do not count.
@@ -31,8 +34,15 @@ use crate::extract::resolver::build_import_graph;
 pub const NOT_SHOWN: &str =
     "the path, the directives and the imports do not show whether this file runs in the browser";
 
-/// The runtime the file's path and leading directive show, before imports are followed.
+/// The runtime the file's path and leading directive show, before imports are followed, in a
+/// repo with no app router.
 pub fn path_runtime(path: &str, content: &str) -> Fact<Runtime> {
+    path_runtime_in(path, content, false)
+}
+
+/// [`path_runtime`], told whether the repo has an app router: then `src/components/` is not
+/// browser code by its path.
+pub fn path_runtime_in(path: &str, content: &str, app_router: bool) -> Fact<Runtime> {
     match leading_directive(content) {
         Some("use server") => return Fact::determined(Runtime::Server),
         Some("use client") => return Fact::determined(Runtime::Browser),
@@ -55,7 +65,7 @@ pub fn path_runtime(path: &str, content: &str) -> Fact<Runtime> {
     if server {
         return Fact::determined(Runtime::Server);
     }
-    if dirs.contains(&"pages") || pair("src", "components") {
+    if dirs.contains(&"pages") || (!app_router && pair("src", "components")) {
         return Fact::determined(Runtime::Browser);
     }
     not_shown()
@@ -75,9 +85,10 @@ impl RepoRuntimes {
             .filter(|(path, _)| matches_any_glob(JS_TS_GLOBS, path))
             .cloned()
             .collect();
+        let app_router = sources.iter().any(|(path, _)| is_app_router_file(path));
         let mut runtimes: BTreeMap<String, Fact<Runtime>> = sources
             .iter()
-            .map(|(path, content)| (path.clone(), path_runtime(path, content)))
+            .map(|(path, content)| (path.clone(), path_runtime_in(path, content, app_router)))
             .collect();
         if runtimes.values().any(|r| !r.is_determined()) {
             follow_imports(&sources, &mut runtimes);
@@ -158,6 +169,15 @@ fn leading_directive(content: &str) -> Option<&str> {
     (body[end..].starts_with(quote)).then(|| body[..end].trim())
 }
 
+/// Whether `path` is an app router page or layout (`app/**/page.*`, `app/**/layout.*`).
+fn is_app_router_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let mut dirs: Vec<&str> = lower.split('/').collect();
+    let file = dirs.pop().unwrap_or_default();
+    let stem = file.split('.').next().unwrap_or_default();
+    (stem == "page" || stem == "layout") && dirs.contains(&"app") && !is_test_path(path)
+}
+
 fn not_shown() -> Fact<Runtime> {
     Fact::not_determined(Reason::new(NOT_SHOWN).expect("the reason is not empty"))
 }
@@ -223,6 +243,24 @@ mod tests {
         ] {
             assert_eq!(rt(path, "export {};\n"), Some(Runtime::Browser), "{path}");
         }
+    }
+
+    #[test]
+    fn src_components_is_not_decided_by_its_path_in_an_app_router_repo() {
+        let fact = path_runtime_in("web/src/components/Ask.tsx", "export {};\n", true);
+        assert_eq!(fact.reason().map(Reason::as_str), Some(NOT_SHOWN));
+        assert_eq!(
+            path_runtime_in("web/src/components/Ask.tsx", "\"use client\";\n", true).value(),
+            Some(&Runtime::Browser)
+        );
+        assert_eq!(
+            path_runtime_in("web/pages/index.tsx", "export {};\n", true).value(),
+            Some(&Runtime::Browser)
+        );
+        assert!(is_app_router_file("web/app/page.tsx"));
+        assert!(is_app_router_file("app/chat/layout.jsx"));
+        assert!(!is_app_router_file("web/pages/page.tsx"));
+        assert!(!is_app_router_file("web/app/chat/Box.tsx"));
     }
 
     #[test]

@@ -546,8 +546,9 @@ mod tests {
         }
     }
 
-    /// Every `grade:` a checker constructs, outside the Firebase module (the only checkers
-    /// allowed to emit another grade), is `Defect`. Counts the sites so a refactor that makes the
+    /// Every `grade:` a checker constructs, outside the Firebase module and the AI browser rule
+    /// (the only checkers allowed to emit another grade: the browser rule grades a call it
+    /// cannot place NotAssessed, #371), is `Defect`. Counts the sites so a refactor that makes the
     /// scan see nothing fails instead of passing vacuously.
     #[test]
     fn no_pre_existing_checker_constructs_a_non_defect_grade() {
@@ -571,6 +572,9 @@ mod tests {
         for file in files {
             // This file names the other grades in its own tests and docs.
             if file.ends_with("arch_checker.rs") || file.ends_with("arch_check_runner.rs") {
+                continue;
+            }
+            if file.ends_with("ai_app/patterns/browser_provider.rs") {
                 continue;
             }
             let text = std::fs::read_to_string(&file).unwrap_or_default();

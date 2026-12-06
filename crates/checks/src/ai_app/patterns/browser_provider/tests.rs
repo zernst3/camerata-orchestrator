@@ -372,15 +372,183 @@ fn a_model_host_fetch_from_server_code_is_not_caught() {
 #[test]
 fn a_model_host_fetch_needs_the_file_to_be_browser_code() {
     // Unlike the switch, a plain fetch says nothing about where it runs: an undecided file is
-    // not reported.
+    // never a Defect, but it is not silent either. It is one Not assessed row at the host, with
+    // the reason the runtime is not determined.
     let src = CLIENT_FETCH.trim_start_matches("\"use client\";\n");
-    assert!(one("src/lib/acme-ask.ts", src).is_empty());
+    let v = one("src/lib/acme-ask.ts", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::NotAssessed);
+    assert_eq!(v[0].rule_id, RULE_BROWSER_PROVIDER_CALLS);
+    assert_eq!(v[0].line, 2);
+    assert!(
+        v[0].message.contains(super::super::runtime::NOT_SHOWN),
+        "{}",
+        v[0].message
+    );
+    assert!(
+        v[0].message.contains("api.anthropic.com"),
+        "{}",
+        v[0].message
+    );
+    assert!(v.iter().all(|f| f.grade != ViolationGrade::Defect));
     assert_eq!(
         one("web/pages/index.tsx", src).len(),
         1,
         "pages/ is browser code"
     );
     assert_eq!(one("web/src/components/Ask.tsx", src).len(), 1);
+}
+
+#[test]
+fn an_undecided_file_with_no_auth_header_has_no_row() {
+    let src = "export async function ask(q: string) {\n\
+  return fetch(\"https://api.anthropic.com/v1/messages\", {\n\
+    method: \"POST\",\n\
+    body: JSON.stringify({ q }),\n\
+  });\n\
+}\n";
+    let v = one("src/lib/acme-ask.ts", src);
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn a_file_the_highlighter_cannot_read_is_one_not_assessed_row() {
+    // A line longer than the highlighter reads: the file is skipped, so nothing in it is known.
+    let pad = "x".repeat(25_000);
+    let src = format!(
+        "const pad = \"{pad}\";\nexport const ask = () => fetch(\"https://api.openai.com/v1/chat\", {{ headers: {{ Authorization: k }} }});\n"
+    );
+    for path in ["web/src/components/Ask.tsx", "src/lib/acme-ask.ts"] {
+        let v = one(path, &src);
+        assert_eq!(v.len(), 1, "{path}: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::NotAssessed, "{path}");
+        assert_eq!(v[0].line, 1, "{path}");
+        assert!(
+            v[0].message.contains("could not be read"),
+            "{}",
+            v[0].message
+        );
+    }
+    // Server code is not this rule's to read, readable or not.
+    assert!(one("web/app/api/chat/route.ts", &src).is_empty());
+    // Nothing worth reading: no row.
+    let plain = format!("const pad = \"{pad}\";\n");
+    assert!(one("src/lib/pad.ts", &plain).is_empty());
+}
+
+#[test]
+fn a_fetch_inside_a_pages_server_data_function_is_server_code() {
+    // getServerSideProps, getStaticProps and getStaticPaths run only on the server and are
+    // removed from the client bundle.
+    for head in [
+        "export async function getServerSideProps(ctx) {\n",
+        "export const getStaticProps = async ({ params }) => {\n",
+        "export const getStaticPaths: GetStaticPaths = async () => {\n",
+    ] {
+        let src = format!(
+            "export default function Page() {{ return null; }}\n\
+{head}\
+  const res = await fetch(\"https://api.openai.com/v1/chat/completions\", {{\n\
+    headers: {{ Authorization: `Bearer ${{process.env.ACME_OPENAI_KEY}}` }},\n\
+  }});\n\
+  return {{ props: {{}} }};\n\
+}}\n"
+        );
+        let v = one("web/pages/chat.tsx", &src);
+        assert!(v.is_empty(), "{head}: {v:?}");
+    }
+}
+
+#[test]
+fn the_same_fetch_in_the_page_component_of_a_pages_file_is_caught() {
+    // The twin: the page component itself ships to the browser.
+    let src = "export default function Page() {\n\
+  const ask = () => fetch(\"https://api.openai.com/v1/chat/completions\", {\n\
+    headers: { Authorization: acmeKey },\n\
+  });\n\
+  return null;\n\
+}\n\
+export async function getServerSideProps() {\n\
+  return { props: {} };\n\
+}\n";
+    let v = one("web/pages/chat.tsx", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::Defect);
+    assert_eq!(v[0].line, 2);
+    // A call to a function of that name is not its definition.
+    let src = "export default function Page() {\n\
+  getServerSideProps();\n\
+  const ask = () => fetch(\"https://api.openai.com/v1/chat/completions\", {\n\
+    headers: { Authorization: acmeKey },\n\
+  });\n\
+  return null;\n\
+}\n";
+    let v = one("web/pages/chat.tsx", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::Defect);
+}
+
+const COMPONENT_FETCH: &str = "export function Ask() {\n\
+  const go = () => fetch(\"https://api.openai.com/v1/chat/completions\", {\n\
+    headers: { Authorization: acmeKey },\n\
+  });\n\
+  return null;\n\
+}\n";
+
+#[test]
+fn a_components_file_in_an_app_router_repo_is_not_decided_by_its_path() {
+    // In an app-router repo a component without "use client" is a server component unless a
+    // client component imports it, so its path decides nothing: Not assessed, never a Defect.
+    let v = check(&[
+        (
+            "web/app/layout.tsx",
+            "export default function L() { return null; }\n",
+        ),
+        (
+            "web/app/page.tsx",
+            "import { Ask } from \"../src/components/Ask\";\n",
+        ),
+        ("web/src/components/Ask.tsx", COMPONENT_FETCH),
+    ]);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].file, "web/src/components/Ask.tsx");
+    assert_eq!(v[0].grade, ViolationGrade::NotAssessed);
+    assert_eq!(v[0].line, 2);
+}
+
+#[test]
+fn a_client_components_file_in_an_app_router_repo_is_still_caught() {
+    // The twin: the directive decides, and a component a client component imports is browser
+    // code through the imports.
+    let client = format!("\"use client\";\n{COMPONENT_FETCH}");
+    let v = check(&[
+        (
+            "web/app/page.tsx",
+            "export default function P() { return null; }\n",
+        ),
+        ("web/src/components/Ask.tsx", &client),
+    ]);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::Defect);
+    assert_eq!(v[0].line, 3);
+    let v = check(&[
+        (
+            "web/app/page.tsx",
+            "export default function P() { return null; }\n",
+        ),
+        (
+            "web/src/components/Box.tsx",
+            "\"use client\";\nimport { Ask } from \"./Ask\";\n",
+        ),
+        ("web/src/components/Ask.tsx", COMPONENT_FETCH),
+    ]);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].file, "web/src/components/Ask.tsx");
+    assert_eq!(v[0].grade, ViolationGrade::Defect);
+    // With no app router, src/components is browser code by its path, as before.
+    let v = one("web/src/components/Ask.tsx", COMPONENT_FETCH);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::Defect);
 }
 
 #[test]
@@ -395,7 +563,8 @@ fn a_helper_imported_only_by_a_client_component_is_browser_code() {
     ]);
     assert_eq!(v.len(), 1, "{v:?}");
     assert_eq!(v[0].file, "web/lib/ask.ts");
-    // The same helper also imported by a route handler is not browser-only.
+    // The same helper also imported by a route handler is not browser-only: its runtime is
+    // not determined, so it is Not assessed, never a Defect.
     let v = check(&[
         (
             "web/app/chat/Box.tsx",
@@ -407,7 +576,9 @@ fn a_helper_imported_only_by_a_client_component_is_browser_code() {
         ),
         ("web/lib/ask.ts", helper),
     ]);
-    assert!(v.is_empty(), "{v:?}");
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].file, "web/lib/ask.ts");
+    assert_eq!(v[0].grade, ViolationGrade::NotAssessed);
 }
 
 #[test]
