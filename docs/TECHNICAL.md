@@ -7395,6 +7395,30 @@ What still changes an id on purpose: reordering two calls in one function swaps 
 
 **The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
 
+## 6y. The scheduler entry text (#794)
+
+**What it is.** Ruling D1 runs scheduled inspections on the owner's Mac only, through one launchd entry plus catch-up on wake. `crates/app-core/src/launchd_entry.rs` holds the one pure function that builds that entry, `build_launchd_entry`. The install dialog, `camerata schedule print-launchd` (#499) and the drift check all show and compare the text it returns, so what the owner reads before clicking **Install** is byte for byte what gets written. The function reads no file, writes no file, spawns no process and never calls `launchctl`. Writing, registering, reading back, removing and drift detection are later parts of #794.
+
+**Inputs and output.** It takes the absolute path of the `camerata` program, the check interval in minutes (`DEFAULT_CHECK_INTERVAL_MINUTES` is 60; the setting is #499's), Camerata's log folder and the owner's home folder. It returns the text and the file's full path, `<home>/Library/LaunchAgents/<LABEL>.plist`. The label is the public constant `LABEL`, `dev.camerata.schedule-run-due`, in the form the repository's own `scripts/launchd/` entry uses. The label is waiting on the owner's confirmation before the install part ships, because changing it later strands every installed entry under the old name.
+
+**The keys, and why each.** The entry holds exactly the six keys in `ALLOWED_KEYS`:
+
+- `Label`: names the entry, so launchd, the drift check and **Remove** find it.
+- `ProgramArguments`: the absolute program path, then `schedule run-due`. No shell runs it, so nothing in it is expanded.
+- `StartInterval`: the check interval in seconds (minutes times 60). launchd runs the check this often while the owner is logged in; a check that finds nothing due starts nothing.
+- `RunAtLoad`: true, so one check runs at login and a slot missed while the Mac was off is caught up.
+- `StandardOutPath` and `StandardErrorPath`: one file, `schedule-run-due.log`, in Camerata's log folder, so a failed check leaves a reason the owner can read. Both point at the same file, as the repository's existing entry does.
+
+**What it never holds.** No `EnvironmentVariables` and no `$` expansion: models and rules come from the project settings when the command runs, never from the entry. No `UserName`, `GroupName` or root key: a LaunchAgents entry runs as the logged-in owner, not as an administrator. No API key, no keychain service name and no client data. The template constant `TEMPLATE` holds no path of any machine; every path comes from the inputs. The home folder only places the file and is never written into the text.
+
+**Input checks.** Each refusal is one plain sentence (`EntryError`): a program, log folder or home folder path that is not absolute; an interval of 0; a path that is not UTF-8; a path holding a control character (XML 1.0 cannot hold most of them even escaped, and a line break would change the path the owner reads). The interval is turned into seconds as a 64-bit number, so no minute count overflows.
+
+**Escaping.** Every path is escaped for XML (`&`, `<`, `>`, `"` and `'`), so a folder named `R&D` is written as text, never as markup. The template is filled in one pass: a value is written once and never scanned again, so a path that happens to contain a placeholder name such as `__LOG_PATH__` is written as it is.
+
+**Who installs it.** The command line never installs the entry (ruling D1 and #499: `camerata schedule print-launchd` only prints it). The only installer is the owner's click on **Install** in the app's Schedule health view, which a later part of #794 adds.
+
+**Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the closed key set, no environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. None touches the file system or launchd.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.

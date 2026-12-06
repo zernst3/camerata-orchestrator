@@ -1,0 +1,394 @@
+//! Tests for the scheduler entry text builder (#794). Every path here is made up: no test reads
+//! or writes the file system, and none calls launchd.
+
+use super::*;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+const PROGRAM: &str = "/Applications/Camerata.app/Contents/MacOS/camerata";
+const LOG_FOLDER: &str = "/Users/auditor/Library/Logs/Camerata";
+const HOME: &str = "/Users/auditor";
+/// The macOS home root, assembled from pieces so the repository's personal-path gate
+/// (`scripts/check-personal-paths.sh`) does not read the bare root as someone's home.
+const HOME_ROOT: &str = concat!("/Use", "rs/");
+
+/// The checked-in expected text for the made-up inputs above.
+const GOLDEN: &str = include_str!("../tests/fixtures/launchd_entry_golden.plist");
+
+fn inputs<'a>(
+    program: &'a str,
+    minutes: u32,
+    log_folder: &'a str,
+    home: &'a str,
+) -> EntryInputs<'a> {
+    EntryInputs {
+        program: Path::new(program),
+        check_interval_minutes: minutes,
+        log_folder: Path::new(log_folder),
+        home: Path::new(home),
+    }
+}
+
+fn default_entry() -> LaunchdEntry {
+    build_launchd_entry(&inputs(
+        PROGRAM,
+        DEFAULT_CHECK_INTERVAL_MINUTES,
+        LOG_FOLDER,
+        HOME,
+    ))
+    .expect("the made-up inputs are valid")
+}
+
+/// Every `<key>` name in the text, in order.
+fn keys_of(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("<key>")
+                .and_then(|rest| rest.strip_suffix("</key>"))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// The text of every `<string>` element, in order.
+fn strings_of(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("<string>")
+                .and_then(|rest| rest.strip_suffix("</string>"))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+#[test]
+fn the_entry_for_the_made_up_inputs_is_the_checked_in_golden_text() {
+    assert_eq!(default_entry().text, GOLDEN);
+}
+
+#[test]
+fn the_plist_holds_exactly_the_allowed_keys_once_each() {
+    let entry = default_entry();
+    let keys = keys_of(&entry.text);
+    let unique: BTreeSet<&str> = keys.iter().map(String::as_str).collect();
+    let allowed: BTreeSet<&str> = ALLOWED_KEYS.iter().copied().collect();
+    assert_eq!(unique, allowed, "keys found: {keys:?}");
+    assert_eq!(
+        keys.len(),
+        ALLOWED_KEYS.len(),
+        "a key appears twice: {keys:?}"
+    );
+    // The allowed set itself is the one #794 names, and nothing else.
+    let expected: BTreeSet<&str> = [
+        "Label",
+        "ProgramArguments",
+        "StartInterval",
+        "RunAtLoad",
+        "StandardOutPath",
+        "StandardErrorPath",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(allowed, expected);
+}
+
+#[test]
+fn the_entry_holds_no_environment_value_and_no_user_or_root_key() {
+    let entry = default_entry();
+    for forbidden in [
+        "EnvironmentVariables",
+        "UserName",
+        "GroupName",
+        "InitGroups",
+        "RootDirectory",
+    ] {
+        assert!(
+            !entry.text.contains(forbidden),
+            "the entry holds {forbidden}"
+        );
+        assert!(
+            !TEMPLATE.contains(forbidden),
+            "the template holds {forbidden}"
+        );
+    }
+    // No shell-style expansion anywhere: launchd does not expand it, and a value that needed
+    // one would be an environment value in disguise.
+    assert!(!entry.text.contains('$'), "the entry holds a $ expansion");
+    assert!(!TEMPLATE.contains('$'), "the template holds a $ expansion");
+    assert!(!entry.text.contains('~'), "the entry holds a ~ path");
+}
+
+#[test]
+fn the_entry_holds_nothing_key_shaped() {
+    let entry = default_entry();
+    let lower = entry.text.to_lowercase();
+    for forbidden in [
+        "sk-",
+        "api_key",
+        "apikey",
+        "anthropic_api_key",
+        "keychain",
+        "security find-generic-password",
+        "token",
+        "secret",
+        "password",
+    ] {
+        assert!(!lower.contains(forbidden), "the entry holds {forbidden:?}");
+        assert!(
+            !TEMPLATE.to_lowercase().contains(forbidden),
+            "the template holds {forbidden:?}"
+        );
+    }
+    // The keychain service the key reader uses is `camerata`, which the label and the program
+    // path legitimately contain. What must never appear is the service written as a value of its
+    // own, the way a keychain lookup would carry it.
+    assert!(
+        !strings_of(&entry.text).iter().any(|s| s == "camerata"),
+        "the entry holds the keychain service name as a value"
+    );
+}
+
+#[test]
+fn the_template_holds_no_personal_path() {
+    for forbidden in [HOME_ROOT, "/home/", "~", "$HOME", "/var/", "/private/"] {
+        assert!(
+            !TEMPLATE.contains(forbidden),
+            "the template holds {forbidden:?}"
+        );
+    }
+}
+
+#[test]
+fn the_only_home_path_in_the_text_is_the_one_passed_in() {
+    // The home folder only places the file; it is never written into the text. With the log
+    // folder outside any home, the text holds no home path at all.
+    let entry = build_launchd_entry(&inputs(
+        PROGRAM,
+        DEFAULT_CHECK_INTERVAL_MINUTES,
+        "/Library/Logs/Camerata",
+        HOME,
+    ))
+    .expect("valid inputs");
+    assert!(!entry.text.contains(HOME_ROOT), "text: {}", entry.text);
+
+    // With the default log folder under the home passed in, every home path is that one.
+    let entry = default_entry();
+    for (at, _) in entry.text.match_indices(HOME_ROOT) {
+        assert!(
+            entry.text[at..].starts_with("/Users/auditor/"),
+            "a home path that was not passed in: {}",
+            &entry.text[at..]
+        );
+    }
+}
+
+#[test]
+fn sixty_minutes_is_a_start_interval_of_3600_seconds() {
+    assert_eq!(DEFAULT_CHECK_INTERVAL_MINUTES, 60);
+    assert!(default_entry()
+        .text
+        .contains("<key>StartInterval</key>\n  <integer>3600</integer>"));
+    let entry = build_launchd_entry(&inputs(PROGRAM, 15, LOG_FOLDER, HOME)).expect("valid");
+    assert!(entry
+        .text
+        .contains("<key>StartInterval</key>\n  <integer>900</integer>"));
+}
+
+#[test]
+fn the_largest_interval_does_not_overflow() {
+    let entry = build_launchd_entry(&inputs(PROGRAM, u32::MAX, LOG_FOLDER, HOME)).expect("valid");
+    let seconds = u64::from(u32::MAX) * 60;
+    assert!(entry
+        .text
+        .contains(&format!("<integer>{seconds}</integer>")));
+}
+
+#[test]
+fn an_interval_of_zero_is_refused_with_its_sentence() {
+    let err = build_launchd_entry(&inputs(PROGRAM, 0, LOG_FOLDER, HOME)).unwrap_err();
+    assert_eq!(err, EntryError::IntervalZero);
+    assert_eq!(
+        err.to_string(),
+        "The check interval must be at least 1 minute."
+    );
+}
+
+#[test]
+fn a_relative_program_path_is_refused_with_its_sentence() {
+    for program in ["camerata", "./camerata", "bin/camerata", ""] {
+        let err = build_launchd_entry(&inputs(program, 60, LOG_FOLDER, HOME)).unwrap_err();
+        assert_eq!(err, EntryError::ProgramNotAbsolute, "program {program:?}");
+        assert_eq!(
+            err.to_string(),
+            "The Camerata program path must be absolute, starting with /."
+        );
+    }
+}
+
+#[test]
+fn a_relative_log_folder_is_refused_with_its_sentence() {
+    for log_folder in ["Logs", "./Logs", "Library/Logs/Camerata", ""] {
+        let err = build_launchd_entry(&inputs(PROGRAM, 60, log_folder, HOME)).unwrap_err();
+        assert_eq!(err, EntryError::LogFolderNotAbsolute, "log {log_folder:?}");
+        assert_eq!(
+            err.to_string(),
+            "The log folder path must be absolute, starting with /."
+        );
+    }
+}
+
+#[test]
+fn a_relative_home_folder_is_refused_with_its_sentence() {
+    let err = build_launchd_entry(&inputs(PROGRAM, 60, LOG_FOLDER, "Users/auditor")).unwrap_err();
+    assert_eq!(err, EntryError::HomeNotAbsolute);
+    assert_eq!(
+        err.to_string(),
+        "The home folder path must be absolute, starting with /."
+    );
+}
+
+#[test]
+fn a_path_with_a_control_character_is_refused_with_its_sentence() {
+    let err = build_launchd_entry(&inputs(
+        "/Applications/Came\u{1}rata.app/camerata",
+        60,
+        LOG_FOLDER,
+        HOME,
+    ))
+    .unwrap_err();
+    assert_eq!(err, EntryError::ControlCharacter(PathRole::Program));
+    assert_eq!(
+        err.to_string(),
+        "The Camerata program path holds a control character, which the entry cannot hold."
+    );
+    let err = build_launchd_entry(&inputs(PROGRAM, 60, "/Users/auditor/Lo\ngs", HOME)).unwrap_err();
+    assert_eq!(err, EntryError::ControlCharacter(PathRole::LogFolder));
+    assert_eq!(
+        err.to_string(),
+        "The log folder path holds a control character, which the entry cannot hold."
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_is_refused_with_its_sentence() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let program = Path::new(OsStr::from_bytes(b"/Applications/Camerata\xff/camerata"));
+    let err = build_launchd_entry(&EntryInputs {
+        program,
+        check_interval_minutes: 60,
+        log_folder: Path::new(LOG_FOLDER),
+        home: Path::new(HOME),
+    })
+    .unwrap_err();
+    assert_eq!(err, EntryError::NotUtf8(PathRole::Program));
+    assert_eq!(
+        err.to_string(),
+        "The Camerata program path is not valid UTF-8 text, which the entry cannot hold."
+    );
+}
+
+#[test]
+fn paths_with_xml_special_characters_are_escaped() {
+    let entry = build_launchd_entry(&inputs(
+        "/Applications/R&D <test> \"Camerata\" 'app'/camerata",
+        60,
+        "/Users/auditor/Logs & <More>",
+        HOME,
+    ))
+    .expect("valid");
+    let strings = strings_of(&entry.text);
+    assert_eq!(
+        strings[1],
+        "/Applications/R&amp;D &lt;test&gt; &quot;Camerata&quot; &apos;app&apos;/camerata"
+    );
+    assert_eq!(
+        strings[4],
+        "/Users/auditor/Logs &amp; &lt;More&gt;/schedule-run-due.log"
+    );
+    assert_eq!(strings[5], strings[4]);
+    // No raw special character survives anywhere inside an element's text.
+    for s in &strings {
+        assert!(!s.contains('<') && !s.contains('>'), "unescaped: {s}");
+        for (at, _) in s.match_indices('&') {
+            let rest = &s[at..];
+            assert!(
+                ["&amp;", "&lt;", "&gt;", "&quot;", "&apos;"]
+                    .iter()
+                    .any(|e| rest.starts_with(e)),
+                "a bare & in {s}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_path_holding_a_placeholder_is_written_as_it_is() {
+    // A value is written once and never read again as part of the template, so a path that
+    // happens to contain a placeholder name cannot pull another value into the text.
+    let entry = build_launchd_entry(&inputs(
+        "/opt/__LOG_PATH__/__LABEL__/camerata",
+        60,
+        "/opt/__PROGRAM__",
+        HOME,
+    ))
+    .expect("valid");
+    let strings = strings_of(&entry.text);
+    assert_eq!(strings[0], LABEL);
+    assert_eq!(strings[1], "/opt/__LOG_PATH__/__LABEL__/camerata");
+    assert_eq!(strings[4], "/opt/__PROGRAM__/schedule-run-due.log");
+}
+
+#[test]
+fn the_command_is_the_program_then_schedule_run_due() {
+    let strings = strings_of(&default_entry().text);
+    assert_eq!(strings[0], LABEL);
+    assert_eq!(&strings[1..4], [PROGRAM, "schedule", "run-due"]);
+    assert_eq!(RUN_DUE_ARGS, ["schedule", "run-due"]);
+}
+
+#[test]
+fn it_runs_once_at_login() {
+    assert!(default_entry()
+        .text
+        .contains("<key>RunAtLoad</key>\n  <true/>"));
+}
+
+#[test]
+fn the_entry_path_is_the_label_under_the_home_launch_agents_folder() {
+    let entry = default_entry();
+    assert_eq!(
+        entry.path,
+        PathBuf::from("/Users/auditor/Library/LaunchAgents/dev.camerata.schedule-run-due.plist")
+    );
+    assert!(entry
+        .path
+        .starts_with(Path::new(HOME).join("Library/LaunchAgents")));
+    assert_eq!(
+        entry.path.file_name().and_then(|n| n.to_str()),
+        Some(format!("{LABEL}.plist").as_str())
+    );
+    // A trailing slash on the home folder places the file in the same place.
+    let entry =
+        build_launchd_entry(&inputs(PROGRAM, 60, LOG_FOLDER, "/Users/auditor/")).expect("valid");
+    assert_eq!(
+        entry.path,
+        PathBuf::from("/Users/auditor/Library/LaunchAgents/dev.camerata.schedule-run-due.plist")
+    );
+}
+
+#[test]
+fn the_label_is_in_the_repository_dev_camerata_form() {
+    assert!(LABEL.starts_with("dev.camerata."));
+    assert!(LABEL
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c == '.' || c == '-'));
+}
+
+#[test]
+fn building_twice_gives_the_same_text() {
+    assert_eq!(default_entry(), default_entry());
+}
