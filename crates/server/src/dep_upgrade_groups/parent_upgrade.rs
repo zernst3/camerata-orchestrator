@@ -1,8 +1,8 @@
 //! The Fix of a dependency advisory that reaches the project through a parent package (#643).
 //!
-//! The client cannot install the transitive package's fixed version on its own: the parent pins
-//! what it pulls in, so the action is to upgrade the parent to a version that pulls in the fixed
-//! transitive version. This module is the ONE producer of that sentence. The row's own Fix (the
+//! Installing the transitive package's fixed version as a direct dependency does not change the
+//! version the parent pulls in: the package manager resolves it inside the range the parent asks
+//! for. So the action is on the parent: it must pull in the fixed transitive version. This module is the ONE producer of that sentence. The row's own Fix (the
 //! app's detail), the Dependencies sheet and its JSON dataset, the workbook's Fix and worked
 //! example and the PDF's data all read it from here, so they agree.
 //!
@@ -168,13 +168,20 @@ pub(crate) fn label(ups: &[&ParentUpgrade]) -> Option<String> {
     })
 }
 
-/// The Fix's cause: the sentence, then that the inspection does not look up which parent version
-/// pulls the fix in.
+/// The Fix's cause: the sentence, then what the client does with it, because the inspection
+/// does not look up which parent version pulls the fix in (#624). The range the parent asks for
+/// may already allow the fixed version, and no parent release may pull it in yet: both are said.
 pub(crate) fn cause(ups: &[&ParentUpgrade]) -> Option<String> {
-    let parent = &ups.first()?.parent;
+    let (parent, _, needs) = gathered(ups)?;
+    let (fixed, override_for) = match needs.iter().next() {
+        Some((p, v)) if needs.len() == 1 => (format!("{p} {v} or later"), p.clone()),
+        _ => ("the fixed versions".to_string(), "each package".to_string()),
+    };
     Some(format!(
-        "{} This inspection does not look up which {parent} version does that, so check the \
-         {parent} releases for the first one that does.",
+        "{} This inspection does not look up which {parent} version does that. If the range \
+         {parent} asks for already allows {fixed}, updating the lockfile is enough. Otherwise \
+         check the {parent} releases for one that does, and if none does yet, add an override \
+         for {override_for} until one ships.",
         fix_text(ups)?
     ))
 }

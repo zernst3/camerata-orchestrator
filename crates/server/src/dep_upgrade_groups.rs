@@ -138,9 +138,10 @@ fn version_key(v: &str) -> (u64, u64, u64, String) {
 #[derive(Debug)]
 pub(crate) struct Reach {
     map: BTreeMap<(String, String), BTreeSet<String>>,
-    /// Each direct dependency's installed versions (more than one when workspace members
-    /// resolve it differently).
-    direct_versions: BTreeMap<String, BTreeSet<String>>,
+    /// For each installed `(package, version)` and each direct dependency that reaches it, the
+    /// versions of that direct dependency whose tree reaches it. Only those: a workspace member
+    /// at another version that does not bring the package in is not named (#643).
+    via_versions: BTreeMap<((String, String), String), BTreeSet<String>>,
     pub(crate) complete: bool,
 }
 
@@ -167,13 +168,22 @@ impl Reach {
             .cloned()
     }
 
-    /// The installed versions of the direct dependency `direct`; empty when it is not one or
-    /// the lockfile gives it no version.
-    pub(crate) fn versions_of(&self, direct: &str) -> BTreeSet<String> {
-        self.direct_versions
-            .get(direct)
-            .map(|vs| vs.iter().filter(|v| !v.is_empty()).cloned().collect())
-            .unwrap_or_default()
+    /// The versions of the direct dependency `direct` whose tree reaches `package` at `version`
+    /// (at any installed version when `version` is empty, as [`Self::parents_of`] reads it).
+    /// Empty when none does or the lockfile gives it no version.
+    pub(crate) fn versions_of(
+        &self,
+        direct: &str,
+        package: &str,
+        version: &str,
+    ) -> BTreeSet<String> {
+        self.via_versions
+            .iter()
+            .filter(|(((name, v), d), _)| {
+                name == package && d == direct && (version.is_empty() || v == version)
+            })
+            .flat_map(|(_, vs)| vs.iter().filter(|v| !v.is_empty()).cloned())
+            .collect()
     }
 }
 
@@ -185,12 +195,8 @@ fn reach_of(
     complete: bool,
 ) -> Reach {
     let mut out: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
-    let mut direct_versions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut via_versions: BTreeMap<((String, String), String), BTreeSet<String>> = BTreeMap::new();
     for (name, start) in direct.iter().map(|(n, s)| (n, *s)) {
-        direct_versions
-            .entry(name.clone())
-            .or_default()
-            .insert(nodes[start].1.clone());
         let mut seen = vec![false; nodes.len()];
         let mut queue = VecDeque::from([start]);
         seen[start] = true;
@@ -198,6 +204,10 @@ fn reach_of(
             out.entry(nodes[i].clone())
                 .or_default()
                 .insert(name.clone());
+            via_versions
+                .entry((nodes[i].clone(), name.clone()))
+                .or_default()
+                .insert(nodes[start].1.clone());
             for &next in &edges[i] {
                 if !seen[next] {
                     seen[next] = true;
@@ -208,7 +218,7 @@ fn reach_of(
     }
     Reach {
         map: out,
-        direct_versions,
+        via_versions,
         complete,
     }
 }
@@ -623,7 +633,13 @@ fn regroup(
             skipped.push(idx);
             continue;
         };
-        let fixed = f.captures.get("osv_fixed_version").cloned();
+        // A blank fixed version is no fixed version, as `ownership::ownership_of` and
+        // `ParentUpgrade::of` read it.
+        let fixed = f
+            .captures
+            .get("osv_fixed_version")
+            .filter(|v| !v.trim().is_empty())
+            .cloned();
         let action = if fixed.is_none() {
             Action::NoFix(package.clone())
         } else if let Some(stored) = f
@@ -652,7 +668,7 @@ fn regroup(
         let parent_versions = match &action {
             Action::Via(parent) if !f.captures.contains_key(PARENT_VERSION_CAPTURE) => {
                 reach_in(&mut reach_cache, sources, f)
-                    .map(|reach| reach.versions_of(parent))
+                    .map(|reach| reach.versions_of(parent, &package, &version))
                     .filter(|vs| !vs.is_empty())
             }
             _ => None,

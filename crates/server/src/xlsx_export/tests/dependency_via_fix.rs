@@ -153,8 +153,23 @@ fn a_via_dependency_fix_names_the_parent_upgrade_on_every_surface() {
     let fix = fix_of(&fixes, "qs");
     assert_eq!(fix.worked_example, VIA_FIX, "the worked example");
     assert_eq!(fix.fix, VIA_FIX, "the Fix's fix");
-    assert!(fix.summary.contains(VIA_FIX), "{:?}", fix.summary);
-    assert!(fix.cause.contains(VIA_FIX), "{:?}", fix.cause);
+    assert_eq!(
+        fix.label, "Upgrade web to pull in qs 6.2.0 or later",
+        "the Fix's name"
+    );
+    assert_eq!(fix.summary, VIA_FIX, "the Fix's summary");
+    // The cause says what to do with it, since no registry is asked which web version does that:
+    // refresh the lockfile when web's range already allows the fix, else a web release, else an
+    // override until one ships.
+    assert_eq!(
+        fix.cause,
+        format!(
+            "{VIA_FIX} This inspection does not look up which web version does that. If the \
+             range web asks for already allows qs 6.2.0 or later, updating the lockfile is \
+             enough. Otherwise check the web releases for one that does, and if none does yet, \
+             add an override for qs until one ships."
+        )
+    );
     for text in [
         &fix.label,
         &fix.cause,
@@ -163,7 +178,12 @@ fn a_via_dependency_fix_names_the_parent_upgrade_on_every_surface() {
         &fix.worked_example,
     ] {
         assert!(!text.contains("Upgrade qs"), "{text:?}");
-        assert!(!text.contains("override"), "{text:?}");
+    }
+    for text in [&fix.label, &fix.summary, &fix.fix, &fix.worked_example] {
+        assert!(
+            !text.contains("override"),
+            "the action is the parent: {text:?}"
+        );
     }
 
     // The PDF's data.
@@ -211,8 +231,113 @@ fn a_saved_via_row_states_the_parent_upgrade_with_no_folder() {
     // saved run has no folder and still states the same Fix.
     let dir = project();
     let first = settled(rows(), &sources(&dir));
-    let again = settled(first.findings.clone(), &[]);
+    let mut saved = first.findings.clone();
+    // The saved row as the recheck finds it, with the detected text back on it, so only the stored
+    // captures can make the regroup state the parent upgrade again.
+    for f in &mut saved {
+        if f.snippet.starts_with("qs@") {
+            f.fix_specific = Some(detected_fix("qs", "6.2.0"));
+            assert!(f
+                .captures
+                .contains_key(crate::dep_upgrade_groups::PARENT_VERSION_CAPTURE));
+        }
+    }
+    let again = settled(saved, &[]);
     assert_eq!(row(&again, "qs").fix_specific.as_deref(), Some(VIA_FIX));
+    // A recheck matches the fresh run: the same captures and the same Fix texts.
+    assert_eq!(row(&again, "qs").captures, row(&first, "qs").captures);
+    let texts = |r: &ScanReport| -> Vec<(String, Option<String>, Option<String>)> {
+        r.tree
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .filter(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
+            .map(|n| (n.label.clone(), n.cause.clone(), n.summary.clone()))
+            .collect()
+    };
+    assert_eq!(texts(&again), texts(&first));
+}
+
+#[test]
+fn a_run_saved_before_the_parent_version_was_stored_reads_it_when_the_folder_is_there() {
+    let dir = project();
+    let mut qs = advisory("qs@6.0.1", "6.2.0", "high", "GHSA-1");
+    qs.captures
+        .insert("dep_upgrade".to_string(), "via:web".to_string());
+    let report = settled(vec![qs], &sources(&dir));
+    let qs = row(&report, "qs");
+    assert_eq!(qs.fix_specific.as_deref(), Some(VIA_FIX));
+    assert_eq!(
+        qs.captures
+            .get(crate::dep_upgrade_groups::PARENT_VERSION_CAPTURE)
+            .map(String::as_str),
+        Some("1.0.0")
+    );
+}
+
+#[test]
+fn a_parent_in_two_workspace_members_names_only_the_versions_that_bring_the_package_in() {
+    // Member a has web 1.0.0, which pulls in the vulnerable qs; member b has web 2.0.0, which does
+    // not. The Fix names web 1.0.0 only.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"workspaces":["a","b"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("package-lock.json"),
+        r#"{"lockfileVersion":3,"packages":{
+ "":{"workspaces":["a","b"]},
+ "a":{"dependencies":{"web":"^1.0.0"}},
+ "b":{"dependencies":{"web":"^2.0.0"}},
+ "a/node_modules/web":{"version":"1.0.0","dependencies":{"qs":"^6.0.0"}},
+ "b/node_modules/web":{"version":"2.0.0","dependencies":{"qs":"^6.2.0"}},
+ "node_modules/qs":{"version":"6.0.1"},
+ "b/node_modules/qs":{"version":"6.2.0"}}}"#,
+    )
+    .unwrap();
+    let report = settled(
+        vec![advisory("qs@6.0.1", "6.2.0", "high", "GHSA-1")],
+        &sources(&dir),
+    );
+    assert_eq!(row(&report, "qs").fix_specific.as_deref(), Some(VIA_FIX));
+
+    // Both versions do bring it in: both are named, with no serial comma.
+    let mut both = advisory("qs@6.0.1", "6.2.0", "high", "GHSA-1");
+    both.captures
+        .insert("dep_upgrade".to_string(), "via:web".to_string());
+    both.captures.insert(
+        crate::dep_upgrade_groups::PARENT_VERSION_CAPTURE.to_string(),
+        "1.0.0,1.2.0,1.10.0".to_string(),
+    );
+    let report = settled(vec![both], &[]);
+    assert!(
+        row(&report, "qs")
+            .fix_specific
+            .as_deref()
+            .unwrap()
+            .starts_with("Upgrade web from version 1.0.0, 1.2.0 or 1.10.0 to a version"),
+        "{:?}",
+        row(&report, "qs").fix_specific
+    );
+}
+
+#[test]
+fn a_via_row_with_a_blank_fixed_version_has_no_fixed_version() {
+    // A blank fixed version is no fixed version, as the ownership split reads it: the row is in
+    // the no fixed version group and never states an upgrade.
+    let dir = project();
+    let mut qs = advisory("qs@6.0.1", " ", "high", "GHSA-1");
+    qs.fix_specific = None;
+    let report = settled(vec![qs], &sources(&dir));
+    assert_eq!(row(&report, "qs").fix_specific, None);
+    let tree = report.tree.as_ref().unwrap();
+    assert!(tree
+        .nodes
+        .iter()
+        .any(|n| n.label == "No fixed version of qs yet"));
 }
 
 #[test]
@@ -267,5 +392,29 @@ fn a_fix_with_several_transitive_packages_names_each_minimum_once() {
         "Upgrade web from version 1.0.0 to a version that pulls in minimist 1.2.6 or later and \
          qs 6.2.0 or later. These packages are not direct dependencies. They come in through \
          web, so web is the package to upgrade."
+    );
+}
+
+#[test]
+fn a_fix_with_more_than_five_transitive_packages_names_five_and_counts_the_rest() {
+    use crate::dep_upgrade_groups::ParentUpgrade;
+    let ups: Vec<ParentUpgrade> = ["a", "b", "c", "d", "e", "f", "g"]
+        .iter()
+        .map(|p| ParentUpgrade {
+            parent: "web".to_string(),
+            parent_versions: vec!["1.0.0".to_string()],
+            package: p.to_string(),
+            fixed: "2.0.0".to_string(),
+        })
+        .collect();
+    let refs: Vec<&ParentUpgrade> = ups.iter().collect();
+    assert_eq!(
+        crate::dep_upgrade_groups::parent_upgrade_fix(&refs).as_deref(),
+        Some(
+            "Upgrade web from version 1.0.0 to a version that pulls in a 2.0.0 or later, b 2.0.0 \
+             or later, c 2.0.0 or later, d 2.0.0 or later, e 2.0.0 or later and 2 more packages. \
+             These packages are not direct dependencies. They come in through web, so web is the \
+             package to upgrade."
+        )
     );
 }
