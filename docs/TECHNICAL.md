@@ -4386,7 +4386,8 @@ operator paths kept out.
 
 **A rule corpus that did not load in full (#628).** Before anything is built,
 `build_product_package` refuses an inspection whose rule corpus did not load in full when it started:
-a rule file that did not parse, or no corpus folder at all (`rule_snapshot::refuse_unloaded_rules`,
+a rule file that did not parse, or a corpus folder that is missing, empty or cannot be walked
+(`rule_snapshot::refuse_unloaded_rules`,
 read from the failures the scan recorded on its report). The rules such an inspection ran with are
 short of the rules that did not load, so a row one of them would raise to critical at export would
 ship as an ordinary row and could be covered by a group decision. The refusal is a
@@ -10061,18 +10062,25 @@ citations any more.
 (`load_corpus_for_scan`): a rule file that does not parse is left out and recorded on the report
 (`record_corpus_load_failures`: the ledger, the integrity gate, one coverage note per file), and a
 missing corpus folder is recorded the same way, as one failure naming the folder under the
-`RULE-CORPUS` sentinel. The snapshot is the corpus that loaded, so it verifies, yet it lacks the
+`RULE-CORPUS` sentinel. So is a folder that exists but holds no `.toml` file (a corpus path set to
+the wrong folder) and a folder whose walk fails (the path names a file, even one whose name ends
+in `.toml`). The snapshot is the corpus that loaded, so it verifies, yet it lacks the
 rules that did not load. `rules_for_run` therefore asks the inspection's report first
 (`InspectionStore::refuse_unloaded_rules_for_run`, which reads `unloaded_rule_files`) and refuses
 with the reason `rules_not_loaded`, naming each file by its path: the export routes refuse with
-the 422 above, the export-gate panel shows it as `corpus_problem` and the decision routes refuse
-with the 503 `corpus_unavailable`, recording nothing. The release gate's assembly makes the same
+the 422 above (the PDF, the package and the triage log alike), the export-gate panel shows it as
+`corpus_problem` and the decision routes refuse with the 503 `corpus_unavailable`, recording
+nothing. The panel and the decision routes carry the refusal's own words (the decision routes add
+"Nothing was recorded."), never the "could not be read" wrapper or the "Restore the rules ... or
+decide the rows one at a time" tail the other snapshot problems get: the rules are intact but
+short, so there is nothing to restore, and deciding rows one at a time cannot make the inspection
+exportable (`CorpusProblem` in `routes/review_routes.rs`). The release gate's assembly makes the same
 check (section 6c), so `camerata inspect` and a recheck refuse too; `camerata inspect` asks the
 report before it reads the snapshot, so a run with no corpus folder names the folder rather than
 saying it loaded no rule library. The inspection itself still runs on the rules that loaded: an
 engine run is not stopped at its start (the agent finder is, `refuse_unloadable_rules`), so its
 ledger and integrity gate say what did not run, and its export waits for a new inspection on a
-fixed corpus. A review screen without a verified snapshot shows no rule data. An internal
+fixed corpus. Whether an engine run should stop at its start too is #816. A review screen without a verified snapshot shows no rule data. An internal
 `camerata inspect` whose run folder could not be created goes on and keeps its sealed report beside
 its ledger (#561); it keeps its snapshot there too (`<state>/rules/sha256-<hex>.json`, written from
 the rules it loaded, `snapshot_beside_ledger`) and its export reads that back with the same verified

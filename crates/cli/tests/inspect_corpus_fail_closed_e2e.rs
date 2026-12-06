@@ -3,8 +3,8 @@
 //! (#628), naming the file, and writes no zip.
 //!
 //! The command line reads the corpus from `CAMERATA_CORPUS_PATH`, so each case points it at a
-//! temp folder: a copy of the bundled corpus with one rule file broken, and a folder that does
-//! not exist. The run is floor only (no API key, so no model call and no spend), the same entry
+//! temp folder: a copy of the bundled corpus with one rule file broken, a folder that does not
+//! exist and a folder that exists but holds no rule file. The run is floor only (no API key, so no model call and no spend), the same entry
 //! point the other `inspect` e2e tests drive.
 
 use std::path::Path;
@@ -139,6 +139,24 @@ async fn the_command_line_export_refuses_a_missing_corpus_naming_the_folder() {
     let message = refusal_over(&corpus).await;
     assert!(
         message.contains(&format!("the rule corpus folder {}", corpus.display())),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_command_line_export_refuses_an_empty_corpus_folder_naming_it() {
+    let root = tempfile::tempdir().unwrap();
+    let corpus = root.path().join("principles");
+    std::fs::create_dir_all(corpus.join("universal")).unwrap();
+    std::fs::write(corpus.join("README.md"), "Not a rule.\n").unwrap();
+    let message = refusal_over(&corpus).await;
+    assert!(
+        message.contains(&format!(
+            "The rule corpus did not load in full when this inspection started: the rule corpus \
+             folder {} was missing or could not be parsed.",
+            corpus.display()
+        )),
         "{message}"
     );
 }

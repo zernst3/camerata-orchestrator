@@ -10,7 +10,7 @@
 //! the way an inspection does (the scan's own loader over a made-up corpus in a temp folder, its
 //! failures recorded on the report, the rules it did load kept as the snapshot) and hold each
 //! surface to a refusal that names the file. A corpus folder that does not exist at all is the
-//! second case on every surface.
+//! second case on every surface, and a folder that exists but holds no rule file is the third.
 //!
 //! No model call, no network, no spawned program.
 
@@ -35,12 +35,19 @@ enum Corpus {
     OneFileBroken,
     /// No corpus folder at all.
     Missing,
+    /// A corpus folder that exists but holds no rule file (a corpus path set to the wrong
+    /// folder): a note and an empty subfolder, nothing to load.
+    Empty,
 }
 
 /// A temp folder holding the corpus `kind` asks for, and the path the inspection loads.
 fn corpus(kind: Corpus) -> (tempfile::TempDir, std::path::PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("principles");
+    if let Corpus::Empty = kind {
+        std::fs::create_dir_all(dir.join("made-up")).unwrap();
+        std::fs::write(dir.join("README.md"), "Not a rule.\n").unwrap();
+    }
     if let Corpus::OneFileBroken = kind {
         std::fs::create_dir_all(dir.join("made-up")).unwrap();
         std::fs::write(
@@ -141,9 +148,27 @@ fn names(message: &str, kind: Corpus, corpus_dir: &std::path::Path) -> bool {
         Corpus::OneFileBroken => {
             message.contains(&corpus_dir.join(BROKEN_FILE).display().to_string())
         }
-        Corpus::Missing => message.contains(&corpus_dir.display().to_string()),
+        Corpus::Missing | Corpus::Empty => message.contains(&corpus_dir.display().to_string()),
     }
 }
+
+/// A refusal for a corpus that did not load in full is the refusal's own words: the remedy is to
+/// mend the corpus and inspect again, never to restore the rules (they are intact, only short) or
+/// to decide rows one at a time (the inspection can never be exported).
+fn says_only_its_own_remedy(message: &str) {
+    assert!(message.contains("run the inspection again"), "{message}");
+    assert!(!message.contains("Restore the rules"), "{message}");
+    assert!(!message.contains("one at a time"), "{message}");
+    assert!(!message.contains("could not be read"), "{message}");
+}
+
+/// The export routes, each as the app calls it: the two client exports and the operator's
+/// triage log.
+const EXPORT_ROUTES: [(&str, &str); 3] = [
+    ("POST", "product-export"),
+    ("POST", "audit-report"),
+    ("GET", "triage-log.csv"),
+];
 
 /// Export options for a made-up client, so the client name check is not what stops an export.
 fn client_options() -> camerata_server::report_export::ReportOptions {
@@ -206,12 +231,12 @@ async fn the_export_is_refused(kind: Corpus) {
     let (_root, dir) = corpus(kind);
     let fx = inspect(&dir).await;
     let app = router(fx.state.clone());
-    for route in ["product-export", "audit-report"] {
+    for (method, route) in EXPORT_ROUTES {
         let (status, body) = send(
             &app,
-            "POST",
+            method,
             &format!("/api/projects/{}/{route}", fx.project),
-            Some(serde_json::json!({})),
+            (method == "POST").then(|| serde_json::json!({})),
         )
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{route}: {body}");
@@ -232,6 +257,12 @@ async fn the_export_is_refused_when_one_rule_file_does_not_parse() {
 #[serial_test::serial(process_env)]
 async fn the_export_is_refused_when_the_corpus_is_missing() {
     the_export_is_refused(Corpus::Missing).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_export_is_refused_when_the_corpus_folder_is_empty() {
+    the_export_is_refused(Corpus::Empty).await;
 }
 
 // ── the release gate ──────────────────────────────────────────────────────────────────────────
@@ -276,6 +307,7 @@ async fn the_release_gate_is_refused(kind: Corpus) {
         .as_str()
         .unwrap_or_else(|| panic!("the gate names its corpus problem: {gate}"));
     assert!(names(problem, kind, &dir), "{problem}");
+    says_only_its_own_remedy(problem);
 }
 
 #[tokio::test]
@@ -288,6 +320,12 @@ async fn the_release_gate_is_refused_when_one_rule_file_does_not_parse() {
 #[serial_test::serial(process_env)]
 async fn the_release_gate_is_refused_when_the_corpus_is_missing() {
     the_release_gate_is_refused(Corpus::Missing).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_release_gate_is_refused_when_the_corpus_folder_is_empty() {
+    the_release_gate_is_refused(Corpus::Empty).await;
 }
 
 // ── the decision route ────────────────────────────────────────────────────────────────────────
@@ -304,8 +342,11 @@ async fn the_decision_route_is_refused(kind: Corpus) {
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "corpus_unavailable", "{body}");
     let message = body["message"].as_str().unwrap_or_default();
     assert!(names(message, kind, &dir), "{body}");
+    says_only_its_own_remedy(message);
+    assert!(message.ends_with(" Nothing was recorded."), "{message}");
     assert!(
         fx.state.decisions().list(&fx.project).is_empty(),
         "a refused group decision writes nothing"
@@ -322,6 +363,12 @@ async fn the_decision_route_is_refused_when_one_rule_file_does_not_parse() {
 #[serial_test::serial(process_env)]
 async fn the_decision_route_is_refused_when_the_corpus_is_missing() {
     the_decision_route_is_refused(Corpus::Missing).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_decision_route_is_refused_when_the_corpus_folder_is_empty() {
+    the_decision_route_is_refused(Corpus::Empty).await;
 }
 
 // ── a corpus that loaded in full is not refused (the control) ────────────────────────────────
@@ -363,12 +410,12 @@ async fn a_corpus_that_loaded_in_full_refuses_nothing() {
     }
 
     let app = router(fx.state.clone());
-    for route in ["product-export", "audit-report"] {
+    for (method, route) in EXPORT_ROUTES {
         let (_, body) = send(
             &app,
-            "POST",
+            method,
             &format!("/api/projects/{}/{route}", fx.project),
-            Some(serde_json::json!({})),
+            (method == "POST").then(|| serde_json::json!({})),
         )
         .await;
         assert_ne!(body["gate"], "rule_snapshot", "{route}: {body}");
@@ -545,5 +592,82 @@ fn either_ledger_mark_refuses_and_another_skip_does_not() {
             "the rule file of MADE-UP-RAN-1".to_string(),
             "the rule file of MADE-UP-SKIPPED-1".to_string(),
         ]
+    );
+}
+
+/// An existing folder with no rule file in it is recorded as the folder, like a missing one: a
+/// corpus path set to the wrong folder is the same mistake as a corpus path set to no folder.
+#[tokio::test]
+async fn an_empty_corpus_folder_is_recorded_as_the_folder() {
+    let (_root, empty) = corpus(Corpus::Empty);
+    let (rules, failures) = camerata_server::load_corpus_for_scan(&empty).await;
+    assert!(rules.is_some_and(|r| r.is_empty()));
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].rule_id, "RULE-CORPUS");
+    assert_eq!(failures[0].path, empty);
+    assert_eq!(
+        failures[0].error,
+        "the rule corpus folder holds no rule files"
+    );
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    camerata_server::record_corpus_load_failures(&mut report, &failures);
+    assert_eq!(
+        camerata_server::unloaded_rule_files(&report),
+        vec![format!("the rule corpus folder {}", empty.display())]
+    );
+}
+
+/// A corpus path that names a file, not a folder, cannot be walked: that is recorded as the
+/// folder too, whatever the file is called (a name ending in `.toml` included, which would
+/// otherwise read as a rule file).
+#[tokio::test]
+async fn a_corpus_path_that_is_a_file_is_recorded_as_the_folder() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["principles", "principles.toml"] {
+        let path = root.path().join(name);
+        std::fs::write(&path, "Not a folder.\n").unwrap();
+        let (_, failures) = camerata_server::load_corpus_for_scan(&path).await;
+        assert_eq!(failures.len(), 1, "{name}: {failures:?}");
+        assert_eq!(failures[0].rule_id, "RULE-CORPUS", "{name}");
+        let mut report = ScanReport::gated(&["acme/app".to_string()]);
+        camerata_server::record_corpus_load_failures(&mut report, &failures);
+        assert_eq!(
+            camerata_server::unloaded_rule_files(&report),
+            vec![format!("the rule corpus folder {}", path.display())],
+            "{name}"
+        );
+    }
+}
+
+/// The user guide states the refusal in its own words, with what to do, so an operator who meets
+/// it on the export, the export panel or a group decision can look it up.
+#[test]
+fn the_user_guide_states_the_refusal_and_what_to_do() {
+    let guide = include_str!("../../../docs/USER_GUIDE.md");
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.ledger.record_corpus_load_failure("MADE-UP-GUIDE-1");
+    let message = camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&report)
+        .unwrap_err()
+        .to_string();
+    let (opening, _) = message.split_once(':').unwrap();
+    let remedy = message.rsplit_once(". ").map(|(_, last)| last).unwrap();
+    for text in [opening, remedy] {
+        assert!(
+            guide.contains(text),
+            "USER_GUIDE.md must quote the refusal: {text:?}"
+        );
+    }
+    // Section 22 lists it in the export table, and says internal exports are refused too.
+    let export_table = guide
+        .split_once("### Export, files and settings")
+        .unwrap()
+        .1;
+    assert!(
+        export_table.contains(opening),
+        "the section 22 export table lists it"
+    );
+    assert!(
+        guide.contains("internal export is refused too"),
+        "the guide says an internal export is refused too"
     );
 }
