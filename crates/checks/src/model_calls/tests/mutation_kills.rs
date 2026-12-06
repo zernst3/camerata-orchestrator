@@ -714,3 +714,61 @@ fn a_name_defined_nowhere_in_the_file_says_so() {
         model_reason(&site)
     );
 }
+
+#[test]
+fn a_require_of_a_named_export_binds_the_client_class() {
+    let site = one(
+        "src/chat.js",
+        "const OpenAI = require('openai').OpenAI;\nconst client = new OpenAI();\nclient.chat.completions.create({ model: 'acme-chat-1', messages: [] });\n",
+    );
+    assert_eq!(provider(&site), Some("openai"));
+}
+
+#[test]
+fn an_options_object_without_a_model_names_none_and_a_spread_hides_it() {
+    let found = sites(&[(
+        "src/chat.ts",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nopenai.chat.completions.create({ messages: [] });\nopenai.chat.completions.create({ ...base, messages: [] });\n",
+    )]);
+    assert!(
+        model_reason(&found[0]).contains("names no model"),
+        "{found:#?}"
+    );
+    assert!(
+        model_reason(&found[1]).contains("built outside"),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn a_python_import_names_the_module_it_comes_from() {
+    let found = sites(&[(
+        "app/chat.py",
+        "from openai import OpenAI\nfrom acme_config.models import CHAT_MODEL\nimport DRAFT_MODEL\n\nclient = OpenAI()\nclient.chat.completions.create(model=CHAT_MODEL, messages=[])\nclient.chat.completions.create(model=DRAFT_MODEL, messages=[])\n",
+    )]);
+    assert!(
+        model_reason(&found[0]).contains("imported from `acme_config.models`;"),
+        "{}",
+        model_reason(&found[0])
+    );
+    assert!(
+        model_reason(&found[1]).contains("imported from `DRAFT_MODEL`;"),
+        "{}",
+        model_reason(&found[1])
+    );
+}
+
+#[test]
+fn other_python_locals_and_conditions_do_not_shadow_a_constant() {
+    let site = one(
+        "app/chat.py",
+        "from openai import OpenAI\n\nclient = OpenAI()\nMODEL = \"acme-chat-1\"\n\n\ndef reply(fallback):\n    messages = []\n    if MODEL or fallback:\n        return client.chat.completions.create(model=MODEL, messages=messages)\n",
+    );
+    assert_eq!(
+        site.model,
+        ModelId::FromConstant {
+            name: "MODEL".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+}
