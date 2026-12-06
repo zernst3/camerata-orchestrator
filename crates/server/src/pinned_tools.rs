@@ -55,6 +55,8 @@ mod integrity_tests;
 mod layer2_ruff_tests;
 #[cfg(test)]
 mod notices_tests;
+#[cfg(all(test, unix))]
+mod probe_deadline_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -340,8 +342,10 @@ impl ToolEnv {
 }
 
 /// The most the first start of a freshly installed program may take: the same cap the
-/// dependency scan's own osv-scanner process has.
-const FIRST_START_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+/// dependency scan's own osv-scanner process has. Longer than the steady-state
+/// [`camerata_checks::version_probe::VERSION_PROBE_DEADLINE`] because a first start may be slow
+/// for reasons a later one is not (a first-run security scan of the new binary, a cold cache).
+pub(crate) const FIRST_START_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Start a freshly installed program once with `--version` and the child `PATH`
 /// ([`ToolEnv::ensure_osv_scanner`]). `Err` when it does not start, exits non-zero or runs past
@@ -351,15 +355,27 @@ async fn first_start(
     path_env: &std::ffi::OsStr,
     tool: &'static str,
 ) -> Result<(), ProvisionError> {
-    let failed = |detail: String| ProvisionError::InstallFailed { tool, detail };
-    let run = tokio::process::Command::new(bin)
-        .arg("--version")
-        .env("PATH", path_env)
-        .kill_on_drop(true)
-        .output();
-    match tokio::time::timeout(FIRST_START_LIMIT, run).await {
-        Ok(Ok(out)) if out.status.success() => Ok(()),
-        Ok(Ok(out)) => Err(failed(format!(
+    first_start_within(bin, path_env, tool, FIRST_START_LIMIT).await
+}
+
+/// [`first_start`] with its deadline given, so a test need not wait the full one.
+async fn first_start_within(
+    bin: &Path,
+    path_env: &std::ffi::OsStr,
+    tool: &'static str,
+    deadline: std::time::Duration,
+) -> Result<(), ProvisionError> {
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.env("PATH", path_env);
+    let out = camerata_checks::version_probe::run_version_probe(cmd, tool, deadline)
+        .await
+        .map_err(|e| crate::tool_provisioning::probe_stop(tool, e))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(ProvisionError::InstallFailed {
+        tool,
+        detail: format!(
             "the installed {tool} answering --version exited with {}: {}",
             out.status,
             String::from_utf8_lossy(&out.stderr)
@@ -367,15 +383,8 @@ async fn first_start(
                 .chars()
                 .take(600)
                 .collect::<String>()
-        ))),
-        Ok(Err(e)) => Err(failed(format!(
-            "the installed {tool} could not be started: {e}"
-        ))),
-        Err(_) => Err(failed(format!(
-            "the installed {tool} did not answer --version within {} s",
-            FIRST_START_LIMIT.as_secs()
-        ))),
-    }
+        ),
+    })
 }
 
 /// Register the product's pinned ruff as the one the layer-2 Python check runs

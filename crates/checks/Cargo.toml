@@ -14,8 +14,9 @@ camerata-liveness = { path = "../liveness" }
 camerata-rules = { path = "../rules" }
 # The clone judge's input is redacted here, so it is safe whichever host assembled the files.
 camerata-secrets = { path = "../secrets" }
-# `io-util` for AsyncBufReadExt / BufReader in the streaming subprocess path.
-tokio = { workspace = true, features = ["io-util"] }
+# `io-util` for AsyncBufReadExt / BufReader in the streaming subprocess path; `time` for the
+# deadline on every tool `--version` probe (`version_probe`).
+tokio = { workspace = true, features = ["io-util", "time"] }
 anyhow.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
