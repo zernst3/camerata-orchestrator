@@ -472,3 +472,36 @@ fn a_python_client_of_another_imported_library_hides_a_model_shaped_call() {
         "from acme_courier import Courier\n\ncourier = Courier()\ncourier.messages.create(model=\"acme-template-1\", to=\"x\")\n",
     );
 }
+
+#[test]
+fn a_python_client_on_self_serves_the_other_methods() {
+    let site = one(
+        "app/assistant.py",
+        "from anthropic import Anthropic\n\n\nclass Assistant:\n    def __init__(self):\n        self.client = Anthropic()\n\n    def reply(self):\n        return self.client.messages.create(model=\"acme-sonnet-1\", max_tokens=5, messages=[])\n",
+    );
+    assert_eq!(site.library, "anthropic");
+    assert_eq!(provider(&site), Some("anthropic"));
+}
+
+#[test]
+fn a_python_method_on_an_sdk_module_that_is_no_client_is_not_a_call() {
+    none(
+        "app/chat.py",
+        "import mistralai\nfrom mistralai import models as mm\n\nmistralai.chat.complete(model=\"acme-small-1\", messages=[])\nmm.chat.complete(model=\"acme-small-1\", messages=[])\n",
+    );
+}
+
+#[test]
+fn a_python_class_attribute_resolves_with_its_path() {
+    let site = one(
+        "app/chat.py",
+        "from openai import OpenAI\n\n\nclass Settings:\n    CHAT_MODEL = \"acme-chat-1\"\n\n\nclient = OpenAI()\nclient.chat.completions.create(model=Settings.CHAT_MODEL, messages=[])\n",
+    );
+    assert_eq!(
+        site.model,
+        ModelId::FromConstant {
+            name: "Settings.CHAT_MODEL".into(),
+            value: "acme-chat-1".into()
+        }
+    );
+}
