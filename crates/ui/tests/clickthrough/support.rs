@@ -767,8 +767,7 @@ impl Stack {
         let proxy = Proxy::start(server_port, log.clone(), hold);
         let lv_log = File::create(logs.path().join("liveview.log")).expect("a log file");
         let lv_err = File::create(logs.path().join("liveview.err")).expect("a log file");
-        let mut liveview = Command::new(liveview_binary());
-        liveview.env("CAMERATA_OFFLINE", "1");
+        let mut liveview = camerata_test_env::offline_command(liveview_binary());
         match mount {
             Mount::Review => {
                 liveview.args(["liveview", "--project", &project, "--port", "0"]);
