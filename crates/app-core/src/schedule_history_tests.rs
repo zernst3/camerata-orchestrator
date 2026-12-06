@@ -91,7 +91,12 @@ fn the_transition_table_is_exactly_the_documented_one() {
             SlotState::Outcome(WaitingForReview),
             vec![outcome(SignedOff), outcome(Dismissed)],
         ),
-        (SlotState::Outcome(SignedOff), vec![outcome(Released)]),
+        // Signed off may be signed off again: a row changed after the sign-off is signed off
+        // anew (#501).
+        (
+            SlotState::Outcome(SignedOff),
+            vec![outcome(SignedOff), outcome(Released)],
+        ),
         (
             SlotState::Outcome(Paused),
             vec![outcome(Running), outcome(Skipped)],
@@ -112,10 +117,17 @@ fn the_transition_table_is_exactly_the_documented_one() {
             SlotState::Outcome(Interrupted),
             vec![outcome(Running), outcome(Skipped)],
         ),
+        // Not run keeps the slot open: the flow's Not run rows offer Run again and Skip this
+        // slot (#496, #502).
+        (
+            SlotState::Outcome(NotRun),
+            vec![outcome(Running), outcome(Skipped)],
+        ),
+        // Missed keeps the slot open: the flow's Missed item offers Dismiss, with a reason that
+        // goes to the history (#502).
+        (SlotState::Outcome(Missed), vec![outcome(Dismissed)]),
         (SlotState::Outcome(Released), vec![]),
         (SlotState::Outcome(NothingChanged), vec![]),
-        (SlotState::Outcome(NotRun), vec![]),
-        (SlotState::Outcome(Missed), vec![]),
         (SlotState::Outcome(Skipped), vec![]),
         (SlotState::Outcome(Dismissed), vec![]),
     ];
@@ -196,7 +208,11 @@ fn every_path_from_a_claim_reaches_exactly_one_closing_outcome() {
 
     const DEPTH: usize = 9;
     let mut paths = 0usize;
-    let mut stack: Vec<Vec<SlotState>> = vec![vec![SlotState::Claimed]];
+    // A slot starts with its claim or, when it passed with no check, with Missed.
+    let mut stack: Vec<Vec<SlotState>> = vec![
+        vec![SlotState::Claimed],
+        vec![SlotState::Outcome(Outcome::Missed)],
+    ];
     while let Some(path) = stack.pop() {
         let last = *path.last().unwrap();
         let closes = |s: &SlotState| matches!(s, SlotState::Outcome(o) if o.closes_the_slot());
@@ -232,16 +248,13 @@ fn every_path_from_a_claim_reaches_exactly_one_closing_outcome() {
 }
 
 #[test]
-fn the_closing_outcomes_are_the_documented_six() {
+fn the_closing_outcomes_are_the_documented_four() {
     use Outcome::*;
     let closing: Vec<Outcome> = Outcome::ALL
         .into_iter()
         .filter(|o| o.closes_the_slot())
         .collect();
-    assert_eq!(
-        closing,
-        vec![Released, NothingChanged, NotRun, Missed, Skipped, Dismissed]
-    );
+    assert_eq!(closing, vec![Released, NothingChanged, Skipped, Dismissed]);
     for o in Outcome::ALL {
         assert_eq!(
             o.closes_the_slot(),
@@ -329,6 +342,97 @@ fn a_line_that_does_not_follow_the_one_before_is_found() {
     );
     // Another slot's lines never count.
     assert_eq!(first_refusal(&bad, &month("2026-10")), None);
+}
+
+/// The lines the flow's buttons write follow the table: Run again and Skip this slot on a Not
+/// run row, Dismiss on a Missed item, and a second sign-off after a row changed (#271: #496,
+/// #501, #502). None of them is a line out of order.
+#[test]
+fn the_lines_the_flows_buttons_write_are_never_out_of_order() {
+    let run_again = month("2026-09");
+    let skipped = month("2026-10");
+    let dismissed = month("2026-08");
+    let re_signed = month("2026-11");
+    let history = vec![
+        line(&run_again, Event::Claimed, 1, None, "claimed"),
+        line(
+            &run_again,
+            outcome(Outcome::NotRun),
+            1,
+            None,
+            "Not run: the estimate is above the scheduled inspection spend limit.",
+        ),
+        line(
+            &run_again,
+            outcome(Outcome::Running),
+            2,
+            Some("r1"),
+            "run again",
+        ),
+        line(&skipped, Event::Claimed, 3, None, "claimed"),
+        line(
+            &skipped,
+            outcome(Outcome::NotRun),
+            3,
+            None,
+            "Not run: the clone has local changes.",
+        ),
+        line(
+            &skipped,
+            outcome(Outcome::Skipped),
+            4,
+            None,
+            "Skipped: the client paused work.",
+        ),
+        line(&dismissed, outcome(Outcome::Missed), 5, None, "missed"),
+        line(
+            &dismissed,
+            outcome(Outcome::Dismissed),
+            6,
+            None,
+            "Dismissed: the Mac was off on purpose.",
+        ),
+        line(&re_signed, Event::Claimed, 7, None, "claimed"),
+        line(
+            &re_signed,
+            outcome(Outcome::Running),
+            7,
+            Some("r2"),
+            "started",
+        ),
+        line(
+            &re_signed,
+            outcome(Outcome::WaitingForReview),
+            8,
+            Some("r2"),
+            "draft",
+        ),
+        line(
+            &re_signed,
+            outcome(Outcome::SignedOff),
+            9,
+            Some("r2"),
+            "signed",
+        ),
+        line(
+            &re_signed,
+            outcome(Outcome::SignedOff),
+            10,
+            Some("r2"),
+            "A row changed after the sign-off. Signed off again.",
+        ),
+        line(
+            &re_signed,
+            outcome(Outcome::Released),
+            11,
+            Some("r2"),
+            "released",
+        ),
+    ];
+    for slot in [&run_again, &skipped, &dismissed, &re_signed] {
+        assert_eq!(first_refusal(&history, slot), None, "{slot}");
+    }
+    assert!(rows(&history).iter().all(|r| r.refused.is_none()));
 }
 
 #[test]

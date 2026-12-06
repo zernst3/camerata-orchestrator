@@ -116,6 +116,46 @@ fn history_prints_the_rows_newest_first_with_their_outcomes_and_reasons() {
     );
 }
 
+/// "Released on" is the owner's local date, not the UTC one: a release on a US evening is the
+/// same day for the owner, though UTC has already moved to the next one. `TZ` is set on the child
+/// only, as a POSIX rule (US Eastern), so no time zone database is needed.
+#[test]
+fn released_on_is_the_local_date_of_the_release() {
+    let data = tempfile::tempdir().unwrap();
+    let dir = data.path().join("camerata").join("schedule-history");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lines = [
+        r#"{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-03T09:00:00Z","event":"claimed","reason":"Claimed by the hourly check."}"#,
+        r#"{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-03T09:02:00Z","run_id":"run-acme-evening-0903","event":"running","reason":"The scheduled run started."}"#,
+        r#"{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-03T11:20:00Z","run_id":"run-acme-evening-0903","event":"waiting_for_review","reason":"The run completed. Its draft is waiting for your review."}"#,
+        r#"{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-05T22:40:00Z","run_id":"run-acme-evening-0903","event":"signed_off","reason":"Signed off by the owner."}"#,
+        r#"{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-06T01:10:00Z","run_id":"run-acme-evening-0903","event":"released","reason":"Released through the normal export."}"#,
+    ];
+    std::fs::write(dir.join("acme-evening.jsonl"), lines.join("\n") + "\n").unwrap();
+    let out = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"))
+        .args(["schedule", "history", "acme-evening"])
+        .current_dir(data.path())
+        .env("CAMERATA_DATA_DIR", data.path())
+        .env("CAMERATA_STATE_DIR", data.path().join("state"))
+        .env("CAMERATA_NO_KEYCHAIN", "1")
+        .env("CAMERATA_OFFLINE", "1")
+        .env("TZ", "EST5EDT,M3.2.0,M11.1.0")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let row = stdout.lines().nth(2).unwrap_or_default();
+    assert!(row.contains("Released"), "{stdout}");
+    assert!(
+        row.trim_end().ends_with("2026-09-05"),
+        "released on the evening of 5 September in US Eastern time: {row}"
+    );
+}
+
 #[test]
 fn an_unknown_project_prints_the_empty_state() {
     let data = data_dir_with_fixture();

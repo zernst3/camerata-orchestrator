@@ -161,33 +161,19 @@ fn with_member(zip: &[u8], name: &str, bytes: &[u8]) -> Vec<u8> {
     writer.finish().expect("finish").into_inner()
 }
 
-/// THE PIN: with a history on disk for the same project and run, the released client zip holds
-/// no history file and no history line.
-#[tokio::test]
-async fn a_released_client_zip_holds_no_file_or_line_from_the_schedule_history() {
-    let data_dir = tempfile::tempdir().unwrap();
-    let store = ScheduleHistoryStore::at(data_dir.path().join("camerata").join(DIR_NAME));
-    for line in history() {
-        store.append(PROJECT, &line).await.unwrap();
-    }
-    let file = std::fs::read_to_string(store.file_for(PROJECT)).unwrap();
-    let lines: Vec<String> = file.lines().map(str::to_string).collect();
-    assert_eq!(lines.len(), history().len(), "the history is on disk");
-
-    let (zip, data_json) = released_client_zip();
-    let hits = history_hits(&zip, &data_json, &lines);
-    assert!(
-        hits.is_empty(),
-        "the client package carries the schedule history: {hits:?}"
-    );
+/// The made-up history as written to disk, for the scan to look for.
+struct Planted {
+    _data_dir: tempfile::TempDir,
+    /// The whole file.
+    file: Vec<u8>,
+    /// Each line of it.
+    lines: Vec<String>,
 }
 
-/// The control: the scan finds the history when it is in a zip, as a file or as one line inside
-/// another member, so the pin's silence above means something.
-#[tokio::test]
-async fn the_scan_finds_the_history_when_it_is_planted() {
+/// Write the made-up history for the pin's project.
+async fn plant_history() -> Planted {
     let data_dir = tempfile::tempdir().unwrap();
-    let store = ScheduleHistoryStore::at(data_dir.path().join(DIR_NAME));
+    let store = ScheduleHistoryStore::at(data_dir.path().join("camerata").join(DIR_NAME));
     for line in history() {
         store.append(PROJECT, &line).await.unwrap();
     }
@@ -196,14 +182,63 @@ async fn the_scan_finds_the_history_when_it_is_planted() {
         .lines()
         .map(str::to_string)
         .collect();
+    assert_eq!(lines.len(), history().len(), "the history is on disk");
+    Planted {
+        _data_dir: data_dir,
+        file,
+        lines,
+    }
+}
+
+/// THE PIN: with a history on disk for the same project and run, the released client zip holds
+/// no history file and no history line.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_released_client_zip_holds_no_file_or_line_from_the_schedule_history() {
+    let planted = plant_history().await;
+    let (zip, data_json) = released_client_zip();
+    let hits = history_hits(&zip, &data_json, &planted.lines);
+    assert!(
+        hits.is_empty(),
+        "the client package carries the schedule history: {hits:?}"
+    );
+}
+
+/// The regression the pin guards against, played out: a package that read the project's history
+/// the way production finds it (`ScheduleHistoryStore::in_data_dir`) and added it as a member. The
+/// pin's scan must see it, so the planted history must sit where production looks.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_pin_fails_when_the_package_reads_the_history_from_the_data_folder() {
+    let planted = plant_history().await;
+    let (zip, data_json) = released_client_zip();
+    let store = ScheduleHistoryStore::in_data_dir().expect("the data folder is known");
+    let read = tokio::fs::read(store.file_for(PROJECT))
+        .await
+        .unwrap_or_default();
+    let leaked = with_member(&zip, "appendix.txt", &read);
+    let hits = history_hits(&leaked, &data_json, &planted.lines);
+    assert!(
+        REASONS.iter().all(|r| hits.iter().any(|h| h.contains(r))),
+        "a package that reads the history from the data folder must fail the pin: {hits:?}"
+    );
+}
+
+/// The control: the scan finds the history when it is in a zip, as a file or as one line inside
+/// another member, so the pin's silence above means something.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_scan_finds_the_history_when_it_is_planted() {
+    let planted = plant_history().await;
+    let (file, lines) = (&planted.file, &planted.lines);
     let (zip, data_json) = released_client_zip();
 
     let as_file = with_member(
         &zip,
         &format!("{DIR_NAME}/{PROJECT}.{FILE_EXTENSION}"),
-        &file,
+        file,
     );
-    let hits = history_hits(&as_file, &data_json, &lines);
+    let hits = history_hits(&as_file, &data_json, lines);
     assert!(
         hits.iter().any(|h| h.starts_with("member name")),
         "{hits:?}"
@@ -216,13 +251,109 @@ async fn the_scan_finds_the_history_when_it_is_planted() {
         .find(|(n, _)| n.ends_with("README.txt"))
         .map(|(n, b)| (n.clone(), b.clone()))
         .expect("the package has a README");
-    let mut planted = readme.1.clone();
-    planted.extend_from_slice(b"\n");
-    planted.extend_from_slice(lines[2].as_bytes());
-    let as_line = with_member(&zip, &readme.0, &planted);
-    let hits = history_hits(&as_line, &data_json, &lines);
+    let mut planted_readme = readme.1.clone();
+    planted_readme.extend_from_slice(b"\n");
+    planted_readme.extend_from_slice(lines[2].as_bytes());
+    let as_line = with_member(&zip, &readme.0, &planted_readme);
+    let hits = history_hits(&as_line, &data_json, lines);
     assert!(hits.iter().any(|h| h.contains(&lines[2])), "{hits:?}");
 
-    let hits = history_hits(&zip, &format!("{data_json}{}", REASONS[3]), &lines);
+    let hits = history_hits(&zip, &format!("{data_json}{}", REASONS[3]), lines);
     assert_eq!(hits.len(), 1, "{hits:?}");
+}
+
+// ── Nothing that builds the package names the history ─────────────────────────────────────────
+
+/// This file, the one file under the package code allowed to name the history.
+const PIN_FILE: &str = "release_gate/schedule_history_zip_tests.rs";
+
+/// The names a reader of the history would use: the module, the store and the folder
+/// (`schedule-history`).
+const HISTORY_NAMES: [&str; 3] = ["schedule_history", "ScheduleHistoryStore", DIR_NAME];
+
+/// Every Rust file that builds or releases a client package: `release_gate.rs`,
+/// `report_export.rs` and everything under their folders, as (path from `src/`, text).
+fn package_sources() -> Vec<(String, String)> {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = Vec::new();
+    let mut folders = Vec::new();
+    for module in ["release_gate", "report_export"] {
+        let file = src.join(format!("{module}.rs"));
+        let text = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("{} cannot be read: {e}", file.display()));
+        found.push((format!("{module}.rs"), text));
+        folders.push(src.join(module));
+    }
+    while let Some(folder) = folders.pop() {
+        let entries = std::fs::read_dir(&folder)
+            .unwrap_or_else(|e| panic!("{} cannot be read: {e}", folder.display()));
+        for entry in entries {
+            let path = entry.expect("a folder entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("{} cannot be read: {e}", path.display()));
+                let relative = path
+                    .strip_prefix(&src)
+                    .expect("under src")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                found.push((relative, text));
+            }
+        }
+    }
+    found
+}
+
+/// Each (file, name) where a package source other than the pin names the history.
+fn history_named_in(sources: &[(String, String)]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|(path, _)| path != PIN_FILE)
+        .flat_map(|(path, text)| {
+            HISTORY_NAMES
+                .iter()
+                .filter(|name| text.contains(**name))
+                .map(move |name| format!("{path}: {name}"))
+        })
+        .collect()
+}
+
+/// THE SOURCE PIN: no file of `release_gate` or `report_export` names the schedule history, so
+/// the package cannot read it whichever way it would find the folder. The planted control below
+/// proves the scan reads those files and would see a name.
+#[test]
+fn nothing_that_builds_the_package_names_the_schedule_history() {
+    let sources = package_sources();
+    for must in ["release_gate.rs", "report_export.rs", PIN_FILE] {
+        assert!(
+            sources.iter().any(|(path, _)| path == must),
+            "the scan did not read {must}"
+        );
+    }
+    assert!(
+        sources.iter().any(|(p, _)| p.starts_with("report_export/")),
+        "the scan did not read report_export's folder"
+    );
+    let named = history_named_in(&sources);
+    assert!(
+        named.is_empty(),
+        "package code names the schedule history: {named:?}"
+    );
+
+    // The control: the pin's own file names the history and is left out; the same text anywhere
+    // else in the package code is found.
+    let pin_text = &sources.iter().find(|(p, _)| p == PIN_FILE).unwrap().1;
+    let mut planted = sources.clone();
+    planted.push(("report_export/planted.rs".to_string(), pin_text.clone()));
+    let named = history_named_in(&planted);
+    assert_eq!(
+        named.len(),
+        HISTORY_NAMES.len(),
+        "every name is found in a planted file: {named:?}"
+    );
+    assert!(named
+        .iter()
+        .all(|n| n.starts_with("report_export/planted.rs")));
 }
