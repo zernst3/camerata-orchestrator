@@ -1,0 +1,21 @@
+[package]
+name = "camerata-ai-detect"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+version = "0.0.0"
+
+[lints]
+workspace = true
+
+# Leaf crate: the deterministic AI detection of stack detection (#370, #723). Given one file's path
+# and text it returns the AI evidence the file holds (`ai_signals`). Pure: no file system, network,
+# clock, async runtime or other camerata crate, so a mutation run rebuilds this crate alone (seconds)
+# instead of the server. The server re-exports `AiSignal` and `AiSignalKind`, so the JSON shape of
+# `RepoStack::ai_signals` is the same.
+[dependencies]
+serde = { workspace = true }
+# `package.json`, `deno.json` and import maps are parsed as JSON.
+serde_json = { workspace = true }
+# `pyproject.toml` and `Cargo.toml` are parsed as TOML (the version the server uses).
+toml = "0.8"

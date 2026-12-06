@@ -1,0 +1,1160 @@
+//! `camerata-ai-detect`: deterministic AI detection for stack detection (#370, #723). Does this
+//! file show that the repo builds on a model API, and where?
+//!
+//! A leaf crate with no camerata dependency, no file system, network, clock or async runtime: it
+//! gets one file's path and text and returns the evidence in it. It is its own crate so that a
+//! mutation run rebuilds this code alone instead of the whole server (docs/MUTATION_TESTING.md).
+//! The server's stack detection (`camerata_server::onboard::detect_stack`) calls [`ai_signals`]
+//! for every file it reads, sets the `AI app` framework label (and so the `ai-app` domain) when a
+//! file gives any signal and keeps the signals in `RepoStack::ai_signals` for the "Found in" line
+//! of the inspection setup. The server re-exports [`AiSignal`] and [`AiSignalKind`].
+//!
+//! Three kinds of evidence count. Each piece of evidence is returned as an [`AiSignal`] (file,
+//! library and kind):
+//!
+//! 1. **A dependency file names an AI library** (#370): model SDKs, agent frameworks, vector
+//!    stores, Hugging Face libraries and the MCP SDKs. Names are matched exactly (or by a stated
+//!    prefix) after the file is parsed, never as substrings, so `openai-notes`, a keyword, a
+//!    comment and a `[source] name` do not arm it. Every dependency file named here reaches this
+//!    crate in a real inspection: the server's file reader admits `package.json`,
+//!    `requirements*.txt`, `pyproject.toml`, `Cargo.toml`, `pom.xml`, `build.gradle`,
+//!    `build.gradle.kts` and `deno.json`, and names the others (`Pipfile`, `go.mod`, `Gemfile`,
+//!    `build.sbt`, `deno.jsonc`, the .NET project files and `Directory.Packages.props`, which the
+//!    inspection does not read) in `ExtractedRepo::ai_detection_only`, which stack detection opens
+//!    for this crate alone (`detect_stack_with_ai_manifests`; never inspected, billed or counted).
+//!    [`is_dependency_file`] is how the reader knows which files those are.
+//! 2. **A Deno import names a model SDK** (#723): an `npm:`, `jsr:` or CDN URL specifier in
+//!    source, or in `deno.json` and import maps, where there is no `package.json` entry.
+//! 3. **Code calls a known model provider host** (#723): a string literal in source holds the host
+//!    of an API in the reviewed provider table. Comments and documentation never count.
+//!
+//! Every file counts, test files and fixtures included: a host in a test file and an AI library in
+//! a fixture's `package.json` both arm the family, because detection does not judge what a file is
+//! for (#370 does not exempt tests, and a false arm costs a few rules that find nothing). A
+//! lockfile never arms it, and a Gradle version catalog is not read.
+//!
+//! Nothing here reads a model, the network or the clock: the same file always gives the same
+//! answer. A model reached through a proxy host this crate cannot recognize is NOT detected; that
+//! gap belongs in the AI coverage statement.
+
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize};
+
+#[cfg(test)]
+mod tests;
+
+/// One piece of evidence that a repo builds on a model API, as stack detection found it. The
+/// inspection setup turns these into the "Found in" line under the `AI app` chip.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AiSignal {
+    /// The repo-relative path of the file the evidence is in.
+    pub file: String,
+    /// What the file names: the library for a dependency (`openai` or `dev.langchain4j`), the
+    /// import specifier without its version for an import (`npm:openai` or `esm.sh/openai`) or
+    /// the host for a provider call (`api.openai.com`).
+    pub library: String,
+    pub kind: AiSignalKind,
+}
+
+/// The kind of an [`AiSignal`]. The order of the variants is the order the signals are listed.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum AiSignalKind {
+    /// A runtime (or peer or optional) dependency in a dependency file.
+    Dependency,
+    /// A dependency only for development (`devDependencies`, `[dev-packages]`, a Python
+    /// dependency group or Poetry group, `[dev-dependencies]`). It arms the family all the same
+    /// (owner default, 2026-11-27); the line says so.
+    DevDependency,
+    /// An `npm:`, `jsr:`, CDN or `deno.land/x` import specifier in source or a Deno config.
+    DenoImport,
+    /// A string literal in source naming a host from the reviewed provider table.
+    ProviderHost,
+}
+
+/// One library (or specifier or host) found in a file, with its kind.
+type Found = (String, AiSignalKind);
+
+/// Every piece of AI evidence in the file at `path` (repo-relative). `file` is its basename and
+/// `lc` is `content` lowercased, which the server's stack detection already computed for its
+/// other detectors. Empty when the file shows no AI use. Signals come in the order the file gives
+/// them; the caller orders and deduplicates the whole repo's list.
+pub fn ai_signals(path: &str, file: &str, content: &str, lc: &str) -> Vec<AiSignal> {
+    let found = match dependency_parser(file) {
+        Some(parse) => parse(content, lc),
+        None => match source_syntax(path) {
+            Some(syntax) => source_file(content, lc, syntax),
+            None => Vec::new(),
+        },
+    };
+    found
+        .into_iter()
+        .map(|(library, kind)| AiSignal {
+            file: path.to_string(),
+            library,
+            kind,
+        })
+        .collect()
+}
+
+/// The parser of a dependency file: its text, then the text lowercased.
+type Parser = fn(&str, &str) -> Vec<Found>;
+
+/// The parser for the dependency file named `file` (a basename), or `None` for any other file.
+/// The one list of the dependency files this crate reads: the file reader asks it, through
+/// [`is_dependency_file`], which files to name for AI detection.
+fn dependency_parser(file: &str) -> Option<Parser> {
+    let parser: Parser = match file {
+        "package.json" => |c, _| package_json(c),
+        "Pipfile" => |c, _| pipfile(c),
+        "pyproject.toml" => |c, _| pyproject(c),
+        "go.mod" => |c, _| go_mod(c),
+        "Cargo.toml" => |c, _| cargo_toml(c),
+        "pom.xml" => |_, lc| pom_xml(lc),
+        "build.gradle" | "build.gradle.kts" | "build.sbt" => |c, _| gradle(c),
+        "Gemfile" => |c, _| gemfile(c),
+        "Directory.Packages.props" => |c, _| dotnet_project(c),
+        "deno.json" | "deno.jsonc" | "import_map.json" | "import-map.json" => |c, _| deno_config(c),
+        _ if file.starts_with("requirements") && file.ends_with(".txt") => |c, _| requirements(c),
+        _ if file.ends_with(".csproj")
+            || file.ends_with(".fsproj")
+            || file.ends_with(".vbproj") =>
+        {
+            |c, _| dotnet_project(c)
+        }
+        _ => return None,
+    };
+    Some(parser)
+}
+
+/// Whether `file` (a basename) is a dependency file this crate parses.
+pub fn is_dependency_file(file: &str) -> bool {
+    dependency_parser(file).is_some()
+}
+
+// ── The reviewed lists ──────────────────────────────────────────────────────────────────────
+
+/// npm package names (exact). The same list serves `npm:`/`jsr:`/CDN specifiers in Deno code.
+pub(crate) const NPM_EXACT: &[&str] = &[
+    // Model SDKs.
+    "openai",
+    "@anthropic-ai/sdk",
+    "ai", // the Vercel AI SDK
+    "@google/generative-ai",
+    "@google/genai",
+    "@mistralai/mistralai",
+    // Agent frameworks.
+    "langchain",
+    "llamaindex",
+    // Vector stores.
+    "@pinecone-database/pinecone",
+    "chromadb",
+    "pgvector",
+    "weaviate-client",
+    "weaviate-ts-client",
+    "@qdrant/js-client-rest",
+    // Hugging Face.
+    "@xenova/transformers",
+    // Model Context Protocol.
+    "@modelcontextprotocol/sdk",
+];
+
+/// npm scopes whose every package counts.
+pub(crate) const NPM_SCOPES: &[&str] = &["@langchain/", "@huggingface/"];
+
+/// JSR package names (exact) that differ from the npm name of the same SDK. A `jsr:` specifier
+/// arms when its name is here or is a scoped name from the npm lists (JSR names are always
+/// scoped; the SDKs that publish to both under one scope, such as `@anthropic-ai/sdk` and the
+/// `@langchain/` packages, keep the npm name).
+pub(crate) const JSR_PACKAGES: &[&str] = &[
+    // OpenAI's official Deno and JSR package (the npm package is `openai`).
+    "@openai/openai",
+];
+
+/// Python distribution names, normalized (lowercase, `-` for `_` and `.`), exact.
+pub(crate) const PYTHON_EXACT: &[&str] = &[
+    "openai",
+    "anthropic",
+    "google-generativeai",
+    "google-genai",
+    "mistralai",
+    "langchain",
+    "llama-index",
+    "crewai",
+    "autogen",
+    "pyautogen",
+    "autogen-agentchat",
+    "pinecone",
+    "pinecone-client",
+    "pgvector",
+    "chromadb",
+    "weaviate-client",
+    "qdrant-client",
+    "transformers",
+    "mcp",
+];
+
+/// Python name prefixes: `langchain-openai`, `llama-index-core`, `autogen-ext` and the like.
+pub(crate) const PYTHON_PREFIXES: &[&str] = &["langchain-", "llama-index-", "autogen-"];
+
+/// Go module paths. A require line arms when its path equals one of these or sits below it.
+pub(crate) const GO_MODULES: &[&str] = &[
+    "github.com/openai/openai-go",
+    "github.com/sashabaranov/go-openai",
+    "github.com/anthropics/anthropic-sdk-go",
+    "github.com/google/generative-ai-go",
+    "google.golang.org/genai",
+    "github.com/tmc/langchaingo",
+    "github.com/pinecone-io/go-pinecone",
+    "github.com/pgvector/pgvector-go",
+    "github.com/weaviate/weaviate-go-client",
+    "github.com/qdrant/go-client",
+    "github.com/modelcontextprotocol/go-sdk",
+    "github.com/mark3labs/mcp-go",
+];
+
+/// Cargo crate names (exact, with `_` read as `-`).
+pub(crate) const CRATES: &[&str] = &[
+    "async-openai",
+    "openai-api-rs",
+    "anthropic",
+    "misanthropy",
+    "genai",
+    "rig-core",
+    "langchain-rust",
+    "llm-chain",
+    "ollama-rs",
+    "qdrant-client",
+    "pgvector",
+    "pinecone-sdk",
+    "rmcp",
+    "hf-hub",
+    "candle-transformers",
+];
+
+/// JVM coordinates: `(groupId, artifactId prefix)`. An empty artifact prefix means the whole
+/// group counts.
+pub(crate) const JVM_COORDINATES: &[(&str, &str)] = &[
+    ("com.openai", ""),
+    ("com.anthropic", ""),
+    ("dev.langchain4j", ""),
+    ("org.springframework.ai", ""),
+    ("io.modelcontextprotocol.sdk", ""),
+    ("com.google.genai", ""),
+    ("com.google.cloud", "google-cloud-vertexai"),
+    ("com.theokanning.openai-gpt3-java", ""),
+    ("io.pinecone", ""),
+    ("io.weaviate", ""),
+    ("io.qdrant", ""),
+    ("com.pgvector", ""),
+];
+
+/// NuGet package ids (lowercase). A reference arms when its id equals one of these or sits
+/// below it (`microsoft.semantickernel.connectors.openai` is below `microsoft.semantickernel`).
+pub(crate) const NUGET_PACKAGES: &[&str] = &[
+    "openai",
+    "azure.ai.openai",
+    "anthropic",
+    "anthropic.sdk",
+    "betalgo.openai",
+    "mistral.sdk",
+    "mscc.generativeai",
+    "microsoft.semantickernel",
+    "microsoft.extensions.ai",
+    "langchain",
+    "modelcontextprotocol",
+    "pinecone.client",
+    "qdrant.client",
+    "pgvector",
+    "weaviate.client",
+];
+
+/// RubyGems names (exact).
+pub(crate) const GEMS: &[&str] = &[
+    "ruby-openai",
+    "openai",
+    "anthropic",
+    "langchainrb",
+    "ruby_llm",
+    "pinecone",
+    "qdrant-ruby",
+    "weaviate-ruby",
+    "mcp",
+    "gemini-ai",
+    "informers",
+    "chroma-db",
+];
+
+// ── Dependency files ────────────────────────────────────────────────────────────────────────
+
+fn npm_name_is_ai(name: &str) -> bool {
+    NPM_EXACT.contains(&name) || NPM_SCOPES.iter().any(|scope| name.starts_with(scope))
+}
+
+/// `package.json`: a key of `dependencies`, `devDependencies`, `peerDependencies` or
+/// `optionalDependencies`, or an `npm:` alias value there. Parsed as JSON, so a package name,
+/// keyword, script or description never counts. Only `devDependencies` is a dev dependency.
+fn package_json(content: &str) -> Vec<Found> {
+    let Ok(root) =
+        serde_json::from_str::<serde_json::Value>(content.trim_start_matches('\u{feff}'))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (section, kind) in [
+        ("dependencies", AiSignalKind::Dependency),
+        ("devDependencies", AiSignalKind::DevDependency),
+        ("peerDependencies", AiSignalKind::Dependency),
+        ("optionalDependencies", AiSignalKind::Dependency),
+    ] {
+        let Some(deps) = root.get(section).and_then(serde_json::Value::as_object) else {
+            continue;
+        };
+        for (name, spec) in deps {
+            if npm_name_is_ai(name) {
+                out.push((name.clone(), kind));
+            } else if let Some(import) = spec.as_str().and_then(ai_import) {
+                out.push((import.package, kind));
+            }
+        }
+    }
+    out
+}
+
+/// The distribution name at the start of a requirement string (`openai[extra]>=1; marker`),
+/// normalized per PEP 503.
+fn python_requirement_name(requirement: &str) -> String {
+    let requirement = requirement.trim();
+    let end = requirement
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+        .unwrap_or(requirement.len());
+    // `name @ https://...` is a direct reference with a real name. An option line (`-r x.txt`)
+    // or an empty line gives a "name" no list holds, so it needs no case of its own.
+    requirement[..end]
+        .to_ascii_lowercase()
+        .replace(['_', '.'], "-")
+}
+
+fn python_name_is_ai(normalized: &str) -> bool {
+    PYTHON_EXACT.contains(&normalized) || PYTHON_PREFIXES.iter().any(|p| normalized.starts_with(p))
+}
+
+/// The normalized name of an AI requirement, or `None`.
+fn python_ai_requirement(requirement: &str) -> Option<String> {
+    Some(python_requirement_name(requirement)).filter(|n| python_name_is_ai(n))
+}
+
+/// `requirements*.txt`: one requirement per line; `#` starts a comment, option lines start `-`.
+fn requirements(content: &str) -> Vec<Found> {
+    content
+        .lines()
+        .filter_map(|line| {
+            // Everything from the first `#` on is a comment.
+            let end = line.bytes().position(|b| b == b'#').unwrap_or(line.len());
+            python_ai_requirement(&line[..end])
+        })
+        .map(|name| (name, AiSignalKind::Dependency))
+        .collect()
+}
+
+/// `Pipfile`: a key under `[packages]` or (a dev dependency) `[dev-packages]`.
+fn pipfile(content: &str) -> Vec<Found> {
+    let mut section = None;
+    let mut out = Vec::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            section = match line {
+                "[packages]" => Some(AiSignalKind::Dependency),
+                "[dev-packages]" => Some(AiSignalKind::DevDependency),
+                _ => None,
+            };
+            continue;
+        }
+        let Some(kind) = section else {
+            continue;
+        };
+        if let Some((key, _)) = line.split_once('=') {
+            if let Some(name) = python_ai_requirement(key.trim().trim_matches('"')) {
+                out.push((name, kind));
+            }
+        }
+    }
+    out
+}
+
+/// `pyproject.toml`: `[project] dependencies` and `[project.optional-dependencies]` (runtime
+/// extras), and as dev dependencies `[dependency-groups]`, `[tool.uv] dev-dependencies`, Poetry's
+/// legacy `dev-dependencies` and its `group.*` tables. Poetry's main `dependencies` table is
+/// runtime.
+fn pyproject(content: &str) -> Vec<Found> {
+    let Ok(root) = content.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut requirement_array = |value: Option<&toml::Value>, kind: AiSignalKind| {
+        let items = value.and_then(toml::Value::as_array).into_iter().flatten();
+        for name in items
+            .filter_map(toml::Value::as_str)
+            .filter_map(python_ai_requirement)
+        {
+            out.push((name, kind));
+        }
+    };
+    let tables = |value: Option<&toml::Value>| -> Vec<toml::Value> {
+        value
+            .and_then(toml::Value::as_table)
+            .map(|t| t.values().cloned().collect())
+            .unwrap_or_default()
+    };
+    let project = root.get("project");
+    let tool = root.get("tool");
+    requirement_array(
+        project.and_then(|p| p.get("dependencies")),
+        AiSignalKind::Dependency,
+    );
+    for extra in tables(project.and_then(|p| p.get("optional-dependencies"))) {
+        requirement_array(Some(&extra), AiSignalKind::Dependency);
+    }
+    for group in tables(root.get("dependency-groups")) {
+        requirement_array(Some(&group), AiSignalKind::DevDependency);
+    }
+    requirement_array(
+        tool.and_then(|t| t.get("uv"))
+            .and_then(|u| u.get("dev-dependencies")),
+        AiSignalKind::DevDependency,
+    );
+    let poetry = tool.and_then(|t| t.get("poetry"));
+    let mut poetry_tables = vec![(
+        poetry.and_then(|p| p.get("dependencies")).cloned(),
+        AiSignalKind::Dependency,
+    )];
+    poetry_tables.push((
+        poetry.and_then(|p| p.get("dev-dependencies")).cloned(),
+        AiSignalKind::DevDependency,
+    ));
+    for group in tables(poetry.and_then(|p| p.get("group"))) {
+        poetry_tables.push((
+            group.get("dependencies").cloned(),
+            AiSignalKind::DevDependency,
+        ));
+    }
+    for (table, kind) in poetry_tables {
+        let keys = table
+            .as_ref()
+            .and_then(toml::Value::as_table)
+            .map(|t| t.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        for name in keys.iter().filter_map(|k| python_ai_requirement(k)) {
+            out.push((name, kind));
+        }
+    }
+    out
+}
+
+/// `go.mod`: a direct `require` (single line or block). Comments and `// indirect` lines
+/// (transitive, not a choice this repo made) do not count.
+fn go_mod(content: &str) -> Vec<Found> {
+    let mut in_block = false;
+    let mut out = Vec::new();
+    for raw in content.lines() {
+        let line = raw.trim();
+        let entry = if in_block {
+            if line.starts_with(')') {
+                in_block = false;
+                continue;
+            }
+            line
+        } else if let Some(rest) = line.strip_prefix("require") {
+            let rest = rest.trim();
+            if rest.starts_with('(') {
+                in_block = true;
+                continue;
+            }
+            rest
+        } else {
+            continue;
+        };
+        if let Some(module) = go_ai_require(entry) {
+            out.push((module, AiSignalKind::Dependency));
+        }
+    }
+    out
+}
+
+/// The module path of a require entry that names an AI module, or `None`.
+fn go_ai_require(entry: &str) -> Option<String> {
+    // A commented-out line needs no case: its first word is `//`, which names no module.
+    if entry.contains("// indirect") {
+        return None;
+    }
+    let path = entry.split_whitespace().next().unwrap_or("");
+    GO_MODULES
+        .iter()
+        .any(|module| {
+            path == *module
+                || path
+                    .strip_prefix(module)
+                    .is_some_and(|r| r.starts_with('/'))
+        })
+        .then(|| path.to_string())
+}
+
+/// `Cargo.toml`: a crate under any `dependencies` table (normal, dev, build, workspace and
+/// target-specific), by its key or its `package = "..."` rename. `dev-dependencies` are dev
+/// dependencies; build dependencies are not.
+fn cargo_toml(content: &str) -> Vec<Found> {
+    let Ok(root) = content.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    fn crate_is_ai(name: &str) -> bool {
+        let name = name.to_ascii_lowercase().replace('_', "-");
+        CRATES.contains(&name.as_str())
+    }
+    fn table(table: Option<&toml::Value>, kind: AiSignalKind, out: &mut Vec<Found>) {
+        let Some(table) = table.and_then(toml::Value::as_table) else {
+            return;
+        };
+        for (key, spec) in table {
+            let renamed = spec.get("package").and_then(toml::Value::as_str);
+            if crate_is_ai(key) {
+                out.push((key.clone(), kind));
+            } else if let Some(package) = renamed.filter(|p| crate_is_ai(p)) {
+                out.push((package.to_string(), kind));
+            }
+        }
+    }
+    fn sections(parent: &toml::Table, out: &mut Vec<Found>) {
+        table(parent.get("dependencies"), AiSignalKind::Dependency, out);
+        table(
+            parent.get("dev-dependencies"),
+            AiSignalKind::DevDependency,
+            out,
+        );
+        table(
+            parent.get("build-dependencies"),
+            AiSignalKind::Dependency,
+            out,
+        );
+    }
+    let mut out = Vec::new();
+    sections(&root, &mut out);
+    table(
+        root.get("workspace").and_then(|w| w.get("dependencies")),
+        AiSignalKind::Dependency,
+        &mut out,
+    );
+    if let Some(targets) = root.get("target").and_then(toml::Value::as_table) {
+        for target in targets.values().filter_map(toml::Value::as_table) {
+            sections(target, &mut out);
+        }
+    }
+    out
+}
+
+/// Remove `<!-- ... -->` comments (an unclosed one removes the rest).
+fn strip_xml_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find("-->") {
+            Some(end) => rest = &rest[start + end + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// How a JVM coordinate from [`JVM_COORDINATES`] is shown: the group, or `group:artifact` when
+/// the row names an artifact prefix.
+fn jvm_coordinate((group, artifact): &(&str, &str)) -> String {
+    if artifact.is_empty() {
+        (*group).to_string()
+    } else {
+        format!("{group}:{artifact}")
+    }
+}
+
+/// `pom.xml` (`lc` is the lowercased file): a `<groupId>` (and, where the table names one, an
+/// `<artifactId>` prefix) from [`JVM_COORDINATES`], outside comments.
+fn pom_xml(lc: &str) -> Vec<Found> {
+    let compact: String = strip_xml_comments(lc)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    JVM_COORDINATES
+        .iter()
+        .filter(|(group, artifact)| {
+            let needle = if artifact.is_empty() {
+                format!("<groupid>{group}</groupid>")
+            } else {
+                format!("<groupid>{group}</groupid><artifactid>{artifact}")
+            };
+            compact.contains(&needle)
+        })
+        .map(|row| (jvm_coordinate(row), AiSignalKind::Dependency))
+        .collect()
+}
+
+/// Gradle (Groovy and Kotlin) and sbt: a quoted `group:artifact` coordinate (sbt: `"group" %`)
+/// outside whole-line `//` comments and `/* */` blocks. Gradle version catalogs
+/// (`gradle/libs.versions.toml`) are not read.
+fn gradle(content: &str) -> Vec<Found> {
+    let mut text = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(start) = rest.find("/*") {
+        text.push_str(&rest[..start]);
+        match rest[start..].find("*/") {
+            Some(end) => rest = &rest[start + end + 2..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    text.push_str(rest);
+    let code: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_ascii_lowercase();
+    JVM_COORDINATES
+        .iter()
+        .filter(|(group, artifact)| {
+            ['"', '\''].iter().any(|q| {
+                code.contains(&format!("{q}{group}:{artifact}"))
+                    || (artifact.is_empty() && code.contains(&format!("{q}{group}{q} %")))
+            })
+        })
+        .map(|row| (jvm_coordinate(row), AiSignalKind::Dependency))
+        .collect()
+}
+
+/// `.csproj`, `.fsproj`, `.vbproj` and `Directory.Packages.props`: a `PackageReference` or
+/// `PackageVersion` whose id is in [`NUGET_PACKAGES`] (matched without case, shown as written).
+fn dotnet_project(content: &str) -> Vec<Found> {
+    // Lowercasing ASCII keeps every byte offset, so a match in `lc` slices `text` at the same
+    // place and the id is shown with its own case.
+    let text = strip_xml_comments(content);
+    let lc = text.to_ascii_lowercase();
+    let mut out = Vec::new();
+    for tag in ["<packagereference", "<packageversion"] {
+        for (at, _) in lc.match_indices(tag) {
+            let end = lc[at..].find('>').map_or(lc.len(), |i| at + i);
+            for attr in ["include=\"", "update=\""] {
+                let Some(i) = lc[at..end].find(attr) else {
+                    continue;
+                };
+                let start = at + i + attr.len();
+                let stop = lc[start..end].find('"').map_or(end, |j| start + j);
+                let id = &lc[start..stop];
+                if NUGET_PACKAGES
+                    .iter()
+                    .any(|p| id == *p || id.strip_prefix(p).is_some_and(|r| r.starts_with('.')))
+                {
+                    out.push((text[start..stop].to_string(), AiSignalKind::Dependency));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `Gemfile`: a `gem "name"` line, outside `#` comments.
+fn gemfile(content: &str) -> Vec<Found> {
+    content
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim().strip_prefix("gem")?.trim_start();
+            let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let rest = &rest[1..];
+            let name = &rest[..rest.find(quote)?];
+            GEMS.contains(&name)
+                .then(|| (name.to_string(), AiSignalKind::Dependency))
+        })
+        .collect()
+}
+
+// ── Deno imports (#723) ─────────────────────────────────────────────────────────────────────
+
+/// The package name of an npm-style path (`openai@4.0.0/x`, `@anthropic-ai/sdk@0.3`): the scope
+/// and name, without version or sub-path.
+fn package_of(path: &str) -> &str {
+    let path = path.trim_start_matches('/');
+    let name_end = |from: usize| {
+        path[from..]
+            .find(['@', '/'])
+            .map_or(path.len(), |i| from + i)
+    };
+    if path.starts_with('@') {
+        match path.find('/') {
+            Some(slash) => &path[..name_end(slash + 1)],
+            None => path,
+        }
+    } else {
+        &path[..name_end(0)]
+    }
+}
+
+/// CDNs that serve npm packages by URL, as the URL prefix before the package name.
+pub(crate) const NPM_CDNS: &[&str] = &[
+    "https://esm.sh/",
+    "https://cdn.esm.sh/",
+    "https://cdn.skypack.dev/",
+    "https://unpkg.com/",
+    "https://cdn.jsdelivr.net/npm/",
+    "https://ga.jspm.io/npm:",
+];
+
+/// An import specifier that names an AI library.
+struct AiImport {
+    /// The specifier as the "Found in" line shows it: scheme or CDN and package, no version
+    /// (`npm:openai`, `jsr:@openai/openai`, `esm.sh/openai`, `deno.land/x/openai`).
+    shown: String,
+    /// The package name alone (`openai`).
+    package: String,
+}
+
+/// Whether a `jsr:` package name is an AI SDK: a JSR-only name, or a scoped npm-list name.
+fn jsr_name_is_ai(name: &str) -> bool {
+    JSR_PACKAGES.contains(&name) || (name.starts_with('@') && npm_name_is_ai(name))
+}
+
+/// The AI library an import specifier (`npm:openai@4`, `jsr:@scope/name`, a CDN or
+/// `deno.land/x` URL) names, or `None` when it names none.
+fn ai_import(spec: &str) -> Option<AiImport> {
+    let spec = spec.trim();
+    let found = |prefix: &str, package: &str, is_ai: bool| {
+        is_ai.then(|| AiImport {
+            shown: format!("{prefix}{package}"),
+            package: package.to_string(),
+        })
+    };
+    if let Some(rest) = spec.strip_prefix("npm:") {
+        let package = package_of(rest);
+        return found("npm:", package, npm_name_is_ai(package));
+    }
+    if let Some(rest) = spec.strip_prefix("jsr:") {
+        let package = package_of(rest);
+        return found("jsr:", package, jsr_name_is_ai(package));
+    }
+    if let Some(rest) = spec.strip_prefix("https://deno.land/x/") {
+        // `ai` is a different project on deno.land; only the unambiguous names count there.
+        let package = package_of(rest);
+        return found(
+            "deno.land/x/",
+            package,
+            package != "ai" && npm_name_is_ai(package),
+        );
+    }
+    for cdn in NPM_CDNS {
+        if let Some(mut rest) = spec.strip_prefix(cdn) {
+            rest = rest.trim_start_matches('*');
+            // esm.sh pins its build with a leading `/v135/` or `/stable/` segment.
+            if let Some((first, after)) = rest.split_once('/') {
+                let is_build = first == "stable"
+                    || (first.len() > 1
+                        && first.starts_with('v')
+                        && first[1..].bytes().all(|b| b.is_ascii_digit()));
+                if is_build {
+                    rest = after.trim_start_matches('*');
+                }
+            }
+            let package = package_of(rest);
+            let shown_cdn = cdn.trim_start_matches("https://");
+            return found(shown_cdn, package, npm_name_is_ai(package));
+        }
+    }
+    None
+}
+
+/// `deno.json`, `deno.jsonc` and import maps: any string value that is an AI specifier. Read
+/// with the comment-aware lexer, because Deno allows comments in `deno.jsonc`.
+fn deno_config(content: &str) -> Vec<Found> {
+    string_literals(content, JSONC)
+        .iter()
+        .filter_map(|s| ai_import(s))
+        .map(|import| (import.shown, AiSignalKind::DenoImport))
+        .collect()
+}
+
+// ── Source files: Deno imports and provider hosts (#723) ────────────────────────────────────
+
+/// The comment and string rules of a language, enough to find string literals without reading
+/// comments.
+#[derive(Clone, Copy)]
+struct Syntax {
+    /// Line comment openers.
+    line_comments: &'static [&'static str],
+    /// `/* ... */` block comments.
+    block_comments: bool,
+    /// Whether `'` opens a string (JavaScript, Python, Ruby, PHP, Dart) or is a character
+    /// literal or a lifetime (Rust, Go, Java, C#, Kotlin, C and C++).
+    single_quote_strings: bool,
+    /// Whether `"""` and `'''` open a block that is skipped (Python docstrings and prompts).
+    triple_quote_blocks: bool,
+}
+
+const C_LIKE_SINGLE: Syntax = Syntax {
+    line_comments: &["//"],
+    block_comments: true,
+    single_quote_strings: true,
+    triple_quote_blocks: false,
+};
+const C_LIKE_CHAR: Syntax = Syntax {
+    line_comments: &["//"],
+    block_comments: true,
+    single_quote_strings: false,
+    triple_quote_blocks: false,
+};
+const PHP: Syntax = Syntax {
+    line_comments: &["//", "#"],
+    block_comments: true,
+    single_quote_strings: true,
+    triple_quote_blocks: false,
+};
+const HASH: Syntax = Syntax {
+    line_comments: &["#"],
+    block_comments: false,
+    single_quote_strings: true,
+    triple_quote_blocks: true,
+};
+const JSONC: Syntax = Syntax {
+    line_comments: &["//"],
+    block_comments: true,
+    single_quote_strings: false,
+    triple_quote_blocks: false,
+};
+
+/// The source languages whose string literals are searched, by file extension. Shell scripts,
+/// notebooks, YAML and `.env` files are not (see the module docs).
+fn source_syntax(path: &str) -> Option<Syntax> {
+    let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" | "dart" => C_LIKE_SINGLE,
+        "go" | "rs" | "java" | "kt" | "cs" | "swift" | "c" | "cpp" | "h" => C_LIKE_CHAR,
+        "php" => PHP,
+        "py" | "rb" => HASH,
+        _ => return None,
+    })
+}
+
+/// The index of the first `needle` in `bytes` at or after `from`.
+fn find_bytes(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    bytes
+        .get(from..)?
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|at| from + at)
+}
+
+/// Every string literal in `src`, with comments removed. Strings end at an unescaped closing
+/// quote, or at a newline for `"` and `'` (an unterminated string must not swallow the file);
+/// a backtick string may span lines. Works on bytes: every delimiter is ASCII, so each slice cuts
+/// on a character boundary, and a multi-byte character can never be split.
+fn string_literals(src: &str, syntax: Syntax) -> Vec<String> {
+    let bytes = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if syntax.block_comments && bytes[i..].starts_with(b"/*") {
+            i = find_bytes(bytes, i + 2, b"*/").map_or(bytes.len(), |end| end + 2);
+            continue;
+        }
+        if syntax
+            .line_comments
+            .iter()
+            .any(|opener| bytes[i..].starts_with(opener.as_bytes()))
+        {
+            i = find_bytes(bytes, i, b"\n").unwrap_or(bytes.len());
+            continue;
+        }
+        if syntax.triple_quote_blocks
+            && (c == b'"' || c == b'\'')
+            && bytes[i..].starts_with(&[c, c, c])
+        {
+            i = find_bytes(bytes, i + 3, &[c, c, c]).map_or(bytes.len(), |end| end + 3);
+            continue;
+        }
+        match c {
+            b'"' | b'`' => i = take_string(src, i, c, &mut out),
+            b'\'' if syntax.single_quote_strings => i = take_string(src, i, c, &mut out),
+            b'\'' => {
+                // A character literal (`'x'`, `'\n'`) or a lifetime (`'a`): never a URL, so skip it
+                // without letting a stray quote open a string.
+                // An escaped one closes at most 11 bytes on: Rust's `'\u{10FFFF}'` and C's
+                // `'\U0001F600'` are the longest. The search starts past the escaped character, so
+                // `'\''` closes on its real closing quote, not on the quote it escapes.
+                i = if bytes.get(i + 1) == Some(&b'\\') {
+                    find_bytes(bytes, i + 3, b"'")
+                        .filter(|end| *end <= i + 11)
+                        .map_or(i + 1, |end| end + 1)
+                } else if bytes.get(i + 2) == Some(&b'\'') {
+                    i + 3
+                } else {
+                    i + 1
+                };
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// Read one string starting at the opening quote `at`; push its content and return the index
+/// after it.
+fn take_string(src: &str, at: usize, quote: u8, out: &mut Vec<String>) -> usize {
+    let bytes = src.as_bytes();
+    let mut j = at + 1;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'\\' => j += 2,
+            b if b == quote => break,
+            b'\n' if quote != b'`' => break,
+            _ => j += 1,
+        }
+    }
+    let end = j.min(bytes.len());
+    out.push(String::from_utf8_lossy(&bytes[at + 1..end]).into_owned());
+    (end + 1).min(bytes.len())
+}
+
+/// How a [`PROVIDER_HOSTS`] needle must sit in a string to count.
+#[derive(Clone, Copy)]
+pub(crate) enum HostMatch {
+    /// The whole host (a path after it is fine): `api.openai.com`.
+    Exact,
+    /// One or more labels, then this suffix: `my-resource` + `.openai.azure.com`.
+    Suffix,
+    /// This prefix, a region, then the second needle: `bedrock-runtime.` `.amazonaws.com`.
+    Between(&'static str),
+}
+
+/// Model provider API hosts: the reviewed table. Each row names the provider's own API
+/// documentation as its source. A host here means a string literal naming it is a call site for
+/// a model API. A provider reached only through a proxy host is not in this table and is not
+/// detected.
+pub(crate) const PROVIDER_HOSTS: &[(&str, HostMatch, &str)] = &[
+    (
+        "api.openai.com",
+        HostMatch::Exact,
+        "https://platform.openai.com/docs/api-reference",
+    ),
+    (
+        "api.anthropic.com",
+        HostMatch::Exact,
+        "https://docs.anthropic.com/en/api/getting-started",
+    ),
+    (
+        "generativelanguage.googleapis.com",
+        HostMatch::Exact,
+        "https://ai.google.dev/api",
+    ),
+    (
+        "api.mistral.ai",
+        HostMatch::Exact,
+        "https://docs.mistral.ai/api/",
+    ),
+    (
+        "api.cohere.com",
+        HostMatch::Exact,
+        "https://docs.cohere.com/reference/about",
+    ),
+    (
+        "api.cohere.ai",
+        HostMatch::Exact,
+        "https://docs.cohere.com/reference/about",
+    ),
+    (
+        "api.groq.com",
+        HostMatch::Exact,
+        "https://console.groq.com/docs/api-reference",
+    ),
+    (
+        "api.together.xyz",
+        HostMatch::Exact,
+        "https://docs.together.ai/reference",
+    ),
+    (
+        "api.together.ai",
+        HostMatch::Exact,
+        "https://docs.together.ai/reference",
+    ),
+    (
+        "api.perplexity.ai",
+        HostMatch::Exact,
+        "https://docs.perplexity.ai",
+    ),
+    (
+        "api.deepseek.com",
+        HostMatch::Exact,
+        "https://api-docs.deepseek.com",
+    ),
+    ("api.x.ai", HostMatch::Exact, "https://docs.x.ai"),
+    (
+        "api.fireworks.ai",
+        HostMatch::Exact,
+        "https://docs.fireworks.ai/api-reference",
+    ),
+    (
+        "api.cerebras.ai",
+        HostMatch::Exact,
+        "https://inference-docs.cerebras.ai",
+    ),
+    (
+        "api.deepinfra.com",
+        HostMatch::Exact,
+        "https://deepinfra.com/docs",
+    ),
+    ("api.ai21.com", HostMatch::Exact, "https://docs.ai21.com"),
+    (
+        "api.voyageai.com",
+        HostMatch::Exact,
+        "https://docs.voyageai.com",
+    ),
+    (
+        "api.jina.ai",
+        HostMatch::Exact,
+        "https://jina.ai/embeddings",
+    ),
+    (
+        "api.replicate.com",
+        HostMatch::Exact,
+        "https://replicate.com/docs/reference/http",
+    ),
+    (
+        "openrouter.ai/api",
+        HostMatch::Exact,
+        "https://openrouter.ai/docs/api-reference/overview",
+    ),
+    (
+        "api-inference.huggingface.co",
+        HostMatch::Exact,
+        "https://huggingface.co/docs/api-inference",
+    ),
+    (
+        "router.huggingface.co",
+        HostMatch::Exact,
+        "https://huggingface.co/docs/inference-providers",
+    ),
+    (
+        ".openai.azure.com",
+        HostMatch::Suffix,
+        "https://learn.microsoft.com/azure/ai-services/openai/reference",
+    ),
+    // Vertex AI: regional hosts join the region with a hyphen (`us-central1-aiplatform...`); the
+    // global endpoint has none.
+    (
+        "-aiplatform.googleapis.com",
+        HostMatch::Suffix,
+        "https://cloud.google.com/vertex-ai/docs/reference/rest",
+    ),
+    (
+        "aiplatform.googleapis.com",
+        HostMatch::Exact,
+        "https://cloud.google.com/vertex-ai/docs/reference/rest",
+    ),
+    (
+        "bedrock-runtime.",
+        HostMatch::Between(".amazonaws.com"),
+        "https://docs.aws.amazon.com/bedrock/latest/APIReference/welcome.html",
+    ),
+];
+
+fn is_host_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-'
+}
+
+/// Whether the host text ends cleanly at `end`: no further host label or word character follows.
+fn host_ends_at(text: &[u8], end: usize) -> bool {
+    match text.get(end) {
+        None => true,
+        Some(b'.') => !text.get(end + 1).is_some_and(|b| b.is_ascii_alphanumeric()),
+        Some(b) => !is_host_char(*b),
+    }
+}
+
+/// The provider host the lowercased string `s` holds as a whole host, as written there
+/// (`api.openai.com`, `my-resource.openai.azure.com`,
+/// `bedrock-runtime.us-east-1.amazonaws.com`), or `None`.
+fn provider_host(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    PROVIDER_HOSTS.iter().find_map(|(needle, kind, _source)| {
+        s.match_indices(needle).find_map(|(at, _)| {
+            let before = at.checked_sub(1).map(|i| bytes[i]);
+            let after = at + needle.len();
+            let span = match kind {
+                HostMatch::Exact => (!before.is_some_and(|b| is_host_char(b) || b == b'.')
+                    && host_ends_at(bytes, after))
+                .then_some((at, after)),
+                HostMatch::Suffix => {
+                    // The labels before the suffix are part of the host the code calls.
+                    let start = bytes[..at]
+                        .iter()
+                        .rposition(|b| !(is_host_char(*b) || *b == b'.'))
+                        .map_or(0, |i| i + 1);
+                    (before.is_some_and(is_host_char) && host_ends_at(bytes, after))
+                        .then_some((start, after))
+                }
+                HostMatch::Between(tail) => {
+                    if before.is_some_and(|b| is_host_char(b) || b == b'.') {
+                        None
+                    } else {
+                        s[after..]
+                            .find(tail)
+                            .filter(|gap| s[after..after + gap].bytes().all(is_host_char))
+                            .map(|gap| after + gap + tail.len())
+                            .filter(|end| host_ends_at(bytes, *end))
+                            .map(|end| (at, end))
+                    }
+                }
+            };
+            span.map(|(start, end)| s[start..end].to_string())
+        })
+    })
+}
+
+/// Words that must appear in a source file before it is worth lexing: a provider host or a Deno
+/// specifier scheme or CDN. Keeps the scan off the vast majority of files.
+fn worth_lexing(lc: &str) -> bool {
+    const SPECIFIER_HINTS: &[&str] = &[
+        "npm:",
+        "jsr:",
+        "esm.sh",
+        "skypack.dev",
+        "unpkg.com",
+        "jsdelivr.net",
+        "jspm.io",
+        "deno.land/x",
+    ];
+    SPECIFIER_HINTS.iter().any(|h| lc.contains(h))
+        || PROVIDER_HOSTS
+            .iter()
+            .any(|(needle, _, _)| lc.contains(needle))
+}
+
+/// A source file arms when a string literal (never a comment) is an AI specifier or holds a
+/// provider host. One signal per distinct specifier or host.
+fn source_file(content: &str, lc: &str, syntax: Syntax) -> Vec<Found> {
+    if !worth_lexing(lc) {
+        return Vec::new();
+    }
+    let mut out: Vec<Found> = Vec::new();
+    for literal in string_literals(content, syntax) {
+        if let Some(import) = ai_import(&literal) {
+            out.push((import.shown, AiSignalKind::DenoImport));
+        }
+        if let Some(host) = provider_host(&literal.to_ascii_lowercase()) {
+            out.push((host, AiSignalKind::ProviderHost));
+        }
+    }
+    out
+}
