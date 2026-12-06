@@ -1015,8 +1015,16 @@ pub fn liveness_of(run_dir: &Path) -> Liveness {
     let Some(lock) = read_json::<LockFile>(&path) else {
         return Liveness::Stale;
     };
+    liveness_from_content(&lock, chrono::Utc::now())
+}
+
+/// The fallback when the lock cannot be probed, judged at `now` from the file's content alone: the
+/// holder is live when its process still exists and its heartbeat is at most
+/// [`STALE_HEARTBEAT_SECS`] old; anything else (an old or unreadable heartbeat, a gone process)
+/// is stale.
+fn liveness_from_content(lock: &LockFile, now: chrono::DateTime<chrono::Utc>) -> Liveness {
     let fresh = chrono::DateTime::parse_from_rfc3339(&lock.heartbeat_at)
-        .map(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds())
+        .map(|t| (now - t.with_timezone(&chrono::Utc)).num_seconds())
         .map(|age| age <= STALE_HEARTBEAT_SECS)
         .unwrap_or(false);
     if fresh && pid_is_alive(lock.pid) {

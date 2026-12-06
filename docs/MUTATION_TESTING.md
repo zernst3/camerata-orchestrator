@@ -12,6 +12,7 @@ tests would not catch a real bug.
 | camerata-rules | 2026-10-28 | 64 survivors | `crates/rules/tests/mutation_kills.rs` kills the real ones |
 | camerata-secrets | 2026-10-28 | survivors in `detect.rs` and `firebase.rs` (count not recorded) | `crates/secrets/src/tests/` detector_edges.rs, firebase_spans.rs, twin_boundaries.rs and json_walk.rs |
 | governed-run push guard (#415) | 2026-12-04 | `governed_push.rs` plus the two run push steps (`publish_implementation`, `publish_resolution`): 4 caught, 2 unviable, 0 missed | cargo-mutants 27.1.0 generates only whole-function mutants here; the two engagement checks inside `governed_run_push` were removed by hand for the failing-first run, and nine tests failed. The run's name filter also matched two `DriverControls` field mutants in `execute_dev_implement_run` that this change does not touch; the filtered tests do not cover them |
+| run store lock order (#644) | 2026-12-06 | `run_store.rs`, the changed functions only (`--re` on `liveness_of`, `lock_file_is_empty`, `RunLock`, `lock_saved_run`, `load_record`, `load_record_bytes`, `no_saved_run`, `dir_of`, `RunStore::open_with`, `open_locked`, `restore_run_json_as_opened_on_drop`, `record_as_opened`, `record_release_from_app`, `check_resume_as`, `open_for_resume`, `open_for_rerun`, `prune_runs_in`): 52 mutants, 32 caught, 2 missed, 0 timeouts, 18 unviable. After the fix for the two misses, a rerun of `liveness_of` and the new `liveness_from_content`: 8 mutants, 4 caught, 0 missed, 4 unviable. Nothing left missed | cargo-mutants 27.1.0, `--in-place --test-tool nextest --cargo-arg=--lib`, the run store, run import and cockpit resume tests of `camerata-server`, about 90 minutes. Both misses were in the fallback for a lock that cannot be probed (heartbeat age and process check), which no test reached; it is now `liveness_from_content` and `run_store/tests/lock_order.rs` kills both. Unviable: a `Default::default()` for a type with none and `+` or `/` between two times |
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
@@ -47,6 +48,22 @@ tests for the bracket matcher's comment, string, division and nesting handling.
 `twin_boundaries.rs` kills the `twins.rs` survivors (word and identifier boundaries of the
 public-twin rules, each negative case paired with a positive control) and `json_walk.rs` kills the
 `json.rs` survivors (redacted key counts and the JSON path format).
+
+## Run store lock order (#644)
+
+The first run missed two mutants, both in `liveness_of`'s fallback for a lock the operating system
+cannot probe: `<=` becoming `>` on the heartbeat age, and `&&` becoming `||` between "the
+heartbeat is fresh" and "the process exists". Every test machine can probe the lock, so no test
+reached the fallback. It is now `liveness_from_content`, which takes the time to judge at, and
+`the_unprobed_fallback_judges_the_heartbeat_age_and_the_process` checks a heartbeat exactly at the
+limit (live), one second past it (stale), an unreadable one (stale) and a fresh heartbeat from a
+process that is gone (stale). The rerun misses nothing.
+
+Two existing recheck tests (`a_held_run_whose_final_write_failed_stays_held` and
+`an_export_refusal_is_written_with_the_run_record_in_one_write_and_a_failed_write_is_reported`)
+were left out of the run's test filter: they make the run folder read-only to force a failed
+write, which a root user (the container the run was made in) is not refused, so they fail there
+on the base branch too and cargo-mutants refuses a failing baseline.
 
 ## How to run
 

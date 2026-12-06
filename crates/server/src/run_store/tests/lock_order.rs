@@ -185,6 +185,50 @@ fn a_taker_that_locks_while_a_reader_looks_reads_as_live() {
     assert_eq!(liveness_of(&dir), Liveness::None);
 }
 
+/// The fallback when the lock cannot be probed (judged from the file alone, unchanged by #644): a
+/// heartbeat exactly at the limit is fresh, one second past it is stale, and a fresh heartbeat
+/// from a process that is gone is stale.
+#[test]
+fn the_unprobed_fallback_judges_the_heartbeat_age_and_the_process() {
+    let now = chrono::Utc::now();
+    let at = |age: i64| (now - chrono::Duration::seconds(age)).to_rfc3339();
+    let lock = |pid: u32, heartbeat_at: String| LockFile {
+        pid,
+        started_at: at(600),
+        heartbeat_at,
+    };
+    let me = std::process::id();
+    assert_eq!(
+        liveness_from_content(&lock(me, at(STALE_HEARTBEAT_SECS)), now),
+        Liveness::Live,
+        "a heartbeat exactly at the limit is fresh"
+    );
+    assert_eq!(
+        liveness_from_content(&lock(me, at(STALE_HEARTBEAT_SECS + 1)), now),
+        Liveness::Stale,
+        "one second past the limit is stale"
+    );
+    assert_eq!(
+        liveness_from_content(&lock(me, "not a time".to_string()), now),
+        Liveness::Stale,
+        "an unreadable heartbeat is stale"
+    );
+    let gone = {
+        let mut child = camerata_test_env::offline_command("sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    };
+    assert_eq!(
+        liveness_from_content(&lock(gone, at(0)), now),
+        Liveness::Stale,
+        "a fresh heartbeat from a process that is gone is stale"
+    );
+}
+
 /// The cleanup takes a run only under its lock: a worker that opens the run between the cleanup's
 /// look at it and its delete keeps the run.
 #[test]
