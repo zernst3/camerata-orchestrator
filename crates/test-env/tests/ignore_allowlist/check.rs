@@ -60,9 +60,9 @@ pub fn check_tree(root: &Path, list_text: &str, label: &str) -> Outcome {
     let mut ignores = Vec::new();
     for (rel, scanned) in scans {
         ignores.push((rel.clone(), scanned.ignores));
-        declarations.push((rel, scanned.path_mods));
+        declarations.push((rel, scanned.path_mods, scanned.child_mods));
     }
-    let modules = ModuleIndex::new(&declarations);
+    let modules = ModuleIndex::new(root, &declarations);
 
     // (file, test) -> the first ignore attribute on it.
     let mut found: BTreeMap<(String, String), Found> = BTreeMap::new();

@@ -14,11 +14,11 @@
 //! An outer attribute belongs to the `fn` that follows it directly, after other attributes and
 //! qualifiers (`pub`, `async`, `unsafe`, `const`, `extern`). An ignore with anything else
 //! between it and a `fn` (a macro argument, a `mod`, a `struct`) has no name, and neither has a
-//! test fn whose attribute is a macro meta-variable (`#[$m] fn $n()`), which may be an ignore
-//! passed in by the caller. The check refuses both: a test it cannot name cannot have a row.
+//! test fn whose attribute is a macro meta-variable (`#[$m] fn $n()`, also repeated as
+//! `$(#[$m])* #[test] fn $n()`), which may be an ignore passed in by the caller. The check refuses both: a test it cannot name cannot have a row.
 //!
-//! The scan also records each inline `mod name { ... }` around an ignore and each
-//! `#[path = "..."] mod name;` declaration, so the check can work out a test's full path.
+//! The scan also records each inline `mod name { ... }` around an ignore and each `mod name;`
+//! declaration, with or without `#[path = "..."]`, so the check can work out a test's full path.
 
 /// One ignore attribute.
 pub struct Ignore {
@@ -46,6 +46,8 @@ use crate::tokenize::{tokenize, Kind, Token};
 pub struct Scan {
     pub ignores: Vec<Ignore>,
     pub path_mods: Vec<PathMod>,
+    /// Each plain `mod name;` (no `#[path]`): the inline modules around it, then its name.
+    pub child_mods: Vec<Vec<String>>,
 }
 
 fn is(token: Option<&Token>, kind: &Kind) -> bool {
@@ -67,6 +69,7 @@ pub fn scan(text: &str) -> Scan {
     let mut out = Scan {
         ignores: Vec::new(),
         path_mods: Vec::new(),
+        child_mods: Vec::new(),
     };
     // Inline modules open around the current token: (name, brace depth inside it).
     let mut mods: Vec<(String, usize)> = Vec::new();
@@ -80,6 +83,16 @@ pub fn scan(text: &str) -> Scan {
                 if ident(i.checked_sub(2).and_then(|k| tokens.get(k)), "mod") {
                     if let Some(Kind::Ident(name)) = tokens.get(i - 1).map(|t| &t.kind) {
                         mods.push((name.clone(), depth));
+                    }
+                }
+            }
+            Kind::Ident(word) if word == "mod" && is(tokens.get(i + 2), &Kind::Punct(';')) => {
+                if let Some(Kind::Ident(name)) = tokens.get(i + 1).map(|t| &t.kind) {
+                    let mut module: Vec<String> = mods.iter().map(|(m, _)| m.clone()).collect();
+                    module.push(name.clone());
+                    // A `#[path]` declaration of this module was recorded by its attribute.
+                    if !out.path_mods.iter().any(|p| p.module == module) {
+                        out.child_mods.push(module);
                     }
                 }
             }
@@ -128,7 +141,7 @@ fn attribute(
         }
         // `#[$m]` on a test fn made by a macro: the caller may pass `ignore` in.
         if matches!(body, [dollar, Token { kind: Kind::Ident(_), .. }] if dollar.kind == Kind::Punct('$'))
-            && fn_follows(&tokens[close + 1..]).is_some()
+            && macro_fn_follows(&tokens[close + 1..])
         {
             out.ignores.push(Ignore {
                 name: None,
@@ -248,11 +261,31 @@ fn fn_follows(rest: &[Token]) -> Option<Option<String>> {
     })
 }
 
+/// True when a `fn` follows `rest` inside a macro body, past other attributes, qualifiers and
+/// the repetition punctuation `$( ... )*` around them.
+fn macro_fn_follows(rest: &[Token]) -> bool {
+    let mut j = 0;
+    loop {
+        j += skip_qualifiers(&rest[j.min(rest.len())..]);
+        match rest.get(j).map(|t| &t.kind) {
+            Some(Kind::Punct('$' | '(' | ')' | '*' | '+' | '?' | ',')) => j += 1,
+            Some(Kind::Ident(word)) => return word == "fn",
+            _ => return false,
+        }
+    }
+}
+
 /// The fn whose body an inner attribute at `hash` opens: the attribute must come right after
 /// the body's `{` (or after other inner attributes), and the fn is the nearest `fn` before it.
 fn enclosing_fn(tokens: &[Token], hash: usize) -> Option<String> {
     let before = hash.checked_sub(1).and_then(|k| tokens.get(k));
     if !is(before, &Kind::Punct('{')) && !is(before, &Kind::Punct(']')) {
+        return None;
+    }
+    // `mod name { #![...] }`: the attribute is the module's, not a fn's.
+    if is(before, &Kind::Punct('{'))
+        && ident(hash.checked_sub(3).and_then(|k| tokens.get(k)), "mod")
+    {
         return None;
     }
     let at = tokens[..hash]

@@ -11,21 +11,39 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// The files that a `#[path]` declaration loads: file -> (declaring file, module path the
-/// declaration gives it below the declaring file's own).
+/// The files that a module declaration loads: file -> (declaring file, module path the
+/// declaration gives it below the declaring file's own). Both `#[path = "..."] mod name;` and
+/// a plain `mod name;` are read, so a child of a file loaded through `#[path]` gets its real
+/// path; a file no declaration reaches falls back to its place in the crate.
 pub struct ModuleIndex {
     declared: BTreeMap<String, (String, Vec<String>)>,
 }
 
+/// One file's module declarations: (file, its `#[path]` declarations, its plain `mod name;`
+/// declarations).
+pub type Declarations = (String, Vec<PathMod>, Vec<Vec<String>>);
+
 impl ModuleIndex {
-    /// Builds the index from each file's declarations; files are paths relative to the root.
-    pub fn new(declarations: &[(String, Vec<PathMod>)]) -> Self {
+    /// Builds the index; files are paths relative to `root`.
+    pub fn new(root: &Path, declarations: &[Declarations]) -> Self {
         let mut declared = BTreeMap::new();
-        for (file, mods) in declarations {
+        for (file, path_mods, _) in declarations {
             let folder = Path::new(file).parent().unwrap_or(Path::new(""));
-            for m in mods {
+            for m in path_mods {
                 let target = normalize(&folder.join(&m.path));
                 declared.insert(target, (file.clone(), m.module.clone()));
+            }
+        }
+        let path_loaded: Vec<String> = declared.keys().cloned().collect();
+        for (file, _, children) in declarations {
+            let base = child_base(root, file, path_loaded.contains(file));
+            for module in children {
+                let stem = base.join(module.join("/"));
+                for candidate in [stem.with_extension("rs"), stem.join("mod.rs")] {
+                    declared
+                        .entry(normalize(&candidate))
+                        .or_insert_with(|| (file.clone(), module.clone()));
+                }
             }
         }
         ModuleIndex { declared }
@@ -73,6 +91,32 @@ pub fn target_of(root: &Path, file: &str) -> Option<Target> {
         None
     };
     Some(Target { package, selector })
+}
+
+/// The folder a file's plain `mod name;` children live in: its own folder for `mod.rs`, a crate
+/// or target root and a file loaded through `#[path]` (checked with rustc), else a folder named
+/// after the file.
+fn child_base(root: &Path, file: &str, path_loaded: bool) -> PathBuf {
+    let path = Path::new(file);
+    let folder = path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let inner = match owning_package(root, file) {
+        Some((crate_dir, _)) => inner_path(file, &crate_dir),
+        None => file.to_string(),
+    };
+    let parts: Vec<&str> = inner.split('/').collect();
+    let target_root = matches!(
+        parts.as_slice(),
+        ["tests" | "benches" | "examples", _] | ["src", "bin", _] | ["build.rs"]
+    );
+    if path_loaded || target_root || ["mod.rs", "lib.rs", "main.rs"].contains(&name.as_str()) {
+        folder
+    } else {
+        folder.join(name.trim_end_matches(".rs"))
+    }
 }
 
 /// The module path from the file's place in its crate alone.

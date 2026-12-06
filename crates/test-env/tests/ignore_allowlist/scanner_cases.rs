@@ -289,3 +289,27 @@ fn a_linked_folder_is_refused_by_name() {
     .unwrap();
     assert_refuses(&fx.check(""), &["crates/a/linked", "linked folder"]);
 }
+
+// ---- Round 2. ----
+
+#[test]
+fn a_repeated_meta_variable_attribute_on_a_macro_test_fn_is_refused() {
+    let fx = Fixture::new("metarepeat");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "macro_rules! t {\n    ($($m:meta),* ; $n:ident) => {\n        $(#[$m])*\n        #[test]\n        fn $n() {}\n    };\n}\nt!(ignore; slow);\n",
+    );
+    assert_refuses(&fx.check(""), &["crates/a/src/lib.rs", "line 3", "macro"]);
+}
+
+#[test]
+fn an_inner_ignore_on_a_module_is_not_pinned_on_a_fn() {
+    let fx = Fixture::new("innermod");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "#[test]\nfn before() {}\nmod m {\n    #![cfg_attr(x, ignore)]\n}\n",
+    );
+    let outcome = fx.check("");
+    assert_refuses(&outcome, &["line 4", "cannot be tied"]);
+    assert!(!all(&outcome).contains("before"), "{}", all(&outcome));
+}

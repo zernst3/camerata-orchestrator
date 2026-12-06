@@ -362,3 +362,41 @@ fn two_ignored_tests_with_one_name_in_one_file_are_refused() {
         &["crates/a/src/lib.rs", "a::t", "b::t", "rename one"],
     );
 }
+
+// ---- Round 2. ----
+
+#[test]
+fn a_gate_step_that_lists_or_skips_instead_of_running_is_refused() {
+    let fx = Fixture::new("norun");
+    fx.file("crates/a/tests/slow.rs", SLOW);
+    for step in [
+        "gate step big-run: cargo test --no-run -p pkg-a --test slow -- --ignored --exact a_slow_correct_test\n",
+        "gate step big-run: cargo test -p pkg-a --test slow -- --ignored --list --exact a_slow_correct_test\n",
+        "gate step big-run: cargo test -p pkg-a --test slow -- --ignored --exact a_slow_correct_test --skip a_slow_correct_test\n",
+    ] {
+        assert_refuses(
+            &fx.check(&format!("{SLOW_ROW}{step}")),
+            &["allow.txt line 2", "big-run", "runs no test"],
+        );
+    }
+}
+
+#[test]
+fn a_child_module_of_a_path_loaded_file_gets_its_real_path() {
+    let fx = Fixture::new("pathchild");
+    fx.file(
+        "crates/a/src/x.rs",
+        "#[cfg(test)]\n#[path = \"x/foo_tests.rs\"]\nmod tests;\n",
+    );
+    // A file loaded through #[path] looks for its child modules beside it, as mod.rs does
+    // (checked with rustc).
+    fx.file("crates/a/src/x/foo_tests.rs", "mod sub;\n");
+    fx.file(
+        "crates/a/src/x/sub.rs",
+        "#[test]\n#[ignore]\nfn in_sub() {}\n",
+    );
+    let row = "crates/a/src/x/sub.rs::in_sub  # wall time (gate step s): slow\n";
+    assert_passes(&fx.check(&format!(
+        "{row}gate step s: cargo test -p pkg-a --lib -- --ignored --exact x::tests::sub::in_sub\n"
+    )));
+}

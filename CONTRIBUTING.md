@@ -48,7 +48,7 @@ crates/x/tests/big.rs::measures_throughput  # perf: what the harness measures or
 
 Wall time is for a correctness test that is ignored only because it is slow. Its row names the
 step of the full gate that runs it, and a `gate step` line on the same list gives that step's
-command: one `cargo test` with no shell operator, naming the package, the test target,
+command: one `cargo test` with no shell operator and no `--no-run`, `--list` or `--skip`, naming the package, the test target,
 `--ignored` and `--exact` with the test's full path inside its target (cargo passes a filter that
 matches nothing, so a near miss would run no test and pass):
 

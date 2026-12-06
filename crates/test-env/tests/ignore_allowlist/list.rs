@@ -111,6 +111,18 @@ pub fn parse(text: &str, label: &str) -> Allowlist {
                         ));
                         continue;
                     }
+                    if command.split_whitespace().any(|w| {
+                        ["--no-run", "--list", "--skip"]
+                            .iter()
+                            .any(|f| w == *f || w.starts_with(&format!("{f}=")))
+                    }) {
+                        list.refusals.push(format!(
+                            "{label} line {line}: the gate step {} runs no test with --no-run, \
+                             --list or --skip in its command; drop the flag: {command}",
+                            name.trim()
+                        ));
+                        continue;
+                    }
                     list.steps.push(Step {
                         line,
                         name: name.trim().to_string(),
