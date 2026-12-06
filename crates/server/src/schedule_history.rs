@@ -22,8 +22,8 @@
 //!
 //! [`outcome_of_run`] turns a saved run into the outcome the history records. It decides nothing
 //! about completeness itself: it reads the run's state ([`RunRecord::state`]) and the client
-//! export's complete-run check ([`crate::report_export::require_complete_run`]) with the ledger's
-//! stop flags behind it, and a run any of them calls partial maps to a partial outcome. A partial
+//! export's complete-run check ([`crate::report_export::require_complete_run`]), whose refusal
+//! carries the ledger's stop flags, and a run either calls partial maps to a partial outcome. A partial
 //! run can never map to a complete outcome ([`Outcome::is_complete`]).
 
 use std::path::{Path, PathBuf};
@@ -48,7 +48,10 @@ pub const FILE_EXTENSION: &str = "jsonl";
 pub enum HistoryError {
     /// The per-user data folder could not be worked out.
     NoDataDir,
-    Io { path: PathBuf, error: std::io::Error },
+    Io {
+        path: PathBuf,
+        error: std::io::Error,
+    },
     /// A line could not be written as JSON (it holds nothing that can fail, so this is a bug).
     Encode(serde_json::Error),
 }
@@ -124,28 +127,107 @@ impl ScheduleHistoryStore {
 
     /// The file of `project_id`.
     pub fn file_for(&self, project_id: &str) -> PathBuf {
-        let _ = project_id;
-        todo!("file_for")
+        self.dir.join(format!(
+            "{}.{FILE_EXTENSION}",
+            crate::inspections::file_stem(project_id)
+        ))
     }
 
     /// Add `line` to the end of `project_id`'s file, creating the folder and the file when they
-    /// do not exist. Never rewrites what is there.
+    /// do not exist. Never rewrites what is there: the file is opened to append, the line is
+    /// written in one write and synced to disk before this returns. When the file ends part way
+    /// through a line (a write cut off earlier), the new line starts on a line of its own, so it
+    /// is not glued to the cut one and lost with it.
     pub async fn append(&self, project_id: &str, line: &HistoryLine) -> Result<(), HistoryError> {
-        let _ = (project_id, line);
-        todo!("append")
+        let mut text = serde_json::to_string(line).map_err(HistoryError::Encode)?;
+        text.push('\n');
+        let path = self.file_for(project_id);
+        let dir = self.dir.clone();
+        tokio::task::spawn_blocking(move || append_text(&dir, &path, text))
+            .await
+            .map_err(|e| HistoryError::Io {
+                path: self.file_for(project_id),
+                error: std::io::Error::other(e),
+            })?
     }
 
-    /// Every line of `project_id`'s file. A project with no file has an empty history.
+    /// Every line of `project_id`'s file. A project with no file has an empty history; any other
+    /// read failure is an error, never an empty history.
     pub async fn read(&self, project_id: &str) -> Result<ReadHistory, HistoryError> {
-        let _ = project_id;
-        todo!("read")
+        let path = self.file_for(project_id);
+        match tokio::fs::read(&path).await {
+            Ok(bytes) => Ok(parse_history(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ReadHistory::default()),
+            Err(error) => Err(HistoryError::Io { path, error }),
+        }
     }
 }
 
-/// Read history file bytes: the pure part of [`ScheduleHistoryStore::read`].
+/// The blocking part of [`ScheduleHistoryStore::append`].
+fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryError> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let io = |error: std::io::Error| HistoryError::Io {
+        path: path.to_path_buf(),
+        error,
+    };
+    std::fs::create_dir_all(dir).map_err(|error| HistoryError::Io {
+        path: dir.to_path_buf(),
+        error,
+    })?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(path)
+        .map_err(io)?;
+    let len = file.metadata().map_err(io)?.len();
+    if len > 0 {
+        let mut last = [0u8; 1];
+        file.seek(SeekFrom::Start(len - 1)).map_err(io)?;
+        file.read_exact(&mut last).map_err(io)?;
+        if last[0] != b'\n' {
+            text.insert(0, '\n');
+        }
+    }
+    file.write_all(text.as_bytes()).map_err(io)?;
+    file.sync_data().map_err(io)
+}
+
+/// Read history file bytes: the pure part of [`ScheduleHistoryStore::read`]. Blank lines are
+/// skipped. The last line is torn when the file does not end with a line end and that line does
+/// not read; a whole last line cut off just before its line end still reads and is kept.
 pub fn parse_history(bytes: &[u8]) -> ReadHistory {
-    let _ = bytes;
-    todo!("parse_history")
+    let mut read = ReadHistory::default();
+    let ends_with_line_end = bytes.last().is_none_or(|b| *b == b'\n');
+    let segments: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+    // `split` gives one empty segment after a final line end: it is not a line.
+    let count = if ends_with_line_end {
+        segments.len().saturating_sub(1)
+    } else {
+        segments.len()
+    };
+    for (index, segment) in segments.iter().take(count).enumerate() {
+        let line_number = index + 1;
+        let text = String::from_utf8_lossy(segment);
+        if text.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<HistoryLine>(&text) {
+            Ok(line) => read.lines.push(line),
+            Err(e) => {
+                let unreadable = UnreadableLine {
+                    line_number,
+                    error: e.to_string(),
+                };
+                if !ends_with_line_end && line_number == count {
+                    read.torn_last_line = Some(unreadable);
+                } else {
+                    read.unreadable.push(unreadable);
+                }
+            }
+        }
+    }
+    read
 }
 
 // ── The run mapping ──────────────────────────────────────────────────────────────────────────
@@ -160,19 +242,111 @@ pub struct MappedOutcome {
 /// The outcome of the saved run `record`, given who works on it (`liveness`) and, when it is
 /// available, its report. See the module docs: completeness is read from the run's state and the
 /// client export's complete-run check, never decided here. Any of them saying partial wins.
+///
+/// | The run | Outcome |
+/// |---|---|
+/// | running with a live process | Running |
+/// | running with no live process (and not a recheck left running) | Interrupted |
+/// | partial, the spend limit stopped it | Stopped at the spend limit |
+/// | partial, a provider outage stopped it | Failed |
+/// | partial, anything else | Failed |
+/// | every part done, held for the owner's decisions | Waiting for review |
+/// | complete | Waiting for review |
+///
+/// Partial means either: the run store's state is incomplete, or the complete-run check refuses
+/// the report (which counts the ledger's spend limit and outage stops). When the spend limit and
+/// an outage both stopped it, the spend limit stop is the outcome, because no automatic
+/// resume may follow it (#504).
 pub fn outcome_of_run(
     record: &RunRecord,
     liveness: Liveness,
     report: Option<&ScanReport>,
 ) -> MappedOutcome {
-    let _ = (record, liveness, report);
-    todo!("outcome_of_run")
+    use crate::run_store::RunState;
+    let state = record.state(liveness);
+    match state {
+        RunState::Running => {
+            return MappedOutcome {
+                outcome: Outcome::Running,
+                reason: "The run is working.".to_string(),
+            };
+        }
+        RunState::Interrupted => {
+            return MappedOutcome {
+                outcome: Outcome::Interrupted,
+                reason: camerata_app_core::schedule_history::INTERRUPTED_RUN.to_string(),
+            };
+        }
+        RunState::Complete | RunState::Incomplete | RunState::ExportHeld => {}
+    }
+    let mut partial = report.and_then(partial_report);
+    if partial.is_none() && state == RunState::Incomplete {
+        partial = Some(Partial {
+            spend_limit: false,
+            outage: false,
+            reasons: record.incomplete_reasons.clone(),
+        });
+    }
+    if let Some(p) = partial {
+        let (outcome, opening) = if p.spend_limit {
+            (Outcome::StoppedAtSpendLimit, "Stopped at the spend limit.")
+        } else if p.outage {
+            (Outcome::Failed, "Stopped by a provider outage.")
+        } else {
+            (Outcome::Failed, "Did not run to completion.")
+        };
+        let reasons: Vec<&str> = p
+            .reasons
+            .iter()
+            .map(|r| r.trim())
+            .filter(|r| !r.is_empty())
+            .collect();
+        let reason = if reasons.is_empty() {
+            opening.to_string()
+        } else {
+            format!("{opening} Not complete: {}.", reasons.join("; "))
+        };
+        return MappedOutcome { outcome, reason };
+    }
+    let reason = if state == RunState::ExportHeld {
+        "Every part ran. Some rows need your decision before the package can be released."
+    } else {
+        "The run completed. Its draft is waiting for your review."
+    };
+    MappedOutcome {
+        outcome: Outcome::WaitingForReview,
+        reason: reason.to_string(),
+    }
 }
 
-/// The history's view of the run store's [`Liveness`]: only a live process counts.
+/// What made a run partial.
+struct Partial {
+    spend_limit: bool,
+    outage: bool,
+    reasons: Vec<String>,
+}
+
+/// The client export's complete-run check over `report`: `None` when the report is complete. The
+/// check counts the ledger's stop flags itself (`ScanReport::incomplete_reasons`), and its refusal
+/// says which stop it was, so nothing is read twice.
+fn partial_report(report: &ScanReport) -> Option<Partial> {
+    let client = crate::report_export::ReportOptions::default();
+    crate::report_export::require_complete_run(report, &client)
+        .err()
+        .map(|refused| Partial {
+            spend_limit: refused.cost_capped,
+            outage: refused.outage,
+            reasons: refused.reasons,
+        })
+}
+
+/// The history's view of the run store's [`Liveness`]: only a live process counts. A stale lock
+/// is a process that is gone or no longer beats, which the run store reads as not running too.
 pub fn run_liveness(liveness: Liveness) -> RunLiveness {
-    let _ = liveness;
-    todo!("run_liveness")
+    match liveness {
+        Liveness::Live => RunLiveness::Live,
+        Liveness::None | Liveness::Stale => RunLiveness::NotLive,
+    }
 }
 
 #[cfg(test)]

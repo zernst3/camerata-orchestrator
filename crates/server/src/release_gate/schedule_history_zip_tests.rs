@@ -5,9 +5,9 @@
 //! `report_export` reads the history. The test is written as a pin, not failing first: it guards
 //! against a later change that puts the history (or any line of it) into a client file.
 //!
-//! The pin builds a real client package through the production assembly, releases it through the
-//! gate, writes a made-up history for the same project and run into a temp data folder, and looks
-//! for the history in every member's name, every member's text, every workbook cell and the PDF's
+//! The pin builds a real client package through the production assembly and releases it through
+//! the gate. It writes a made-up history for the same project and run into a temp data folder and
+//! looks for the history in every member's name, every member's text, every workbook cell and the PDF's
 //! data. A detector that finds nothing proves nothing, so the same scan is run over a zip with
 //! the history planted in it, and must find it.
 //!
