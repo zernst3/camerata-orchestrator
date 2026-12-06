@@ -167,7 +167,7 @@ fn a_deno_environment_read_with_no_default_names_its_variable() {
 fn a_model_returned_by_a_local_function_is_computed() {
     let site = one(
         "src/chat.ts",
-        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nopenai.chat.completions.create({ model: pickModel(), messages: [] });\n",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nopenai.chat.completions.create({ model: pickModel('chat'), messages: [] });\n",
     );
     assert!(
         model_reason(&site).contains("computed at runtime"),
