@@ -1,0 +1,70 @@
+id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+version = 1
+title = "Browser code never calls a model provider with the app's key: no AI SDK client is switched on for the browser and no browser request to a model API carries an auth header"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+cwe = ["CWE-522"]
+min_severity = "high"
+max_severity = "critical"
+default = true
+verification = "grounded"
+qualifies = "Deterministic over JavaScript and TypeScript code tokens only, read through the syntax highlighter, so a comment or a string that only mentions the switch or a host is never matched. Two cases. (1) The SDK switch: the option dangerouslyAllowBrowser set to the literal true (with a colon or an equals sign, the name bare or quoted) in any file that is not server code; a variable or false is not reported. (2) A direct call: a fetch call (window.fetch included) or an axios call (axios or axios.get, post, put, patch, delete, head, options, request or create) in a file that runs in the browser, whose arguments hold a string literal naming a host from the reviewed model provider table that stack detection uses, and an auth header (an Authorization key, or a string Authorization, x-api-key, api-key or x-goog-api-key). An identifier among the arguments is followed one step to its same-file const, let or var initializer, so a URL and headers bound above the call count. The finding is at the host literal's line. Where a file runs: the use client and use server directives decide first; then Supabase and Netlify function folders, pages/api, app/api, route handler files under app, any server folder, a top-level api folder and .server. files are server code; pages outside pages/api and src/components are browser code; a file left open that is imported only by browser files is browser code, and one imported only by server code is server code. A fetch from a file whose runtime the code does not settle is not reported. Not reported: the key itself (a key from a public-prefixed variable is JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1, and the switch's finding points to it instead of repeating it; a hard-coded key is the secret rules'), a key in a URL query, a call through a wrapper the file does not show, an axios instance used after axios.create, a host only a proxy knows, test code, vendored and built code, and a file the highlighter cannot read within its time budget. An app that has each visitor paste their own key is still reported, because the code alone cannot tell that design apart; dismiss the finding with that reason. Python and mobile apps are out of scope."
+
+[[sources]]
+url = "https://github.com/openai/openai-node"
+title = "OpenAI Node.js and TypeScript library: browser support is disabled by default to avoid exposing secret API credentials, and is enabled by setting dangerouslyAllowBrowser to true"
+
+[[sources]]
+url = "https://github.com/anthropics/anthropic-sdk-typescript"
+title = "Anthropic TypeScript SDK: web browsers are disabled by default to avoid exposing secret API credentials; enable by setting dangerouslyAllowBrowser to true"
+
+[[sources]]
+url = "https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/"
+title = "OWASP Top 10 for LLM Applications: LLM02:2025 Sensitive Information Disclosure"
+
+[[sources]]
+url = "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/"
+title = "OWASP Top 10 for LLM Applications: LLM10:2025 Unbounded Consumption (Denial of Wallet)"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/522.html"
+title = "CWE-522: Insufficiently Protected Credentials"
+
+[decision]
+question = "Does code that runs in the browser call a model provider itself with the app's key, either through an AI SDK client switched on for the browser (dangerouslyAllowBrowser) or through a direct request to a model API that carries an auth header?"
+default = "model-calls-go-through-the-apps-server"
+why = """
+Every byte of browser code ships to every visitor. A model provider key used from the browser is
+readable by anyone who opens the developer tools, and with it a visitor can spend on the app's
+account, run up usage until the provider cuts the app off, or call the model as the app (OWASP
+LLM02 and LLM10). The OpenAI and Anthropic SDKs refuse to run in a browser for exactly this
+reason and need the dangerouslyAllowBrowser switch to do it, so the switch in client code is the
+code saying it will ship the key. A direct fetch or axios call to a model API with the key in a
+header is the same defect without the SDK. The fix is always the same shape: the browser calls
+the app's own server endpoint, which checks the caller and holds the key.
+"""
+
+[[option]]
+id = "model-calls-go-through-the-apps-server"
+label = "Model calls go through the app's own server endpoint"
+directive = "Code that runs in the browser never calls a model provider with the app's key. No AI SDK client is constructed with dangerouslyAllowBrowser set to true, and no browser request to a model API carries an Authorization, x-api-key, api-key or x-goog-api-key header. The browser calls the app's own server endpoint (a route handler, an API route or an edge function), which checks who the caller is, holds the provider key and makes the model call."
+remediation = """
+Move the model call in `<path>` behind the app's own server endpoint: a route handler, an API
+route or an edge function that checks who the caller is, reads the key from a server-only
+environment variable and calls the provider. Change the browser code to call that endpoint and
+remove the dangerouslyAllowBrowser switch or the auth header. Rotate any key that shipped in a
+build, since every visitor could already read it. Verify by re-running the inspection: the line
+no longer appears under this rule.
+"""
+effort = "medium"
+why = "The key never leaves the server, and the endpoint is one place to check the caller, cap usage and log calls."
+
+[[option]]
+id = "browser-calls-the-model-provider"
+violates = true
+label = "Browser code calls the model provider with the app's key"
+directive = "Code that runs in the browser constructs an AI SDK client with dangerouslyAllowBrowser set to true, or sends a request to a model API with the app's key in an auth header."
+why = "The key ships in the browser bundle or the request, so any visitor can read it, spend on the app's account and call the model as the app."

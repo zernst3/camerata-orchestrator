@@ -1,0 +1,289 @@
+//! A source file split into code and the rest: comments and string literals masked out of the
+//! code, and the string literals listed with their positions. Built from the syntax
+//! highlighter's spans ([`crate::extract::highlight`]), so a pattern rule matches code tokens
+//! only, never a comment or a string that merely mentions what it looks for.
+
+use std::ops::Range;
+
+use crate::extract::highlight::{
+    highlight, highlight_lang_for_path, line_ranges, HighlightStatus, TokenClass,
+};
+
+/// One string literal: its byte range in the file (quotes included, as the highlighter spans
+/// it) and its text without the quotes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StringLit {
+    pub range: Range<usize>,
+    pub text: String,
+}
+
+/// A file read as code tokens.
+#[derive(Debug, Clone)]
+pub struct CodeView<'a> {
+    pub path: &'a str,
+    pub content: &'a str,
+    /// The file with every comment and string byte replaced by a space (newlines kept), so an
+    /// offset into `code` is the same offset into `content`, on the same line.
+    pub code: String,
+    /// Every string literal, in file order. A literal that spans lines is one entry per line,
+    /// as the highlighter splits it.
+    pub strings: Vec<StringLit>,
+    line_starts: Vec<usize>,
+}
+
+impl<'a> CodeView<'a> {
+    /// Read `content` as code tokens. `None` when the highlighter has no grammar for the path,
+    /// or could not read the file within its time budget: the caller then reads nothing (a
+    /// false negative, never a guess).
+    pub fn new(path: &'a str, content: &'a str) -> Option<Self> {
+        let lang = highlight_lang_for_path(path)?;
+        let highlighted = highlight(Some(lang), content);
+        if highlighted.status != HighlightStatus::Highlighted {
+            return None;
+        }
+        let ranges = line_ranges(content);
+        let mut masked = content.as_bytes().to_vec();
+        let mut strings = Vec::new();
+        for (spans, line) in highlighted.lines.iter().zip(&ranges) {
+            for (class, span) in spans {
+                let absolute = line.start + span.start..line.start + span.end;
+                match class {
+                    TokenClass::Comment => {}
+                    TokenClass::String => {
+                        let text = content.get(absolute.clone()).unwrap_or_default();
+                        strings.push(StringLit {
+                            range: absolute.clone(),
+                            text: unquote(text).to_string(),
+                        });
+                    }
+                    _ => continue,
+                }
+                for byte in &mut masked[absolute] {
+                    if *byte != b'\n' {
+                        *byte = b' ';
+                    }
+                }
+            }
+        }
+        // Masking replaced whole spans, which the highlighter cuts on character boundaries, so
+        // the bytes are still UTF-8; a lossy read is only a guard.
+        let code = String::from_utf8(masked)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        let line_starts = std::iter::once(0)
+            .chain(
+                content
+                    .bytes()
+                    .enumerate()
+                    .filter(|(_, b)| *b == b'\n')
+                    .map(|(i, _)| i + 1),
+            )
+            .collect();
+        Some(CodeView {
+            path,
+            content,
+            code,
+            strings,
+            line_starts,
+        })
+    }
+
+    /// The 1-based line of a byte offset.
+    pub fn line_of(&self, offset: usize) -> usize {
+        self.line_starts.partition_point(|start| *start <= offset)
+    }
+
+    /// Every whole-word occurrence of `word` in the code (never in a comment or a string), as
+    /// byte offsets.
+    pub fn word_offsets(&self, word: &str) -> Vec<usize> {
+        self.code
+            .match_indices(word)
+            .map(|(at, _)| at)
+            .filter(|at| word_boundary(&self.code, *at, at + word.len()))
+            .collect()
+    }
+
+    /// The offset of the parenthesis that closes the one opening at `open`, counted on code
+    /// tokens only. `None` when it never closes.
+    pub fn closing_paren(&self, open: usize) -> Option<usize> {
+        let bytes = self.code.as_bytes();
+        let mut depth = 0usize;
+        for (i, b) in bytes.iter().enumerate().skip(open) {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The nearest parenthesis before `at` that is still open at `at`, counted on code tokens.
+    pub fn enclosing_paren(&self, at: usize) -> Option<usize> {
+        let bytes = self.code.as_bytes();
+        let mut depth = 0usize;
+        for i in (0..at.min(bytes.len())).rev() {
+            match bytes[i] {
+                b')' => depth += 1,
+                b'(' if depth == 0 => return Some(i),
+                b'(' => depth -= 1,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The string literals that start inside `range`.
+    pub fn strings_in(&self, range: Range<usize>) -> impl Iterator<Item = &StringLit> {
+        self.strings
+            .iter()
+            .filter(move |s| range.contains(&s.range.start))
+    }
+
+    /// The identifiers in the code inside `range`, each once, in order.
+    pub fn identifiers_in(&self, range: Range<usize>) -> Vec<&str> {
+        let text = self.code.get(range).unwrap_or_default();
+        let mut out: Vec<&str> = Vec::new();
+        for word in text.split(|c: char| !is_ident_char(c)) {
+            let starts_like_an_identifier = word
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$');
+            if starts_like_an_identifier && !out.contains(&word) {
+                out.push(word);
+            }
+        }
+        out
+    }
+
+    /// The initializer of a same-file `const`, `let` or `var` binding of `name`: the code from
+    /// after its `=` to the end of the statement (a `;` or the end of the line, outside any
+    /// bracket). The first binding in the file wins. `None` when the file binds no such name.
+    pub fn initializer_of(&self, name: &str) -> Option<Range<usize>> {
+        let bytes = self.code.as_bytes();
+        for at in self.word_offsets(name) {
+            let before = self.code[..at].trim_end();
+            let declared = ["const", "let", "var"].iter().any(|kw| {
+                before.ends_with(kw) && word_boundary(before, before.len() - kw.len(), before.len())
+            });
+            if !declared {
+                continue;
+            }
+            let after = &self.code[at + name.len()..];
+            let Some(eq) = after.find(|c: char| !c.is_whitespace() && c != ':') else {
+                continue;
+            };
+            // `const x: Type = ...`: skip a type annotation up to the `=`.
+            let eq = if after[eq..].starts_with('=') {
+                eq
+            } else {
+                match after.find('=') {
+                    Some(e) if !after[..e].contains(['\n', ';']) => e,
+                    _ => continue,
+                }
+            };
+            let start = at + name.len() + eq + 1;
+            if bytes.get(start) == Some(&b'=') {
+                continue; // `==` is a comparison, not a binding
+            }
+            return Some(start..statement_end(bytes, start));
+        }
+        None
+    }
+}
+
+/// The end of the statement that starts at `start`: the first `;`, or the first line end with
+/// content before it, outside any bracket.
+fn statement_end(bytes: &[u8], start: usize) -> usize {
+    let mut depth = 0i32;
+    let mut seen = false;
+    for (i, b) in bytes.iter().enumerate().skip(start) {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return i;
+                }
+            }
+            b';' if depth == 0 => return i,
+            b'\n' if depth == 0 && seen => return i,
+            b if !b.is_ascii_whitespace() => seen = true,
+            _ => {}
+        }
+    }
+    bytes.len()
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Whether `text[start..end]` is a whole word: no identifier character on either side.
+pub fn word_boundary(text: &str, start: usize, end: usize) -> bool {
+    let before = text[..start].chars().next_back();
+    let after = text[end..].chars().next();
+    !before.is_some_and(is_ident_char) && !after.is_some_and(is_ident_char)
+}
+
+/// A string literal's text without its quotes (`"x"`, `'x'`, `` `x` ``).
+fn unquote(text: &str) -> &str {
+    let t = text.trim();
+    let quote = |c: char| c == '"' || c == '\'' || c == '`';
+    t.strip_prefix(quote)
+        .map(|rest| rest.strip_suffix(quote).unwrap_or(rest))
+        .unwrap_or(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view<'a>(path: &'a str, content: &'a str) -> CodeView<'a> {
+        CodeView::new(path, content).expect("the highlighter reads it")
+    }
+
+    #[test]
+    fn comments_and_strings_are_masked_out_of_the_code() {
+        let src = "// dangerouslyAllowBrowser\nconst a = \"dangerouslyAllowBrowser\";\nb({ dangerouslyAllowBrowser: true });\n";
+        let v = view("a.ts", src);
+        let hits = v.word_offsets("dangerouslyAllowBrowser");
+        assert_eq!(hits.len(), 1, "{:?}", v.code);
+        assert_eq!(v.line_of(hits[0]), 3);
+        assert_eq!(v.code.len(), src.len());
+        assert!(v
+            .strings
+            .iter()
+            .any(|s| s.text == "dangerouslyAllowBrowser"));
+    }
+
+    #[test]
+    fn parentheses_inside_strings_do_not_count() {
+        let src = "fetch(\"a)\", { b: (1) }) + 1";
+        let v = view("a.js", src);
+        let close = v.closing_paren(5).unwrap();
+        assert_eq!(&src[close..], ") + 1");
+        assert_eq!(v.enclosing_paren(src.find("b:").unwrap()), Some(5));
+    }
+
+    #[test]
+    fn a_same_file_binding_resolves_to_its_initializer() {
+        let src =
+            "const URL: string = \"https://x\";\nlet headers = {\n  a: 1,\n};\nif (URL == 2) {}\n";
+        let v = view("a.ts", src);
+        let url = v.initializer_of("URL").unwrap();
+        assert!(src[url].contains("https://x"));
+        let headers = v.initializer_of("headers").unwrap();
+        assert!(src[headers].contains("a: 1"));
+        assert_eq!(v.initializer_of("missing"), None);
+    }
+
+    #[test]
+    fn a_file_without_a_grammar_gives_no_view() {
+        assert!(CodeView::new("README.md", "fetch()").is_none());
+    }
+}

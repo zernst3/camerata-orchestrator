@@ -1327,11 +1327,12 @@ mod tests {
     ];
 
     /// Domains that have a mapping row and a witness but no corpus folder yet, because the first
-    /// rule of the family has not landed (`ai-app`, epic #369). Exempt from the "no witness names
-    /// a domain the corpus does not have" gate below, and
+    /// rule of the family has not landed. Exempt from the "no witness names a domain the corpus
+    /// does not have" gate below, and
     /// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one`
     /// fails the build when the corpus gains the folder, so the exemption cannot outlive its reason.
-    const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &["ai-app"];
+    /// Empty: `ai-app` (epic #369) left it with its first rule, #371.
+    const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &[];
 
     /// req_a6: every corpus domain has a witness repo in [`DOMAIN_WITNESSES`], AND that witness
     /// really does produce the domain through the PRODUCTION pipeline (`detect_stack` →

@@ -297,7 +297,7 @@ fn segment_match(glob_seg: &str, path_seg: &str) -> bool {
 /// intersecting each checker's [`ArchChecker::rule_ids`] against their own armed/selected
 /// rule set — the registry itself does no filtering.
 pub fn all_checkers() -> Vec<Box<dyn ArchChecker>> {
-    vec![
+    let mut checkers: Vec<Box<dyn ArchChecker>> = vec![
         Box::new(crate::supabase::rls_checker::SupabaseRlsChecker),
         Box::new(crate::supabase::search_path_checker::SupabaseFnSearchPathChecker),
         Box::new(crate::supabase::service_role_client_checker::SupabaseServiceRoleClientChecker),
@@ -325,7 +325,10 @@ pub fn all_checkers() -> Vec<Box<dyn ArchChecker>> {
         Box::new(crate::firebase::FirebaseFunctionsChecker),
         Box::new(crate::firebase::FirebaseAdminSdkClientChecker),
         Box::new(crate::firebase::FirebaseRulesTestsChecker),
-    ]
+    ];
+    // The `ai-app` pattern rules register in their own list, one line each (#371).
+    checkers.extend(crate::ai_app::patterns::checkers());
+    checkers
 }
 
 /// Every rule id a FULLY-DETERMINISTIC registered checker answers — the set the
