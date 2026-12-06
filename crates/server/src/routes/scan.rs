@@ -468,9 +468,11 @@ pub fn rule_id_from_corpus_path(path: &std::path::Path) -> String {
 /// every file that did not.
 ///
 /// This is the replacement for the `load_corpus_lenient(&p).await.0` idiom on the scan path.
-/// `None` for the corpus means the directory does not exist at all (the pre-existing
-/// degrade-soft contract every corpus-optional join in this codebase already has); an EMPTY
-/// failure list means every `.toml` under it parsed.
+/// `None` for the corpus means the directory does not exist at all; that is recorded as one
+/// failure naming the folder (#628), under the `RULE-CORPUS` sentinel
+/// [`rule_id_from_corpus_path`] gives a directory, so an inspection that ran without a corpus
+/// says so on its report and its export, release gate and group decisions refuse naming the
+/// folder. An EMPTY failure list means the folder exists and every `.toml` under it parsed.
 ///
 /// Deliberately NOT `camerata_rules::load_corpus` (the strict, `Result`-returning loader). It
 /// exists, but switching production to it would mean one malformed rule file fails an entire
@@ -480,7 +482,14 @@ pub async fn load_corpus_for_scan(
     corpus_dir: &std::path::Path,
 ) -> (Option<camerata_rules::RuleSet>, Vec<CorpusLoadFailure>) {
     if !corpus_dir.exists() {
-        return (None, Vec::new());
+        return (
+            None,
+            vec![CorpusLoadFailure {
+                rule_id: rule_id_from_corpus_path(corpus_dir),
+                path: corpus_dir.to_path_buf(),
+                error: "the rule corpus folder does not exist".to_string(),
+            }],
+        );
     }
     let (set, errors) = camerata_rules::load_corpus_lenient(corpus_dir).await;
     // The failure report's scrubber keeps a long rule id out of its credential redaction.
@@ -560,13 +569,66 @@ pub fn record_corpus_load_failures(
             // Operator-facing detail. See this function's doc comment, point 3, for why this
             // text reaches the UI and the ledger but never a client artifact.
             message: format!(
-                "{} did not parse, so rule {} was not loaded and did not run: {}",
+                "{}{NOT_LOADED_MARK}{} was not loaded and did not run: {}",
                 failure.path.display(),
                 failure.rule_id,
                 failure.error,
             ),
         });
     }
+}
+
+/// The words between the file and the rule id in the note [`record_corpus_load_failures`]
+/// writes, shared with [`unloaded_rule_files`], which reads the file back out of it.
+const NOT_LOADED_MARK: &str = " did not parse, so rule ";
+
+/// #628 — the rule corpus files the inspection behind `report` recorded as not loaded when it
+/// started ([`record_corpus_load_failures`]), each named by its path (the corpus folder itself
+/// when the folder was missing or unreadable). Empty when its corpus loaded in full.
+///
+/// The one reading of that record, for every surface that must not run on a short corpus: the
+/// rules an inspection ran with (its rule snapshot, #560) are the corpus it loaded, so a file
+/// that failed to parse is missing from them too, and a row that rule would raise to critical
+/// at export reads as an ordinary row. The export, the release gate and the decision routes
+/// refuse on a non-empty answer ([`crate::run_store::rule_snapshot::refuse_unloaded_rules`]).
+///
+/// Read from the per-file notes, which name the file; a ledger entry marked as a corpus load
+/// failure that no note names (a report edited by hand, or one whose notes were trimmed) is
+/// named by its rule id, so it still refuses.
+pub fn unloaded_rule_files(report: &crate::onboard::ScanReport) -> Vec<String> {
+    let mut named_rules = std::collections::BTreeSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for note in report
+        .coverage_notes
+        .iter()
+        .filter(|n| n.tool == RULE_CORPUS_COVERAGE_TOOL)
+    {
+        let (file, rule_id) = match note.message.split_once(NOT_LOADED_MARK) {
+            Some((file, rest)) => (
+                file.to_string(),
+                rest.split_once(' ').map_or(rest, |(id, _)| id).to_string(),
+            ),
+            None => (note.message.clone(), String::new()),
+        };
+        let shown = if rule_id == "RULE-CORPUS" {
+            format!("the rule corpus folder {file}")
+        } else {
+            file
+        };
+        named_rules.insert(rule_id);
+        if !out.contains(&shown) {
+            out.push(shown);
+        }
+    }
+    for entry in report.ledger.rules().filter(|e| {
+        e.coverage_note.as_deref() == Some(crate::scan_ledger::CORPUS_LOAD_FAILED_NOTE)
+            || e.skip_reason.as_deref() == Some(crate::scan_ledger::CORPUS_LOAD_FAILED_REASON)
+    }) {
+        if named_rules.insert(entry.rule_id.clone()) {
+            out.push(format!("the rule file of {}", entry.rule_id));
+        }
+    }
+    out
 }
 
 /// Extract a human-readable message from a caught panic payload (`std::panic::catch_unwind`

@@ -2144,8 +2144,12 @@ async fn run_inspect_pipeline_as(
     // and verified against its pin exactly as any later export reads them (#560), never the
     // library loaded above. An internal run that could not create its run folder (it goes on, and
     // keeps its report beside the ledger, #561) keeps its snapshot beside the ledger too and reads
-    // it back the same verified way; a client run never gets here without a run folder.
-    let rules = match store.as_ref().map_or_else(
+    // it back the same verified way; a client run never gets here without a run folder. A run
+    // whose rule corpus did not load in full is refused first, naming the file (#628): its
+    // snapshot is that short corpus, and a run with no corpus folder kept none at all.
+    let rules = match camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&report)
+        .and_then(|()| {
+            store.as_ref().map_or_else(
         || {
             if args.client_engagement {
                 Err(
@@ -2158,8 +2162,9 @@ async fn run_inspect_pipeline_as(
                 snapshot_beside_ledger(&ledger_file, corpus.as_ref(), &engine_pin.corpus_version)
             }
         },
-        |s| camerata_server::run_store::rule_snapshot::read_run_dir(s.dir()),
-    ) {
+                |s| camerata_server::run_store::rule_snapshot::read_run_dir(s.dir()),
+            )
+        }) {
         Ok(snapshot) => snapshot.rules,
         Err(refusal) => {
             // The run is incomplete for this reason, recorded with it (never read as held).

@@ -86,6 +86,11 @@ pub enum RefusalKind {
     Dropped { rule: String, field: String },
     /// The rules read back do not have the digest the run pinned.
     DigestMismatch { pinned: String, found: String },
+    /// The corpus the inspection loaded at its start did not load in full (#628): a rule file
+    /// did not parse, or the corpus folder was missing. The snapshot is that short corpus, so it
+    /// verifies, but a rule it lacks would have raised rows to critical at export. Each entry
+    /// names a file (or the folder) by its path ([`crate::unloaded_rule_files`]).
+    NotLoaded { files: Vec<String> },
 }
 
 /// A refusal to use a run's rule snapshot, with the run it is about.
@@ -114,6 +119,7 @@ impl SnapshotRefusal {
             RefusalKind::Unreadable(_) => "unreadable",
             RefusalKind::Dropped { .. } => "unknown_field",
             RefusalKind::DigestMismatch { .. } => "digest_mismatch",
+            RefusalKind::NotLoaded { .. } => "rules_not_loaded",
         }
     }
 }
@@ -163,11 +169,49 @@ impl std::fmt::Display for SnapshotRefusal {
                 "The saved rules of run {run} are not the rules it ran with (they read as {found} \
                  and the run recorded {pinned}). They may be damaged, so it cannot be exported."
             ),
+            RefusalKind::NotLoaded { files } => {
+                let (verb, what) = if files.len() == 1 {
+                    ("was", "it")
+                } else {
+                    ("were", "them")
+                };
+                write!(
+                    f,
+                    "The rule corpus did not load in full when this inspection started: {} {verb} \
+                     missing or could not be parsed. The rules in {what} did not run and cannot \
+                     raise a problem to critical at export, so this inspection cannot be exported \
+                     or decided in groups. Fix the rule corpus and run the inspection again.",
+                    join_plain(files)
+                )
+            }
         }
     }
 }
 
 impl std::error::Error for SnapshotRefusal {}
+
+/// `a`, `a and b`, `a, b and c`: a plain list with no serial comma.
+fn join_plain(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
+
+/// #628 — refuse the inspection behind `report` when the corpus it loaded at its start did not
+/// load in full ([`crate::unloaded_rule_files`]): the one check the export, the release gate and
+/// the decision routes share. `Ok` when it loaded in full.
+pub fn refuse_unloaded_rules(report: &crate::onboard::ScanReport) -> Result<(), SnapshotRefusal> {
+    let files = crate::unloaded_rule_files(report);
+    if files.is_empty() {
+        return Ok(());
+    }
+    Err(SnapshotRefusal::new(
+        report.run_id.as_deref(),
+        RefusalKind::NotLoaded { files },
+    ))
+}
 
 /// The file name a snapshot with `digest` (`sha256:<64 lowercase hex>`) is kept under, or `None`
 /// for anything else (so a digest read from a file can never name a path outside the folder).
