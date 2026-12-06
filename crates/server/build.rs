@@ -44,6 +44,7 @@ pub fn main() {
 /// contains, itself included.
 pub const SERVER_CRATES: &[&str] = &[
     "agent",
+    "ai-detect",
     "api-types",
     "app-core",
     "checks",

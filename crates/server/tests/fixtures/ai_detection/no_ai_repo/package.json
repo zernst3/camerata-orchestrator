@@ -1,0 +1,5 @@
+{
+  "name": "openai-notes",
+  "keywords": ["openai", "anthropic"],
+  "dependencies": { "express": "4.19.0", "openai-like": "1.0.0", "mcp-utils": "1.0.0" }
+}

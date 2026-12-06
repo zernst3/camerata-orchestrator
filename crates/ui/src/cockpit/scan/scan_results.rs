@@ -1307,22 +1307,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 }
             }
 
-            if !report.stacks.is_empty() {
-                div { class: "scan-stacks",
-                    for s in report.stacks.iter() {
-                        div { class: "scan-stack",
-                            span { class: "scan-stack-repo", "{s.repo}" }
-                            span { class: "scan-stack-tech",
-                                {
-                                    let mut tech = s.languages.clone();
-                                    tech.extend(s.frameworks.clone());
-                                    if tech.is_empty() { "stack not detected".to_string() } else { tech.join(" · ") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // The detected stack list, with the AI app chip and its "Found in" line (#370).
+            DetectedStacks { stacks: report.stacks.clone() }
 
             // ── Phase 1 result: the proposed ruleset to pick from ──────────────
             p {

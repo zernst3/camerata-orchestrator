@@ -1,0 +1,9 @@
+# A Supabase edge function that calls a model API over plain HTTP: no SDK import and no
+# dependency entry, only the provider host in a fetch (#723). Stack detection arms the ai-app
+# domain from this line (the "Found in" line names the file), and the call-site extractor must
+# map the call.
+id = "edge-function-provider-fetch"
+issue = 723
+file = "supabase/functions/greeting/index.ts"
+marker = "planted: edge-function-provider-fetch"
+expect = "entry"

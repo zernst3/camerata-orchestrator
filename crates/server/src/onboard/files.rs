@@ -243,6 +243,35 @@ pub fn read_for_secret_search(root: &std::path::Path, rel: &str) -> SecretRead {
     }
 }
 
+/// Open the dependency files the walk named for AI detection only
+/// ([`ExtractedRepo::ai_detection_only`]) and return their text, by path, for
+/// `propose::detect_stack_with_ai_manifests` (#370). Called by stack detection and nothing else,
+/// so `camerata count` and the pre-start check never open them. A file that is gone, is reached
+/// through a link, has grown past [`MAX_FILE_BYTES`] or is not text is left out.
+pub fn read_for_ai_detection(root: &std::path::Path, paths: &[String]) -> Vec<(String, String)> {
+    use std::io::Read;
+    paths
+        .iter()
+        .filter_map(|rel| {
+            let full = root.join(rel);
+            // Never through a link: it may point outside the repository.
+            if !is_regular_file_inside(root, &full) {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(&full)
+                .ok()?
+                .take(MAX_FILE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() > MAX_FILE_BYTES {
+                return None;
+            }
+            Some((rel.clone(), decode_text(&bytes)?))
+        })
+        .collect()
+}
+
 /// The read limit as a client reads it ("1 MB"), taken from [`MAX_FILE_BYTES`] so a message,
 /// a label and a test never state a number the engine does not apply.
 pub fn max_file_label() -> String {
@@ -574,6 +603,11 @@ const BUILD_BASENAMES: &[&str] = &[
 /// exclusion list and every admission list above win: a type here is only consulted for a file
 /// that none of them reads or prunes. Admitting a type means moving it from here into an
 /// admission list.
+///
+/// One narrow opening: a dependency file here that AI detection parses (`Pipfile`, `Gemfile`,
+/// `Directory.Packages.props`, the .NET project files) is also named in
+/// [`ExtractedRepo::ai_detection_only`], and stack detection opens it for AI detection alone
+/// (#370). It is still not inspected, billed or counted. It keeps its listing.
 pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     // .NET: Razor views and components, project and solution files, MSBuild includes, VB and F#.
     ".cshtml",
@@ -970,6 +1004,15 @@ pub struct ExtractedRepo {
     /// [`not_inspected_label`]. Never a noise path or a file excluded by agreement: those win.
     /// Their sizes are in `skipped_sizes`.
     pub not_inspected: Vec<String>,
+    /// Dependency files of a type the inspection does not read that AI detection parses
+    /// (`Pipfile`, `go.mod`, `Gemfile`, `build.sbt`, `deno.jsonc`, `.csproj`, `.fsproj`, `.vbproj`
+    /// and `Directory.Packages.props`; `propose::is_ai_dependency_file`), by path (#370). Paths
+    /// only: stack detection opens each with [`read_for_ai_detection`] and hands it to AI
+    /// detection alone. Never inspected, billed, counted, searched for secrets or sent to a
+    /// model. It stays listed where the walk lists it (`not_inspected` or the unclassified
+    /// tally), so what an inspection reads and bills is unchanged. Never a noise path, a file
+    /// excluded by agreement or one over [`MAX_FILE_BYTES`].
+    pub ai_detection_only: Vec<String>,
     /// Symbolic links the walk met (a tracked one included), by path: never followed, so neither
     /// the file nor the folder a link points to is read, sized or counted through it. Listed under
     /// Coverage with [`symlink_label`], never dropped silently. A link the project's exclusion
@@ -1051,6 +1094,7 @@ impl ExtractedRepo {
         self.excluded_by_agreement.sort();
         self.generated.sort();
         self.not_inspected.sort();
+        self.ai_detection_only.sort();
         self.symlinks.sort();
         self.names_not_text.sort();
         self.secret_only.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1230,6 +1274,7 @@ struct WalkSink {
     reference: ReferenceSink,
     generated: Vec<String>,
     not_inspected: Vec<String>,
+    ai_detection_only: Vec<String>,
     symlinks: Vec<String>,
     names_not_text: Vec<String>,
     unclassified: std::collections::BTreeMap<String, usize>,
@@ -1250,6 +1295,7 @@ impl WalkSink {
             reference: ReferenceSink::new(HARD_CAP_REFERENCE_FILES),
             generated: Vec::new(),
             not_inspected: Vec::new(),
+            ai_detection_only: Vec::new(),
             symlinks: Vec::new(),
             names_not_text: Vec::new(),
             unclassified: std::collections::BTreeMap::new(),
@@ -1390,6 +1436,15 @@ impl WalkSink {
             // A tracked file missing from disk has no size and is not listed, as an admitted or
             // generated one is skipped.
             let size = len();
+            // A dependency file AI detection parses is named for it (#370): stack detection opens
+            // it for AI detection alone. It keeps its listing below, so what the inspection
+            // reads, bills and counts is unchanged.
+            if !name_only
+                && size.is_some_and(|n| n as usize <= MAX_FILE_BYTES)
+                && super::propose::is_ai_dependency_file(&rel)
+            {
+                self.ai_detection_only.push(rel.clone());
+            }
             if is_not_inspected_type(&rel) {
                 if name_only {
                     // A name that is not UTF-8 has no file to size, so it would be skipped as a
@@ -1438,6 +1493,7 @@ impl WalkSink {
             long_line_contents: self.admitted.long_line_contents,
             generated: self.generated,
             not_inspected: self.not_inspected,
+            ai_detection_only: self.ai_detection_only,
             symlinks: self.symlinks,
             names_not_text: self.names_not_text,
             unclassified_types: {

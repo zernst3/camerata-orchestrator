@@ -102,6 +102,7 @@ pub(super) use camerata_ui_core::adopt::{
 mod audit_calls;
 mod banners_panels;
 mod cost_panel;
+mod detected_stacks;
 mod exports;
 mod findings_table;
 mod inspection_run;
@@ -116,6 +117,7 @@ mod wire;
 pub use audit_calls::*;
 pub use banners_panels::*;
 pub use cost_panel::*;
+pub(crate) use detected_stacks::*;
 pub use exports::*;
 pub use findings_table::*;
 pub(crate) use inspection_run::*;
@@ -237,3 +239,8 @@ mod preflight_start_tests;
 /// Loading the saved draft never turns an unreadable part into "nothing saved".
 #[cfg(test)]
 mod draft_load_tests;
+
+/// The AI app chip and its "Found in" line (#370, #723), mounted over the real stack detection
+/// of a temp repo.
+#[cfg(test)]
+mod ai_app_stack_tests;

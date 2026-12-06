@@ -307,6 +307,11 @@ fastest way to predict what changing it does.
   - Some domains are pipeline-selected WITHOUT a stack match at all
     (`PIPELINE_SELECTED_DOMAINS`, `propose.rs:331-355`), and child domains expand to parents
     (`expand_parent_domains`, `propose.rs:478`).
+  - The `ai-app` domain is armed by the `AI app` framework label, which stack detection sets (through the `camerata-ai-detect` crate) from an
+    AI library in a dependency file, a Deno import of a model SDK or a string literal naming a
+    model provider host (see TECHNICAL.md, "AI detection"). It has a witness and no corpus folder
+    yet; `DOMAINS_AWAITING_FIRST_RULE` in the `propose.rs` tests carries it until the first rule
+    lands.
 - **Downstream consumers of the domain string.** The stance-layer informational demotion
   (`report_export.rs:2871-2872`); `role_from_corpus` / `select_for_domains` for fleet role
   construction (`lib.rs:2721-2767, 2663-2719`, used by `crates/fleet/src/lib.rs:88` and

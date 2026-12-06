@@ -345,6 +345,7 @@ the audit trail that makes the gate's decisions readable after the fact. Full de
 | Core (support) | `camerata-intake` | PO-mode intake schema + LeadEngineer |
 | Core (support) | `camerata-worktracker` | WorkItemProvider port + canonical shapes |
 | Core (support) | `camerata-persistence` | SQLite state + JSON provenance, plus the `governance_events` audit trail (`GovernanceLog`) |
+| Core (support) | `camerata-ai-detect` | Deterministic AI detection for stack detection: the AI evidence in one file (no camerata deps) |
 | Core (support) | `camerata-liveness` | LivenessTracker + heartbeat/idle probe |
 | Core (support) | `camerata-deploy` | Tier-2 BYO-infra publish (DeployTarget seam) |
 | Core (support) | `camerata-maintenance` | Tier-2 standing post-publish ops agent |
