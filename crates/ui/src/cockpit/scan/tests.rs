@@ -1101,9 +1101,9 @@ async fn set_repo_path_posts_repo_and_path() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::set_repo_path("owner/a", "/local/a").await;
+    let out = super::repo_picker::save_repo_path("owner/a", "/local/a", None, false).await;
 
-    assert!(ok, "set_repo_path succeeds on a 2xx");
+    assert_eq!(out, super::repo_picker::SaveOutcome::Saved);
 }
 
 #[tokio::test]

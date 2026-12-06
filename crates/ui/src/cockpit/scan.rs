@@ -110,6 +110,7 @@ mod onboard;
 mod preflight_panel;
 mod queue_table;
 mod repo_health;
+mod repo_picker;
 mod rescan;
 mod run_figures_panel;
 mod scan_results;
@@ -170,6 +171,8 @@ mod pane_render_tests;
 
 #[cfg(test)]
 mod convention_click_tests;
+#[cfg(test)]
+mod repo_picker_tests;
 #[cfg(test)]
 mod rule_hub_tests;
 

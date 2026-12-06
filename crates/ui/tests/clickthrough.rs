@@ -37,6 +37,10 @@ mod full_app;
 #[path = "clickthrough/story_extension.rs"]
 mod story_extension;
 
+/// #788: a folder inside a repository is refused; a saved folder never changes silently.
+#[path = "clickthrough/subfolder_refuse.rs"]
+mod subfolder_refuse;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

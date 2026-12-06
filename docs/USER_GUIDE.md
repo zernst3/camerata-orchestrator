@@ -321,6 +321,20 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the workspace" are the same act. **No GitHub connection is needed to onboard**; a token is only
    used later, to push the governance branch and open a PR.
 
+   **Pick the repository's own folder.** A folder inside a repository (say `src/api` inside a clone of
+   `acme/widgets`) is refused, because a repository's history, branches and commits belong to its root.
+   A notice under the picker says "This folder is inside the repository acme/widgets
+   (/work/acme-widgets). Pick the repository's own folder." and offers one button, **Use acme/widgets
+   instead**, which picks the root. The root goes through the same checks as any pick, so the
+   already-onboarded guard below still applies. A refused folder adds no row: the list only ever
+   shows the repository the operator picked.
+
+   **A saved folder never changes silently.** Camerata keeps one local folder per repository on this
+   machine, shared by every project that has it. If a pick would change the folder saved for a
+   repository another project uses (another clone of it, say), Camerata asks first: "This changes the
+   local folder of acme/widgets for: Acme Portal." **Change for all** saves the new folder for every
+   project; **Cancel** changes nothing. The same applies to **Resolve…** on the repo health panel.
+
    **Already-onboarded guard:** if the operator points at a repo this project has already onboarded, Camerata
    **refuses with an error** rather than silently re-running. Onboarding is a one-time act per repo;
    to change a repo's rules after the fact, edit them in the **Rules** view (§4), don't re-onboard.
