@@ -204,6 +204,8 @@ pub(in crate::cockpit) fn UowPrControl(
     let mut pr_info = use_signal(|| Option::<PrInfoResult>::None);
     // Busy flags + the resolve run's own active-run signal.
     let mut opening = use_signal(|| false);
+    // The notice under Push & open PR when the server refuses it on a client engagement (#785).
+    let mut open_notice = use_signal(|| Option::<String>::None);
     let mut pulling = use_signal(|| false);
     let mut resolving = use_signal(|| false);
     let active_run = use_signal(|| Option::<RunView>::None);
@@ -271,13 +273,16 @@ pub(in crate::cockpit) fn UowPrControl(
                         }
                     }
                 }
+                div { class: "delivery-control",
                 button {
                     class: "btn-run",
+                    "data-control": crate::delivery_notice::CTRL_OPEN_PR,
                     disabled: opening(),
                     onclick: move |_| {
                         let sid = sid_open.clone();
                         let base = base_branch();
                         opening.set(true);
+                        open_notice.set(None);
                         spawn(async move {
                             match open_uow_pr(&sid, &base).await {
                                 OpenPrOutcome::Opened(n, url) => {
@@ -295,6 +300,7 @@ pub(in crate::cockpit) fn UowPrControl(
                                 OpenPrOutcome::Blocked(reason) => crate::toast::push_toast(
                                     toasts, crate::toast::ToastKind::Warning, reason,
                                 ),
+                                OpenPrOutcome::Refused(notice) => open_notice.set(Some(notice)),
                                 OpenPrOutcome::Failed => crate::toast::push_toast(
                                     toasts,
                                     crate::toast::ToastKind::Warning,
@@ -305,6 +311,10 @@ pub(in crate::cockpit) fn UowPrControl(
                         });
                     },
                     if opening() { "Opening…" } else { "Push & open PR" }
+                }
+                if let Some(notice) = open_notice() {
+                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_OPEN_PR.to_string() }
+                }
                 }
                 button {
                     class: "btn-secondary",

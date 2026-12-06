@@ -194,6 +194,18 @@ impl ProjectStore {
             .unwrap_or_default()
     }
 
+    /// Make every later read of this store fail: poison its lock, the way a panic inside a
+    /// writer would. For the fail-closed tests (#785): the engagement lookup errors.
+    #[cfg(test)]
+    pub(crate) fn poison_for_test(&self) {
+        let inner = self.inner.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = inner.lock().unwrap();
+            panic!("poisoned on purpose by a test");
+        })
+        .join();
+    }
+
     /// Look up a project by id.
     pub fn get(&self, id: &str) -> Option<Project> {
         let s = self.inner.lock().ok()?;

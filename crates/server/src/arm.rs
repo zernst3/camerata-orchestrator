@@ -461,6 +461,10 @@ pub async fn arm_repo(
     use base64::Engine as _;
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
 
+    #[cfg(test)]
+    if let Some(e) = crate::workspace::outbound::intercept("arm_repo", &format!("{owner}/{repo}")) {
+        return Err(e);
+    }
     let transport = ReqwestTransport::new(format!("Bearer {token}"))?;
     let api = "https://api.github.com";
 

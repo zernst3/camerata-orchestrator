@@ -1074,7 +1074,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repo's local clone is resolved from its recorded path (or, as a fallback, a workspace folder). The
    branch is Camerata-managed and regenerated each run (force-pushed), so re-applying is safe. Edit
    the working copy freely, then click **Open governance PR** (a separate, optional button) when ready.
-   **Camerata never opens a PR automatically.** **Applying marks the repo onboarded.**
+   **Camerata never opens a PR automatically.** **Applying marks the repo onboarded.** On a client
+   engagement this step pushes to the client's repository, so it is refused with nothing sent and
+   nothing written until the approval step is built (see "Delivery to a client's repository").
 
    The files written on apply:
 
@@ -2170,7 +2172,8 @@ previous to be checked:
 3. **Open a PR**: open a pull request for it.
 
 Unchecking a level clears the deeper ones, so a request can never push without a branch or PR
-without a push. **Push and Open-a-PR require a connected GitHub token**; local-only and branch-only
+without a push. On a client engagement, ticking **Push to GitHub** or **Open a PR** is refused with
+nothing sent (see "Delivery to a client's repository"); the local levels still work. **Push and Open-a-PR require a connected GitHub token**; local-only and branch-only
 emits do not. Custom rules are always carried through. (There is no longer a separate
 "Emit ruleset to repos (re-emit)" PR button; this single button covers local writes through PRs.)
 
@@ -2552,8 +2555,9 @@ local worktree. What happens next depends on the project:
 - **Client engagement:** the run never pushes on its own, whatever GitHub token is set. It stops at
   the local commit, and the run's trail says the push waits for you. The same holds when the
   project cannot be read (for example, no project is active): the run treats it as a client
-  engagement. A guarded push of exactly the commit you approved is planned (#408); until then you
-  push the branch yourself.
+  engagement. A guarded push of exactly the commit you approved is planned (#408). Until then
+  delivery to a client's repository is closed (see "Delivery to a client's repository" below) and
+  you push the branch yourself.
 - **Your own project** (Client engagement turned off): the run pushes the branch when a GitHub token
   is set, so it is ready for CI and a pull request. With no token, the commit stays local for you
   to push.
@@ -2592,7 +2596,9 @@ gate still apply.** It is deliberate and visible, never silent or sticky.
 **Per-repo Ship panel.** Below the run controls, a Ship panel shows one row per in-scope repo (set
 in Intake). Each row has its own push, PR and comment controls. A **"Ship all repos →"** chain
 button runs push → open PR → comment across all in-scope repos in sequence. The per-repo breakdown
-reflects the repos that will be touched by the story's fan-out work.
+reflects the repos that will be touched by the story's fan-out work. On a client engagement every
+Ship control (**Push branch**, **Open PR**, **Ship all repos**) stays enabled and refuses when
+clicked: see "Delivery to a client's repository" below.
 
 **Done / archive.** A **"Mark Done (archive)"** button transitions the UoW to an archived state
 (read-only in the cockpit). The UoW is never deleted; reopening Development from the archived
@@ -2624,6 +2630,9 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
     same rule as the dev run: on your own project with a GitHub token it pushes so the PR re-runs
     its checks, and on a client engagement it never pushes on its own.
   - **Comment**: posts a comment on the PR/issue from the console.
+
+  On a client engagement **Push & open PR** refuses when clicked and sends nothing (see "Delivery
+  to a client's repository" below).
 
 - **Source issue and comments**: the UoW keeps an **Open issue ↗** link to the source issue and shows a
   **Comments** thread inline, in the Intake and Investigation phases. The thread fetches and renders every
@@ -2663,6 +2672,42 @@ and as `camerata gate-probe` on the CLI.
 > which file, during which run) is planned but not yet built.
 
 ---
+
+## Delivery to a client's repository
+
+Nothing reaches a client's repository without your explicit approval, and the approval step is not
+built yet (#408). Until it is, **delivery is closed on a client engagement**: Camerata sends no
+code to the client's repository from any control.
+
+**What is closed.** On a project with **Client engagement** on, these controls refuse:
+
+- **Repository Workspace:** **Push** (in the Sync row) and **Ship (push + PR)**.
+- **Governed Development:** **Push & open PR** (the PR panel of each unit), and in the Ship panel
+  **Push branch**, **Open PR** and **Ship all repos**.
+- **Onboarding and Rules:** applying the ruleset (it pushes the governance branch), **Open
+  governance PR**, arming, ignoring a finding (it writes the baseline file) and **Emit rules
+  locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
+  ticked only writes into your working copy and still works.
+
+**What you see.** Every one of these controls stays visible and enabled, so it can explain itself.
+Click it and nothing is sent. A notice appears directly under the control: "Not sent. On a client
+engagement, delivery to the client's repository waits for the approval step, which is not built
+yet. Nothing left this machine." The link button **What the approval step will do** opens this
+section. Your local commit, branch and worktree stay exactly as they were, so you can still push
+the branch yourself from your own terminal when the engagement allows it.
+
+**It fails closed.** A project that cannot be read (for example, none is active) is treated as a
+client engagement, so the same refusal applies. The check runs before Camerata contacts the code
+host.
+
+**Your own projects** (Client engagement turned off) work as before: the controls push and open
+pull requests when a GitHub token is set.
+
+**What the approval step will do (#408).** When it is built, a push to a client's repository will
+go through one guarded function that allows only the exact commit you approved, on a branch of
+this engagement, never the repository's default branch and never forced. You will confirm the
+repository, branch and commit before it is sent, and each push will be written to the governance
+log. The refusal above is then replaced by that check.
 
 ## 6a. L3 AI code review (opt-in per project)
 

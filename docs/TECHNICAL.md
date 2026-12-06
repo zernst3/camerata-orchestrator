@@ -8926,7 +8926,52 @@ actions: `workspace::ship` (the Git settings ship step: push, then open a PR) an
 governance branch force push in `workspace::apply_local` (`apply_local_and_push`, only
 `camerata/onboard-governance`). The approval record and the client restriction on the operator's
 push and pull request actions, including the guarded push to a client repository (only the exact
-commit the operator approved), are built in #408.
+commit the operator approved), are built in #408. Until then the operator's own routes refuse on a
+client engagement (#785), see "Client delivery guard" below.
+
+### Client delivery guard (#785)
+
+Every route that can send code to a repository refuses on a client engagement, before any call to
+the code host, until #408's approval step replaces the refusal. The decision is one function,
+`client_delivery::refuse_client_delivery(projects, project_id)` in
+`crates/server/src/client_delivery.rs`. It reads the same engagement check the governed runs read,
+`governed_push::engagement_hold`: a client engagement is held, and so is a project that cannot be
+read (no active project, an unknown id, a store whose lock is poisoned), which fails closed.
+
+The lowest point the routes share is the middleware `client_delivery::delivery_gate`, layered in
+the router on each route of `client_delivery::GUARDED_ROUTES` (inside the source gate, so a deleted
+source is still reported first). It reads the project from a `/api/projects/:id/...` path, else the
+active project, and answers `409` with `{ ok: false, refused: "client_delivery", message, error }`
+before the handler runs, so no handler can reach the network first. #408 swaps the body of
+`refuse_client_delivery` for `client_push_allowed` and nothing else changes.
+
+Guarded routes (all `POST`):
+
+| Route | Handler | What it would send |
+| --- | --- | --- |
+| `/api/projects/:id/ship` | `ship_repo` (`routes/settings_git.rs`) | push, then open a PR |
+| `/api/projects/:id/git/push` | `git_push` (`routes/settings_git.rs`) | push a branch |
+| `/api/uow/:story_id/pr/open` | `uow_pr_open` (`routes/investigation_pr.rs`) | push the unit branch, open a PR |
+| `/api/uow/:story_id/intake/ship` | `uow_intake_ship` (`routes/uow_state.rs`) | per-repo push and PR |
+| `/api/onboard/apply` | `onboard_apply` (`routes/onboarding.rs`) | force push of the governance branch |
+| `/api/onboard/open-pr` | `onboard_open_pr` (`routes/onboarding.rs`) | open the governance PR |
+| `/api/onboard/arm` | `onboard_arm` (`routes/onboarding.rs`) | write governance files through the contents API |
+| `/api/onboard/ignore` | `onboard_ignore` (`routes/onboarding.rs`) | write the baseline file through the contents API |
+| `/api/projects/:id/emit` | `emit_project` (`routes/onboarding.rs`) | write governance files through the contents API |
+| `/api/projects/:id/emit-local` | `emit_project_local` (`routes/onboarding.rs`) | push or PR only when the request asks for it: the handler calls the guard by name, before the token is read |
+
+Not guarded, on purpose: the governed runs (held by `governed_push`, #415), `create_app` (it makes
+a brand new repository, not a client's), and issue writes (`github_issues`, no code). The command
+line has no push, ship or pull request command (`camerata_client` and the `http_cmd` verbs have no
+such call), so there is no command line path to refuse.
+
+Tests (`crates/server/src/client_delivery/tests.rs`): a recording code host
+(`workspace::outbound`: every delivery primitive reports itself, and a repository whose owner
+starts with `recorded-` stops there with no network) shows zero calls for every guarded route on a
+client engagement and a recorded call for an internal project; a poisoned project store (the
+lookup errors) refuses every route; source scans keep `GUARDED_ROUTES`, the router and the list of
+files that call a delivery primitive in step, so a new route cannot be added unguarded. The UI
+shows the notice under the control (`crates/ui/src/delivery_notice.rs`) and sends nothing further.
 
 ### Structured clarifications (auto-saved + resumable)
 

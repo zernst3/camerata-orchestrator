@@ -2406,6 +2406,15 @@ pub(crate) async fn emit_project_local(
     let (want_branch, want_push, want_pr) =
         normalize_emit_cascade(req.branch, req.push, req.open_pr);
 
+    // A push or a pull request sends code to the repository: refused on a client engagement
+    // (#785), before the token or anything else is read. A local-only emit sends nothing.
+    if want_push {
+        if let Err(refusal) =
+            crate::client_delivery::refuse_client_delivery(&state.projects, Some(&id))
+        {
+            return Json(refusal.body());
+        }
+    }
     let Some(project) = state.projects.get(&id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
     };

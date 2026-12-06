@@ -1055,6 +1055,10 @@ pub async fn apply_local(
         }
     }
     if do_push {
+        #[cfg(test)]
+        if let Some(e) = outbound::intercept("apply_local push", repo) {
+            return Err(e);
+        }
         // Push the branch to origin so it exists remotely too. FORCE the push: this is a
         // Camerata-MANAGED branch that Apply fully REGENERATES each run (the governance files are
         // rewritten from the current ruleset). Re-applying — especially after re-cloning/re-
@@ -2173,9 +2177,14 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 /// onboarding governance branch force push in `apply_local` (`apply_local_and_push`,
 /// `routes/onboarding.rs`), which touches only `camerata/onboard-governance`.
 ///
-/// The guarded push to a client repository (only the exact commit the operator approved) is
-/// #408, not built yet; #408 also adds the client-engagement check to the operator pushes above.
+/// The operator pushes above are refused on a client engagement before they reach this function:
+/// every route that calls it sits behind `client_delivery::delivery_gate` (#785). The guarded push
+/// to a client repository (only the exact commit the operator approved) is #408, not built yet.
 pub async fn push_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> anyhow::Result<()> {
+    #[cfg(test)]
+    if let Some(e) = outbound::intercept("push_branch", repo) {
+        return Err(e);
+    }
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
     let out = git(Some(dir), &["push", &authed_url(repo, token), branch]).await?;
@@ -2264,6 +2273,10 @@ pub async fn ship(
     root: &Path,
     token: &str,
 ) -> anyhow::Result<String> {
+    #[cfg(test)]
+    if let Some(e) = outbound::intercept("ship", repo) {
+        return Err(e);
+    }
     require_github_repo(repo)?;
     let dir = repo_dir(root, repo);
     if !is_git_repo(&dir) {
@@ -2316,6 +2329,11 @@ pub async fn open_pr_with_base(
     token: &str,
 ) -> anyhow::Result<OpenedPr> {
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
+
+    #[cfg(test)]
+    if let Some(e) = outbound::intercept("open_pr_with_base", repo) {
+        return Err(e);
+    }
 
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
     require_github_repo(repo)?;
@@ -2373,6 +2391,44 @@ pub async fn open_pr_with_base(
         }
     }
     anyhow::bail!("open PR: HTTP {} {}", pr.status, pr.body)
+}
+
+/// A recording stand-in for the code host, for the delivery-guard tests (#785). Every delivery
+/// primitive in this file (and `arm::arm_repo`) reports itself here before it touches git or the
+/// network. A repository whose owner starts with `recorded-` is a test repository: the primitive
+/// then stops at the report and returns an error, so a test can show that a route did NOT reach
+/// the code host (no call recorded) and that an internal project DID (one call recorded) without
+/// any network. Any other repository is recorded and left alone.
+#[cfg(test)]
+pub(crate) mod outbound {
+    use std::sync::Mutex;
+
+    static CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+    /// The owner prefix that marks a repository as a recorded test repository.
+    pub(crate) const OWNER_PREFIX: &str = "recorded-";
+
+    /// Record a call of delivery primitive `kind` for `repo`. `Some(error)` for a recorded test
+    /// repository: the caller returns it instead of going on.
+    pub(crate) fn intercept(kind: &str, repo: &str) -> Option<anyhow::Error> {
+        CALLS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((kind.to_string(), repo.to_string()));
+        repo.starts_with(OWNER_PREFIX)
+            .then(|| anyhow::anyhow!("recorded by the test code host: {kind} {repo}"))
+    }
+
+    /// The primitives called for `repo` so far, in order.
+    pub(crate) fn calls_for(repo: &str) -> Vec<String> {
+        CALLS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, r)| r == repo)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
 }
 
 #[cfg(test)]

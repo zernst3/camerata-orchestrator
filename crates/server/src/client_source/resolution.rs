@@ -160,7 +160,7 @@ pub fn scope_repos(body: &[u8]) -> Vec<String> {
 }
 
 /// `/api/projects/<id>/...` -> the id.
-fn project_id_in_path(uri: &Uri) -> Option<String> {
+pub(crate) fn project_id_in_path(uri: &Uri) -> Option<String> {
     let mut segments = uri.path().split('/').filter(|s| !s.is_empty());
     (segments.next()? == "api" && segments.next()? == "projects")
         .then(|| segments.next().map(str::to_string))

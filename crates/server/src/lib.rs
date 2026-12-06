@@ -41,6 +41,7 @@ mod chat_review_context;
 pub mod checkpoint;
 pub mod clarify;
 pub mod clarify_resume;
+pub mod client_delivery;
 pub mod client_lock;
 pub mod client_provenance;
 pub mod client_source;
@@ -1560,6 +1561,11 @@ pub fn router(state: AppState) -> Router {
         state.clone(),
         crate::client_source::resolution::scope_gate,
     );
+    // Every route that can send code to a repository refuses on a client engagement, before its
+    // handler runs (#785). Layered INSIDE the source gate, so a deleted source is still reported
+    // first. The list is `client_delivery::GUARDED_ROUTES`.
+    let delivery_gate =
+        axum::middleware::from_fn_with_state(state.clone(), crate::client_delivery::delivery_gate);
     Router::new()
         .route("/api/health", get(health))
         .route("/api/rules", get(rules))
@@ -1602,7 +1608,10 @@ pub fn router(state: AppState) -> Router {
             get(export_project_ruleset).post(import_project_ruleset),
         )
         .route("/api/projects/:id/reconcile", get(reconcile_project))
-        .route("/api/projects/:id/emit", post(emit_project))
+        .route(
+            "/api/projects/:id/emit",
+            post(emit_project).layer(delivery_gate.clone()),
+        )
         // Writes into every repo's local clone (and clones a missing one): turned away with
         // `409 source_deleted` when any repo of the project had its source deleted.
         .route(
@@ -1798,11 +1807,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/ticket", post(onboard_ticket))
         .route(
             "/api/onboard/arm",
-            post(onboard_arm).layer(source_gate.clone()),
+            post(onboard_arm)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/apply",
-            post(onboard_apply).layer(source_gate.clone()),
+            post(onboard_apply)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/apply/preflight",
@@ -1810,7 +1823,9 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/onboard/open-pr",
-            post(onboard_open_pr).layer(source_gate.clone()),
+            post(onboard_open_pr)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/draft",
@@ -1827,7 +1842,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/greenfield", post(onboard_greenfield))
         .route("/api/onboard/complete", post(onboard_complete))
         .route("/api/projects/:id/suppressions", get(project_suppressions))
-        .route("/api/onboard/ignore", post(onboard_ignore))
+        .route(
+            "/api/onboard/ignore",
+            post(onboard_ignore).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/stories/:id/clarify/suggest",
             post(suggest_clarifications),
@@ -1940,14 +1958,20 @@ pub fn router(state: AppState) -> Router {
         .route("/api/projects/:id/repos/:repo/link", post(link_repo))
         .route("/api/projects/:id/reset-onboarding", post(reset_onboarding))
         .route("/api/projects/:id/branch", post(checkout_branch))
-        .route("/api/projects/:id/ship", post(ship_repo))
+        .route(
+            "/api/projects/:id/ship",
+            post(ship_repo).layer(delivery_gate.clone()),
+        )
         // ── Local git controls (issue #37) ───────────────────────────────────
         .route("/api/projects/:id/git/branches", get(git_branches))
         .route("/api/projects/:id/git/log", get(git_log))
         .route("/api/projects/:id/git/status", get(git_status_endpoint))
         .route("/api/projects/:id/git/checkout", post(git_checkout))
         .route("/api/projects/:id/git/commit", post(git_commit))
-        .route("/api/projects/:id/git/push", post(git_push))
+        .route(
+            "/api/projects/:id/git/push",
+            post(git_push).layer(delivery_gate.clone()),
+        )
         .route("/api/projects/:id/git/pull", post(git_pull))
         .route("/api/projects/:id/git/fetch", post(git_fetch))
         .route("/api/projects/:id/git/cherry-pick", post(git_cherry_pick))
@@ -2032,7 +2056,10 @@ pub fn router(state: AppState) -> Router {
         )
         // Per-repo Ship (R3.f / R6): push + open PR for each in-scope repo's story branch.
         // This is the multi-repo generalisation of `POST /api/uow/:story_id/pr/open`.
-        .route("/api/uow/:story_id/intake/ship", post(uow_intake_ship))
+        .route(
+            "/api/uow/:story_id/intake/ship",
+            post(uow_intake_ship).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/uow/:story_id/investigation/chat",
             post(uow_append_investigation_chat),
@@ -2060,7 +2087,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/uow/:story_id/branches", post(uow_list_branches))
         .route("/api/uow/:story_id/update-branch", post(uow_update_branch))
         // ── Per-UoW PR lifecycle (Decision 2) ─────────────────────────────────
-        .route("/api/uow/:story_id/pr/open", post(uow_pr_open))
+        .route(
+            "/api/uow/:story_id/pr/open",
+            post(uow_pr_open).layer(delivery_gate.clone()),
+        )
         .route("/api/uow/:story_id/pr", get(uow_pr_get))
         .route("/api/uow/:story_id/pr/comment", post(uow_pr_comment))
         .route("/api/uow/:story_id/pr/resolve", post(uow_pr_resolve))
