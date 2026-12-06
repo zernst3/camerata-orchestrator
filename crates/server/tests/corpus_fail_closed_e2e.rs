@@ -503,3 +503,47 @@ fn a_note_in_other_words_is_named_whole() {
         vec!["x.toml was unreadable".to_string()]
     );
 }
+
+/// Either mark on a ledger entry is enough: the note alone (a hardcoded detector ran the rule,
+/// so it has no skip reason) and the skip reason alone (the note was not written) each refuse.
+/// An entry skipped for another reason is not a corpus failure.
+#[test]
+fn either_ledger_mark_refuses_and_another_skip_does_not() {
+    use camerata_server::scan_ledger::{RuleTier, CORPUS_LOAD_FAILED_REASON};
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.ledger.record_rule(
+        "acme/app",
+        "MADE-UP-RAN-1",
+        RuleTier::Deterministic,
+        true,
+        None,
+        1,
+        0,
+    );
+    report.ledger.record_corpus_load_failure("MADE-UP-RAN-1");
+    report.ledger.record_rule(
+        "acme/app",
+        "MADE-UP-SKIPPED-1",
+        RuleTier::Deterministic,
+        false,
+        Some(CORPUS_LOAD_FAILED_REASON.to_string()),
+        0,
+        0,
+    );
+    report.ledger.record_rule(
+        "acme/app",
+        "MADE-UP-OTHER-SKIP-1",
+        RuleTier::Deterministic,
+        false,
+        Some("not in this stack".to_string()),
+        0,
+        0,
+    );
+    assert_eq!(
+        camerata_server::unloaded_rule_files(&report),
+        vec![
+            "the rule file of MADE-UP-RAN-1".to_string(),
+            "the rule file of MADE-UP-SKIPPED-1".to_string(),
+        ]
+    );
+}
