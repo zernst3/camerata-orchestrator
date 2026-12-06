@@ -433,3 +433,42 @@ fn an_object_of_handlers_bound_to_a_name_adds_that_name_to_the_scope() {
         "{found:#?}"
     );
 }
+
+#[test]
+fn functions_assigned_or_stored_in_fields_are_named_by_their_target() {
+    use crate::ai_app::inventory::Scope;
+    let found = sites(&[(
+        "src/handlers.js",
+        "import OpenAI from 'openai';\nconst openai = new OpenAI();\nmodule.exports.chat = function () {\n  return openai.chat.completions.create({ model: 'acme-chat-1', messages: [] });\n};\nlet draft;\ndraft = function () {\n  return openai.chat.completions.create({ model: 'acme-draft-1', messages: [] });\n};\nclass Assistant {\n  reply = async () => openai.chat.completions.create({ model: 'acme-reply-1', messages: [] });\n}\n",
+    )]);
+    let scopes: Vec<Scope> = found.iter().map(|s| s.location().scope.clone()).collect();
+    assert_eq!(
+        scopes,
+        vec![
+            Scope::function(["chat"]),
+            Scope::function(["draft"]),
+            Scope::function(["Assistant", "reply"]),
+        ],
+        "{found:#?}"
+    );
+}
+
+// ── Python ──────────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_python_client_class_imported_under_another_name_is_still_the_client() {
+    let site = one(
+        "app/chat.py",
+        "from openai import OpenAI as Client\n\nclient = Client()\nclient.chat.completions.create(model=\"acme-chat-1\", messages=[])\n",
+    );
+    assert_eq!(site.library, "openai");
+    assert_eq!(provider(&site), Some("openai"));
+}
+
+#[test]
+fn a_python_client_of_another_imported_library_hides_a_model_shaped_call() {
+    none(
+        "app/notify.py",
+        "from acme_courier import Courier\n\ncourier = Courier()\ncourier.messages.create(model=\"acme-template-1\", to=\"x\")\n",
+    );
+}
