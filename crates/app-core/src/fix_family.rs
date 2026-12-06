@@ -22,7 +22,8 @@
 //! 1. **The same file joins.** Two Fixes that touch the same file of the same repository are in
 //!    one Family, transitively: if A and B share one file and B and C share another, A, B and C
 //!    are one Family.
-//! 2. **No file in common, no join.** A Fix that shares no file with another is a Family of its own.
+//! 2. **No file in common, no join.** A Fix that shares no file with another is a Family of
+//!    its own.
 //! 3. **Families never cross repositories.** The same path in two repositories is two files.
 //! 4. **Dependency upgrades join per package manager.** Upgrades of one package manager in one
 //!    repository share its lockfile, so they are one Family even when their predicted files do
@@ -40,10 +41,10 @@
 //! the package order (ties broken by repository, then Fix id, so the choice is always the same).
 //! That puts the owner where the merge order already wants it: last. Because the owner and the
 //! merge order use the same key (a Family's first Fix), the owner of a shared file merges after
-//! every Family that touches that file, other owners included, so it can carry every entry. An owner is always a Family
-//! of real Fixes; the planner never makes a Family that holds only shared files. A Fix whose
-//! predicted files are all shared, in a Family that owns none of them, has an empty write scope:
-//! the plan shows it as is, and the coordinator decides.
+//! every Family that touches that file, other owners included, so it can carry every entry. An
+//! owner is always a Family of real Fixes; the planner never makes a Family that holds only
+//! shared files. A Fix whose predicted files are all shared, in a Family that owns none of them,
+//! has an empty write scope: the plan shows it as is, and the coordinator decides.
 //!
 //! # Output
 //!
@@ -61,7 +62,8 @@
 //! The input is sorted before anything is grouped, and every list in the output is sorted, so the
 //! same Fixes in any order give the same plan. File paths are compared after a light spelling
 //! clean-up ([`normalize_path`]: `\` becomes `/`, empty and `.` segments are dropped, `..` removes
-//! the segment before it and a path that still starts with `..` is refused), because a missed overlap is the failure that leads to a merge cascade.
+//! the segment before it and a path that still starts with `..` is refused), because a missed
+//! overlap is the failure that leads to a merge cascade.
 //! Case is kept: `src/Cart.ts` and `src/cart.ts` are two files, as on a case-sensitive checkout.
 //! Shared files and package manager names read from JSON go through the same clean-up.
 //!
