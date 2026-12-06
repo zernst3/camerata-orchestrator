@@ -202,6 +202,10 @@ pub(crate) async fn detect_repo(
     State(state): State<AppState>,
     Json(req): Json<DetectRepoReq>,
 ) -> Json<serde_json::Value> {
+    // #788: a folder inside a repository is refused, naming the repository and its root.
+    if let Some(refusal) = crate::repo_path_rule::refuse_inside_repository(&req.path).await {
+        return Json(refusal);
+    }
     match crate::workspace::detect_inspection_repo(std::path::Path::new(&req.path)).await {
         Ok(found) => {
             let repo = found.name;
@@ -662,6 +666,12 @@ pub(crate) struct RepoPathReq {
     /// The chosen local folder; empty clears the override.
     #[serde(default)]
     pub(crate) path: String,
+    /// The project the pick is for: it is not "another project" for the confirm (#788).
+    #[serde(default)]
+    pub(crate) project: Option<String>,
+    /// The operator's **Change for all** (#788).
+    #[serde(default)]
+    pub(crate) confirm: bool,
 }
 
 /// Set (or clear) a repo's machine-local path override, then re-validate it (issue #33).
@@ -669,6 +679,18 @@ pub(crate) async fn set_repo_path(
     State(state): State<AppState>,
     Json(req): Json<RepoPathReq>,
 ) -> Json<serde_json::Value> {
+    // #788: never a folder inside a repository, never a silent change another project sees.
+    if let Some(refusal) = crate::repo_path_rule::check_save(
+        &state,
+        &req.repo,
+        &req.path,
+        req.project.as_deref(),
+        req.confirm,
+    )
+    .await
+    {
+        return Json(refusal);
+    }
     let path = if req.path.trim().is_empty() {
         None
     } else {
