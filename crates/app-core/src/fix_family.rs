@@ -27,7 +27,9 @@
 //! 4. **Dependency upgrades join per package manager.** Upgrades of one package manager in one
 //!    repository share its lockfile, so they are one Family even when their predicted files do
 //!    not overlap. Upgrades of different package managers, or in different repositories, do not
-//!    join on that ground.
+//!    join on that ground. The lockfile itself joins nothing unless it is in the predicted
+//!    files, so the caller lists an upgrade's manifest and lockfile among its files: that puts
+//!    them in its write scope and joins a code Fix that edits them too.
 //! 5. **A shared file is not a join reason.** It gets exactly one owning Family, which carries
 //!    every entry for it; the other Families that touch it do not write it. Owning Families come
 //!    after every other Family in the merge order.
@@ -56,8 +58,16 @@
 //!
 //! The input is sorted before anything is grouped, and every list in the output is sorted, so the
 //! same Fixes in any order give the same plan. File paths are compared after a light spelling
-//! clean-up ([`normalize_path`]: `\` becomes `/`, empty and `.` segments are dropped), because a
-//! missed overlap is the failure that leads to a merge cascade.
+//! clean-up ([`normalize_path`]: `\` becomes `/`, empty and `.` segments are dropped, `..` removes
+//! the segment before it), because a missed overlap is the failure that leads to a merge cascade.
+//! Case is kept: `src/Cart.ts` and `src/cart.ts` are two files, as on a case-sensitive checkout.
+//! Shared files and package manager names read from JSON go through the same clean-up.
+//!
+//! # Refused input
+//!
+//! A Fix id given twice ([`PlanError::DuplicateFix`]) and an upgrade with a blank package manager
+//! ([`PlanError::BlankPackageManager`]) are refused, naming the smallest such Fix id, so the
+//! error does not depend on the input order either.
 //!
 //! # What comes later
 //!
@@ -115,11 +125,23 @@ impl fmt::Display for FamilyId {
     }
 }
 
-/// A package manager, by name (`npm`, `cargo`, `pip`). Compared trimmed and in lower case, so
-/// `NPM` and `npm` share one lockfile.
+/// A package manager, by name (`npm`, `cargo`, `pip`). Kept trimmed and in lower case, so `NPM`
+/// and `npm` share one lockfile. Read from JSON through the same constructor.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(from = "String", into = "String")]
 pub struct PackageManager(String);
+
+impl From<String> for PackageManager {
+    fn from(name: String) -> Self {
+        PackageManager::new(name)
+    }
+}
+
+impl From<PackageManager> for String {
+    fn from(manager: PackageManager) -> Self {
+        manager.0
+    }
+}
 
 impl PackageManager {
     pub fn new(name: impl AsRef<str>) -> Self {
@@ -128,6 +150,11 @@ impl PackageManager {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether the name is empty after trimming: such an upgrade cannot be planned.
+    pub fn is_blank(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -149,8 +176,27 @@ pub struct FixInput {
 /// The files, per repository, that many Fixes may each add an entry to (a changelog, an index, a
 /// registry). Touching one never joins two Fixes; each gets exactly one owning Family.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SharedFilesRaw")]
 pub struct SharedFiles {
     by_repository: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// The JSON shape of [`SharedFiles`], read before its paths are normalized.
+#[derive(Deserialize)]
+struct SharedFilesRaw {
+    by_repository: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl From<SharedFilesRaw> for SharedFiles {
+    fn from(raw: SharedFilesRaw) -> Self {
+        let mut shared = SharedFiles::new();
+        for (repository, paths) in raw.by_repository {
+            for path in paths {
+                shared.insert(repository.clone(), &path);
+            }
+        }
+        shared
+    }
 }
 
 impl SharedFiles {
@@ -282,12 +328,20 @@ pub enum PlanError {
     /// The same Fix id was given twice. Planning it would put one Fix in two Families, or join
     /// two different Fixes under one id, so the input is refused.
     DuplicateFix(FixId),
+    /// A dependency upgrade named no package manager, so its lockfile is unknown.
+    BlankPackageManager(FixId),
 }
 
 impl fmt::Display for PlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PlanError::DuplicateFix(id) => write!(f, "Fix {id} was given more than once"),
+            PlanError::BlankPackageManager(id) => {
+                write!(
+                    f,
+                    "Fix {id} is a dependency upgrade with no package manager"
+                )
+            }
         }
     }
 }
@@ -295,14 +349,22 @@ impl fmt::Display for PlanError {
 impl std::error::Error for PlanError {}
 
 /// Cleans up the spelling of a repository-relative path so two spellings of one file compare
-/// equal: `\` becomes `/`, and empty and `.` segments are dropped (`./src//a.ts` is `src/a.ts`).
-/// `..` is kept as written. `None` when nothing is left.
+/// equal: `\` becomes `/`, empty and `.` segments are dropped and `..` removes the segment
+/// before it (`./src//a.ts` and `lib/../src/a.ts` are `src/a.ts`). A `..` with nothing before it
+/// is kept, so a path that leaves the repository never reads as a file inside it. `None` when
+/// nothing is left.
 pub fn normalize_path(path: &str) -> Option<String> {
     let unified = path.trim().replace('\\', "/");
-    let segments: Vec<&str> = unified
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .collect();
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in unified.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." if segments.last().is_some_and(|last| *last != "..") => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
     if segments.is_empty() {
         None
     } else {
@@ -360,11 +422,20 @@ impl Groups {
 
 /// Groups the included Fixes into Families. See the module docs for the rules.
 pub fn plan_families(fixes: &[FixInput], shared: &SharedFiles) -> Result<FamilyPlan, PlanError> {
-    let mut seen = BTreeSet::new();
-    for input in fixes {
-        if !seen.insert(&input.id) {
-            return Err(PlanError::DuplicateFix(input.id.clone()));
-        }
+    // Checked in id order, so the error names the same Fix whatever the input order.
+    let mut ids: Vec<&FixId> = fixes.iter().map(|input| &input.id).collect();
+    ids.sort();
+    if let Some(pair) = ids.windows(2).find(|pair| pair[0] == pair[1]) {
+        return Err(PlanError::DuplicateFix(pair[0].clone()));
+    }
+    let mut blank: Vec<&FixId> = fixes
+        .iter()
+        .filter(|input| input.upgrade.as_ref().is_some_and(PackageManager::is_blank))
+        .map(|input| &input.id)
+        .collect();
+    blank.sort();
+    if let Some(id) = blank.first() {
+        return Err(PlanError::BlankPackageManager((*id).clone()));
     }
 
     // Sort first, so nothing below depends on the input order.

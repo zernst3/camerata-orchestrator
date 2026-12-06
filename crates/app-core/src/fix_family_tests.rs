@@ -106,6 +106,40 @@ fn two_spellings_of_one_file_still_join() {
 }
 
 #[test]
+fn a_parent_segment_cannot_hide_an_overlap() {
+    let shared = SharedFiles::new().with(REPO, "CHANGELOG.md");
+    let plan = plan_families(
+        &[
+            fix("a", 1, REPO, &["src/../CHANGELOG.md", "src/a.ts"]),
+            fix("b", 2, REPO, &["CHANGELOG.md", "src/b.ts"]),
+            fix("c", 3, REPO, &["lib/../src/x.ts"]),
+            fix("d", 4, REPO, &["src/x.ts"]),
+        ],
+        &shared,
+    )
+    .unwrap();
+
+    assert_eq!(
+        family_ids(&plan),
+        vec![vec!["a"], vec!["c", "d"], vec!["b"]]
+    );
+    assert_eq!(plan.families[0].writes, vec!["src/a.ts"]);
+    assert_eq!(plan.families[2].owns, vec!["CHANGELOG.md"]);
+}
+
+#[test]
+fn normalize_path_resolves_parent_segments_inside_the_repository_only() {
+    assert_eq!(
+        normalize_path("lib/../src/./a.ts").as_deref(),
+        Some("src/a.ts")
+    );
+    assert_eq!(normalize_path("../a.ts").as_deref(), Some("../a.ts"));
+    assert_eq!(normalize_path("src/../../a.ts").as_deref(), Some("../a.ts"));
+    assert_eq!(normalize_path("src/.."), None);
+    assert_eq!(normalize_path(" ./ "), None);
+}
+
+#[test]
 fn a_fix_with_no_predicted_file_is_a_family_of_its_own() {
     let plan = plan(&[fix("a", 1, REPO, &[]), fix("b", 2, REPO, &[])]);
 
@@ -320,6 +354,36 @@ fn an_upgrade_and_a_code_fix_in_one_file_join_on_the_file() {
     assert_eq!(texts(&plan.families[0]), vec!["both edit package.json"]);
 }
 
+#[test]
+fn input_read_from_json_is_cleaned_up_like_input_built_in_code() {
+    let fixes: Vec<FixInput> = serde_json::from_str(
+        r#"[
+            {"id": "a", "package_order": 1, "repository": "acme/shop",
+             "files": ["src/a.ts", "CHANGELOG.md"], "upgrade": " NPM"},
+            {"id": "b", "package_order": 2, "repository": "acme/shop",
+             "files": ["src/b.ts", "CHANGELOG.md"], "upgrade": "npm"},
+            {"id": "c", "package_order": 3, "repository": "acme/shop",
+             "files": ["src/c.ts", "CHANGELOG.md"], "upgrade": null}
+        ]"#,
+    )
+    .unwrap();
+    let shared: SharedFiles =
+        serde_json::from_str(r#"{"by_repository": {"acme/shop": ["./CHANGELOG.md"]}}"#).unwrap();
+
+    assert_eq!(shared, SharedFiles::new().with(REPO, "CHANGELOG.md"));
+    let plan = plan_families(&fixes, &shared).unwrap();
+    assert_eq!(family_ids(&plan), vec![vec!["a", "b"], vec!["c"]]);
+    assert_eq!(
+        texts(&plan.families[0]),
+        vec!["both upgrade npm dependencies (one lockfile)"]
+    );
+    assert_eq!(plan.families[1].owns, vec!["CHANGELOG.md"]);
+    assert_eq!(
+        serde_json::to_value(PackageManager::new(" NPM")).unwrap(),
+        serde_json::json!("npm")
+    );
+}
+
 // ---- Errors ----
 
 #[test]
@@ -333,6 +397,31 @@ fn a_fix_given_twice_is_refused() {
     );
 
     assert_eq!(result, Err(PlanError::DuplicateFix(FixId::new("a"))));
+}
+
+#[test]
+fn the_duplicate_named_does_not_depend_on_the_input_order() {
+    let a = fix("a", 1, REPO, &[]);
+    let b = fix("b", 2, REPO, &[]);
+    let shared = SharedFiles::new();
+    let forward = plan_families(&[a.clone(), b.clone(), a.clone(), b.clone()], &shared);
+    let backward = plan_families(&[b.clone(), a.clone(), b, a], &shared);
+
+    assert_eq!(forward, Err(PlanError::DuplicateFix(FixId::new("a"))));
+    assert_eq!(backward, forward);
+}
+
+#[test]
+fn an_upgrade_with_a_blank_package_manager_is_refused() {
+    let result = plan_families(
+        &[
+            upgrade("b", 1, REPO, "  ", &["package.json"]),
+            upgrade("a", 2, REPO, "", &["Cargo.toml"]),
+        ],
+        &SharedFiles::new(),
+    );
+
+    assert_eq!(result, Err(PlanError::BlankPackageManager(FixId::new("a"))));
 }
 
 // ---- Determinism and the sweep ----
@@ -443,6 +532,22 @@ fn the_order_of_the_input_does_not_change_the_plan() {
     }
 }
 
+/// Whether the reasons of a Family connect all of its Fixes, so it is joined only through them.
+fn joined_only_through_reasons(family: &Family) -> bool {
+    let mut reached: BTreeSet<&FixId> = family.fixes.iter().take(1).collect();
+    loop {
+        let before = reached.len();
+        for reason in &family.why_joined {
+            if reason.fixes().iter().any(|id| reached.contains(id)) {
+                reached.extend(reason.fixes());
+            }
+        }
+        if reached.len() == before {
+            return reached.len() == family.fixes.len();
+        }
+    }
+}
+
 /// Checks every invariant of a plan against its input.
 fn assert_plan_holds(fixes: &[FixInput], shared: &SharedFiles, plan: &FamilyPlan) {
     let context = format!("input: {fixes:?}\nplan: {plan:?}");
@@ -487,13 +592,67 @@ fn assert_plan_holds(fixes: &[FixInput], shared: &SharedFiles, plan: &FamilyPlan
         );
     }
 
-    // Owners come after every non-owner.
-    let first_owner = plan.families.iter().position(Family::is_owner);
-    if let Some(first) = first_owner {
-        assert!(
-            plan.families[first..].iter().all(Family::is_owner),
+    // Owners come after every non-owner; within each part, by the first Fix.
+    let first_key = |family: &Family| {
+        let input = by_id[&family.fixes[0]];
+        (
+            input.package_order,
+            input.repository.clone(),
+            input.id.clone(),
+        )
+    };
+    let parts: Vec<_> = plan
+        .families
+        .iter()
+        .map(|family| (family.is_owner(), first_key(family)))
+        .collect();
+    let mut sorted_parts = parts.clone();
+    sorted_parts.sort();
+    assert_eq!(parts, sorted_parts, "{context}");
+
+    let own_files = |input: &FixInput| -> BTreeSet<String> {
+        input
+            .files
+            .iter()
+            .filter_map(|f| normalize_path(f))
+            .filter(|f| !shared.contains(&input.repository, f))
+            .collect()
+    };
+    for family in &plan.families {
+        // The write scope is exactly its Fixes' own files plus the shared files it owns.
+        let mut expected: BTreeSet<String> = family.owns.iter().cloned().collect();
+        for id in &family.fixes {
+            expected.extend(own_files(by_id[id]));
+        }
+        assert_eq!(
+            family.writes,
+            expected.into_iter().collect::<Vec<_>>(),
             "{context}"
         );
+
+        // Each reason names two or more of its own Fixes, which really share the ground named.
+        for reason in &family.why_joined {
+            assert!(reason.fixes().len() >= 2, "{context}");
+            for id in reason.fixes() {
+                assert!(family.fixes.contains(id), "{context}");
+                match reason {
+                    JoinReason::SameFile { path, .. } => {
+                        assert!(own_files(by_id[id]).contains(path), "{context}");
+                        assert!(family.writes.contains(path), "{context}");
+                    }
+                    JoinReason::SameLockfile {
+                        package_manager, ..
+                    } => {
+                        assert_eq!(
+                            by_id[id].upgrade.as_ref(),
+                            Some(package_manager),
+                            "{context}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(joined_only_through_reasons(family), "{context}");
     }
 
     // Fixes that touch one non-shared file, or upgrade one package manager, of one repository
@@ -550,6 +709,14 @@ fn assert_plan_holds(fixes: &[FixInput], shared: &SharedFiles, plan: &FamilyPlan
         assert_eq!(holders.len(), 1, "{context}");
         assert_eq!(holders[0].id, owned.owner, "{context}");
         assert!(holders[0].writes.contains(&owned.path), "{context}");
+        // The owner is the touching Family whose first Fix comes latest.
+        let latest = owned
+            .touched_by
+            .iter()
+            .map(|id| plan.family_of(id).expect("planned"))
+            .max_by_key(|family| first_key(family))
+            .expect("touched");
+        assert_eq!(latest.id, owned.owner, "{context}");
     }
 }
 
