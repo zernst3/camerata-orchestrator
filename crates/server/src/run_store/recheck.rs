@@ -378,7 +378,6 @@ fn render_asks(asks: &[(&RulePlan, &PlannedBatch)], model: &str) -> String {
 struct Prepared {
     record: super::RunRecord,
     saved_pin: EnginePin,
-    run_dir: PathBuf,
     report: ScanReport,
     parts: Vec<PartPlan>,
     judge_model: String,
@@ -805,7 +804,6 @@ async fn prepare(
     Ok(Prepared {
         record,
         saved_pin,
-        run_dir,
         report,
         parts,
         judge_model,
@@ -978,7 +976,6 @@ pub async fn recheck_saved_run(
     let Prepared {
         record,
         saved_pin,
-        run_dir,
         mut report,
         parts,
         judge_model,
@@ -996,11 +993,21 @@ pub async fn recheck_saved_run(
         .map(|v| v.replaces_seal.clone());
 
     // From here the run is opened (its lock held) and every way out finishes it.
-    let run_json_before = std::fs::read(run_dir.join("run.json"))
-        .map_err(|e| RecheckError::Refused(format!("the run's record could not be read: {e}")))?;
     let store = RunStore::open(run_id).map_err(|e| RecheckError::Refused(e.to_string()))?;
-    // A refusal from here on leaves the run's record as it was found.
-    store.restore_run_json_on_drop(run_json_before);
+    // A refusal from here on leaves the run's record as it was found under the lock (#644).
+    store.restore_run_json_as_opened_on_drop();
+    // Every check above was made on the record read before the lock: refuse if the run is not
+    // that record any more (another process worked on it in between).
+    let as_checked = serde_json::to_value(&record).ok();
+    let as_opened = store
+        .record_as_opened()
+        .and_then(|r| serde_json::to_value(r).ok());
+    if as_checked.is_none() || as_checked != as_opened {
+        return Err(RecheckError::Refused(format!(
+            "run {run_id} changed while the recheck was being prepared (another process worked \
+             on it); nothing was changed, run the recheck again"
+        )));
+    }
     let abandon = |_store: &RunStore, _report: &ScanReport, why: String| RecheckError::Refused(why);
 
     let mut answers: Vec<Vec<crate::onboard::clone_advisory::prompt::ParsedBatch>> = Vec::new();
@@ -1369,7 +1376,6 @@ pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, Rechec
     let Prepared {
         report,
         parts,
-        run_dir: _,
         secret,
         replaces,
         ..
