@@ -25,6 +25,21 @@
 //!
 //! Only these routes exist: `/` (the page), `/ws` (the live connection), the two above and
 //! `/__health`. Anything else is a 404.
+//!
+//! # The whole app (`--app`)
+//!
+//! `camerata-ui liveview --app` serves the whole desktop app instead, for the click-through tests
+//! of whole flows (#757): the real [`AppShell`](crate::AppShell) the desktop window shows, so the
+//! Projects home, the real `CockpitNav` with every in-project tab, the Inspection setup and its
+//! live run, the results, the review shell and Settings, with the same contexts, chrome and
+//! server reads. Only the desktop's launch side effects are left out (starting a server, the
+//! clipboard bridge): the test starts the server, and the browser is the window. A screen a story
+//! adds to the cockpit (a new `CockpitView` and its nav tab) is served here as soon as the
+//! cockpit has it, with no change to this file: the nav is the route slot. The routes are the
+//! ones above, so everything else is a 404 here too.
+//!
+//! The default mount (`--project <id>`) is unchanged. Both exist only with the
+//! `liveview-review` feature, which no release build turns on.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -53,18 +68,27 @@ use crate::toast::{Toast, ToastHost};
 /// The path of the live connection.
 const WS_PATH: &str = "/ws";
 
+/// What the page mounts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Mount {
+    /// The review lanes of one project, and nothing else (the default).
+    Review { project: String },
+    /// The whole desktop app, from the Projects home (`--app`).
+    App,
+}
+
 /// What `camerata-ui liveview` takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Options {
-    /// The project the lanes are about.
-    pub project: String,
+    pub mount: Mount,
     /// The port to bind on 127.0.0.1; 0 asks the system for a free one.
     pub port: u16,
 }
 
-/// Read `--project <id>` and `--port <n>`.
+/// Read `--project <id>` or `--app`, and `--port <n>`.
 pub(crate) fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut project = None;
+    let mut app = false;
     let mut port = 0u16;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -72,6 +96,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Options, String> {
             "--project" => {
                 project = Some(it.next().ok_or("--project needs a project id")?.clone());
             }
+            "--app" => app = true,
             "--port" => {
                 port = it
                     .next()
@@ -82,10 +107,13 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Options, String> {
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(Options {
-        project: project.ok_or("--project <id> is required")?,
-        port,
-    })
+    let mount = match (app, project) {
+        (true, None) => Mount::App,
+        (true, Some(_)) => return Err("--app serves every project: leave out --project".into()),
+        (false, Some(project)) => Mount::Review { project },
+        (false, None) => return Err("--project <id> or --app is required".into()),
+    };
+    Ok(Options { mount, port })
 }
 
 /// `camerata-ui liveview`: serve until killed. Prints `liveview listening on http://ADDR` once
@@ -95,7 +123,7 @@ pub(crate) fn run_cli(args: &[String]) -> i32 {
         Ok(o) => o,
         Err(message) => {
             eprintln!("camerata-ui liveview: {message}");
-            eprintln!("usage: camerata-ui liveview --project <id> [--port <n>]");
+            eprintln!("usage: camerata-ui liveview (--project <id> | --app) [--port <n>]");
             return 2;
         }
     };
@@ -125,7 +153,7 @@ pub(crate) fn run_cli(args: &[String]) -> i32 {
         };
         let bound = listener.local_addr().map_or(addr, |a| a);
         println!("liveview listening on http://{bound}");
-        let app = router(options.project, platform);
+        let app = router(options.mount, platform);
         match axum::serve(listener, app).await {
             Ok(()) => 0,
             Err(e) => {
@@ -138,15 +166,15 @@ pub(crate) fn run_cli(args: &[String]) -> i32 {
 
 #[derive(Clone)]
 struct Served {
-    project: String,
+    mount: Mount,
     pool: LiveViewPool,
     platform: Arc<RecordingPlatform>,
 }
 
-/// The whole route table. Nothing else is served.
-pub(crate) fn router(project: String, platform: Arc<RecordingPlatform>) -> Router {
+/// The whole route table, the same for both mounts. Nothing else is served.
+pub(crate) fn router(mount: Mount, platform: Arc<RecordingPlatform>) -> Router {
     let served = Served {
-        project,
+        mount,
         pool: LiveViewPool::new(),
         platform,
     };
@@ -161,11 +189,15 @@ pub(crate) fn router(project: String, platform: Arc<RecordingPlatform>) -> Route
 }
 
 /// The page: an empty mount point and the script that connects to `/ws`.
-async fn page() -> Html<String> {
+async fn page(State(served): State<Served>) -> Html<String> {
+    let title = match served.mount {
+        Mount::Review { .. } => "Camerata review (liveview)",
+        Mount::App => "Camerata (liveview, whole app)",
+    };
     Html(format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>Camerata review (liveview)</title></head>\
+         <title>{title}</title></head>\
          <body><div id=\"main\"></div>{}</body></html>",
         interpreter_glue(WS_PATH)
     ))
@@ -173,10 +205,11 @@ async fn page() -> Html<String> {
 
 async fn live(ws: WebSocketUpgrade, State(served): State<Served>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| async move {
-        let _ = served
-            .pool
-            .launch_with_props(axum_socket(socket), root, served.project.clone())
-            .await;
+        let socket = axum_socket(socket);
+        let _ = match served.mount {
+            Mount::Review { project } => served.pool.launch_with_props(socket, root, project).await,
+            Mount::App => served.pool.launch(socket, app_root).await,
+        };
     })
 }
 
@@ -192,6 +225,11 @@ async fn calls(State(served): State<Served>) -> Json<Vec<Call>> {
 /// The root the pool launches for each connection.
 fn root(project_id: String) -> Element {
     rsx! { LiveviewApp { project_id } }
+}
+
+/// The root of the whole-app mount: the desktop window's own content.
+fn app_root() -> Element {
+    rsx! { crate::AppShell {} }
 }
 
 /// The review lanes and what they share, and nothing from the rest of the cockpit.
@@ -261,7 +299,9 @@ mod tests {
         assert_eq!(
             parse_args(&args(&["--project", "proj-1", "--port", "8123"])),
             Ok(Options {
-                project: "proj-1".into(),
+                mount: Mount::Review {
+                    project: "proj-1".into()
+                },
                 port: 8123
             })
         );
@@ -269,5 +309,17 @@ mod tests {
         assert!(parse_args(&args(&[])).is_err());
         assert!(parse_args(&args(&["--project", "p", "--bogus"])).is_err());
         assert!(parse_args(&args(&["--project", "p", "--port", "x"])).is_err());
+    }
+
+    #[test]
+    fn app_mounts_the_whole_app_and_takes_no_project() {
+        assert_eq!(
+            parse_args(&args(&["--app", "--port", "0"])),
+            Ok(Options {
+                mount: Mount::App,
+                port: 0
+            })
+        );
+        assert!(parse_args(&args(&["--app", "--project", "p"])).is_err());
     }
 }

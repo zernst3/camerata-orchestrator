@@ -1239,7 +1239,10 @@ name = "camerata-ui"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "axum 0.7.9",
  "axum 0.8.9",
+ "camerata",
  "camerata-api-types",
  "camerata-server",
  "camerata-test-env",
