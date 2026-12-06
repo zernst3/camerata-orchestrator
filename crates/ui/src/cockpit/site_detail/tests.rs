@@ -1675,6 +1675,23 @@ fn a_used_undo_is_spent_inside_its_window_and_keeps_its_role_and_hidden_words() 
         Some(4)
     );
     entry.spend();
+    // Pressed, write not yet answered (or failed): spent, and the words claim nothing.
+    let pressed = undo_banner(Some(&entry), 2_000).expect("the bar stays");
+    assert_eq!(pressed.seconds_left, None);
+    assert!(!pressed.undone);
+    assert_eq!(pressed.message, "Edit reapplied.");
+    let failed_html = page(
+        plain(),
+        DetailPanel {
+            mode: DetailMode::Viewing,
+            undo: Some(pressed),
+            notice: None,
+        },
+    );
+    assert!(!failed_html.contains("Undone"), "{failed_html}");
+    assert!(failed_html.contains("Undo no longer available"));
+    // The write succeeded.
+    entry.mark_undone();
     let spent = undo_banner(Some(&entry), 2_000).expect("the bar stays");
     assert_eq!(spent.seconds_left, None);
     let html = page(
@@ -1687,13 +1704,14 @@ fn a_used_undo_is_spent_inside_its_window_and_keeps_its_role_and_hidden_words() 
     );
     let at = html.find("site-detail-undo spent").expect("a spent bar");
     let bar = &html[at..];
-    // A pressed undo: the words are "Undone." and the hidden text is "Undone".
+    // A succeeded undo: the words are "Undone." and there is no second, hidden "Undone".
     assert!(bar.contains("Undone."), "{bar}");
+    assert!(!bar.contains("visually-hidden"), "{bar}");
     assert!(!bar.contains("Edit reapplied."), "{bar}");
     assert!(!bar.contains("Undo no longer available"), "{bar}");
     let region = &bar[bar.find(r#"role="status""#).expect("a status region")..];
     let region = &region[..region.find("pane-undo-btn").unwrap()];
-    assert!(region.contains("Undone"), "{region}");
+    assert!(region.contains("Undone."), "{region}");
     assert!(
         !region.contains("pane-undo-left"),
         "the countdown is outside the announced region: {region}"

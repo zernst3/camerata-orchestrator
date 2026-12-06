@@ -439,12 +439,20 @@ pub struct TreeUndo {
     pub armed_at_ms: u64,
     /// Set once the undo was pressed: the dock stays in place, spent (#779).
     pub used: bool,
+    /// Set once the undo's write succeeded: only then do the words say "Undone.".
+    pub done: bool,
 }
 
 impl TreeUndo {
-    /// The bar after its undo was pressed: no live window, nothing left to press.
+    /// The bar after its undo was pressed: no live window, nothing left to press. The words stay
+    /// as they were until the write succeeds (`mark_undone`): a failed undo must not claim one.
     pub fn spend(&mut self) {
         self.used = true;
+    }
+
+    /// The undo's write succeeded: the words become "Undone.".
+    pub fn mark_undone(&mut self) {
+        self.done = true;
         self.message = crate::edits::UNDONE_MESSAGE.to_string();
     }
 
@@ -460,6 +468,7 @@ impl TreeUndo {
             ),
             armed_at_ms: now_ms,
             used: false,
+            done: false,
         }
     }
 
@@ -470,6 +479,7 @@ impl TreeUndo {
             message: format!("1 row {}.", past_tense(state)),
             armed_at_ms: now_ms,
             used: false,
+            done: false,
         }
     }
 
@@ -1167,6 +1177,21 @@ mod tests {
             .unwrap();
         assert!(batch_allowed(normal));
         assert_eq!(batch_blocked_reason(normal), None);
+    }
+
+    #[test]
+    fn spending_an_undo_keeps_its_words_until_the_write_succeeds() {
+        let mut undo = TreeUndo::for_batch("d", 3, TriageState::Confirmed, 1_000);
+        undo.spend();
+        assert!(undo.used && !undo.done);
+        assert_eq!(undo.seconds_left(2_000), None);
+        assert_eq!(
+            undo.message, "3 rows confirmed.",
+            "a failed undo claims nothing"
+        );
+        undo.mark_undone();
+        assert!(undo.done);
+        assert_eq!(undo.message, "Undone.");
     }
 
     #[test]

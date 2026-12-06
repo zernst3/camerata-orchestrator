@@ -973,6 +973,16 @@ mod undo_dock {
     fn UsedBar() -> Element {
         let mut undo = TreeUndo::for_site("d", TriageState::Confirmed, 1_000);
         undo.spend();
+        undo.mark_undone();
+        let banner = dock_banner(Some(&undo), 2_000).unwrap();
+        rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
+    }
+
+    /// The undo was pressed but its write failed: no `mark_undone`.
+    #[component]
+    fn FailedBar() -> Element {
+        let mut undo = TreeUndo::for_site("d", TriageState::Confirmed, 1_000);
+        undo.spend();
         let banner = dock_banner(Some(&undo), 2_000).unwrap();
         rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
     }
@@ -1027,10 +1037,26 @@ mod undo_dock {
             Some(4)
         );
         undo.spend();
+        // Pressed, write not yet answered: spent, and the words claim nothing.
+        let pressed = dock_banner(Some(&undo), 2_000).unwrap();
+        assert_eq!(pressed.seconds_left, None);
+        assert!(!pressed.undone);
+        assert_eq!(pressed.message, "1 row confirmed.");
+        // The write succeeded.
+        undo.mark_undone();
         let banner = dock_banner(Some(&undo), 2_000).unwrap();
         assert_eq!(banner.seconds_left, None);
         assert!(banner.undone);
         assert_eq!(banner.message, "Undone.");
+    }
+
+    /// A failed undo must not read "Undone.": the decision still stands.
+    #[test]
+    fn a_failed_undo_keeps_its_words_and_says_the_undo_is_no_longer_available() {
+        let failed = render(FailedBar);
+        assert!(!failed.contains("Undone"), "{failed}");
+        assert!(failed.contains("1 row confirmed."), "{failed}");
+        assert!(announced(&failed).contains("Undo no longer available"));
     }
 
     #[test]
@@ -1039,7 +1065,11 @@ mod undo_dock {
         assert!(used.contains("Undone."), "{used}");
         assert!(!used.contains("1 row confirmed."), "{used}");
         let said = announced(&used);
-        assert!(said.contains("Undone"), "{said}");
+        assert!(said.contains("Undone."), "{said}");
         assert!(!said.contains("Undo no longer available"), "{said}");
+        assert!(
+            !said.contains("visually-hidden"),
+            "no second, hidden Undone: {said}"
+        );
     }
 }

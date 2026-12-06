@@ -1239,10 +1239,8 @@ pub(super) fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element 
             // would read the bar again every second.
             span { class: "pane-undo-msg", role: "status",
                 "{banner.message}"
-                if !live {
-                    span { class: "visually-hidden",
-                        if banner.undone { "Undone" } else { "Undo no longer available" }
-                    }
+                if !live && !banner.undone {
+                    span { class: "visually-hidden", "Undo no longer available" }
                 }
             }
             button {
@@ -1262,7 +1260,7 @@ pub(crate) fn dock_banner(undo: Option<&TreeUndo>, now_ms: u64) -> Option<UndoBa
     undo.map(|u| UndoBanner {
         message: u.message.clone(),
         seconds_left: u.seconds_left(now_ms),
-        undone: u.used,
+        undone: u.done,
     })
 }
 
@@ -1946,14 +1944,25 @@ pub(crate) fn TreeHost(
             {
                 return;
             }
-            // The dock stays, spent, rather than going at once (it would move the columns).
+            // The dock stays, spent, rather than going at once (it would move the columns). Its
+            // words say "Undone." only once the revoke has succeeded.
             let mut spent = entry.clone();
             spent.spend();
             undo.set(Some(spent));
+            let armed = entry.armed_at_ms;
             let api = api.clone();
             spawn(async move {
                 match api.writes.revoke_decision(&entry.decision_id).await {
-                    Ok(_) => after_write.call(()),
+                    Ok(_) => {
+                        // Only if the dock is still this one (another decision may have replaced it).
+                        let current = undo.peek().clone();
+                        if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
+                        {
+                            cur.mark_undone();
+                            undo.set(Some(cur));
+                        }
+                        after_write.call(());
+                    }
                     Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
                 }
             });

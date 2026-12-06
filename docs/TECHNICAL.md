@@ -5970,19 +5970,25 @@ stale record's state and reason (`reapply_decision_request` in `crates/ui-core/s
 stale record reaches the row whole from the server (`stale_decision`, built by `decision_by_id` in
 `crates/server/src/review_view/rows.rs`), and the button is drawn only when the row carries it, so
 the reason the request carries is always the record's own. The undo bar after an edit, a merge or a
-Reapply is the first thing in the pane, above the head: the head's chips come and go with an edit
-or a decision (the "edited" chip leaves when an edit is undone, and the head can wrap onto one line
-less), and anything below it moves with them, but the bar must stay where a second click lands. When its five second window closes it is drawn spent (`undo_banner`:
-its words stay, its button is disabled and hidden) instead of being removed, and it is dropped only
-when the cursor moves to another site (`keeps_undo_on_site_change`, called from `DetailCtl::reset`).
-Removing it moved everything under it up by its height: a press aimed at a stale decision's Reapply
-could land on **Confirmed** and record the row as Confirmed with no reason. The click-through
+Reapply is the first thing in the pane, above the head: the head's chips come and go with an edit or
+a decision (the "edited" chip leaves when an edit is undone, and the head can wrap onto one line
+less), and anything below it moves with them, but the bar must stay where a second click lands.
+When its five second window closes it is drawn spent (`undo_banner`: its words stay, its button is
+disabled and hidden) instead of being removed, and it is dropped only when the cursor moves to
+another site (`keeps_undo_on_site_change`, called from `DetailCtl::reset`). Removing it moved
+everything under it up by its height: a press aimed at a stale decision's Reapply could land on
+**Confirmed** and record the row as Confirmed with no reason. The click-through
 `the_undo_window_closing_does_not_move_the_pane_under_the_pointer` pins the decision buttons'
-position across the close. The words of the detail's bar (not its countdown, which is `aria-hidden`) are a
-`role="status"` region; spent by the window closing, the words stay and a visually hidden "Undo no
-longer available" follows. Pressing the undo (`undo_now`) marks the entry used (`DetailUndo::spend`,
-which sets the words to "Undone." and the hidden text to "Undone") and leaves the bar spent instead
-of removing it at once, so a double click cannot land on the Headline row's edit pencil.
+position across the close.
+
+The words of the bar (not its countdown, which is `aria-hidden`) are a `role="status"` region;
+spent by the window closing, the words stay and a visually hidden "Undo no longer available"
+follows. Pressing the undo (`undo_now`) calls `DetailUndo::spend`, which only marks the entry used
+(button disabled at once, so a double click is safe) and leaves the bar spent instead of removing
+it. The words become "Undone." (`mark_undone`, with no hidden text, since the words already say it)
+only in the `Ok` arm of the write, and only if the bar is still that entry (`armed_at_ms`); on
+failure the words stay and the notice carries the error, so the bar never claims a success that did
+not happen.
 
 The same rule covers the undo docks above the columns: `tree-undo-dock` in the Tree
 (`crates/ui/src/cockpit/tree.rs`) and in the Escalations lane (`queue.rs`; both draw `TreeUndoBar`
@@ -5990,11 +5996,13 @@ from `dock_banner`). The dock sits above the detail column, and the detail's Con
 buttons arm it through `decide_site`, so a dock that vanished with its window moved the whole pane
 up about 50 px. The dock now stays, drawn spent (`.pane-undo.spent`, button disabled and hidden),
 until the next decision replaces it or the lane is left. It is not dropped on a cursor move: that
-would move the pane under the pointer again. `TreeUndo::spend` marks a pressed undo used and sets its words to "Undone.", and the
-undo clock ticks only while a window is open. Click-through:
-`the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer`, and
-`pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere` for the detail, and
-`pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move` for the dock's own Undo.
+would move the pane under the pointer again. `TreeUndo::spend` and `TreeUndo::mark_undone` work as
+for the detail, and the undo clock ticks only while a window is open. Click-throughs:
+`the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer` and
+`the_escalations_undo_dock_closing_does_not_move_the_lane` for a closing window,
+`pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere` for the detail's
+Undo edit and `pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move` for the
+dock's own Undo.
 
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 

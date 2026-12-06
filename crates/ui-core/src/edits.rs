@@ -1953,6 +1953,8 @@ pub struct DetailUndo {
     pub armed_at_ms: u64,
     /// Set once the undo was pressed: the bar stays in place, spent (#779).
     pub used: bool,
+    /// Set once the undo's write succeeded: only then do the words say "Undone.".
+    pub done: bool,
 }
 
 impl DetailUndo {
@@ -1962,13 +1964,20 @@ impl DetailUndo {
             message,
             armed_at_ms: now_ms,
             used: false,
+            done: false,
         }
     }
 
-    /// The bar after its undo was pressed: no live window, nothing left to press. Its words
-    /// become "Undone." (one line, so the height holds).
+    /// The bar after its undo was pressed: no live window, nothing left to press. The words stay
+    /// as they were until the write succeeds (`mark_undone`): a failed undo must not claim one.
     pub fn spend(&mut self) {
         self.used = true;
+    }
+
+    /// The undo's write succeeded: the words become "Undone." (one short line, so the height
+    /// holds).
+    pub fn mark_undone(&mut self) {
+        self.done = true;
         self.message = UNDONE_MESSAGE.to_string();
     }
 

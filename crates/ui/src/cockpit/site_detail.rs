@@ -99,7 +99,7 @@ pub(crate) fn undo_banner(undo: Option<&DetailUndo>, now_ms: u64) -> Option<Deta
         message: u.message.clone(),
         button: u.button(),
         seconds_left: u.seconds_left(now_ms),
-        undone: u.used,
+        undone: u.done,
     })
 }
 
@@ -215,10 +215,8 @@ pub(crate) fn SiteDetailView(
                     // Only the words are announced; the countdown beside them is not.
                     span { class: "pane-undo-msg", role: "status",
                         "{banner.message}"
-                        if banner.seconds_left.is_none() {
-                            span { class: "visually-hidden",
-                                if banner.undone { "Undone" } else { "Undo no longer available" }
-                            }
+                        if banner.seconds_left.is_none() && !banner.undone {
+                            span { class: "visually-hidden", "Undo no longer available" }
                         }
                     }
                     button {
@@ -1482,11 +1480,13 @@ impl DetailCtl {
         if entry.seconds_left(self.now()).is_none() {
             return;
         }
-        // The bar stays, spent ("Undone."), instead of going at once: a double click on Undo edit
-        // would otherwise land on whatever moves up under it (the Headline row's edit pencil).
+        // The bar stays, spent, instead of going at once: a double click on Undo edit would
+        // otherwise land on whatever moves up under it. Its words say "Undone." only once the
+        // write has succeeded.
         let mut spent = entry.clone();
         spent.spend();
         undo.set(Some(spent));
+        let armed = entry.armed_at_ms;
         let this = *self;
         spawn(async move {
             let writes = this.api.peek().writes.clone();
@@ -1495,7 +1495,16 @@ impl DetailCtl {
                 UndoAction::RevokeDecision(id) => writes.revoke_decision(&id).await.map(|_| ()),
             };
             match result {
-                Ok(()) => this.on_changed.call(()),
+                Ok(()) => {
+                    // Only if the bar is still this one (the pane may have moved on).
+                    let mut undo = this.undo;
+                    let current = undo.peek().clone();
+                    if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed) {
+                        cur.mark_undone();
+                        undo.set(Some(cur));
+                    }
+                    this.on_changed.call(());
+                }
                 Err(e) => {
                     let mut notice = this.notice;
                     notice.set(Some(DetailNotice {

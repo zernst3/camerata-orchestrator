@@ -1418,7 +1418,12 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    // The reload after the write is what drops the head's "edited" chip: wait for that, not for
+    // a fixed time, so the checks below read the page after it.
+    stack.wait_for(
+        "the edited chip to leave the head",
+        "T.count('.site-detail-head .mark-edited') === 0",
+    );
     let bar = stack.text(".site-detail-undo");
     assert!(bar.contains("Undone."), "{bar}");
     assert!(!bar.contains("Edit reapplied."), "{bar}");
@@ -1477,6 +1482,7 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     let stack = Stack::open(Seed::Moved);
     stack.click(".triage-tab", "Escalations");
     stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
+    let rows_before = stack.js("T.count('.queue-row')").as_u64().unwrap();
     stack.click(".queue-row .col-loc", "");
     stack.wait_for(
         "the detail",
@@ -1484,6 +1490,11 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     );
     stack.click(".site-detail-actions .pane-dispose", "Confirmed");
     stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
+    // The decided row leaves the queue; Undo's reload brings it back (the signal waited for below).
+    stack.wait_for(
+        "the decided row to leave the queue",
+        &format!("T.count('.queue-row') < {rows_before}"),
+    );
     stack.js(
         "(() => { for (let e = document.querySelector('.review-queue-lane'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
     );
@@ -1499,9 +1510,12 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     );
     assert_eq!(stack.js(LIVE_DOCK), 0);
     assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
-    // The revoke's reload lands (the row is back in the queue and the decision is revoked), and
-    // the dock still reads "Undone." with the lane where it was.
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    // The revoke's reload lands (the row is back in the queue), and the dock still reads
+    // "Undone." with the lane where it was.
+    stack.wait_for(
+        "the row to come back to the queue",
+        &format!("T.count('.queue-row') === {rows_before}"),
+    );
     assert!(
         stack.text(".tree-undo-dock").contains("Undone."),
         "{}",
