@@ -87,7 +87,8 @@ pub enum RefusalKind {
     /// The rules read back do not have the digest the run pinned.
     DigestMismatch { pinned: String, found: String },
     /// The corpus the inspection loaded at its start did not load in full (#628): a rule file
-    /// did not parse, or the corpus folder was missing. The snapshot is that short corpus, so it
+    /// did not parse, or the corpus folder was missing, empty or could not be walked. The
+    /// snapshot is that short corpus, so it
     /// verifies, but a rule it lacks would have raised rows to critical at export. Each entry
     /// names a file (or the folder) by its path ([`crate::unloaded_rule_files`]).
     NotLoaded { files: Vec<String> },
