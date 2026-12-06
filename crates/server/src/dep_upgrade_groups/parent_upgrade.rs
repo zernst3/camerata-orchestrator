@@ -114,7 +114,7 @@ fn gathered(ups: &[&ParentUpgrade]) -> Option<(String, Vec<String>, BTreeMap<Str
     versions.sort_by_key(|v| version_key(v));
     let mut needs: BTreeMap<String, String> = BTreeMap::new();
     for u in ups {
-        let entry = needs.entry(u.package.clone()).or_insert_with(String::new);
+        let entry = needs.entry(u.package.clone()).or_default();
         if entry.is_empty() || version_key(&u.fixed) > version_key(entry) {
             *entry = u.fixed.clone();
         }
