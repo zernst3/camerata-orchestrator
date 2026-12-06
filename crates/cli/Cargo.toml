@@ -44,7 +44,8 @@ camerata-ui-core = { path = "../ui-core" }
 camerata-api-types = { path = "../api-types" }
 pdf-extract = { version = "0.12", optional = true }
 anyhow.workspace = true
-tokio = { workspace = true }
+# `signal`: Ctrl+C and SIGTERM stop `camerata inspect` cleanly (#583).
+tokio = { workspace = true, features = ["signal"] }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -79,3 +80,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # `xlsx_export::build_workbook` writes (chrono::Utc::now(), minute precision) before comparing
 # entry content — see that test file's own doc comment.
 regex = "1"
+# `tests/app_rehearsal_e2e.rs`: drives the app's real router in process, one request at a time
+# (`tower::ServiceExt::oneshot`), as the server crate's own route tests do. Same pins as
+# camerata-server's.
+axum = "0.7"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

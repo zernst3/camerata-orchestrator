@@ -26,8 +26,9 @@
 //!    Camerata-owned containers, its PARENT's final segment) must match a
 //!    [`builtin_registry`] entry or a repo-declared `extra_artifact_dirs` name.
 //! 2. **Gitignore-verified** ([`check_gitignore_status`]) — for anything NOT
-//!    Camerata-owned infra, `git check-ignore` must report the path as ignored. A
-//!    tracked or plain-untracked-but-not-ignored path is refused.
+//!    Camerata-owned infra, the repository's ignore rules must report the path as ignored
+//!    (read in-process through gitoxide, with the answers `git check-ignore` gives, so no
+//!    `git` binary is needed). A tracked or plain-untracked-but-not-ignored path is refused.
 //! 3. **No symlink following** ([`is_safe_to_reclaim`]) — the path itself must not be
 //!    a symlink, and its canonicalized form must resolve INSIDE the canonicalized
 //!    root the caller supplies. Either failure refuses the deletion outright.
@@ -340,7 +341,7 @@ pub enum RefusalReason {
     /// root the caller supplied (a symlinked ancestor escaping the intended root, or a
     /// plain `..`-style escape).
     ResolvesOutsideRoot,
-    /// Invariant 2: `git check-ignore` reports the path as tracked / not ignored.
+    /// Invariant 2: the ignore rules report the path as tracked / not ignored.
     NotGitignored,
     /// Invariant 2: gitignore status could not be verified (not inside a git repo, and
     /// not a recognized Camerata-owned infra path) — fail closed rather than guess.
@@ -399,21 +400,24 @@ pub fn is_safe_to_reclaim(path: &Path, root: &Path) -> Result<(), RefusalReason>
     Ok(())
 }
 
-/// The outcome of checking whether `git` considers a path ignored.
+/// The outcome of checking whether git's ignore rules cover a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum GitIgnoreStatus {
     Ignored,
     NotIgnored,
-    /// `git check-ignore` failed for a reason OTHER than "not ignored" (not a git
-    /// repo, git not installed, etc.) — carries a human detail string.
+    /// The answer could not be read (no repository around the path, a repository with no
+    /// working tree, an unreadable index): carries a human detail string.
     Unverifiable(String),
 }
 
-/// Run `git check-ignore --quiet <path>` with CWD set to `path`'s parent (so git can
-/// discover the repo upward from there). A blocking, synchronous call — this only
-/// runs on the rare reclaim path (headroom shortfall / cap breach), never on the hot
-/// request path, matching this crate's existing `fs2`-in-a-sync-fn convention for the
-/// disk-headroom guard.
+/// Whether `path` is ignored, with the same answers `git check-ignore --quiet <name>` gives when
+/// run in `path`'s parent, read in-process through gitoxide so no `git` binary is needed (#587).
+///
+/// The repository is found upward from the parent, as git finds it. A path that is tracked, or a
+/// folder that holds a tracked file, is NOT ignored even when a rule matches it (git answers the
+/// same: deleting it would delete tracked source). A blocking, synchronous call: it only runs on
+/// the rare reclaim path (headroom shortfall or cap breach), never on the hot request path,
+/// matching this crate's `fs2`-in-a-sync-fn convention for the disk-headroom guard.
 fn check_gitignore_status(path: &Path) -> GitIgnoreStatus {
     let Some(parent) = path.parent() else {
         return GitIgnoreStatus::Unverifiable("path has no parent directory".to_string());
@@ -421,26 +425,56 @@ fn check_gitignore_status(path: &Path) -> GitIgnoreStatus {
     let Some(file_name) = path.file_name() else {
         return GitIgnoreStatus::Unverifiable("path has no file name".to_string());
     };
-
-    let output = std::process::Command::new("git")
-        .current_dir(parent)
-        .args(["check-ignore", "--quiet", &file_name.to_string_lossy()])
-        .output();
-
-    match output {
-        Ok(out) => match out.status.code() {
-            Some(0) => GitIgnoreStatus::Ignored,
-            Some(1) => GitIgnoreStatus::NotIgnored,
-            other => {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                GitIgnoreStatus::Unverifiable(if stderr.is_empty() {
-                    format!("git check-ignore exited {other:?}")
-                } else {
-                    stderr
-                })
-            }
-        },
-        Err(e) => GitIgnoreStatus::Unverifiable(format!("couldn't run git: {e}")),
+    let parent = match crate::repo_path::absolute_for_gix(parent) {
+        Ok(parent) => parent,
+        Err(why) => return GitIgnoreStatus::Unverifiable(why),
+    };
+    let repo = match gix::discover(&parent) {
+        Ok(repo) => repo,
+        Err(e) => return GitIgnoreStatus::Unverifiable(format!("not inside a git repo: {e}")),
+    };
+    let Some(workdir) = repo.workdir() else {
+        return GitIgnoreStatus::Unverifiable("the repo has no working tree".to_string());
+    };
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let Ok(relative_parent) = canonical(&parent)
+        .strip_prefix(canonical(workdir))
+        .map(Path::to_path_buf)
+    else {
+        return GitIgnoreStatus::Unverifiable(
+            "the path is outside the repo's working tree".to_string(),
+        );
+    };
+    let relative = relative_parent.join(file_name);
+    let Some(relative) = relative.to_str().map(|r| r.replace('\\', "/")) else {
+        return GitIgnoreStatus::Unverifiable("the path is not valid UTF-8".to_string());
+    };
+    let index = match repo.index_or_empty() {
+        Ok(index) => index,
+        Err(e) => return GitIgnoreStatus::Unverifiable(format!("couldn't read the index: {e}")),
+    };
+    // Tracked, or a folder holding something tracked: never ignored.
+    let as_folder = format!("{relative}/");
+    if index.entry_by_path(relative.as_str().into()).is_some()
+        || index.prefixed_entries(as_folder.as_str().into()).is_some()
+    {
+        return GitIgnoreStatus::NotIgnored;
+    }
+    let mut excludes = match repo.excludes(
+        &index,
+        None,
+        gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+    ) {
+        Ok(excludes) => excludes,
+        Err(e) => {
+            return GitIgnoreStatus::Unverifiable(format!("couldn't read the ignore rules: {e}"))
+        }
+    };
+    let mode = path.is_dir().then_some(gix::index::entry::Mode::DIR);
+    match excludes.at_entry(relative.as_str(), mode) {
+        Ok(platform) if platform.is_excluded() => GitIgnoreStatus::Ignored,
+        Ok(_) => GitIgnoreStatus::NotIgnored,
+        Err(e) => GitIgnoreStatus::Unverifiable(format!("couldn't match the ignore rules: {e}")),
     }
 }
 
@@ -649,32 +683,27 @@ pub fn should_prune_shared_target(
 
 // ─── Zone A: orphan-worktree detection ───────────────────────────────────────
 
-/// List the ABSOLUTE, canonicalized worktree paths `git worktree list --porcelain`
-/// currently reports for `clone`. Best-effort: any failure (not a repo, `git` not on
-/// PATH) yields an empty list, which callers must treat conservatively — see
-/// [`list_orphan_worktree_dirs`], which only ever REMOVES a candidate when this list
-/// query itself succeeded and is non-suspect (empty-because-error is indistinguishable
-/// from empty-because-no-worktrees at this layer, so the caller additionally requires
-/// `clone` to be a valid git repo before treating anything as orphaned).
-fn registered_worktree_paths(clone: &Path) -> Vec<PathBuf> {
-    let output = std::process::Command::new("git")
-        .current_dir(clone)
-        .args(["worktree", "list", "--porcelain"])
-        .output();
-    let Ok(out) = output else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
+/// The ABSOLUTE, canonicalized checkouts of every worktree registered in `clone`'s repository
+/// (the main one and each linked one: what `git worktree list` reports), read in-process through
+/// gitoxide so no `git` binary is needed (#587).
+///
+/// `None` when the list cannot be trusted: `clone` is not inside a repository, or a linked
+/// worktree's registration cannot be read (so where it lives is unknown). Callers fail CLOSED on
+/// `None`: nothing is an orphan ([`list_orphan_worktree_dirs`]) and live worktrees are assumed
+/// ([`has_live_worktrees`]), because an empty list read as "no worktrees" would make every live
+/// worktree an orphan.
+fn registered_worktree_paths(clone: &Path) -> Option<Vec<PathBuf>> {
+    let canonical = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+    let clone = crate::repo_path::absolute_for_gix(clone).ok()?;
+    let repo = gix::discover(&clone).ok()?;
+    let mut paths = Vec::new();
+    if let Some(main) = repo.main_repo().ok()?.workdir() {
+        paths.push(canonical(main.to_path_buf()));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .map(|p| {
-            let raw = PathBuf::from(p.trim());
-            std::fs::canonicalize(&raw).unwrap_or(raw)
-        })
-        .collect()
+    for worktree in repo.worktrees().ok()? {
+        paths.push(canonical(worktree.base().ok()?));
+    }
+    Some(paths)
 }
 
 /// Find subdirectories of `<clone>/.camerata-worktrees` that are NOT currently
@@ -682,8 +711,8 @@ fn registered_worktree_paths(clone: &Path) -> Vec<PathBuf> {
 /// leftovers from before per-stage teardown existed, etc.).
 ///
 /// Conservative by construction: returns an empty list unless `clone` is confirmed to
-/// be a git repo (so a `git worktree list` failure never gets misread as "zero
-/// worktrees, everything is an orphan"). Each returned path still has to pass
+/// be a git repo and its worktree registrations were all read (so a failed read never gets
+/// misread as "zero worktrees, everything is an orphan"). Each returned path still has to pass
 /// [`evaluate_reclaim`] before anything deletes it — this function only narrows the
 /// CANDIDATE set, it is not itself a safety invariant.
 pub fn list_orphan_worktree_dirs(clone: &Path) -> Vec<PathBuf> {
@@ -694,7 +723,10 @@ pub fn list_orphan_worktree_dirs(clone: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(&worktrees_dir) else {
         return Vec::new();
     };
-    let registered: HashSet<PathBuf> = registered_worktree_paths(clone).into_iter().collect();
+    let Some(registered) = registered_worktree_paths(clone) else {
+        return Vec::new(); // fail closed: an unreadable list orphans nothing
+    };
+    let registered: HashSet<PathBuf> = registered.into_iter().collect();
 
     entries
         .flatten()
@@ -709,29 +741,15 @@ pub fn list_orphan_worktree_dirs(clone: &Path) -> Vec<PathBuf> {
 
 /// Whether `clone` currently has at least one registered worktree under
 /// `.camerata-worktrees` (used by the T2 "no live worktrees" policy). Best-effort:
-/// a `git worktree list` failure is treated as "has live worktrees" (fail CLOSED —
+/// a list that cannot be read is treated as "has live worktrees" (fail CLOSED:
 /// the conservative direction here is to NOT prune, not to prune eagerly).
 pub fn has_live_worktrees(clone: &Path) -> bool {
-    let output = std::process::Command::new("git")
-        .current_dir(clone)
-        .args(["worktree", "list", "--porcelain"])
-        .output();
-    let Ok(out) = output else {
+    let Some(registered) = registered_worktree_paths(clone) else {
         return true; // fail closed: assume live worktrees exist, don't prune
     };
-    if !out.status.success() {
-        return true;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
     let worktrees_root = clone.join(".camerata-worktrees");
     let canonical_root = std::fs::canonicalize(&worktrees_root).unwrap_or(worktrees_root);
-    text.lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .map(|p| {
-            let raw = PathBuf::from(p.trim());
-            std::fs::canonicalize(&raw).unwrap_or(raw)
-        })
-        .any(|p| p.starts_with(&canonical_root))
+    registered.iter().any(|p| p.starts_with(&canonical_root))
 }
 
 // ─── Zone A: one-clone reclaim (used by T2/T3/T4 wiring in camerata-server) ──
@@ -1017,6 +1035,14 @@ pub fn artifact_max_age() -> Duration {
         14,
     )
 }
+
+#[cfg(test)]
+#[path = "janitor_gone_folder_tests.rs"]
+mod gone_folder_tests;
+
+#[cfg(test)]
+#[path = "janitor_no_git_tests.rs"]
+mod no_git_tests;
 
 #[cfg(test)]
 mod tests {

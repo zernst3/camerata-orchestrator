@@ -60,6 +60,7 @@ pub fn with_critical_and_unsure_decided(
 
 pub fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
     Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state,
@@ -75,6 +76,8 @@ pub fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Deci
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     }
 }

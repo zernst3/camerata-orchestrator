@@ -10,6 +10,10 @@
 
 use super::scope::RepoScope;
 
+#[path = "walk_name.rs"]
+mod walk_name;
+use walk_name::WalkName;
+
 /// Safety net for pathological monorepos so one scan can't exhaust memory. This
 /// is NOT a per-scan window that rotates: a single tarball download covers the
 /// WHOLE repo, and only a repo with more than this many auditable files is
@@ -55,7 +59,7 @@ pub fn inspected_types() -> String {
 }
 
 /// "a", "a and b", "a, b and c".
-fn join_with_and(items: &[String]) -> String {
+pub(crate) fn join_with_and(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -65,11 +69,31 @@ fn join_with_and(items: &[String]) -> String {
 
 /// The method text's sentence on what the inspection reads and the one exception to "everything
 /// read is billed".
-pub fn inspected_types_sentence() -> String {
+///
+/// `searched` is what the secret checks did over build output, vendored code and lockfiles in this
+/// run, from `SkippedTotals::secret_only`: `None` when they did not run (the security floor was
+/// off, or a recheck could not run them), `Some(met_any)` when they ran. The sentence claims a
+/// search only when one ran, points to Coverage only when the run met any such file, and says
+/// plainly otherwise.
+pub fn inspected_types_sentence(searched: Option<bool>) -> String {
+    let pruned = match searched {
+        Some(true) => {
+            "Build output, vendored code and lockfiles are not read or counted; Coverage states how \
+             many of them the pattern checks for secrets searched."
+        }
+        Some(false) => {
+            "Build output, vendored code and lockfiles are not read or counted; the secret search \
+             met none of them in this run."
+        }
+        None => {
+            "Build output, vendored code and lockfiles are not read or counted, and were not \
+             searched for secrets in this run."
+        }
+    };
     format!(
         "The inspection reads {}. A file that declares itself generated in a \
-         comment near its top is listed under Coverage as {}. A file of a type not inspected \
-         yet is listed under Coverage as not read.",
+         comment near its top is listed under Coverage as {}. {pruned} A file of \
+         a type not inspected yet is listed under Coverage as not read.",
         inspected_types(),
         generated_label()
     )
@@ -85,6 +109,19 @@ pub fn generated_label() -> String {
 /// is over the secret search ceiling, or it is not text).
 pub fn generated_unsearched_label() -> String {
     camerata_api_types::audit::GENERATED_UNSEARCHED_LABEL.to_string()
+}
+
+/// The reason a symbolic link is not read, as Coverage states it. What it points to (a file, a
+/// folder, or nothing) is not read through it; a target inside the repository is read under its
+/// own name.
+pub fn symlink_label() -> String {
+    "a symbolic link; what it points to is not read through it".to_string()
+}
+
+/// The reason a tracked file with a name that is not UTF-8 text is not read, as Coverage states
+/// it. Only the name is wrong; the file's contents were never looked at.
+pub fn name_not_text_label() -> String {
+    "a file name that is not UTF-8 text; the file is not read".to_string()
 }
 
 /// Files larger than this are not read for the inspection. An admitted text file over it (and not
@@ -153,12 +190,40 @@ pub enum SecretRead {
     NotText,
 }
 
+/// Whether `full` is a regular file reached with no symbolic link on the way: each component of
+/// its path under `root`, the file included, is looked at with `symlink_metadata` (which does not
+/// follow a link), and none may be a link. `root` is taken as given, so a repository that sits
+/// under a linked folder is fine. No real path is compared, so a spelling that differs from the
+/// disk only in case or in Unicode form (macOS) is still the same file. A missing file, or a path
+/// not under `root`, is not one. Every reader that opens a repository file by path asks this first.
+pub(crate) fn is_regular_file_inside(root: &std::path::Path, full: &std::path::Path) -> bool {
+    let Ok(rel) = full.strip_prefix(root) else {
+        return false;
+    };
+    let mut at = root.to_path_buf();
+    let mut last = None;
+    for part in rel.components() {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return false,
+            Ok(meta) => last = Some(meta),
+            Err(_) => return false,
+        }
+    }
+    last.is_some_and(|meta| meta.file_type().is_file())
+}
+
 /// Read `rel` under `root` for the secret checks only. At most [`MAX_SECRET_SCAN_BYTES`] + 1 bytes
 /// are read, so a file that grew after the walk cannot be pulled whole into memory. The caller
 /// holds one file at a time.
 pub fn read_for_secret_search(root: &std::path::Path, rel: &str) -> SecretRead {
     use std::io::Read;
-    let Ok(file) = std::fs::File::open(root.join(rel)) else {
+    let full = root.join(rel);
+    // Never through a link: it may point outside the repository.
+    if !is_regular_file_inside(root, &full) {
+        return SecretRead::NotText;
+    }
+    let Ok(file) = std::fs::File::open(&full) else {
         return SecretRead::NotText;
     };
     let mut bytes = Vec::new();
@@ -176,6 +241,35 @@ pub fn read_for_secret_search(root: &std::path::Path, rel: &str) -> SecretRead {
         Some(text) => SecretRead::Text(text),
         None => SecretRead::NotText,
     }
+}
+
+/// Open the dependency files the walk named for AI detection only
+/// ([`ExtractedRepo::ai_detection_only`]) and return their text, by path, for
+/// `propose::detect_stack_with_ai_manifests` (#370). Called by stack detection and nothing else,
+/// so `camerata count` and the pre-start check never open them. A file that is gone, is reached
+/// through a link, has grown past [`MAX_FILE_BYTES`] or is not text is left out.
+pub fn read_for_ai_detection(root: &std::path::Path, paths: &[String]) -> Vec<(String, String)> {
+    use std::io::Read;
+    paths
+        .iter()
+        .filter_map(|rel| {
+            let full = root.join(rel);
+            // Never through a link: it may point outside the repository.
+            if !is_regular_file_inside(root, &full) {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(&full)
+                .ok()?
+                .take(MAX_FILE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() > MAX_FILE_BYTES {
+                return None;
+            }
+            Some((rel.clone(), decode_text(&bytes)?))
+        })
+        .collect()
 }
 
 /// The read limit as a client reads it ("1 MB"), taken from [`MAX_FILE_BYTES`] so a message,
@@ -353,6 +447,11 @@ const NOISE_FILES: &[&str] = &[
     "flake.lock",
 ];
 
+/// Whether `basename` is a lockfile (one of [`NOISE_FILES`]).
+pub(crate) fn is_lockfile_name(basename: &str) -> bool {
+    NOISE_FILES.contains(&basename)
+}
+
 /// Generated-file suffixes: minified bundles, source maps, and codegen output. The codegen
 /// patterns (`.gen.ts`, `.pb.go`, protobuf/relay/graphql/openapi output, etc.) are machine-
 /// written from a schema — auditing them is paying to review code no human owns.
@@ -504,6 +603,11 @@ const BUILD_BASENAMES: &[&str] = &[
 /// exclusion list and every admission list above win: a type here is only consulted for a file
 /// that none of them reads or prunes. Admitting a type means moving it from here into an
 /// admission list.
+///
+/// One narrow opening: a dependency file here that AI detection parses (`Pipfile`, `Gemfile`,
+/// `Directory.Packages.props`, the .NET project files) is also named in
+/// [`ExtractedRepo::ai_detection_only`], and stack detection opens it for AI detection alone
+/// (#370). It is still not inspected, billed or counted. It keeps its listing.
 pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     // .NET: Razor views and components, project and solution files, MSBuild includes, VB and F#.
     ".cshtml",
@@ -900,6 +1004,23 @@ pub struct ExtractedRepo {
     /// [`not_inspected_label`]. Never a noise path or a file excluded by agreement: those win.
     /// Their sizes are in `skipped_sizes`.
     pub not_inspected: Vec<String>,
+    /// Dependency files of a type the inspection does not read that AI detection parses
+    /// (`Pipfile`, `go.mod`, `Gemfile`, `build.sbt`, `deno.jsonc`, `.csproj`, `.fsproj`, `.vbproj`
+    /// and `Directory.Packages.props`; `propose::is_ai_dependency_file`), by path (#370). Paths
+    /// only: stack detection opens each with [`read_for_ai_detection`] and hands it to AI
+    /// detection alone. Never inspected, billed, counted, searched for secrets or sent to a
+    /// model. It stays listed where the walk lists it (`not_inspected` or the unclassified
+    /// tally), so what an inspection reads and bills is unchanged. Never a noise path, a file
+    /// excluded by agreement or one over [`MAX_FILE_BYTES`].
+    pub ai_detection_only: Vec<String>,
+    /// Symbolic links the walk met (a tracked one included), by path: never followed, so neither
+    /// the file nor the folder a link points to is read, sized or counted through it. Listed under
+    /// Coverage with [`symlink_label`], never dropped silently. A link the project's exclusion
+    /// list names is in `excluded_by_agreement` instead, never here.
+    pub symlinks: Vec<String>,
+    /// Tracked paths whose name is not UTF-8 text, shown with each invalid byte as an uppercase
+    /// hex escape (`caf\xE9.py`), so two different names never read the same: the file is not read. Listed under Coverage with [`name_not_text_label`].
+    pub names_not_text: Vec<String>,
     /// Files neither admitted, listed, noise nor excluded, counted by type ([`type_key`]), most
     /// files first: the operator-only tally in `camerata count --json` that makes a new silent
     /// type visible on the first count. Never shown to a client.
@@ -907,6 +1028,18 @@ pub struct ExtractedRepo {
     /// The indexes (into the project's list) of every pattern that matched at least one walked
     /// file, of any kind. A pattern in no repo's list of these matches nothing.
     pub matched_patterns: Vec<usize>,
+    /// Files the inspection prunes as build output, dependencies or lockfiles
+    /// ([`is_noise_path`]) that the secret checks still search ([`super::secret_only`]): generated
+    /// by name or folder, vendored, lockfiles. Never read, billed or counted, never sent to a
+    /// model, and never an agreed exclusion. Paths, classes and sizes only.
+    pub secret_only: Vec<super::secret_only::SecretOnlyFile>,
+    /// Files of those classes past [`super::secret_only::MAX_SECRET_ONLY_FILES`]: counted, not
+    /// named, checked by name only.
+    pub secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
+    /// Why the repository's list of committed files could not be read, when the folder is a git
+    /// repository whose index gitoxide could not read (#587). The walk still ran, but files a
+    /// `.gitignore` hides were not added: the inspection says so in its coverage notes.
+    pub git_read_failure: Option<String>,
 }
 
 /// A file the run cannot read because it is over [`MAX_FILE_BYTES`] and the project's exclusion
@@ -961,6 +1094,10 @@ impl ExtractedRepo {
         self.excluded_by_agreement.sort();
         self.generated.sort();
         self.not_inspected.sort();
+        self.ai_detection_only.sort();
+        self.symlinks.sort();
+        self.names_not_text.sort();
+        self.secret_only.sort_by(|a, b| a.path.cmp(&b.path));
         self
     }
 
@@ -992,7 +1129,8 @@ impl ExtractedRepo {
 /// that is committed but unignored (e.g. a tracked `.env`) is still scanned — which is
 /// exactly correct. The noise denylist (`is_noise_path`) is applied on top as belt-and-
 /// suspenders for any project that has not gitignored its build artefacts yet. The walk is
-/// then UNIONED with `git ls-files` (see `git_tracked_files`) so a file that is committed but
+/// then UNIONED with the tracked file list, read from the index (see `git_tracked_files`), so
+/// a file that is committed but
 /// LATER added to `.gitignore` — a common real-world mistake, and the highest-value case of
 /// all, since it's an already-leaked secret whose owner is actively (if unknowingly) hiding
 /// the fix — is still scanned; the `ignore` crate has no concept of the git index, so on its
@@ -1112,8 +1250,19 @@ impl AdmittedSink {
     }
 }
 
+/// What a walked path is, for [`WalkSink::classify_inner`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Walked {
+    /// A file on disk: read, listed or counted as its class says.
+    File,
+    /// A tracked path whose name is not UTF-8 text: never opened.
+    NameNotText,
+    /// A symbolic link: never opened, sized or followed.
+    Link,
+}
+
 /// Everything a walk collects, and the ONE place a walked file is classified. The three walk
-/// bodies (gitignore walk, `git ls-files` union, non-git DFS) each call [`WalkSink::classify`]
+/// bodies (gitignore walk, tracked-file union, non-git DFS) each call [`WalkSink::classify`]
 /// for every file they reach, so a rule about which files are read lives here and nowhere else.
 struct WalkSink {
     extra_dirs: Vec<String>,
@@ -1125,7 +1274,13 @@ struct WalkSink {
     reference: ReferenceSink,
     generated: Vec<String>,
     not_inspected: Vec<String>,
+    ai_detection_only: Vec<String>,
+    symlinks: Vec<String>,
+    names_not_text: Vec<String>,
     unclassified: std::collections::BTreeMap<String, usize>,
+    secret_only: Vec<super::secret_only::SecretOnlyFile>,
+    secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
+    git_read_failure: Option<String>,
 }
 
 impl WalkSink {
@@ -1140,14 +1295,101 @@ impl WalkSink {
             reference: ReferenceSink::new(HARD_CAP_REFERENCE_FILES),
             generated: Vec::new(),
             not_inspected: Vec::new(),
+            ai_detection_only: Vec::new(),
+            symlinks: Vec::new(),
+            names_not_text: Vec::new(),
             unclassified: std::collections::BTreeMap::new(),
+            secret_only: Vec::new(),
+            secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals::default(),
+            git_read_failure: None,
         }
+    }
+
+    /// Name a noise file for the secret search ([`super::secret_only`]) when it is one the search
+    /// reaches. Past the per-repository list limit the file is only counted. `len` is its size.
+    fn secret_only(&mut self, rel: &str, len: impl FnOnce() -> Option<u64>) {
+        // A folder the operator named in `CAMERATA_SCAN_EXCLUDE_DIRS` is never opened.
+        if rel
+            .split('/')
+            .any(|seg| self.extra_dirs.iter().any(|d| d == seg))
+        {
+            return;
+        }
+        let Some(class) = super::secret_only::class_of(rel, true) else {
+            return;
+        };
+        let Some(bytes) = len() else {
+            return;
+        };
+        // Generated code the architectural check may be given as reference text.
+        let reference = is_admissible_text(rel) && is_generated_only_noise(rel, &self.extra_dirs);
+        let unnamed = bytes as usize > MAX_SECRET_SCAN_BYTES
+            || self.secret_only.len() >= secret_only_list_limit();
+        if unnamed {
+            // Over the per-file ceiling or past the list limit: met, never opened, not named.
+            let mut one = crate::scan_ledger::SecretOnlyTotals::default();
+            match class {
+                super::secret_only::SecretOnlyClass::Generated => one.generated.files = 1,
+                super::secret_only::SecretOnlyClass::Vendored => one.vendored.files = 1,
+                super::secret_only::SecretOnlyClass::Lockfile => one.lockfile.files = 1,
+            }
+            one.reference_files = usize::from(reference);
+            self.secret_only_unnamed.add(one);
+            return;
+        }
+        self.secret_only.push(super::secret_only::SecretOnlyFile {
+            path: rel.to_string(),
+            class,
+            bytes,
+            reference,
+        });
+    }
+
+    /// Name a symbolic link as not read. It is never opened, sized or followed, so what it points
+    /// to (a file in the repository, a folder, a file outside it, or nothing) is not read through
+    /// it. The project's exclusion list decides first, as it does for every file (GitHub #357): a
+    /// link it names, under an excluded folder or of an excluded file type, marks its pattern
+    /// matched and is never listed as a link. It is listed as excluded by agreement (with no size)
+    /// under the same file type rule as a file: only when its name is a type that is read or a
+    /// type not inspected yet, so a `.png` link there is listed nowhere, as a `.png` file there
+    /// is. Noise paths are left out, as for any file. It goes through [`Self::classify_inner`], the
+    /// one place that decides, as [`Walked::Link`]. Every walk names a link through here, the
+    /// three walk bodies and the `git ls-files` union alike.
+    fn symlink(&mut self, rel: String) {
+        self.classify_inner(rel, std::path::Path::new(""), || None, Walked::Link);
+    }
+
+    /// Name a tracked path whose bytes are not UTF-8 (`rel` is its displayed form, invalid bytes
+    /// as hex escapes) as not read, with its own reason ([`name_not_text_label`]): its contents
+    /// were never looked at. It has no size. It gets the same checks as any file, on the displayed
+    /// name: an agreed exclusion wins (and marks its pattern matched), noise and a type the
+    /// inspection does not read are skipped like any other.
+    fn not_utf8_name(&mut self, rel: String) {
+        self.classify_inner(rel, std::path::Path::new(""), || None, Walked::NameNotText);
     }
 
     /// Classify `rel` (at `full`): counted as excluded noise, listed as generated, or admitted
     /// for reading. `len` is asked for only when the file is admissible; `None` (a
     /// size that cannot be read, or an entry that is gone) skips it.
     fn classify(&mut self, rel: String, full: &std::path::Path, len: impl FnOnce() -> Option<u64>) {
+        self.classify_inner(rel, full, len, Walked::File);
+    }
+
+    /// [`Self::classify`], and the one body behind it. `walked` says what `rel` is: a file, a
+    /// tracked path whose name is not UTF-8 ([`Walked::NameNotText`]: `rel` is its displayed form;
+    /// it gets every check a good path gets, but nothing is opened, sized or read, and an
+    /// admissible one is named as not read under [`name_not_text_label`] instead of being
+    /// admitted), or a symbolic link ([`Walked::Link`]: never opened, sized or followed; the
+    /// exclusion list and the file type rule decide as for a file, and otherwise it is listed as a
+    /// link unless it is a noise path).
+    fn classify_inner(
+        &mut self,
+        rel: String,
+        full: &std::path::Path,
+        len: impl FnOnce() -> Option<u64>,
+        walked: Walked,
+    ) {
+        let name_only = walked == Walked::NameNotText;
         // Belt-and-suspenders: noise denylist on top of gitignore (catches projects whose
         // build artefacts are not yet gitignored, or repos where target/ was committed).
         let noise = is_noise_path(&rel, &self.extra_dirs);
@@ -1168,6 +1410,15 @@ impl WalkSink {
             }
             return;
         }
+        if walked == Walked::Link {
+            if !noise {
+                self.symlinks.push(rel);
+            }
+            return;
+        }
+        if name_only && noise {
+            return;
+        }
         if noise && admissible {
             self.excluded_noise_paths.push(rel.clone());
         }
@@ -1175,6 +1426,8 @@ impl WalkSink {
             self.reference.accept(&rel, full);
         }
         if noise {
+            // Never read, billed or counted, but the secret checks still search it.
+            self.secret_only(&rel, len);
             return;
         }
         if !admissible {
@@ -1183,14 +1436,31 @@ impl WalkSink {
             // A tracked file missing from disk has no size and is not listed, as an admitted or
             // generated one is skipped.
             let size = len();
+            // A dependency file AI detection parses is named for it (#370): stack detection opens
+            // it for AI detection alone. It keeps its listing below, so what the inspection
+            // reads, bills and counts is unchanged.
+            if !name_only
+                && size.is_some_and(|n| n as usize <= MAX_FILE_BYTES)
+                && super::propose::is_ai_dependency_file(&rel)
+            {
+                self.ai_detection_only.push(rel.clone());
+            }
             if is_not_inspected_type(&rel) {
-                if let Some(len) = size {
+                if name_only {
+                    // A name that is not UTF-8 has no file to size, so it would be skipped as a
+                    // missing one: it is named as not read instead, never silent.
+                    self.names_not_text.push(rel);
+                } else if let Some(len) = size {
                     self.admitted.sizes.insert(rel.clone(), len);
                     self.not_inspected.push(rel);
                 }
             } else if size.is_some() {
                 *self.unclassified.entry(type_key(&rel)).or_insert(0) += 1;
             }
+            return;
+        }
+        if name_only {
+            self.names_not_text.push(rel);
             return;
         }
         // A file that declares itself generated in a comment near its top is not read for the
@@ -1223,6 +1493,9 @@ impl WalkSink {
             long_line_contents: self.admitted.long_line_contents,
             generated: self.generated,
             not_inspected: self.not_inspected,
+            ai_detection_only: self.ai_detection_only,
+            symlinks: self.symlinks,
+            names_not_text: self.names_not_text,
             unclassified_types: {
                 let mut tally: Vec<(String, usize)> = self.unclassified.into_iter().collect();
                 tally.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -1234,9 +1507,22 @@ impl WalkSink {
             excluded_noise_paths: self.excluded_noise_paths,
             excluded_by_agreement: self.excluded_by_agreement,
             matched_patterns: self.matched_patterns.into_iter().collect(),
+            secret_only: self.secret_only,
+            secret_only_unnamed: self.secret_only_unnamed,
+            git_read_failure: self.git_read_failure,
         }
         .sorted()
     }
+}
+
+/// The most files of the pruned classes one repository names for the secret search:
+/// [`super::secret_only::MAX_SECRET_ONLY_FILES`] (tests set a smaller one on their thread).
+fn secret_only_list_limit() -> usize {
+    #[cfg(test)]
+    if let Some(n) = TEST_SECRET_ONLY_LIMIT.with(std::cell::Cell::get) {
+        return n;
+    }
+    super::secret_only::MAX_SECRET_ONLY_FILES
 }
 
 /// How much of the start of a file is searched for a generated-file marker.
@@ -1353,6 +1639,10 @@ fn read_local_repo_files_gitignore(
 ) -> anyhow::Result<ExtractedRepo> {
     let mut sink = WalkSink::new(extra_dirs, cap, scope);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // The shown names of walked paths that are not UTF-8 (GitHub #360). `git ls-files` names a
+    // tracked one the same way, so the union below skips it: one file, one place. Apart from
+    // `seen`, so a valid path that happens to read the same is never skipped.
+    let mut seen_not_text: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     // hidden(false): we want to scan dotfiles like .env and .camerata/ — the `ignore`
     // crate would otherwise skip them by default.
@@ -1377,13 +1667,41 @@ fn read_local_repo_files_gitignore(
             Some(ft) => ft,
             None => continue,
         };
+        if ft.is_symlink() {
+            // Named as not read, never followed. Marked seen so the ls-files union below does
+            // not meet it a second time.
+            if let Ok(rel) = p.strip_prefix(root) {
+                match WalkName::of(rel) {
+                    WalkName::Text(rel) if !rel.is_empty() => {
+                        seen.insert(rel.clone());
+                        sink.symlink(rel);
+                    }
+                    WalkName::Text(_) => {}
+                    // A link whose name is not UTF-8 is listed once, as a link, by its shown name.
+                    WalkName::NotText(shown) => {
+                        seen_not_text.insert(shown.clone());
+                        sink.symlink(shown);
+                    }
+                }
+            }
+            continue;
+        }
         if !ft.is_file() {
             continue;
         }
         let Ok(rel) = p.strip_prefix(root) else {
             continue;
         };
-        let rel = rel.to_string_lossy().replace('\\', "/");
+        let rel = match WalkName::of(rel) {
+            WalkName::Text(rel) => rel,
+            // GitHub #360: a name that is not UTF-8 is named as not read and never read by a
+            // lossy name. Marked so the ls-files union does not name it a second time.
+            WalkName::NotText(shown) => {
+                seen_not_text.insert(shown.clone());
+                sink.not_utf8_name(shown);
+                continue;
+            }
+        };
         if rel.is_empty() {
             continue;
         }
@@ -1398,23 +1716,55 @@ fn read_local_repo_files_gitignore(
     // `.gitignore` pattern. A committed secret doesn't stop being committed (or stop being
     // reachable via `git show HEAD:<path>` / the full clone history) just because a later
     // `.gitignore` edit tries to hide it going forward — that's the single highest-value case
-    // for this scan to catch, not a gap to leave open. `git_tracked_files` returns `None` on
-    // any failure (no `git` on PATH, etc.); the primary walk above already succeeded
-    // regardless, so this is purely additive and never turns a working scan into an error.
-    // It runs past the cap too, so a tracked file beyond the cap is named like any other.
+    // for this scan to catch, not a gap to leave open. The index is read through gitoxide
+    // (#587). In no repository there is nothing to union; a repository whose index cannot be
+    // read is recorded in `git_read_failure`, which the inspection reports, so the walk's
+    // answer is never taken for the whole one in silence. It runs past the cap too, so a
+    // tracked file beyond the cap is named like any other.
     {
-        if let Some(tracked) = git_tracked_files(root) {
-            for rel in tracked {
+        let tracked = match git_tracked_files(root) {
+            Ok(tracked) => tracked,
+            Err(why) => {
+                sink.git_read_failure = Some(why);
+                None
+            }
+        };
+        if let Some(TrackedPaths { text, not_utf8 }) = tracked {
+            // A tracked path whose bytes are not UTF-8 cannot be opened by a text name. It is
+            // named as not read (invalid bytes as hex escapes, so it is lossless) instead of
+            // dropping the whole list. The displayed name never goes into `seen`: a valid path
+            // that happens to read the same must not be skipped.
+            for rel in not_utf8 {
+                if seen_not_text.contains(&rel) {
+                    continue;
+                }
+                sink.not_utf8_name(rel);
+            }
+            for rel in text {
                 if seen.contains(&rel) {
                     continue;
                 }
                 let full = root.join(&rel);
+                // A tracked symbolic link is named as not read and never followed: its target may
+                // be a folder, a file outside the repository, or nothing. `symlink_metadata` does
+                // not follow it.
+                let meta = std::fs::symlink_metadata(&full).ok();
+                // A link itself, or a file whose folder is now a link (a dirty tree): neither is
+                // read, because the real path leaves the repository or lands on another file.
+                let linked = meta.as_ref().is_some_and(|m| {
+                    m.file_type().is_symlink()
+                        || (m.file_type().is_file() && !is_regular_file_inside(root, &full))
+                });
+                if linked {
+                    seen.insert(rel.clone());
+                    sink.symlink(rel);
+                    continue;
+                }
                 // Tracked in the index but not present on disk (rare edge case) has no size.
                 let len = || {
-                    std::fs::metadata(&full)
-                        .ok()
-                        .filter(std::fs::Metadata::is_file)
-                        .map(|m| m.len())
+                    meta.as_ref()
+                        .filter(|m| m.file_type().is_file())
+                        .map(std::fs::Metadata::len)
                 };
                 seen.insert(rel.clone());
                 sink.classify(rel, &full, len);
@@ -1425,29 +1775,82 @@ fn read_local_repo_files_gitignore(
     Ok(sink.finish())
 }
 
-/// The full set of git-TRACKED file paths under `root` (relative, forward-slashed), via
-/// `git ls-files -z` (NUL-separated so paths with spaces/unicode parse unambiguously, and so
-/// a path itself can never be mistaken for the separator). Returns `None` on any failure (no
-/// `git` binary on PATH, non-zero exit, non-UTF-8 output, ...) — the caller treats that as "no
-/// union available," never a hard error: the primary gitignore-aware walk already ran and
-/// still stands on its own.
-fn git_tracked_files(root: &std::path::Path) -> Option<Vec<String>> {
-    let output = std::process::Command::new("git")
-        .args(crate::workspace::GIT_NO_REPO_COMMANDS)
-        .args(["ls-files", "-z"])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+/// The full set of git-TRACKED file paths under `root` (relative to it, forward-slashed), as
+/// `git ls-files -z` lists them, read from the repository's index in process through gitoxide
+/// (no system git is needed: #587). `root` may be a folder inside the repository: only the paths
+/// under it are listed. Each path is decoded on its own: one that is not UTF-8 is returned apart,
+/// in its displayed form, and never costs the other paths.
+///
+/// `Ok(None)` when `root` is in no repository. `Err` when a repository is there (a `.git` at
+/// `root` or above it) but could not be read: the caller says so, and never takes that for an
+/// empty list.
+pub(crate) fn git_tracked_files(root: &std::path::Path) -> Result<Option<TrackedPaths>, String> {
+    if !crate::client_source::git::in_a_repository(root) {
+        return Ok(None);
     }
-    let text = String::from_utf8(output.stdout).ok()?;
-    Some(
-        text.split('\0')
-            .filter(|s| !s.is_empty())
-            .map(|s| s.replace('\\', "/"))
-            .collect(),
-    )
+    let repo = crate::client_source::git::open_trusted(root)?;
+    let workdir = repo
+        .workdir()
+        .ok_or("the repository has no working tree")?
+        .canonicalize()
+        .map_err(|e| format!("the repository's folder could not be read: {e}"))?;
+    let folder = root
+        .canonicalize()
+        .map_err(|e| format!("{} could not be read: {e}", root.display()))?;
+    let prefix = folder.strip_prefix(&workdir).map_err(|_| {
+        format!(
+            "{} is not inside the repository's working tree",
+            root.display()
+        )
+    })?;
+    let mut prefix = prefix.to_string_lossy().replace('\\', "/").into_bytes();
+    if !prefix.is_empty() {
+        prefix.push(b'/');
+    }
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| format!("the index could not be read: {e}"))?;
+    let mut paths = TrackedPaths::default();
+    let mut last: Option<&[u8]> = None;
+    for entry in index.entries() {
+        let raw: &[u8] = entry.path(&index);
+        // An entry in conflict is listed once per stage; ls-files names the path once.
+        if last == Some(raw) {
+            continue;
+        }
+        last = Some(raw);
+        let Some(raw) = raw.strip_prefix(prefix.as_slice()) else {
+            continue;
+        };
+        match std::str::from_utf8(raw) {
+            Ok(s) => paths.text.push(s.replace('\\', "/")),
+            Err(_) => paths.not_utf8.push(display_non_utf8_path(raw)),
+        }
+    }
+    Ok(Some(paths))
+}
+
+/// The displayed form of a path that is not UTF-8: the valid parts as text (backslash to slash,
+/// as for every path), each invalid byte as an uppercase hex escape (`caf\xE9.py`). Lossless, so
+/// two names that differ in one byte read differently.
+pub(super) fn display_non_utf8_path(raw: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for chunk in raw.utf8_chunks() {
+        out.push_str(&chunk.valid().replace('\\', "/"));
+        for byte in chunk.invalid() {
+            let _ = write!(out, "\\x{byte:02X}");
+        }
+    }
+    out
+}
+
+/// What `git ls-files -z` listed: the paths that decode, and the paths that do not (shown as
+/// [`display_non_utf8_path`] gives them).
+#[derive(Default)]
+pub(crate) struct TrackedPaths {
+    pub(crate) text: Vec<String>,
+    pub(crate) not_utf8: Vec<String>,
 }
 
 /// Noise-denylist walk (fallback for non-git directories). Iterative DFS so a deep tree
@@ -1474,21 +1877,37 @@ fn read_local_repo_files_noise_denylist(
             let Ok(rel) = p.strip_prefix(root) else {
                 continue;
             };
-            let rel = rel.to_string_lossy().replace('\\', "/");
+            // GitHub #360: one conversion for every walk. A name that is not UTF-8 is its shown
+            // (hex-escaped) form, which the noise and folder checks below match against; such a
+            // file is named as not read, never read.
+            let name = WalkName::of(rel);
+            let rel = name.shown().to_string();
             if rel.is_empty() {
                 continue;
             }
             if ft.is_dir() {
                 // Prune noise dirs (don't descend) — is_noise_path matches any segment, so a
                 // noise dir name prunes the whole subtree before we read a single file in it.
-                // Generated folders are descended: their files are reference text.
+                // Generated folders are descended: their files are reference text. Build output
+                // and dependency folders are not: a folder that is not a git checkout cannot say
+                // which of them is committed and which is only installed, so the secret search
+                // over them ([`super::secret_only`]) is for git checkouts, where the index
+                // names exactly what is committed.
                 if !is_noise_path(&rel, extra_dirs) || is_generated_only_noise(&rel, extra_dirs) {
                     stack.push(p);
                 }
                 continue;
             }
+            if ft.is_symlink() {
+                sink.symlink(rel);
+                continue;
+            }
             if !ft.is_file() {
-                continue; // skip symlinks / fifos / etc.
+                continue; // skip fifos / etc.
+            }
+            if let WalkName::NotText(shown) = name {
+                sink.not_utf8_name(shown);
+                continue;
             }
             sink.classify(rel, &p, || entry.metadata().ok().map(|m| m.len()));
         }
@@ -3004,7 +3423,7 @@ mod tests {
     #[test]
     fn the_three_walks_classify_through_one_function() {
         let source = include_str!("files.rs");
-        let production = source.split("#[cfg(test)]").next().unwrap();
+        let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
         assert_eq!(
             production.matches("is_admissible_text(&rel)").count(),
             1,
@@ -3154,11 +3573,527 @@ mod tests {
     #[test]
     fn the_method_sentence_states_the_not_read_listing() {
         assert!(
-            inspected_types_sentence().contains(
+            inspected_types_sentence(Some(true)).contains(
                 "A file of a type not inspected yet is listed under Coverage as not read."
             ),
             "{}",
-            inspected_types_sentence()
+            inspected_types_sentence(Some(true))
         );
     }
+
+    /// #619: the method text claims the secret search over build output, vendored code and
+    /// lockfiles only when it ran, and says it did not when it did not.
+    #[test]
+    fn the_method_sentence_claims_the_search_over_pruned_files_only_when_it_ran() {
+        let ran = inspected_types_sentence(Some(true));
+        assert!(ran.contains(
+            "Build output, vendored code and lockfiles are not read or counted; Coverage states how many of them the pattern checks for secrets searched."
+        ), "{ran}");
+        let not_ran = inspected_types_sentence(None);
+        assert!(not_ran.contains(
+            "Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run."
+        ), "{not_ran}");
+        assert!(!not_ran.contains("searched for secrets by"), "{not_ran}");
+    }
+
+    #[test]
+    fn a_tracked_path_that_is_not_utf8_is_named_and_does_not_hide_the_other_tracked_files() {
+        use std::os::unix::ffi::OsStrExt;
+        let run = |root: &std::path::Path, args: &[&std::ffi::OsStr]| {
+            let out = std::process::Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            out
+        };
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        let os = std::ffi::OsStr::new;
+        run(root, &[os("init"), os("-q")]);
+        write(root, ".gitignore", "hidden/\n");
+        write(root, "hidden/kept.py", "def kept():\n    return 1\n");
+        write(root, "main.py", "def main():\n    return 2\n");
+        run(root, &[os("add"), os("-f"), os("hidden/kept.py")]);
+        run(root, &[os("add"), os("main.py")]);
+        // An index entry whose path bytes are not UTF-8; the file system cannot hold the name.
+        let blob = {
+            use std::io::Write;
+            let mut child = std::process::Command::new("git")
+                .current_dir(root)
+                .args(["hash-object", "-w", "--stdin"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"x = 1\n").unwrap();
+            let out = child.wait_with_output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        let mut arg: Vec<u8> = format!("100644,{blob},").into_bytes();
+        arg.extend_from_slice(b"legacy_\xff.py");
+        run(
+            root,
+            &[
+                os("update-index"),
+                os("--add"),
+                os("--cacheinfo"),
+                std::ffi::OsStr::from_bytes(&arg),
+            ],
+        );
+
+        let extracted = scan(root);
+        let read = paths(&extracted);
+        assert!(read.contains(&"main.py".to_string()), "{read:?}");
+        assert!(
+            read.contains(&"hidden/kept.py".to_string()),
+            "the tracked file under a .gitignore pattern is read: {read:?}"
+        );
+        assert_eq!(
+            extracted.names_not_text,
+            ["legacy_\\xFF.py"],
+            "the bad path is named as not read, invalid bytes shown as hex"
+        );
+        assert!(extracted.skipped_unreadable.is_empty());
+
+        // The Coverage count: the left-out counts add up to the total.
+        let mut list = crate::scan_ledger::SkippedFileList::default();
+        list.record_repo(
+            "acme/app",
+            crate::scan_ledger::RepoSkips {
+                oversize: extracted.skipped_oversize.clone(),
+                beyond_cap: extracted.skipped_beyond_cap.clone(),
+                not_text: extracted.skipped_unreadable.clone(),
+                excluded_by_agreement: extracted.excluded_by_agreement.clone(),
+                long_line: extracted.skipped_long_line.clone(),
+                generated: extracted.generated.clone(),
+                generated_unsearched: Vec::new(),
+                not_inspected_type: extracted.not_inspected.clone(),
+                excluded_never_read: Vec::new(),
+                symlink: extracted.symlinks.clone(),
+                name_not_text: extracted.names_not_text.clone(),
+                sizes: &extracted.skipped_sizes,
+                file_cap: extracted.file_cap,
+            },
+        );
+        let totals = list.totals();
+        assert_eq!(totals.name_not_text, 1);
+        assert_eq!(totals.not_text, 0);
+        assert_eq!(totals.total(), 1);
+        assert_eq!(
+            crate::scan_ledger::SkipReason::NameNotText.label(),
+            "a file name that is not UTF-8 text; the file is not read"
+        );
+    }
+
+    /// A repo whose index also holds each of `bad` (raw path bytes, not UTF-8). The file system
+    /// cannot hold such a name, so the entries are put into the index only.
+    fn repo_with_index_only_paths(root: &std::path::Path, bad: &[&[u8]]) {
+        use std::os::unix::ffi::OsStrExt;
+        let git = |args: &[&std::ffi::OsStr]| {
+            let out = std::process::Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            out
+        };
+        let os = std::ffi::OsStr::new;
+        git(&[os("init"), os("-q")]);
+        write(root, "main.py", "def main():\n    return 2\n");
+        git(&[os("add"), os("main.py")]);
+        let blob = {
+            use std::io::Write;
+            let mut child = std::process::Command::new("git")
+                .current_dir(root)
+                .args(["hash-object", "-w", "--stdin"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"x = 1\n").unwrap();
+            let out = child.wait_with_output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        for name in bad {
+            let mut arg: Vec<u8> = format!("100644,{blob},").into_bytes();
+            arg.extend_from_slice(name);
+            git(&[
+                os("update-index"),
+                os("--add"),
+                os("--cacheinfo"),
+                std::ffi::OsStr::from_bytes(&arg),
+            ]);
+        }
+    }
+
+    #[test]
+    fn two_bad_names_that_differ_in_one_byte_are_both_named_and_counted() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        repo_with_index_only_paths(root, &[b"caf\xe9.py", b"caf\xe8.py"]);
+        let extracted = scan(root);
+        assert_eq!(
+            extracted.names_not_text,
+            ["caf\\xE8.py", "caf\\xE9.py"],
+            "each invalid byte is shown as an uppercase hex escape, so no two names collapse"
+        );
+        let mut list = crate::scan_ledger::SkippedFileList::default();
+        for name in &extracted.names_not_text {
+            list.push(
+                "acme/app",
+                name.clone(),
+                crate::scan_ledger::SkipReason::NameNotText,
+            );
+        }
+        assert_eq!(list.totals().name_not_text, 2);
+        assert_eq!(list.totals().total(), 2);
+    }
+
+    #[test]
+    fn a_bad_name_gets_the_same_exclusion_type_and_noise_checks_as_a_good_one() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        repo_with_index_only_paths(
+            root,
+            &[
+                b"seeds/data_\xff.py",
+                b"logo_\xff.png",
+                b"node_modules/dep_\xff.js",
+                b"src/legacy_\xff.py",
+                b"Views/Index_\xff.cshtml",
+            ],
+        );
+        let scope = crate::onboard::scope::ScanScope::from_patterns(&["app/seeds/**".to_string()])
+            .unwrap()
+            .for_repo("acme/app");
+        let extracted = read_local_repo_files(root, &scope).unwrap();
+        assert_eq!(
+            extracted.names_not_text,
+            ["Views/Index_\\xFF.cshtml", "src/legacy_\\xFF.py"],
+            "a bad name of a type not inspected yet is named too, as a good one is"
+        );
+        assert_eq!(
+            extracted.excluded_by_agreement,
+            ["seeds/data_\\xFF.py"],
+            "a bad name under an excluded folder is excluded by agreement"
+        );
+        assert_eq!(
+            extracted.matched_patterns,
+            [0],
+            "and the pattern is marked matched"
+        );
+    }
+
+    // ── GitHub #357: a link gets the agreement exclusion like any file ─────────────────────
+
+    /// `git init` and `git add .` in `root`.
+    fn git_init_and_add(root: &std::path::Path) {
+        for args in [&["init", "-q"][..], &["add", "."][..]] {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+    }
+
+    /// A link under an excluded folder, a link of an excluded file type and a link the list does
+    /// not name, plus the real files they point to.
+    #[cfg(unix)]
+    fn linked_exclusion_fixture(root: &std::path::Path) {
+        use std::os::unix::fs::symlink;
+        write(root, "src/main.rs", "fn main() {}\n");
+        write(root, "db/schema.sql", "select 1;\n");
+        fs::create_dir_all(root.join("seeds")).unwrap();
+        symlink("../src/main.rs", root.join("seeds/alias.rs")).unwrap();
+        symlink("schema.sql", root.join("db/alias.sql")).unwrap();
+        symlink("main.rs", root.join("src/alias.rs")).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn expect_linked_exclusion(extracted: &ExtractedRepo) {
+        assert_eq!(
+            extracted.excluded_by_agreement,
+            ["db/alias.sql", "db/schema.sql", "seeds/alias.rs"],
+            "a link the exclusion list names is excluded by agreement, not listed as a link"
+        );
+        assert_eq!(
+            extracted.symlinks,
+            ["src/alias.rs"],
+            "a link the list does not name is still listed as a link"
+        );
+        assert_eq!(
+            extracted.matched_patterns,
+            [0, 1],
+            "a pattern that matches only a link is matched"
+        );
+        assert_eq!(paths(extracted), ["src/main.rs"]);
+        // The Coverage counts: the agreement reason for the named links, the link note for the
+        // true one only.
+        let mut list = crate::scan_ledger::SkippedFileList::default();
+        list.record_repo(
+            "acme/app",
+            crate::scan_ledger::RepoSkips {
+                oversize: extracted.skipped_oversize.clone(),
+                beyond_cap: extracted.skipped_beyond_cap.clone(),
+                not_text: extracted.skipped_unreadable.clone(),
+                excluded_by_agreement: extracted.excluded_by_agreement.clone(),
+                long_line: extracted.skipped_long_line.clone(),
+                generated: extracted.generated.clone(),
+                generated_unsearched: Vec::new(),
+                not_inspected_type: extracted.not_inspected.clone(),
+                excluded_never_read: Vec::new(),
+                symlink: extracted.symlinks.clone(),
+                name_not_text: extracted.names_not_text.clone(),
+                sizes: &extracted.skipped_sizes,
+                file_cap: extracted.file_cap,
+            },
+        );
+        let totals = list.totals();
+        assert_eq!(totals.symlink, 1);
+        assert_eq!(totals.excluded_by_agreement, 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_exclusion_list_names_is_excluded_by_agreement_in_a_non_git_tree() {
+        let dir = tempfile::TempDir::new().unwrap();
+        linked_exclusion_fixture(dir.path());
+        expect_linked_exclusion(&scan_excluding(
+            dir.path(),
+            &["app/seeds/**", "app/**/*.sql"],
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_exclusion_list_names_is_excluded_by_agreement_in_a_git_tree() {
+        let dir = tempfile::TempDir::new().unwrap();
+        linked_exclusion_fixture(dir.path());
+        git_init_and_add(dir.path());
+        expect_linked_exclusion(&scan_excluding(
+            dir.path(),
+            &["app/seeds/**", "app/**/*.sql"],
+        ));
+    }
+
+    /// A link the exclusion list names gets the file type rule a file gets: it is listed as
+    /// excluded by agreement only when a file of its name would be (a type that is read, or a
+    /// type not inspected yet), so a `.png` link under an excluded folder is listed nowhere, as a
+    /// `.png` file there is.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_exclusion_list_names_is_listed_only_when_a_file_of_its_type_would_be() {
+        use std::os::unix::fs::symlink;
+        for git in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let root = dir.path();
+            write(root, "src/main.rs", "fn main() {}\n");
+            fs::create_dir_all(root.join("seeds")).unwrap();
+            fs::write(root.join("seeds/logo.png"), [0x89, b'P', b'N', b'G']).unwrap();
+            symlink("logo.png", root.join("seeds/alias.png")).unwrap();
+            symlink("../src/main.rs", root.join("seeds/alias.rs")).unwrap();
+            symlink("../src/main.rs", root.join("seeds/schema.graphql")).unwrap();
+            if git {
+                git_init_and_add(root);
+            }
+            let extracted = scan_excluding(root, &["app/seeds/**"]);
+            assert_eq!(
+                extracted.excluded_by_agreement,
+                ["seeds/alias.rs", "seeds/schema.graphql"],
+                "git: {git}"
+            );
+            assert!(extracted.symlinks.is_empty(), "git: {git}");
+            assert_eq!(extracted.matched_patterns, [0], "git: {git}");
+        }
+    }
+
+    /// A tracked link the walk does not meet (it is gitignored) reaches the `git ls-files` union,
+    /// which gets the same check.
+    #[cfg(unix)]
+    #[test]
+    fn a_tracked_but_gitignored_link_under_an_excluded_folder_is_excluded_by_agreement() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        linked_exclusion_fixture(root);
+        write(root, ".gitignore", "seeds/\n");
+        git_init_and_add(root);
+        let out = std::process::Command::new("git")
+            .current_dir(root)
+            .args(["add", "-f", "seeds/alias.rs"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let extracted = scan_excluding(root, &["app/seeds/**"]);
+        assert_eq!(extracted.excluded_by_agreement, ["seeds/alias.rs"]);
+        assert_eq!(extracted.symlinks, ["db/alias.sql", "src/alias.rs"]);
+    }
+
+    // ── GitHub #360: a name that is not UTF-8 is in exactly one place ──────────────────────
+
+    /// Write `content` at `rel` (raw bytes, not UTF-8) under `root`. Linux holds such a name.
+    #[cfg(target_os = "linux")]
+    fn write_raw_name(root: &std::path::Path, rel: &[u8], content: &str) {
+        use std::os::unix::ffi::OsStrExt;
+        let path = root.join(std::ffi::OsStr::from_bytes(rel));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    /// Every place a walk can put a path, with the paths in each.
+    #[cfg(target_os = "linux")]
+    fn every_place(extracted: &ExtractedRepo) -> Vec<(&'static str, Vec<String>)> {
+        vec![
+            ("read", paths(extracted)),
+            ("names_not_text", extracted.names_not_text.clone()),
+            ("symlinks", extracted.symlinks.clone()),
+            ("unreadable", extracted.skipped_unreadable.clone()),
+            ("oversize", extracted.skipped_oversize.clone()),
+            (
+                "excluded_by_agreement",
+                extracted.excluded_by_agreement.clone(),
+            ),
+            ("not_inspected", extracted.not_inspected.clone()),
+            ("generated", extracted.generated.clone()),
+        ]
+    }
+
+    /// The places a name starting with `stem` is in.
+    #[cfg(target_os = "linux")]
+    fn places_of(extracted: &ExtractedRepo, stem: &str) -> Vec<(&'static str, String)> {
+        every_place(extracted)
+            .into_iter()
+            .flat_map(|(place, list)| {
+                list.into_iter()
+                    .filter(|p| p.starts_with(stem))
+                    .map(move |p| (place, p))
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn expect_named_once_and_not_read(extracted: &ExtractedRepo) {
+        assert_eq!(
+            places_of(extracted, "caf"),
+            [("names_not_text", "caf\\xE9.py".to_string())],
+            "a name that is not UTF-8 is named as not read, once, and never read"
+        );
+        assert!(
+            extracted.files.iter().all(|(p, _)| !p.contains('\u{FFFD}')),
+            "no lossy name is read: {:?}",
+            paths(extracted)
+        );
+        assert!(paths(extracted).contains(&"main.py".to_string()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tracked_name_that_is_not_utf8_on_disk_is_named_once_and_not_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        write(dir.path(), "main.py", "def main():\n    return 2\n");
+        write_raw_name(dir.path(), b"caf\xe9.py", "x = 1\n");
+        git_init_and_add(dir.path());
+        expect_named_once_and_not_read(&scan(dir.path()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_untracked_name_that_is_not_utf8_in_a_git_tree_is_named_once_and_not_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        write(dir.path(), "main.py", "def main():\n    return 2\n");
+        git_init_and_add(dir.path());
+        write_raw_name(dir.path(), b"caf\xe9.py", "x = 1\n");
+        expect_named_once_and_not_read(&scan(dir.path()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_utf8_in_a_non_git_tree_is_named_once_and_not_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        write(dir.path(), "main.py", "def main():\n    return 2\n");
+        write_raw_name(dir.path(), b"caf\xe9.py", "x = 1\n");
+        expect_named_once_and_not_read(&scan(dir.path()));
+    }
+
+    /// A link whose name is not UTF-8 is listed once, as a link, in either walk.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_whose_name_is_not_utf8_is_listed_once_as_a_link() {
+        use std::os::unix::ffi::OsStrExt;
+        for git in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            write(dir.path(), "main.py", "def main():\n    return 2\n");
+            std::os::unix::fs::symlink(
+                "main.py",
+                dir.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9.py")),
+            )
+            .unwrap();
+            if git {
+                git_init_and_add(dir.path());
+            }
+            let extracted = scan(dir.path());
+            assert_eq!(
+                places_of(&extracted, "caf"),
+                [("symlinks", "caf\\xE9.py".to_string())],
+                "git: {git}"
+            );
+        }
+    }
+
+    /// A folder whose name is not UTF-8: the files under it are named, never read, and a noise
+    /// folder of such a name is still pruned.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn files_under_a_folder_whose_name_is_not_utf8_are_named_once_and_not_read() {
+        for git in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            write(dir.path(), "main.py", "def main():\n    return 2\n");
+            write_raw_name(dir.path(), b"caf\xe9/a.py", "x = 1\n");
+            write_raw_name(dir.path(), b"node_modules/caf\xe9.js", "var a;\n");
+            if git {
+                git_init_and_add(dir.path());
+            }
+            let extracted = scan(dir.path());
+            assert_eq!(
+                places_of(&extracted, "caf"),
+                [("names_not_text", "caf\\xE9/a.py".to_string())],
+                "git: {git}"
+            );
+            assert_eq!(paths(&extracted), ["main.py"], "git: {git}");
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A per-thread override of the list limit (tests only).
+    static TEST_SECRET_ONLY_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with the per-repository list limit set to `limit` on this thread. The limit is put back
+/// when `f` returns or panics.
+#[cfg(test)]
+pub(crate) fn with_secret_only_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_SECRET_ONLY_LIMIT.with(|c| c.set(None));
+        }
+    }
+    TEST_SECRET_ONLY_LIMIT.with(|c| c.set(Some(limit)));
+    let _reset = Reset;
+    f()
 }

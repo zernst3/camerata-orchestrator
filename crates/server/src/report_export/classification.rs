@@ -294,7 +294,7 @@ pub(crate) fn matrix_bucket(
 /// say, for the one case none of them cover — a row that earns an action bucket
 /// (do_now/do_next/plan) on severity/effort/disposition alone, survives every other gate, but
 /// has no fix to put in front of the client. Delegates entirely to
-/// [`is_action_row_missing_a_fix`] — see that function's doc comment for the exact scope (in
+/// [`is_action_row_missing_a_fix_with`]; see that function's doc comment for the exact scope (in
 /// particular, why an UNRECOGNIZED rule id is deliberately exempt). Shipping a recognized-but-
 /// unauthored rule's row as an action item with a blank Fix block is worse than silence — it
 /// reads as "we checked, here is what to do" when there is nothing to do yet. It is NOT dropped
@@ -306,6 +306,7 @@ pub(crate) fn matrix_bucket(
 /// mirroring `gate_uncited`'s identical pattern a few lines up in `build_report_json`).
 /// `"accepted"` is deliberately EXEMPT: an auditor who already accepted the risk is not
 /// expecting a fix at all, so a missing one there is not a gap this check needs to catch.
+#[cfg(test)]
 pub(crate) fn effective_bucket(
     finding: &Finding,
     disposition: Disposition,
@@ -313,6 +314,28 @@ pub(crate) fn effective_bucket(
     corpus: Option<&camerata_rules::RuleSet>,
     test_file_count: usize,
     chosen_option: Option<&str>,
+) -> &'static str {
+    effective_bucket_with(
+        finding,
+        disposition,
+        severity,
+        corpus,
+        test_file_count,
+        chosen_option,
+        &std::collections::HashMap::new(),
+    )
+}
+
+/// [`effective_bucket`] reading the project's chosen options of every rule (the rules merged into
+/// the row included), as the export surfaces do.
+pub(crate) fn effective_bucket_with(
+    finding: &Finding,
+    disposition: Disposition,
+    severity: &str,
+    corpus: Option<&camerata_rules::RuleSet>,
+    test_file_count: usize,
+    chosen_option: Option<&str>,
+    chosen_options: &std::collections::HashMap<String, String>,
 ) -> &'static str {
     if is_held_for_review(finding, disposition) {
         return "held";
@@ -328,13 +351,14 @@ pub(crate) fn effective_bucket(
         return "informational";
     }
     let bucket = matrix_bucket(disposition, severity, finding.effort.as_deref());
-    if is_action_row_missing_a_fix(
+    if is_action_row_missing_a_fix_with(
         finding,
         disposition,
         severity,
         corpus,
         test_file_count,
         chosen_option,
+        chosen_options,
     ) {
         return "held";
     }
@@ -377,13 +401,14 @@ pub(crate) fn effective_bucket(
 /// hasn't run in a given synchronous test, is UNCHANGED by this gate — exactly as it was before
 /// C5-8 — because `resolve_fix` was never going to find a rule-level remediation for an invented
 /// id regardless of this feature.
-pub(crate) fn is_action_row_missing_a_fix(
+pub(crate) fn is_action_row_missing_a_fix_with(
     finding: &Finding,
     disposition: Disposition,
     severity: &str,
     corpus: Option<&camerata_rules::RuleSet>,
     test_file_count: usize,
     chosen_option: Option<&str>,
+    chosen_options: &std::collections::HashMap<String, String>,
 ) -> bool {
     if is_held_for_review(finding, disposition) || is_uncited_ai_finding(finding, corpus) {
         return false;
@@ -395,7 +420,7 @@ pub(crate) fn is_action_row_missing_a_fix(
     if !matches!(bucket, "do_now" | "do_next" | "plan") {
         return false;
     }
-    if has_any_fix(finding, corpus, chosen_option) {
+    if has_any_fix_with(finding, corpus, chosen_option, chosen_options) {
         return false;
     }
     // Neither fix half exists. Only count that as the C5-8 gap when the rule is one the
@@ -416,7 +441,7 @@ pub(crate) fn is_action_row_missing_a_fix(
 /// authored `effort` band — which means a recognized rule's row almost never reaches this
 /// gate in practice going forward: if it has a fix to show, [`resolve_effort`] can virtually
 /// always find a number to go with it. This function exists as the SAME kind of belt-and-
-/// suspenders runtime safety net [`is_action_row_missing_a_fix`] is for its own invariant
+/// suspenders runtime safety net [`is_action_row_missing_a_fix_with`] is for its own invariant
 /// (a corpus-authoring gap slipping past the build-time test some other way, a non-default
 /// resolved option, a corpus that failed to load at render time) — not an expected steady
 /// state. The fifth-consecutive-run alarm C6-B4 exists to close is exactly this: an
@@ -607,9 +632,53 @@ fn calibration_doubt(f: &Finding) -> bool {
 /// gap structurally: a hedge is a hedge regardless of severity, and `informational` stays
 /// reserved for the three genuinely low-stakes signals `is_informational` still owns.
 pub(crate) fn is_held_for_review(finding: &Finding, disposition: Disposition) -> bool {
-    if disposition != Disposition::Unresolved {
-        return false;
+    disposition == Disposition::Unresolved && row_has_a_hold_of_its_own(finding)
+}
+
+/// What the line needs to read a row's hold besides the row: the rules the inspection ran with
+/// (to tell an uncited AI finding and a missing fix) and the test files the scan counted. Without
+/// rules there is nothing to cite against, so only the hold a row carries by itself is read
+/// ([`row_has_a_hold_of_its_own`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HoldContext<'a> {
+    pub corpus: Option<&'a camerata_rules::RuleSet>,
+    pub test_file_count: usize,
+}
+
+/// Whether the row is held for a human's decision, from every source the report's held bucket
+/// ([`effective_bucket_with`]) reads, before any disposition is applied: the escalation line reads
+/// it when it is marked (it marks the sealed rows, with no decision overlaid). The three sources
+/// are the row's own hold ([`row_has_a_hold_of_its_own`]), an uncited AI finding at medium or
+/// higher, and an action row missing a fix. The line and the bucket agree at the seal, when no
+/// decision is laid over the rows and no rule option is chosen: the line reads a missing fix with
+/// no chosen options, while the bucket reads the project's, so a row whose fix the project's
+/// choice supplies can be escalated by the line and not held by the bucket. That can only
+/// over-escalate. A row the reviewer decides later keeps the escalation it was marked with, which
+/// is extra review and nothing more.
+pub(crate) fn row_carries_a_hold(finding: &Finding, ctx: HoldContext<'_>) -> bool {
+    if row_has_a_hold_of_its_own(finding) {
+        return true;
     }
+    let Some(corpus) = ctx.corpus else {
+        return false;
+    };
+    let severity = crate::severity_bounds::bounded_severity(finding, Some(corpus));
+    (is_uncited_ai_finding(finding, Some(corpus))
+        && severity_rank(&severity) <= severity_rank("medium"))
+        || is_action_row_missing_a_fix_with(
+            finding,
+            Disposition::Unresolved,
+            &severity,
+            Some(corpus),
+            ctx.test_file_count,
+            None,
+            &std::collections::HashMap::new(),
+        )
+}
+
+/// Whether the row itself carries a hold, before any disposition is applied: the half of
+/// [`is_held_for_review`] that needs neither the rules nor a disposition.
+pub(crate) fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
     // M5: a row whose quoted snippet was not found near its line is held until the reviewer
     // decides it; the release gate also refuses to export it without that decision.
     // M4: a row whose text is real junk (an empty or placeholder explanation, the model's own
@@ -801,9 +870,11 @@ pub(crate) fn finding_ref(
     FindingRefJson {
         fix_id: String::new(),
         rule_id: f.rule_id.clone(),
+        counted_rule_id: crate::rule_fit::grouping_rule_id(f).to_string(),
         repo: f.repo.clone(),
         path: f.path.clone(),
         line: f.line,
+        place_subject: crate::review_tree::place_subject(f).to_string(),
         severity: severity.to_string(),
         headline,
         why_waiting: None,
@@ -991,11 +1062,11 @@ pub(crate) const NOT_ASSESSED_LINE: &str =
     "Team, process and roadmap were not assessed; this inspection reads the code.";
 
 /// The first method paragraph, for the finder that ran.
-pub(crate) fn deterministic_note_for(finder: FinderRan) -> String {
+pub(crate) fn deterministic_note_for(finder: FinderRan, pruned_searched: Option<bool>) -> String {
     format!(
         "{} {}",
         deterministic_checks_note(finder),
-        crate::onboard::files::inspected_types_sentence()
+        crate::onboard::files::inspected_types_sentence(pruned_searched)
     )
 }
 
@@ -1046,12 +1117,13 @@ fn read_in_person_sentence(review: &ReviewCounts) -> String {
             .to_string();
     }
     let clause = if review.every_critical_and_unsure_decided {
-        ", including every critical problem and every problem the review marked unsure"
+        " Every critical problem and every problem the review marked unsure was shown to me and \
+         decided, on its own or together with the other problems of its fix."
     } else {
         ""
     };
     format!(
-        "I reviewed {n} {} in person{clause}. The rest were checked by the engine against the \
+        "I reviewed {n} {} in person.{clause} The rest were checked by the engine against the \
          code; the {} column of the {} sheet shows which.",
         v::places_word(n),
         v::H_REVIEWED_IN_PERSON,

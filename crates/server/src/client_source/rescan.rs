@@ -6,9 +6,10 @@
 //! for the rest (`onboard::audit_repos`, `scan_cache::partition`); the deterministic floor always
 //! runs over everything. This module builds that prior from facts instead of from a cache:
 //!
-//! - which files changed comes from `git diff --name-status <inspected> HEAD` (plus whatever is
-//!   uncommitted), so the answer is correct even though the server's own cache was purged when
-//!   the source was deleted;
+//! - which files changed comes from the diff between the inspected commit and HEAD (plus whatever
+//!   is uncommitted), read through gitoxide with no system git (#587), so the answer is correct
+//!   even though the server's own cache was purged when the source was deleted. A diff that
+//!   cannot be made rescans that repository in full and says so (the PO's ruling), never in part;
 //! - what the unchanged files' findings were comes from the persisted inspection entry.
 //!
 //! Every repo of the inspection is re-run together, because the result REPLACES the project's
@@ -31,7 +32,6 @@ use crate::inspections::InspectionEntry;
 use crate::onboard::{Finding, ScanReport};
 use crate::scan_cache::{content_fingerprint, ScanManifest, MANIFEST_VERSION};
 use crate::scan_ledger::RuleTier;
-use crate::workspace::git as run_git;
 use crate::AppState;
 
 /// What a "Rescan changes" request produced.
@@ -173,25 +173,177 @@ pub(super) fn repo_delta(
     }
 }
 
-async fn changed_paths(dir: &Path, from: &str, to: &str) -> Option<HashSet<String>> {
-    let out = run_git(Some(dir), &["diff", "--name-status", "-z", "-M", from, to])
+/// Every path that differs between the commit `from` and the working tree at `to`: what `git
+/// diff --name-status -z -M <from> <to>` names (both sides of a rename) plus what `git status
+/// --porcelain -z --untracked-files=all` names (staged and unstaged changes, every untracked
+/// file), read in process through gitoxide (no system git is needed: #587).
+///
+/// Renames are not paired: a rename is its deletion plus its addition, which names the same two
+/// paths `-M` does. `Err` when the diff cannot be made, or meets a case it does not handle: a
+/// rewrite it was told not to track, a submodule that changed between the commits or is in the
+/// index at all, or an untracked folder or nested repository (each is one folder path to git,
+/// while the scan reads every file under it, so a list naming the folder would leave those files
+/// counted as unchanged; and a repository's own settings can hide an edit inside a submodule
+/// from any status). The caller then rescans the repository in full, never in part. A dropped future stops it at its next check.
+pub(super) async fn changed_paths(
+    dir: &Path,
+    from: &str,
+    to: &str,
+) -> Result<HashSet<String>, String> {
+    let (dir, from, to) = (dir.to_path_buf(), from.to_string(), to.to_string());
+    git::blocking_until_dropped(move |stop| changed_paths_blocking(&dir, &from, &to, stop))
         .await
-        .ok()?;
-    if !out.status.success() {
-        return None;
+        .unwrap_or_else(|why| Err(format!("the comparison stopped: {why}")))
+}
+
+fn changed_paths_blocking(
+    dir: &Path,
+    from: &str,
+    to: &str,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<HashSet<String>, String> {
+    use gix::object::tree::diff::ChangeDetached;
+    use gix::status::index_worktree::Item as WorktreeItem;
+    use gix::status::Item;
+    let repo = git::open_trusted(dir)?;
+    let tree_of = |sha: &str| -> Result<gix::Tree<'_>, String> {
+        let id = gix::ObjectId::from_hex(sha.as_bytes()).map_err(|e| e.to_string())?;
+        let commit =
+            git::commit_of(&repo, id).ok_or_else(|| format!("{sha} is not a commit here"))?;
+        repo.find_commit(commit)
+            .and_then(|c| c.tree())
+            .map_err(|e| format!("the tree of {sha} could not be read: {e}"))
+    };
+    let (old, new) = (tree_of(from)?, tree_of(to)?);
+    let mut paths = HashSet::new();
+    let changes = repo
+        .diff_tree_to_tree(
+            &old,
+            &new,
+            gix::diff::Options::default().with_rewrites(None),
+        )
+        .map_err(|e| format!("the commits could not be compared: {e:?}"))?;
+    for change in changes {
+        if matches!(change, ChangeDetached::Rewrite { .. }) {
+            return Err("the comparison met a rename it was told not to pair".to_string());
+        }
+        // A submodule's pointer names one folder, while the scan reads the files under it: the
+        // list cannot say which of them changed.
+        let was_a_submodule = matches!(
+            &change,
+            ChangeDetached::Modification { previous_entry_mode, .. } if previous_entry_mode.is_commit()
+        );
+        if change.entry_mode().is_commit() || was_a_submodule {
+            return Err(format!(
+                "the submodule at {} changed, and the files in it cannot be listed one by one",
+                change.location()
+            ));
+        }
+        // Folders are not files: git names only what is under them.
+        if change.entry_mode().is_tree() {
+            continue;
+        }
+        paths.insert(path_text(change.location())?);
     }
-    let mut paths = parse_name_status_z(&out.stdout);
+    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("the comparison stopped".to_string());
+    }
+    // A submodule in the index is refused before the status is read. The status follows the
+    // repository's own settings (`ignore` in `.gitmodules`, `diff.ignoreSubmodules`), which can
+    // hide an edit inside a submodule, and a nested submodule is read with its own settings, so
+    // no status can vouch that a submodule's files are unchanged. The scan reads them all.
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| format!("the index could not be read: {e:?}"))?;
+    if let Some(entry) = index.entries().iter().find(|e| e.mode.is_submodule()) {
+        return Err(format!(
+            "the repository has a submodule at {}, and the files in it cannot be listed one by \
+             one",
+            entry.path(&index)
+        ));
+    }
     // Uncommitted edits and new files count as changed too: the scan reads the working tree.
-    let status = run_git(
-        Some(dir),
-        &["status", "--porcelain", "-z", "--untracked-files=all"],
-    )
-    .await
-    .ok()?;
-    if status.status.success() {
-        paths.extend(parse_porcelain_z(&status.stdout));
+    let status = repo
+        .status(gix::progress::Discard)
+        .map_err(|e| format!("the working tree could not be compared: {e:?}"))?
+        .untracked_files(gix::status::UntrackedFiles::Files)
+        .index_worktree_rewrites(None)
+        .tree_index_track_renames(gix::status::tree_index::TrackRenames::Disabled)
+        .into_iter(None)
+        .map_err(|e| format!("the working tree could not be compared: {e:?}"))?;
+    for item in status {
+        let item = item.map_err(|e| format!("the working tree could not be compared: {e:?}"))?;
+        match &item {
+            Item::IndexWorktree(WorktreeItem::Rewrite { .. }) => {
+                return Err("the comparison met a rename it was told not to pair".to_string());
+            }
+            Item::IndexWorktree(WorktreeItem::DirectoryContents { entry, .. })
+                if entry.status != gix::dir::entry::Status::Untracked =>
+            {
+                continue;
+            }
+            // An untracked folder or repository is one entry, while the scan reads the files in
+            // it: the list cannot say which of them are new.
+            Item::IndexWorktree(WorktreeItem::DirectoryContents { entry, .. })
+                if !matches!(
+                    entry.disk_kind,
+                    Some(gix::dir::entry::Kind::File | gix::dir::entry::Kind::Symlink)
+                ) =>
+            {
+                return Err(format!(
+                    "{} is an untracked folder or repository, and the files in it cannot be \
+                     listed one by one",
+                    entry.rela_path
+                ));
+            }
+            // A submodule's working tree or pointer changed: its folder is one entry. The index
+            // check above refuses any submodule first, so this arm and the submodule half of the
+            // next are a backstop, not the main guard.
+            Item::IndexWorktree(WorktreeItem::Modification { entry, status, .. })
+                if entry.mode.is_submodule()
+                    || matches!(
+                        status,
+                        gix::status::plumbing::index_as_worktree::EntryStatus::Change(
+                            gix::status::plumbing::index_as_worktree::Change::SubmoduleModification(
+                                _
+                            )
+                        )
+                    ) =>
+            {
+                return Err(format!(
+                    "the submodule at {} changed, and the files in it cannot be listed one by one",
+                    item.location()
+                ));
+            }
+            Item::TreeIndex(gix::diff::index::ChangeRef::Rewrite { .. }) => {
+                return Err("the comparison met a rename it was told not to pair".to_string());
+            }
+            Item::TreeIndex(change)
+                if change.entry_mode().is_submodule()
+                    || matches!(
+                        change,
+                        gix::diff::index::ChangeRef::Modification { previous_entry_mode, .. }
+                            if previous_entry_mode.is_submodule()
+                    ) =>
+            {
+                return Err(format!(
+                    "the submodule at {} changed, and the files in it cannot be listed one by one",
+                    change.location()
+                ));
+            }
+            _ => {}
+        }
+        paths.insert(path_text(item.location())?);
     }
-    Some(paths)
+    Ok(paths)
+}
+
+/// A repository path as text. A path that is not UTF-8 cannot be matched against the files the
+/// scan reads by name, so the comparison refuses it (and the repository is rescanned in full).
+fn path_text(path: &gix::bstr::BStr) -> Result<String, String> {
+    std::str::from_utf8(path)
+        .map(str::to_string)
+        .map_err(|_| format!("a changed path is not UTF-8 text: {path}"))
 }
 
 /// Start the delta rescan for the project that owns `repo_param`. See the module docs.
@@ -284,12 +436,9 @@ pub async fn rescan_changes(
         let Some(head) = head_sha(&dir).await else {
             return Err(not_present(&name));
         };
-        let Some(changed) = changed_paths(&dir, inspected, &head).await else {
-            return Err(Refusal::conflict(
-                "inspected_commit_unreachable",
-                format!("Could not compare {name} with the inspected commit {inspected}."),
-            ));
-        };
+        // The PO's ruling on #587: a list that cannot be made rescans this repository in full
+        // and says so, never in part.
+        let changed = changed_paths(&dir, inspected, &head).await;
         // A file over the read limit is a warning in the notes, as on a first inspection.
         notes.extend(
             crate::onboard::scope::over_limit_warnings(
@@ -309,6 +458,17 @@ pub async fn rescan_changes(
             .map_err(|e| Refusal::conflict("scan_in_progress", format!("read task failed: {e}")))?
             .map_err(|e| not_present_because(&name, &e.to_string()))?
             .files
+        };
+        let changed: HashSet<String> = match changed {
+            Ok(changed) => changed,
+            Err(why) => {
+                notes.push(format!(
+                    "{name}: the files changed since the inspected commit {inspected} could not \
+                     be listed ({why}), so every file of {name} is rescanned in full and no \
+                     finding is carried forward for it."
+                ));
+                current.iter().map(|(path, _)| path.clone()).collect()
+            }
         };
         let delta = repo_delta(&name, &current, &changed, &entry);
         if !changed.is_empty() || head != inspected {
@@ -361,6 +521,9 @@ pub async fn rescan_changes(
                 to_sha: to_sha.clone(),
             }),
             resume_run: None,
+            // The delta rescan carries no spend limit of its own yet (a follow-up of #564).
+            spend_checks: false,
+            restarted_from: None,
         },
     )
     .await;

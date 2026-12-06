@@ -81,21 +81,34 @@ struct Site {
 const SITES: &[Site] = &[
     // The transports: every wire builder reads the request through `model_input::guarded`.
     Site {
-        file: "crates/llm/src/llm.rs",
+        file: "crates/llm/src/llm/http.rs",
         builders: &[
             ("messages_request_body", "model_input::guarded("),
             ("count_tokens_body", "model_input::guarded("),
+        ],
+    },
+    Site {
+        file: "crates/llm/src/llm/batch.rs",
+        builders: &[
             ("build_batch_item", "model_input::guarded("),
-            ("build_openrouter_chat_body", "model_input::guarded("),
+            ("batch_submit_body", "model_input::redact_json_for_model("),
+        ],
+    },
+    Site {
+        file: "crates/llm/src/llm/openrouter.rs",
+        builders: &[("build_openrouter_chat_body", "model_input::guarded(")],
+    },
+    Site {
+        file: "crates/llm/src/llm/cli_run.rs",
+        builders: &[
             ("build_cli_command", "model_input::guarded("),
             // The system prompt's private file is written from the same redacted copy.
             ("build_cli_command", "SystemPromptFile::create("),
-            ("batch_submit_body", "model_input::redact_json_for_model("),
         ],
     },
     // The agentic API loop speaks to the provider directly (it sends tool schemas).
     Site {
-        file: "crates/server/src/api_agent_driver.rs",
+        file: "crates/server/src/api_agent_driver/anthropic_wire.rs",
         builders: &[
             ("build_anthropic_request_body", "redact_conversation("),
             ("build_openrouter_agent_body", "redact_conversation("),
@@ -152,6 +165,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", ".spawn(", ".output("],
     ),
     (
+        "crates/llm/src/llm/part_c_tests.rs",
+        "the transports' test module that runs fake `claude` scripts from a scratch dir; the \
+         request itself goes through the transports",
+        &["reqwest::", ".post(", "api.anthropic.com"],
+    ),
+    (
         "crates/llm/src/llm/temperature_tests.rs",
         "the transports' test module for the temperature field of the wire body",
         &["reqwest::", "Command::new"],
@@ -193,6 +212,59 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "lists models (GET /v1/models, OpenRouter's model and provider catalogues); it sends no \
          prompt",
         &[".post(", "Command::new"],
+    ),
+    // AI-app detection (#370): these name model API hosts as DATA, to recognize them in a
+    // client's code. The crate has no network or process dependency at all.
+    (
+        "crates/ai-detect/src/lib.rs",
+        "AI-app detection: lists model API hosts to find them in a client's source; it reads \
+         text and opens no connection or process",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ai-detect/src/tests/ecosystems.rs",
+        "AI-app detection tests: client-source fixtures that name model API hosts and HTTP \
+         calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ai-detect/src/tests/edge.rs",
+        "AI-app detection tests: client-source fixtures that name model API hosts and HTTP \
+         calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ai-detect/src/tests/tables.rs",
+        "AI-app detection tests: client-source fixtures that name model API hosts and HTTP \
+         calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/onboard/propose/ai_detect_tests.rs",
+        "onboarding tests: client-source fixtures that name model API hosts, fed to AI-app \
+         detection",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/onboard/propose/ai_signal_tests.rs",
+        "onboarding tests: client-source fixtures that name model API hosts, fed to AI-app \
+         detection",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ui-core/src/scan/ai_app.rs",
+        "the AI-app stack view model: shows a detected model host as text; it sends nothing",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ui/src/cockpit/scan/ai_app_stack_tests.rs",
+        "UI tests: render a detected model host as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/ui/src/gallery/stack_states.rs",
+        "the component gallery: sample AI-app stack states that show a model host as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
 ];
 
@@ -371,7 +443,14 @@ fn a_known_builder_that_skips_the_chokepoint_is_caught() {
     let files: Vec<(String, String)> = workspace_sources()
         .into_iter()
         .map(|(path, text)| {
-            if path == "crates/llm/src/llm.rs" {
+            if [
+                "crates/llm/src/llm/http.rs",
+                "crates/llm/src/llm/batch.rs",
+                "crates/llm/src/llm/openrouter.rs",
+                "crates/llm/src/llm/cli_run.rs",
+            ]
+            .contains(&path.as_str())
+            {
                 // The bypass: the builder reads the request directly.
                 (
                     path,

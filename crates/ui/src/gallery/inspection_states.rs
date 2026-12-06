@@ -29,6 +29,9 @@ fn agent_figure() -> EstimateBlock {
             expected_usd: 4.2,
             low_usd: 2.52,
             high_usd: 7.56,
+            // The default Finder model has too few recorded inspections of its own (GitHub #715).
+            less_certain: true,
+            default_prices: false,
         }],
         &[],
         "Claude Opus 5.5",
@@ -48,6 +51,7 @@ fn engine_figure() -> EstimateBlock {
         meta: "~120k tokens \u{b7} 4 pass(es) \u{b7} 12 rule(s)".to_string(),
         repo_lines: Vec::new(),
         scope_line: camerata_ui_core::scan::inspection_run::engine_scope_line(true),
+        basis_line: camerata_ui_core::scan::inspection_run::engine_basis_line("batch"),
         deep_on: false,
         finder_backend: (ProjectFinder::Engine, ProjectBackend::Api),
     }

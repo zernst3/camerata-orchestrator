@@ -2,7 +2,9 @@
 //!
 //! "Resolve with agent" feeds a PR's open review comments + failing CI check names to ONE
 //! governed agent that fixes the code IN THE UoW WORKTREE, then the SERVER commits the
-//! fix and (when a token is available) pushes it so the PR re-runs its checks.
+//! fix. On a non-client project with a token available, it pushes the fix so the PR re-runs its
+//! checks. On a client engagement, or when the project cannot be read, it never pushes on its own:
+//! the push waits for the operator ([`crate::governed_push`], #415).
 //!
 //! # The gate is universal + unchanged
 //!
@@ -80,14 +82,75 @@ pub fn resolve_prompt(
     )
 }
 
+/// The PR-resolve run's last step after the server's local commit (#415): push the branch or hold
+/// it, as [`crate::governed_push::governed_run_push`] decides, and record which on the run's trail
+/// (through `event`) and the unit's history.
+///
+/// `project` is the run's project read at this point (`None` when it cannot be read, which holds
+/// the push). `push` is `workspace::push_branch` in the run and a recording fake in tests; it is
+/// called only on a non-client project with a token.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn publish_resolution<F, Fut>(
+    runs: &RunStore,
+    uow: &UowStore,
+    event: &(dyn Fn(&RunStore, &str, String) + Sync),
+    story_id: &str,
+    target_branch: &str,
+    pr_number: u64,
+    project: Option<&crate::project::Project>,
+    token: Option<&str>,
+    push: F,
+) where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    use crate::governed_push::{push_unless_held, PushOutcome};
+    let (verdict, detail, history) = match push_unless_held(project, token, push).await {
+        PushOutcome::Pushed => (
+            "info",
+            format!("Pushed `{target_branch}` — the PR will re-run its checks."),
+            format!("Resolved PR #{pr_number} feedback and pushed `{target_branch}`."),
+        ),
+        // The fix IS committed locally; only the push failed. Report it but the run still
+        // completes (the local commit is real).
+        PushOutcome::PushFailed(e) => (
+            "error",
+            format!(
+                "Committed locally but the push failed: {e} (push `{target_branch}` manually)."
+            ),
+            format!("Resolved PR #{pr_number} feedback (committed locally; push failed)."),
+        ),
+        PushOutcome::NoToken => (
+            "info",
+            format!(
+                "No GitHub token: committed locally — push `{target_branch}` to update the PR."
+            ),
+            format!("Resolved PR #{pr_number} feedback (committed locally; no token to push)."),
+        ),
+        PushOutcome::WaitingForOperator(reason) => (
+            "info",
+            format!("Committed locally. {}", reason.explain(target_branch)),
+            format!(
+                "Resolved PR #{pr_number} feedback (committed locally; the push waits for the \
+                 operator)."
+            ),
+        ),
+    };
+    event(runs, verdict, detail);
+    uow.append_history(story_id, "pr_resolve", &history);
+}
+
 /// Run the gated PR-feedback resolution for a UoW.
 ///
 /// `dir` is the UoW's WORKTREE (resolved by the caller via `resolve_uow_worktree`);
 /// `target_branch` is the UoW's branch (the PR head); `repo` is `owner/repo`; `token` is
-/// the GitHub token used ONLY for the post-fix push (`None` → commit locally, no push).
+/// the GitHub token used ONLY for the post-fix push (`None` → commit locally, no push); a client
+/// engagement never pushes on its own, whatever the token. `projects` + `project_id` name the
+/// run's project, read again before the push.
 /// `model` pins the resolution agent's model.
 ///
-/// The run walks: Executing → (agent fixes) → server commits → optional push → AwaitingQa.
+/// The run walks: Executing → (agent fixes) → server commits → push (non-client project with a
+/// token only) → AwaitingQa.
 /// Poll `GET /api/runs/:id` to watch it. It surfaces events in the run stream like the dev
 /// run.
 #[allow(clippy::too_many_arguments)]
@@ -112,6 +175,10 @@ pub async fn execute_pr_resolve_run(
     // GAP-2: the active project's VCS-action process rules, used to gate the server-side
     // resolution commit at its chokepoint. Defaulted by callers with no active project.
     vcs_config: camerata_checks::vcs_action::ProcessRuleConfig,
+    // #415: the run's project, read again before the push. A client engagement, or a project
+    // that cannot be read (`None`, or removed while the run worked), never pushes on its own.
+    projects: crate::project::ProjectStore,
+    project_id: Option<String>,
 ) {
     runs.set_status(&run_id, RunStatus::Executing, false);
     let seq = AtomicUsize::new(0);
@@ -336,54 +403,24 @@ pub async fn execute_pr_resolve_run(
         return;
     }
 
-    // Optionally push so the PR re-runs CI. Token-gated: with no token, the fix is
-    // committed locally and the operator pushes manually.
-    match token.as_deref() {
-        Some(t) => match crate::workspace::push_branch(&dir, &repo, &target_branch, t).await {
-            Ok(()) => {
-                event(
-                    &runs,
-                    "info",
-                    format!("Pushed `{target_branch}` — the PR will re-run its checks."),
-                );
-                uow.append_history(
-                    &story_id,
-                    "pr_resolve",
-                    &format!("Resolved PR #{pr_number} feedback and pushed `{target_branch}`."),
-                );
-            }
-            Err(e) => {
-                // The fix IS committed locally; only the push failed. Report it but the
-                // run still completes (the local commit is real).
-                event(
-                    &runs,
-                    "error",
-                    format!("Committed locally but the push failed: {e} (push `{target_branch}` manually)."),
-                );
-                uow.append_history(
-                    &story_id,
-                    "pr_resolve",
-                    &format!("Resolved PR #{pr_number} feedback (committed locally; push failed)."),
-                );
-            }
+    // #415: push only where `governed_push::governed_run_push` allows it. A client engagement (or
+    // a project that cannot be read) never pushes on its own; the push waits for the operator.
+    let push_project = crate::governed_push::run_project(&projects, project_id.as_deref());
+    publish_resolution(
+        &runs,
+        &uow,
+        &event,
+        &story_id,
+        &target_branch,
+        pr_number,
+        push_project.as_ref(),
+        token.as_deref(),
+        |t| {
+            let (dir, repo, branch) = (dir.clone(), repo.clone(), target_branch.clone());
+            async move { crate::workspace::push_branch(&dir, &repo, &branch, &t).await }
         },
-        None => {
-            event(
-                &runs,
-                "info",
-                format!(
-                    "No GitHub token: committed locally — push `{target_branch}` to update the PR."
-                ),
-            );
-            uow.append_history(
-                &story_id,
-                "pr_resolve",
-                &format!(
-                    "Resolved PR #{pr_number} feedback (committed locally; no token to push)."
-                ),
-            );
-        }
-    }
+    )
+    .await;
 
     runs.set_status(&run_id, RunStatus::AwaitingQa, true);
 }
@@ -420,6 +457,161 @@ mod tests {
         assert!(p.contains("(no failing checks)"));
     }
 
+    // ── #415: a governed run never pushes to a client repository on its own ──
+
+    const PUSH_STORY: &str = "acme/api#7";
+    const PUSH_BRANCH: &str = "camerata/story-7";
+
+    fn push_project(client_engagement: bool) -> crate::project::Project {
+        serde_json::from_value(serde_json::json!({
+            "id": "proj-1",
+            "name": "Acme",
+            "backend": "api",
+            "client_engagement": client_engagement,
+        }))
+        .unwrap()
+    }
+
+    /// Drive the PR-resolve run's push step (the step after the server's local commit) with a
+    /// recording pusher. Returns the run's trail and the unit's history texts.
+    async fn resolve_push_step(
+        project: Option<&crate::project::Project>,
+        token: Option<&str>,
+        pusher: &crate::governed_push::fake::RecordingPusher,
+    ) -> (Vec<GateEvent>, Vec<String>) {
+        let runs = RunStore::new();
+        let uow = UowStore::new();
+        let run_id = runs.create(PUSH_STORY, "pr-resolve", crate::run::RunKind::Watched);
+        let seq = AtomicUsize::new(0);
+        let event = |runs: &RunStore, verdict: &str, detail: String| {
+            runs.push_event(
+                &run_id,
+                GateEvent {
+                    seq: seq.fetch_add(1, Ordering::SeqCst) + 1,
+                    layer: "pr-resolve".to_string(),
+                    verdict: verdict.to_string(),
+                    rule: None,
+                    detail,
+                    content_hash: None,
+                },
+            );
+        };
+        publish_resolution(
+            &runs,
+            &uow,
+            &event,
+            PUSH_STORY,
+            PUSH_BRANCH,
+            7,
+            project,
+            token,
+            pusher.push(),
+        )
+        .await;
+        let events = runs.get(&run_id).expect("run exists").events;
+        let history = uow
+            .get(PUSH_STORY)
+            .map(|u| u.history.into_iter().map(|h| h.text).collect())
+            .unwrap_or_default();
+        (events, history)
+    }
+
+    #[tokio::test]
+    async fn a_pr_resolve_run_on_a_client_engagement_with_a_token_never_pushes() {
+        let pusher = crate::governed_push::fake::RecordingPusher::default();
+        let client = push_project(true);
+        let (events, history) = resolve_push_step(Some(&client), Some("tok"), &pusher).await;
+        assert!(
+            pusher.calls().is_empty(),
+            "a client engagement pushed on its own: {:?}",
+            pusher.calls()
+        );
+        assert_eq!(events.len(), 1, "one event on the trail");
+        assert_eq!(events[0].verdict, "info");
+        assert!(
+            events[0].detail.contains(
+                "pushing `camerata/story-7` waits for the operator: push it yourself when ready"
+            ),
+            "{}",
+            events[0].detail
+        );
+        assert_eq!(
+            history,
+            vec![
+                "Resolved PR #7 feedback (committed locally; the push waits for the operator)."
+                    .to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pr_resolve_run_on_a_non_client_project_still_pushes_exactly_as_before() {
+        let own = push_project(false);
+
+        let pusher = crate::governed_push::fake::RecordingPusher::default();
+        let (events, history) = resolve_push_step(Some(&own), Some("tok"), &pusher).await;
+        assert_eq!(pusher.calls(), vec!["tok".to_string()]);
+        assert_eq!(events.len(), 1, "one event on the trail");
+        assert_eq!(events[0].verdict, "info");
+        assert_eq!(
+            events[0].detail,
+            "Pushed `camerata/story-7` — the PR will re-run its checks."
+        );
+        assert_eq!(
+            history,
+            vec!["Resolved PR #7 feedback and pushed `camerata/story-7`.".to_string()]
+        );
+
+        let pusher = crate::governed_push::fake::RecordingPusher::failing("remote said no");
+        let (events, history) = resolve_push_step(Some(&own), Some("tok"), &pusher).await;
+        assert_eq!(pusher.calls(), vec!["tok".to_string()]);
+        assert_eq!(events[0].verdict, "error");
+        assert_eq!(
+            events[0].detail,
+            "Committed locally but the push failed: remote said no (push `camerata/story-7` \
+             manually)."
+        );
+        assert_eq!(
+            history,
+            vec!["Resolved PR #7 feedback (committed locally; push failed).".to_string()]
+        );
+
+        let pusher = crate::governed_push::fake::RecordingPusher::default();
+        let (events, history) = resolve_push_step(Some(&own), None, &pusher).await;
+        assert!(pusher.calls().is_empty());
+        assert_eq!(events[0].verdict, "info");
+        assert_eq!(
+            events[0].detail,
+            "No GitHub token: committed locally — push `camerata/story-7` to update the PR."
+        );
+        assert_eq!(
+            history,
+            vec!["Resolved PR #7 feedback (committed locally; no token to push).".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pr_resolve_run_whose_project_cannot_be_read_does_not_push() {
+        let pusher = crate::governed_push::fake::RecordingPusher::default();
+        let (events, history) = resolve_push_step(None, Some("tok"), &pusher).await;
+        assert!(
+            pusher.calls().is_empty(),
+            "an unreadable engagement kind pushed: {:?}",
+            pusher.calls()
+        );
+        assert!(
+            events[0].detail.contains("could not be read"),
+            "{}",
+            events[0].detail
+        );
+        assert!(
+            events[0].detail.contains("waits for the operator"),
+            "{}",
+            events[0].detail
+        );
+        assert!(history[0].contains("the push waits for the operator"));
+    }
+
     /// Live-mode-off → the run reports the honest "needs live mode" failure and completes
     /// AwaitingQa. Token-free, no network, no agent. This also asserts the gate posture is
     /// unchanged: the run never claims a fix it did not make.
@@ -450,6 +642,8 @@ mod tests {
             None,
             Vec::new(),
             camerata_checks::vcs_action::ProcessRuleConfig::default(),
+            crate::project::ProjectStore::default(),
+            None,
         )
         .await;
 

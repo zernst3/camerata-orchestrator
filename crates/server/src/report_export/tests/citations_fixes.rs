@@ -1542,7 +1542,7 @@ fn instantiate_remediation_fills_p4_context_fact_tokens_from_captures_and_generi
     assert_eq!(
         filled,
         "Found a live Stripe secret key in .env, which is not confirmed against this \
-             repository's `.gitignore`."
+             repo's `.gitignore`."
     );
 }
 
@@ -1941,7 +1941,7 @@ fn citation_gate_routes_a_critical_uncited_ai_finding_to_held_not_informational(
     assert_eq!(json.matrix.held[0].rule_id, "AI-SOME-NOVEL-DEFECT");
     // The severity histogram (cover stats) still honestly reflects it — over-tell, not
     // hidden from the reader entirely, just excluded from the curated action tiers.
-    assert_eq!(json.cover.stats.critical, 1);
+    assert_eq!(json.counts.problems.by_severity.critical, 1);
 }
 
 /// A1 item 3: information only means info severity or a convention. A medium uncited AI row

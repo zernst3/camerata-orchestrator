@@ -33,6 +33,9 @@ camerata-llm = { path = "../llm" }
 # The one secret-shape detector + redactor (construction-time finding redaction, the model-prompt
 # choke point, the export release gate). Leaf crate, no camerata deps.
 camerata-secrets = { path = "../secrets" }
+# The pure AI detection stack detection calls for every file (#370, #723); `onboard` re-exports its
+# `AiSignal` and `AiSignalKind`.
+camerata-ai-detect = { path = "../ai-detect" }
 axum = { version = "0.7", features = ["ws"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "process", "io-util"] }
 tower = "0.5"
@@ -58,7 +61,18 @@ dirs = "6"
 # direct reqwest client for the binary download (the shared transport is text-only).
 flate2 = "1"
 tar = "0.4"
+# Typst publishes its macOS and Linux builds as `.tar.xz` only (#587): a pure-Rust xz decoder, so
+# unpacking the pinned Typst needs no `xz` program on the machine.
+lzma-rs = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+# The re-fetch's clone, remote probe and commit fetch run through gitoxide, so they need no git on
+# the user's machine (#587; client_source/remote.rs). Its HTTPS client is reqwest 0.13 (gix pins
+# that major), built with rustls and NO crypto provider of its own: remote.rs installs rustls'
+# ring provider, the one the 0.12 client above already compiles, so no second TLS stack (and no
+# aws-lc C build) comes in. Certificates are checked against the operating system's trust store.
+gix = { workspace = true, features = ["blocking-http-transport-reqwest", "worktree-mutation"] }
+reqwest-gix = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # Arm: the GitHub Contents API requires file content base64-encoded.
 base64 = "0.22"
 # Timestamps for suppression/baseline provenance (accepted_at).
@@ -134,10 +148,15 @@ pdf-extract = "0.12"
 sha2 = { workspace = true }
 
 [features]
-# Test seams (the outage-span override). Enabled only from dev-dependencies; never in production.
-test-support = []
+# Test seams (the outage-span override, the process sleeper the network wait sleeps through).
+# Enabled only from dev-dependencies; never in production.
+test-support = ["camerata-llm/test-support"]
 
 [dev-dependencies]
+# The crate's own integration tests (tests/*.rs) build it with its test seams, as the CLI's and the
+# app's tests do; a product build never has them (resolver 2 keeps dev-dependency features out of
+# normal builds).
+camerata-server = { path = ".", features = ["test-support"] }
 camerata-llm = { path = "../llm", features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

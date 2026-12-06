@@ -231,10 +231,44 @@ a credential value; refer to it by its variable name and line.";
 /// leaves the machine is redacted. Honors the `model_prompt_redaction` flag (default ON), which is
 /// read from the environment only, never from a config file in a client repo.
 pub(crate) fn files_for_model(files: &[(String, String)]) -> Vec<(String, String)> {
-    files_for_model_with(
-        files,
-        crate::feature_flags::model_prompt_redaction_enabled(),
-    )
+    files_for_model_with(files, files_for_model_redaction_on())
+}
+
+/// The flag as [`files_for_model`] reads it: the operator's environment, or, in a test, OFF for
+/// the test's own thread while a [`RedactionOffOnThisThread`] is held (a route test switches it
+/// off without touching the process environment the other tests share).
+fn files_for_model_redaction_on() -> bool {
+    #[cfg(test)]
+    if REDACTION_OFF_ON_THIS_THREAD.with(std::cell::Cell::get) {
+        return false;
+    }
+    crate::feature_flags::model_prompt_redaction_enabled()
+}
+
+#[cfg(test)]
+thread_local! {
+    static REDACTION_OFF_ON_THIS_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While held, [`files_for_model`] on this thread behaves as if the operator had switched
+/// `model_prompt_redaction` off. Test only; drive the code under test on the same thread (a
+/// `current_thread` runtime).
+#[cfg(test)]
+pub(crate) struct RedactionOffOnThisThread(());
+
+#[cfg(test)]
+impl RedactionOffOnThisThread {
+    pub(crate) fn hold() -> Self {
+        REDACTION_OFF_ON_THIS_THREAD.with(|off| off.set(true));
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for RedactionOffOnThisThread {
+    fn drop(&mut self) {
+        REDACTION_OFF_ON_THIS_THREAD.with(|off| off.set(false));
+    }
 }
 
 /// [`files_for_model`] with the flag decided by the caller (the pure, testable core). When

@@ -67,6 +67,7 @@ fn convention(repo: &str) -> Finding {
 
 fn decision(key: &str, state: DecisionState) -> Decision {
     Decision {
+        ruling_scope: None,
         id: "dec-000001".to_string(),
         key: key.to_string(),
         state,
@@ -82,6 +83,8 @@ fn decision(key: &str, state: DecisionState) -> Decision {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     }
 }

@@ -146,7 +146,7 @@ fn all_problems_has_one_row_per_place_headed_by_the_carrier_and_all_source_rows_
         .unwrap();
     let carrier_id = text(carrier, "site_id");
     let at = (1..problems.len())
-        .find(|r| cell_of(&problems, *r, v::H_PLACE_ID) == carrier_id)
+        .find(|r| cell_of(&problems, *r, v::H_ROW_ID) == carrier_id)
         .expect("the place's row is headed by the carrier");
     // Every rule of the place is named once in the Rules and Rule ids cells.
     let rule_ids = cell_of(&problems, at, v::H_RULE_IDS);
@@ -155,7 +155,7 @@ fn all_problems_has_one_row_per_place_headed_by_the_carrier_and_all_source_rows_
     }
     // Every carried row's source row links to that place's row.
     let sources = table(&xlsx, v::ALL_SOURCE_ROWS);
-    let place_col = column(&sources, v::H_PLACE_ID).unwrap();
+    let place_col = column(&sources, v::H_ROW_ID).unwrap();
     let represented = col_letter(column(&sources, v::H_REPRESENTED_BY).unwrap());
     let mut checked = 0;
     for (cell, sheet, target) in links(&xlsx, v::ALL_SOURCE_ROWS) {
@@ -171,7 +171,7 @@ fn all_problems_has_one_row_per_place_headed_by_the_carrier_and_all_source_rows_
         if carried {
             let grid = table(&xlsx, &sheet);
             assert_eq!(
-                cell_of(&grid, target - 1, v::H_PLACE_ID),
+                cell_of(&grid, target - 1, v::H_ROW_ID),
                 carrier_id,
                 "the carried row {source_id} points at its carrier's row"
             );
@@ -316,10 +316,7 @@ fn a_place_is_as_severe_as_its_worst_rule_even_when_a_less_severe_row_carries_it
         "critical",
         "{problems:?}"
     );
-    assert_eq!(
-        cell_of(&problems, 1, v::H_PLACE_ID),
-        text(carrier, "site_id")
-    );
+    assert_eq!(cell_of(&problems, 1, v::H_ROW_ID), text(carrier, "site_id"));
 }
 
 // ── the review's six fixes ────────────────────────────────────────────────────────────────

@@ -122,6 +122,24 @@ impl EscalationReason {
         )
     }
 
+    /// The six reasons that say the site is dangerous: unauthenticated reach, authorization
+    /// bypass, injection, secret exposure, cross-tenant access and data loss. A slot with a row
+    /// of one of them is urgent ([`EscalationLane::Urgent`]) and takes the budget first, and a
+    /// row held for a decision at high or critical with one of them always goes above the line
+    /// ([`EscalationCandidate::rises_when_held`]). Every other reason is a doubt about the
+    /// finding, not a danger.
+    pub fn is_security_reason(self) -> bool {
+        matches!(
+            self,
+            Self::UnauthenticatedReach
+                | Self::AuthorizationBypass
+                | Self::Injection
+                | Self::SecretExposure
+                | Self::CrossTenant
+                | Self::DataLoss
+        )
+    }
+
     /// The reasons that go past the budget at high severity as well as critical (R-3): the
     /// flaws that cost a client most when they are missed. Unauthenticated reach is not among
     /// them: the group reviewer gives it to anything a logged-out caller touches, and a high one
@@ -304,6 +322,39 @@ impl EscalationBudget {
     }
 }
 
+/// The two lists a slot of the escalation line can be on (danger before doubt). Both are the
+/// operator's: the review screens draw them apart, and no client file names the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EscalationLane {
+    /// A danger: at least one row at the site carries a security reason
+    /// ([`EscalationReason::is_security_reason`]). These slots take the budget first.
+    #[default]
+    Urgent,
+    /// Only a doubt: every row at the site was escalated for a doubt about the finding
+    /// (conflicting verdicts, unverified evidence, a rule misfit and the like). Such a slot takes
+    /// what the urgent slots leave of the budget, and goes past it only for a reason that may.
+    /// The review screens list it under [`PossibleFalsePositive::TERM`].
+    Doubt,
+}
+
+impl EscalationLane {
+    /// True for [`Self::Urgent`] (serde leaves the default off the wire).
+    pub fn is_urgent(&self) -> bool {
+        *self == Self::Urgent
+    }
+
+    /// The list of one slot (the rows at one site): urgent when any row carries a security
+    /// reason, the doubt list when none does.
+    pub fn of_slot<'a>(members: impl IntoIterator<Item = &'a EscalationCandidate>) -> Self {
+        if members.into_iter().any(|c| c.reason.is_security_reason()) {
+            Self::Urgent
+        } else {
+            Self::Doubt
+        }
+    }
+}
+
 /// Where a site stands against the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -346,6 +397,18 @@ pub struct EscalationCandidate {
     pub over_budget_reason: Option<EscalationReason>,
     /// The group reviewer's one-line reason in the architect's words.
     pub why: String,
+    /// The row is held for a decision as the line is marked: the report's held bucket holds it at
+    /// the seal (the engine doubted its severity, evidence or text, the reviewer put it back, it
+    /// is an AI finding no rule grounds at medium or higher, or it is an action row missing a
+    /// fix). Written from the row each time the line is marked, never by a model. A candidate saved before the field existed reads false until its line is marked
+    /// again, which every load does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+    /// The list the candidate's slot is on ([`EscalationLane`]), the same for every row of the
+    /// slot. Written with the line. A candidate saved before the field existed reads urgent until
+    /// its line is marked again.
+    #[serde(default, skip_serializing_if = "EscalationLane::is_urgent")]
+    pub lane: EscalationLane,
 }
 
 /// 3 critical, 2 high, 1 medium, 0 anything else.
@@ -366,6 +429,32 @@ impl EscalationCandidate {
             Some(s2) if severity_weight(s2) > severity_weight(&self.severity) => s2,
             _ => &self.severity,
         }
+    }
+
+    /// The security reason this candidate goes above the line for whatever the budget and the
+    /// project's over-budget set say: the row is held for a decision, its ordering severity is
+    /// high or critical, and its reason is one of [`EscalationReason::is_security_reason`]. A
+    /// held row that serious cannot wait below the line: the reviewer has to see it to decide
+    /// it. Unauthenticated access is high by default, so high is enough for all six.
+    pub fn rises_when_held(&self) -> Option<EscalationReason> {
+        let serious = severity_weight(self.ordering_severity()) >= severity_weight("high");
+        (self.held && serious && self.reason.is_security_reason()).then_some(self.reason)
+    }
+
+    /// The reason this candidate may go past the budget under `allowed`, when it may: its reason
+    /// at its severity ([`EscalationReason::may_exceed_budget`]), or a serious held row
+    /// ([`Self::rises_when_held`]).
+    pub fn over_budget_reason_under(
+        &self,
+        allowed: &[EscalationReason],
+    ) -> Option<EscalationReason> {
+        if self
+            .reason
+            .may_exceed_budget(self.ordering_severity(), allowed)
+        {
+            return Some(self.reason);
+        }
+        self.rises_when_held()
     }
 
     /// Where this candidate stands against the line.
@@ -402,11 +491,15 @@ pub fn count_slots<'a>(
 }
 
 /// Mark the line again over stored candidates, with no model call. `candidates` are in
-/// `global_rank` order; the first `budget` SLOTS are escalated (rows at one site share a slot,
-/// R-1), and past it only a slot with a candidate whose reason may exceed the budget under
-/// `allowed` ([`EscalationReason::may_exceed_budget`]) is, with its `over_budget_reason`
-/// recorded on every row of the slot. The budget is recomputed from `rate_per_kloc`, `floor` and
-/// `counted_lines`, and its counts (in slots) are rewritten.
+/// `global_rank` order. Danger before doubt: each slot (rows at one site share one, R-1) is on a
+/// list ([`EscalationLane::of_slot`]), and the budget's slots go to the urgent slots first, then
+/// to the doubt slots, each list in rank order, so a doubt never takes a slot a danger wants.
+/// Past the budget only a slot with a candidate that may go over is escalated
+/// ([`EscalationCandidate::over_budget_reason_under`]: its reason at its severity under
+/// `allowed`, or a serious held row whatever `allowed` says), with its `over_budget_reason`
+/// recorded on every row of the slot. Every candidate stays, in order, above or below the line.
+/// The budget is recomputed from `rate_per_kloc`, `floor` and `counted_lines`, and its counts (in
+/// slots) are rewritten.
 pub fn re_mark(
     candidates: &mut [EscalationCandidate],
     budget: &mut EscalationBudget,
@@ -425,23 +518,30 @@ pub fn re_mark(
         });
         slots[at].push(position);
     }
+    let lanes: Vec<EscalationLane> = slots
+        .iter()
+        .map(|members| EscalationLane::of_slot(members.iter().map(|&m| &candidates[m])))
+        .collect();
     let mut escalated = 0usize;
-    for (at, members) in slots.iter().enumerate() {
-        let (is_escalated, over) = if at < budget.budget {
-            (true, None)
-        } else {
-            let allowed_by = members
-                .iter()
-                .map(|&m| &candidates[m])
-                .find(|c| c.reason.may_exceed_budget(c.ordering_severity(), allowed))
-                .map(|c| c.reason);
-            (allowed_by.is_some(), allowed_by)
-        };
-        for &m in members {
-            candidates[m].escalated = is_escalated;
-            candidates[m].over_budget_reason = over;
+    let mut in_budget = 0usize;
+    for lane in [EscalationLane::Urgent, EscalationLane::Doubt] {
+        for (members, _) in slots.iter().zip(&lanes).filter(|(_, l)| **l == lane) {
+            let (is_escalated, over) = if in_budget < budget.budget {
+                in_budget += 1;
+                (true, None)
+            } else {
+                let allowed_by = members
+                    .iter()
+                    .find_map(|&m| candidates[m].over_budget_reason_under(allowed));
+                (allowed_by.is_some(), allowed_by)
+            };
+            for &m in members {
+                candidates[m].escalated = is_escalated;
+                candidates[m].over_budget_reason = over;
+                candidates[m].lane = lane;
+            }
+            escalated += usize::from(is_escalated);
         }
-        escalated += usize::from(is_escalated);
     }
     budget.escalated = escalated;
     budget.over_budget = escalated.saturating_sub(budget.budget);
@@ -812,6 +912,8 @@ mod tests {
             escalated: false,
             over_budget_reason: None,
             why: String::new(),
+            held: false,
+            lane: EscalationLane::Urgent,
         }
     }
 
@@ -1002,6 +1104,8 @@ mod tests {
             escalated: false,
             over_budget_reason: None,
             why: String::new(),
+            held: false,
+            lane: EscalationLane::Urgent,
         };
         let mut candidates = vec![
             candidate(EscalationReason::OutlierInGroup),
@@ -1136,6 +1240,306 @@ mod tests {
         assert!(candidates[1..]
             .iter()
             .all(|c| c.over_budget_reason.is_none()));
+    }
+
+    /// The six reasons that say the site is dangerous, the closed list a held row rises on.
+    const SECURITY_REASONS: [EscalationReason; 6] = [
+        EscalationReason::UnauthenticatedReach,
+        EscalationReason::AuthorizationBypass,
+        EscalationReason::Injection,
+        EscalationReason::SecretExposure,
+        EscalationReason::CrossTenant,
+        EscalationReason::DataLoss,
+    ];
+
+    #[test]
+    fn the_security_reasons_are_the_six_dangers_and_every_other_reason_is_a_doubt() {
+        for reason in EscalationReason::ALL {
+            assert_eq!(
+                reason.is_security_reason(),
+                SECURITY_REASONS.contains(&reason),
+                "{reason:?}"
+            );
+        }
+    }
+
+    /// A budget of one slot, taken by a critical secret exposure, then `row` in the next slot.
+    fn full_budget_then(
+        row: EscalationCandidate,
+        allowed: &[EscalationReason],
+    ) -> EscalationCandidate {
+        let mut candidates = vec![
+            cand("first", EscalationReason::SecretExposure, "critical", 1),
+            row,
+        ];
+        candidates[1].global_rank = 2;
+        let mut budget = EscalationBudget::compute(1.0, 1, 0);
+        re_mark(&mut candidates, &mut budget, allowed);
+        assert!(
+            candidates[0].escalated,
+            "the first slot is inside the budget"
+        );
+        candidates.remove(1)
+    }
+
+    #[test]
+    fn a_held_high_row_with_each_security_reason_rises_past_a_full_budget() {
+        for reason in SECURITY_REASONS {
+            for severity in ["high", "critical", "HIGH"] {
+                // Whatever the project's over-budget set says: the empty set allows nothing else.
+                for allowed in [EscalationReason::default_over_budget_set(), vec![]] {
+                    let mut row = cand("held", reason, severity, 2);
+                    row.held = true;
+                    let row = full_budget_then(row, &allowed);
+                    assert!(
+                        row.escalated,
+                        "a held {severity} row with {reason:?} rises (allowed {allowed:?})"
+                    );
+                    assert_eq!(
+                        row.over_budget_reason,
+                        Some(reason),
+                        "{reason:?} {severity}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_row_rises_on_the_group_reviewers_higher_severity_too() {
+        let mut row = cand("held", EscalationReason::UnauthenticatedReach, "medium", 2);
+        row.held = true;
+        row.stage2_severity = Some("high".to_string());
+        assert!(full_budget_then(row, &[]).escalated);
+    }
+
+    #[test]
+    fn a_held_row_without_a_security_reason_or_below_high_stays_below_the_line() {
+        let set = EscalationReason::default_over_budget_set();
+        for reason in EscalationReason::ALL {
+            if SECURITY_REASONS.contains(&reason) || reason == EscalationReason::EvidenceUnverified
+            {
+                continue;
+            }
+            for severity in ["high", "critical"] {
+                let mut row = cand("held", reason, severity, 2);
+                row.held = true;
+                let row = full_budget_then(row, &set);
+                assert!(
+                    !row.escalated,
+                    "a held {severity} {reason:?} row does not rise"
+                );
+                assert_eq!(row.over_budget_reason, None);
+            }
+        }
+        for severity in ["medium", "low", "info"] {
+            let mut row = cand("held", EscalationReason::UnauthenticatedReach, severity, 2);
+            row.held = true;
+            assert!(
+                !full_budget_then(row, &set).escalated,
+                "a held {severity} row does not rise"
+            );
+        }
+        // Not held, a high unauthenticated reach still has to win a slot.
+        let row = cand("open", EscalationReason::UnauthenticatedReach, "high", 2);
+        assert!(!full_budget_then(row, &set).escalated);
+    }
+
+    #[test]
+    fn a_held_row_lifts_its_whole_slot_and_the_counts_say_so() {
+        let mut candidates = vec![
+            cand("a", EscalationReason::SecretExposure, "critical", 1),
+            cand("b", EscalationReason::RuleMisfit, "low", 2),
+            cand("c", EscalationReason::UnauthenticatedReach, "high", 3),
+            cand("d", EscalationReason::OutlierInGroup, "low", 4),
+        ];
+        for (c, slot) in candidates.iter_mut().zip([1, 2, 2, 3]) {
+            c.slot = slot;
+        }
+        candidates[2].held = true;
+        let mut budget = EscalationBudget::compute(1.0, 1, 0);
+        re_mark(&mut candidates, &mut budget, &[]);
+        let marks: Vec<(&str, bool, Option<EscalationReason>)> = candidates
+            .iter()
+            .map(|c| (c.key.as_str(), c.escalated, c.over_budget_reason))
+            .collect();
+        assert_eq!(
+            marks,
+            vec![
+                ("a", true, None),
+                ("b", true, Some(EscalationReason::UnauthenticatedReach)),
+                ("c", true, Some(EscalationReason::UnauthenticatedReach)),
+                ("d", false, None),
+            ]
+        );
+        assert_eq!(
+            (budget.candidates, budget.escalated, budget.over_budget),
+            (3, 2, 1)
+        );
+    }
+
+    /// The marks of `candidates` as (key, escalated, lane).
+    fn lanes(candidates: &[EscalationCandidate]) -> Vec<(&str, bool, EscalationLane)> {
+        candidates
+            .iter()
+            .map(|c| (c.key.as_str(), c.escalated, c.lane))
+            .collect()
+    }
+
+    #[test]
+    fn urgent_slots_fill_the_budget_before_any_doubt() {
+        // Two doubts rank first (critical), two dangers behind them (medium, so neither may go
+        // past the budget). A budget of two goes to the dangers.
+        let mut candidates = vec![
+            cand(
+                "doubt-1",
+                EscalationReason::ConflictingVerdicts,
+                "critical",
+                1,
+            ),
+            cand("doubt-2", EscalationReason::OutlierInGroup, "critical", 2),
+            cand("danger-1", EscalationReason::SecretExposure, "medium", 3),
+            cand("danger-2", EscalationReason::Injection, "medium", 4),
+        ];
+        let mut budget = EscalationBudget::compute(1.0, 2, 0);
+        re_mark(
+            &mut candidates,
+            &mut budget,
+            &EscalationReason::default_over_budget_set(),
+        );
+        use EscalationLane::{Doubt, Urgent};
+        assert_eq!(
+            lanes(&candidates),
+            vec![
+                ("doubt-1", false, Doubt),
+                ("doubt-2", false, Doubt),
+                ("danger-1", true, Urgent),
+                ("danger-2", true, Urgent),
+            ]
+        );
+        assert_eq!((budget.escalated, budget.candidates), (2, 4));
+    }
+
+    #[test]
+    fn doubts_take_what_the_urgent_slots_leave_of_the_budget() {
+        let mut candidates = vec![
+            cand(
+                "doubt-1",
+                EscalationReason::ConflictingVerdicts,
+                "critical",
+                1,
+            ),
+            cand("doubt-2", EscalationReason::OutlierInGroup, "critical", 2),
+            cand("danger-1", EscalationReason::SecretExposure, "medium", 3),
+            cand("doubt-3", EscalationReason::EvidenceUnverified, "low", 4),
+        ];
+        let mut budget = EscalationBudget::compute(1.0, 2, 0);
+        re_mark(&mut candidates, &mut budget, &[]);
+        use EscalationLane::{Doubt, Urgent};
+        assert_eq!(
+            lanes(&candidates),
+            vec![
+                ("doubt-1", true, Doubt),
+                ("doubt-2", false, Doubt),
+                ("danger-1", true, Urgent),
+                ("doubt-3", true, Doubt),
+            ],
+            "one slot is left for the first doubt; unverified evidence still goes past the budget"
+        );
+        assert_eq!(candidates[0].over_budget_reason, None);
+        assert_eq!(
+            candidates[3].over_budget_reason,
+            Some(EscalationReason::EvidenceUnverified)
+        );
+        assert_eq!((budget.escalated, budget.over_budget), (3, 1));
+    }
+
+    #[test]
+    fn a_site_with_a_danger_row_and_a_doubt_row_is_urgent_as_a_whole() {
+        let mut candidates = vec![
+            cand("doubt", EscalationReason::RuleMisfit, "high", 1),
+            cand("danger", EscalationReason::CrossTenant, "high", 2),
+            cand("other", EscalationReason::NeedsMoreCode, "high", 3),
+        ];
+        for (c, slot) in candidates.iter_mut().zip([1, 1, 2]) {
+            c.slot = slot;
+        }
+        let mut budget = EscalationBudget::compute(1.0, 1, 0);
+        re_mark(&mut candidates, &mut budget, &[]);
+        use EscalationLane::{Doubt, Urgent};
+        assert_eq!(
+            lanes(&candidates),
+            vec![
+                ("doubt", true, Urgent),
+                ("danger", true, Urgent),
+                ("other", false, Doubt)
+            ]
+        );
+    }
+
+    #[test]
+    fn danger_before_doubt_drops_and_moves_nothing_and_the_counts_reconcile() {
+        let reasons = EscalationReason::ALL;
+        let severities = ["critical", "high", "medium", "low"];
+        for floor in 0..12 {
+            let mut candidates: Vec<EscalationCandidate> = (0..24)
+                .map(|i| {
+                    let mut c = cand(
+                        &format!("k{i}"),
+                        reasons[(i * 5) % reasons.len()],
+                        severities[(i * 3) % severities.len()],
+                        i as u32 + 1,
+                    );
+                    c.slot = (i / 2) as u32 + 1;
+                    c.held = i % 7 == 0;
+                    c
+                })
+                .collect();
+            let keys: Vec<String> = candidates.iter().map(|c| c.key.clone()).collect();
+            let mut budget = EscalationBudget::compute(1.0, floor, 0);
+            re_mark(
+                &mut candidates,
+                &mut budget,
+                &EscalationReason::default_over_budget_set(),
+            );
+            let after: Vec<String> = candidates.iter().map(|c| c.key.clone()).collect();
+            assert_eq!(after, keys, "nothing is dropped or moved");
+            let (slots, escalated) = count_slots(&candidates);
+            assert_eq!((budget.candidates, budget.escalated), (slots, escalated));
+            assert_eq!(budget.over_budget, escalated.saturating_sub(budget.budget));
+            // A doubt slot inside the budget means every urgent slot is inside it too.
+            let in_budget = |lane| {
+                candidates
+                    .iter()
+                    .any(|c| c.lane == lane && c.escalated && c.over_budget_reason.is_none())
+            };
+            let urgent_left_out = candidates.iter().any(|c| {
+                c.lane == EscalationLane::Urgent && c.over_budget_reason.is_none() && !c.escalated
+            });
+            assert!(
+                !(in_budget(EscalationLane::Doubt) && urgent_left_out),
+                "floor {floor}: a doubt took a slot a danger wanted"
+            );
+        }
+    }
+
+    #[test]
+    fn a_candidate_saved_before_the_hold_and_the_lists_still_reads() {
+        let mut saved = serde_json::to_value(cand(
+            "old",
+            EscalationReason::UnauthenticatedReach,
+            "high",
+            1,
+        ))
+        .expect("serialises");
+        let fields = saved.as_object_mut().expect("an object");
+        assert!(
+            !fields.contains_key("held") && !fields.contains_key("lane"),
+            "an open urgent candidate writes neither field"
+        );
+        let read: EscalationCandidate = serde_json::from_value(saved).expect("reads");
+        assert!(!read.held);
+        assert_eq!(read.lane, EscalationLane::Urgent);
     }
 
     #[test]

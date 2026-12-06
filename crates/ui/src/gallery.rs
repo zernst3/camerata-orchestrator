@@ -28,7 +28,9 @@ mod export_states;
 pub(crate) mod inspection_settings_states;
 mod inspection_states;
 mod queue_states;
+mod run_figures_states;
 mod shell_states;
+mod stack_states;
 mod tree_states;
 
 /// How a state draws itself.
@@ -215,6 +217,12 @@ const SPEC: &[(&str, &str, &[&str])] = &[
             "help-open",
         ],
     ),
+    (
+        "run-figures",
+        "#293",
+        &["summary", "batches", "not-recorded"],
+    ),
+    ("detected-stack", "#370", &["ai-app"]),
     ("app", "build-guard", &["build-mismatch"]),
 ];
 
@@ -234,6 +242,8 @@ fn built_renderers() -> Vec<BuiltRenderer> {
     all.extend(settings_states::states());
     all.extend(inspection_settings_states::states());
     all.extend(inspection_states::states());
+    all.extend(run_figures_states::states());
+    all.extend(stack_states::states());
     all.extend(app_states::states());
     all
 }

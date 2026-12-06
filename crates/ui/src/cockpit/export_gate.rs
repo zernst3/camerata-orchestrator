@@ -8,7 +8,8 @@
 
 use std::collections::HashSet;
 
-use camerata_api_types::review_view::ExportGateView;
+use camerata_api_types::review_view::{ExportGateView, TreeView};
+use camerata_ui_core::held_tree::{held_tree, HeldLevel, HeldNode};
 use camerata_ui_core::tree::export::{blocked_line, Door};
 use dioxus::prelude::*;
 
@@ -35,6 +36,10 @@ pub(crate) struct HeldRows {
     pub show_requests: Signal<u32>,
     /// The site keys the table holds, or `None` while no table is on screen.
     pub table_keys: Signal<Option<HashSet<String>>>,
+    /// Whether the last read of the gate succeeded. A group action in the table waits for it: the
+    /// gate says which rows need a decision of their own, and with no answer the table cannot
+    /// tell, so it decides nothing (#615).
+    pub loaded: Signal<bool>,
 }
 
 impl HeldRows {
@@ -45,6 +50,7 @@ impl HeldRows {
             filter: Signal::new(false),
             show_requests: Signal::new(0),
             table_keys: Signal::new(None),
+            loaded: Signal::new(false),
         }
     }
 }
@@ -64,13 +70,29 @@ pub(crate) fn scroll_table_into_view() {
 #[component]
 pub(crate) fn ExportGate(
     gate: ExportGateView,
+    /// The review tree, for the held work listed by Fix (#613). `None` draws the line alone.
+    #[props(default)]
+    tree: Option<TreeView>,
+    /// Draw the held work tree open (the gallery); the panel draws it folded.
+    #[props(default)]
+    tree_open: bool,
+    /// Why the review tree could not be read, when it could not: the panel says so instead of a
+    /// tree.
+    #[props(default)]
+    tree_error: Option<String>,
     #[props(default)] table_keys: Option<HashSet<String>>,
     #[props(default)] on_show: Callback<()>,
     #[props(default)] on_open: Callback<Door>,
     children: Element,
 ) -> Element {
+    // A run that did not complete is refused as a client package whatever its rows (#582). Each
+    // reason is its own line, in its own words: a reason may already say how to finish the run.
+    let incomplete = gate.incomplete_run.clone();
     let Some(line) = blocked_line(&gate, table_keys.as_ref()) else {
-        return rsx! { div { class: "export-clear", {children} } };
+        return rsx! {
+            IncompleteRun { reasons: incomplete }
+            div { class: "export-clear", {children} }
+        };
     };
     let door = line.review_door.clone();
     rsx! {
@@ -88,6 +110,182 @@ pub(crate) fn ExportGate(
                     class: "btn-edit-sm export-open-review",
                     onclick: move |_| on_open.call(door.clone()),
                     "Open Review"
+                }
+            }
+        }
+        IncompleteRun { reasons: incomplete }
+        // The reason ends the sentence: a trailing period of its own would print twice.
+        if let Some(why) = tree_error.as_deref().map(|w| w.trim_end_matches('.')) {
+            p { class: "held-work-unread", "The held work could not be read: {why}." }
+        } else if let Some(tree) = tree {
+            HeldWorkTree { gate, tree, open: tree_open, on_open }
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times the panel built the held work tree.
+    pub(crate) static HELD_TREE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The line of a run that did not complete (#582): a client package cannot be built, and why, one
+/// reason a line. Nothing when the run completed.
+#[component]
+fn IncompleteRun(reasons: Vec<String>) -> Element {
+    if reasons.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "export-incomplete", role: "alert",
+            p { class: "export-incomplete-head",
+                "This inspection did not run to completion, so a client package cannot be built:"
+            }
+            ul { class: "export-incomplete-reasons",
+                for r in reasons {
+                    li { class: "export-incomplete-reason", "{r}" }
+                }
+            }
+        }
+    }
+}
+
+/// The element id of the fold button of the held work tree.
+pub(crate) const HELD_FOLD_ID: &str = "held-work-fold";
+
+/// The element id of a node's expand button, a Fix's Open Fix button or a row's Go to row button.
+/// `path` is the node's own path in the tree (its ancestors' ids and its own), so ids are unique.
+pub(crate) fn held_button_id(kind: &str, path: &str) -> String {
+    format!("held-{kind}-{}", camerata_ui_core::tree::dom_token(path))
+}
+
+/// The held work as ONE tree (#613), in the PO's order: Area, Fix, Rule group, place, rows, each
+/// with the count of held rows under it, so the reviewer works Fix by Fix. Folded under one button
+/// so the panel stays one line until the reviewer opens it. The tree is built only while it is
+/// open (and again only when the gate or the review tree changes), and each node draws its
+/// children only once it is expanded, so a run of 30,000 held rows draws a handful of lines.
+#[component]
+fn HeldWorkTree(
+    gate: ExportGateView,
+    tree: TreeView,
+    open: bool,
+    on_open: Callback<Door>,
+) -> Element {
+    // The fold's state is the panel's own, set only by its button.
+    let mut shown = use_signal(|| open);
+    let total = camerata_ui_core::tree::export::held_keys(&gate).len()
+        + gate.node_decisions_missing_members.len()
+        + gate.split_rules.len();
+    let nodes = use_memo(use_reactive((&gate, &tree), move |(gate, tree)| {
+        if shown() {
+            #[cfg(test)]
+            HELD_TREE_BUILDS.with(|n| n.set(n.get() + 1));
+            held_tree(&gate, &tree)
+        } else {
+            Vec::new()
+        }
+    }));
+    if total == 0 {
+        return rsx! {};
+    }
+    let is_open = shown();
+    let arrow = if is_open { "\u{25be}" } else { "\u{25b8}" };
+    rsx! {
+        div { class: "held-work-tree", "data-test": "held-work-tree",
+            button {
+                class: "btn-edit-sm held-work-fold",
+                id: "{HELD_FOLD_ID}",
+                "aria-expanded": "{is_open}",
+                onclick: move |_| shown.set(!is_open),
+                "{arrow} Held work by Fix ({camerata_ui_core::tree::thousands(total)})"
+            }
+            if is_open {
+                ul { class: "held-tree-level held-tree-top",
+                    for n in nodes() {
+                        HeldTreeNode { key: "{n.id}", path: n.id.clone(), node: n, expanded: open, on_open }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn HeldTreeNode(
+    node: HeldNode,
+    /// The node's ancestors' ids and its own, joined: unique in the tree.
+    path: String,
+    /// Draw the node's children from the start (the gallery).
+    expanded: bool,
+    on_open: Callback<Door>,
+) -> Element {
+    let mut open = use_signal(|| expanded);
+    let level = node.level.name();
+    let class = format!(
+        "held-tree-node held-tree-{}",
+        level.to_ascii_lowercase().replace(' ', "-")
+    );
+    if node.level == HeldLevel::Row {
+        let door = node.door.clone();
+        return rsx! {
+            li { class: "{class}", "data-site": "{camerata_ui_core::tree::dom_token(&node.id)}",
+                span { class: "held-tree-label", "{node.label}" }
+                span { class: "held-tree-reason", "{node.reason}" }
+                if let Some(door) = door {
+                    button {
+                        class: "btn-edit-sm held-tree-go",
+                        id: "{held_button_id(\"go\", &path)}",
+                        onclick: move |_| on_open.call(door.clone()),
+                        "{node.action}"
+                    }
+                }
+            }
+        };
+    }
+    let is_open = open();
+    let level_label = node.level_label();
+    let arrow = if is_open { "\u{25be}" } else { "\u{25b8}" };
+    let fix_door = (node.level == HeldLevel::Fix)
+        .then(|| node.door.clone())
+        .flatten();
+    let also = (!node.also_areas.is_empty()).then(|| node.also_areas.join(", "));
+    rsx! {
+        li { class: "{class}",
+            button {
+                class: "btn-edit-sm held-tree-toggle",
+                id: "{held_button_id(\"toggle\", &path)}",
+                "aria-expanded": "{is_open}",
+                onclick: move |_| open.set(!is_open),
+                "{arrow}"
+            }
+            if !level_label.is_empty() {
+                span { class: "held-tree-level-name", "{level_label}" }
+            }
+            span { class: "held-tree-label", "{node.label}" }
+            span { class: "held-tree-count", "{node.count_text()}" }
+            if let Some(also) = also {
+                span { class: "held-tree-also", "also in {also}" }
+            }
+            if let Some(door) = fix_door {
+                button {
+                    class: "btn-edit-sm held-tree-open-fix",
+                    id: "{held_button_id(\"openfix\", &path)}",
+                    title: "{node.reason}",
+                    onclick: move |_| on_open.call(door.clone()),
+                    "Open Fix"
+                }
+            }
+            if is_open {
+                ul { class: "held-tree-level",
+                    for c in node.children {
+                        HeldTreeNode {
+                            key: "{c.id}",
+                            path: format!("{path}\u{1f}{}", c.id),
+                            node: c,
+                            expanded,
+                            on_open,
+                        }
+                    }
                 }
             }
         }
@@ -115,6 +313,12 @@ pub(crate) fn ExportGateHost(
     // same rows), else this host's own.
     let own = use_signal(ExportGateView::default);
     let mut gate = held.map_or(own, |h| h.gate);
+    let own_loaded = use_signal(|| false);
+    let mut loaded = held.map_or(own_loaded, |h| h.loaded);
+    // The review tree the held work is listed under (#613). Read with the gate; a failed read
+    // leaves the line alone.
+    let mut tree = use_signal(|| Option::<TreeView>::None);
+    let mut tree_error = use_signal(|| Option::<String>::None);
     // Read the gate now and again whenever a decision is written (the tree bumps the counter).
     use_effect(move || {
         if let Some(r) = refresh {
@@ -122,8 +326,28 @@ pub(crate) fn ExportGateHost(
         }
         let api = api.clone();
         spawn(async move {
-            if let Ok(g) = api.reads.export_gate().await {
-                gate.set(g);
+            match api.reads.export_gate().await {
+                Ok(g) => {
+                    let blocked = g.is_blocked();
+                    gate.set(g);
+                    loaded.set(true);
+                    if blocked {
+                        // A failed read drops the tree it had: an old tree may name rows the gate
+                        // no longer holds. The panel says why there is none.
+                        match api.reads.tree().await {
+                            Ok(t) => {
+                                tree.set(Some(t));
+                                tree_error.set(None);
+                            }
+                            Err(e) => {
+                                tree.set(None);
+                                tree_error.set(Some(e.message));
+                            }
+                        }
+                    }
+                }
+                // A failed read leaves the last answer in place but no longer trusted.
+                Err(_) => loaded.set(false),
             }
         });
     });
@@ -131,6 +355,8 @@ pub(crate) fn ExportGateHost(
     rsx! {
         ExportGate {
             gate: gate.read().clone(),
+            tree: tree.read().clone(),
+            tree_error: tree_error.read().clone(),
             table_keys,
             on_show: move |()| {
                 if let Some(mut h) = held {

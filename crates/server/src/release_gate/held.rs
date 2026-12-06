@@ -136,6 +136,8 @@ pub fn merged_without_decision_in_archive(
             None,
         ));
     }
+    // A closing ruling at a place closed what it says it was about (#333).
+    problems.extend(ruling_scope::place_ruling_problems(entries, &records));
     problems
 }
 
@@ -245,3 +247,9 @@ pub fn restored_without_decision(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod fixes_tests;
+mod ruling_scope;
+#[cfg(test)]
+mod ruling_scope_tests;

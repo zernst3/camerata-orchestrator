@@ -125,7 +125,7 @@ pub(super) fn scope_limited_sentence(rules: &[ScopeLimitedRuleJson]) -> Option<S
     let count = rules.len();
     Some(format!(
         "{count} {} checked only against the files in {} scope, not every file in the \
-         repositories (for example {}: {} of {}). The counts per rule are on the {} sheet and in \
+         repos (for example {}: {} of {}). The counts per rule are on the {} sheet and in \
          {INSPECTION_JSON}.",
         if count == 1 { "rule was" } else { "rules were" },
         if count == 1 { "its" } else { "their" },
@@ -198,7 +198,7 @@ fn evidence_note_sentence(exempt: usize) -> Option<String> {
         };
         format!(
             "{exempt} absorbed {noun} not checked against {pronoun}: they describe an impact \
-             rather than quote code, belong to a summary row, sit in another repository or cite \
+             rather than quote code, belong to a summary row, sit in another repo or cite \
              no line."
         )
     })
@@ -229,6 +229,18 @@ pub(super) fn skipped_summary_sentence(
     totals: &SkippedTotals,
     hits: &[FileCapHit],
 ) -> Option<String> {
+    let core = skipped_core_sentence(totals, hits);
+    // Files the inspection prunes (build output, vendored code, lockfiles) are not in the count
+    // of files not read; what the secret search did over them is stated beside it, so Coverage
+    // says exactly what each class got.
+    let pruned = crate::onboard::secret_only::coverage_sentence(&totals.secret_only);
+    match (core, pruned) {
+        (Some(c), Some(p)) => Some(format!("{c} {p}")),
+        (c, p) => c.or(p),
+    }
+}
+
+fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<String> {
     let total = totals.total();
     let patterns = never_read_sentence(totals.excluded_never_read);
     if total == 0 {
@@ -253,6 +265,8 @@ pub(super) fn skipped_summary_sentence(
         SkipReason::GeneratedUnsearched,
         SkipReason::NotInspectedType,
         SkipReason::NotInspectedVersionsOnly,
+        SkipReason::Symlink,
+        SkipReason::NameNotText,
     ]
     .into_iter()
     .filter(|r| totals.of(*r) > 0)
@@ -270,6 +284,14 @@ pub(super) fn skipped_summary_sentence(
                 "{} (not billed)",
                 crate::onboard::files::not_inspected_versions_in_a_list()
             ),
+            // Said as the other reasons are, in the middle of a list: "29 symbolic links (not read
+            // through)".
+            SkipReason::Symlink if totals.of(r) == 1 => {
+                "symbolic link (not read through)".to_string()
+            }
+            SkipReason::Symlink => "symbolic links (not read through)".to_string(),
+            // The sentence part says the cause; the label gives the full reason in the table.
+            SkipReason::NameNotText => "with a file name that is not UTF-8 text".to_string(),
             _ => in_a_list(&r.label()),
         };
         format!("{} {label}", totals.of(r))
@@ -291,9 +313,9 @@ pub(super) fn skipped_summary_sentence(
     Some(sentence)
 }
 
-/// A reason that carries its own colon ("generated: searched for secrets only, not billed"),
+/// A reason that carries its own colon ("generated: searched for secrets and by the linters, not billed"),
 /// worded for the middle of the summary line, where a second colon would read badly:
-/// "generated (searched for secrets only, not billed)".
+/// "generated (searched for secrets and by the linters, not billed)".
 fn in_a_list(label: &str) -> String {
     match label.split_once(": ") {
         Some((head, rest)) => format!("{head} ({rest})"),
@@ -442,7 +464,9 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
     let mut failed_ai_passes: Vec<String> = report
         .failed_passes
         .iter()
-        .filter(|f| f.files_not_reviewed > 0)
+        .filter(|f| {
+            f.files_not_reviewed > 0 || f.pass == crate::onboard::secret_only::FAILED_PASS_NAME
+        })
         .map(crate::ai_audit::FailedPass::coverage_line)
         .collect();
     // A repo the AI tier did not run for gets a line even when no file count was recorded.
@@ -530,7 +554,8 @@ pub fn dependency_gaps(report: &crate::onboard::ScanReport) -> Vec<String> {
             .filter(|n| n.tool == "osv-scanner")
             .filter(|n| !crate::dep_audit::note_proves_clean(n))
             .map(|n| {
-                let message = n.message.trim();
+                let rendered = crate::dep_audit::client_note_message(&n.message);
+                let message = rendered.trim();
                 let mut chars = message.chars();
                 match chars.next() {
                     Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),

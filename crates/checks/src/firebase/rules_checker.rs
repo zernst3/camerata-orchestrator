@@ -179,7 +179,7 @@ fn coverage_rows(set: &FileSet, files: &[(String, String)]) -> Vec<ArchViolation
         let reference = if set.has_firebase_json {
             "that `firebase.json` does not reference"
         } else {
-            "that no `firebase.json` in this repository references"
+            "that no `firebase.json` in this repo references"
         };
         rows.push(not_assessed(
             RULE_OPEN,
@@ -198,7 +198,7 @@ fn coverage_rows(set: &FileSet, files: &[(String, String)]) -> Vec<ArchViolation
             RULE_OPEN,
             "",
             0,
-            "No Firestore, Storage or Realtime Database rules file that the project deploys was found in this repository, so the Firebase rules checks were not run. If the rules are managed in the Firebase console, they are not visible to a repository inspection.".to_string(),
+            "No Firestore, Storage or Realtime Database rules file that the project deploys was found in this repo, so the Firebase rules checks were not run. If the rules are managed in the Firebase console, they are not visible to a repo inspection.".to_string(),
         ));
     }
     rows

@@ -134,7 +134,7 @@ pub(super) fn decisions_table(rows: &[DecisionRowJson]) -> Table {
             Col::plain(v::H_REASON_RECORDED, 10.0),
             Col::plain(v::H_REASON, 50.0),
             Col::plain(v::H_REVOKED, 9.0),
-            Col::technical(v::H_PLACE_ID, 18.0),
+            Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_GROUP_ID, 34.0),
             Col::technical(v::H_MERGED_INTO, 18.0),
             Col::technical(v::H_INHERITED_FROM, 16.0),
@@ -152,7 +152,7 @@ pub(super) fn decisions_table(rows: &[DecisionRowJson]) -> Table {
             .put(v::H_REASON_RECORDED, yes(d.has_reason))
             .put(v::H_REASON, Cell::wrap(&d.reason))
             .put(v::H_REVOKED, yes(d.revoked))
-            .put(v::H_PLACE_ID, Cell::text(&d.site_id))
+            .put(v::H_ROW_ID, Cell::text(&d.site_id))
             .put(v::H_GROUP_ID, Cell::text(&d.node_id))
             .put(v::H_MERGED_INTO, Cell::text(&d.merged_into))
             .put(v::H_INHERITED_FROM, Cell::text(&d.inherited_from));

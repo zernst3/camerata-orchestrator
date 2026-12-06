@@ -14,7 +14,7 @@ use super::*;
 use crate::inspections::{InspectionEntry, InspectionKind};
 use crate::onboard::{Finding, ScanReport};
 use crate::release_gate::evidence::{unverified_without_decision, ReviewerDecisions};
-use crate::review_tree::{match_runs, NodeLevel, ReviewTree};
+use crate::review_tree::{match_runs, FixNode, NodeLevel, ReviewTree};
 use crate::{router, AppState};
 
 // ── fixtures ──────────────────────────────────────────────────────────────────────────────
@@ -79,6 +79,7 @@ fn ctx(run_id: &str) -> DecisionCtx<'_> {
 
 fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        ruling_scope: None,
         scope: Scope::Node(node_id.to_string()),
         key: String::new(),
         state,
@@ -94,6 +95,7 @@ fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq
 
 fn site_req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        ruling_scope: None,
         scope: Scope::Site,
         key: key.to_string(),
         state,
@@ -352,6 +354,7 @@ fn decision_applies_only_to_an_exact_key_match() {
     // An inherited record whose key is not in its node decision's applies_to is not applied.
     let node = rule_node(&tree, "SEC-1");
     let blank = |id: &str, key: &str| Decision {
+        ruling_scope: None,
         id: id.into(),
         key: key.into(),
         state: DecisionState::Confirmed,
@@ -367,6 +370,8 @@ fn decision_applies_only_to_an_exact_key_match() {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     };
     let forged = vec![
@@ -639,7 +644,10 @@ async fn the_route_always_excludes_held_rows_even_when_the_caller_forgot_them() 
     );
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let node = rule_node(entry.report.tree.as_ref().unwrap(), "SEC-1");
     let held = key_at(&entry.report.findings, "src/c.rs");
@@ -927,7 +935,10 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(entry_of(&pid, three_rows(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, three_rows(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let tree = entry.report.tree.clone().unwrap();
     let node = rule_node(&tree, "SEC-1");
@@ -966,20 +977,24 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let node_done: DecisionRecorded = serde_json::from_value(body).expect("DecisionRecorded");
-    assert_eq!(node_done.inherited_count, 3);
+    // The reviewer decided `a` on the row itself, so the node decision leaves it with its own
+    // decision (PO ruling on #611) and names it.
+    assert_eq!(node_done.inherited_count, 2);
+    assert_eq!(node_done.decision.kept_own, vec![a.clone()]);
 
     // GET: records and standings.
     let (status, body) = call(&app, "GET", &uri, None).await;
     assert_eq!(status, StatusCode::OK);
     let got: DecisionsResp = serde_json::from_value(body).expect("DecisionsResp");
-    assert_eq!(got.decisions.len(), 1 + 1 + 3);
+    assert_eq!(got.decisions.len(), 1 + 1 + 2);
     assert!(!got.migrated_from_draft);
     assert_eq!(got.standings.len(), 3);
-    // The node decision is the newer record for `a`, so it is the one that applies.
+    // `a` keeps the reviewer's own decision: the node decision did not change it.
     let on_a = got.standings.iter().find(|s| s.key == a).unwrap();
+    assert_eq!(on_a.decision.as_ref().unwrap().inherited_from, None);
     assert_eq!(
-        on_a.decision.as_ref().unwrap().inherited_from.as_deref(),
-        Some(node_done.decision.id.as_str())
+        on_a.decision.as_ref().unwrap().state,
+        DecisionState::Ignored
     );
 
     // Revoke the node decision.
@@ -992,7 +1007,7 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let revoked: RevokeResp = serde_json::from_value(body).expect("RevokeResp");
-    assert_eq!(revoked.revoked.len(), 4);
+    assert_eq!(revoked.revoked.len(), 3);
     assert!(!revoked.revoked_at.is_empty());
 
     // Refusals share one body shape.
@@ -1063,10 +1078,13 @@ async fn the_standings_route_shows_a_moved_site_stale_against_the_run_it_was_dec
     let (state, app, pid) = app_with_project();
     let first = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row("SEC-2", "src/b.rs", 40, "run(user_input)")],
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row("SEC-2", "src/b.rs", 40, "run(user_input)")],
+                "2026-11-02T10:00:00Z",
+            ),
         ))
         .unwrap();
     let old_key = first.report.findings[0].site_key.clone();
@@ -1087,29 +1105,35 @@ async fn the_standings_route_shows_a_moved_site_stale_against_the_run_it_was_dec
     // The rerun: the same site, edited a line away, and a second inspection after it.
     let second = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row(
-                "SEC-2",
-                "src/b.rs",
-                41,
-                "run(sanitize_badly(user_input))",
-            )],
-            "2026-11-03T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row(
+                    "SEC-2",
+                    "src/b.rs",
+                    41,
+                    "run(sanitize_badly(user_input))",
+                )],
+                "2026-11-03T10:00:00Z",
+            ),
         ))
         .unwrap();
     let new_key = second.report.findings[0].site_key.clone();
     let third = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row(
-                "SEC-2",
-                "src/b.rs",
-                44,
-                "run(sanitize_badly(user_input))",
-            )],
-            "2026-11-04T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row(
+                    "SEC-2",
+                    "src/b.rs",
+                    44,
+                    "run(sanitize_badly(user_input))",
+                )],
+                "2026-11-04T10:00:00Z",
+            ),
         ))
         .unwrap();
     // The third run's site has the second run's key; the decision was made on the first run.
@@ -1133,7 +1157,10 @@ async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     ];
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows.clone(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows.clone(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let key_of = |path: &str| key_at(&entry.report.findings, path);
 
@@ -1234,7 +1261,10 @@ async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     assert_eq!(status, StatusCode::CONFLICT);
     state3
         .inspections
-        .append(entry_of(&pid3, rows.clone(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state3,
+            entry_of(&pid3, rows.clone(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let (status, body) = call(&app3, "POST", &uri3, Some(empty)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1245,7 +1275,10 @@ async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     let (state2, app2, pid2) = app_with_project();
     let entry2 = state2
         .inspections
-        .append(entry_of(&pid2, rows.clone(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state2,
+            entry_of(&pid2, rows.clone(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let site_keyed = serde_json::json!({
         key_at(&entry2.report.findings, "src/a.rs"): {
@@ -1356,7 +1389,10 @@ mod bridge {
             .unwrap();
         let entry = state
             .inspections
-            .append(entry_of(&project.id, three_rows(), "2026-11-02T10:00:00Z"))
+            .append(crate::export_rules::test_support::with_bundled_rules(
+                &state,
+                entry_of(&project.id, three_rows(), "2026-11-02T10:00:00Z"),
+            ))
             .unwrap();
         let app = router(state.clone());
         let (status, _) = call(
@@ -1491,25 +1527,31 @@ async fn a_change_made_on_run_a_and_flushed_after_run_b_carries_run_a_and_shows_
     let (state, app, pid) = app_with_project();
     let run_a = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row("SEC-2", "src/b.rs", 40, "run(user_input)")],
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row("SEC-2", "src/b.rs", 40, "run(user_input)")],
+                "2026-11-02T10:00:00Z",
+            ),
         ))
         .unwrap();
     let old_key = run_a.report.findings[0].site_key.clone();
     // The site moves in run B (the code beside it was edited).
     let run_b = state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row(
-                "SEC-2",
-                "src/b.rs",
-                41,
-                "run(sanitize_badly(user_input))",
-            )],
-            "2026-11-03T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row(
+                    "SEC-2",
+                    "src/b.rs",
+                    41,
+                    "run(sanitize_badly(user_input))",
+                )],
+                "2026-11-03T10:00:00Z",
+            ),
         ))
         .unwrap();
     let new_key = run_b.report.findings[0].site_key.clone();
@@ -1597,10 +1639,13 @@ async fn a_migration_with_no_scan_rows_stores_nothing_and_leaves_the_draft_untou
     // Once rows exist the same request migrates.
     state
         .inspections
-        .append(entry_of(
-            &pid,
-            vec![row("SEC-1", "src/a.rs", 10, "x()")],
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![row("SEC-1", "src/a.rs", 10, "x()")],
+                "2026-11-02T10:00:00Z",
+            ),
         ))
         .unwrap();
     let (status, body) = call(
@@ -1634,10 +1679,9 @@ async fn a_decision_for_a_discarded_rows_key_is_stored_and_read_back() {
     report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
     let entry = state
         .inspections
-        .append(InspectionEntry::from_report(
-            &pid,
-            report,
-            InspectionKind::Full,
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(&pid, report, InspectionKind::Full),
         ))
         .unwrap();
     let discarded = &entry.report.discarded[0];
@@ -1716,7 +1760,10 @@ async fn a_node_decision_over_a_group_with_a_junk_row_leaves_that_row_unresolved
     rows[1].detail = "A title \u{2014} I cannot say.".to_string();
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let node = rule_node(entry.report.tree.as_ref().unwrap(), "SEC-1");
     let junk = key_at(&entry.report.findings, "src/b.rs");
@@ -1763,7 +1810,10 @@ async fn a_corrupt_decision_file_answers_503_keeps_the_file_and_is_never_replace
     let pid = project.id;
     state
         .inspections
-        .append(entry_of(&pid, three_rows(), "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, three_rows(), "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     state
         .decisions
@@ -1871,7 +1921,10 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
     );
     let entry = state
         .inspections
-        .append(entry_of(&pid, rows, "2026-11-02T10:00:00Z"))
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
         .unwrap();
     let tree = entry.report.tree.as_ref().unwrap();
     let place = place_id_of_tree(tree);
@@ -2085,10 +2138,9 @@ async fn ruling_out_a_flagged_row_without_a_reason_is_refused_and_with_one_is_ke
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(entry_of(
-            &pid,
-            two_flagged_one_plain(),
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, two_flagged_one_plain(), "2026-11-02T10:00:00Z"),
         ))
         .unwrap();
     let flagged = key_at(&entry.report.findings, "src/a.rs");
@@ -2146,10 +2198,9 @@ async fn ruling_out_a_batch_that_holds_a_flagged_row_without_a_reason_is_refused
     let (state, app, pid) = app_with_project();
     let entry = state
         .inspections
-        .append(entry_of(
-            &pid,
-            two_flagged_one_plain(),
-            "2026-11-02T10:00:00Z",
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, two_flagged_one_plain(), "2026-11-02T10:00:00Z"),
         ))
         .unwrap();
     let tree = entry.report.tree.clone().unwrap();
@@ -2223,7 +2274,14 @@ fn entry_with_rule(project: &str) -> InspectionEntry {
 #[tokio::test]
 async fn the_standards_routes_store_refuse_replace_and_withdraw_a_ruling() {
     let (state, app, pid) = app_with_project();
-    let run = state.inspections.append(entry_with_rule(&pid)).unwrap().id;
+    let run = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_with_rule(&pid),
+        ))
+        .unwrap()
+        .id;
     let uri = format!("/api/projects/{pid}/standards");
     let post = |option: &str| {
         serde_json::json!({"repo": "acme/app", "rule_id": "arch-x-1",
@@ -2264,7 +2322,13 @@ async fn the_standards_routes_store_refuse_replace_and_withdraw_a_ruling() {
 #[tokio::test]
 async fn the_standards_read_returns_the_active_rulings_of_the_latest_inspection() {
     let (state, app, pid) = app_with_project();
-    state.inspections.append(entry_with_rule(&pid)).unwrap();
+    state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_with_rule(&pid),
+        ))
+        .unwrap();
     let uri = format!("/api/projects/{pid}/standards");
     let (status, none) = call(&app, "GET", &uri, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -2283,4 +2347,226 @@ async fn the_standards_read_returns_the_active_rulings_of_the_latest_inspection(
         serde_json::json!([]),
         "a withdrawn ruling is not returned"
     );
+}
+
+// ── One Fix, one repository (#612) ─────────────────────────────────────────────────────────
+
+fn row_of_repo(repo: &str, path: &str, line: usize, snippet: &str) -> Finding {
+    Finding {
+        repo: repo.to_string(),
+        ..row("SEC-1", path, line, snippet)
+    }
+}
+
+#[test]
+fn a_fix_decision_made_before_the_split_reads_on_each_repo_fix_and_loses_no_row_decision() {
+    // Before the split: a Fix over rows of two repos, decided as one, one row decided alone first.
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/web", "src/b.rs", 20, "let b = secret_b();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+    ];
+    let (rows, tree) = tree_of(rows);
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    let web = tree.fixes.iter().find(|f| f.repo == "acme/web").unwrap();
+    let api = tree.fixes.iter().find(|f| f.repo == "acme/api").unwrap();
+    assert_eq!(web.split_from, api.split_from);
+    let former = format!("fix:{}", web.split_from);
+
+    let store = DecisionStore::new();
+    let all: Vec<String> = rows.iter().map(|f| f.site_key.clone()).collect();
+    let own = key_at(&rows, "src/b.rs");
+    store
+        .record_site(
+            "p",
+            &site_req(&own, DecisionState::Ignored, "own call on this row"),
+            ctx("insp-1"),
+        )
+        .unwrap();
+    let rest: Vec<String> = all.iter().filter(|k| **k != own).cloned().collect();
+    let (node_record, written) = store
+        .record_node(
+            "p",
+            &former,
+            &rest,
+            &node_req(&former, DecisionState::Confirmed, "reviewed as one change"),
+            ctx("insp-1"),
+        )
+        .unwrap();
+    assert_eq!(written, 2);
+    let before = store.active("p").len();
+
+    // After the split: the node record is not lost, and the rows keep their own records.
+    assert!(tree.is_decidable(&former));
+    let applied = apply_to(&tree, &store.active("p"), &[]);
+    let decided = |k: &str| {
+        applied
+            .get(k)
+            .and_then(|s| s.decision.as_ref())
+            .map(|d| d.state.clone())
+    };
+    assert_eq!(decided(&own), Some(DecisionState::Ignored), "kept its own");
+    assert_eq!(
+        decided(&key_at(&rows, "src/a.rs")),
+        Some(DecisionState::Confirmed)
+    );
+    assert_eq!(
+        decided(&key_at(&rows, "src/c.rs")),
+        Some(DecisionState::Confirmed)
+    );
+    assert_eq!(store.active("p").len(), before, "nothing written or lost");
+    // Both repo Fixes read the one record, each counting only its own rows.
+    for fx in [web, api] {
+        assert!(tree.decision_ids_of(&fx.node_id()).contains(&former));
+    }
+    let covered_in = |fx: &FixNode| {
+        node_record
+            .applies_to
+            .iter()
+            .filter(|k| fx.site_keys.contains(k))
+            .count()
+    };
+    assert_eq!(covered_in(web), 1, "the row decided alone is not covered");
+    assert_eq!(covered_in(api), 1);
+
+    // A row new since the decision, in either repo, is marked against the former Fix.
+    let mut again = rows.clone();
+    again.push(row_of_repo(
+        "acme/api",
+        "src/d.rs",
+        40,
+        "let d = secret_d();",
+    ));
+    let (again_rows, tree2) = tree_of(again);
+    let applied2 = apply_to(&tree2, &store.active("p"), &[]);
+    let new_key = key_at(&again_rows, "src/d.rs");
+    assert!(
+        applied2
+            .get(&new_key)
+            .is_some_and(|s| s.new_since_decision.is_some()),
+        "{applied2:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_repo_fix_is_taken() {
+    let (state, app, pid) = app_with_project();
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+    ];
+    let entry = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
+        .unwrap();
+    let tree = entry.report.tree.clone().unwrap();
+    assert_eq!(tree.fixes.len(), 2, "{:?}", tree.fixes);
+    let former = format!("fix:{}", tree.fixes[0].split_from);
+    let uri = format!("/api/projects/{pid}/decisions");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(to_json(&PostDecisionsReq::Decide(node_req(
+            &former,
+            DecisionState::Confirmed,
+            "all repos at once",
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        serde_json::from_value::<DecisionError>(body).unwrap().code,
+        "fix_was_split"
+    );
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(to_json(&PostDecisionsReq::Decide(node_req(
+            &tree.fixes[0].node_id(),
+            DecisionState::Confirmed,
+            "this repo",
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn apply_to_kept_on_a_pre_split_fix_decision_changes_only_the_named_repos_rows() {
+    let (state, app, pid) = app_with_project();
+    let rows = vec![
+        row_of_repo("acme/web", "src/a.rs", 10, "let a = secret_a();"),
+        row_of_repo("acme/web", "src/b.rs", 20, "let b = secret_b();"),
+        row_of_repo("acme/api", "src/c.rs", 30, "let c = secret_c();"),
+        row_of_repo("acme/api", "src/d.rs", 40, "let d = secret_d();"),
+    ];
+    let entry = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(&pid, rows, "2026-11-02T10:00:00Z"),
+        ))
+        .unwrap();
+    let tree = entry.report.tree.clone().unwrap();
+    let rows = entry.report.findings.clone();
+    let api = tree.fixes.iter().find(|f| f.repo == "acme/api").unwrap();
+    let former = format!("fix:{}", api.split_from);
+    let (web_own, api_own) = (key_at(&rows, "src/a.rs"), key_at(&rows, "src/c.rs"));
+    for key in [&web_own, &api_own] {
+        state
+            .decisions
+            .record_site(
+                &pid,
+                &site_req(key, DecisionState::Ignored, "own call"),
+                ctx(&entry.id),
+            )
+            .unwrap();
+    }
+    // A Fix decision made before the split: it left the two rows decided alone as they were.
+    let all: Vec<String> = rows.iter().map(|f| f.site_key.clone()).collect();
+    let kept = vec![web_own.clone(), api_own.clone()];
+    let mut req = node_req(&former, DecisionState::Confirmed, "reviewed as one change");
+    req.except = kept.clone();
+    let (record, _) = state
+        .decisions
+        .record_node_keeping(&pid, &former, &all, &kept, &req, ctx(&entry.id))
+        .unwrap();
+    let uri = format!("/api/projects/{pid}/decisions/{}/apply-to-kept", record.id);
+    // Naming no per-repo Fix is refused: the action acts on what the reviewer sees.
+    let (status, body) = call(&app, "POST", &uri, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "fix_was_split");
+    // Naming the api Fix changes the api row only.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "fix": api.id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["inherited_count"], 1);
+    let active = state.decisions.active(&pid);
+    let effective = effective_by_key(&active);
+    let state_of = |k: &str| effective.get(k).map(|d| d.state.clone());
+    assert_eq!(state_of(&api_own), Some(DecisionState::Confirmed));
+    assert_eq!(
+        state_of(&web_own),
+        Some(DecisionState::Ignored),
+        "web's stays"
+    );
+    // A Fix of another former Fix is refused too.
+    let (status, _) = call(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "fix": "000000000000" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }

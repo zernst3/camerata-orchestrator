@@ -24,10 +24,16 @@
 //! A severity edit the reviewer made on the row itself counts as the row's decision, whichever way
 //! the severity moved; an edit of any other field does not.
 //!
-//! A decision made only as part of a group does not count for a critical or an unsure row: the
-//! effective record must be the row's own (`inherited_from` empty), and every such row is kept out
-//! of group decisions ([`super::holds`]), decided or not, so a later group decision cannot
-//! overwrite a decision made in person.
+//! A decision made only as part of a group does not count for a critical or an unsure row, with
+//! one exception (#611): a decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for
+//! the rows it covers. The reviewer sees every critical and unsure member of the node before
+//! deciding, the node record lists the rows covered and the outliers left out, and each covered
+//! row keeps its own record, so the trail stays per row. An outlier left out stays undecided and
+//! the gate refuses it. A rule, an area and a place decision never count. The rule reads only
+//! stored rows and records, so a saved run is gated the same way on a recheck.
+//!
+//! A row already decided in person is kept out of a later group decision ([`super::holds`]), so
+//! a group decision cannot overwrite it.
 
 use super::evidence::ReviewerDecisions;
 use super::Problem;
@@ -65,6 +71,20 @@ pub fn why(f: &Finding) -> Option<Why> {
 /// reviewer's own overwrites it, and then the row is undecided again. With no record at all (an
 /// older client's request dispositions) the row's own disposition counts.
 fn decided_in_person(f: &Finding, reviewed: &ReviewedReport) -> bool {
+    if decided_alone(f, reviewed) {
+        return true;
+    }
+    let effective = camerata_api_types::decisions::effective_by_key(reviewed.records());
+    matches!(
+        effective.get(f.site_key.as_str()).and_then(|r| r.inherited_from.as_deref()),
+        Some(parent) if decided_with_its_fix(parent, reviewed)
+    )
+}
+
+/// Whether the reviewer decided `f` on the row itself: its effective record is its own, or the
+/// reviewer set its severity. A group decision never overwrites such a row
+/// ([`super::holds::kept_out_for_node`]).
+pub(crate) fn decided_alone(f: &Finding, reviewed: &ReviewedReport) -> bool {
     if crate::report_export::overlay::reviewer_edited_field(
         f,
         camerata_api_types::edits::EditField::Severity,
@@ -76,6 +96,34 @@ fn decided_in_person(f: &Finding, reviewed: &ReviewedReport) -> bool {
         Some(record) => record.inherited_from.is_none(),
         None => reviewed.has_decision(f),
     }
+}
+
+/// Whether the row's effective record is one the reviewer made on the row itself (not a group's
+/// record, and not a severity edit, which has no record to replace).
+pub(crate) fn decided_by_own_record(f: &Finding, reviewed: &ReviewedReport) -> bool {
+    camerata_api_types::decisions::effective_by_key(reviewed.records())
+        .get(f.site_key.as_str())
+        .is_some_and(|r| r.inherited_from.is_none())
+}
+
+/// Whether the group decision `parent` is one the reviewer made on a Fix or a rule group (#611).
+/// The review screen lists every critical and unsure member of the node before the decision, and
+/// the decision names the rows it covers (`applies_to`) and the ones it left out (`except`), so a
+/// row it covers was decided by a person who was shown it. A rule, an area and a place are not:
+/// they hold rows of different causes the reviewer is not shown together. The caller has already
+/// found the row's record live, and a live record inherited from a node is only live while its
+/// node record is live and lists the row, so the node record is found and checked here.
+fn decided_with_its_fix(parent: &str, reviewed: &ReviewedReport) -> bool {
+    reviewed.records().iter().any(|d| {
+        d.id == parent
+            && d.is_active()
+            && matches!(&d.scope, camerata_api_types::decisions::Scope::Node(id) if is_fix_scope(id))
+    })
+}
+
+/// A node id the reviewer decides as a Fix or a rule group.
+pub(crate) fn is_fix_scope(node_id: &str) -> bool {
+    node_id.starts_with(crate::review_tree::FIX_PREFIX) || node_id.starts_with("sub:")
 }
 
 /// The rows shown at critical severity or marked unsure that `reviewed` has no decision of their
@@ -91,10 +139,10 @@ pub fn undecided<'a>(
         .filter(|(f, _)| !decided_in_person(f, reviewed))
 }
 
-/// [`undecided`], and also every row the exports SHOW at critical (`shown_critical`, the Place ids
+/// [`undecided`], and also every row the exports SHOW at critical (`shown_critical`, the Row ids
 /// from [`crate::xlsx_export::FindingsExport::shown_critical_site_ids`]) whatever its stored
 /// severity says: a bound applied only at export time cannot hide a critical from the gate.
-fn undecided_as_shown<'a>(
+pub(crate) fn undecided_as_shown<'a>(
     findings: &'a [Finding],
     reviewed: &'a ReviewedReport,
     shown_critical: &'a std::collections::HashSet<&'a str>,
@@ -109,6 +157,20 @@ fn undecided_as_shown<'a>(
                 .map(|w| (f, w))
         })
         .filter(|(f, _)| !decided_in_person(f, reviewed))
+}
+
+/// The site keys of the rows the gate needs a decision on, decided or not: critical or unsure as
+/// stored, or shown critical at export (`shown_critical`, site keys). The one set the review
+/// screens read, so a batch plan and the server agree on what a group decision leaves alone.
+pub fn needs_own_decision_keys(
+    findings: &[Finding],
+    shown_critical: &std::collections::HashSet<String>,
+) -> std::collections::HashSet<String> {
+    findings
+        .iter()
+        .filter(|f| why(f).is_some() || shown_critical.contains(f.site_key.as_str()))
+        .map(|f| f.site_key.clone())
+        .collect()
 }
 
 /// One problem per row shown at critical severity or marked unsure that has no decision. The
@@ -130,7 +192,8 @@ pub fn critical_or_unsure_without_decision(
                 format!("{} line {}", f.path, f.line),
                 format!(
                     "{what}, and no reviewer decision is recorded for it. Open it, then confirm \
-                     it, mark it a false positive or set its severity"
+                     it, mark it a false positive or set its severity, or decide it together with the \
+                     other rows of its Fix"
                 ),
                 Some(f.rule_id.clone()),
             )

@@ -65,14 +65,26 @@ pub(super) fn place_rows(rows: &[FindingRow]) -> Vec<PlaceRows<'_>> {
         let mut members = p.members;
         // The row that stands for the place is the one the engine ranks first (D2): the row the
         // others name in `carried_by`, so All problems, the review and the machine files agree
-        // on who carries what. A place with no carrier keeps its first row. The place is as
+        // on who carries what. A place with no carrier is stood for by its first row with no
+        // closing ruling (#333: an Ignored row ruled out by name hands the place to the next
+        // rule, as the review and the machine files do), else its first row. The place is as
         // severe as its worst row whichever row carries it.
-        let carrier = members.iter().position(|r| {
-            r.facts.carried_by.is_empty()
-                && members
-                    .iter()
-                    .any(|o| o.facts.carried_by == r.facts.site_id)
-        });
+        let carrier = members
+            .iter()
+            .position(|r| {
+                r.facts.carried_by.is_empty()
+                    && members
+                        .iter()
+                        .any(|o| o.facts.carried_by == r.facts.site_id)
+            })
+            .or_else(|| {
+                members.iter().position(|r| {
+                    !matches!(
+                        r.disposition_kind,
+                        Some(crate::report_export::Disposition::Ignored)
+                    )
+                })
+            });
         if let Some(at) = carrier {
             let head = members.remove(at);
             members.insert(0, head);
@@ -93,8 +105,13 @@ pub(super) fn place_classes(
     place_rows(rows)
         .into_iter()
         .map(|p| {
-            let (repo, path, line, rule) =
-                crate::review_tree::place_key(&p.rep.repo, &p.rep.path, p.rep.line, &p.rep.rule_id);
+            let (repo, path, line, rule) = crate::review_tree::place_key(
+                &p.rep.repo,
+                &p.rep.path,
+                p.rep.line,
+                &p.rep.rule_id,
+                &p.rep.place_subject,
+            );
             (
                 (repo.to_string(), path.to_string(), line, rule.to_string()),
                 crate::review_tree::class_of_place(p.members.iter().map(|m| m.bucket)),
@@ -104,20 +121,22 @@ pub(super) fn place_classes(
 }
 
 /// THE predicate for "this row is a change still to make": no reviewer, baseline record or waiver
-/// accepted it, and the place it is at does not wait for a decision. A Fix is to do when any of its
-/// rows is (or it has a dependency advisory). The release gate mirrors it once, from the rows.
-pub(super) fn row_is_to_do(row: &FindingRow, place: crate::review_tree::PlaceClass) -> bool {
+/// accepted it. A place that waits for a decision is still a change to make (it is marked as
+/// needing a decision on the plan), so a Fix is to do when any of its rows is (or it has a
+/// dependency advisory). The release gate mirrors it once, from the rows.
+pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
     !matches!(
         row.disposition_kind,
         Some(Disposition::Ignored | Disposition::BaselineAccepted | Disposition::WaivedInline)
-    ) && place != crate::review_tree::PlaceClass::NeedsDecision
+    )
 }
 
 /// The Fixes that are fixes to do: those with a row to do ([`row_is_to_do`]) on All problems or an
-/// advisory on Dependencies. A Fix that holds only conventions, or only rules that could not be
-/// completed, is no fix; nor is one whose places are all accepted or all waiting for a decision.
-/// The Fix plan, the tickets, the PDF's top three and the counts all keep the Fixes in this set and
-/// no others, so a ticket is a plan row.
+/// advisory on Dependencies, including a Fix whose places wait for a decision (#626: the plan lists
+/// it, marked as needing a decision, and the headline counts it). A Fix that holds only
+/// conventions, or only rules that could not be completed, is no fix; nor is one whose places are
+/// all accepted. The Fix plan, the tickets, the PDF's top three and the counts all keep the Fixes
+/// in this set and no others, so a ticket is a plan row.
 pub(super) fn fixes_with_problems(
     rows: &[FindingRow],
     sorted_deps: &[DepRow],
@@ -125,17 +144,19 @@ pub(super) fn fixes_with_problems(
     let mut ids: std::collections::HashSet<String> = place_rows(rows)
         .into_iter()
         .flat_map(|p| {
-            let place = crate::review_tree::class_of_place(p.members.iter().map(|m| m.bucket));
             p.members
                 .into_iter()
-                .filter(move |r| row_is_to_do(r, place))
+                .filter(|r| row_is_to_do(r))
                 .map(|r| r.facts.fix_id.clone())
         })
         .filter(|id| !id.is_empty())
         .collect();
+    // An advisory the baseline or an inline waiver carries is no change to make, like any other
+    // suppressed row; a Fix of only such advisories is not a Fix to do.
     ids.extend(
         sorted_deps
             .iter()
+            .filter(|d| !crate::finding_status::is_suppressed(&d.status))
             .map(|d| d.facts.fix_id.clone())
             .filter(|id| !id.is_empty()),
     );
@@ -153,12 +174,12 @@ pub(super) struct Layout<'a> {
     pub plan: Vec<&'a FixFacts>,
     /// The problems in the order All problems prints them: one for each place.
     pub problems: Vec<&'a FindingRow>,
-    /// Every row at a place, the representative first, by the representative's Place id.
+    /// Every row at a place, the representative first, by the representative's Row id.
     pub place_members: HashMap<String, Vec<&'a FindingRow>>,
-    /// The Fix ids of a place in plan order, by the representative's Place id. More than one only
+    /// The Fix ids of a place in plan order, by the representative's Row id. More than one only
     /// where two fixes share the place.
     pub place_fixes: HashMap<String, Vec<String>>,
-    /// Place id to the sheet and zero-based row that stands for it.
+    /// Row id to the sheet and zero-based row that stands for it.
     pub placement: HashMap<String, (String, u32)>,
     /// Fix id to its zero-based row on Fix plan, and its position in plan order.
     pub fix_at: HashMap<String, (u32, usize)>,
@@ -166,12 +187,21 @@ pub(super) struct Layout<'a> {
     pub first_problem_of_fix: HashMap<String, u32>,
     /// Rule id to the first row of its problems on All problems.
     pub first_problem_of_rule: HashMap<String, u32>,
-    /// Fix id to the first row of its advisories on Dependencies.
+    /// Fix id to the first row on Dependencies of an advisory still to fix (never a carried or
+    /// waived one).
     pub first_dep_of_fix: HashMap<String, u32>,
-    /// Rule id to the Place id of its first convention row, for rules that only hold conventions.
+    /// Fix id to how many distinct advisories of it are still to fix: an advisory found in two
+    /// lockfiles counts once.
+    pub open_advisories_of_fix: HashMap<String, usize>,
+    /// Rule id to the Row id of its first convention row, for rules that only hold conventions.
     pub convention_place_of_rule: HashMap<String, String>,
     /// Rules that hold rows which could not be completed.
     pub not_checked_rules: std::collections::HashSet<String>,
+    /// The Tasks of the plan, in the order of the first Fix of each (#690). Every Fix of `plan`
+    /// is in exactly one.
+    pub tasks: Vec<super::tasks::TaskFacts>,
+    /// Fix id to the position of its Task in `tasks`.
+    pub task_of_fix: std::collections::BTreeMap<String, usize>,
 }
 
 impl<'a> Layout<'a> {
@@ -186,17 +216,28 @@ impl<'a> Layout<'a> {
         // A fix is a fix only when something on All problems or Dependencies belongs to it.
         let with_problems = fixes_with_problems(rows, sorted_deps);
         let mut first_dep_of_fix = HashMap::new();
+        let mut open_advisories: HashMap<String, std::collections::HashSet<&str>> = HashMap::new();
         for (i, d) in sorted_deps.iter().enumerate() {
-            if !d.facts.fix_id.is_empty() {
+            if !d.facts.fix_id.is_empty() && !crate::finding_status::is_suppressed(&d.status) {
                 first_dep_of_fix
                     .entry(d.facts.fix_id.clone())
                     .or_insert(i as u32 + 1);
+                open_advisories
+                    .entry(d.facts.fix_id.clone())
+                    .or_default()
+                    .insert(d.advisory_id.as_str());
             }
         }
+        let open_advisories_of_fix: HashMap<String, usize> = open_advisories
+            .into_iter()
+            .map(|(fix, ids)| (fix, ids.len()))
+            .collect();
         let plan: Vec<&FixFacts> = all_groups
             .iter()
             .filter(|g| with_problems.contains(g.id.as_str()))
             .collect();
+        let tasks = super::tasks::tasks_of(&plan);
+        let task_of_fix = super::tasks::task_of_fix(&plan, &tasks);
         let fix_at: HashMap<String, (u32, usize)> = plan
             .iter()
             .enumerate()
@@ -263,8 +304,9 @@ impl<'a> Layout<'a> {
                         .entry(member.facts.fix_id.clone())
                         .or_insert(at);
                 }
+                // A row fitted to a library rule is a problem of that rule (#696).
                 first_problem_of_rule
-                    .entry(member.rule_id.clone())
+                    .entry(member.counted_rule_id().to_string())
                     .or_insert(at);
             }
         }
@@ -280,8 +322,11 @@ impl<'a> Layout<'a> {
             first_problem_of_fix,
             first_problem_of_rule,
             first_dep_of_fix,
+            open_advisories_of_fix,
             convention_place_of_rule,
             not_checked_rules,
+            tasks,
+            task_of_fix,
         }
     }
 }
@@ -474,21 +519,31 @@ fn rules_cell(row: &FindingRow) -> Cell {
     Cell::wrap(lines.join("\n"))
 }
 
-/// Every rule id behind a row: its own, the ones collapsed into it and the ones absorbed.
+/// Every rule id behind a row: its own, the ones collapsed into it and the ones absorbed. A row
+/// fitted to a library rule (#696) is listed under that rule, with the finder's own name for it
+/// as detail.
 fn rule_id_list(row: &FindingRow) -> Vec<String> {
-    let mut ids = vec![row.rule_id.clone()];
+    let mut ids = vec![match row.fitted_from() {
+        Some(own) => v::fitted_rule_ids(row.counted_rule_id(), own),
+        None => row.rule_id.clone(),
+    }];
+    // The first entry may be the combined "LIB (filed by the finder as X)" text, so the row's own
+    // id and the counted id are skipped by name, not found by `contains`.
+    let listed = |ids: &[String], id: &str| {
+        id == row.rule_id || id == row.counted_rule_id() || ids.iter().any(|i| i == id)
+    };
     for b in &row.flagged_by {
-        if !ids.contains(&b.rule_id) {
+        if !listed(&ids, &b.rule_id) {
             ids.push(b.rule_id.clone());
         }
     }
     for l in &row.also_locations {
-        if !l.rule_id.is_empty() && !ids.contains(&l.rule_id) {
+        if !l.rule_id.is_empty() && !listed(&ids, &l.rule_id) {
             ids.push(l.rule_id.clone());
         }
     }
     for id in &row.also_match_ids {
-        if !id.is_empty() && !ids.contains(id) {
+        if !id.is_empty() && !listed(&ids, id) {
             ids.push(id.clone());
         }
     }
@@ -552,7 +607,7 @@ fn problem_cols(lay: &Layout, waiting: bool) -> Vec<Col> {
         Col::plain(v::H_SEVERITY_NOTE, 44.0),
     ]);
     cols.extend([
-        Col::technical(v::H_PLACE_ID, 18.0),
+        Col::technical(v::H_ROW_ID, 18.0),
         Col::technical(v::H_FIX_ID, 30.0),
         Col::technical(v::H_RULE_IDS, 30.0),
         Col::technical(v::H_KIND, 18.0),
@@ -630,7 +685,7 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
         .put(v::H_PLACES, Cell::Num(row.site_count as f64))
         .put(v::H_ALSO_FOUND_AT, Cell::wrap(also_found_cell(row)))
         .put(v::H_SEVERITY_NOTE, Cell::wrap(&row.severity_adjustments))
-        .put(v::H_PLACE_ID, Cell::text(&row.facts.site_id))
+        .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
         .put(v::H_FIX_ID, Cell::text(&row.facts.fix_id))
         .put(v::H_RULE_IDS, rule_ids_cell(row))
         .put(v::H_KIND, Cell::text(row.kind.tag()))
@@ -765,8 +820,8 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     let mut seen_rules: Vec<&str> = Vec::new();
     let mut titles: Vec<String> = Vec::new();
     for r in members {
-        if !seen_rules.contains(&r.rule_id.as_str()) {
-            seen_rules.push(r.rule_id.as_str());
+        if !seen_rules.contains(&r.counted_rule_id()) {
+            seen_rules.push(r.counted_rule_id());
             titles.push(r.rule_title.clone());
         }
     }
@@ -924,6 +979,16 @@ pub(super) fn needs_a_decision_table(lay: &Layout) -> Table {
 
 // ── The fix plan ────────────────────────────────────────────────────────────────────────
 
+/// The text of the Fix plan link to a dependency Fix: how many advisories are still to fix.
+pub(super) fn dependency_go_text(advisories: usize) -> String {
+    let word = if advisories == 1 {
+        "advisory"
+    } else {
+        "advisories"
+    };
+    format!("{advisories} {word}")
+}
+
 pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
     let mut table = Table::new(
         v::FIX_PLAN,
@@ -931,12 +996,14 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_ORDER, 8.0),
             Col::plain(v::H_FIX, 40.0),
             Col::plain(v::H_FIX_ORDER, 10.0),
+            Col::plain(v::H_TASK, 40.0),
             Col::plain(v::H_WHAT_IS_WRONG, 60.0),
             Col::plain(v::H_WHY_BUSINESS, 50.0),
             Col::plain(v::H_WHY_TECHNICAL, 50.0),
             Col::plain(v::H_WHAT_TO_DO, 60.0),
             Col::plain(v::H_EXAMPLE, 50.0),
             Col::plain(v::H_SEVERITY, 10.0),
+            Col::plain(v::H_COVERS, 30.0),
             Col::plain(v::H_EFFORT, 9.0),
             Col::plain(v::H_PLACES, 8.0),
             Col::plain(v::H_AREAS, 18.0),
@@ -945,12 +1012,16 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_REVIEWED_BY, 36.0),
             Col::plain(v::H_DECISION_SO_FAR, 36.0),
             Col::plain(v::H_SHARES_PLACES_WITH, 36.0),
+            Col::plain(v::H_SAME_CHANGE_IN, 36.0),
             Col::plain(v::H_GO_TO_PLACES, 16.0),
             Col::technical(v::H_FIX_ID, 20.0),
+            Col::technical(v::H_TASK_ID, 20.0),
         ],
     );
     table.frozen_cols = 2;
     for (i, g) in lay.plan.iter().enumerate() {
+        // The Task of the Fix: a link to its row on the Tasks sheet.
+        let task = lay.task_of_fix.get(&g.id).map(|t| (*t, &lay.tasks[*t]));
         let reviewed: Vec<String> = g
             .review_levels
             .iter()
@@ -973,15 +1044,9 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                 Some(row) => Cell::link(
                     v::DEPENDENCIES,
                     *row,
-                    format!(
-                        "{} {}",
-                        g.open_site_total,
-                        if g.open_site_total == 1 {
-                            "advisory"
-                        } else {
-                            "advisories"
-                        }
-                    ),
+                    // The advisories still to fix, as listed on the Dependencies sheet: not the
+                    // places (`open_site_total`), which count one package in a lockfile once.
+                    dependency_go_text(lay.open_advisories_of_fix.get(&g.id).copied().unwrap_or(0)),
                 ),
                 None => Cell::Empty,
             },
@@ -1002,6 +1067,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                 v::H_SEVERITY,
                 Cell::Severity(g.severity.to_ascii_lowercase()),
             )
+            .put(v::H_COVERS, Cell::wrap(&g.covers))
             .put(v::H_EFFORT, Cell::text(&g.effort))
             .put(v::H_PLACES, Cell::Num(g.open_site_total as f64))
             .put(v::H_AREAS, Cell::text(&g.category))
@@ -1019,11 +1085,107 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             .put(v::H_REVIEWED_BY, Cell::wrap(reviewed.join(", ")))
             .put(v::H_DECISION_SO_FAR, Cell::wrap(&g.decision))
             .put(v::H_SHARES_PLACES_WITH, Cell::wrap(g.shares.join("\n")))
+            .put(v::H_SAME_CHANGE_IN, Cell::wrap(g.siblings.join("\n")))
             .put(v::H_GO_TO_PLACES, go)
             .put(v::H_FIX_ID, Cell::text(&g.id));
+        if let Some((at, task)) = task {
+            cells
+                .put(v::H_TASK, Cell::link(v::TASKS, at as u32 + 1, &task.title))
+                .put(v::H_TASK_ID, Cell::text(&task.id));
+        }
         table.rows.push(cells.assemble(&table.cols));
     }
     if lay.plan.is_empty() {
+        table.empty_note = Some(if no_tree_note.is_empty() {
+            "Nothing needs fixing in this inspection.".to_string()
+        } else {
+            no_tree_note.to_string()
+        });
+    }
+    table
+}
+
+/// The Tasks sheet (#690): one row for each Task, in the order of the plan, with the Fixes it
+/// covers, how many they are and their highest severity. The ticket file has the same rows. This
+/// is where a Task opens to its Fixes: the Fix list names each, and the link goes to the first on
+/// the Fix plan, which opens each Fix to its problems and places.
+pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
+    let mut table = Table::new(
+        v::TASKS,
+        vec![
+            Col::plain(v::H_ORDER, 8.0),
+            Col::plain(v::H_TASK, 50.0),
+            Col::plain(v::H_FIX_ORDER, 10.0),
+            Col::plain(v::H_SEVERITY, 10.0),
+            Col::plain(v::H_FIXES, 8.0),
+            Col::plain(v::H_PLACES, 8.0),
+            Col::plain(v::H_REPO, 30.0),
+            Col::plain(v::H_AREA, 18.0),
+            Col::plain(v::H_WHAT_TO_DO, 60.0),
+            Col::plain(v::H_FIX_LIST, 70.0),
+            Col::plain(v::H_GO_TO_FIX, 16.0),
+            Col::technical(v::H_TASK_ID, 20.0),
+            Col::technical(v::H_FIX_IDS, 20.0),
+        ],
+    );
+    table.frozen_cols = 2;
+    for (i, task) in lay.tasks.iter().enumerate() {
+        let fixes: Vec<&FixFacts> = task.fixes.iter().map(|at| lay.plan[*at]).collect();
+        let several_repos = task.repos.len() > 1;
+        let go = match lay.fix_at.get(&fixes[0].id) {
+            Some((row, _)) => Cell::link(
+                v::FIX_PLAN,
+                *row,
+                crate::report_export::counts_prose::noun(fixes.len(), "Fix", "Fixes"),
+            ),
+            None => Cell::Empty,
+        };
+        let mut cells = RowCells::default();
+        cells
+            .put(v::H_ORDER, Cell::Num((i + 1) as f64))
+            .put(v::H_TASK, Cell::wrap(&task.title))
+            .put(v::H_FIX_ORDER, Cell::text(v::fix_class_label(task.class)))
+            .put(
+                v::H_SEVERITY,
+                Cell::Severity(task.severity.to_ascii_lowercase()),
+            )
+            .put(v::H_FIXES, Cell::Num(fixes.len() as f64))
+            .put(v::H_PLACES, Cell::Num(task.places as f64))
+            .put(v::H_REPO, Cell::wrap(task.repos.join("\n")))
+            .put(v::H_AREA, Cell::text(&task.area))
+            .put(v::H_WHAT_TO_DO, Cell::wrap(&task.what_to_do))
+            .put(
+                v::H_FIX_LIST,
+                Cell::wrap(site_list_cell(
+                    &fixes
+                        .iter()
+                        .map(|g| {
+                            let repo = if several_repos {
+                                super::tasks::repo_of(g)
+                            } else {
+                                String::new()
+                            };
+                            v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.open_site_total)
+                        })
+                        .collect::<Vec<_>>(),
+                )),
+            )
+            .put(v::H_GO_TO_FIX, go)
+            .put(v::H_TASK_ID, Cell::text(&task.id))
+            .put(
+                v::H_FIX_IDS,
+                // Every id, never cut: the release gate reads this cell against the tickets.
+                Cell::wrap(
+                    fixes
+                        .iter()
+                        .map(|g| g.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            );
+        table.rows.push(cells.assemble(&table.cols));
+    }
+    if lay.tasks.is_empty() {
         table.empty_note = Some(if no_tree_note.is_empty() {
             "Nothing needs fixing in this inspection.".to_string()
         } else {
@@ -1050,7 +1212,7 @@ pub(super) fn conventions_table(rows: &[ConventionRow], lay: &Layout) -> Table {
         cols.push(Col::plain(v::H_REPO, 30.0));
     }
     cols.extend([
-        Col::technical(v::H_PLACE_ID, 18.0),
+        Col::technical(v::H_ROW_ID, 18.0),
         Col::technical(v::H_RULE_ID, 28.0),
     ]);
     let mut table = Table::new(v::YOUR_CONVENTIONS, cols);
@@ -1078,7 +1240,7 @@ pub(super) fn conventions_table(rows: &[ConventionRow], lay: &Layout) -> Table {
                 Cell::wrap(site_list_cell(&row.also_found_items)),
             )
             .put(v::H_REPO, Cell::text(&row.repo))
-            .put(v::H_PLACE_ID, Cell::text(&row.place_id))
+            .put(v::H_ROW_ID, Cell::text(&row.place_id))
             .put(v::H_RULE_ID, Cell::text(&row.rule_id));
         table.rows.push(c.assemble(&table.cols));
     }
@@ -1163,7 +1325,7 @@ fn dep_action(row: &DepRow) -> String {
     }
 }
 
-pub(super) fn dependencies_table(sorted: &[DepRow]) -> Table {
+pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>) -> Table {
     let mut table = Table::new(
         v::DEPENDENCIES,
         vec![
@@ -1175,7 +1337,7 @@ pub(super) fn dependencies_table(sorted: &[DepRow]) -> Table {
             Col::plain(v::H_WHAT_TO_DO, 48.0),
             Col::plain(v::H_FILE, 30.0),
             Col::plain(v::H_REVIEWED_IN_PERSON, 12.0),
-            Col::technical(v::H_PLACE_ID, 18.0),
+            Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_FIX_ID, 30.0),
             Col::technical(v::H_REVIEW_LEVEL, 30.0),
             Col::technical(v::H_REVIEWER_EDITED, 10.0),
@@ -1198,7 +1360,7 @@ pub(super) fn dependencies_table(sorted: &[DepRow]) -> Table {
                 v::H_REVIEWED_IN_PERSON,
                 yes(row.facts.review_level == "personally_reviewed"),
             )
-            .put(v::H_PLACE_ID, Cell::text(&row.facts.site_id))
+            .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
             .put(v::H_FIX_ID, Cell::text(&row.facts.fix_id))
             .put(v::H_REVIEW_LEVEL, Cell::text(&row.facts.review_level))
             .put(v::H_REVIEWER_EDITED, yes(row.reviewer_edited))
@@ -1206,6 +1368,7 @@ pub(super) fn dependencies_table(sorted: &[DepRow]) -> Table {
         table.rows.push(c.assemble(&table.cols));
     }
     table.empty_note = Some("No known vulnerable dependencies were found.".into());
+    table.header_note = audited_note;
     table
 }
 
@@ -1437,7 +1600,7 @@ pub(super) fn ruled_out_table(
             Col::plain(v::H_RULE, 40.0),
             Col::plain(v::H_RULED_OUT_BY, 16.0),
             Col::plain(v::H_REASON, 60.0),
-            Col::technical(v::H_PLACE_ID, 18.0),
+            Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_RULE_ID, 28.0),
         ],
     );
@@ -1450,7 +1613,7 @@ pub(super) fn ruled_out_table(
             .put(v::H_RULE, Cell::wrap(&row.rule_title))
             .put(v::H_RULED_OUT_BY, Cell::text(v::REVIEWER))
             .put(v::H_REASON, Cell::wrap(&row.fp_reason))
-            .put(v::H_PLACE_ID, Cell::text(&row.facts.site_id))
+            .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
             .put(v::H_RULE_ID, Cell::text(&row.rule_id));
         table.rows.push(c.assemble(&table.cols));
     }
@@ -1647,7 +1810,7 @@ pub(super) fn source_rows_tables(
                 (SiteParent::Dependency(dep), _) => dep_source_cells(dep),
                 (SiteParent::Problem(_), false) => {
                     let mut lean = RowCells::default();
-                    lean.put(v::H_PLACE_ID, Cell::text(&site.facts.site_id))
+                    lean.put(v::H_ROW_ID, Cell::text(&site.facts.site_id))
                         .put(v::H_FIX_ID, Cell::text(&site.facts.fix_id))
                         .put(v::H_REVIEW_LEVEL, Cell::text(&site.facts.review_level));
                     lean
@@ -1692,7 +1855,7 @@ fn dep_source_cells(dep: &DepRow) -> RowCells {
             v::H_REVIEWED_IN_PERSON,
             yes(dep.facts.review_level == "personally_reviewed"),
         )
-        .put(v::H_PLACE_ID, Cell::text(&dep.facts.site_id))
+        .put(v::H_ROW_ID, Cell::text(&dep.facts.site_id))
         .put(v::H_FIX_ID, Cell::text(&dep.facts.fix_id))
         .put(v::H_REVIEW_LEVEL, Cell::text(&dep.facts.review_level))
         .put(v::H_REVIEWER_EDITED, yes(dep.reviewer_edited))
@@ -1703,7 +1866,62 @@ fn dep_source_cells(dep: &DepRow) -> RowCells {
 
 // ── Glossary ────────────────────────────────────────────────────────────────────────────
 
-pub(super) fn glossary_table(internal: bool) -> Table {
+/// The first block of the Glossary sheet: the Key terms heading with its line, then each key
+/// term with its plain wording.
+pub(crate) fn key_term_rows() -> Vec<[String; 3]> {
+    let mut rows = vec![[
+        v::KEY_TERMS.to_string(),
+        v::KEY_TERMS_SHEET_INTRO.to_string(),
+        String::new(),
+    ]];
+    rows.extend(v::key_terms().into_iter().map(|(term, plain)| {
+        [
+            term.to_string(),
+            plain.to_string(),
+            v::KEY_TERMS.to_string(),
+        ]
+    }));
+    rows
+}
+
+/// The Key terms diagram at the top of the Glossary sheet (#743), drawn in cells: the heading with
+/// the package's own counts (the PDF's `key_terms_diagram.counts_line`), then each box of
+/// [`v::key_terms_diagram`] in reading order, set in by [`v::KEY_TERMS_DIAGRAM_STEP`] for each box that holds
+/// it, then the lines on rules and on the shape it draws. Every row after the heading names the heading in its last
+/// column, as each key term names Key terms, so a filter on that column keeps the picture whole.
+pub(crate) fn key_terms_diagram_rows(
+    counts: &crate::report_export::ReportCounts,
+) -> Vec<Vec<Cell>> {
+    let heading = || Cell::wrap(v::KEY_TERMS_DIAGRAM);
+    let mut rows = vec![vec![
+        heading(),
+        Cell::wrap(crate::report_export::counts_prose::key_terms_diagram_line(
+            counts,
+        )),
+        Cell::Empty,
+    ]];
+    let diagram = v::key_terms_diagram();
+    for (depth, b) in diagram.flatten(0) {
+        rows.push(vec![
+            Cell::wrap(format!(
+                "{}{}",
+                v::KEY_TERMS_DIAGRAM_STEP.repeat(depth),
+                b.term
+            )),
+            Cell::wrap(b.note),
+            heading(),
+        ]);
+    }
+    for line in [
+        v::KEY_TERMS_DIAGRAM_RULES_LINE,
+        v::KEY_TERMS_DIAGRAM_SHAPE_LINE,
+    ] {
+        rows.push(vec![Cell::Empty, Cell::wrap(line), heading()]);
+    }
+    rows
+}
+
+pub(super) fn glossary_table(internal: bool, counts: &crate::report_export::ReportCounts) -> Table {
     let mut table = Table::new(
         v::GLOSSARY,
         vec![
@@ -1717,6 +1935,13 @@ pub(super) fn glossary_table(internal: bool) -> Table {
     } else {
         &[]
     };
+    // The Key terms diagram first, with the package's own counts, then the short glossary: the
+    // key terms in plain words, under their heading. The same picture and list are the PDF's Key
+    // terms page.
+    table.rows.extend(key_terms_diagram_rows(counts));
+    for row in key_term_rows() {
+        table.rows.push(row.into_iter().map(Cell::wrap).collect());
+    }
     for e in v::GLOSSARY_ENTRIES.iter().chain(internal_entries) {
         table.rows.push(vec![
             Cell::wrap(e.term),
@@ -1742,6 +1967,9 @@ pub(super) struct StartFacts<'a> {
     pub totals: &'a crate::report_export::ReportCounts,
     /// The one line that says what the rules checked came to.
     pub coverage_summary: String,
+    /// Every model stage of the run and its model: the same list the PDF data and
+    /// `json/inspection.json` carry ([`crate::report_export::model_stages()`]).
+    pub model_stages: &'a crate::report_export::ModelStagesJson,
     /// On an internal workbook: the rows flagged as possible false positives and how many of
     /// them are decided. `None` on a client workbook, which never mentions the flag.
     pub possible_false_positives: Option<(usize, usize)>,
@@ -1837,7 +2065,7 @@ pub(crate) fn problem_counts<'a>(
     let mut worst: BTreeMap<Key, usize> = BTreeMap::new();
     for r in rows.filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings) {
         let (repo, path, line, rule) =
-            crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id);
+            crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id, &r.place_subject);
         let key = (
             repo.to_string(),
             path.to_string(),
@@ -1875,6 +2103,11 @@ pub(super) fn write_start_here(
     let wrap = fmts.cell(None, true, false);
 
     let mut r = 0u32;
+    // An internal export of an incomplete run says so above everything (PO ruling on #582).
+    if let Some(marking) = &fmts.marking {
+        ws.write_text_with_format(r, 0, marking, &Formats::marking_format())?;
+        r += fmts.marking_rows();
+    }
     ws.write_text_with_format(r, 0, v::WORKBOOK_TITLE, &fmts.title)?;
     r += 2;
     let opts = facts.opts;
@@ -1932,6 +2165,44 @@ pub(super) fn write_start_here(
         r += 1;
     }
     r += 1;
+
+    // ── The headline: Tasks by severity (#690), then the Fixes they cover (#626) ──
+    ws.write_text_with_format(r, 0, v::TASKS_BY_SEVERITY, &fmts.section_title)?;
+    r += 1;
+    for (c, h) in ["", "Critical", "High", "Medium", "Low", "Total"]
+        .iter()
+        .enumerate()
+    {
+        ws.write_text_with_format(r, c as u16, *h, &fmts.header)?;
+    }
+    r += 1;
+    {
+        let by = &facts.totals.tasks.by_severity;
+        ws.write_text_with_format(r, 0, v::TASKS_ROW, &fmts.bold)?;
+        for (i, count) in [by.critical, by.high, by.medium, by.low].iter().enumerate() {
+            ws.write_number_with_format(r, (i + 1) as u16, *count as f64, &fmts.bold)?;
+        }
+        ws.write_number_with_format(r, 5, by.sum() as f64, &fmts.bold)?;
+        r += 1;
+    }
+    {
+        let by = &facts.totals.fixes.by_severity;
+        // The Fixes the Tasks cover, a level down: not bold, so the Tasks row is the headline.
+        ws.write_text(r, 0, v::FIXES_ROW)?;
+        for (i, count) in [by.critical, by.high, by.medium, by.low].iter().enumerate() {
+            ws.write_number(r, (i + 1) as u16, *count as f64)?;
+        }
+        ws.write_number(r, 5, by.sum() as f64)?;
+        r += 1;
+        let apart = crate::report_export::counts_prose::fix_not_counted_phrase(facts.totals);
+        if !apart.is_empty() {
+            ws.write_text(r, 0, v::FIXES_NOT_COUNTED)?;
+            ws.write_text(r, 1, &apart)?;
+            r += 1;
+        }
+        ws.write_text(r, 0, v::TASKS_BY_SEVERITY_NOTE)?;
+        r += 2;
+    }
 
     // ── The scorecard ──
     ws.write_text_with_format(r, 0, "Scorecard", &fmts.section_title)?;
@@ -2015,9 +2286,29 @@ pub(super) fn write_start_here(
         crate::report_export::generated_at_label(&report.provenance),
     )?;
     r += 1;
+    // #584: each model stage and the model it ran on, the PDF's list, one row a stage. The note
+    // (no model used, or an older run) sits beside the heading.
+    ws.write_text(r, 0, v::P_MODELS_BY_STAGE)?;
+    if let Some(note) = &facts.model_stages.note {
+        ws.write_text(r, 1, note)?;
+    }
+    r += 1;
+    for stage in &facts.model_stages.stages {
+        ws.write_text(r, 0, &stage.label)?;
+        ws.write_text(r, 1, &stage.detail)?;
+        r += 1;
+    }
     ws.write_text(r, 0, v::P_WHAT_WE_CHECKED)?;
     ws.write_text(r, 1, &facts.coverage_summary)?;
     r += 1;
+    // An inspection finished by a rerun or recheck on another build names both builds and what
+    // ran again: the same sentence "How this was done" carries in the PDF.
+    if let Some(rerun) = report.ledger.rerun() {
+        ws.write_text(r, 0, v::P_HOW_THIS_WAS_DONE)?;
+        ws.write_text_with_format(r, 1, rerun.report_sentence(), &wrap)?;
+        ws.set_row_height(r, 80)?;
+        r += 1;
+    }
     // What a person read and the review budget: the PDF's words, so a blank Reviewed in person
     // cell is explained.
     ws.write_text(r, 0, v::H_REVIEWED_IN_PERSON)?;
@@ -2037,4 +2328,42 @@ pub(super) fn write_start_here(
         ws.write_text(r, 1, v::possible_duplicate_count_line(hinted, decided))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod key_terms_diagram_tests {
+    use super::*;
+
+    /// #743: the Glossary draws the diagram as an outline, each box set in under the box that
+    /// holds it, so the cells show the same nesting the PDF's boxes do.
+    #[test]
+    fn the_glossary_sets_each_diagram_box_in_under_the_box_that_holds_it() {
+        let rows = key_terms_diagram_rows(&crate::report_export::ReportCounts::default());
+        let terms: Vec<String> = rows
+            .iter()
+            .filter_map(|r| match (&r[0], &r[2]) {
+                (Cell::Wrap(term), Cell::Wrap(_)) => Some(term.clone()),
+                _ => None,
+            })
+            .collect();
+        let at =
+            |depth: usize, term: &str| format!("{}{term}", v::KEY_TERMS_DIAGRAM_STEP.repeat(depth));
+        assert_eq!(
+            terms,
+            vec![
+                at(0, v::TASK),
+                at(1, v::H_FIX),
+                at(2, v::H_PROBLEM),
+                at(3, v::TERM_PLACE),
+                at(2, v::H_PROBLEM),
+                at(3, v::TERM_PLACE),
+                at(1, v::H_FIX),
+                at(2, v::H_PROBLEM),
+                at(3, v::TERM_PLACE),
+            ]
+        );
+        assert!(
+            !v::KEY_TERMS_DIAGRAM_STEP.is_empty() && v::KEY_TERMS_DIAGRAM_STEP.trim().is_empty()
+        );
+    }
 }

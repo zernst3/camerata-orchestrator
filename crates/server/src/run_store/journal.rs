@@ -26,6 +26,8 @@ use super::{
     hex, now, read_json, write_atomic, FinishFailure, PartKind, PartStatus, ResumeEstimate,
     RunRecord, RunStore,
 };
+use camerata_llm::failure::FailureClass;
+
 use crate::ai_audit::BatchApi;
 use crate::llm::{
     BatchItem, BatchRequestCounts, BatchResultRow, BatchStatus, CacheTtl, LlmPort, LlmRequest,
@@ -225,8 +227,34 @@ pub struct CallFile {
     /// The file paths framed in the prompt, for matching a failed pass to the calls over its files.
     #[serde(default)]
     pub files: Vec<String>,
+    /// The stage that owns the call when it records its own rejected replies at the point of
+    /// rejection ([`reject_reply`]). `None` for every other call and for a file written before
+    /// this existed (those keep the blanket set-aside of [`quarantine_rejected`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<CallOwner>,
     /// By occurrence (0 is the first time the request was asked).
     pub entries: BTreeMap<usize, CallEntry>,
+}
+
+/// A stage that records its own rejected replies, so no other stage's failure may set its calls
+/// aside as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallOwner {
+    /// The clone judge (`onboard::clone_advisory`).
+    CloneJudge,
+}
+
+impl CallOwner {
+    /// The owner of a request, from its system prompt.
+    fn of(req: &LlmRequest) -> Option<Self> {
+        req.system
+            .as_deref()
+            .is_some_and(|s| {
+                s.starts_with(crate::onboard::clone_advisory::prompt::JUDGE_SYSTEM_PREFIX)
+            })
+            .then_some(Self::CloneJudge)
+    }
 }
 
 fn call_path(dir: &Path, key: &str) -> std::path::PathBuf {
@@ -402,15 +430,23 @@ pub(crate) fn entry_replays(entry: &CallEntry, kind: PartKind) -> bool {
     if replays_on_resume(entry.status, kind) {
         return true;
     }
-    // `Other` (the clone judge, the deep lenses) has no parser a resume can run: the request that
-    // would say which shape the reply should have is not stored. An unusable `Other` reply is
-    // always asked again.
-    entry.status == EntryStatus::Unusable
-        && kind != PartKind::Other
-        && entry
-            .response
-            .as_ref()
-            .is_some_and(|stored| reply_is_good(kind, &stored.replayed()))
+    // `Other` (the clone judge, the deep lenses) has no per-request parser a resume can run: the
+    // request that would say which shape the reply should have is not stored. What can be said
+    // is whether the reply holds a verdict object, the clone judge's shape. An unusable `Other`
+    // reply the judge's parser reads is good (so it is not paid for twice when the parser was
+    // fixed since); any other unusable `Other` reply is always asked again.
+    if entry.status != EntryStatus::Unusable {
+        return false;
+    }
+    let Some(stored) = entry.response.as_ref() else {
+        return false;
+    };
+    let reply = stored.replayed();
+    if kind == PartKind::Other {
+        return !reply.truncated
+            && crate::onboard::clone_advisory::prompt::find_verdict_object(&reply.text).is_some();
+    }
+    reply_is_good(kind, &reply)
 }
 
 /// True when a reply is one a resume may return again: finished, with a JSON object that parses.
@@ -422,6 +458,14 @@ fn reply_is_good(kind: PartKind, resp: &LlmResponse) -> bool {
     let parses = !resp.truncated
         && crate::ai_audit::extract_json_object(&resp.text)
             .is_some_and(|json| serde_json::from_str::<serde_json::Value>(json).is_ok());
+    // A clone judge reply with braces in prose around its verdict object does not parse as one
+    // span but is read by the judge's own parser; the other `Other` calls have no such shape.
+    if kind == PartKind::Other {
+        return !resp.truncated
+            && (parses
+                || crate::onboard::clone_advisory::prompt::find_verdict_object(&resp.text)
+                    .is_some());
+    }
     if !parses {
         return false;
     }
@@ -448,6 +492,26 @@ fn reply_is_good(kind: PartKind, resp: &LlmResponse) -> bool {
 enum Planned {
     Replay(Box<LlmResponse>),
     Fresh(FreshCall),
+    /// A rerun (#588) holds no stored reply for the request and may not ask a model: the miss is
+    /// recorded in the run's list and the call fails. Nothing is stored and no part is started.
+    Missing,
+}
+
+/// How a missing reply is named in a rerun's refusal: the stage, the repo and the files its
+/// request framed.
+pub(crate) fn describe_missing(kind: PartKind, repo: &str, files: &[String]) -> String {
+    let mut out = format!("{} reply", kind.label());
+    if !repo.is_empty() {
+        out.push_str(&format!(" for {repo}"));
+    }
+    match files {
+        [] => {}
+        [one] => out.push_str(&format!(" (file {one})")),
+        [first, rest @ ..] => {
+            out.push_str(&format!(" (file {first} and {} more)", rest.len()));
+        }
+    }
+    out
 }
 
 struct FreshCall {
@@ -459,6 +523,117 @@ struct FreshCall {
     kind: PartKind,
     repo: String,
     files: Vec<String>,
+    owner: Option<CallOwner>,
+}
+
+/// The slots of `file` a request is answered from, in the order they answer. A resume answers
+/// from the good replies only. A rerun answers the same way and falls back to a reply the run
+/// stored but a resume would ask again (rejected, unusable) only when the request has no good one,
+/// so a bad first attempt never comes before a good later one.
+fn replayable_slots(file: &CallFile, rerun: bool) -> Vec<usize> {
+    let kind = file.kind;
+    let good: Vec<usize> = file
+        .entries
+        .iter()
+        .filter(|(_, e)| entry_replays(e, kind) && e.response.is_some())
+        .map(|(s, _)| *s)
+        .collect();
+    if rerun && good.is_empty() {
+        return file
+            .entries
+            .iter()
+            .filter(|(_, e)| e.response.is_some())
+            .map(|(s, _)| *s)
+            .collect();
+    }
+    good
+}
+
+/// What a stage sees when a rerun has no stored reply for its request.
+pub(crate) fn missing_reply_error() -> anyhow::Error {
+    anyhow::anyhow!(
+        "this is a rerun of the deterministic stages: it answers only from the run's stored \
+         replies and never asks a model, and this reply is not stored"
+    )
+}
+
+/// Every stored reply under the request digest `key` in the run folder `dir`, oldest first,
+/// whatever became of it (a reply a stage turned down is still the model's reply). A reply that
+/// was cut off at the output limit is left out. Nothing is changed: this reads the folder and
+/// takes no part in the run's own bookkeeping.
+pub fn stored_reply_texts(dir: &Path, key: &str) -> Vec<String> {
+    let Some(file) = load_call_file(dir, key) else {
+        return Vec::new();
+    };
+    file.entries
+        .values()
+        .filter_map(|e| e.response.as_ref())
+        .filter(|r| !r.truncated)
+        .map(|r| r.text.clone())
+        .collect()
+}
+
+/// Whether the run stored any call at all (answered, failed or turned down) under `key`.
+pub fn has_stored_call(dir: &Path, key: &str) -> bool {
+    load_call_file(dir, key).is_some_and(|f| !f.entries.is_empty())
+}
+
+/// Every stored reply under `key` with what became of it, oldest first (a reply cut off at the
+/// output limit is left out). A reply stored as [`EntryStatus::Done`] was accepted and used by the
+/// stage that asked; any other status was turned down or unusable. Nothing is changed.
+pub fn stored_replies(dir: &Path, key: &str) -> Vec<(EntryStatus, String)> {
+    let Some(file) = load_call_file(dir, key) else {
+        return Vec::new();
+    };
+    file.entries
+        .values()
+        .filter_map(|e| e.response.as_ref().map(|r| (e.status, r)))
+        .filter(|(_, r)| !r.truncated)
+        .map(|(status, r)| (status, r.text.clone()))
+        .collect()
+}
+
+/// One stored call of a request, with the run attempt that made it.
+#[derive(Debug, Clone)]
+pub struct StoredAttempt {
+    /// The run's attempt number when the call was made.
+    pub attempt: u32,
+    pub status: EntryStatus,
+    /// The reply, `None` for a call that failed with no reply.
+    pub text: Option<String>,
+    /// Which of the given keys, and which slot in its file: the order within one attempt.
+    pub key_index: usize,
+    pub slot: usize,
+    /// When the call was recorded (RFC 3339).
+    pub at: String,
+}
+
+/// Every stored call under any of `keys` (the first ask and its repair, say), in the order they
+/// were made: by the time each was recorded (`at`, RFC 3339 so the text sorts), then by key, then
+/// by slot. Entries append in call order within a key (`record_entry` inserts at the request's
+/// next occurrence index). Nothing is changed.
+pub fn stored_attempts(dir: &Path, keys: &[&str]) -> Vec<StoredAttempt> {
+    let mut all: Vec<(String, StoredAttempt)> = Vec::new();
+    for (key_index, key) in keys.iter().enumerate() {
+        let Some(file) = load_call_file(dir, key) else {
+            continue;
+        };
+        for (slot, e) in &file.entries {
+            all.push((
+                e.at.clone(),
+                StoredAttempt {
+                    attempt: e.attempt,
+                    status: e.status,
+                    text: e.response.as_ref().map(|r| r.text.clone()),
+                    key_index,
+                    slot: *slot,
+                    at: e.at.clone(),
+                },
+            ));
+        }
+    }
+    all.sort_by(|(a, x), (b, y)| (a, x.key_index, x.slot).cmp(&(b, y.key_index, y.slot)));
+    all.into_iter().map(|(_, a)| a).collect()
 }
 
 fn load_call_file(dir: &Path, key: &str) -> Option<CallFile> {
@@ -484,22 +659,25 @@ fn plan_call(store: &RunStore, req: &LlmRequest) -> Planned {
                 kind,
                 repo: repo.clone(),
                 files: files.clone(),
+                owner: CallOwner::of(req),
                 entries: BTreeMap::new(),
             })
         });
         // The idx-th ask is answered by the idx-th good reply, in the order they were stored.
         let file_kind = file.kind;
-        let good_slot = file
-            .entries
-            .iter()
-            .filter(|(_, e)| entry_replays(e, file_kind) && e.response.is_some())
-            .map(|(slot, _)| *slot)
-            .nth(idx);
+        // A rerun keeps the model work as the saved run made it: every stored reply is the answer,
+        // whatever the stage made of it (a reply the stage turned down is turned down again, the
+        // way it was). Only a call that never got a reply is missing. A resume asks those again.
+        let rerun = store.rerun_misses().is_some();
+        let good_slot = replayable_slots(file, rerun).into_iter().nth(idx);
         let good = good_slot.and_then(|slot| {
             // A refused reply the current parser accepts is a good reply from here on: stored as
             // one, so the run's accounting (a later set-aside, the counts) agrees with the replay.
+            // A rerun changes nothing it stored.
             let entry = file.entries.get_mut(&slot)?;
-            if entry.status == EntryStatus::Unusable && !replays_on_resume(entry.status, file_kind)
+            if !rerun
+                && entry.status == EntryStatus::Unusable
+                && !replays_on_resume(entry.status, file_kind)
             {
                 entry.status = EntryStatus::Done;
                 entry.reason = None;
@@ -521,6 +699,12 @@ fn plan_call(store: &RunStore, req: &LlmRequest) -> Planned {
                 Planned::Replay(Box::new(replay))
             }
             None => {
+                // A rerun answers from the store alone: a missing reply is recorded by name
+                // and the call fails before anything is stored or started.
+                if let Some(misses) = store.rerun_misses() {
+                    misses.record(describe_missing(kind, &repo, &files));
+                    return Planned::Missing;
+                }
                 // A fresh call is stored in the next free slot of the file, never over an
                 // existing entry (a good one at a later slot must stay).
                 let next = st
@@ -537,6 +721,7 @@ fn plan_call(store: &RunStore, req: &LlmRequest) -> Planned {
                     kind,
                     repo,
                     files,
+                    owner: CallOwner::of(req),
                 })
             }
         }
@@ -551,6 +736,15 @@ fn plan_call(store: &RunStore, req: &LlmRequest) -> Planned {
 /// position among this attempt's asks, the same test of a stored reply, with nothing recorded.
 /// A spend limit asks this before admitting a call, because a replay costs nothing and refusing
 /// it would drop a reply the run already paid for.
+/// Whether a fresh journal over the run folder `dir` would answer `req` from a stored reply, so
+/// sending it would be no call: what [`JournalLlm::replays`] says for the first occurrence of the
+/// request, read from the folder alone.
+pub(crate) fn stored_would_replay(dir: &Path, req: &LlmRequest) -> bool {
+    let req = camerata_llm::model_input::guarded(req);
+    load_call_file(dir, &request_key(&req))
+        .is_some_and(|file| !replayable_slots(&file, false).is_empty())
+}
+
 fn would_replay(store: &RunStore, req: &LlmRequest) -> bool {
     let req = camerata_llm::model_input::guarded(req);
     let key = request_key(&req);
@@ -565,15 +759,12 @@ fn would_replay(store: &RunStore, req: &LlmRequest) -> bool {
             kind,
             repo: repo.clone(),
             files: files.clone(),
+            owner: CallOwner::of(&req),
             entries: BTreeMap::new(),
         })
     });
-    let file_kind = file.kind;
-    file.entries
-        .values()
-        .filter(|e| entry_replays(e, file_kind) && e.response.is_some())
-        .nth(idx)
-        .is_some()
+    let rerun = store.rerun_misses().is_some();
+    replayable_slots(file, rerun).get(idx).is_some()
 }
 
 impl FreshCall {
@@ -602,6 +793,7 @@ fn record_entry(store: &RunStore, call: &FreshCall, entry: CallEntry) {
             kind: call.kind,
             repo: call.repo.clone(),
             files: call.files.clone(),
+            owner: call.owner,
             entries: BTreeMap::new(),
         });
     file.entries
@@ -612,6 +804,10 @@ fn record_entry(store: &RunStore, call: &FreshCall, entry: CallEntry) {
 }
 
 fn after_call(store: &RunStore, call: FreshCall, result: &anyhow::Result<LlmResponse>) {
+    if result.is_ok() {
+        // The provider itself answered this one (a replay never comes here).
+        store.note_provider_answer();
+    }
     let entry = match result {
         Ok(resp) => CallEntry {
             attempt: 0,
@@ -691,6 +887,10 @@ const MAX_REASON_CHARS: usize = 1_500;
 /// key) instead of paying for the whole reply again. A reply that was already unusable keeps
 /// its status and gains the reason after the one it has. No reply is touched except that one.
 pub(crate) fn reject_reply(store: &RunStore, request_key: &str, reason: &str, whole: bool) {
+    // A rerun keeps the saved run's replies exactly as they are stored.
+    if store.rerun_misses().is_some() {
+        return;
+    }
     let reason = crate::failure::scrub_message(reason, MAX_REASON_CHARS);
     let dir = store.dir().to_path_buf();
     let mut st = store.lock_state();
@@ -737,6 +937,7 @@ impl LlmPort for JournalLlm<'_> {
         let req = camerata_llm::model_input::guarded_owned(req);
         match plan_call(&self.store, &req) {
             Planned::Replay(resp) => Ok(*resp),
+            Planned::Missing => Err(missing_reply_error()),
             Planned::Fresh(call) => {
                 let result = self.inner.complete(req).await;
                 after_call(&self.store, call, &result);
@@ -757,6 +958,7 @@ impl LlmPort for JournalLlm<'_> {
                 on_delta(&resp.text);
                 Ok(*resp)
             }
+            Planned::Missing => Err(missing_reply_error()),
             Planned::Fresh(call) => {
                 let result = self.inner.complete_streaming(req, on_delta).await;
                 after_call(&self.store, call, &result);
@@ -793,6 +995,7 @@ impl LlmPort for JournalRealtime {
         let req = camerata_llm::model_input::guarded_owned(req);
         match plan_call(&self.store, &req) {
             Planned::Replay(resp) => Ok(*resp),
+            Planned::Missing => Err(missing_reply_error()),
             Planned::Fresh(call) => {
                 let result = self.inner.realtime().complete(req).await;
                 after_call(&self.store, call, &result);
@@ -813,6 +1016,7 @@ impl LlmPort for JournalRealtime {
                 on_delta(&resp.text);
                 Ok(*resp)
             }
+            Planned::Missing => Err(missing_reply_error()),
             Planned::Fresh(call) => {
                 let result = self
                     .inner
@@ -846,6 +1050,10 @@ struct StoredRow {
     response: Option<StoredResponse>,
     error: Option<String>,
     billed: Option<StoredResponse>,
+    /// A row a gone batch owed ([`StoredRow::owed_by_gone`]): it never ran and nothing was
+    /// fetched for it. Only ever built in memory, when a chain is read; never stored.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    gone: bool,
 }
 
 impl StoredRow {
@@ -855,6 +1063,19 @@ impl StoredRow {
             response: row.response.as_ref().map(StoredResponse::of),
             error: row.error.clone(),
             billed: row.billed.as_ref().map(StoredResponse::of),
+            gone: false,
+        }
+    }
+
+    /// The row a batch the provider no longer has owed for `custom_id`: no reply, nothing
+    /// billed, and sent again on a resume ([`StoredRow::needs_resend`]).
+    fn owed_by_gone(custom_id: &str) -> Self {
+        Self {
+            custom_id: custom_id.to_string(),
+            response: None,
+            error: Some(GONE_ROW_ERROR.to_string()),
+            billed: None,
+            gone: true,
         }
     }
 
@@ -880,10 +1101,300 @@ struct BatchFile {
     /// The fetched results, once there are some.
     #[serde(default)]
     rows: Option<Vec<StoredRow>>,
+    /// The batch a later attempt sent for this one's rows that were refused for
+    /// billing (no reply, nothing billed): its file's `(key, n)`. That batch is an ordinary batch file
+    /// and may carry a follow-up of its own, so the files form a chain from the batch the stage
+    /// first submitted. The chain is read as ONE set of rows ([`merged_rows`]).
+    #[serde(default)]
+    follow: Option<(String, usize)>,
+    /// What the provider answered when it no longer had this batch, before its rows were fetched
+    /// (its results expired, or it is gone: [`batch_answer_is_gone`]). Such a batch is never
+    /// polled, fetched or handed back again: its rows are owed ([`StoredRow::owed_by_gone`]), and
+    /// the next submit of its items sends them once, as a batch chained to this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gone: Option<String>,
+    /// The provider's `processing_status` at the last poll this run recorded (`in_progress`,
+    /// `canceling`, `ended`), so the Run figures panel can say a batch is still processing.
+    /// Written only when it changes. Operator-only; never exported. `None` before the first
+    /// poll, and on a file written before this existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_status: Option<String>,
+}
+
+/// The error of a row a gone batch owed, should one ever reach a caller (a later batch left it
+/// out). The stage reads it as a failed row and asks for the item again.
+const GONE_ROW_ERROR: &str =
+    "the batch this request was sent in no longer exists at the provider, so it has no result";
+
+/// Why a batch that ended with every request expired or canceled, and whose results could not be
+/// fetched, is read as gone.
+const ENDED_WITHOUT_RESULTS: &str = "the batch ended with every request expired or canceled \
+     and its results could not be fetched";
+
+/// The provider no longer has a batch: the journal's answer for a batch it recorded as gone, and
+/// the context of a fetch that failed for a batch that ended without results. The stage reads it
+/// as gone (`stage_batch::batch_is_gone`), so its gone-batch recovery runs.
+#[derive(Debug)]
+pub(crate) struct BatchGone {
+    /// What the provider answered when the batch was found gone.
+    pub(crate) answer: String,
+}
+
+impl std::fmt::Display for BatchGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.answer)
+    }
+}
+
+impl std::error::Error for BatchGone {}
+
+/// Whether the provider's answer `e` for a poll or fetch says the batch is gone for good (not
+/// found or expired). The stage's own reading, so the journal and the stage agree.
+fn batch_answer_is_gone(e: &anyhow::Error) -> bool {
+    crate::ai_audit::stage_batch::batch_is_gone(e)
+}
+
+/// Whether a poll status says the batch ended and produced nothing: no request succeeded or
+/// errored, and at least one expired or was canceled. Nothing in it ran or was billed.
+fn ended_without_results(status: &BatchStatus) -> bool {
+    let c = &status.request_counts;
+    status.processing_status == "ended"
+        && c.succeeded == 0
+        && c.errored == 0
+        && c.processing == 0
+        && c.expired + c.canceled > 0
+}
+
+impl StoredRow {
+    /// Whether the row is sent again on a resume: only a row the account refused for billing
+    /// (the class that stops a run, [`FailureClass::AuthOrBilling`]) with no reply and nothing
+    /// billed. Such a row never ran, and the stage did not send it again in its attempt.
+    ///
+    /// Every other row stays as it was stored and is replayed as before: a reply is `Done`
+    /// ([`replays_on_resume`]); a refusal or any other error was already dealt with by the
+    /// stage in that attempt (it resent the item as a batch of its own, which is stored under
+    /// its own hash and found by the stage on the resume), and sending it from here too would
+    /// pay for it twice or duplicate a batch that may be running. What a row was billed stays in
+    /// the stored spend ([`stored_spend`]).
+    ///
+    /// One more kind of row never ran: a row of a batch that was CANCELED (the operator's stop,
+    /// #583, or a cancel at the provider) or that EXPIRED first, which the provider answers as
+    /// `canceled` or `expired`, nothing billed ([`camerata_llm::failure::is_unrun_batch_row`]).
+    /// The stage never sends such a row again while the run lives (that would be billed once then
+    /// and once more here); without this a resume would answer the item from that batch for ever
+    /// and the run could never complete.
+    ///
+    /// A row a gone batch owed is sent again too ([`StoredRow::owed_by_gone`]): it never ran, and
+    /// nothing can ever be fetched for it.
+    fn needs_resend(&self) -> bool {
+        self.gone
+            || (self.response.is_none()
+                && self.billed.is_none()
+                && self.error.as_deref().is_some_and(|e| {
+                    camerata_llm::failure::is_unrun_batch_row(e)
+                        || camerata_llm::failure::classify_text(e).0 == FailureClass::AuthOrBilling
+                }))
+    }
+}
+
+/// The files of a batch and of every batch sent after it for its failed rows, oldest first.
+fn batch_chain(dir: &Path, key: &str, n: usize) -> Vec<(String, usize, BatchFile)> {
+    let mut chain = Vec::new();
+    let mut next = Some((key.to_string(), n));
+    while let Some((k, i)) = next {
+        let Some(file) = read_json::<BatchFile>(&batch_path(dir, &k, i)) else {
+            break;
+        };
+        // A chain is as long as a run has resumes; the bound only stops a damaged loop.
+        if chain.len() >= 1_000 {
+            break;
+        }
+        next = file.follow.clone();
+        chain.push((k, i, file));
+    }
+    chain
+}
+
+/// Every `(key, n)` some stored batch file links to as its follow-up.
+fn follow_targets(dir: &Path) -> std::collections::HashSet<(String, usize)> {
+    std::fs::read_dir(dir.join("batches"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| read_json::<BatchFile>(&e.path()))
+        .filter_map(|f| f.follow)
+        .collect()
+}
+
+/// The rows a batch file answers for: its fetched rows, or for a gone batch the rows it owed
+/// ([`StoredRow::owed_by_gone`]). `None` for a batch not fetched and not gone.
+fn file_rows(file: &BatchFile) -> Option<Vec<StoredRow>> {
+    match (&file.rows, &file.gone) {
+        (Some(rows), _) => Some(rows.clone()),
+        (None, Some(_)) => Some(
+            file.custom_ids
+                .iter()
+                .map(|c| StoredRow::owed_by_gone(c))
+                .collect(),
+        ),
+        (None, None) => None,
+    }
+}
+
+/// The rows of a chain as one set, in the order of the first batch: a row that is not to be sent
+/// again ([`StoredRow::needs_resend`]) wins over the rows after it, and an item with none carries
+/// its latest row. A gone batch counts as the rows it owed ([`file_rows`]). `None` when the first
+/// batch has no fetched rows and is not gone.
+fn merged_rows(chain: &[(String, usize, BatchFile)]) -> Option<Vec<StoredRow>> {
+    let mut merged = file_rows(&chain.first()?.2)?;
+    for (_, _, file) in &chain[1..] {
+        for row in file_rows(file).iter().flatten() {
+            match merged.iter_mut().find(|m| m.custom_id == row.custom_id) {
+                Some(m) if m.needs_resend() => *m = row.clone(),
+                Some(_) => {}
+                None => merged.push(row.clone()),
+            }
+        }
+    }
+    Some(merged)
+}
+
+/// `chain` with every stored answer an older build left for its rows linked onto it (#583).
+/// Before this build the stage sent a canceled or expired row again in the same process,
+/// as a batch of its own stored under its own hash and linked to nothing, so a run folder it wrote
+/// can hold both the row and its later reply. This build resends such a row on a resume
+/// ([`StoredRow::needs_resend`]); without this the resume would pay for it twice, and a store-only
+/// rerun or recheck (which sends nothing) would miss the reply the folder holds.
+///
+/// A stored batch is adopted only when it is provably a batch of these very requests: it was
+/// fetched, nothing links to it, every one of its custom ids is among `items`, and the hash of
+/// those items in its order is its key (the same content, not only the same ids). It must answer
+/// at least one row the chain would send again. It is linked as the chain's follow-up, so a fetch
+/// of the chain reads its rows ([`merged_rows`]) and it has one owner from then on.
+fn adopt_earlier_answers(
+    dir: &Path,
+    mut chain: Vec<(String, usize, BatchFile)>,
+    key: &str,
+    n: usize,
+    items: &[BatchItem],
+) -> Vec<(String, usize, BatchFile)> {
+    // Bounded: each pass links one more stored file or stops.
+    for _ in 0..1_000 {
+        let Some((tail_key, tail_n, tail)) = chain.last() else {
+            return chain;
+        };
+        // A tail still running is handed back as it is; nothing is adopted ahead of it.
+        if tail.rows.is_none() && tail.gone.is_none() {
+            return chain;
+        }
+        let Some(merged) = merged_rows(&chain) else {
+            return chain;
+        };
+        let resend: std::collections::HashSet<&str> = merged
+            .iter()
+            .filter(|r| r.needs_resend())
+            .map(|r| r.custom_id.as_str())
+            .collect();
+        if resend.is_empty() {
+            return chain;
+        }
+        let linked = follow_targets(dir);
+        let in_chain = |k: &str, i: usize| chain.iter().any(|(ck, ci, _)| ck == k && *ci == i);
+        let found = std::fs::read_dir(dir.join("batches"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|e| read_json::<BatchFile>(&e.path()))
+            .filter(|f| {
+                f.rows.is_some()
+                    && !in_chain(&f.key, f.n)
+                    && !linked.contains(&(f.key.clone(), f.n))
+                    && answers_some(f, &resend)
+                    && is_batch_of(f, items)
+            })
+            .min_by(|a, b| (&a.submitted_at, &a.key, a.n).cmp(&(&b.submitted_at, &b.key, b.n)));
+        let Some(found) = found else {
+            return chain;
+        };
+        let mut relinked = tail.clone();
+        relinked.follow = Some((found.key.clone(), found.n));
+        let Ok(bytes) = serde_json::to_vec(&relinked) else {
+            return chain;
+        };
+        if write_atomic(&batch_path(dir, tail_key, *tail_n), &bytes).is_err() {
+            return chain;
+        }
+        chain = batch_chain(dir, key, n);
+    }
+    chain
+}
+
+/// Whether `file` holds a paid answer (a reply, or a refusal that was billed) for one of `resend`:
+/// what sending the row again would pay for twice.
+fn answers_some(file: &BatchFile, resend: &std::collections::HashSet<&str>) -> bool {
+    file.rows.iter().flatten().any(|r| {
+        resend.contains(r.custom_id.as_str()) && (r.response.is_some() || r.billed.is_some())
+    })
+}
+
+/// Whether `file` is a batch of requests from `items`: each of its custom ids is one of them, and
+/// those items, in its order, hash to its key.
+fn is_batch_of(file: &BatchFile, items: &[BatchItem]) -> bool {
+    let picked: Option<Vec<BatchItem>> = file
+        .custom_ids
+        .iter()
+        .map(|c| items.iter().find(|i| &i.custom_id == c).cloned())
+        .collect();
+    picked.is_some_and(|p| !p.is_empty() && hash_items(&p) == file.key)
+}
+
+fn hash_items(items: &[BatchItem]) -> String {
+    let mut h = Sha256::new();
+    h.update(serde_json::to_vec(items).unwrap_or_default());
+    hex(&h.finalize())
 }
 
 fn batch_path(dir: &Path, key: &str, n: usize) -> std::path::PathBuf {
     dir.join("batches").join(format!("{key}-{n}.json"))
+}
+
+/// Every batch the run in `dir` submitted, by id, with where it stands: ended once its results
+/// were read, once the provider said it no longer has it (gone: nothing more will come), or when
+/// the last recorded poll said so; processing when that poll said the provider was still at it;
+/// else submitted. Ids only leave this module for the Run figures count, which never shows them.
+pub(crate) fn stored_batch_states(
+    dir: &Path,
+) -> Vec<(String, camerata_api_types::run_figures::BatchState)> {
+    use camerata_api_types::run_figures::BatchState;
+    let Ok(entries) = std::fs::read_dir(dir.join("batches")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, BatchState)> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| read_json::<BatchFile>(&e.path()))
+        .map(|file| {
+            let state = if file.rows.is_some() || file.gone.is_some() {
+                BatchState::Ended
+            } else {
+                file.last_status
+                    .as_deref()
+                    .map_or(BatchState::Submitted, BatchState::from_provider)
+            };
+            (file.batch_id, state)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Where a batch id is stored: its own file `(key, n)`, and the first batch of its chain `view`,
+/// whose rows the caller of `fetch` gets (the same file for a batch that was never resent).
+#[derive(Debug, Clone)]
+struct Slot {
+    key: String,
+    n: usize,
+    view: (String, usize),
 }
 
 /// The batch calls of a run, stored. A batch already submitted is never submitted again: its id is
@@ -893,8 +1404,11 @@ pub struct JournalBatchApi {
     inner: Arc<dyn BatchApi>,
     store: Arc<RunStore>,
     realtime: JournalRealtime,
-    /// Batch id -> (key, n), for the batches this attempt submitted or found.
-    by_id: std::sync::Mutex<HashMap<String, (String, usize)>>,
+    /// Batch id -> where it is stored, for the batches this attempt submitted or found.
+    by_id: std::sync::Mutex<HashMap<String, Slot>>,
+    /// The batches whose last poll in this attempt said they ended without results
+    /// ([`ended_without_results`]).
+    ended_empty: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl JournalBatchApi {
@@ -907,12 +1421,20 @@ impl JournalBatchApi {
             inner,
             store,
             by_id: Default::default(),
+            ended_empty: Default::default(),
         }
     }
 
-    fn remember(&self, batch_id: &str, key: &str, n: usize) {
+    fn remember(&self, batch_id: &str, key: &str, n: usize, view: (&str, usize)) {
         if let Ok(mut map) = self.by_id.lock() {
-            map.insert(batch_id.to_string(), (key.to_string(), n));
+            map.insert(
+                batch_id.to_string(),
+                Slot {
+                    key: key.to_string(),
+                    n,
+                    view: (view.0.to_string(), view.1),
+                },
+            );
         }
     }
 }
@@ -933,9 +1455,7 @@ impl BatchApi for JournalBatchApi {
 
     async fn submit(&self, items: Vec<BatchItem>) -> anyhow::Result<String> {
         require_seed(&self.store)?;
-        let mut h = Sha256::new();
-        h.update(serde_json::to_vec(&items).unwrap_or_default());
-        let key = hex(&h.finalize());
+        let key = hash_items(&items);
         let n = {
             let mut st = self.store.lock_state();
             let n = st.submitted.entry(key.clone()).or_insert(0);
@@ -944,13 +1464,99 @@ impl BatchApi for JournalBatchApi {
             this
         };
         let dir = self.store.dir().to_path_buf();
-        if let Some(stored) = read_json::<BatchFile>(&batch_path(&dir, &key, n)) {
-            // Submitted before, perhaps finished and already billed: never submit it again.
-            self.remember(&stored.batch_id, &key, n);
-            return Ok(stored.batch_id);
+        let chain = adopt_earlier_answers(&dir, batch_chain(&dir, &key, n), &key, n, &items);
+        if let Some((tail_key, tail_n, tail)) = chain.last() {
+            if tail.rows.is_none() && tail.gone.is_none() {
+                // Submitted before and not fetched (the batch itself, or the one sent for its
+                // failed rows): it may be running or finished and billed. Never submit it again.
+                // A batch the provider said it no longer has is not handed back: nothing can be
+                // fetched from it, and the rows it owed are sent again below.
+                self.remember(&tail.batch_id, tail_key, *tail_n, (key.as_str(), n));
+                return Ok(tail.batch_id.clone());
+            }
+            let merged = merged_rows(&chain).unwrap_or_default();
+            let again: Vec<BatchItem> = items
+                .iter()
+                .filter(|i| {
+                    merged
+                        .iter()
+                        .find(|r| r.custom_id == i.custom_id)
+                        .is_some_and(StoredRow::needs_resend)
+                })
+                .cloned()
+                .collect();
+            if again.is_empty() {
+                // No row is to be sent again: the stored rows answer it, nothing is sent. The id
+                // handed back is the first batch of the chain that was fetched (the first batch
+                // itself, unless it is gone), so a poll and fetch of it read the stored rows.
+                let (k, i, answered) = chain
+                    .iter()
+                    .find(|(_, _, f)| f.rows.is_some())
+                    .unwrap_or(&chain[0]);
+                self.remember(&answered.batch_id, k, *i, (key.as_str(), n));
+                return Ok(answered.batch_id.clone());
+            }
+            // Some rows were refused for billing: only those go out again, as a new batch stored
+            // like any other and chained to this one. A row the batch left out is not one of them:
+            // the stage retries a missing item itself, as a batch of its own that is stored under
+            // its own hash. The caller gets the new id, and its fetch returns the stored rows with
+            // the new rows.
+            let key2 = hash_items(&again);
+            let linked_from_elsewhere = follow_targets(&dir);
+            let mut link_to = None;
+            let mut n2 = 0;
+            while let Some(file) = read_json::<BatchFile>(&batch_path(&dir, &key2, n2)) {
+                // A batch of these very items that was submitted and never linked or fetched (a
+                // kill between its record and the link, or the stage's own batch of them) may be
+                // running and billed: adopt it, never submit the items twice. A batch another
+                // file already links to is that chain's, and is never adopted by a second one:
+                // a follow link has one owner, so a fetch of its id after a restart reads one
+                // chain (#356). A gone batch has nothing to adopt.
+                if file.rows.is_none()
+                    && file.gone.is_none()
+                    && !chain.iter().any(|(k, i, _)| *k == key2 && *i == n2)
+                    && !linked_from_elsewhere.contains(&(key2.clone(), n2))
+                {
+                    link_to = Some(file.batch_id.clone());
+                    break;
+                }
+                n2 += 1;
+            }
+            let batch_id = match link_to {
+                Some(id) => id,
+                None => {
+                    let custom_ids = again.iter().map(|i| i.custom_id.clone()).collect();
+                    let batch_id = self.inner.submit(again).await?;
+                    self.store.note_provider_answer();
+                    let record = BatchFile {
+                        key: key2.clone(),
+                        n: n2,
+                        batch_id: batch_id.clone(),
+                        submitted_at: now(),
+                        attempt: self.store.record().attempt,
+                        custom_ids,
+                        rows: None,
+                        follow: None,
+                        gone: None,
+                        last_status: None,
+                    };
+                    if let Ok(bytes) = serde_json::to_vec(&record) {
+                        let _ = write_atomic(&batch_path(&dir, &key2, n2), &bytes);
+                    }
+                    batch_id
+                }
+            };
+            let mut linked = tail.clone();
+            linked.follow = Some((key2.clone(), n2));
+            if let Ok(bytes) = serde_json::to_vec(&linked) {
+                let _ = write_atomic(&batch_path(&dir, tail_key, *tail_n), &bytes);
+            }
+            self.remember(&batch_id, &key2, n2, (key.as_str(), n));
+            return Ok(batch_id);
         }
         let custom_ids = items.iter().map(|i| i.custom_id.clone()).collect();
         let batch_id = self.inner.submit(items).await?;
+        self.store.note_provider_answer();
         let record = BatchFile {
             key: key.clone(),
             n,
@@ -959,11 +1565,14 @@ impl BatchApi for JournalBatchApi {
             attempt: self.store.record().attempt,
             custom_ids,
             rows: None,
+            follow: None,
+            gone: None,
+            last_status: None,
         };
         if let Ok(bytes) = serde_json::to_vec(&record) {
             let _ = write_atomic(&batch_path(&dir, &key, n), &bytes);
         }
-        self.remember(&batch_id, &key, n);
+        self.remember(&batch_id, &key, n, (key.as_str(), n));
         Ok(batch_id)
     }
 
@@ -976,7 +1585,30 @@ impl BatchApi for JournalBatchApi {
                 request_counts: BatchRequestCounts::default(),
             });
         }
-        self.inner.poll(batch_id).await
+        if let Some(answer) = self.gone_answer(batch_id) {
+            return Err(anyhow::Error::new(BatchGone { answer }));
+        }
+        match self.inner.poll(batch_id).await {
+            Ok(status) => {
+                // The provider itself answered (#582): a replay never comes here.
+                self.store.note_provider_answer();
+                self.note_status(batch_id, &status.processing_status);
+                if let Ok(mut ended) = self.ended_empty.lock() {
+                    if ended_without_results(&status) {
+                        ended.insert(batch_id.to_string());
+                    } else {
+                        ended.remove(batch_id);
+                    }
+                }
+                Ok(status)
+            }
+            Err(e) => {
+                if batch_answer_is_gone(&e) {
+                    self.mark_gone(batch_id, &e);
+                }
+                Err(e)
+            }
+        }
     }
 
     async fn cancel_batch(&self, batch_id: &str) -> anyhow::Result<()> {
@@ -987,29 +1619,168 @@ impl BatchApi for JournalBatchApi {
         if let Some(rows) = self.stored_rows(batch_id) {
             return Ok(rows.iter().map(StoredRow::replayed).collect());
         }
-        let rows = self.inner.fetch(batch_id, ttl).await?;
-        let found = self
-            .by_id
-            .lock()
-            .ok()
-            .and_then(|m| m.get(batch_id).cloned());
-        if let Some((key, n)) = found {
-            let dir = self.store.dir().to_path_buf();
-            if let Some(mut stored) = read_json::<BatchFile>(&batch_path(&dir, &key, n)) {
-                stored.rows = Some(rows.iter().map(StoredRow::of).collect());
-                if let Ok(bytes) = serde_json::to_vec(&stored) {
-                    let _ = write_atomic(&batch_path(&dir, &key, n), &bytes);
+        if let Some(answer) = self.gone_answer(batch_id) {
+            return Err(anyhow::Error::new(BatchGone { answer }));
+        }
+        let rows = match self.inner.fetch(batch_id, ttl).await {
+            Ok(rows) => rows,
+            Err(e) if batch_answer_is_gone(&e) => {
+                self.mark_gone(batch_id, &e);
+                return Err(e);
+            }
+            Err(e) => {
+                let ended_empty = self
+                    .ended_empty
+                    .lock()
+                    .is_ok_and(|ended| ended.contains(batch_id));
+                if !ended_empty {
+                    return Err(e);
                 }
+                // The batch ended with nothing run (every request expired or was canceled) and
+                // its results cannot be fetched: nothing will ever come from it, and nothing in
+                // it was billed. It is gone, so the stage's recovery sends its items once more.
+                let e = e.context(BatchGone {
+                    answer: ENDED_WITHOUT_RESULTS.to_string(),
+                });
+                self.mark_gone(batch_id, &e);
+                return Err(e);
+            }
+        };
+        // The provider itself answered (#582): a replay never comes here.
+        self.store.note_provider_answer();
+        let found = self.slot_of(batch_id);
+        let Some(slot) = found else {
+            return Ok(rows);
+        };
+        let dir = self.store.dir().to_path_buf();
+        if let Some(mut stored) = read_json::<BatchFile>(&batch_path(&dir, &slot.key, slot.n)) {
+            stored.rows = Some(rows.iter().map(StoredRow::of).collect());
+            if let Ok(bytes) = serde_json::to_vec(&stored) {
+                let _ = write_atomic(&batch_path(&dir, &slot.key, slot.n), &bytes);
             }
         }
-        Ok(rows)
+        if (slot.key.as_str(), slot.n) == (slot.view.0.as_str(), slot.view.1) {
+            return Ok(rows);
+        }
+        // A batch sent for the failed rows of an earlier one: the caller submitted the whole set
+        // and gets the whole set. The new rows are live (this attempt paid for them); the rows
+        // answered by the store are replayed.
+        let chain = batch_chain(&dir, &slot.view.0, slot.view.1);
+        let Some(merged) = merged_rows(&chain) else {
+            return Ok(rows);
+        };
+        Ok(merged
+            .iter()
+            .map(|m| {
+                rows.iter()
+                    .find(|r| r.custom_id == m.custom_id)
+                    .cloned()
+                    .unwrap_or_else(|| m.replayed())
+            })
+            .collect())
     }
 }
 
 impl JournalBatchApi {
+    /// Where `batch_id` is stored. This attempt's submits are remembered; an id from an earlier
+    /// process (a stage polls and fetches the batches it left running by id, without a submit) is
+    /// found in the stored batch files, with the first batch of its chain as the view, so its
+    /// fetch still returns the stored good rows with the new ones.
+    fn slot_of(&self, batch_id: &str) -> Option<Slot> {
+        if let Some(slot) = self.by_id.lock().ok()?.get(batch_id).cloned() {
+            return Some(slot);
+        }
+        let dir = self.store.dir();
+        let files: Vec<BatchFile> = std::fs::read_dir(dir.join("batches"))
+            .ok()?
+            .filter_map(Result::ok)
+            .filter_map(|e| read_json::<BatchFile>(&e.path()))
+            .collect();
+        let own = files.iter().find(|f| f.batch_id == batch_id)?;
+        let mut view = (own.key.clone(), own.n);
+        // Walk back to the batch the stage first submitted (a bounded walk). A follow link has one
+        // owner (a submit never adopts a batch another file links to); a run saved before that
+        // rule can hold a batch linked from two files, and it is read with the one submitted
+        // first, then the lower `(key, n)`, so the same id reads the same chain every time.
+        for _ in 0..1_000 {
+            let before = files
+                .iter()
+                .filter(|f| f.follow.as_ref() == Some(&(view.0.clone(), view.1)))
+                .min_by(|a, b| (&a.submitted_at, &a.key, a.n).cmp(&(&b.submitted_at, &b.key, b.n)));
+            match before {
+                Some(before) => view = (before.key.clone(), before.n),
+                None => break,
+            }
+        }
+        let slot = Slot {
+            key: own.key.clone(),
+            n: own.n,
+            view,
+        };
+        self.remember(
+            batch_id,
+            &slot.key,
+            slot.n,
+            (slot.view.0.as_str(), slot.view.1),
+        );
+        Some(slot)
+    }
+
+    /// What the provider answered when it no longer had `batch_id`, if the journal recorded it as
+    /// gone before its rows were fetched.
+    fn gone_answer(&self, batch_id: &str) -> Option<String> {
+        let slot = self.slot_of(batch_id)?;
+        let file = read_json::<BatchFile>(&batch_path(self.store.dir(), &slot.key, slot.n))?;
+        if file.rows.is_some() {
+            return None;
+        }
+        file.gone
+    }
+
+    /// Keep the provider's word for where `batch_id` stands on its stored file, when it changed.
+    fn note_status(&self, batch_id: &str, processing_status: &str) {
+        let Some(slot) = self.slot_of(batch_id) else {
+            return;
+        };
+        let path = batch_path(self.store.dir(), &slot.key, slot.n);
+        let Some(mut stored) = read_json::<BatchFile>(&path) else {
+            return;
+        };
+        if stored.last_status.as_deref() == Some(processing_status) {
+            return;
+        }
+        stored.last_status = Some(processing_status.to_string());
+        if let Ok(bytes) = serde_json::to_vec(&stored) {
+            let _ = write_atomic(&path, &bytes);
+        }
+    }
+
+    /// Record `batch_id` as gone with the provider's answer `e`, so no later attempt polls,
+    /// fetches or hands it back again. A batch already fetched keeps its rows.
+    fn mark_gone(&self, batch_id: &str, e: &anyhow::Error) {
+        let Some(slot) = self.slot_of(batch_id) else {
+            return;
+        };
+        let path = batch_path(self.store.dir(), &slot.key, slot.n);
+        let Some(mut file) = read_json::<BatchFile>(&path) else {
+            return;
+        };
+        if file.rows.is_some() || file.gone.is_some() {
+            return;
+        }
+        file.gone = Some(format!("{e:#}"));
+        if let Ok(bytes) = serde_json::to_vec(&file) {
+            let _ = write_atomic(&path, &bytes);
+        }
+    }
+
+    /// The stored rows a fetch of `batch_id` answers: the batch is fetched and stored, and the
+    /// rows are those of its whole chain ([`merged_rows`]).
     fn stored_rows(&self, batch_id: &str) -> Option<Vec<StoredRow>> {
-        let (key, n) = self.by_id.lock().ok()?.get(batch_id).cloned()?;
-        read_json::<BatchFile>(&batch_path(self.store.dir(), &key, n))?.rows
+        let slot = self.slot_of(batch_id)?;
+        let dir = self.store.dir();
+        read_json::<BatchFile>(&batch_path(dir, &slot.key, slot.n))?.rows?;
+        merged_rows(&batch_chain(dir, &slot.view.0, slot.view.1))
     }
 }
 
@@ -1055,9 +1826,9 @@ fn all_call_files(store: &RunStore) -> Vec<CallFile> {
 /// pass that failed for a CONTENT reason (the reply parsed but held nothing usable) is the case:
 /// its replies are marked rejected. A scan pass names the files it did not review, so only the
 /// calls over those files are set aside; every other stage is set aside as a whole for the repo,
-/// with the failed part named as the reason. The fix and detail stages are NOT set aside here:
-/// each of their replies was marked at the point of rejection ([`reject_reply`]), with its
-/// reason, and a reply with an accepted entry in it stays good.
+/// with the failed part named as the reason. The fix and detail stages, and the clone judge, are
+/// NOT set aside here: each of their replies was marked at the point of rejection
+/// ([`reject_reply`]), with its reason, and a reply with an accepted entry in it stays good.
 pub(crate) fn quarantine_rejected(store: &RunStore, failures: &[FinishFailure]) {
     let rejected: Vec<&FinishFailure> = failures
         .iter()
@@ -1069,7 +1840,7 @@ pub(crate) fn quarantine_rejected(store: &RunStore, failures: &[FinishFailure]) 
     let dir = store.dir().to_path_buf();
     for mut file in all_call_files(store) {
         // A group reviewer reply that broke its schema was stored unusable when it came back, so
-        // it is asked again; the replies of the rule groups that were read are not set aside for
+        // it is asked again; the replies of the rules that were read are not set aside for
         // one that was not.
         if matches!(
             file.kind,
@@ -1078,7 +1849,12 @@ pub(crate) fn quarantine_rejected(store: &RunStore, failures: &[FinishFailure]) 
             continue;
         }
         let hit = rejected.iter().find(|f| {
-            PartKind::of_pass_name(&f.pass) == file.kind
+            // A stage that records each rejected reply itself keeps the replies that parsed, and
+            // its calls are never set aside by another stage's failure. (A file written before
+            // owners were recorded has none and keeps the blanket set-aside.)
+            !(file.kind == PartKind::Other
+                && (f.per_reply_rejections || file.owner == Some(CallOwner::CloneJudge)))
+                && PartKind::of_pass_name(&f.pass) == file.kind
                 && (f.repo.is_empty() || file.repo.is_empty() || f.repo == file.repo)
                 && (file.kind != PartKind::Scan
                     || f.files.is_empty()
@@ -1169,6 +1945,46 @@ pub(crate) fn stored_spend(dir: &Path) -> f64 {
                     all += paid.cost_usd.unwrap_or(0.0);
                 }
             }
+        }
+    }
+    all + stored_finder_spend(dir)
+}
+
+/// What the agent finder's stored pieces in `dir` cost: the finder keeps each finished piece (and
+/// its joints call) in its stage checkpoint (`checkpoints/finder_<repo>.jsonl`), never under
+/// `calls/`, and a resume replays every one of them onto the meter as resumed usage. So the
+/// stored figure holds them too, the last line of each key as the replay reads it, priced from
+/// its tokens when no cost was recorded, as the replay prices it. Other stages' checkpoint lines
+/// are not added: their replies are already under `calls/` or `batches/`.
+fn stored_finder_spend(dir: &Path) -> f64 {
+    let checkpoints = crate::checkpoint::checkpoint_dir_of(dir);
+    let Ok(entries) = std::fs::read_dir(&checkpoints) else {
+        return 0.0;
+    };
+    let mut all = 0.0f64;
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name
+            .strip_suffix(".jsonl")
+            .filter(|s| s.starts_with("finder_"))
+        else {
+            continue;
+        };
+        for line in crate::checkpoint::StageCheckpoint::new(&checkpoints, stem).absorbed() {
+            all += line.cost_usd.unwrap_or_else(|| {
+                crate::llm::usage_cost_usd(
+                    &line.model,
+                    &crate::llm::CallUsage {
+                        input: line.input_tokens,
+                        output: line.output_tokens,
+                        cache_read: line.cache_read_input_tokens,
+                        cache_creation: line.cache_creation_input_tokens,
+                        cache_creation_1h: None,
+                    },
+                    crate::llm::PriceBasis::realtime(),
+                )
+                .unwrap_or(0.0)
+            });
         }
     }
     all
@@ -1293,5 +2109,33 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         usd,
         stored_usd,
         basis,
+    }
+}
+
+#[cfg(test)]
+mod unrun_row_tests {
+    use super::StoredRow;
+
+    fn row(error: &str) -> StoredRow {
+        StoredRow {
+            custom_id: "acme-1".to_string(),
+            response: None,
+            error: Some(error.to_string()),
+            billed: None,
+            gone: false,
+        }
+    }
+
+    #[test]
+    fn a_canceled_or_an_expired_row_is_sent_again_on_the_resume_and_nothing_else_is() {
+        assert!(row("canceled").needs_resend());
+        assert!(
+            row("expired").needs_resend(),
+            "an expired batch never ran the row"
+        );
+        assert!(row(" expired\n").needs_resend());
+        // The stage already dealt with any other failure in its attempt.
+        assert!(!row("overloaded_error: Overloaded").needs_resend());
+        assert!(!row("the row expired somewhere in its text").needs_resend());
     }
 }

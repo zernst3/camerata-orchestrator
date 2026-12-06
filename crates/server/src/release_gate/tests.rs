@@ -90,6 +90,7 @@ pub(crate) fn scan_report() -> ScanReport {
             started_at: "2026-10-21T00:00:00Z".to_string(),
             finished_at: "2026-10-21T00:05:00Z".to_string(),
             model_sessions: Vec::new(),
+            scanned_with: None,
         },
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
@@ -445,7 +446,8 @@ fn release_passes_a_clean_package_and_reports_sixteen_checks() {
             "reviewer decision on split rules",
             "one fix per row",
             "client text style",
-            "internal notes kept out"
+            "internal notes kept out",
+            "operator paths kept out"
         ]
     );
     assert_eq!(&z.bytes[0..2], b"PK");
@@ -464,7 +466,7 @@ fn the_readme_and_manifest_state_the_release_checks_that_ran() {
              reviewer decision on split-out problems, reviewer correction on flagged findings, \
              reviewer decision on critical and unsure findings, confidentiality marking, manifest, \
              provenance, unsynced reviewer changes, reviewer decision on split rules, one fix per \
-             row, client text style, internal notes kept out (all passed)"
+             row, client text style, internal notes kept out, operator paths kept out (all passed)"
         ),
         "{readme}"
     );
@@ -815,8 +817,23 @@ fn provenance_check_flags_a_readme_manifest_mismatch() {
         "control"
     );
 
-    let wrong_engine = readme.replace("Engine version: camerata ", "Engine version: camerata 9");
-    let problems = verify_readme_provenance(&wrong_engine, &manifest);
+    // The build lines (issue #341) replaced the `Engine version:` line: a README that names
+    // another build is caught, and so is a manifest whose `engine_version` (kept for old readers)
+    // names another build than its `package_built_with`.
+    assert!(readme.contains("Scanned with: not recorded\n"), "{readme}");
+    let wrong_build = readme.replace(
+        "Package built with: Camerata ",
+        "Package built with: Camerata 9",
+    );
+    assert_ne!(wrong_build, readme, "the tamper applies");
+    let problems = verify_readme_provenance(&wrong_build, &manifest);
+    assert!(
+        problems.iter().any(|q| q.location == "Scanned with"),
+        "{problems:?}"
+    );
+    let mut wrong_engine = manifest.clone();
+    wrong_engine["inspection"]["engine_version"] = json!("camerata 9.9.9");
+    let problems = verify_readme_provenance(&readme, &wrong_engine);
     assert!(
         problems.iter().any(|q| q.location == "Engine version"),
         "{problems:?}"
@@ -845,10 +862,10 @@ fn audit_zip_over_a_released_zip_is_clean() {
     );
     // WO9: 8 -> 9, and the client text style check makes 10. The merge check now reads the package's own json/decisions.json, so a standalone
     // audit of a zip runs it too. Item #1 adds the one-fix-per-row check: 11. The rewrite
-    // advisory's internal-notes check makes 12.
+    // advisory's internal-notes check makes 12; the operator-paths check makes 13.
     assert_eq!(
         report.checks.len(),
-        12,
+        13,
         "row parity needs the in-memory rows"
     );
 }
@@ -1132,6 +1149,7 @@ fn app_with_a_leaking_path(p: &Planted) -> (crate::AppState, String) {
     let mut report = scan_report();
     report.findings[0].path = format!("src/{}.rs", p.value);
     state.set_last_scan(project.id.clone(), report);
+    crate::export_rules::test_support::attach_bundled_rules(&state, &project.id);
     (state, project.id)
 }
 
@@ -1232,6 +1250,7 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
         })
         .expect("project exists");
     state.set_last_scan(project.id.clone(), scan_report());
+    crate::export_rules::test_support::attach_bundled_rules(&state, &project.id);
     let resp = crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(project.id),
@@ -1260,7 +1279,7 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
              flagged findings, reviewer decision on critical and unsure findings, \
              confidentiality marking, manifest, provenance, unsynced \
              reviewer changes, reviewer decision on split rules, one fix per row, client text \
-             style, internal notes kept out"
+             style, internal notes kept out, operator paths kept out"
         )
     );
 }
@@ -1472,6 +1491,7 @@ async fn both_export_routes_refuse_a_project_with_no_client_name() {
             .create("Acme", vec!["acme/portal".to_string()])
             .expect("project created");
         state.set_last_scan(project.id.clone(), scan_report());
+        crate::export_rules::test_support::attach_bundled_rules(&state, &project.id);
         let resp = if route == "pdf" {
             crate::export_audit_report(
                 axum::extract::State(state),
@@ -2202,3 +2222,8 @@ fn the_gate_catches_a_matrix_that_counts_a_problem_the_cover_does_not() {
         "{failure}"
     );
 }
+
+/// Issue #341, step B: the package states the build that scanned the inspection and the build
+/// that made the package.
+#[path = "scanned_with_tests.rs"]
+mod scanned_with;

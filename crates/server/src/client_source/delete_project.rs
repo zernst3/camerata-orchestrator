@@ -148,6 +148,7 @@ impl ProjectDeletionRecord {
                 PurgeOutcome::AlreadyAbsent => "already absent".to_string(),
                 PurgeOutcome::Planned => "planned".to_string(),
                 PurgeOutcome::Failed { error } => format!("FAILED: {error}"),
+                PurgeOutcome::Skipped { reason } => format!("skipped: {reason}"),
             };
             out.push_str(&format!(
                 "  [{}] {} ({}) {}\n",
@@ -357,7 +358,9 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         )
     })?;
     data_dir(state)?;
-    let cli_dir = state.storage_roots.cli_state_dir.clone();
+    // Every folder that may hold run state (issue 342): the one in use, the other default folder
+    // and the move's staging folder.
+    let cli_dirs = state.storage_roots.state_dirs();
 
     // A run of the project in flight (a scan, a governed run, a live saved run) refuses it all.
     if state.jobs.has_running_for_project(&project.id) || state.source_ops.scan_running(&project.id)
@@ -493,7 +496,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         }
     };
 
-    if let Some(cli) = &cli_dir {
+    for cli in &cli_dirs {
         // Per-checkout bookkeeping that is not already in a repo plan.
         let canon = |p: &Path| crate::onboard::finding_context::canonicalize_existing_prefix(p);
         let other_canon: Vec<PathBuf> = other_dirs.iter().map(|d| canon(d)).collect();
@@ -512,6 +515,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
             for (cat, name) in [
                 ("CLI scan cache", format!("{key}.cache.json")),
                 ("CLI ledger", format!("{key}.ledger.json")),
+                ("CLI saved report", format!("{key}.report.json")),
                 ("finder run file", format!("{key}.finder-run.json")),
                 ("run difference note", format!("{key}.run-difference.md")),
             ] {
@@ -527,6 +531,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
             for (cat, name) in [
                 ("CLI scan cache", format!("{stem}.cache.json")),
                 ("CLI ledger", format!("{stem}.ledger.json")),
+                ("CLI saved report", format!("{stem}.report.json")),
                 ("CLI folder list", format!("{stem}.repos.json")),
                 ("finder run file", format!("{stem}.finder-run.json")),
                 ("run difference note", format!("{stem}.run-difference.md")),

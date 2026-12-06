@@ -291,9 +291,10 @@ async fn cli_export_assembly_matches_the_server_product_export_path_byte_for_byt
 
     let report = fixture_report();
 
-    let (cli_stem, cli_zip) = build_product_export_bytes(&report.clone().seal(), None, CLIENT)
-        .await
-        .expect("the CLI's export assembly must succeed");
+    let (cli_stem, cli_zip) =
+        build_product_export_bytes(&report.clone().seal(), None, &Default::default(), CLIENT)
+            .await
+            .expect("the CLI's export assembly must succeed");
     let (server_stem, server_zip) = server_path_export(&report).await;
 
     assert_eq!(
@@ -401,5 +402,122 @@ fn assert_entry_bytes_eq(name: &str, left: &[u8], right: &[u8]) {
         right.len(),
         window(left),
         window(right),
+    );
+}
+
+/// #561: the sealed report `camerata inspect` saves in the run folder is the report's JSON. Read
+/// back and sealed again (as the app seals a stored report), it exports the very package the
+/// report in memory exports, the PDF included. The fixture's fix texts hold code spans (#391):
+/// the code runs the PDF sets are worked out from the report's fix text when the export is
+/// built, never stored, so nothing the renderer needs is lost on the way through the file.
+#[tokio::test]
+async fn a_saved_and_reloaded_report_exports_the_package_the_report_in_memory_exports() {
+    if !typst_on_path() {
+        eprintln!("skipping a_saved_and_reloaded_report_exports_the_package: typst not on PATH");
+        return;
+    }
+    let mut report = fixture_report();
+    report.findings[0].fix_specific = Some(
+        "Read the key with `std::env::var(\"API_KEY\")` and keep it out of `config.rs`.".into(),
+    );
+    report.findings[0].review.escalation_state =
+        camerata_api_types::review::EscalationState::Escalated;
+    report.findings[1].fix_specific = Some(
+        "Build the URL with ``format!(\"{}`x`\", base)`` and pass the secret in a header.".into(),
+    );
+    let in_memory = report.seal();
+    let saved = serde_json::to_vec(&in_memory).expect("the sealed report serializes");
+    let reloaded: ScanReport = serde_json::from_slice(&saved).expect("and reads back");
+
+    let (stem_a, zip_a) = build_product_export_bytes(&in_memory, None, &Default::default(), CLIENT)
+        .await
+        .expect("the report in memory exports");
+    let (stem_b, zip_b) =
+        build_product_export_bytes(&reloaded.seal(), None, &Default::default(), CLIENT)
+            .await
+            .expect("the reloaded report exports");
+    assert_eq!(stem_a, stem_b);
+    let (a, b) = (zip_entry_contents(&zip_a), zip_entry_contents(&zip_b));
+    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+    for (name, bytes) in &a {
+        assert_entry_bytes_eq(name, bytes, &b[name]);
+    }
+}
+
+/// How many rows the package's machine file `json/all-findings.json` carries as escalated.
+fn escalated_rows(zip: &[u8]) -> usize {
+    use std::io::Read;
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(zip.to_vec())).expect("must be a valid zip");
+    let mut file = archive
+        .by_name("json/all-findings.json")
+        .expect("the package carries json/all-findings.json");
+    let mut text = String::new();
+    file.read_to_string(&mut text).expect("read the file");
+    let rows: serde_json::Value = serde_json::from_str(&text).expect("the file is JSON");
+    rows.as_array()
+        .expect("an array of rows")
+        .iter()
+        .filter(|r| r["escalated"] == serde_json::Value::Bool(true))
+        .count()
+}
+
+/// The command line's export marks the escalation line again from the run's rules and settings
+/// before it builds the package, as the app's exports do. A saved line that left an uncited AI
+/// finding at high with a security reason below the line reads differently from the app's:
+/// here it is escalated in the client machine file.
+#[tokio::test]
+async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_is_escalated() {
+    use camerata_api_types::review::{
+        EscalationBudget, EscalationCandidate, EscalationLane, EscalationReason,
+    };
+    if !typst_on_path() {
+        eprintln!("skipping the_cli_export_marks_the_escalation_line_again: typst not on PATH");
+        return;
+    }
+    let mut report = fixture_report();
+    // An AI finding no rule grounds: a confidence, and a rule id the corpus does not hold.
+    report.findings[0].rule_id = "AI-UNGROUNDED-DEFECT-1".to_string();
+    report.findings[0].confidence = Some("high".to_string());
+    camerata_server::inspections::backfill_site_keys(&mut report.findings);
+    let mut tree = camerata_server::review_tree::build_tree(
+        &mut report.findings,
+        &mut [],
+        None,
+        &camerata_server::review_tree::ToolMap::builtin(),
+        "run-1",
+    );
+    tree.candidates = vec![EscalationCandidate {
+        key: report.findings[0].site_key.clone(),
+        node_id: "rule:AI-UNGROUNDED-DEFECT-1".to_string(),
+        reason: EscalationReason::UnauthenticatedReach,
+        severity: "high".to_string(),
+        stage2_severity: None,
+        stage2_rank: 1,
+        global_rank: 1,
+        slot: 1,
+        escalated: false,
+        over_budget_reason: None,
+        why: String::new(),
+        held: false,
+        lane: EscalationLane::Urgent,
+    }];
+    tree.budget = EscalationBudget::compute(0.0, 0, 0);
+    report.tree = Some(tree);
+    let corpus = camerata_rules::RuleSet::default();
+    // A budget of nothing: only a row held for a decision rises.
+    let review = camerata_api_types::project::ReviewSettings {
+        escalation_rate_per_kloc: 0.0,
+        escalation_floor: 0,
+        ..Default::default()
+    };
+    let (_stem, zip) =
+        build_product_export_bytes(&report.clone().seal(), Some(&corpus), &review, CLIENT)
+            .await
+            .expect("the export assembles");
+    assert_eq!(
+        escalated_rows(&zip),
+        1,
+        "the uncited AI row at high with a security reason is escalated in the client machine file"
     );
 }

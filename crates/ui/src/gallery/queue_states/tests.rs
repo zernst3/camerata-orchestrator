@@ -526,3 +526,55 @@ fn a_queue_with_no_paired_row_draws_no_possible_duplicate_button() {
     assert!(!html.contains("review-queue-dup-together"));
     assert!(!html.contains("Possible duplicates together"));
 }
+
+#[derive(Clone, PartialEq, Props)]
+struct DoubtQueueProps {
+    view: camerata_api_types::review_view::QueueView,
+}
+
+/// The real queue screen over `view`, every escalated row drawn.
+#[component]
+fn DoubtQueue(props: DoubtQueueProps) -> Element {
+    rsx! {
+        QueueScreen {
+            view: Some(props.view.clone()),
+            status: QueueStatus::Ready,
+            state: QueueState { shown: 10_000, ..QueueState::default() },
+            focus: PaneFocus::Cursor,
+            prompt: None,
+            undo: None,
+        }
+    }
+}
+
+#[test]
+fn the_queue_lists_rows_escalated_for_a_doubt_alone_last_under_the_possible_false_positive_term() {
+    use camerata_api_types::review::{EscalationLane, EscalationReason};
+    use camerata_ui_core::queue::{band_of, Band};
+    let mut view = dataset_base().queue(false, 0, 100);
+    let within: Vec<usize> = (0..view.escalated.len())
+        .filter(|&i| band_of(&view.escalated[i]) == Band::WithinBudget)
+        .collect();
+    for &i in &within[within.len() - 2..] {
+        let c = &mut view.escalated[i].candidate;
+        c.reason = EscalationReason::ConflictingVerdicts;
+        c.lane = EscalationLane::Doubt;
+    }
+    let html = crate::test_harness::render_props(DoubtQueue, DoubtQueueProps { view })
+        .replace(GLOBAL_CSS, "");
+    assert_eq!(count(&html, "queue-doubt-heading"), 1, "one heading");
+    assert_eq!(count(&html, "row-doubt"), 2, "each doubt row is drawn once");
+    let heading = html.find("queue-doubt-heading").unwrap();
+    assert!(
+        html[heading..]
+            .contains("Possible false positive</span> 2 escalated for a doubt, not a danger"),
+        "the heading reads the existing term and the count"
+    );
+    let after = &html[heading..];
+    assert_eq!(
+        count(after, "row-escalated"),
+        count(after, "row-escalated row-doubt"),
+        "every urgent row is drawn before the doubt list"
+    );
+    assert_eq!(count(after, "row-doubt"), 2);
+}

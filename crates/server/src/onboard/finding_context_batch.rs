@@ -2,7 +2,7 @@
 //! `POST /api/onboard/finding-context/batch` (`WORK_ORDER_REVIEW_SPEED.md` B.2 "Data", B.3).
 //!
 //! The detail pane asks for one finding (a batch of one) 150 ms after the cursor settles; the
-//! stacked group view will ask for a whole rule group. Both want the stored line plus three lines
+//! stacked group view will ask for a whole rule. Both want the stored line plus three lines
 //! either side, and neither may fetch a file per finding, so this takes up to
 //! [`MAX_BATCH_ITEMS`] `(repo, path, line, sha)` tuples and answers each one.
 //!

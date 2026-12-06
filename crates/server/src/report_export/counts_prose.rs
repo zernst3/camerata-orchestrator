@@ -101,6 +101,7 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
         ),
         is_are(c.rows.dependency),
     ));
+    s.push_str(&fix_headline_sentence(c));
     if !state.is_draft() && c.rows.ruled_out > 0 {
         let one = c.rows.ruled_out == 1;
         s.push_str(&format!(
@@ -110,6 +111,63 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
             if one { "it is" } else { "each is" },
             crate::xlsx_export::vocabulary::RULED_OUT,
         ));
+    }
+    s
+}
+
+/// The Fixes by severity as a phrase: `1 critical, 3 high and 2 medium`. Empty when there is no
+/// Fix.
+pub(crate) fn fix_severity_phrase(by: &super::counts::SeverityCounts) -> String {
+    let items: Vec<String> = [
+        ("critical", by.critical),
+        ("high", by.high),
+        ("medium", by.medium),
+        ("low", by.low),
+    ]
+    .iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(sev, count)| format!("{} {sev}", n(*count)))
+    .collect();
+    join_and(&items)
+}
+
+/// The Fixes the headline leaves out, in plain words: `1 Fix whose problems are all accepted as
+/// risk or covered by a waiver or a baseline record`. Empty when there are none.
+pub(crate) fn fix_not_counted_phrase(c: &ReportCounts) -> String {
+    match c.fixes.accepted {
+        0 => String::new(),
+        n_fixes => format!(
+            "{} whose problems are all accepted as risk or covered by a waiver or a baseline record",
+            noun(n_fixes, "Fix", "Fixes")
+        ),
+    }
+}
+
+/// The sentences that state the headline in Tasks (#690; in Fixes before, #626): the Tasks by
+/// severity, the Fixes they cover (those that wait for a decision included, as the Fix plan lists
+/// them), what a Task is, and the Fixes that are not counted because nothing is left to do in
+/// them. With nothing to do the last sentence says so on its own. Empty when there is no Fix.
+pub(crate) fn fix_headline_sentence(c: &ReportCounts) -> String {
+    use crate::xlsx_export::vocabulary as v;
+    let by = &c.tasks.by_severity;
+    let total = by.sum();
+    let mut s = String::new();
+    if total > 0 {
+        s.push_str(&format!(
+            " The work is {} ({}), covering {}. {}",
+            v::tasks_count(total),
+            fix_severity_phrase(by),
+            noun(c.fixes.to_do, "Fix", "Fixes"),
+            v::task_definition(),
+        ));
+    }
+    let apart = fix_not_counted_phrase(c);
+    if !apart.is_empty() {
+        if total > 0 {
+            s.push_str(&format!(" Not counted above: {apart}."));
+        } else {
+            s.push_str(&format!(" No Fix is left to do: {apart}."));
+        }
     }
     s
 }
@@ -199,9 +257,9 @@ pub(crate) fn next_steps(
     internal: bool,
 ) -> String {
     let (rescan_object, introduces) = if multi_repo {
-        ("repositories", "the codebases introduce")
+        ("repos", "the codebases introduce")
     } else {
-        ("repository", "the codebase introduces")
+        ("repo", "the codebase introduces")
     };
     let stated = states_decision_count(state, internal);
     let mut status = if !stated {
@@ -232,22 +290,54 @@ pub(crate) fn next_steps(
     )
 }
 
-/// The strip under the cover title: the problems by severity (they add up to the problems), the
-/// accepted ones and the dependency advisories.
+/// The strip under the cover title: the Tasks by severity (#690: the top level of the package,
+/// each Task once at its highest severity), the Fixes accepted as risk and the dependency
+/// advisories. The dependency upgrades of a repository are one Task here and their advisories are
+/// counted beside the Tasks.
 pub(crate) fn cover_strip(c: &ReportCounts) -> String {
-    let (p, s) = (&c.problems, &c.problems.by_severity);
+    let s = &c.tasks.by_severity;
+    let accepted = if c.fixes.accepted > 0 {
+        format!(
+            " · {} with nothing left to do",
+            noun(c.fixes.accepted, "Fix", "Fixes")
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{} critical · {} high · {} medium · {} low · {} accepted risk · {}",
+        "{}: {} critical · {} high · {} medium · {} low{accepted} · {}",
+        crate::xlsx_export::vocabulary::tasks_count(s.sum()),
         n(s.critical),
         n(s.high),
         n(s.medium),
         n(s.low),
-        n(p.accepted),
         noun(
             c.rows.dependency,
             "dependency advisory",
             "dependency advisories"
         ),
+    )
+}
+
+/// The package's own counts under the Key terms diagram (#743), the same in the PDF and on the
+/// Glossary sheet: "This report: 14 Tasks covering 31 Fixes. It has 412 problems in all, not
+/// counting dependency advisories." The Tasks are the cover's, the Fixes are the Fixes to do (each
+/// is in exactly one Task) and the problems are every problem of the package: accepted, information
+/// only and needing a decision included, ruled out rows and dependency advisories not. Problems
+/// that are accepted, or that sit beside a ruled out row, are in no Task, so the sentence says "in
+/// all" and not that the Tasks cover them.
+pub(crate) fn key_terms_diagram_line(c: &ReportCounts) -> String {
+    use crate::xlsx_export::vocabulary as v;
+    format!(
+        "{} {} {} {}. {} {} {}, {}.",
+        v::KEY_TERMS_COUNTS_LEAD,
+        v::tasks_count(c.tasks.total),
+        v::KEY_TERMS_COUNTS_COVERING,
+        noun(c.fixes.to_do, v::H_FIX, v::H_FIXES),
+        v::KEY_TERMS_COUNTS_HAS,
+        noun(c.problems.total, v::problems_word(1), v::problems_word(2)),
+        v::KEY_TERMS_COUNTS_IN_ALL,
+        v::KEY_TERMS_COUNTS_NOT_COUNTING,
     )
 }
 

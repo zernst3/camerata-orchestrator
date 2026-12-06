@@ -165,6 +165,7 @@
             "empty"
           ],
           "category": "string",
+          "decided_alone": "bool",
           "decision": {
             "confirmed_by_client": {
               "at": "string",
@@ -209,6 +210,9 @@
                 "string"
               ]
             }
+          ],
+          "fix_siblings": [
+            "empty"
           ],
           "fix_type": "string",
           "flagged_by": [
@@ -255,6 +259,7 @@
             "key": "string",
             "line": "number"
           },
+          "needs_own_decision": "bool",
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
@@ -361,6 +366,18 @@
     "ok": "bool"
   },
   "export_gate": {
+    "corpus_problem": "null",
+    "fix_homes": {
+      "fix:39f484472b98": "string",
+      "fix:a7c936030ec2": "string"
+    },
+    "fixes": {
+      "acme/app\u0000src/auth0.rs\u000089ff334d25a6232a\u00000": "string",
+      "acme/app\u0000src/auth1.rs\u000089ff334d25a6232a\u00000": "string",
+      "acme/app\u0000src/q00001.rs\u0000912991c56849ce13\u00000": "string",
+      "acme/app\u0000src/q00002.rs\u0000913391c568522298\u00000": "string",
+      "acme/app\u0000src/thrown.rs\u00008163fecc13a3aade\u00000": "string"
+    },
     "held": [
       {
         "detail": "string",
@@ -383,6 +400,9 @@
         "rule_id": "string"
       }
     ],
+    "needs_own_decision": [
+      "string"
+    ],
     "node_decisions_missing_members": [
       "empty"
     ],
@@ -397,6 +417,7 @@
           "escalated": "bool",
           "global_rank": "number",
           "key": "string",
+          "lane": "string",
           "node_id": "string",
           "over_budget_reason": "null",
           "reason": "string",
@@ -418,6 +439,7 @@
             "empty"
           ],
           "category": "null",
+          "decided_alone": "bool",
           "decision": "null",
           "detail": "string",
           "edits": [
@@ -439,6 +461,9 @@
           "fix_rules": [
             "string"
           ],
+          "fix_siblings": [
+            "empty"
+          ],
           "fix_type": "string",
           "flagged_by": [
             "empty"
@@ -458,6 +483,7 @@
           ],
           "merged_into": "null",
           "moved_from": "null",
+          "needs_own_decision": "bool",
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
@@ -537,6 +563,7 @@
             "empty"
           ],
           "category": "null",
+          "decided_alone": "bool",
           "decision": "null",
           "detail": "string",
           "edits": [
@@ -546,6 +573,9 @@
           "fix_id": "string",
           "fix_rules": [
             "string"
+          ],
+          "fix_siblings": [
+            "empty"
           ],
           "fix_type": "string",
           "flagged_by": [
@@ -566,6 +596,7 @@
           ],
           "merged_into": "null",
           "moved_from": "null",
+          "needs_own_decision": "bool",
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
@@ -654,6 +685,7 @@
       "finder_model": "string",
       "fix": "string",
       "group_review": "string",
+      "rule_fit": "string",
       "scan": "string"
     }
   },
@@ -682,6 +714,18 @@
     },
     "engine_version": "string",
     "export_gate": {
+      "corpus_problem": "null",
+      "fix_homes": {
+        "fix:39f484472b98": "string",
+        "fix:a7c936030ec2": "string"
+      },
+      "fixes": {
+        "acme/app\u0000src/auth0.rs\u000089ff334d25a6232a\u00000": "string",
+        "acme/app\u0000src/auth1.rs\u000089ff334d25a6232a\u00000": "string",
+        "acme/app\u0000src/q00001.rs\u0000912991c56849ce13\u00000": "string",
+        "acme/app\u0000src/q00002.rs\u0000913391c568522298\u00000": "string",
+        "acme/app\u0000src/thrown.rs\u00008163fecc13a3aade\u00000": "string"
+      },
       "held": [
         {
           "detail": "string",
@@ -704,12 +748,23 @@
           "rule_id": "string"
         }
       ],
+      "needs_own_decision": [
+        "string"
+      ],
       "node_decisions_missing_members": [
         "empty"
       ],
       "split_rules": [
         "empty"
       ]
+    },
+    "fixes": {
+      "accepted": "number",
+      "critical": "number",
+      "high": "number",
+      "low": "number",
+      "medium": "number",
+      "to_do": "number"
     },
     "group_reviewed": "bool",
     "lanes": {
@@ -739,6 +794,7 @@
           "empty"
         ],
         "category": "string",
+        "decided_alone": "bool",
         "decision": {
           "confirmed_by_client": {
             "at": "string",
@@ -778,6 +834,9 @@
         "fix_id": "string",
         "fix_rules": [
           "string"
+        ],
+        "fix_siblings": [
+          "empty"
         ],
         "fix_type": "string",
         "flagged_by": [
@@ -820,6 +879,7 @@
           "key": "string",
           "line": "number"
         },
+        "needs_own_decision": "bool",
         "new_since_decision": "null",
         "path": "string",
         "place_id": "string",
@@ -904,6 +964,7 @@
           "covered": "number",
           "decided_at": "string",
           "id": "string",
+          "kept_own": "number",
           "left_out": "number",
           "reason": "string",
           "state": "string"

@@ -624,6 +624,29 @@ fn a_composer_framework_counts_only_when_it_is_in_require_not_require_dev() {
     );
 }
 
+/// A manifest beside the lockfile that is a symbolic link to a file outside the repository is not
+/// read: the framework is then not shown to be direct, exactly as if the manifest were absent.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_sibling_manifest_is_not_read() {
+    let lock = "{\n  \"packages\": [\n    {\n      \"name\": \"laravel/framework\",\n      \"version\": \"v10.38.0\"\n    }\n  ]\n}\n";
+    let outside = repo(&[(
+        "acme-composer.json",
+        "{\"require\": {\"laravel/framework\": \"^10.0\"}}",
+    )]);
+    let linked = repo(&[("composer.lock", lock)]);
+    std::os::unix::fs::symlink(
+        outside.path().join("acme-composer.json"),
+        linked.path().join("composer.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        frameworks(&linked),
+        vec![(Product::Laravel, "composer.lock".to_string(), true)],
+        "a linked manifest must not show the framework as direct"
+    );
+}
+
 #[test]
 fn a_rails_gem_in_a_dev_or_test_group_is_not_direct() {
     let lock = "GEM\n  specs:\n    rails (7.1.2)\n";
@@ -1082,11 +1105,10 @@ async fn a_vulnerable_exact_version_in_three_files_is_three_rows() {
 async fn every_runtime_row_passes_the_evidence_check() {
     let dir = repo(&THREE_FILES);
     let mut audit = run(&dir, &Fixture::online(), None).await;
-    let files: Vec<(String, String)> = THREE_FILES
-        .iter()
-        .map(|(p, c)| ((*p).to_string(), (*c).to_string()))
-        .collect();
-    let counts = crate::onboard::evidence_check::verify_evidence(&mut audit.findings, &files, None);
+    // As production folds the rows in (`fold_runtime_audit`): no scanned files in hand, the repo
+    // folder on disk.
+    let counts =
+        crate::onboard::evidence_check::verify_evidence(&mut audit.findings, &[], Some(dir.path()));
     assert_eq!(counts.unverified, 0, "{:?}", audit.findings);
     assert_eq!(counts.checked, audit.findings.len());
     assert_eq!(counts.sites_seen(), 0);
@@ -2470,5 +2492,102 @@ fn an_excluded_package_json_beside_an_admitted_lockfile_is_not_read() {
         !direct(&found),
         "the excluded manifest was read: {:?}",
         found.declarations
+    );
+}
+
+// ─── after an outage stop (#582: "the merges") ───────────────────────────────
+
+fn outage_stopped_report() -> ScanReport {
+    let mut report = empty_report();
+    report
+        .ledger
+        .record_outage(crate::run_health::OutageRecord {
+            trigger: crate::run_health::OutageTrigger {
+                class: crate::cost_cap::FailureClass::Transport,
+                detail: "3 model calls in a row could not reach the provider".to_string(),
+                at: "2026-12-01T10:00:00Z".to_string(),
+            },
+            not_run_passes: Vec::new(),
+            not_run_stages: Vec::new(),
+            repos_not_finished: Vec::new(),
+        });
+    report
+}
+
+/// Once the outage stop fired, the runtime pass is not run (nothing after the
+/// stop is, #582); a resume runs it over the whole inspection.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn after_an_outage_stop_the_runtime_pass_does_not_run() {
+    let _env = camerata_test_env::EnvGuard::set(crate::dep_audit::DISABLE_ENV_VAR, "1");
+    let dir = repo(&[("Dockerfile", "FROM node:16\n")]);
+    let mut report = outage_stopped_report();
+    run_runtime_audit(
+        &mut report,
+        &[("acme/app".to_string(), dir.path().to_path_buf())],
+        &crate::onboard::scope::ScanScope::none(),
+    )
+    .await;
+    assert!(
+        report.provenance.vulnerability_data.is_none(),
+        "the runtime pass ran after the outage stop: {:?}",
+        report.provenance.vulnerability_data
+    );
+    assert!(report.findings.is_empty());
+    assert!(
+        report
+            .ledger
+            .runner_notes()
+            .iter()
+            .any(|n| n.contains("not run") && n.contains("could not be reached")),
+        "the skipped pass is noted for the operator: {:?}",
+        report.ledger.runner_notes()
+    );
+}
+
+/// The preview pass is not run after an outage stop either, and says so once.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn after_an_outage_stop_the_preview_pass_does_not_run() {
+    let dir = repo(&[("src/main.rs", "fn main() {}\n")]);
+    let mut report = outage_stopped_report();
+    let sources = [("acme/app".to_string(), dir.path().to_path_buf())];
+    // Never used: the pass returns before it provisions anything.
+    let tools = crate::pinned_tools::ToolEnv::product().expect("a data folder");
+    crate::merge_scan_preview(
+        &mut report,
+        &sources,
+        &[],
+        None,
+        None,
+        crate::client_lock::ClientTooling::INTERNAL,
+        &crate::onboard::scope::ScanScope::none(),
+        &tools,
+    )
+    .await
+    .expect("after the outage stop no tool is provisioned, so nothing can stop it");
+    crate::merge_scan_preview(
+        &mut report,
+        &sources,
+        &[],
+        None,
+        None,
+        crate::client_lock::ClientTooling::INTERNAL,
+        &crate::onboard::scope::ScanScope::none(),
+        &tools,
+    )
+    .await
+    .expect("after the outage stop no tool is provisioned, so nothing can stop it");
+    let notes: Vec<&String> = report
+        .ledger
+        .runner_notes()
+        .iter()
+        .filter(|n| n.contains("preview"))
+        .collect();
+    assert_eq!(
+        notes.len(),
+        1,
+        "the preview pass after the outage stop is noted once: {:?}",
+        report.ledger.runner_notes()
     );
 }

@@ -63,7 +63,8 @@
       {"repo": "acme-web", "path": "src/gen/schema.ts", "reason": "generated", "bytes": 5000},
       {"repo": "acme-web", "path": "src/gen/big.ts", "reason": "generated_unsearched", "bytes": 2100000},
       {"repo": "acme-web", "path": "src/legacy/Report.vb", "reason": "not_inspected_type", "bytes": 800},
-      {"repo": "acme-web", "path": "Gemfile", "reason": "not_inspected_versions_only", "bytes": 300}
+      {"repo": "acme-web", "path": "Gemfile", "reason": "not_inspected_versions_only", "bytes": 300},
+      {"repo": "acme-web", "path": "src/link.ts", "reason": "symlink"}
     ],
     "skipped_beyond_cap_total": 0,
     "skipped_totals": {
@@ -81,7 +82,16 @@
       "generated_unsearched": 1,
       "not_inspected_type": 4,
       "not_inspected_versions_only": 2,
-      "secret_over_budget": 1
+      "symlink": 1,
+      "name_not_text": 0,
+      "secret_over_budget": 1,
+      "secret_only": {
+        "ran": true,
+        "reference_files": 1,
+        "generated": {"files": 3, "searched": 3},
+        "vendored": {"files": 12, "searched": 10},
+        "lockfile": {"files": 1, "searched": 1}
+      }
     },
     "file_cap_hits": [{"repo": "acme-web", "not_scanned": 0, "limit": 2000}]
   },
@@ -120,7 +130,9 @@
     "share_escalated": 0.175,
     "by_reason": {"high severity": 5, "low confidence": 2},
     "over_budget_by_reason": {"high severity": 1},
+    "over_budget_held": {"high severity": 1},
     "over_budget_reasons": ["high severity over budget"],
+    "over_budget_set_recorded": true,
     "unplaced": ["acme-web:src/billing/charge.ts:41:RUST-DOMAIN-2"],
     "rules_reviewed": 4,
     "rules_failed": 0
@@ -129,6 +141,7 @@
     "stage": "fix-merge",
     "sub_groups_in": 5,
     "fixes_out": 4,
+    "split_extra": 0,
     "folded": [["fix-member-acme-1", "fix-acme-2"]]
   },
   "place_merge": {"stage": "place-merge", "rows_in": 30, "places_out": 25, "carried": 5},
@@ -187,7 +200,8 @@
       "terse_output": true,
       "batch_default": true,
       "applies_to_routing": true,
-      "candidates_prefilter": true
+      "candidates_prefilter": true,
+      "batch_warm": true
     },
     "fix_outcome": {
       "sent_to_model": 4,
@@ -250,7 +264,8 @@
     "terse_output": true,
     "batch_default": true,
     "applies_to_routing": true,
-    "candidates_prefilter": true
+    "candidates_prefilter": true,
+    "batch_warm": true
   },
   "cost_cap": {
     "cap_usd": 40.0,
@@ -346,5 +361,21 @@
       }
     ],
     "not_run": "the duplicate check ran"
+  },
+  "rule_fit": {
+    "decisions": [
+      {
+        "invented_id": "AI-ACME-CHARGE-UNCHECKED",
+        "outcome": "fit",
+        "rule_id": "SEC-INPUT-VALIDATION-1",
+        "reason": "the findings are what the rule is about",
+        "by": "model",
+        "model": "model-review-1",
+        "effort": "medium"
+      }
+    ],
+    "calls": 1,
+    "model": "model-review-1",
+    "effort": "medium"
   }
 }

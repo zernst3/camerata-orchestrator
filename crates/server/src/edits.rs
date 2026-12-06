@@ -584,7 +584,7 @@ pub fn validate_value(field: EditField, new: &str) -> Result<(), EditStoreError>
         }
         EditField::Subgroup => {
             if new.is_empty() {
-                return bad("a sub-group needs a name");
+                return bad("a rule group needs a name");
             }
         }
         EditField::Severity => {

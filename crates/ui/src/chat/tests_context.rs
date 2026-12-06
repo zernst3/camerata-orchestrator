@@ -1,0 +1,710 @@
+use super::*;
+
+// ── in-chatbox model selector: it must NEVER render empty/invisible ────────
+// (this selector has regressed away repeatedly; these guard the option-building logic).
+
+// `CAMERATA_BFF_URL` is a process-global env var. Every Tier-2 test below sets it (to a
+// mock-server URI) then removes it. `cargo test` runs tests on parallel threads, so two such
+// tests overlapping would clobber each other's override and point a helper at the wrong server.
+// Every such test carries `#[serial_test::serial(process_env)]`, which serializes them crate-wide
+// (and, unlike a std mutex guard, is safe to hold across the test's `.await`s).
+
+// ── Tier-2 UI test: a network helper against a MOCK BFF (wiremock) ──────────
+// Verifies add_chat_learning's request CONTRACT: it GETs the active project, then POSTs the
+// reply text to that project's /memory with the right body. Points the helper at a fake server
+// via the CAMERATA_BFF_URL seam. (The env override is process-global; this is the only test that
+// reads bff_base(), so it can't race another helper.)
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn add_chat_learning_resolves_active_then_posts_the_reply() {
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "id": "proj-7", "name": "Acme" })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/proj-7/memory"))
+        .and(body_json(
+            serde_json::json!({ "kind": "decision", "text": "A durable learning." }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let ok = super::add_chat_learning("A durable learning.").await;
+
+    assert!(ok, "resolves the active project, then posts the learning");
+    // `.expect(1)` on the POST mock asserts (on server drop) it was hit once with the exact
+    // path + body — i.e. the helper sent {kind, text} to /api/projects/proj-7/memory.
+}
+
+// ── Tier-2: send_chat POSTs the right body to /api/chat ───────────────────
+// The request CONTRACT for the chat turn is load-bearing: a wrong field name (prompt / model /
+// system / history) silently breaks grounding or model selection. body_json asserts every field.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn send_chat_posts_prompt_model_system_and_history() {
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .and(body_json(serde_json::json!({
+            "prompt": "What is CAM-1 blocked on?",
+            "model": "claude-opus-5",
+            "system": "SYS PROMPT",
+            "project_id": "p-1",
+            "history": [
+                { "role": "user", "content": "hi" },
+                { "role": "assistant", "content": "hello" },
+            ],
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({ "text": "It is blocked on the gate.", "backend": "cli" }),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let history = vec![
+        super::ChatHistoryTurn {
+            role: "user",
+            content: "hi".to_string(),
+        },
+        super::ChatHistoryTurn {
+            role: "assistant",
+            content: "hello".to_string(),
+        },
+    ];
+    let res = super::send_chat(
+        "What is CAM-1 blocked on?",
+        "claude-opus-5",
+        "SYS PROMPT",
+        Some("p-1"),
+        history,
+    )
+    .await;
+
+    let resp = res.expect("2xx with a valid ChatResp body parses");
+    assert_eq!(resp.text, "It is blocked on the gate.");
+    assert_eq!(resp.backend, "cli");
+}
+
+// send_chat must surface a non-2xx body verbatim (the difference between the user seeing the
+// real `claude` CLI error and a generic "no response"). Asserts both the status and the body
+// text make it into the Err string.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn send_chat_surfaces_backend_error_body() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(
+            ResponseTemplate::new(500).set_body_string("claude CLI exited 1: rate limited"),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let res = super::send_chat("hi", "m", "s", None, Vec::new()).await;
+
+    let err = res.expect_err("a 500 must be an Err");
+    assert!(
+        err.contains("500"),
+        "error must include the status; got: {err}"
+    );
+    assert!(
+        err.contains("claude CLI exited 1: rate limited"),
+        "error must preserve the backend body verbatim; got: {err}"
+    );
+}
+
+// ── Tier-2: save_app_chat_model POSTs {model} to /api/settings/chat-model ──
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn save_app_chat_model_posts_model_body() {
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/settings/chat-model"))
+        .and(body_json(serde_json::json!({ "model": "claude-sonnet-4" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let ok = super::save_app_chat_model("claude-sonnet-4").await;
+
+    assert!(ok, "a 2xx response must be reported as success");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn save_app_chat_model_reports_failure_on_non_2xx() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/settings/chat-model"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let ok = super::save_app_chat_model("x").await;
+
+    assert!(
+        !ok,
+        "a 500 response must be reported as failure (best-effort helper)"
+    );
+}
+
+// ── Tier-2: fetch_app_chat_model GETs /api/settings and reads chat_model ──
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_app_chat_model_parses_chat_model_field() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/settings"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "chat_model": "claude-opus-5" })),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let model = super::fetch_app_chat_model().await;
+
+    assert_eq!(model, Some("claude-opus-5".to_string()));
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_app_chat_model_returns_none_for_blank_model() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/settings"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "chat_model": "   " })),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let model = super::fetch_app_chat_model().await;
+
+    assert_eq!(
+        model, None,
+        "a blank/whitespace chat_model must read as unset"
+    );
+}
+
+// ── Tier-2: fetch_models GETs /api/models/registry and builds labels ──────
+// Asserts the registry-entry → ModelOption transformation: provider passes through and the
+// label is composed (price · tool-use · context · cache). A wrong field here makes the selector
+// mislabel models.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_models_parses_registry_and_builds_labels() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/models/registry"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "models": [
+                {
+                    "id": "claude-opus-5",
+                    "display": "Opus",
+                    "provider": "claude",
+                    "free": false,
+                    "tool_use": true,
+                    "context": 200000,
+                    "price_out": 15.0,
+                    "caching": true
+                },
+                {
+                    "id": "ds-free",
+                    "display": "DeepSeek",
+                    "provider": "openrouter",
+                    "free": true,
+                    "tool_use": false,
+                    "context": 64000,
+                    "price_out": 0.0,
+                    "caching": false
+                }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let resp = super::fetch_models().await;
+
+    let resp = resp.expect("registry response must parse into ModelsResp");
+    assert_eq!(resp.models.len(), 2);
+    // The first claude model is the default.
+    assert_eq!(resp.default, "claude-opus-5");
+    let opus = resp
+        .models
+        .iter()
+        .find(|m| m.id == "claude-opus-5")
+        .expect("opus present");
+    assert_eq!(opus.provider, "claude");
+    // price_out 15 -> "$15/M"; tool_use -> "tool-use"; 200000 ctx -> "200K"; caching -> "cache".
+    assert!(
+        opus.label.contains("Opus"),
+        "label keeps display name; got {}",
+        opus.label
+    );
+    assert!(
+        opus.label.contains("$15/M"),
+        "label encodes price; got {}",
+        opus.label
+    );
+    assert!(
+        opus.label.contains("tool-use"),
+        "label encodes tool-use; got {}",
+        opus.label
+    );
+    assert!(
+        opus.label.contains("200K"),
+        "label encodes context; got {}",
+        opus.label
+    );
+    assert!(
+        opus.label.contains("cache"),
+        "label encodes caching; got {}",
+        opus.label
+    );
+    let ds = resp
+        .models
+        .iter()
+        .find(|m| m.id == "ds-free")
+        .expect("deepseek present");
+    assert!(
+        ds.label.contains("FREE"),
+        "free models are labelled FREE; got {}",
+        ds.label
+    );
+    assert!(
+        ds.label.contains("no-tools"),
+        "non-tool models are labelled no-tools; got {}",
+        ds.label
+    );
+}
+
+// ── #95: the catalog names each rule's enforcement kind, read from the corpus ──
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_rules_catalog_names_each_rules_enforcement_kind() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/corpus-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "id": "ARCH-LAYERS-1", "title": "layering", "domain": "architecture",
+              "scope": "all-repos", "enforcement": "architectural", "options": [] },
+            { "id": "RUST-FMT-1", "title": "rustfmt", "domain": "rust",
+              "scope": "repo-local", "enforcement": "mechanical", "options": [] },
+            { "id": "DOC-README-1", "title": "a readme", "domain": "docs",
+              "scope": "repo-local", "enforcement": "prose", "options": [] }
+        ])))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let catalog = super::fetch_rules_catalog().await.expect("a catalog");
+    for line in [
+        "- ARCH-LAYERS-1 [architecture · all-repos · architectural]: layering",
+        "- RUST-FMT-1 [rust · repo-local · mechanical]: rustfmt",
+        "- DOC-README-1 [docs · repo-local · prose]: a readme",
+    ] {
+        assert!(catalog.contains(line), "{line}\n{catalog}");
+    }
+    // The layer's header says what the third field is, so the model reads it as the kind.
+    let prompt = unified_system_prompt(&catalog, "", None, None, None, None, None, None);
+    assert!(
+        prompt.contains("every rule: domain · scope · enforcement kind, alternatives"),
+        "the LAYER 2 header"
+    );
+}
+
+// ── Tier-2: fetch_rules_catalog GETs /api/corpus-rules and renders a catalog ──
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_rules_catalog_renders_sorted_catalog_lines() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/corpus-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "id": "SEC-1",
+                "title": "no hardcoded secrets",
+                "domain": "security",
+                "scope": "repo-local",
+                "options": [ { "label": "warn" }, { "label": "deny" } ]
+            },
+            {
+                "id": "ARCH-1",
+                "title": "layering",
+                "domain": "architecture",
+                "scope": "all-repos",
+                "options": []
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let catalog = super::fetch_rules_catalog().await;
+
+    let catalog = catalog.expect("non-empty rule corpus yields Some(catalog)");
+    assert!(
+        catalog.contains("SEC-1"),
+        "catalog must name the rule id; got:\n{catalog}"
+    );
+    // #95: the line carries the enforcement kind as its third field; a rule without one says so.
+    assert!(
+        catalog.contains("[security · repo-local · kind not stated]"),
+        "catalog encodes domain · scope · enforcement kind; got:\n{catalog}"
+    );
+    assert!(
+        catalog.contains("no hardcoded secrets"),
+        "catalog includes the title"
+    );
+    assert!(
+        catalog.contains("alternatives: warn / deny"),
+        "catalog lists option labels as alternatives"
+    );
+    // Sorted by (domain, id): architecture sorts before security.
+    let arch_pos = catalog.find("ARCH-1").expect("ARCH-1 present");
+    let sec_pos = catalog.find("SEC-1").expect("SEC-1 present");
+    assert!(
+        arch_pos < sec_pos,
+        "rules must be sorted by domain then id (architecture before security)"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_rules_catalog_returns_none_for_empty_corpus() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/corpus-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let catalog = super::fetch_rules_catalog().await;
+
+    assert_eq!(
+        catalog, None,
+        "an empty corpus must yield None, not an empty catalog string"
+    );
+}
+
+// ── Tier-2: fetch_uow_snapshot prefers the object-wrapped context endpoint ──
+// The dedicated endpoint returns {"ok":true,"units_of_work":[...]}; the helper must parse the
+// OBJECT wrapper (parsing it as a bare array was the bug that silently emptied dev-state).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_uow_snapshot_parses_object_wrapper_from_context_endpoint() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/development/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "units_of_work": [
+                { "story_id": "CAM-1", "stage": "development", "updated": "2026-06-24T00:00:00Z" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let snaps = super::fetch_uow_snapshot().await;
+
+    let snaps = snaps.expect("the context endpoint must yield Some");
+    assert_eq!(snaps.len(), 1);
+    assert_eq!(snaps[0].story_id, "CAM-1");
+    assert_eq!(snaps[0].stage, "development");
+}
+
+// When the context endpoint is unavailable (404), the helper falls back to the legacy bare-array
+// /api/uow endpoint.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_uow_snapshot_falls_back_to_legacy_uow_endpoint() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/development/context"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/uow"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "story_id": "CAM-9", "stage": "intake" }
+        ])))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let snaps = super::fetch_uow_snapshot().await;
+
+    let snaps = snaps.expect("legacy /api/uow fallback must yield Some");
+    assert_eq!(snaps.len(), 1);
+    assert_eq!(snaps[0].story_id, "CAM-9");
+}
+
+// ── Tier-2: fetch_project_context GETs /api/projects/active/context ──
+// Asserts the projection: identity (id, name, client flag) plus the three sections.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_project_context_projects_identity_and_sections() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "project_id": "p-1",
+            "client_engagement": true,
+            "project_name": "agora-api",
+            "scan_results_section": "Total findings: 3\n",
+            "selected_rules_section": "Total selected: 2 rule(s)\n",
+            "ruleset_summary": "SEC-1: all repos\n"
+        })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let got = super::fetch_project_context().await.expect("ok context");
+
+    assert_eq!(
+        got.project,
+        super::OpenProject {
+            id: "p-1".into(),
+            name: "agora-api".into(),
+            client_engagement: true,
+            ..super::OpenProject::default()
+        }
+    );
+    assert_eq!(got.scan, Some("Total findings: 3\n".to_string()));
+    assert_eq!(
+        got.selected_rules,
+        Some("Total selected: 2 rule(s)\n".to_string())
+    );
+    assert_eq!(got.ruleset, Some("SEC-1: all repos\n".to_string()));
+}
+
+// When the context reports `ok: false` (no active project) there is no project context.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_project_context_none_when_not_ok() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": false })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert_eq!(super::fetch_project_context().await, None);
+}
+
+// Whitespace-only sections must be filtered to None (empty sections are not meaningful grounding).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_project_context_filters_whitespace_sections() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "project_id": "p-1",
+            "project_name": "   ",
+            "scan_results_section": "\n  \t",
+            "selected_rules_section": "real\n"
+        })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let got = super::fetch_project_context().await.expect("ok context");
+
+    assert_eq!(got.project.name, "p-1", "blank name falls back to the id");
+    assert!(!got.project.client_engagement);
+    assert_eq!(
+        got.scan, None,
+        "whitespace-only scan section filters to None"
+    );
+    assert_eq!(got.selected_rules, Some("real\n".to_string()));
+    assert_eq!(got.ruleset, None, "absent ruleset_summary is None");
+}
+
+// (chat_model_groups tests moved to camerata-ui-core::models — pure, now unit-tested with no
+// VirtualDom.)
+
+// ── chat_reply_text: backend errors are surfaced, not hidden ──────────────
+
+#[test]
+fn chat_reply_text_shows_backend_error_verbatim() {
+    // A real backend failure (e.g. the `claude` CLI error) must be shown to
+    // the user, not swallowed into a generic "no response" line.
+    let out = chat_reply_text(Err(
+        "backend error 500: claude CLI exited 1: rate limited".into()
+    ));
+    assert!(out.contains("chat failed"), "got: {out}");
+    assert!(
+        out.contains("claude CLI exited 1: rate limited"),
+        "got: {out}"
+    );
+}
+
+#[test]
+fn chat_reply_text_returns_model_text_on_success() {
+    let out = chat_reply_text(Ok(ChatResp {
+        text: "hello".into(),
+        backend: "cli".into(),
+    }));
+    assert_eq!(out, "hello");
+}
+
+#[test]
+fn chat_reply_text_flags_empty_success() {
+    let out = chat_reply_text(Ok(ChatResp {
+        text: "   ".into(),
+        backend: "cli".into(),
+    }));
+    assert!(out.contains("empty response"), "got: {out}");
+}
+
+#[test]
+fn development_context_response_parses_object_wrapper_not_bare_array() {
+    // Locks the server contract: /api/development/context is an OBJECT
+    // {"ok":true,"units_of_work":[...]} — parsing it as a bare array was the bug.
+    let body = r#"{"ok":true,"units_of_work":[{"story_id":"CAM-1","stage":"development","updated":"2026-06-24T00:00:00Z"}]}"#;
+    let parsed: DevelopmentContextResponse =
+        serde_json::from_str(body).expect("object wrapper must deserialize");
+    assert!(parsed.ok);
+    assert_eq!(parsed.units_of_work.len(), 1);
+    assert_eq!(parsed.units_of_work[0].story_id, "CAM-1");
+    // And the old bare-array assumption must NOT parse the object (the original bug).
+    assert!(
+        serde_json::from_str::<Vec<UowSnapshot>>(body).is_err(),
+        "object response must NOT parse as a bare array (regression guard)"
+    );
+}
+
+// (ModelsResp::grouped provider-partitioning tests moved to camerata-ui-core::models.)
+
+// Choosing the id-less fallback option (or the word "default") must post nothing: the
+// placeholder is never saved as the app chat model.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn choosing_the_placeholder_option_posts_nothing() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/settings/chat-model"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let loaded = Some(camerata_ui_core::models::ModelsResp {
+        models: vec![camerata_ui_core::models::ModelOption {
+            label: "Opus".into(),
+            id: "claude-opus-5".into(),
+            provider: "claude".into(),
+        }],
+        default: String::new(),
+        backend: String::new(),
+    });
+    // Registry not loaded: nothing is savable, not even a real-looking id.
+    assert!(!super::persist_chat_choice(&None, "", None).await);
+    assert!(!super::persist_chat_choice(&None, "default", None).await);
+    // Registry loaded: the placeholder and unknown ids are still refused.
+    assert!(!super::persist_chat_choice(&loaded, "", None).await);
+    assert!(!super::persist_chat_choice(&loaded, "default", None).await);
+    // (the server mock's expect(0) verifies on drop that no POST was made)
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn choosing_a_registry_model_posts_it() {
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/settings/chat-model"))
+        .and(body_json(serde_json::json!({ "model": "claude-opus-5" })))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let loaded = Some(camerata_ui_core::models::ModelsResp {
+        models: vec![camerata_ui_core::models::ModelOption {
+            label: "Opus".into(),
+            id: "claude-opus-5".into(),
+            provider: "claude".into(),
+        }],
+        default: String::new(),
+        backend: String::new(),
+    });
+    assert!(super::persist_chat_choice(&loaded, "claude-opus-5", None).await);
+}

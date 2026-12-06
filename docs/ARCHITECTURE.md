@@ -47,7 +47,7 @@ boundary moved.
 > current selection into `RuleSelection.chosen_option`, no model call). Both route through the same
 > `resolve_backend_for_project` compliance gate and `from_env_with_ledger` usage ledger as the main
 > audit. The old "must choose an alternative before arming" block was **UI-only**
-> (`crates/ui/src/cockpit/rules.rs`), never a server-side check: `onboard::audit_repos` has always
+> (`crates/ui/src/cockpit/rules/`), never a server-side check: `onboard::audit_repos` has always
 > accepted a selected rule with no default and no chosen option, so removing it was a UI change
 > (the highlight and hint stay, the disabling behavior does not). See
 > [`docs/design/2026-09-22_audit-integrated-alternatives.md`](design/2026-09-22_audit-integrated-alternatives.md).
@@ -345,6 +345,7 @@ the audit trail that makes the gate's decisions readable after the fact. Full de
 | Core (support) | `camerata-intake` | PO-mode intake schema + LeadEngineer |
 | Core (support) | `camerata-worktracker` | WorkItemProvider port + canonical shapes |
 | Core (support) | `camerata-persistence` | SQLite state + JSON provenance, plus the `governance_events` audit trail (`GovernanceLog`) |
+| Core (support) | `camerata-ai-detect` | Deterministic AI detection for stack detection: the AI evidence in one file (no camerata deps) |
 | Core (support) | `camerata-liveness` | LivenessTracker + heartbeat/idle probe |
 | Core (support) | `camerata-deploy` | Tier-2 BYO-infra publish (DeployTarget seam) |
 | Core (support) | `camerata-maintenance` | Tier-2 standing post-publish ops agent |

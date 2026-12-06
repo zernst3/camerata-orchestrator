@@ -758,7 +758,11 @@ pub async fn audit_repo(
     } else {
         calibration_ran = true;
         // Repo-shape line for the proportionality signal (Bug 4 §2b): detected stack + code-file
-        // count, from signals already computed. detect_stack is the same one grounding uses.
+        // count, from the files this audit holds. Deliberately `detect_stack` over those files
+        // only, not `detect_stack_with_ai_manifests` (the report's stack and the project grounding
+        // also read the dependency files the inspection does not, for AI detection): nothing
+        // from a file the inspection does not read reaches a model prompt (#370), so an unread
+        // `Gemfile` or `go.mod` leaves every request the same (`tests/ai_manifest_audit_e2e.rs`).
         let stack = crate::onboard::detect_stack(repo, files);
         let repo_shape = if stack.frameworks.is_empty() {
             format!("This repository has {} code files.", files.len())

@@ -90,7 +90,7 @@ pub struct RateLimitEvent {
 /// status. (OpenAI similarly uses `429` + `"rate_limit_exceeded"`, already partly covered.)
 pub fn is_rate_limit_signal(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
-    t.contains("429")
+    crate::failure::mentions_code(&t, "429")
         || t.contains("overloaded")
         || t.contains("rate_limit")
         || t.contains("rate limit")

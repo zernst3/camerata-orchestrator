@@ -50,7 +50,7 @@ fn past_test_mode_is_review_graded_medium_and_names_both_readings() {
         f[0].message
     );
     assert!(f[0].message.contains("which has passed"));
-    assert!(f[0].message.contains("not the rules in this repository"));
+    assert!(f[0].message.contains("not the rules in this repo"));
 }
 
 #[test]

@@ -274,7 +274,7 @@ fn app_check_row(files: &[(String, String)], discovery: &Discovery) -> Option<Ar
         .filter(|h| h.kind == HandlerKind::Call)
         .count();
     let enforced_on = match callables {
-        0 => "enforced in any Cloud Function in this repository".to_string(),
+        0 => "enforced in any Cloud Function in this repo".to_string(),
         1 => "enforced on its callable function".to_string(),
         n => format!("enforced on any of its {n} callable functions"),
     };
@@ -285,7 +285,7 @@ fn app_check_row(files: &[(String, String)], discovery: &Discovery) -> Option<Ar
         line,
         object: None,
         message: format!(
-            "This Firebase app initialises the client SDK (`{path}`, line {line}) but App Check is neither initialised in the client nor {enforced_on}. Firebase's callable guide says to enable App Check before launch so that only your apps can reach your function endpoints. Whether abuse matters for this app is your call; enforcement for Firestore, Storage and Realtime Database is switched on in the Firebase console, which a repository inspection cannot see."
+            "This Firebase app initialises the client SDK (`{path}`, line {line}) but App Check is neither initialised in the client nor {enforced_on}. Firebase's callable guide says to enable App Check before launch so that only your apps can reach your function endpoints. Whether abuse matters for this app is your call; enforcement for Firestore, Storage and Realtime Database is switched on in the Firebase console, which a repo inspection cannot see."
         ),
         severity: SEVERITY_MEDIUM,
     })

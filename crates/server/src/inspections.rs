@@ -99,9 +99,24 @@ pub struct InspectionEntry {
     /// were cleared is not an entry that never recorded any.
     #[serde(default)]
     pub model_sessions_cleared: bool,
-    /// Set when a client package was generated from this entry.
+    /// Set when a client package was generated from this entry: the newest one.
     #[serde(default)]
     pub package: Option<PackageRecord>,
+    /// The packages generated from this entry before `package`, oldest first. A record of a
+    /// released package is never overwritten (#646): a later export moves it here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_packages: Vec<PackageRecord>,
+    /// The rule digest the inspection's run pinned, when the rules it ran with are kept beside
+    /// this store ([`InspectionStore::keep_rule_snapshot`]). Every export reads the rules from
+    /// that copy, which outlives the run's own folder (source deletion removes the run). `None`
+    /// for an inspection recorded before snapshots were kept, or whose run kept none.
+    #[serde(default)]
+    pub rule_digest: Option<String>,
+    /// Set when an alternatives rescan was merged into this entry's report in the app
+    /// ([`InspectionStore::update_latest_report`]). A report replaced from a run's folder would
+    /// drop that merge, so the import refuses to replace an amended entry.
+    #[serde(default)]
+    pub amended: bool,
 }
 
 impl InspectionEntry {
@@ -122,6 +137,9 @@ impl InspectionEntry {
             model_sessions: p.model_sessions.clone(),
             model_sessions_cleared: false,
             package: None,
+            earlier_packages: Vec::new(),
+            rule_digest: None,
+            amended: false,
             report,
         }
     }
@@ -162,6 +180,9 @@ pub struct InspectionStore {
     dir: Option<Arc<PathBuf>>,
     /// project id -> entries, oldest first.
     mem: Arc<Mutex<BTreeMap<String, Vec<InspectionEntry>>>>,
+    /// Rule snapshots kept by an in-memory store (digest -> file bytes). A file-backed store keeps
+    /// them on disk instead ([`rule_snapshots`]).
+    snapshots: Arc<Mutex<BTreeMap<String, Arc<Vec<u8>>>>>,
 }
 
 /// Give every finding its stable site key ([`camerata_api_types::site_key`]). Ordinals are
@@ -195,7 +216,7 @@ pub(crate) fn site_keys_of(findings: &[Finding]) -> Vec<String> {
 }
 
 /// The advisory id of a dependency row; empty for every other row.
-fn advisory_of(f: &Finding) -> &str {
+pub(crate) fn advisory_of(f: &Finding) -> &str {
     if f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
         f.captures
             .get(crate::dep_audit::ADVISORY_CAPTURE)
@@ -251,6 +272,7 @@ impl InspectionStore {
         Self {
             dir: Some(Arc::new(dir)),
             mem: Arc::new(Mutex::new(mem)),
+            snapshots: Arc::default(),
         }
     }
 
@@ -291,6 +313,60 @@ impl InspectionStore {
         list.push(entry.clone());
         let result = self.persist_locked(&entry.project_id, list);
         result.map(|()| entry)
+    }
+
+    /// The newest entry recorded for the saved run `run_id` (its report's `run_id`), in any
+    /// project. How an import knows a run is already in the store. A run has more than one entry
+    /// when a recheck made a new version after its inspection was exported (#646).
+    pub fn find_run(&self, run_id: &str) -> Option<InspectionEntry> {
+        self.lock()
+            .values()
+            .flat_map(|list| list.iter().rev())
+            .find(|e| e.report.run_id.as_deref() == Some(run_id))
+            .cloned()
+    }
+
+    /// Replace the report of the entry `entry_id` in place, keeping its id and its place in the
+    /// list, and refresh the fields copied from the report. How an import of a rechecked run
+    /// replaces the earlier import of the same run. `Ok(false)` when no entry has that id.
+    pub fn replace_report(
+        &self,
+        entry_id: &str,
+        mut report: ScanReport,
+    ) -> Result<bool, std::io::Error> {
+        report.normalize_loaded();
+        let mut guard = self.lock();
+        for (project_id, list) in guard.iter_mut() {
+            let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
+                continue;
+            };
+            let p = &report.provenance;
+            entry.started_at = p.started_at.clone();
+            entry.finished_at = p.finished_at.clone();
+            entry.repos = p.audited_refs.clone();
+            entry.rules_fingerprint = p.rules_fingerprint.clone();
+            entry.camerata_version = p.camerata_version.clone();
+            // The sessions the app recorded since (a rescan) stay: the union with the report's.
+            // Unless the sessions were forgotten with a deleted checkout: those must not come back.
+            let sessions: &[ModelSession] = if entry.model_sessions_cleared {
+                &[]
+            } else {
+                &p.model_sessions
+            };
+            for session in sessions {
+                if !entry
+                    .model_sessions
+                    .iter()
+                    .any(|s| s.session_id == session.session_id)
+                {
+                    entry.model_sessions.push(session.clone());
+                }
+            }
+            entry.report = report;
+            let project_id = project_id.clone();
+            return self.persist_locked(&project_id, list).map(|()| true);
+        }
+        Ok(false)
     }
 
     /// The newest entry for a project.
@@ -354,7 +430,10 @@ impl InspectionStore {
         mut report: ScanReport,
     ) -> Result<bool, std::io::Error> {
         report.normalize_loaded();
-        self.update_latest(project_id, |e| e.report = report)
+        self.update_latest(project_id, |e| {
+            e.report = report;
+            e.amended = true;
+        })
     }
 
     /// Remember one more Claude Code session on the latest entry (an alternatives rescan makes
@@ -375,13 +454,18 @@ impl InspectionStore {
         })
     }
 
-    /// Record the client package generated from the latest entry.
+    /// Record the client package generated from the latest entry. A package already recorded
+    /// on it is never overwritten (#646): it moves to [`InspectionEntry::earlier_packages`].
     pub fn set_package(
         &self,
         project_id: &str,
         package: PackageRecord,
     ) -> Result<bool, std::io::Error> {
-        self.update_latest(project_id, |e| e.package = Some(package))
+        self.update_latest(project_id, |e| {
+            if let Some(earlier) = e.package.replace(package) {
+                e.earlier_packages.push(earlier);
+            }
+        })
     }
 
     fn update_latest(
@@ -494,6 +578,8 @@ fn unique_id(entry: &InspectionEntry, existing: &[InspectionEntry]) -> String {
         n += 1;
     }
 }
+
+mod rule_snapshots;
 
 #[cfg(test)]
 mod state_tests;

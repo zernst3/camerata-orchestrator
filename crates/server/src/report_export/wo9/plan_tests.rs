@@ -65,9 +65,11 @@ fn the_remediation_plan_has_one_row_per_subgroup_and_excludes_false_positives_an
     let entries = released_entries(&reviewed, &client_options());
     let xlsx = workbook(&entries);
 
-    // It is the first sheet of the "What to fix" group, after Start here and the Glossary.
+    // It is in the "What to fix" group, after Start here, the Glossary and the Tasks sheet (the
+    // top level, #690).
     let names = xlsx_sheet_names(&xlsx).expect("sheet names");
-    assert_eq!(names[2], "Fix plan", "{names:?}");
+    assert_eq!(names[2], "Tasks", "{names:?}");
+    assert_eq!(names[3], "Fix plan", "{names:?}");
 
     let grid = xlsx_sheet_grid(&xlsx, "Fix plan").expect("the plan sheet");
     for header in [
@@ -157,7 +159,9 @@ fn ticket_csv_has_one_row_per_subgroup_and_excludes_false_positives() {
             "Priority",
             "Labels",
             "Estimate",
-            crate::xlsx_export::vocabulary::H_FIX_ID,
+            // A ticket is one Task and names the Fixes it covers (#690).
+            crate::xlsx_export::vocabulary::H_TASK_ID,
+            crate::xlsx_export::vocabulary::H_FIX_IDS,
             crate::xlsx_export::vocabulary::H_PLACES,
             crate::xlsx_export::vocabulary::H_PLACE_LIST,
         ]
@@ -174,14 +178,14 @@ fn ticket_csv_has_one_row_per_subgroup_and_excludes_false_positives() {
         .find(|r| &r[5] == sql_group.as_str())
         .expect("the SQL ticket");
     assert_eq!(&sql[2], "High");
-    assert_eq!(&sql[6], "2");
+    assert_eq!(&sql[7], "2");
     assert!(
-        sql[7].contains("src/a.rs:10") && sql[7].contains("src/b.rs:20"),
+        sql[8].contains("src/a.rs:10") && sql[8].contains("src/b.rs:20"),
         "{:?}",
-        &sql[7]
+        &sql[8]
     );
     assert!(
-        !sql[7].contains("src/c.rs"),
+        !sql[8].contains("src/c.rs"),
         "the ignored site is not on the ticket"
     );
     assert!(
@@ -191,7 +195,7 @@ fn ticket_csv_has_one_row_per_subgroup_and_excludes_false_positives() {
     );
     for row in &rows {
         assert!(
-            !row[7].contains("src/e.rs"),
+            !row[8].contains("src/e.rs"),
             "the false positive is on no ticket"
         );
         assert!(!row[0].is_empty());
@@ -229,8 +233,9 @@ fn a_ticket_lists_fifty_places_and_points_at_the_all_problems_sheet_for_the_rest
     let mut reader = csv::Reader::from_reader(entries["csv/tickets.csv"].as_slice());
     let rows: Vec<csv::StringRecord> = reader.records().map(|r| r.unwrap()).collect();
     assert_eq!(rows.len(), 1);
-    let sites = rows[0][7].to_string();
-    assert_eq!(&rows[0][6], "60");
+    // Columns moved one to the right when Fix id became Task id and Fix ids (#690).
+    let sites = rows[0][8].to_string();
+    assert_eq!(&rows[0][7], "60");
     assert_eq!(sites.matches("src/handlers/").count(), 50, "{sites}");
     assert!(
         sites.ends_with(&format!(
@@ -281,7 +286,7 @@ fn plan_ticket_and_pdf_print_the_same_site_count_sites_not_rows() {
         .iter()
         .find(|r| &r[5] == group.as_str())
         .expect("the ticket");
-    let ticket_sites = ticket[6].to_string();
+    let ticket_sites = ticket[7].to_string();
 
     let json = serde_json::to_value(crate::report_export::build_report_json(
         &reviewed, None, &options,

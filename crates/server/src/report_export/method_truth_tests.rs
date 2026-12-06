@@ -75,7 +75,8 @@ fn a_reviewed_report_with_places_below_the_line_never_says_every_advisory_findin
     );
     assert!(
         note.contains(
-            "including every critical problem and every problem the review marked unsure"
+            "Every critical problem and every problem the review marked unsure was shown to me and \
+             decided, on its own or together with the other problems of its fix."
         ),
         "{note}"
     );
@@ -97,7 +98,7 @@ fn the_every_critical_clause_is_printed_only_when_the_gate_guarantees_it() {
     let json = build_report_json(&reviewed, None, &empty_opts());
     let note = &json.methodology.ai_tier_note;
     assert!(note.contains("I reviewed 1 place in person"), "{note}");
-    assert!(!note.contains("including every critical"), "{note}");
+    assert!(!note.contains("Every critical problem"), "{note}");
 }
 
 #[test]
@@ -345,7 +346,7 @@ fn the_method_text_and_the_about_sheet_list_the_inspected_file_types() {
         "{note}"
     );
     assert!(
-        note.contains("listed under Coverage as generated: searched for secrets only, not billed."),
+        note.contains("listed under Coverage as generated: searched for secrets and by the linters, not billed."),
         "{note}"
     );
 
@@ -398,4 +399,57 @@ fn the_inspected_types_sentence_names_every_admitted_type_and_no_unadmitted_one(
         );
     }
     assert!(crate::onboard::files::text_kind("Makefile.am").is_none());
+}
+
+/// A rerun of the deterministic stages on another build (#588): "How this was done" names both
+/// builds, in the client's words (no dashes, no serial commas), and a report that was not rerun
+/// says nothing of it.
+#[test]
+fn the_methodology_of_a_rerun_names_the_build_of_the_model_work_and_the_build_of_the_checks() {
+    use crate::run_store::engine_pin::{BuildId, RerunRecord};
+    let build = |c: &str| BuildId {
+        commit: Some(c.repeat(40)),
+        ..BuildId::clean_test_build()
+    };
+    let mut report = mixed_report();
+    let plain = {
+        let sealed = report.clone().seal();
+        let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
+        build_report_json(&reviewed, None, &empty_opts())
+            .methodology
+            .deterministic_note
+    };
+    assert!(!plain.contains("run again"), "not a rerun: {plain}");
+    report
+        .ledger
+        .record_rerun(RerunRecord::new(&build("b"), &build("c")));
+    let sealed = report.seal();
+    let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let note = build_report_json(&reviewed, None, &empty_opts())
+        .methodology
+        .deterministic_note;
+    assert!(
+        note.starts_with(&plain),
+        "the rerun sentence follows: {note}"
+    );
+    assert!(
+        note.contains(&format!("build {}", "b".repeat(12)))
+            && note.contains(&format!("build {}", "c".repeat(12))),
+        "both builds are named: {note}"
+    );
+    assert!(
+        note.contains(
+            "The findings, fix text and reviews in this inspection come from Camerata build"
+        ),
+        "{note}"
+    );
+    assert!(
+        note.contains("The final consistency checks were run again on Camerata build")
+            && note.contains("using those saved results unchanged and with no new model calls."),
+        "{note}"
+    );
+    assert!(
+        !note.contains('\u{2014}') && !note.contains('\u{2013}'),
+        "no dashes: {note}"
+    );
 }

@@ -1,10 +1,10 @@
 //! Stage 2, the group reviewer (review tree design 4.2, 4.3, 4.4 and A5, A8, A9, A13).
 //!
-//! Stage 1 rates each site. Stage 2 is the architect's first reader of each rule group: one
+//! Stage 1 rates each site. Stage 2 is the architect's first reader of each rule: one
 //! structured call per rule node writes the summary the architect reads at that node, sorts the
 //! members into sub-groups by shared cause, marks the sites that do not belong with the rest and
 //! picks the sites he must look at himself, each with one reason from a closed list. The
-//! escalation formula ([`crate::review_tree::rank_candidates`]) then decides how many of those
+//! escalation formula ([`crate::review_tree::rank_candidates_with`]) then decides how many of those
 //! reach his queue.
 //!
 //! # What the model may and may not do
@@ -44,11 +44,11 @@ use super::*;
 use crate::llm::{LlmPort, LlmRequest, LlmResponse};
 use crate::onboard::{Finding, ScanReport};
 use crate::review_tree::{
-    is_thrown_out_id, rank_candidates, NodeEscalation, NodeLevel, Outlier, OutlierBy, RankSettings,
-    ReviewTree, TextSource, TreeNode,
+    is_thrown_out_id, rank_candidates_with, NodeEscalation, NodeLevel, Outlier, OutlierBy,
+    RankSettings, ReviewTree, TextSource, TreeNode,
 };
 
-/// The most members one stage 2 call is asked about. A bigger rule group is read in chunks cut
+/// The most members one stage 2 call is asked about. A bigger rule is read in chunks cut
 /// along its sub-group hints, plus one short rule-level summary call.
 pub const MAX_CHUNK_MEMBERS: usize = 150;
 
@@ -69,31 +69,31 @@ pub const STAGE2_FIELD_HOMES: &[(&str, &str)] = &[
     ("summary", "TreeNode.summary of the rule node"),
     (
         "subgroups[].label",
-        "TreeNode.label of the sub-group, and Finding.review.subgroup_label of its members",
+        "TreeNode.label of the rule group, and Finding.review.subgroup_label of its members",
     ),
     (
         "subgroups[].cause",
-        "TreeNode.cause of the sub-group, and Finding.review.subgroup_cause of its members",
+        "TreeNode.cause of the rule group, and Finding.review.subgroup_cause of its members",
     ),
     (
         "subgroups[].summary",
-        "TreeNode.summary of the sub-group, the text the architect reads at it (A15)",
+        "TreeNode.summary of the rule group, the text the architect reads at it (A15)",
     ),
     (
         "subgroups[].why_business",
-        "TreeNode.why_business of the sub-group, the Fix plan's business reason and the PDF's",
+        "TreeNode.why_business of the rule group, the Fix plan's business reason and the PDF's",
     ),
     (
         "subgroups[].why_technical",
-        "TreeNode.why_technical of the sub-group, the Fix plan's technical reason",
+        "TreeNode.why_technical of the rule group, the Fix plan's technical reason",
     ),
     (
         "subgroups[].members[]",
-        "TreeNode.members of the sub-group, and Finding.group_path of each member",
+        "TreeNode.members of the rule group, and Finding.group_path of each member",
     ),
     (
         "outliers[].index",
-        "TreeNode.outliers[].key on the sub-group the site is in",
+        "TreeNode.outliers[].key on the rule group the site is in",
     ),
     (
         "outliers[].reason",
@@ -748,7 +748,7 @@ pub fn chunk_plan(hints: &[Vec<usize>], limit: usize) -> Vec<Vec<usize>> {
 /// The facts a summary's prose is checked against (A9). All come from the tree and the rows.
 #[derive(Debug, Clone, Default)]
 pub struct SummaryFacts {
-    /// Sites in the rule group.
+    /// Sites in the rule.
     pub sites: usize,
     /// The size of each sub-group.
     pub subgroup_sizes: Vec<usize>,
@@ -848,9 +848,9 @@ pub fn check_summary(summary: &str, facts: &SummaryFacts) -> Vec<String> {
     flags
 }
 
-// ── The work: rule groups, members, hints ──────────────────────────────────────────────────
+// ── The work: rules, members, hints ──────────────────────────────────────────────────
 
-/// One member of a rule group, as the model is told about it.
+/// One member of a rule, as the model is told about it.
 #[derive(Debug, Clone)]
 struct Member {
     /// Its position in the group (the index the model uses).
@@ -870,7 +870,7 @@ struct Hint {
     idxs: Vec<usize>,
 }
 
-/// One rule group to read.
+/// One rule to read.
 #[derive(Debug, Clone)]
 struct RuleWork {
     node_id: String,
@@ -1037,7 +1037,7 @@ fn shared_prefix(ctx: &PromptContext<'_>) -> String {
     format!("Repository: {}\n{}\n", ctx.repo, ctx.repo_shape)
 }
 
-/// The user prompt for one chunk of a rule group.
+/// The user prompt for one chunk of a rule.
 fn chunk_prompt(
     ctx: &PromptContext<'_>,
     work: &RuleWork,
@@ -1145,7 +1145,7 @@ fn content_digest<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
         .map_or(key.clone(), |(_, d)| d.to_string())
 }
 
-/// Plan the chunks of every rule group and build their requests. A chunk whose request does not
+/// Plan the chunks of every rule and build their requests. A chunk whose request does not
 /// fit the model's window is split in halves until it does (A7); one that does not fit even with
 /// a single member is left whole, so the runner records it as a failed part instead of sending it.
 fn plan_chunks(
@@ -1273,7 +1273,7 @@ impl StageItems for ChunkItems {
     }
 }
 
-/// The rule-level summary calls: one per rule group that was read in more than one chunk.
+/// The rule-level summary calls: one per rule that was read in more than one chunk.
 struct SummaryItems {
     requests: BTreeMap<String, LlmRequest>,
     summaries: BTreeMap<String, String>,
@@ -1332,12 +1332,12 @@ pub fn unplaced_sub_id(rule_node_id: &str) -> String {
 }
 
 /// The label of every rule's `unplaced` sub-group.
-const UNPLACED_LABEL: &str = "Not placed by the group reviewer";
+pub(crate) const UNPLACED_LABEL: &str = "Not placed by the group reviewer";
 /// Its cause.
-const UNPLACED_CAUSE: &str =
-    "the group reviewer's sub-groups did not name these sites, so they are kept together here";
+pub(crate) const UNPLACED_CAUSE: &str =
+    "the group reviewer's rule groups did not name these sites, so they are kept together here";
 
-/// What applying one rule group's replies changed.
+/// What applying one rule's replies changed.
 #[derive(Debug, Default)]
 struct RuleApplied {
     unplaced: Vec<String>,
@@ -1352,7 +1352,7 @@ struct ChunkReply<'a> {
     reply: Option<&'a Stage2Reply>,
 }
 
-/// Write the replies of one rule group onto the rows and into `tree` (the tree the final
+/// Write the replies of one rule onto the rows and into `tree` (the tree the final
 /// `build_tree` starts from). Members of a chunk with no reply keep the place they had.
 fn apply_rule(
     work: &RuleWork,
@@ -1759,7 +1759,7 @@ fn sub_summary_flags(
     check_summary(summary, &facts)
 }
 
-/// The flags a rule group's summary earns against the final placement.
+/// The flags a rule's summary earns against the final placement.
 fn summary_flags(
     summary: &str,
     work: &RuleWork,
@@ -1848,9 +1848,9 @@ pub struct GroupReviewConfig<'a> {
 /// What a group review run came to.
 #[derive(Debug, Clone, Default)]
 pub struct GroupReviewOutcome {
-    /// Rule groups every call of which was read.
+    /// Rules every call of which was read.
     pub rules_reviewed: usize,
-    /// Rule groups with a call that could not be read (each is a failed part of the report).
+    /// Rules with a call that could not be read (each is a failed part of the report).
     pub rules_failed: usize,
     /// The site keys no sub-group named; they sit in the rule's `unplaced` sub-group.
     pub unplaced: Vec<String>,
@@ -1949,7 +1949,7 @@ pub(super) fn texts_to_frame(findings: &[Finding]) -> Vec<String> {
         .collect()
 }
 
-/// Run the group reviewer over `report`'s tree: one call per rule group (more for a big one),
+/// Run the group reviewer over `report`'s tree: one call per rule (more for a big one),
 /// then the escalation formula over what they asked for. Writes the summaries, sub-groups,
 /// outliers, escalation candidates and the rows' columns, records the stage and the escalation
 /// block in the report's ledger, and lists every call that could not be read as a failed part.
@@ -1961,7 +1961,7 @@ pub async fn review_groups(
     meter: Option<&UsageMeter>,
 ) -> GroupReviewOutcome {
     let mut outcome = GroupReviewOutcome::default();
-    // The tree is made from the rows (this is idempotent) so the rule groups are the report's own.
+    // The tree is made from the rows (this is idempotent) so the rules are the report's own.
     report.assign_site_keys();
     let mut works = build_works(report);
     let sites = report.findings.len();
@@ -1995,7 +1995,7 @@ pub async fn review_groups(
             .collect(),
     };
 
-    // Pass A: one call per chunk of every rule group.
+    // Pass A: one call per chunk of every rule.
     let planned = plan_chunks(&ctx, &mut works, &report.findings);
     let mut chunk_of: BTreeMap<String, (usize, Vec<usize>)> = BTreeMap::new();
     let mut items = ChunkItems {
@@ -2044,7 +2044,7 @@ pub async fn review_groups(
         }
     }
 
-    // What came back, per rule group.
+    // What came back, per rule.
     let mut failed_reasons: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut failed_items: BTreeMap<usize, Vec<&super::stage_batch::FailedItem<String>>> =
         BTreeMap::new();
@@ -2068,7 +2068,7 @@ pub async fn review_groups(
         }
     }
 
-    // Pass B: the rule-level summary of a rule group read in more than one chunk, once every one
+    // Pass B: the rule-level summary of a rule read in more than one chunk, once every one
     // of its chunks has been read.
     let mut summaries = SummaryItems {
         requests: BTreeMap::new(),
@@ -2133,9 +2133,14 @@ pub async fn review_groups(
         Some(run_stage(Stage::GroupReview, &mut summaries, mode, &summary_ctx).await)
     };
 
-    // Apply every rule group's replies to the rows and to the tree the final build starts from.
+    // Apply every rule's replies to the rows and to the tree the final build starts from.
     let mut tree = report.tree.clone().unwrap_or_default();
-    let mut prev_failed: Vec<(usize, String)> = Vec::new();
+    let mut prev_failed: Vec<(
+        usize,
+        String,
+        FailureClass,
+        Vec<camerata_llm::failure::AttemptRecord>,
+    )> = Vec::new();
     for (wi, work) in works.iter().enumerate() {
         let chunk_replies: Vec<ChunkReply<'_>> = work
             .chunks
@@ -2165,9 +2170,13 @@ pub async fn review_groups(
     }
     if let Some(ran) = &summary_ran {
         for f in &ran.failed {
+            // The class the runner gave the failure (a credit stop stays a credit stop), as for
+            // a failed chunk above, never a blanket Content.
             prev_failed.push((
                 works.iter().position(|w| w.summary_id == f.id).unwrap_or(0),
                 f.reason.clone(),
+                f.class,
+                f.attempts.clone(),
             ));
         }
     }
@@ -2193,7 +2202,7 @@ pub async fn review_groups(
             repo: repo_label.clone(),
             pass: "group review".to_string(),
             reason: format!(
-                "the group reviewer could not read rule group {} ({}), so its {} site{} keep the \
+                "the group reviewer could not read the rule {} ({}), so its {} site{} keep the \
                  placement the grouping gave them and carry no summary or escalation from it: {}",
                 work.label,
                 work.node_id,
@@ -2208,7 +2217,7 @@ pub async fn review_groups(
             scope_note: false,
         });
     }
-    for (wi, reason) in prev_failed {
+    for (wi, reason, class, attempts) in prev_failed {
         let work = &works[wi];
         report.failed_passes.push(FailedPass {
             repo: repo_label.clone(),
@@ -2219,9 +2228,9 @@ pub async fn review_groups(
                 work.label, work.node_id
             ),
             files_not_reviewed: 0,
-            class: FailureClass::Content,
+            class,
             files: Vec::new(),
-            attempts: Vec::new(),
+            attempts,
             scope_note: false,
         });
     }
@@ -2238,7 +2247,15 @@ pub async fn review_groups(
     );
     let mut settings = cfg.rank.clone();
     settings.counted_lines = report.code_lines;
-    let ranked = rank_candidates(&rebuilt.nodes, &report.findings, &settings);
+    // The rows are read for a hold by themselves here: the rules the run is audited with are not
+    // at this stage, and the line is marked again from them whenever the report is loaded or
+    // exported ([`crate::report_export::re_mark_line`]).
+    let ranked = rank_candidates_with(
+        &rebuilt.nodes,
+        &report.findings,
+        &settings,
+        Default::default(),
+    );
     rebuilt.budget = ranked.budget;
     rebuilt.candidates = ranked.candidates;
     rebuilt.sync_rows(&mut report.findings);
@@ -2308,12 +2325,17 @@ fn record_ledger(
             },
             by_reason,
             over_budget_by_reason: over_by_reason,
+            over_budget_held: crate::scan_ledger::EscalationBlock::held_over_budget_rows(
+                tree.candidates.iter(),
+                &cfg.rank.over_budget_reasons,
+            ),
             over_budget_reasons: cfg
                 .rank
                 .over_budget_reasons
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect(),
+            over_budget_set_recorded: true,
             unplaced: outcome.unplaced.clone(),
             rules_reviewed: outcome.rules_reviewed,
             rules_failed: outcome.rules_failed,
@@ -2352,6 +2374,44 @@ pub(super) fn fold_spend_into_report(report: &mut ScanReport, meter: &UsageMeter
     }
 }
 
+/// The failed part a group reviewer that did not start leaves on `report`: named for the stage,
+/// with the refusal's reason, and of the class of what held it back (the outage stop, the spend
+/// limit, else the first part that failed), so the run's account reads it as a part that did not
+/// run for that cause.
+fn not_started_part(report: &ScanReport, why: &str) -> crate::ai_audit::FailedPass {
+    use crate::ai_audit::FailureClass;
+    let class = if report.ledger.is_outage_stopped() {
+        FailureClass::OutageStop
+    } else if report.ledger.is_cost_capped() {
+        FailureClass::SpendLimit
+    } else {
+        report
+            .failed_passes
+            .iter()
+            .find(|f| {
+                !f.scope_note
+                    && !f
+                        .pass
+                        .starts_with(crate::scan_ledger::INTEGRITY_PASS_PREFIX)
+                    && !crate::onboard::is_redone_by_a_recheck(f)
+            })
+            .map_or(FailureClass::Content, |f| f.class)
+    };
+    crate::ai_audit::FailedPass {
+        repo: report.repos.join(", "),
+        pass: STAGE_GROUP_REVIEW.to_string(),
+        reason: format!(
+            "not started, because this inspection is not complete ({why}); the possible-duplicate \
+             check did not run either, and a resume runs both"
+        ),
+        files_not_reviewed: 0,
+        class,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    }
+}
+
 /// What the group review is estimated to cost for `sites` rows and `rules` rules on `model`, in
 /// dollars, by the pre-flight's own estimate; at the batch price when the stage will run as a
 /// Message Batch. `None` when the model has no list price.
@@ -2377,6 +2437,19 @@ pub(crate) fn group_review_estimate_usd(
     } else {
         usd
     })
+}
+
+/// [`group_review_estimate_usd`] for the integration tests, which check what a run priced the
+/// stage at against this figure (#719). The same function, with no change of behavior.
+#[cfg(feature = "test-support")]
+pub fn group_review_estimate_usd_for_tests(
+    model: &str,
+    sites: usize,
+    rules: usize,
+    cli_backend: bool,
+    batched: bool,
+) -> Option<f64> {
+    group_review_estimate_usd(model, sites, rules, cli_backend, batched)
 }
 
 /// [`review_groups`] on a meter that continues the scan's own: the whole run's spend counts toward
@@ -2463,6 +2536,16 @@ pub async fn review_groups_metered(
             .stages
             .sort_by_key(|s| Stage::ALL.iter().position(|a| *a == s.stage));
         report.ledger.record_stage_telemetry(telemetry);
+        // #584: this stage's models join the run's record. A run saved before the record existed
+        // starts a partial one, so this stage names its model and the export lists the run's
+        // other stages as an older run's.
+        let mut stages = report
+            .ledger
+            .model_stages()
+            .cloned()
+            .unwrap_or_else(crate::stage_models::RecordedStageModels::partial);
+        stages.absorb(&fresh);
+        report.ledger.record_model_stages(stages);
     }
     outcome
 }
@@ -2489,6 +2572,25 @@ pub async fn review_scan_report(
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Option<GroupReviewOutcome> {
     if report.findings.is_empty() {
+        return None;
+    }
+    // The group reviewer reads every repo's rows at once: over an incomplete or stopped run it
+    // does not start, sends nothing, and a resume runs it once over the whole set (#582).
+    if let Some(why) = report.cross_repo_stage_refusal() {
+        report.ledger.record_runner_notes(vec![format!(
+            "{STAGE_GROUP_REVIEW}: not started, because this inspection is not complete ({why}); \
+             a resume runs it once every repository has finished"
+        )]);
+        // The stage that did not start is unfinished work of the run, not only a note, as the
+        // group reviewer's own failure is: the run stays incomplete and a client export stays
+        // refused until a resume runs the group reviewer (#582). The possible-duplicate check
+        // reads the group reviewer's Fixes and never runs without it, so this one part covers
+        // both stages.
+        report.failed_passes.push(not_started_part(report, &why));
+        // The report leaves this stage in the shape a run gives it (keys and the tree built from
+        // the rows, deterministic and with no model call), so the ledger saved before the seal
+        // agrees with the sealed report's (#588's recheck compares the two).
+        report.assign_site_keys();
         return None;
     }
     let model = controls.group_review_model_for();

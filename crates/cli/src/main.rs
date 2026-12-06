@@ -80,10 +80,14 @@ enum Command {
 
     /// List canonical stories for the active project via the BFF (GET /api/stories).
     Stories,
-    /// Get the current state of a governed run by id via the BFF (GET /api/runs/:id).
+    /// Get the current state of a governed run by id via the BFF (GET /api/runs/:id), or work on
+    /// a saved inspection run (`camerata run import --run <ID>`, `camerata run snapshot-rules`).
+    #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
     Run {
         /// The run id, e.g. as returned by `start-run`.
-        run_id: String,
+        run_id: Option<String>,
+        #[command(subcommand)]
+        action: Option<RunAction>,
     },
     /// List every Unit of Work for the active project via the BFF (GET /api/uows).
     Uows,
@@ -135,7 +139,7 @@ enum Command {
     Inspect {
         /// The repo's local working tree to inspect. Repeat it to inspect several repos as ONE
         /// project (one scan, one report, one cache); each then needs a `--repo-name`.
-        #[arg(long, required_unless_present = "resume")]
+        #[arg(long, required_unless_present_any = ["resume", "rerun_deterministic", "recheck_saved"])]
         repo: Vec<PathBuf>,
         /// The repo's name as OWNER/REPO, one per `--repo` in the same order. It tags every
         /// finding, so two repos that both have a `src/index.ts` stay apart. Required when more
@@ -144,7 +148,7 @@ enum Command {
         repo_name: Vec<String>,
         /// Where to write the product-export ZIP. Its parent directory must already exist.
         /// With `--resume`, defaults to where the saved run was to write it.
-        #[arg(long, required_unless_present = "resume")]
+        #[arg(long, required_unless_present_any = ["resume", "rerun_deterministic", "recheck_saved"])]
         export: Option<PathBuf>,
         /// `api` (the Anthropic Messages API; uses the key saved in the app, or
         /// `ANTHROPIC_API_KEY` as the fallback; the DEFAULT, because
@@ -185,6 +189,12 @@ enum Command {
         /// Sonnet 5.5. Set only here or in a project's settings, never by the environment.
         #[arg(long = "dup-check-model")]
         dup_check_model: Option<String>,
+        /// Model for the rule fit judge, which asks, for each finding name the finder made up,
+        /// whether one library rule genuinely describes those findings. Unset: the built-in
+        /// default, Sonnet 5.5. Set only here or in a project's settings, never by the
+        /// environment.
+        #[arg(long = "rule-fit-model")]
+        rule_fit_model: Option<String>,
         /// How many escalations the group reviewer may put in the architect's queue per 1,000
         /// counted lines of code. Default 1.0. A few more may go past it (the severe reasons at
         /// critical severity, and unverified evidence); the rest stay below the line, visible.
@@ -222,13 +232,14 @@ enum Command {
         /// `--efficiency warm_schedule=off`. Repeatable; wins over `CAMERATA_EFFICIENCY`. Every
         /// measure is on by default; the run states which were on. Measures: warm_schedule,
         /// label_after_prefix, batch_long_cache, result_cache, truncation_retry, fix_prefilter,
-        /// fix_on_haiku, terse_output, batch_default, applies_to_routing, candidates_prefilter.
+        /// fix_on_haiku, terse_output, batch_default, applies_to_routing,
+        /// candidates_prefilter, batch_warm.
         #[arg(long = "efficiency", value_name = "NAME=on|off")]
         efficiency: Vec<String>,
         /// Who the inspection is for. Printed in the export's confidentiality line ("Confidential,
         /// prepared for <client> on <date>") on every PDF page and workbook sheet. Required: it
         /// is checked before anything is read or spent.
-        #[arg(long, value_name = "NAME", required_unless_present = "resume")]
+        #[arg(long, value_name = "NAME", required_unless_present_any = ["resume", "rerun_deterministic", "recheck_saved"])]
         client: Option<String>,
         /// Not a client engagement: the maintainer's own development. Without this flag every
         /// inspection is a client engagement, which runs only on the Anthropic API with
@@ -286,6 +297,93 @@ enum Command {
         /// else is the saved run's. A run that is already complete says so and does nothing.
         #[arg(long, value_name = "RUN-ID|latest")]
         resume: Option<String>,
+        /// Rerun the deterministic stages of a saved run on THIS build, with no model calls:
+        /// `--rerun-deterministic <RUN-ID>` or `--rerun-deterministic latest`. For a saved run
+        /// whose bookkeeping (the tool previews and their merges, the convention accounting, the
+        /// ledger and integrity checks, the collapse, the export) was wrong on the build that made
+        /// it and is fixed on this one. Every model reply comes from the run's store; the finder,
+        /// the group review, the fix text and the clone and duplicate checks keep the original
+        /// build's results and models. A reply the run does not hold refuses the whole rerun,
+        /// listing every missing one, and nothing is sent. Refuses if the models, the rules, the
+        /// questions asked of the model or the rule library differ from the saved run (a normal
+        /// `--resume` on another build is still refused). Records both builds in the run, the
+        /// ledger and the report's "How this was done". No key is needed. `--export` may be given
+        /// again; everything else is the saved run's.
+        #[arg(
+            long = "rerun-deterministic",
+            value_name = "RUN-ID|latest",
+            conflicts_with = "resume"
+        )]
+        rerun_deterministic: Option<String>,
+        /// Finish a saved, INCOMPLETE inspection on THIS build by re-checking and re-exporting from
+        /// its saved report, using every saved model result as it was saved, or recheck a
+        /// COMPLETE one for the deterministic checks only (a new sealed report version; the
+        /// released package stays as released and `--export` must name a new file):
+        /// `--recheck-saved <RUN-ID>` or `--recheck-saved latest`. Only what this build changed
+        /// runs: the final checks (the convention accounting, the pipeline integrity checks and
+        /// the release gate) and the export, and the one clone check (duplicate code) part per
+        /// repo that failed because the judge's reply could not be read, which is read again from
+        /// its stored reply with no model call. No tool preview, dependency audit, finder, fix
+        /// stage or group review is run. Refuses, naming the cause, if the saved report or ledger
+        /// is missing or unreadable, if a complete run would need a model call (without
+        /// `--judge-rule-fits`), if the repository is not the tree the run read, if the rules or
+        /// the questions asked of the model differ, or (for a client run) if this build has
+        /// uncommitted changes. If the release gate refuses, the
+        /// command stops with its refusal and writes no export. Records both builds in the run,
+        /// the ledger and the report's "How this was done". `--export` and `--max-cost-usd` may
+        /// be given again; everything else is the saved run's. No key is needed unless
+        /// `--reask-failed-judge` makes a call.
+        #[arg(
+            long = "recheck-saved",
+            value_name = "RUN-ID|latest",
+            conflicts_with_all = ["resume", "rerun_deterministic", "plan_only"]
+        )]
+        recheck_saved: Option<String>,
+        /// With `--recheck-saved`: when a failed clone check part's stored reply cannot be read
+        /// by the current reader, ask exactly that part once more, on this build and on the clone
+        /// check model the inspection started with (from the run's record, never a default). The
+        /// parts are listed, with their count, before any call; at most 5 (or the number given as
+        /// `--reask-failed-judge=<COUNT>`) are asked, one call each, and a spend limit the calls
+        /// could pass refuses first. Without this flag a part that still cannot be settled
+        /// refuses the recheck, naming it, with nothing sent. The calls are recorded in the run,
+        /// the ledger and the report's "How this was done".
+        #[arg(
+            long = "reask-failed-judge",
+            value_name = "COUNT",
+            num_args = 0..=1,
+            default_missing_value = REASK_DEFAULT_COUNT,
+            require_equals = true,
+            requires = "recheck_saved"
+        )]
+        reask_failed_judge: Option<usize>,
+        /// With `--recheck-saved`: ask the rule fit judge about the findings the finder named
+        /// itself that have no recorded decision yet, ten names a call, on the rule fit model
+        /// (`--rule-fit-model` as the run saved it, else Sonnet 5.5). A fit moves those findings
+        /// under the library rule, with the reason recorded; no fit leaves them as found and
+        /// lists the name as a rule candidate (`camerata run rule-candidates`). `--dry-run`
+        /// prints how many calls it would take and sends none. Without this flag the recheck
+        /// applies the engine's own match and the decisions already recorded, and asks nothing.
+        /// A name with a recorded fit or no fit is never asked again.
+        #[arg(long = "judge-rule-fits", requires = "recheck_saved")]
+        judge_rule_fits: bool,
+        /// With `--recheck-saved`: print what the recheck would do, then stop. Makes no model
+        /// call, reads no credential and writes nothing (no run, report, ledger or export). Prints
+        /// counts only: per failed clone check part the clone rows, candidates and other rows of
+        /// the rule ignored, the batches rebuilt, saved and failed, and whether it would read
+        /// again, ask again with the flag, or refuse.
+        #[arg(long = "dry-run", requires = "recheck_saved")]
+        dry_run: bool,
+        /// Print what this run would take on, then stop: per repo the files, lines and bytes
+        /// admitted and the files left out by reason; per piece its files, bytes, context and
+        /// checklist bytes, first request size and turn limit; the pre-flight cost projection
+        /// (projected, API prices) and the spend limit it would run under; every warning. Makes
+        /// no model call and no network call, reads no credential and saves nothing (no run, no
+        /// ledger, no rooms). Its figures use relative paths and never file text. Give the
+        /// same flags as the real run. Exits 0 when a real run would start, non-zero with the
+        /// reason when it would refuse (a spend limit under the projection, a build with
+        /// uncommitted changes on a client run).
+        #[arg(long = "plan-only", conflicts_with_all = ["resume", "rerun_deterministic", "recheck_saved"])]
+        plan_only: bool,
     },
 
     /// Measure run-to-run drift: run the full AI pass twice over `--repo` with every answer
@@ -433,6 +531,55 @@ enum Command {
     Corpus {
         #[command(subcommand)]
         action: CorpusAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RunAction {
+    /// Save the rule snapshot of an inspection run made before snapshots were kept, so it can be
+    /// exported. Loads the rule library in `--from`, refuses unless its digest equals the run's
+    /// pinned rule digest, and only then writes the snapshot into the run's folder. It never
+    /// guesses and writes nothing on a refusal (exit 1).
+    SnapshotRules {
+        /// The saved run's id, as `camerata inspect` or the export refusal printed it.
+        #[arg(long, value_name = "ID")]
+        run: String,
+        /// The rule library folder the inspection ran with (the `principles` folder of the
+        /// build that ran it).
+        #[arg(long, value_name = "FOLDER")]
+        from: PathBuf,
+    },
+    /// Bring a saved `camerata inspect` run into the app for review (#562). Reads the run's
+    /// record and its saved report and never changes the run folder. A complete run and a held
+    /// run (every part done, only the client release gate refused the export, so you decide the
+    /// held rows in the app) are accepted. Refused with the reason when: the run is neither; a
+    /// process is working on it; its engine pin is missing or does not match its report; the rule
+    /// library loaded now is not the run's; the report is missing or cannot be read; the project
+    /// does not hold exactly the run's repositories or disagrees on client engagement. Importing
+    /// a run twice changes nothing; importing it again after `--recheck-saved` replaces the
+    /// earlier import only when every decision, edit and ruling you made still lands on the same
+    /// row. Close the app first: it reads its store when it opens.
+    Import {
+        /// The run's id, as `camerata inspect` printed it.
+        #[arg(long, value_name = "ID")]
+        run: String,
+        /// The app project to import into. Default: the one project whose repositories are the
+        /// run's.
+        #[arg(long, value_name = "PROJECT-ID")]
+        project: Option<String>,
+    },
+    /// Print a saved run's rule candidates (#616): the findings the finder named itself that no
+    /// library rule fits, each with its name, how many findings carry it, their repositories, one
+    /// line from the findings and whether it was judged. Below them, the names that were fitted
+    /// to a library rule, with the reason. Operator-only: the list is never part of a client
+    /// package. Reads the run's saved report and changes nothing.
+    RuleCandidates {
+        /// The run's id, as `camerata inspect` printed it.
+        #[arg(long, value_name = "ID")]
+        run: String,
+        /// Print the list as JSON instead of text.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -588,9 +735,67 @@ async fn main() -> anyhow::Result<()> {
             let client = make_client(bff_url);
             print_result(camerata::http_cmd::handle_stories(&client).await)
         }
-        Command::Run { run_id } => {
+        Command::Run {
+            action: Some(RunAction::SnapshotRules { run, from }),
+            ..
+        } => match camerata::run_snapshot_cmd::snapshot_rules(&run, &from).await {
+            Ok(line) => {
+                println!("{line}");
+                Ok(())
+            }
+            Err(refusal) => {
+                eprintln!("{refusal}");
+                std::process::exit(1);
+            }
+        },
+        Command::Run {
+            action: Some(RunAction::Import { run, project }),
+            ..
+        } => {
+            match camerata_server::run_import::import_cli_run_here(&run, project.as_deref()).await {
+                Ok(done) => {
+                    println!("{}", done.message());
+                    Ok(())
+                }
+                Err(refusal) => {
+                    eprintln!("camerata run import: {refusal}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::Run {
+            action: Some(RunAction::RuleCandidates { run, json }),
+            ..
+        } => match camerata_server::rule_fit::candidates_of_saved_run(&run) {
+            Ok(list) => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&list).unwrap_or_default()
+                    );
+                } else {
+                    print!("{}", list.render());
+                }
+                Ok(())
+            }
+            Err(refusal) => {
+                eprintln!("camerata run rule-candidates: {refusal}");
+                std::process::exit(1);
+            }
+        },
+        Command::Run {
+            run_id: Some(run_id),
+            action: None,
+        } => {
             let client = make_client(bff_url);
             print_result(camerata::http_cmd::handle_run(&client, &run_id).await)
+        }
+        Command::Run {
+            run_id: None,
+            action: None,
+        } => {
+            // `arg_required_else_help` answers a bare `camerata run` before this point.
+            anyhow::bail!("give a run id, or `camerata run import --run <ID>`")
         }
         Command::Uows => {
             let client = make_client(bff_url);
@@ -638,6 +843,7 @@ async fn main() -> anyhow::Result<()> {
             clone_judge_model,
             group_review_model,
             dup_check_model,
+            rule_fit_model,
             escalation_rate,
             escalation_floor,
             full,
@@ -654,14 +860,54 @@ async fn main() -> anyhow::Result<()> {
             finder_force_pieces,
             compare_with,
             resume,
+            rerun_deterministic,
+            recheck_saved,
+            reask_failed_judge,
+            judge_rule_fits,
+            dry_run,
+            plan_only,
         } => {
+            if let (Some(run), true) = (&recheck_saved, dry_run) {
+                return match inspect_cmd::plan_saved_inspect(
+                    run,
+                    &repo,
+                    reask_failed_judge,
+                    judge_rule_fits,
+                )
+                .await
+                {
+                    Ok(text) => {
+                        print!("{text}");
+                        Ok(())
+                    }
+                    Err(e) => report_inspect_result(Err(e)),
+                };
+            }
+            if let Some(run) = recheck_saved {
+                return report_inspect_result(
+                    inspect_cmd::run_recheck_saved(
+                        &run,
+                        &repo,
+                        export,
+                        max_cost_usd,
+                        reask_failed_judge,
+                        judge_rule_fits,
+                    )
+                    .await,
+                );
+            }
+            if let Some(run) = rerun_deterministic {
+                return report_inspect_result(
+                    inspect_cmd::run_rerun_deterministic(&run, &repo, export).await,
+                );
+            }
             if let Some(run) = resume {
                 return run_resume_cmd(&run, &repo, export, max_cost_usd).await;
             }
             let mut repos = repo.into_iter();
             // Without `--resume`, clap guarantees at least one repo, an export and a client.
             let first = repos.next().unwrap_or_default();
-            run_inspect_cmd(InspectArgs {
+            let args = InspectArgs {
                 repo: first,
                 also_repos: repos.collect(),
                 repo_names: repo_name,
@@ -675,6 +921,7 @@ async fn main() -> anyhow::Result<()> {
                 clone_judge_model,
                 group_review_model,
                 dup_check_model,
+                rule_fit_model,
                 escalation_rate,
                 escalation_floor,
                 full,
@@ -692,8 +939,11 @@ async fn main() -> anyhow::Result<()> {
                     compare_with,
                 },
                 exclude,
-            })
-            .await
+            };
+            if plan_only {
+                return run_plan_only_cmd(args).await;
+            }
+            run_inspect_cmd(args).await
         }
         Command::Repeatability {
             repo,
@@ -945,6 +1195,18 @@ async fn run_inspect_cmd(args: InspectArgs) -> anyhow::Result<()> {
     report_inspect_result(inspect_cmd::run_inspect(args).await)
 }
 
+/// `inspect --plan-only`'s handler: print the figures and exit 0, or say why a real run would
+/// refuse and exit with that refusal's code. Nothing is run, saved or sent.
+async fn run_plan_only_cmd(args: InspectArgs) -> anyhow::Result<()> {
+    match inspect_cmd::plan_only::run_plan_only(args).await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            eprintln!("camerata inspect --plan-only: {e}");
+            std::process::exit(e.exit_code());
+        }
+    }
+}
+
 /// `inspect --resume`'s handler: the same report and exit codes as a run.
 async fn run_resume_cmd(
     run: &str,
@@ -956,6 +1218,10 @@ async fn run_resume_cmd(
 }
 
 /// Print what a run (or a resume) came to and exit with its code.
+/// The count `--reask-failed-judge` takes when none is given: the server's one default, as text
+/// (a test holds the two equal).
+const REASK_DEFAULT_COUNT: &str = "5";
+
 fn report_inspect_result(
     result: Result<inspect_cmd::InspectOutcome, inspect_cmd::InspectError>,
 ) -> anyhow::Result<()> {
@@ -968,12 +1234,8 @@ fn report_inspect_result(
             // A run the spend limit cut short wrote an export (marked incomplete) but is not a
             // success: a script must not read it as one.
             if outcome.outage_stopped() {
-                eprintln!(
-                    "camerata inspect: STOPPED BY AN OUTAGE; the model provider could not be \
-                     reached. The export is INCOMPLETE (see the passes listed as NOT RUN above). \
-                     Run it again when the provider is back."
-                );
-                std::process::exit(inspect_cmd::EXIT_OUTAGE_STOPPED);
+                eprintln!("{}", inspect_cmd::outage_stop_line(&outcome));
+                std::process::exit(inspect_cmd::EXIT_INCOMPLETE_RUN);
             }
             if outcome.cost_capped() {
                 eprintln!(
@@ -1224,11 +1486,148 @@ mod cli_parse_tests {
         assert!(Cli::try_parse_from(["camerata", "uows"]).is_ok());
     }
 
+    /// `camerata run import --run <id>` parses into the import, with an optional `--project`;
+    /// the run is required. Matched on the debug text so the test reads the same before and
+    /// after the command exists.
+    #[test]
+    fn run_import_parses_the_run_and_an_optional_project() {
+        let cli = Cli::try_parse_from(["camerata", "run", "import", "--run", "run-acme-1"]);
+        assert!(
+            cli.is_ok(),
+            "`run import --run` must parse: {:?}",
+            cli.err()
+        );
+        let shown = format!("{:?}", cli.unwrap().command);
+        assert!(
+            shown.contains("Import")
+                && shown.contains("\"run-acme-1\"")
+                && shown.contains("project: None"),
+            "{shown}"
+        );
+        let cli = Cli::try_parse_from([
+            "camerata",
+            "run",
+            "import",
+            "--run",
+            "run-acme-1",
+            "--project",
+            "proj-2",
+        ]);
+        assert!(cli.is_ok(), "`--project` must parse: {:?}", cli.err());
+        let shown = format!("{:?}", cli.unwrap().command);
+        assert!(shown.contains("Some(\"proj-2\")"), "{shown}");
+        assert!(
+            Cli::try_parse_from(["camerata", "run", "import"]).is_err(),
+            "the run is required"
+        );
+    }
+
+    /// #616: the rule candidate list of a saved run, and the recheck's judge flag and model.
+    #[test]
+    fn run_rule_candidates_and_the_judge_flag_parse() {
+        let cli =
+            Cli::try_parse_from(["camerata", "run", "rule-candidates", "--run", "run-acme-1"]);
+        assert!(cli.is_ok(), "{:?}", cli.err());
+        let shown = format!("{:?}", cli.unwrap().command);
+        assert!(
+            shown.contains("RuleCandidates")
+                && shown.contains("\"run-acme-1\"")
+                && shown.contains("json: false"),
+            "{shown}"
+        );
+        assert!(
+            Cli::try_parse_from(["camerata", "run", "rule-candidates"]).is_err(),
+            "the run is required"
+        );
+        let recheck = [
+            "camerata",
+            "inspect",
+            "--recheck-saved",
+            "run-acme-1",
+            "--repo",
+            "/tmp/r",
+            "--judge-rule-fits",
+            "--dry-run",
+        ];
+        match Cli::try_parse_from(recheck).expect("must parse").command {
+            Command::Inspect {
+                judge_rule_fits,
+                dry_run,
+                ..
+            } => assert!(judge_rule_fits && dry_run),
+            other => panic!("expected Command::Inspect: {other:?}"),
+        }
+        // The judge flag belongs to a recheck only.
+        assert!(Cli::try_parse_from([
+            "camerata",
+            "inspect",
+            "--repo",
+            "/tmp/r",
+            "--export",
+            "/tmp/o.zip",
+            "--client",
+            "Example Client Ltd",
+            "--judge-rule-fits",
+        ])
+        .is_err());
+        let with_model = [
+            "camerata",
+            "inspect",
+            "--repo",
+            "/tmp/r",
+            "--export",
+            "/tmp/o.zip",
+            "--client",
+            "Example Client Ltd",
+            "--rule-fit-model",
+            "claude-opus-5-5",
+        ];
+        match Cli::try_parse_from(with_model).expect("must parse").command {
+            Command::Inspect { rule_fit_model, .. } => {
+                assert_eq!(rule_fit_model.as_deref(), Some("claude-opus-5-5"));
+            }
+            other => panic!("expected Command::Inspect: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn run_snapshot_rules_takes_the_run_and_the_folder() {
+        let cli = Cli::try_parse_from([
+            "camerata",
+            "run",
+            "snapshot-rules",
+            "--run",
+            "20261126T000000Z-abc123",
+            "--from",
+            "/Users/auditor/camerata/crates/rules/principles",
+        ])
+        .expect("must parse");
+        match cli.command {
+            Command::Run {
+                run_id: None,
+                action: Some(RunAction::SnapshotRules { run, from }),
+            } => {
+                assert_eq!(run, "20261126T000000Z-abc123");
+                assert_eq!(
+                    from,
+                    PathBuf::from("/Users/auditor/camerata/crates/rules/principles")
+                );
+            }
+            other => panic!("expected snapshot-rules, got {other:?}"),
+        }
+        // Both flags are required.
+        assert!(Cli::try_parse_from(["camerata", "run", "snapshot-rules", "--run", "r"]).is_err());
+        assert!(Cli::try_parse_from(["camerata", "run", "snapshot-rules", "--from", "f"]).is_err());
+    }
+
     #[test]
     fn run_requires_a_run_id_positional() {
         let cli = Cli::try_parse_from(["camerata", "run", "run-42"]).expect("must parse");
         match cli.command {
-            Command::Run { run_id } => assert_eq!(run_id, "run-42"),
+            Command::Run {
+                run_id,
+                action: None,
+            } => assert_eq!(run_id.as_deref(), Some("run-42")),
             other => panic!("expected Command::Run, got a different variant: {other:?}"),
         }
         assert!(Cli::try_parse_from(["camerata", "run"]).is_err());
@@ -1378,6 +1777,54 @@ mod cli_parse_tests {
     }
 
     #[test]
+    fn plan_only_parses_with_a_run_and_never_with_resume() {
+        let run = [
+            "camerata",
+            "inspect",
+            "--plan-only",
+            "--repo",
+            "/tmp/r",
+            "--export",
+            "/tmp/o.zip",
+            "--client",
+            "Example Client Ltd",
+        ];
+        match Cli::try_parse_from(run).expect("must parse").command {
+            Command::Inspect { plan_only, .. } => assert!(plan_only),
+            other => panic!("expected Command::Inspect: {other:?}"),
+        }
+        assert!(
+            Cli::try_parse_from(["camerata", "inspect", "--plan-only", "--resume", "latest"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_reask_default_is_the_servers_one_constant() {
+        assert_eq!(
+            REASK_DEFAULT_COUNT.parse::<usize>().unwrap(),
+            camerata_server::run_store::recheck::DEFAULT_MAX_REASKED_PARTS
+        );
+        let cli = Cli::try_parse_from([
+            "camerata",
+            "inspect",
+            "--recheck-saved",
+            "latest",
+            "--reask-failed-judge",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::Inspect {
+                reask_failed_judge, ..
+            } => assert_eq!(
+                reask_failed_judge,
+                Some(camerata_server::run_store::recheck::DEFAULT_MAX_REASKED_PARTS)
+            ),
+            other => panic!("expected Command::Inspect: {other:?}"),
+        }
+    }
+
+    #[test]
     fn inspect_takes_repeated_repos_with_one_name_each() {
         let cli = Cli::try_parse_from([
             "camerata",
@@ -1453,6 +1900,7 @@ mod cli_parse_tests {
                 clone_judge_model,
                 group_review_model,
                 dup_check_model,
+                rule_fit_model,
                 escalation_rate,
                 escalation_floor,
                 full,
@@ -1469,7 +1917,17 @@ mod cli_parse_tests {
                 finder_force_pieces,
                 compare_with,
                 resume,
+                rerun_deterministic,
+                recheck_saved,
+                reask_failed_judge,
+                judge_rule_fits,
+                dry_run,
+                plan_only,
             } => {
+                assert!(!dry_run);
+                assert!(rerun_deterministic.is_none());
+                assert!(recheck_saved.is_none() && reask_failed_judge.is_none());
+                assert!(!plan_only, "a real run unless --plan-only is given");
                 assert!(exclude.is_empty(), "nothing is excluded unless agreed");
                 assert!(resume.is_none(), "a new run unless --resume is given");
                 assert_eq!(
@@ -1486,6 +1944,10 @@ mod cli_parse_tests {
                 assert!(
                     dup_check_model.is_none(),
                     "the default duplicate check model unless asked for"
+                );
+                assert!(
+                    rule_fit_model.is_none() && !judge_rule_fits,
+                    "the default rule fit model, and no judge on a recheck, unless asked for"
                 );
                 assert!(escalation_rate.is_none() && escalation_floor.is_none());
                 assert_eq!(client.as_deref(), Some("Example Client Ltd"));

@@ -13,6 +13,10 @@
 //! 3. `rows.problem + problems.beside_ruled_out = problems.total + rows.folded`
 //! 4. `for_action = first + next + later`
 //! 5. `problems.total = critical + high + medium + low`
+//! 6. `fixes.to_do = fixes.by_severity.critical + high + medium + low`
+//! 7. `fixes.to_do = tasks.total - tasks.of_several_fixes + tasks.fixes_in_those`: every Fix to do
+//!    is in exactly one Task (#690)
+//! 8. `tasks.total = tasks.by_severity.critical + high + medium + low`
 //!
 //! A place of another rule that a ruled-out row carries and that no problem row already holds
 //! (`open_beside_ruled_out`) is a problem that needs a decision (fail closed): it has no row of
@@ -35,6 +39,9 @@ pub struct ReportCounts {
     pub rows: RowCounts,
     pub problems: ProblemCounts,
     pub fixes: FixCounts,
+    /// The Tasks: the things to do, each addressing one or more Fixes (#690).
+    #[serde(default)]
+    pub tasks: TaskCounts,
     pub other: OtherCounts,
     /// What was read in person, and the review budget.
     #[serde(default)]
@@ -125,6 +132,34 @@ pub struct FixCounts {
     pub total: usize,
     /// Fixes with at least one place or advisory still to change: the Fix plan rows.
     pub to_do: usize,
+    /// The Fixes to do (the Fix plan rows, `to_do`, including those that wait for a decision) by
+    /// the severity the plan prints for each: the worst of its places still to fix (#626). This is what the cover, the narrative and the
+    /// Start here sheet state as the headline: a package upgrade that covers 2,500 advisories is
+    /// one Fix, so one critical, not 2,500. A row in no Fix (a report with no review tree) is in
+    /// no Fix count, as it is on no plan row.
+    #[serde(default)]
+    pub by_severity: SeverityCounts,
+    /// Fixes with a problem and nothing left to do: every problem is accepted as risk or covered
+    /// by a baseline record or a waiver. They are not plan rows, so they are stated apart.
+    #[serde(default)]
+    pub accepted: usize,
+}
+
+/// Tasks (#690). A Task is one thing a developer needs to do: it covers one or more Fixes and is
+/// one ticket of `csv/tickets.csv`. Every Fix to do is in exactly one Task, so the Tasks never
+/// change a count of Fixes: `fixes.to_do = tasks.total - tasks.of_several_fixes +
+/// tasks.fixes_in_those`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCounts {
+    /// Every Task: the tickets, and the rows of the Tasks sheet.
+    pub total: usize,
+    /// The Tasks by severity, each once at the highest severity among its Fixes. This is what the
+    /// cover, the narrative and the Start here sheet state as the headline.
+    pub by_severity: SeverityCounts,
+    /// Tasks that cover several Fixes.
+    pub of_several_fixes: usize,
+    /// The Fixes those Tasks cover, together.
+    pub fixes_in_those: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +188,16 @@ pub(crate) fn tier_of(severity: &str) -> &'static str {
     }
 }
 
+/// The rank of a severity tier, worst first: 0 critical, 1 high, 2 medium, 3 low.
+pub(crate) fn tier_rank(severity: &str) -> usize {
+    match tier_of(severity) {
+        "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        _ => 3,
+    }
+}
+
 impl SeverityCounts {
     /// One more problem of `severity` (anything but critical, high and medium is low).
     pub fn add(&mut self, severity: &str) {
@@ -164,6 +209,16 @@ impl SeverityCounts {
         }
     }
 
+    /// One more of the tier at `rank` (0 critical to 3 low).
+    pub fn add_rank(&mut self, rank: usize) {
+        match rank {
+            0 => self.critical += 1,
+            1 => self.high += 1,
+            2 => self.medium += 1,
+            _ => self.low += 1,
+        }
+    }
+
     /// The sum of the four.
     pub fn sum(&self) -> usize {
         self.critical + self.high + self.medium + self.low
@@ -171,7 +226,7 @@ impl SeverityCounts {
 }
 
 impl ReportCounts {
-    /// The four identities, as the list of those that do not hold (empty when all hold).
+    /// The identities, as the list of those that do not hold (empty when all hold).
     pub fn identity_failures(&self) -> Vec<&'static str> {
         let (r, p) = (&self.rows, &self.problems);
         let mut out = Vec::new();
@@ -190,6 +245,19 @@ impl ReportCounts {
         }
         if p.for_action != p.first + p.next + p.later {
             out.push("for action is not first + next + later");
+        }
+        if self.fixes.by_severity.sum() != self.fixes.to_do {
+            out.push("Fixes by severity do not add up to the Fixes to do");
+        }
+        let t = &self.tasks;
+        if t.total + t.fixes_in_those != self.fixes.to_do + t.of_several_fixes
+            || t.of_several_fixes > t.total
+            || t.fixes_in_those < 2 * t.of_several_fixes
+        {
+            out.push("the Fixes to do are not each in exactly one Task");
+        }
+        if t.by_severity.sum() != t.total {
+            out.push("Tasks by severity do not add up to the Tasks");
         }
         if p.total
             != p.by_severity.critical
@@ -224,6 +292,7 @@ pub fn report_counts(
         FixCounts {
             total: fixes_total,
             to_do: fixes_to_do,
+            ..FixCounts::default()
         },
         OtherCounts {
             files_scanned: report.files_scanned,
@@ -301,12 +370,25 @@ pub(crate) fn counts_of(
     // a problem that needs a decision.
     let held_places: std::collections::HashSet<_> = places
         .iter()
-        .map(|pl| place_key(&pl.head.repo, &pl.head.path, pl.head.line, &pl.head.rule_id))
+        .map(|pl| {
+            place_key(
+                &pl.head.repo,
+                &pl.head.path,
+                pl.head.line,
+                &pl.head.rule_id,
+                &pl.head.place_subject,
+            )
+        })
         .collect();
-    let mut beside: std::collections::HashSet<(&str, &str, usize, &str)> =
-        std::collections::HashSet::new();
+    let mut beside: std::collections::HashSet<_> = std::collections::HashSet::new();
     for site in &view.open_beside_ruled_out {
-        let key = place_key(&site.repo, &site.path, site.line, &site.rule_id);
+        let key = place_key(
+            &site.repo,
+            &site.path,
+            site.line,
+            &site.rule_id,
+            &site.place_subject,
+        );
         if !held_places.contains(&key) && beside.insert(key) {
             p.total += 1;
             p.needs_decision += 1;
@@ -315,14 +397,31 @@ pub(crate) fn counts_of(
             p.beside_ruled_out += 1;
         }
     }
+    // A row fitted to a library rule counts under that rule (#696), as the gate recounts it.
     let distinct_rules: std::collections::BTreeSet<&str> =
-        problem_rows.iter().map(|r| r.rule_id.as_str()).collect();
+        problem_rows.iter().map(|r| r.counted_rule_id()).collect();
     other.rules_with_problems = distinct_rules.len();
 
+    let mut fixes = fixes;
+    for rank in &view.fix_severities_to_do {
+        fixes.by_severity.add_rank(*rank);
+    }
+    fixes.accepted = view.fixes_accepted;
+    let several = || view.tasks.iter().map(|(n, _)| *n).filter(|n| *n > 1);
+    let mut tasks = TaskCounts {
+        total: view.tasks.len(),
+        of_several_fixes: several().count(),
+        fixes_in_those: several().sum(),
+        ..TaskCounts::default()
+    };
+    for (_, rank) in &view.tasks {
+        tasks.by_severity.add_rank(*rank);
+    }
     let counts = ReportCounts {
         rows,
         problems: p,
         fixes,
+        tasks,
         other,
         review: ReviewCounts {
             reviewed_in_person,

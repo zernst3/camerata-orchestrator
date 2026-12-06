@@ -181,7 +181,7 @@ async fn the_pre_start_check_lists_both_files_with_the_reason() {
     let facts =
         camerata_server::preflight::gather_scan_facts(&sources, &[], None, &ScanScope::none())
             .await;
-    let rows = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[]);
+    let rows = camerata_server::preflight::repo_sizes(&[SPEC.to_string()], &facts, &[], None);
     let row = serde_json::to_value(&rows[0]).unwrap();
     assert_eq!(
         row["not_inspected_paths"],
@@ -221,7 +221,14 @@ async fn coverage_lists_both_files_as_not_read_and_the_billed_volume_is_unchange
         gaps.skipped_summary.as_deref(),
         Some(
             "2 files were not read for the inspection: 2 of a file type not inspected yet \
-             (not billed). 2 files were not searched for secrets: 2 of a file type not inspected yet."
+             (not billed). 2 files were not searched for secrets: 2 of a file type not inspected yet. \
+             Build output, vendored code and lockfiles are not read for the inspection, billed or \
+             counted, and their contents were searched for secrets by pattern checks, with no \
+             model call: 1 file of vendored code or installed dependencies. A file over 20 MB or not \
+             text is not searched; the search opens at most 256 MB of these files in one \
+             run and at most 100,000 files per repo, and what does not fit is not \
+             searched. Binary files, version control data and folders excluded in the \
+             operator's configuration are not opened and are not counted here."
         )
     );
     // The noise schema is in no Coverage row.

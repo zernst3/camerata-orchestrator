@@ -142,7 +142,9 @@ pub fn render_repo_digest(
 
     // Detected stack (languages + frameworks) — makes framework facts explicit
     // (e.g. "Dioxus + Axum + SQLx", and the ABSENCE of an auth crate).
-    let stack = crate::onboard::detect_stack(repo, files);
+    let ai_manifests =
+        crate::onboard::files::read_for_ai_detection(dir, &extracted.ai_detection_only);
+    let stack = crate::onboard::detect_stack_with_ai_manifests(repo, files, &ai_manifests);
     let langs = if stack.languages.is_empty() {
         "(none detected)".to_string()
     } else {

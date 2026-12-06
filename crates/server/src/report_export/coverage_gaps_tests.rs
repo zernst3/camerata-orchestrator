@@ -361,6 +361,8 @@ fn report_from_walk_with(
             generated_unsearched: Vec::new(),
             not_inspected_type: Vec::new(),
             excluded_never_read: never_read,
+            symlink: extracted.symlinks,
+            name_not_text: extracted.names_not_text,
             sizes: &extracted.skipped_sizes,
             file_cap: extracted.file_cap,
         },
@@ -426,6 +428,8 @@ fn a_generated_file_is_named_in_coverage_as_scanned_for_secrets_only_and_not_bil
             generated_unsearched: Vec::new(),
             not_inspected_type: Vec::new(),
             excluded_never_read: Vec::new(),
+            symlink: extracted.symlinks,
+            name_not_text: extracted.names_not_text,
             sizes: &extracted.skipped_sizes,
             file_cap: extracted.file_cap,
         },
@@ -446,12 +450,12 @@ fn a_generated_file_is_named_in_coverage_as_scanned_for_secrets_only_and_not_bil
     assert_eq!(gaps.skipped_files[0].reason_code, SkipReason::Generated);
     assert_eq!(
         gaps.skipped_files[0].reason,
-        "generated: searched for secrets only, not billed"
+        "generated: searched for secrets and by the linters, not billed"
     );
     assert_eq!(
         gaps.skipped_summary.as_deref(),
         Some(
-            "1 file was not read for the inspection: 1 generated (searched for secrets only, \
+            "1 file was not read for the inspection: 1 generated (searched for secrets and by the linters, \
              not billed). 1 of these files was still searched for secrets."
         )
     );
@@ -476,6 +480,8 @@ fn a_generated_file_that_was_not_searched_is_worded_as_not_searched() {
             generated_unsearched: vec!["b/Not.Designer.cs".to_string()],
             not_inspected_type: Vec::new(),
             excluded_never_read: Vec::new(),
+            symlink: Vec::new(),
+            name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: 20_000,
         },
@@ -485,18 +491,18 @@ fn a_generated_file_that_was_not_searched_is_worded_as_not_searched() {
     assert_eq!(totals.total(), 2);
     assert_eq!(
         SkipReason::Generated.label(),
-        "generated: searched for secrets only, not billed"
+        "generated: searched for secrets and by the linters, not billed"
     );
     assert_eq!(
         SkipReason::GeneratedUnsearched.label(),
-        "generated: not read, not billed, not searched for secrets"
+        "generated: not billed, not searched for secrets, run through the linters"
     );
     // The floor did not run: no sentence claims a search.
     let sentence = super::coverage_gaps::skipped_summary_sentence(&totals, &[]).unwrap();
     assert_eq!(
         sentence,
-        "2 files were not read for the inspection: 1 generated (searched for secrets only, not \
-         billed), 1 generated (not read, not billed, not searched for secrets)."
+        "2 files were not read for the inspection: 1 generated (searched for secrets and by the linters, not \
+         billed), 1 generated (not billed, not searched for secrets, run through the linters)."
     );
     assert_eq!(sentence.matches(':').count(), 1, "{sentence}");
     let (listed, _) = list.finish();
@@ -680,6 +686,110 @@ fn each_renderer_carries_the_size_the_summary_and_the_file_limit() {
     assert!(all.contains("reached the 2-file limit"), "{all}");
 }
 
+/// A tracked file whose name is not UTF-8 text is counted in the total under its own reason, so
+/// the sentence names it and its parts add up to the number it opens with.
+#[test]
+fn a_file_name_that_is_not_valid_text_is_named_in_the_summary_sentence() {
+    let mut list = SkippedFileList::default();
+    for n in 0..2 {
+        list.push(
+            "acme/app",
+            format!("l/legacy_\\xFF{n}.py"),
+            SkipReason::NameNotText,
+        );
+    }
+    list.push("acme/app", "a/big.json".to_string(), SkipReason::Oversize);
+    list.push("acme/app", "a/blob.bin".to_string(), SkipReason::NotText);
+    let totals = list.totals();
+    assert_eq!(totals.total(), 4);
+    let sentence = super::coverage_gaps::skipped_summary_sentence(&totals, &[]).unwrap();
+    assert_eq!(
+        sentence,
+        "4 files were not read for the inspection: 1 over the 1 MB file size limit, 1 not UTF-8 \
+         text, 2 with a file name that is not UTF-8 text."
+    );
+    let mut one = SkippedFileList::default();
+    one.push(
+        "acme/app",
+        "legacy_\\xFF.py".to_string(),
+        SkipReason::NameNotText,
+    );
+    assert_eq!(
+        super::coverage_gaps::skipped_summary_sentence(&one.totals(), &[]).unwrap(),
+        "1 file was not read for the inspection: 1 with a file name that is not UTF-8 text."
+    );
+}
+
+/// Symbolic links are counted in the total, so the sentence names them: its parts add up to the
+/// number it opens with, and a run with links alone reads correctly in every output.
+#[cfg(unix)]
+#[test]
+fn symbolic_links_are_named_in_the_summary_sentence_in_every_output() {
+    // The parts add up to the total, in a mixed case.
+    let mut list = SkippedFileList::default();
+    for n in 0..29 {
+        list.push("acme/app", format!("l/link-{n}.ts"), SkipReason::Symlink);
+    }
+    list.push("acme/app", "a/big.json".to_string(), SkipReason::Oversize);
+    let totals = list.totals();
+    assert_eq!(totals.total(), 30);
+    let sentence = super::coverage_gaps::skipped_summary_sentence(&totals, &[]).unwrap();
+    assert_eq!(
+        sentence,
+        "30 files were not read for the inspection: 1 over the 1 MB file size limit, 29 symbolic \
+         links (not read through)."
+    );
+    // One link alone is singular.
+    let mut one = SkippedFileList::default();
+    one.push("acme/app", "l/link.ts".to_string(), SkipReason::Symlink);
+    assert_eq!(
+        super::coverage_gaps::skipped_summary_sentence(&one.totals(), &[]).unwrap(),
+        "1 file was not read for the inspection: 1 symbolic link (not read through)."
+    );
+
+    // A tree holding links alone beside real files reaches the PDF data, the JSON and the
+    // workbook with the sentence whole.
+    let dir = tempfile::tempdir().unwrap();
+    write_tree(dir.path(), &[("a.rs", 10), ("b.rs", 10)]);
+    for n in 0..3 {
+        std::os::unix::fs::symlink("a.rs", dir.path().join(format!("link-{n}.rs"))).unwrap();
+    }
+    let extracted = crate::onboard::files::read_local_repo_files(
+        dir.path(),
+        &crate::onboard::scope::RepoScope::none(),
+    )
+    .unwrap();
+    assert_eq!(extracted.symlinks.len(), 3);
+    let report = report_from_walk(extracted);
+    let sealed = report.seal();
+    let json = build_report_json(
+        &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    let sentence = "3 files were not read for the inspection: 3 symbolic links (not read through).";
+    let data = render_data_json(&json).expect("renders");
+    assert!(data.contains(sentence), "{data}");
+    let export = crate::xlsx_export::build_findings_export(
+        &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
+        None,
+        &json,
+        &HashMap::new(),
+    );
+    let value = serde_json::to_value(&export).unwrap();
+    assert_eq!(value["coverage"]["skipped_summary"], sentence);
+    let bytes = crate::xlsx_export::build_workbook(
+        &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
+        None,
+        &empty_opts(),
+    )
+    .unwrap();
+    let all = crate::release_gate::xlsx_strings(&bytes)
+        .expect("a workbook")
+        .join("\n");
+    assert!(all.contains(sentence), "{all}");
+}
+
 /// Round 1 item 13: "excluded by agreement" reaches the PDF's data, the workbook's Coverage
 /// sheet and (when typst is installed) the rendered PDF text, not only `coverage_gaps` and JSON.
 #[tokio::test]
@@ -828,7 +938,7 @@ fn coverage_says_how_many_absorbed_sites_were_not_checked() {
         gaps.evidence_note.as_deref(),
         Some(
             "3 absorbed sites were not checked against their files: they describe an impact \
-             rather than quote code, belong to a summary row, sit in another repository or cite \
+             rather than quote code, belong to a summary row, sit in another repo or cite \
              no line."
         )
     );
@@ -894,6 +1004,8 @@ fn a_never_read_pattern_is_counted_once_and_is_not_a_file() {
                 generated_unsearched: Vec::new(),
                 not_inspected_type: Vec::new(),
                 excluded_never_read: vec!["*/node_modules/**".to_string()],
+                symlink: Vec::new(),
+                name_not_text: Vec::new(),
                 sizes: &sizes,
                 file_cap: 20_000,
             },
@@ -974,6 +1086,8 @@ fn a_type_not_inspected_yet_mixes_with_another_reason_and_is_stated_as_not_bille
             generated_unsearched: Vec::new(),
             not_inspected_type: vec!["Views/Index.cshtml".to_string()],
             excluded_never_read: Vec::new(),
+            symlink: Vec::new(),
+            name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: 20_000,
         },

@@ -22,6 +22,17 @@
 //! critical "committed `.env.production`" absorbs line 6 of it, a low "license header" never
 //! absorbs a critical secret.
 //!
+//! # One Fix, one repository (#612)
+//!
+//! A Fix lists places in one repository only. A merged Fix whose rows span several repositories is
+//! split into one Fix for each repository, after the merge and before the shares are worked out.
+//! The split is deterministic: the id of a per-repository Fix is the hash of the former members
+//! plus the repository, the Fixes sort by their members and then their repository, and each lists
+//! the others from the same former Fix in `siblings` (the same change, in another repository). A
+//! Fix that is in one repository keeps its id, so a decision on it is unchanged. The former Fix id
+//! is kept in `split_from`, so a decision recorded on it before the split still reads on each
+//! per-repository Fix ([`ReviewTree::decision_ids_of`]).
+//!
 //! Nothing here removes, hides or changes a row. The merge is a ledger entry
 //! ([`FixMergeBlock`]), not a decision record.
 
@@ -56,7 +67,7 @@ pub struct FixShare {
 }
 
 /// One Fix: the sub-groups that are one change, and everything it covers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FixNode {
     /// Twelve hex digits, the same for the same members on every run.
     pub id: String,
@@ -64,14 +75,35 @@ pub struct FixNode {
     pub members: Vec<String>,
     /// The union of the members' places, sorted.
     pub places: Vec<FixPlace>,
-    /// Every rule id of the members' rows, sorted.
+    /// Every rule id of the members' rows, sorted. A row whose invented id fits a library rule
+    /// (#616) is listed by that rule.
     pub rules: Vec<String>,
     /// The Fixes this one shares a place with and does not contain.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shares: Vec<FixShare>,
+    /// The repository of a Fix split from a Fix that spanned several (#612); empty for a Fix that
+    /// was never split (its places name their one repository).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repo: String,
+    /// The id of the Fix this one was split from, empty when it was not split.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub split_from: String,
+    /// The other Fixes split from the same Fix: the same change in another repository. Sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub siblings: Vec<String>,
+    /// The site keys of a split Fix, sorted: the rows of its members that are in its repository
+    /// (a member can be shared with a sibling). Empty for a Fix that was not split, which covers
+    /// every row of its members.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub site_keys: Vec<String>,
 }
 
 impl FixNode {
+    /// Whether this Fix was split from a Fix that spanned several repositories.
+    pub fn is_split(&self) -> bool {
+        !self.split_from.is_empty()
+    }
+
     /// The node-scope decision id of this Fix.
     pub fn node_id(&self) -> String {
         format!("{FIX_PREFIX}{}", self.id)
@@ -84,6 +116,10 @@ pub struct FixMergeBlock {
     pub stage: String,
     pub sub_groups_in: usize,
     pub fixes_out: usize,
+    /// How many of `fixes_out` are extra per-repository Fixes split from a Fix (#612): a split
+    /// into three repositories is three Fixes out and two extra.
+    #[serde(default)]
+    pub split_extra: usize,
     /// Each folded sub-group and the Fix it was folded into.
     pub folded: Vec<(String, String)>,
 }
@@ -91,24 +127,52 @@ pub struct FixMergeBlock {
 impl FixMergeBlock {
     /// Sub-groups in equals Fixes out plus those folded.
     pub fn is_integral(&self) -> bool {
-        self.sub_groups_in == self.fixes_out + self.folded.len()
+        self.sub_groups_in + self.split_extra == self.fixes_out + self.folded.len()
     }
 
     /// The block for `fixes` over `sub_groups_in` sub-groups.
     pub fn of(fixes: &[FixNode], sub_groups_in: usize) -> Self {
+        // The per-repository Fixes of one former Fix share members: the former Fix's members are
+        // folded once, over the union of its parts' members, the first sub-group standing as the
+        // anchor and each other one folded into the first part.
+        let mut folded: Vec<(String, String)> = Vec::new();
+        let mut seen_split: BTreeSet<&str> = BTreeSet::new();
+        for fx in fixes {
+            if fx.split_from.is_empty() {
+                folded.extend(
+                    fx.members
+                        .iter()
+                        .skip(1)
+                        .map(|m| (m.clone(), fx.id.clone())),
+                );
+            } else if seen_split.insert(fx.split_from.as_str()) {
+                let union: BTreeSet<&String> = fixes
+                    .iter()
+                    .filter(|o| o.split_from == fx.split_from)
+                    .flat_map(|o| o.members.iter())
+                    .collect();
+                // Each folded sub-group is recorded against the first part that holds it.
+                for m in union.into_iter().skip(1) {
+                    let holder = fixes
+                        .iter()
+                        .find(|o| o.split_from == fx.split_from && o.members.contains(m))
+                        .map_or(fx.id.as_str(), |o| o.id.as_str());
+                    folded.push((m.clone(), holder.to_string()));
+                }
+            }
+        }
+        let split = fixes.iter().filter(|fx| fx.is_split());
+        let split_extra = split.clone().count()
+            - split
+                .map(|fx| fx.split_from.as_str())
+                .collect::<BTreeSet<_>>()
+                .len();
         Self {
             stage: FIX_MERGE_STAGE.to_string(),
             sub_groups_in,
             fixes_out: fixes.len(),
-            folded: fixes
-                .iter()
-                .flat_map(|fx| {
-                    fx.members
-                        .iter()
-                        .skip(1)
-                        .map(|m| (m.clone(), fx.id.clone()))
-                })
-                .collect(),
+            split_extra,
+            folded,
         }
     }
 }
@@ -178,9 +242,10 @@ fn place_of(f: &Finding) -> FixPlace {
     }
 }
 
-/// The Fixes of `findings` over the sub-groups of `tree`, sorted by their first member. Pure and
-/// deterministic. Every sub-group of the tree is in exactly one Fix, a sub-group with no rows
-/// included.
+/// The Fixes of `findings` over the sub-groups of `tree`, sorted by their members and then their
+/// repository. Pure and deterministic. Every sub-group of the tree is in at least one Fix, a
+/// sub-group with no rows included; a sub-group with rows in several repositories is in one Fix
+/// for each ([`split_by_repo`]).
 pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
     let mut rows_of: HashMap<&str, Vec<&Finding>> = HashMap::new();
     for f in findings {
@@ -223,7 +288,10 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
                 .unwrap_or(3),
             mergeable: !is_dependency && !places.is_empty(),
             places,
-            rules: rows.iter().map(|f| f.rule_id.clone()).collect(),
+            rules: rows
+                .iter()
+                .map(|f| crate::rule_fit::grouping_rule_id(f).to_string())
+                .collect(),
         });
     }
 
@@ -366,10 +434,12 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
                 places: places.into_iter().collect(),
                 rules: rules.into_iter().collect(),
                 shares: Vec::new(),
+                ..FixNode::default()
             }
         })
         .collect();
     fixes.sort_by(|a, b| a.members.cmp(&b.members));
+    let mut fixes = split_by_repo(fixes, &rows_of);
 
     // Fixes that list one place between them and do not contain each other say so, both ways.
     let mut at_place: BTreeMap<&FixPlace, Vec<usize>> = BTreeMap::new();
@@ -433,6 +503,62 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
     fixes
 }
 
+/// Split every Fix whose rows span more than one repository into one Fix per repository (#612).
+/// Pure and deterministic: the same Fixes and rows give the same ids, order and text.
+fn split_by_repo(fixes: Vec<FixNode>, rows_of: &HashMap<&str, Vec<&Finding>>) -> Vec<FixNode> {
+    let mut out: Vec<FixNode> = Vec::with_capacity(fixes.len());
+    for fx in fixes {
+        let mut by_repo: BTreeMap<&str, Vec<(&str, &Finding)>> = BTreeMap::new();
+        for m in &fx.members {
+            for f in rows_of.get(m.as_str()).into_iter().flatten() {
+                by_repo.entry(f.repo.as_str()).or_default().push((m, f));
+            }
+        }
+        if by_repo.len() < 2 {
+            out.push(fx);
+            continue;
+        }
+        let mut parts: Vec<FixNode> = Vec::new();
+        for (repo, rows) in &by_repo {
+            let members: BTreeSet<String> = rows.iter().map(|(m, _)| (*m).to_string()).collect();
+            let members: Vec<String> = members.into_iter().collect();
+            let mut keyed = members.clone();
+            keyed.push(format!("repo:{repo}"));
+            let site_keys: BTreeSet<String> =
+                rows.iter().map(|(_, f)| f.site_key.clone()).collect();
+            parts.push(FixNode {
+                id: fix_id_of(&keyed),
+                places: rows
+                    .iter()
+                    .map(|(_, f)| place_of(f))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+                rules: rows
+                    .iter()
+                    .map(|(_, f)| crate::rule_fit::grouping_rule_id(f).to_string())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+                members,
+                shares: Vec::new(),
+                repo: (*repo).to_string(),
+                split_from: fx.id.clone(),
+                siblings: Vec::new(),
+                site_keys: site_keys.into_iter().collect(),
+            });
+        }
+        let ids: Vec<String> = parts.iter().map(|p| p.id.clone()).collect();
+        for part in &mut parts {
+            part.siblings = ids.iter().filter(|i| **i != part.id).cloned().collect();
+            part.siblings.sort();
+        }
+        out.extend(parts);
+    }
+    out.sort_by(|a, b| (&a.members, &a.repo).cmp(&(&b.members, &b.repo)));
+    out
+}
+
 impl ReviewTree {
     /// Work the Fixes out again from `findings` and store them. Returns what the ledger records.
     pub fn refresh_fixes(&mut self, findings: &[Finding]) -> FixMergeBlock {
@@ -450,11 +576,60 @@ impl ReviewTree {
         FixMergeBlock::of(&self.fixes, sub_groups)
     }
 
-    /// The Fix a sub-group is in.
+    /// The first Fix a sub-group is in. A sub-group with rows in several repositories is in one
+    /// Fix for each of them: [`Self::fixes_of`] lists all, [`Self::fix_of_row`] picks by repository.
     pub fn fix_of(&self, subgroup_id: &str) -> Option<&FixNode> {
         self.fixes
             .iter()
             .find(|f| f.members.iter().any(|m| m == subgroup_id))
+    }
+
+    /// Every Fix a sub-group is in (more than one only for a sub-group split by repository).
+    pub fn fixes_of<'a>(&'a self, subgroup_id: &'a str) -> impl Iterator<Item = &'a FixNode> + 'a {
+        self.fixes
+            .iter()
+            .filter(move |f| f.members.iter().any(|m| m == subgroup_id))
+    }
+
+    /// The Fix of a row of `subgroup_id` in `repo`.
+    pub fn fix_of_row(&self, subgroup_id: &str, repo: &str) -> Option<&FixNode> {
+        // A split Fix is matched by its repository exactly (a row with no repository is a repository
+        // of its own); a Fix that was never split holds every row of its members.
+        self.fixes
+            .iter()
+            .filter(|f| f.members.iter().any(|m| m == subgroup_id))
+            .find(|f| !f.is_split() || f.repo == repo)
+    }
+
+    /// The ids a decision on the Fix `node_id` may be recorded under: its own, and the id of the
+    /// Fix it was split from (a decision made before the split reads on each per-repository Fix).
+    pub fn decision_ids_of(&self, node_id: &str) -> Vec<String> {
+        let mut ids = vec![node_id.to_string()];
+        if let Some(fx) = self.fix(node_id).filter(|f| f.is_split()) {
+            ids.push(format!("{FIX_PREFIX}{}", fx.split_from));
+        }
+        ids
+    }
+
+    /// Whether `node_id` names a Fix that no longer exists but that one or more Fixes were split
+    /// from.
+    pub fn is_split_origin(&self, node_id: &str) -> bool {
+        node_id
+            .strip_prefix(FIX_PREFIX)
+            .is_some_and(|bare| self.fixes.iter().any(|f| f.split_from == bare))
+    }
+
+    /// Whether a stored Fix lists places in more than one repository: a tree stored before the
+    /// split by repository (#612). Work the Fixes out again ([`Self::refresh_fixes`]).
+    pub fn fixes_span_repos(&self) -> bool {
+        self.fixes.iter().any(|fx| {
+            fx.places
+                .iter()
+                .map(|p| p.repo.as_str())
+                .collect::<BTreeSet<_>>()
+                .len()
+                > 1
+        })
     }
 
     /// The Fix with this id, or `fix:<id>`.
@@ -466,7 +641,7 @@ impl ReviewTree {
     /// Whether a decision can be made at this id: a tree node, a Fix or a place.
     pub fn is_decidable(&self, id: &str) -> bool {
         if let Some(bare) = id.strip_prefix(FIX_PREFIX) {
-            return self.fixes.iter().any(|f| f.id == bare);
+            return self.fixes.iter().any(|f| f.id == bare) || self.is_split_origin(id);
         }
         if id.starts_with(super::PLACE_PREFIX) {
             return self.place(id).is_some();
@@ -479,7 +654,9 @@ impl ReviewTree {
 /// every sub-group, else worked out here from the rows (a report stored before Fixes existed).
 #[derive(Debug, Clone, Default)]
 pub struct FixIndex {
-    by_subgroup: HashMap<String, String>,
+    /// Each sub-group's Fixes as (repository, Fix id): one entry with no repository unless the
+    /// sub-group was split by repository (#612).
+    by_subgroup: HashMap<String, Vec<(Option<String>, String)>>,
     fixes: Vec<FixNode>,
 }
 
@@ -493,15 +670,23 @@ impl FixIndex {
             .iter()
             .filter(|n| n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id))
             .all(|n| tree.fix_of(&n.id).is_some());
-        let fixes = if covers_all && !tree.fixes.is_empty() {
+        // A Fix stored before the split by repository (#612) can list places in two repositories:
+        // it is worked out again here, so every export splits it the same way a fresh tree does.
+        let one_repo_each = !tree.fixes_span_repos();
+        let fixes = if covers_all && !tree.fixes.is_empty() && one_repo_each {
             tree.fixes.clone()
         } else {
             merge_fixes(tree, findings)
         };
-        let by_subgroup = fixes
-            .iter()
-            .flat_map(|fx| fx.members.iter().map(|m| (m.clone(), fx.id.clone())))
-            .collect();
+        let mut by_subgroup: HashMap<String, Vec<(Option<String>, String)>> = HashMap::new();
+        for fx in &fixes {
+            for m in &fx.members {
+                by_subgroup
+                    .entry(m.clone())
+                    .or_default()
+                    .push((fx.is_split().then(|| fx.repo.clone()), fx.id.clone()));
+            }
+        }
         Self { by_subgroup, fixes }
     }
 
@@ -510,13 +695,29 @@ impl FixIndex {
         f.group_path
             .get(2)
             .and_then(|sub| self.by_subgroup.get(sub))
-            .cloned()
+            .and_then(|list| {
+                list.iter()
+                    .find(|(repo, _)| repo.as_ref().is_none_or(|r| *r == f.repo))
+            })
+            .map(|(_, id)| id.clone())
             .unwrap_or_default()
     }
 
-    /// The Fix id of a sub-group.
+    /// The first Fix id of a sub-group (the only one unless it was split by repository).
     pub fn fix_of_subgroup(&self, subgroup_id: &str) -> Option<&str> {
-        self.by_subgroup.get(subgroup_id).map(String::as_str)
+        self.by_subgroup
+            .get(subgroup_id)
+            .and_then(|l| l.first())
+            .map(|(_, id)| id.as_str())
+    }
+
+    /// Every Fix of a sub-group as (repository, Fix id); the repository is `None` for a Fix that
+    /// was not split.
+    pub fn fixes_of_subgroup(&self, subgroup_id: &str) -> &[(Option<String>, String)] {
+        self.by_subgroup
+            .get(subgroup_id)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     pub fn fixes(&self) -> &[FixNode] {

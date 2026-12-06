@@ -1,0 +1,34 @@
+//! The `ai-app` domain: the AI built into a client's own product code (epic #369).
+//!
+//! Separate from the `agentic` domain, which governs how a team builds with AI. Everything here
+//! is deterministic (owner clarification on #369, 2026-12-02):
+//!
+//! 1. **The map.** Extractors read the repository and build the AI surface map
+//!    ([`inventory::AiInventory`]): every model call site with the facts the code shows about
+//!    it. Wherever the code does not settle a question, the map says "not determined" with a
+//!    reason.
+//! 2. **The checks.** Each AI rule is a deterministic check over the map. It reports a finding
+//!    only on facts in the map, with the lines cited. Where the map says "not determined", the
+//!    check reports a coverage note for the coverage statement (#725), never a guessed finding.
+//! 3. **The model** judges only the trust-boundary paths the map flags as possible (#728). Not
+//!    in this module yet.
+//!
+//! # Where new work goes
+//!
+//! Each extractor and each check lives in its own file and registers itself through a slot in
+//! [`registry`] (see that module). The slot files for the thin slice already exist, so a story
+//! edits only its own file. The map's sections each have their own file under [`inventory`] for
+//! the same reason.
+//!
+//! The keyed sample app for this domain is `crates/checks/tests/fixtures/acme-ai-sample/`.
+//!
+//! Not wired into the scan yet: the wire-up story (wave 3 of the lane plan on #369) builds the
+//! map from the scan's files, runs the checks and hands their results to the package.
+
+pub mod checks;
+pub mod extractors;
+pub mod inventory;
+pub mod registry;
+
+#[cfg(test)]
+mod sample_tests;

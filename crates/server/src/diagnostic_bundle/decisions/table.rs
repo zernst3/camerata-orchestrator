@@ -26,6 +26,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("project_id", Drop),
             ("project_key", Drop),
             ("nonce_seed", Drop),
+            // A run id, like `run_id`.
+            ("restarted_from", Drop),
         ],
     );
     // The build, rule library and clone judge a run started on, and its wall-clock segments.
@@ -37,11 +39,18 @@ pub(super) fn build_standard() -> DecisionTable {
             ("dirty", Bool),
             ("prompt_schema", Number),
             ("clone_prompt_schema", Number),
+            // A local folder (the operator's home path): never in a bundle.
+            ("built_from", Drop),
         ],
     );
     t.leaves(
         "run.pin",
-        &[("corpus_version", Version), ("clone_judge_model", ModelId)],
+        &[
+            ("corpus_version", Version),
+            ("clone_judge_model", ModelId),
+            // #616: the rule fit judge's pinned model.
+            ("rule_fit_model", ModelId),
+        ],
     );
     t.leaves(
         "run.segments[]",
@@ -181,6 +190,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("generated_unsearched", Number),
             ("not_inspected_type", Number),
             ("not_inspected_versions_only", Number),
+            ("symlink", Number),
+            ("name_not_text", Number),
             ("secret_over_budget", Number),
             ("secret_search_ran", Bool),
             ("secret_searched", Number),
@@ -188,6 +199,17 @@ pub(super) fn build_standard() -> DecisionTable {
             ("secret_oversize_not_text", Number),
         ],
     );
+    // Counts of build output, vendored code and lockfiles the secret search met and opened (#619).
+    t.leaves(
+        "ledger.input.skipped_totals.secret_only",
+        &[("ran", Bool), ("reference_files", Number)],
+    );
+    for class in ["generated", "vendored", "lockfile"] {
+        t.leaves(
+            &format!("ledger.input.skipped_totals.secret_only.{class}"),
+            &[("files", Number), ("searched", Number)],
+        );
+    }
     t.leaves(
         "ledger.input.file_cap_hits[]",
         &[("repo", Repo), ("not_scanned", Number), ("limit", Number)],
@@ -243,11 +265,12 @@ pub(super) fn build_standard() -> DecisionTable {
             ("over_budget", Number),
             ("total_sites", Number),
             ("share_escalated", Number),
+            ("over_budget_set_recorded", Bool),
             ("rules_reviewed", Number),
             ("rules_failed", Number),
         ],
     );
-    for map in ["by_reason", "over_budget_by_reason"] {
+    for map in ["by_reason", "over_budget_by_reason", "over_budget_held"] {
         t.insert(
             &format!("ledger.escalation.{map}"),
             Node::Keys(KeyClass::Text),
@@ -262,6 +285,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("stage", Enum(e::LEDGER_STAGE)),
             ("sub_groups_in", Number),
             ("fixes_out", Number),
+            ("split_extra", Number),
         ],
     );
     // (open) Pairs of fix and member ids: the design keeps only the counts, so dropped (the
@@ -401,6 +425,30 @@ pub(super) fn build_standard() -> DecisionTable {
         ],
     );
     t.insert("ledger.duplicate_checks.not_run", Node::Leaf(Text));
+    // #616: the rule fit decisions.
+    t.leaves(
+        "ledger.rule_fit.decisions[]",
+        &[
+            ("outcome", Enum(e::FIT_OUTCOME)),
+            ("rule_id", RuleId),
+            ("by", Enum(e::FIT_BY)),
+            ("model", ModelId),
+            ("effort", Text),
+            // (open) The engine's or the model's reason about the client's findings: the skeleton.
+            ("reason", Text),
+            // (open) The name the finder made up for the client's code: dropped.
+            ("invented_id", Drop),
+        ],
+    );
+    t.leaves(
+        "ledger.rule_fit",
+        &[
+            ("calls", Number),
+            ("model", ModelId),
+            ("effort", Text),
+            ("app_run", Bool),
+        ],
+    );
 
     // ── FailureReport ──
     t.insert("failures.generated_at", Node::Leaf(Timestamp));

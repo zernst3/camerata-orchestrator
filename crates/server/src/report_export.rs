@@ -116,6 +116,12 @@ pub struct ReportOptions {
     /// Server-populated, never client-supplied (`serde(skip)`).
     #[serde(skip)]
     pub internal: bool,
+    /// The folders on the operator's machine that hold a clone or a scan copy of the project's
+    /// repos. The release gate refuses a client package that names one of them, beside the home
+    /// directory, the state folders and the temp folder it works out for itself. Server-populated,
+    /// never client-supplied (`serde(skip)`); empty for a caller that knows none.
+    #[serde(skip)]
+    pub operator_roots: Vec<std::path::PathBuf>,
 }
 
 /// Env var that makes `camerata inspect` write the operator's triage log beside the export zip
@@ -300,8 +306,13 @@ pub(crate) fn sanitize_finding_text(finding: &Finding) -> Finding {
     // Zero-width characters are stripped and secrets redacted below; nothing is rewritten.
     f.snippet = strip_zero_width(&f.snippet).into_owned();
     f.detail = client_detail(&strip_zero_width(&f.detail));
-    for v in f.captures.values_mut() {
+    for (name, v) in f.captures.iter_mut() {
         *v = strip_zero_width(v).into_owned();
+        // The severity notes are model-written prose the exporters print: the same house
+        // punctuation as every other model-written field, at this one ingestion point.
+        if name == crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE {
+            *v = client_prose(v);
+        }
     }
     // The three free-text fields this sanitizer used to miss, all of which reach the client:
     // the model-written fix (`fix_specific`), every absorbed evidence site's snippet, and the
@@ -573,6 +584,10 @@ pub(crate) fn waiting_reason(
 
 /// [`waiting_reason`] for one finding: the three gates computed from the finding itself, so the
 /// workbook reads the same reason the PDF's held rows print.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the row, its gates' inputs and the project's chosen options"
+)]
 pub(crate) fn row_waiting_reason(
     finding: &Finding,
     disposition: Disposition,
@@ -580,17 +595,19 @@ pub(crate) fn row_waiting_reason(
     corpus: Option<&camerata_rules::RuleSet>,
     test_file_count: usize,
     chosen_option: Option<&str>,
+    chosen_options: &std::collections::HashMap<String, String>,
     bucket: &str,
 ) -> Option<&'static str> {
     waiting_reason(
         is_uncited_ai_finding(finding, corpus),
-        is_action_row_missing_a_fix(
+        is_action_row_missing_a_fix_with(
             finding,
             disposition,
             severity,
             corpus,
             test_file_count,
             chosen_option,
+            chosen_options,
         ),
         is_action_row_missing_an_estimate(
             finding,
@@ -913,13 +930,14 @@ pub fn build_report_json_with_counts(
             .get(&f.rule_id.to_ascii_uppercase())
             .map(String::as_str);
         let gate_uncited = is_uncited_ai_finding(f, corpus);
-        let gate_no_fix = is_action_row_missing_a_fix(
+        let gate_no_fix = is_action_row_missing_a_fix_with(
             f,
             *disposition,
             severity,
             corpus,
             report.test_file_count,
             chosen_option_for_rule,
+            &opts.chosen_options,
         );
         // C6-B4: computed independently (same pattern as `gate_no_fix` just above) purely so
         // the headline below can say WHICH held-for-review reason applied — `effective_bucket`
@@ -934,13 +952,14 @@ pub fn build_report_json_with_counts(
             report.test_file_count,
             chosen_option_for_rule,
         );
-        let bucket = effective_bucket(
+        let bucket = effective_bucket_with(
             f,
             *disposition,
             severity,
             corpus,
             report.test_file_count,
             chosen_option_for_rule,
+            &opts.chosen_options,
         );
         // C4-P2: `title_for_finding` (not a bare corpus-or-rule_id join) so an AI-tier finding
         // grounded via the P3 class fallback gets a human-readable title too, instead of a
@@ -1119,26 +1138,28 @@ pub fn build_report_json_with_counts(
                 // consider", never "Open (recommended: Later)". `effective_bucket` is the SAME
                 // call the matrix-building pass above makes for this finding, so the two can
                 // never compute a different answer for the same row.
-                let bucket = effective_bucket(
+                let bucket = effective_bucket_with(
                     f,
                     *disposition,
                     severity,
                     corpus,
                     report.test_file_count,
                     chosen_option_for_rule,
+                    &opts.chosen_options,
                 );
                 // C5-8: a no-fix-held row still appears here — same rule, same group, just this
                 // one site's `bucket` is `"held"` instead of an action tier. Disclose WHY in its
                 // own headline too, not only via `disposition_label`'s generic held-for-review
                 // wording, so a reader scanning this site within its rule's curated group sees
                 // the concrete reason right next to it.
-                let gate_no_fix = is_action_row_missing_a_fix(
+                let gate_no_fix = is_action_row_missing_a_fix_with(
                     f,
                     *disposition,
                     severity,
                     corpus,
                     report.test_file_count,
                     chosen_option_for_rule,
+                    &opts.chosen_options,
                 );
                 // C6-B4: same disclosure pattern as `gate_no_fix` just above — see that gate's
                 // sibling-ordering note in the matrix-bucketing loop for why `gate_no_fix` wins
@@ -1239,8 +1260,13 @@ pub fn build_report_json_with_counts(
                     // `fix_for_this_finding`, so the template's secondary line only ever adds
                     // information, never echoes the primary line back.
                     fix: {
-                        let generic =
-                            resolve_fix_for_row(&rule_id, corpus, f, chosen_option_for_rule);
+                        let generic = resolve_fix_for_row_chosen(
+                            &rule_id,
+                            corpus,
+                            f,
+                            chosen_option_for_rule,
+                            &opts.chosen_options,
+                        );
                         if generic == specific_fix {
                             None
                         } else {
@@ -1250,8 +1276,13 @@ pub fn build_report_json_with_counts(
                     // D8: the label beside the fix, from the same two facts the fields above
                     // were built from (the specific fix and the rule's own authored one).
                     fix_type: {
-                        let authored =
-                            resolve_fix_for_row(&rule_id, corpus, f, chosen_option_for_rule);
+                        let authored = resolve_fix_for_row_chosen(
+                            &rule_id,
+                            corpus,
+                            f,
+                            chosen_option_for_rule,
+                            &opts.chosen_options,
+                        );
                         fix_type_label(
                             f,
                             specific_fix.is_some(),
@@ -1362,7 +1393,15 @@ pub fn build_report_json_with_counts(
         matched_rule_ids_by_category
             .entry(category_for_finding(f, corpus))
             .or_default()
-            .insert(f.rule_id.clone());
+            .insert(crate::rule_fit::grouping_rule_id(f).to_string());
+        // A row fitted to a library rule counts that rule in the rule's OWN area too, which is
+        // not the area of the finder's made-up name: the rule's clean count reads that area.
+        if let Some(lib) = crate::rule_fit::fitted_rule(f) {
+            matched_rule_ids_by_category
+                .entry(category_for(lib, corpus))
+                .or_default()
+                .insert(lib.to_string());
+        }
         for also_id in &f.also_matches {
             matched_rule_ids_by_category
                 .entry(category_for(also_id, corpus))
@@ -1385,6 +1424,7 @@ pub fn build_report_json_with_counts(
     let crate::xlsx_export::PdfSections {
         escalated: escalated_items,
         patterns: sub_group_patterns,
+        tasks: task_lines,
         fixes: fix_facts,
         conventions,
         problem_counts,
@@ -1400,7 +1440,7 @@ pub fn build_report_json_with_counts(
             let f = entry.0;
             let disposition = entry.1;
             let severity = entry.3.as_str();
-            rule_ids_with_findings.insert(f.rule_id.clone());
+            rule_ids_with_findings.insert(crate::rule_fit::grouping_rule_id(f).to_string());
             // `Confirmed` is still open: the auditor has established that the finding is real,
             // which is the opposite of it having been dealt with. Omitting it here would let a
             // fully-reviewed scan of real criticals report its category as "Clean".
@@ -1512,7 +1552,7 @@ pub fn build_report_json_with_counts(
     let rule_ids_with_any_finding: std::collections::HashSet<String> = code_findings
         .iter()
         .flat_map(|(f, _, _, _)| {
-            std::iter::once(f.rule_id.clone())
+            std::iter::once(crate::rule_fit::grouping_rule_id(f).to_string())
                 .chain(f.also_matches.iter().cloned())
                 .chain(f.also_locations.iter().map(|l| l.rule_id.clone()))
                 // A source collapsed into the row fired under its own rule at this place, and a
@@ -1617,7 +1657,7 @@ pub fn build_report_json_with_counts(
         .coverage_notes
         .iter()
         .filter(|n| n.tool == "osv-scanner")
-        .map(|n| n.message.clone())
+        .map(|n| crate::dep_audit::client_note_message(&n.message))
         .collect();
     // M11: "clean" means checked and nothing found. A dependency audit that did not run (no
     // network, a timeout, an unreadable result) or that left manifests unaudited used to leave
@@ -1633,6 +1673,9 @@ pub fn build_report_json_with_counts(
             .filter(|n| n.tool == "osv-scanner")
             .all(crate::dep_audit::note_proves_clean);
     let (dep_summary_line, dep_worst, dep_more_line) = dependency_summary(&dep_rows);
+    let audited_files = report.ledger.audited_dependency_files();
+    let (checked_line, checked_listed, checked_more_line) =
+        audited_dependency_summary(audited_files, report.repos.len() > 1);
     let dependency_snapshot = DependencySnapshotJson {
         rows: dep_rows,
         coverage_notes: dep_coverage_notes,
@@ -1640,6 +1683,17 @@ pub fn build_report_json_with_counts(
         summary_line: dep_summary_line,
         worst: dep_worst,
         more_line: dep_more_line,
+        audited_files: audited_files
+            .iter()
+            .map(|f| AuditedDependencyFileJson {
+                repo: f.repo.clone(),
+                path: f.path.clone(),
+                vendored: f.vendored,
+            })
+            .collect(),
+        checked_line,
+        checked_listed,
+        checked_more_line,
     };
 
     // ── Executive summary ──────────────────────────────────────────────────────
@@ -1720,8 +1774,7 @@ pub fn build_report_json_with_counts(
     // The box lists only places that are First by the one place rule: a do-now row at a place
     // another row holds for a decision is not First, so the box is empty exactly when no problem
     // is First.
-    let mut buckets_at: std::collections::HashMap<(&str, &str, usize, &str), Vec<&str>> =
-        std::collections::HashMap::new();
+    let mut buckets_at: std::collections::HashMap<_, Vec<&str>> = std::collections::HashMap::new();
     for f in matrix
         .do_now
         .iter()
@@ -1733,7 +1786,11 @@ pub fn build_report_json_with_counts(
     {
         buckets_at
             .entry(crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .or_default()
             .push(f.bucket.as_str());
@@ -1744,7 +1801,11 @@ pub fn build_report_json_with_counts(
         }
         let first_place = buckets_at
             .get(&crate::review_tree::place_key(
-                &f.repo, &f.path, f.line, &f.rule_id,
+                &f.repo,
+                &f.path,
+                f.line,
+                &f.rule_id,
+                &f.place_subject,
             ))
             .is_some_and(|b| {
                 crate::review_tree::class_of_place(b.iter().copied())
@@ -1928,7 +1989,7 @@ pub fn build_report_json_with_counts(
                 place: format!(
                     "{} ({})",
                     crate::xlsx_export::vocabulary::place_text(&f.repo, &f.path, f.line),
-                    f.rule_id
+                    f.counted_rule_id
                 ),
                 rule_id: f.rule_id.clone(),
                 severity: f.severity.clone(),
@@ -1938,7 +1999,7 @@ pub fn build_report_json_with_counts(
                 impact: fix
                     .map(|x| x.why_business.clone())
                     .filter(|t| !t.is_empty())
-                    .or_else(|| business_impact_for_rule(&f.rule_id).map(str::to_string)),
+                    .or_else(|| business_impact_for_rule(&f.counted_rule_id).map(str::to_string)),
             }
         })
         .collect();
@@ -1972,11 +2033,13 @@ pub fn build_report_json_with_counts(
         })
         .collect();
     let stats = CoverStatsJson {
-        critical: counts.problems.by_severity.critical,
-        high: counts.problems.by_severity.high,
-        medium: counts.problems.by_severity.medium,
-        low: counts.problems.by_severity.low,
-        accepted: counts.problems.accepted,
+        // The Tasks by severity (#690), not the Fixes and not the rows: the dependency upgrades
+        // of a repository are one Task, at the worst severity among them.
+        critical: counts.tasks.by_severity.critical,
+        high: counts.tasks.by_severity.high,
+        medium: counts.tasks.by_severity.medium,
+        low: counts.tasks.by_severity.low,
+        accepted: counts.fixes.accepted,
         dependency_advisories: counts.rows.dependency,
     };
     // P6: hide the "Code volume" row entirely rather than ever render "0 characters"/"0
@@ -1999,6 +2062,8 @@ pub fn build_report_json_with_counts(
             Vec::new()
         },
     });
+    // The version and both dates, from the one source the README and the manifest read (#720).
+    let dates = version_dates(report);
     let cover = CoverJson {
         repos: report.repos.clone(),
         files_scanned: report.files_scanned,
@@ -2008,6 +2073,7 @@ pub fn build_report_json_with_counts(
         audited_refs,
         audit_model: report.provenance.audit_model.clone(),
         calibration_model: report.provenance.calibration_model.clone(),
+        model_stages: model_stages(report),
         model_backend: opts
             .model
             .as_ref()
@@ -2015,8 +2081,15 @@ pub fn build_report_json_with_counts(
         camerata_version: report.provenance.camerata_version.clone(),
         engine_commit: crate::ENGINE_COMMIT.map(str::to_string),
         corpus_version: corpus.map(camerata_rules::corpus_version),
-        // The SCAN time, not the wall clock at serialization — see `generated_at_label`.
-        generated_at: generated_at_label(&report.provenance),
+        scanned_with: report.provenance.scanned_with.clone(),
+        inspected_with: report
+            .provenance
+            .scanned_with
+            .as_ref()
+            .and_then(crate::onboard::ScanBuild::pdf_sentence),
+        // The SCAN time, not the wall clock at serialization (see `generated_at_label`). The
+        // cover prints it as the inspection date (#720).
+        generated_at: dates.inspection_date.clone(),
         client_name: clean_client_name(&opts.client_name),
         project_title: opts.project_title.clone(),
         // `build_report_json` stays pure/no-I/O (per its own doc comment): it does NOT read
@@ -2033,6 +2106,13 @@ pub fn build_report_json_with_counts(
         strip: counts_prose::cover_strip(counts),
         incremental_note: report.ledger.incremental().map(incremental_cover_note),
         internal_incomplete: internal_incomplete_marking(report, opts),
+        replaces_note: report
+            .ledger
+            .rerun()
+            .and_then(|r| r.version.as_ref())
+            .map(replaces_cover_note),
+        report_version: dates.number,
+        version_dated: dates.dated,
     };
 
     // ── Methodology (M4: ported from the better sample copy, no dashes per S12) ────────
@@ -2051,7 +2131,22 @@ pub fn build_report_json_with_counts(
         excluded_false_positive: counts.rows.ruled_out,
         held_for_review: held_for_review_total,
         next_steps: counts_prose::next_steps(counts, multi_repo, review_state, opts.internal),
-        deterministic_note: deterministic_note_for(method_facts.finder),
+        deterministic_note: {
+            let base = deterministic_note_for(method_facts.finder, {
+                let t = &report.ledger.input().skipped_totals.secret_only;
+                t.ran.then(|| t.any())
+            });
+            let base = if pom_checked(report.ledger.audited_dependency_files()) {
+                format!("{base} {MAVEN_DECLARED_ONLY}")
+            } else {
+                base
+            };
+            // A rerun of the deterministic stages on another build (#588) names both builds.
+            match report.ledger.rerun() {
+                Some(rerun) => format!("{base} {}", rerun.report_sentence()),
+                None => base,
+            }
+        },
         ai_tier_note: ai_tier_note_for(
             review_state,
             coverage_gaps::repos_without_ai_review(report).len(),
@@ -2063,22 +2158,22 @@ pub fn build_report_json_with_counts(
             "No penetration testing or live exploitation was performed.".to_string(),
             if multi_repo {
                 "No runtime or dynamic analysis; findings derive from the static state of the \
-                 repositories."
+                 repos."
                     .to_string()
             } else {
-                "No runtime or dynamic analysis; findings derive from static repository state."
+                "No runtime or dynamic analysis; findings derive from the static state of the repo."
                     .to_string()
             },
             if multi_repo {
-                "Row Level Security findings reflect each repository's migration history, not \
-                 the live databases. Changes made in the Supabase dashboard that never landed \
-                 in a migration are invisible to a repository scan and must be confirmed \
-                 against production."
+                "Row Level Security findings reflect each repo's migration history, not the live \
+                 databases. Changes made in the Supabase dashboard that never landed in a \
+                 migration are invisible to a repo inspection and must be confirmed against \
+                 production."
                     .to_string()
             } else {
-                "Row Level Security findings reflect the repository's migration history, not the \
-                 live database. Changes made in the Supabase dashboard that never landed in a \
-                 migration are invisible to a repository scan and must be confirmed against \
+                "Row Level Security findings reflect the repo's migration history, not the live \
+                 database. Changes made in the Supabase dashboard that never landed in a \
+                 migration are invisible to a repo inspection and must be confirmed against \
                  production."
                     .to_string()
             },
@@ -2122,13 +2217,14 @@ pub fn build_report_json_with_counts(
     } else {
         String::new()
     };
-    let other_fixes = other_fixes_of(&sub_group_patterns, &escalated_items, escalation_cap);
+    let tasks = tasks_section_of(task_lines, counts);
 
     AuditReportJson {
         counts: counts.clone(),
         internal: opts.internal,
         site_total,
         words: PdfWordsJson::new(),
+        key_terms_diagram: KeyTermsDiagramJson::new(counts),
         escalations: EscalationsJson {
             sentence: escalation_sentence,
             items: escalated_items,
@@ -2146,7 +2242,7 @@ pub fn build_report_json_with_counts(
             ),
             review_line: crate::xlsx_export::vocabulary::review_line(&counts.review),
         },
-        other_fixes,
+        tasks,
         conventions,
         sub_group_patterns,
         sub_group_patterns_note: crate::xlsx_export::no_tree_note(reviewed).to_string(),
@@ -2158,7 +2254,7 @@ pub fn build_report_json_with_counts(
         three_things,
         scorecard: ScorecardJson {
             rows: scorecard_rows,
-            footnote: "A place with rules from several areas is counted in each; the cover counts each place once.".to_string(),
+            footnote: crate::xlsx_export::vocabulary::scorecard_footnote(),
         },
         matrix,
         priority_grid,
@@ -2230,18 +2326,228 @@ fn dependency_summary(
     (summary, worst, more)
 }
 
-/// The first `sentences` sentences of `text` on one line, cut at a word at `max_chars`.
+/// The most audited dependency files the PDF lists; the workbook lists them all.
+pub(crate) const PDF_MAX_AUDITED_FILES: usize = 12;
+
+/// The Maven sentence, said once in the dependency section and once in the method text (and so in
+/// the workbook note), whenever a pom.xml was checked. osv-scanner, run without network
+/// resolution, reads the dependencies a pom.xml declares with an explicit version: a version that
+/// comes from a parent POM is not resolved, and neither are the dependencies pulled in.
+pub(crate) const MAVEN_DECLARED_ONLY: &str = "Dependencies declared with an explicit version in pom.xml files were checked. Dependencies whose version comes from a parent POM, and the dependencies they pull in, were not.";
+
+/// Whether any audited dependency file is a pom.xml.
+pub(crate) fn pom_checked(files: &[crate::scan_ledger::AuditedDependencyFile]) -> bool {
+    files
+        .iter()
+        .any(|f| f.path.rsplit('/').next() == Some("pom.xml"))
+}
+
+/// The audited dependency files in the one order the PDF and the workbook both list them:
+/// vendored files first (so the mark is visible even when the PDF lists only some), each group in
+/// the order recorded.
+pub(crate) fn audited_in_display_order(
+    files: &[crate::scan_ledger::AuditedDependencyFile],
+) -> Vec<&crate::scan_ledger::AuditedDependencyFile> {
+    let mut ordered: Vec<&crate::scan_ledger::AuditedDependencyFile> = files.iter().collect();
+    ordered.sort_by_key(|f| !f.vendored);
+    ordered
+}
+
+/// One audited dependency file as a line: its path, led by the repo when the scan has several,
+/// and ending "(vendored)" when it sits inside a folder of bundled outside code.
+pub(crate) fn audited_file_label(
+    f: &crate::scan_ledger::AuditedDependencyFile,
+    multi_repo: bool,
+) -> String {
+    let lead = if multi_repo {
+        format!("{}: ", f.repo)
+    } else {
+        String::new()
+    };
+    let mark = if f.vendored { " (vendored)" } else { "" };
+    format!("{lead}{}{mark}", f.path)
+}
+
+/// The client-visible disclosure of which dependency files the audit was given: one sentence
+/// (empty when none were), the first [`PDF_MAX_AUDITED_FILES`] as lines, and the "more in the
+/// Dependencies sheet" line when some are left out.
+pub(crate) fn audited_dependency_summary(
+    files: &[crate::scan_ledger::AuditedDependencyFile],
+    multi_repo: bool,
+) -> (String, Vec<String>, String) {
+    if files.is_empty() {
+        return (String::new(), Vec::new(), String::new());
+    }
+    let vendored = files.iter().filter(|f| f.vendored).count();
+    let mut line = format!("Dependency files checked: {}.", files.len());
+    if vendored > 0 {
+        line.push_str(&format!(
+            " {vendored} of them {} vendored, meaning inside a folder of bundled outside code \
+             such as a vendor folder.",
+            if vendored == 1 { "is" } else { "are" }
+        ));
+    }
+    if pom_checked(files) {
+        line.push(' ');
+        line.push_str(MAVEN_DECLARED_ONLY);
+    }
+    let listed: Vec<String> = audited_in_display_order(files)
+        .into_iter()
+        .take(PDF_MAX_AUDITED_FILES)
+        .map(|f| audited_file_label(f, multi_repo))
+        .collect();
+    let more = if files.len() > PDF_MAX_AUDITED_FILES {
+        crate::xlsx_export::vocabulary::more_in_sheet(
+            files.len() - PDF_MAX_AUDITED_FILES,
+            crate::xlsx_export::vocabulary::DEPENDENCIES,
+        )
+    } else {
+        String::new()
+    };
+    (line, listed, more)
+}
+
+/// The workbook's version of the disclosure: the sentence and EVERY audited file, one per line,
+/// or `None` when no dependency file was checked.
+pub(crate) fn audited_dependencies_note(
+    files: &[crate::scan_ledger::AuditedDependencyFile],
+    multi_repo: bool,
+) -> Option<String> {
+    let (line, _, _) = audited_dependency_summary(files, multi_repo);
+    if line.is_empty() {
+        return None;
+    }
+    let mut note = line;
+    for f in audited_in_display_order(files) {
+        note.push('\n');
+        note.push_str(&audited_file_label(f, multi_repo));
+    }
+    Some(note)
+}
+
+/// The first `sentences` sentences of `text` on one line, cut at a word at `max_chars`. `text` is
+/// plain: it is never parsed for code spans.
 pub(crate) fn first_sentences(text: &str, sentences: usize, max_chars: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let chars: Vec<char> = flat.chars().collect();
-    let mut end = chars.len();
-    let mut seen = 0;
-    for (i, c) in chars.iter().enumerate() {
-        let ends_sentence = matches!(c, '.' | '!' | '?')
-            && chars.get(i + 1).is_none_or(|next| next.is_whitespace())
+    fix_text::join_plain(&cut_segments(
+        vec![fix_text::Seg::Text(flat)],
+        sentences,
+        max_chars,
+    ))
+}
+
+/// [`first_sentences`] of RAW fix text (code-span backticks intact), as text and code runs. A "."
+/// inside code never ends a sentence, and the character limit never cuts inside a code span or a
+/// tagged template: it cuts before the span, or after it when the span fits.
+pub(crate) fn first_sentences_raw(
+    raw: &str,
+    sentences: usize,
+    max_chars: usize,
+) -> Vec<fix_text::Seg> {
+    let flat = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let segs = fix_text::segments(&flat);
+    // An ambiguous text is ONE prose run that holds backticks: the literal cut applies. Every
+    // other caller of `cut_segments` behaves as before.
+    if let [fix_text::Seg::Text(t)] = segs.as_slice() {
+        if t.contains('`') {
+            return cut_literal(t, sentences, max_chars);
+        }
+    }
+    cut_segments(segs, sentences, max_chars)
+}
+
+/// The cut of a LITERAL fix text (the ambiguity rule's one prose run), for the PDF card only: the
+/// workbook keeps the full text. The code between the first and the last backtick is never cut
+/// inside, and no more than twice the cap is ever emitted.
+/// - The region (first to last backtick) ends within twice the cap: show through the end of the
+///   sentence that holds the last backtick (a "." or "?" inside the region is not a sentence end);
+///   if that passes twice the cap, cut at a word after the region and add "...".
+/// - The region ends beyond twice the cap: cut BEFORE the first backtick, at a word within the
+///   cap, with "..." (even if only a few words remain). A first backtick at the very start leaves
+///   nothing to show: the result is "..." alone.
+fn cut_literal(t: &str, sentences: usize, max_chars: usize) -> Vec<fix_text::Seg> {
+    let chars: Vec<char> = t.chars().collect();
+    let first = chars.iter().position(|c| *c == '`').unwrap_or(0);
+    let last = chars.iter().rposition(|c| *c == '`').unwrap_or(0);
+    let hard = max_chars * 2;
+    let ends_sentence = |i: usize| {
+        matches!(chars[i], '.' | '!' | '?')
+            && chars.get(i + 1).is_none_or(|n| n.is_whitespace())
             && chars
                 .get(i + 2)
-                .is_none_or(|n| n.is_uppercase() || !n.is_alphabetic());
+                .is_none_or(|n| n.is_uppercase() || !n.is_alphabetic())
+    };
+    let trim = |s: String| s.trim_end_matches([',', ';', ':', ' ']).to_string();
+    let text = if last < hard {
+        let mut end = chars.len();
+        let mut seen = 0;
+        for i in (0..chars.len()).filter(|i| *i < first || *i > last) {
+            if ends_sentence(i) {
+                seen += 1;
+                if seen == sentences {
+                    end = i + 1;
+                    break;
+                }
+            }
+        }
+        let after_last = (last + 1..chars.len())
+            .find(|&i| ends_sentence(i))
+            .map_or(chars.len(), |i| i + 1);
+        end = end.max(after_last);
+        if end > hard {
+            let at = (last + 1..hard)
+                .rev()
+                .find(|&i| chars[i] == ' ')
+                .unwrap_or(hard);
+            trim(chars[..at].iter().collect()) + "..."
+        } else {
+            chars[..end].iter().collect()
+        }
+    } else if first == 0 {
+        "...".to_string()
+    } else {
+        let head = &chars[..first];
+        let cut = if head.len() > max_chars {
+            head[..max_chars]
+                .iter()
+                .rposition(|c| *c == ' ')
+                .unwrap_or(max_chars)
+        } else {
+            head.len()
+        };
+        trim(head[..cut].iter().collect()) + "..."
+    };
+    vec![fix_text::Seg::Text(text)]
+}
+
+fn cut_segments(
+    segs: Vec<fix_text::Seg>,
+    sentences: usize,
+    max_chars: usize,
+) -> Vec<fix_text::Seg> {
+    use fix_text::Seg;
+    // One entry per character: the character, whether it is code, and its segment's index.
+    let mut chars: Vec<(char, bool, usize)> = Vec::new();
+    for (si, seg) in segs.iter().enumerate() {
+        let (t, code) = match seg {
+            Seg::Text(t) => (t, false),
+            Seg::Code(t) => (t, true),
+        };
+        chars.extend(t.chars().map(|c| (c, code, si)));
+    }
+    // Guarded characters are never cut inside and never end a sentence: the code runs. `gid` says
+    // which guarded span a character belongs to.
+    let guard: Vec<bool> = chars.iter().map(|c| c.1).collect();
+    let gid: Vec<usize> = chars.iter().map(|c| c.2).collect();
+    let mut end = chars.len();
+    let mut seen = 0;
+    for (i, (c, _, _)) in chars.iter().enumerate() {
+        let ends_sentence = !guard[i]
+            && matches!(c, '.' | '!' | '?')
+            && chars.get(i + 1).is_none_or(|n| n.0.is_whitespace())
+            && chars
+                .get(i + 2)
+                .is_none_or(|n| n.0.is_uppercase() || !n.0.is_alphabetic());
         if ends_sentence {
             seen += 1;
             if seen == sentences {
@@ -2250,71 +2556,162 @@ pub(crate) fn first_sentences(text: &str, sentences: usize, max_chars: usize) ->
             }
         }
     }
-    let mut out: String = chars[..end].iter().collect();
-    if out.chars().count() > max_chars {
-        let cut: String = out.chars().take(max_chars).collect();
-        out = match cut.rfind(' ') {
-            Some(at) => cut[..at].trim_end_matches([',', ';', ':']).to_string() + "...",
-            None => cut + "...",
-        };
+    chars.truncate(end);
+    let mut ellipsis = false;
+    let mut at_word = false;
+    if chars.len() > max_chars {
+        ellipsis = true;
+        let mut limit = max_chars;
+        // A limit inside a code span backs up to before the span (the whole span when it is first).
+        if limit < chars.len() && guard[limit] && gid[limit - 1] == gid[limit] {
+            let id = gid[limit];
+            let span_start = gid.iter().position(|g| *g == id).unwrap_or(0);
+            if span_start > 0 {
+                limit = span_start;
+            } else {
+                limit = chars.len();
+                ellipsis = false;
+            }
+        }
+        if ellipsis {
+            // Cut at the last space outside code before the limit, else at the limit.
+            let space = (0..limit).rev().find(|&i| chars[i].0 == ' ' && !guard[i]);
+            at_word = space.is_some();
+            chars.truncate(space.unwrap_or(limit));
+        }
+    }
+    // Rebuild the runs from the kept characters.
+    let mut out: Vec<Seg> = Vec::new();
+    let mut last: Option<usize> = None;
+    for (c, code, si) in &chars {
+        if last != Some(*si) {
+            out.push(if *code {
+                Seg::Code(String::new())
+            } else {
+                Seg::Text(String::new())
+            });
+            last = Some(*si);
+        }
+        if let Some(Seg::Text(t) | Seg::Code(t)) = out.last_mut() {
+            t.push(*c);
+        }
+    }
+    if ellipsis {
+        if let Some(Seg::Text(t)) = out.last_mut() {
+            if at_word {
+                let trimmed = t.trim_end_matches([',', ';', ':']).len();
+                t.truncate(trimmed);
+            }
+            t.push_str("...");
+        } else {
+            out.push(Seg::Text("...".to_string()));
+        }
     }
     out
 }
 
-/// "The other fixes": a line for each Fix that is not one of the entries "The most serious
-/// problems" prints, grouped by area in the order the areas first appear, at most
-/// [`PDF_MAX_OTHER_FIXES`] lines. The Fixes are in plan order (First, then Next, then Later).
-fn other_fixes_of(
-    patterns: &[PatternJson],
-    escalated: &[EscalatedSiteJson],
-    escalation_cap: usize,
-) -> OtherFixesJson {
-    let printed: std::collections::HashSet<&str> = escalated
-        .iter()
-        .take(escalation_cap)
-        .map(|e| e.fix_id.as_str())
-        .collect();
-    let remaining: Vec<&PatternJson> = patterns
-        .iter()
-        .filter(|p| p.open_sites > 0 && !printed.contains(p.group.as_str()))
-        .collect();
-    let mut groups: Vec<OtherFixGroupJson> = Vec::new();
-    for p in remaining.iter().take(PDF_MAX_OTHER_FIXES) {
-        let line = OtherFixLineJson {
-            fix_id: p.group.clone(),
-            name: p.name.clone(),
-            severity: p.severity.clone(),
-            places: crate::xlsx_export::vocabulary::places_count(p.open_sites),
-            effort: p.effort.clone(),
-            fix_order: p.sequence.clone(),
-        };
-        match groups.iter_mut().find(|g| g.area == p.area) {
+/// The PDF's Tasks section (#690), from the Tasks in plan order:
+///
+/// * a line for each critical or high Task, grouped by area in the order the areas first appear,
+///   at most [`PDF_MAX_TASK_LINES`] lines;
+/// * a roll-up of the medium and low Tasks, counted by repo and area. No such Task has a line:
+///   each is a row of the Tasks sheet and a ticket.
+pub(crate) fn tasks_section_of(tasks: Vec<TaskLineJson>, counts: &ReportCounts) -> TasksJson {
+    use crate::xlsx_export::vocabulary as v;
+    let rank = |t: &TaskLineJson| counts::tier_rank(&t.severity.to_ascii_lowercase());
+    let (listed, rest): (Vec<TaskLineJson>, Vec<TaskLineJson>) =
+        tasks.into_iter().partition(|t| rank(t) <= 1);
+    let total_lines = listed.len();
+    // Over the cap, the least severe are cut, never a critical Task before a high one. The Tasks
+    // kept stay in plan order.
+    let kept: std::collections::HashSet<usize> = {
+        let mut by_severity: Vec<usize> = (0..listed.len()).collect();
+        by_severity.sort_by_key(|i| (rank(&listed[*i]), *i));
+        by_severity.into_iter().take(PDF_MAX_TASK_LINES).collect()
+    };
+    let mut groups: Vec<TaskGroupJson> = Vec::new();
+    for line in listed
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| kept.contains(i))
+        .map(|(_, l)| l)
+    {
+        match groups.iter_mut().find(|g| g.area == line.area) {
             Some(g) => g.lines.push(line),
-            None => groups.push(OtherFixGroupJson {
-                area: p.area.clone(),
+            None => groups.push(TaskGroupJson {
+                area: line.area.clone(),
                 lines: vec![line],
             }),
         }
     }
-    let shown = remaining.len().min(PDF_MAX_OTHER_FIXES);
-    let more_line = if remaining.len() > shown {
-        crate::xlsx_export::vocabulary::more_in_sheet(
-            remaining.len() - shown,
-            crate::xlsx_export::vocabulary::FIX_PLAN,
-        )
+    let shown = total_lines.min(PDF_MAX_TASK_LINES);
+    let more_line = if total_lines > shown {
+        v::more_in_sheet(total_lines - shown, v::TASKS)
     } else {
         String::new()
     };
-    OtherFixesJson {
+
+    let mut rollup: Vec<RollupRepoJson> = Vec::new();
+    let rolled_up = rest.len();
+    for t in &rest {
+        // A Task counts once: under its repo, or apart when its Fixes are in several.
+        let repo = match t.repos.as_slice() {
+            [one] => one.as_str(),
+            _ => v::ROLLUP_SEVERAL_REPOS,
+        };
+        let at = match rollup.iter().position(|r| r.repo == repo) {
+            Some(at) => at,
+            None => {
+                rollup.push(RollupRepoJson {
+                    repo: repo.to_string(),
+                    ..RollupRepoJson::default()
+                });
+                rollup.len() - 1
+            }
+        };
+        let entry = &mut rollup[at];
+        entry.tasks += 1;
+        let at = match entry.areas.iter().position(|a| a.area == t.area) {
+            Some(at) => at,
+            None => {
+                entry.areas.push(RollupAreaJson {
+                    area: t.area.clone(),
+                    ..RollupAreaJson::default()
+                });
+                entry.areas.len() - 1
+            }
+        };
+        if rank(t) == 2 {
+            entry.areas[at].medium += 1;
+        } else {
+            entry.areas[at].low += 1;
+        }
+    }
+    // The repos by name, the Tasks of several repos last.
+    rollup.sort_by(|a, b| {
+        (a.repo == v::ROLLUP_SEVERAL_REPOS, &a.repo)
+            .cmp(&(b.repo == v::ROLLUP_SEVERAL_REPOS, &b.repo))
+    });
+    for area in rollup.iter_mut().flat_map(|r| r.areas.iter_mut()) {
+        area.line = v::rollup_area_line(&area.area, area.medium, area.low);
+    }
+    TasksJson {
+        cover_line: if counts.tasks.total == 0 {
+            String::new()
+        } else {
+            v::tasks_cover_fixes(counts.tasks.total, counts.fixes.to_do)
+        },
+        intro: v::task_lines_intro(),
         groups,
-        intro: format!(
-            "One line for each other fix, grouped by area and in the order to do them. Each fix's \
-             text and places are on the {} and {} sheets.",
-            crate::xlsx_export::vocabulary::FIX_PLAN,
-            crate::xlsx_export::vocabulary::ALL_PROBLEMS
-        ),
         shown,
         more_line,
+        rolled_up,
+        rollup_intro: if rolled_up == 0 {
+            String::new()
+        } else {
+            v::rollup_intro(rolled_up, shown)
+        },
+        rollup,
     }
 }
 
@@ -2349,6 +2746,33 @@ pub fn render_data_json(json: &AuditReportJson) -> anyhow::Result<String> {
             map.remove(unread);
         }
     }
+    // The template parses no backticks: Rust hands it the text and code runs, the same ones the
+    // plain-text artifacts print (`fix_text::segments`), so the surfaces cannot drift.
+    let seg_values = |segs: &[fix_text::Seg]| -> serde_json::Value {
+        segs.iter()
+            .map(|s| match s {
+                fix_text::Seg::Text(t) => serde_json::json!({"code": false, "text": t}),
+                fix_text::Seg::Code(t) => serde_json::json!({"code": true, "text": t}),
+            })
+            .collect::<Vec<_>>()
+            .into()
+    };
+    for (i, item) in json.escalations.items.iter().enumerate() {
+        let segs = if item.what_to_do_segments.is_empty() && !item.what_to_do.is_empty() {
+            vec![fix_text::Seg::Text(item.what_to_do.clone())]
+        } else {
+            item.what_to_do_segments.clone()
+        };
+        if let Some(entry) = value.pointer_mut(&format!("/escalations/items/{i}")) {
+            entry["what_to_do_segments"] = seg_values(&segs);
+            entry["headline_segments"] = seg_values(&fix_text::segments(&item.headline));
+        }
+    }
+    for (i, item) in json.three_things.items.iter().enumerate() {
+        if let Some(entry) = value.pointer_mut(&format!("/three_things/items/{i}")) {
+            entry["headline_segments"] = seg_values(&fix_text::segments(&item.headline));
+        }
+    }
     serde_json::to_string(&value).context("could not serialize the report to JSON")
 }
 
@@ -2374,14 +2798,20 @@ tokio::task_local! {
     pub(crate) static TYPST_PROGRAM: std::path::PathBuf;
 }
 
-/// The `typst` executable to run: the task-local test override if one is scoped, else `typst`
-/// from `PATH`.
-fn typst_program() -> std::ffi::OsString {
+/// The `typst` to run: the task-local test override if one is scoped, else the pinned Typst
+/// Camerata provisions into its tooling folder, by its absolute path (#587,
+/// [`crate::pinned_tools::typst`]). Never a `typst` from the user's `PATH`.
+async fn typst_program() -> anyhow::Result<crate::pinned_tools::TypstCommand> {
     #[cfg(test)]
     if let Ok(p) = TYPST_PROGRAM.try_with(|p| p.clone()) {
-        return p.into_os_string();
+        return Ok(crate::pinned_tools::TypstCommand {
+            program: p.into_os_string(),
+            path_env: None,
+        });
     }
-    "typst".into()
+    crate::pinned_tools::typst_for_report()
+        .await
+        .map_err(anyhow::Error::msg)
 }
 
 /// The files the template reads besides `data.json`, written next to it for every compile: the
@@ -2441,8 +2871,8 @@ enum FontSources {
 /// Compile `data_json` (from [`render_data_json`]) into a PDF via a bundled Typst template.
 /// Self-contained: the template
 /// text is embedded in the binary (`include_str!`), so no external file needs to ship
-/// alongside the server. Fails soft with an actionable message when `typst` isn't on PATH
-/// (matches the dep-audit coverage-note tone: name the tool, name the fix).
+/// alongside the server. Typst itself is the pinned one Camerata provisions (#587); when it cannot
+/// be provisioned the compile fails with the reason, naming the tool.
 ///
 /// Runs `typst compile report.typ report.pdf --root <tmpdir>` in a scratch temp dir (RAII
 /// cleanup on drop) with a time budget that scales with the report (see [`typst_timeout`]),
@@ -2551,7 +2981,11 @@ async fn run_typst_within(
             .with_context(|| format!("could not write {name}"))?;
     }
 
-    let mut cmd = tokio::process::Command::new(typst_program());
+    let typst = typst_program().await?;
+    let mut cmd = tokio::process::Command::new(&typst.program);
+    if let Some(path) = &typst.path_env {
+        cmd.env("PATH", path);
+    }
     cmd.current_dir(tmp.path())
         .arg("compile")
         .arg("report.typ")
@@ -2592,7 +3026,10 @@ async fn run_typst_within(
     let output = match tokio::time::timeout(allowed, cmd.output()).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            anyhow::bail!("Install Typst: brew install typst");
+            anyhow::bail!(
+                "could not start Typst ({}): it was not found",
+                std::path::Path::new(&typst.program).display()
+            );
         }
         Ok(Err(e)) => return Err(anyhow::Error::new(e).context("could not run typst")),
         Err(_elapsed) => anyhow::bail!(typst_timeout_message(pdf_site_count(data_json), allowed)),
@@ -2614,6 +3051,8 @@ pub(crate) mod fix_text;
 pub use coverage_gaps::{CoverageGapsJson, SkippedFileJson};
 
 pub mod decisions_file;
+pub mod model_stages;
+pub use model_stages::{model_stages, ModelStageJson, ModelStagesJson};
 pub mod overlay;
 pub mod prose_checks;
 pub mod row_facts;
@@ -2652,6 +3091,7 @@ mod wo9 {
     mod decisions_file_tests;
     mod edit_ids_tests;
     mod fix_tests;
+    mod grouping_words_tests;
     mod pdf_tests;
     mod place_tests;
     mod plan_tests;
@@ -2701,6 +3141,9 @@ mod method_truth_tests;
 
 #[cfg(test)]
 mod fn_batch_c_incremental_tests;
+
+#[cfg(test)]
+mod report_version_tests;
 
 #[cfg(test)]
 mod fn_batch_c_sites_tests;

@@ -1,0 +1,35 @@
+# acme-ai-sample
+
+A small keyed sample app for the `ai-app` domain (epic #369). Everything in it is made up: the
+company, the names, the model ids and the data. Nothing here is a real client's code, and no key
+or token in it is real.
+
+The app exists so every AI extractor and every AI rule has a planted case the inspection must
+find, and a twin it must not flag. The key says what each case is and what the inspection must
+produce.
+
+## Layout
+
+- `planted/`: the key. One TOML file per planted case, named after the case id. See
+  `planted/README.md` for the format.
+- `js-service/`: the JavaScript and TypeScript service (added by the first story that plants a
+  case in it).
+- `py-service/`: the Python service (added the same way).
+- `supabase/functions/`: Supabase edge functions (Deno), such as the greeting function that
+  calls a model API over plain HTTP (#723).
+
+Stack detection (#370) adds its dependency files here too, so the sample arms the `ai-app`
+domain the same way a client repository does.
+
+## Rules for adding a case
+
+- Each planted case gets its own source file and its own key file, so stories built in parallel
+  never edit the same file.
+- The planted line carries a comment with the case's marker (`planted: <case id>`), so the case
+  survives edits that move lines.
+- A rule case comes with its negative twin: a second case with `expect = "no finding"`.
+- Made-up names only (`acme-*`). No real provider key, even an expired one: use an obviously fake
+  value that the secret scanners still read as fake.
+
+`crates/checks/src/ai_app/sample_tests.rs` reads every key file and checks that each marker
+appears exactly once in its file.

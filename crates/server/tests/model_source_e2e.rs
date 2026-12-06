@@ -13,6 +13,7 @@
 //! * the provenance records the model that actually ran.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -20,6 +21,8 @@ use camerata_server::ai_audit::ScanMode;
 use camerata_server::cost_cap::RunControls;
 use camerata_server::llm::{BackendResolution, LlmPort, LlmRequest, LlmResponse};
 use camerata_server::onboard::{self, ScanReport, SelectedRule};
+use camerata_server::run_store::journal::classify;
+use camerata_server::run_store::PartKind;
 use camerata_test_env::EnvGuard;
 use std::collections::HashMap;
 
@@ -43,32 +46,77 @@ fn set_every_removed_variable() -> Vec<EnvGuard> {
 }
 
 /// Answers every call with an empty, well-formed result, priced, and records the model each
-/// request named.
+/// request named. [`Recorder::with_a_finding`] answers the scan pass with one problem instead, so
+/// calibration has a problem to rate and asks a model.
 struct Recorder {
     requested: Mutex<Vec<String>>,
+    finding: bool,
+    calibration_calls: AtomicUsize,
 }
 
 impl Recorder {
     fn new() -> Self {
         Self {
             requested: Mutex::new(Vec::new()),
+            finding: false,
+            calibration_calls: AtomicUsize::new(0),
+        }
+    }
+    fn with_a_finding() -> Self {
+        Self {
+            finding: true,
+            ..Self::new()
         }
     }
     fn requested(&self) -> Vec<String> {
         self.requested.lock().unwrap().clone()
+    }
+    fn calibration_calls(&self) -> usize {
+        self.calibration_calls.load(Ordering::SeqCst)
+    }
+    /// The reply's text: one problem on the fixture's one line for a scan pass (when asked for),
+    /// a verdict for a calibration call, else an empty result.
+    fn text_for(&self, req: &LlmRequest) -> String {
+        let (kind, _, _) = classify(req);
+        match kind {
+            PartKind::Calibration => {
+                self.calibration_calls.fetch_add(1, Ordering::SeqCst);
+                serde_json::json!({
+                    "severity": "medium", "real": "yes", "reason": "checked", "effort": "low",
+                })
+                .to_string()
+            }
+            PartKind::Scan if self.finding => serde_json::json!({
+                "findings": [{
+                    "path": "src/app.ts", "line": 1, "severity": "medium",
+                    "rule": "ARCH-MODEL-SRC-00-1",
+                    "title": "The constant is exported without a check",
+                    "code": "export const a = 1;",
+                    "detail": "src/app.ts exports a value no caller checks.",
+                }],
+                "proposed_rules": [],
+                "needs_files": [],
+            })
+            .to_string(),
+            _ => r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#
+                .to_string(),
+        }
     }
 }
 
 #[async_trait]
 impl LlmPort for Recorder {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.requested.lock().unwrap().push(req.model.clone());
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
             elapsed_ms: None,
-            text: r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#
-                .to_string(),
+            text: self.text_for(&req),
             model: req.model.clone(),
             backend: "stub".to_string(),
             cost_usd: Some(0.001),
@@ -85,6 +133,10 @@ impl LlmPort for Recorder {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -186,11 +238,10 @@ async fn with_no_pick_every_request_names_a_built_in_default_and_never_the_envir
         Some(camerata_server::llm::DEFAULT_MODEL),
         "the provenance records the scan model that ran"
     );
-    // Calibration runs only when there are findings to calibrate; when it ran it followed the
-    // scan model, not the environment.
-    if let Some(calibration) = report.provenance.calibration_model.as_deref() {
-        assert_eq!(calibration, camerata_server::llm::DEFAULT_MODEL);
-    }
+    // The scripted scan reports no problem, so calibration asks no model, and the provenance
+    // names a calibration model only when calibration asked one (#568).
+    assert_eq!(llm.calibration_calls(), 0, "calibration asked no model");
+    assert_eq!(report.provenance.calibration_model.as_deref(), None);
 }
 
 /// The project's picks (the cockpit passes them from the open project's model settings) are the
@@ -202,7 +253,7 @@ async fn explicit_picks_are_the_only_source_and_the_provenance_records_them() {
     let _env = set_every_removed_variable();
     let dir = tempfile::tempdir().unwrap();
     stage_repo(dir.path());
-    let llm = Recorder::new();
+    let llm = Recorder::with_a_finding();
 
     let report = scan(
         &llm,
@@ -236,6 +287,9 @@ async fn explicit_picks_are_the_only_source_and_the_provenance_records_them() {
         report.provenance.audit_model.as_deref(),
         Some("claude-opus-5-5")
     );
+    // The scripted scan reports one problem, so calibration rates it on the picked model, and
+    // the provenance names that pick: the model calibration ran on (#568).
+    assert!(llm.calibration_calls() > 0, "calibration asked a model");
     assert_eq!(
         report.provenance.calibration_model.as_deref(),
         Some("claude-haiku-5-5")

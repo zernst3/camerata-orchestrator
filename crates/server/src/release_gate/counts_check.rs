@@ -10,15 +10,16 @@
 //! 1. The recount equals the object in `json/inspection.json`, field by field.
 //! 2. The identities hold, on the recount and on the object (restated here, not called).
 //! 3. Every surface equals the object: the PDF data's `counts`, the cover, the grid, the
-//!    methodology fields the template prints as "problems" and "need a decision", the Start here
-//!    row counts, the rows of each sheet and `tickets.csv`.
+//!    methodology fields the template prints as "problems" and "need a decision", the Key terms
+//!    diagram's counts and sentence in the PDF data and on the Glossary sheet (#743), the Start
+//!    here row counts, the rows of each sheet and `tickets.csv`.
 //! 4. Every count sentence in the PDF data equals the sentence rebuilt from the recount.
 //! 5. No stray number: every integer in an executive summary override is a value of the object.
 //! 6. (work order D, flag off, not built: it needs the status words D introduces.)
 //! 7. (work order D, flag off) Every folded row names its head in `carried_by`.
 
 use camerata_api_types::package_paths::{
-    ALL_FINDINGS_JSON, DEPENDENCIES_JSON, FALSE_POSITIVES_JSON, INSPECTION_JSON, TICKETS_CSV,
+    ALL_FINDINGS_JSON, DEPENDENCIES_JSON, FALSE_POSITIVES_JSON, INSPECTION_JSON,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,11 +42,11 @@ pub struct CountsChecks {
     pub folded_rows_name_their_head: bool,
 }
 
-fn problem(file: &str, location: &str, message: impl AsRef<str>) -> Problem {
+pub(super) fn problem(file: &str, location: &str, message: impl AsRef<str>) -> Problem {
     Problem::new(file, location, message, None)
 }
 
-fn text(row: &Value, key: &str) -> String {
+pub(super) fn text(row: &Value, key: &str) -> String {
     match row.get(key) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -56,14 +57,27 @@ fn text(row: &Value, key: &str) -> String {
 
 /// The gate's own place key for a JSON row: (repo, path, line), and for a whole-file problem
 /// (line 0) the rule id as well, so whole-file problems of different rules are separate places.
+/// A dependency advisory row also has its package after the rule id (`place_subject`, empty or
+/// missing in an export that predates it), the same key `review_tree::place_key` makes.
 pub(super) fn place_key_of(row: &Value) -> (String, String, String, String) {
     let line = text(row, "line");
     let rule = if line == "0" {
-        text(row, "rule_id")
+        let subject = text(row, "place_subject");
+        if subject.is_empty() {
+            text(row, "rule_id")
+        } else {
+            format!("{}\n{subject}", text(row, "rule_id"))
+        }
     } else {
         String::new()
     };
     (text(row, "repo"), text(row, "path"), line, rule)
+}
+
+/// Whether a dependency row carries a suppressed `status` (carried by the baseline or waived
+/// inline). A row of an export that predates the field has none and is not suppressed.
+pub(super) fn is_suppressed_row(row: &Value) -> bool {
+    crate::finding_status::is_suppressed(&text(row, "status"))
 }
 
 fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
@@ -80,7 +94,7 @@ fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
 /// A dataset of the archive that must be a JSON array of rows. Missing or any other shape is a
 /// problem (fail closed): the recount works from these files, so a package that cannot be
 /// recounted is not a package that passes.
-fn array_of(entries: &Entries, name: &str) -> Result<Vec<Value>, Problem> {
+pub(super) fn array_of(entries: &Entries, name: &str) -> Result<Vec<Value>, Problem> {
     let Some(bytes) = entries.get(name) else {
         return Err(cannot_recount(name, "the file is missing"));
     };
@@ -144,10 +158,18 @@ pub(super) fn recount(
             "it has no fixes array to count the fixes from",
         ));
     }
+    let tasks = findings_json.get("tasks").and_then(Value::as_array);
+    if tasks.is_none() && !findings_json.is_null() {
+        failures.push(cannot_recount(
+            INSPECTION_JSON,
+            "it has no tasks array to count the Tasks from",
+        ));
+    }
     if !failures.is_empty() {
         return Err(failures);
     }
     let fixes = fixes.expect("checked above");
+    let tasks = tasks.expect("checked above");
 
     let is_problem = |r: &&Value| {
         crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
@@ -182,8 +204,7 @@ pub(super) fn recount(
         at.entry(place_key_of(r)).or_default().push(r);
     }
     c.problems.total = at.len();
-    let mut waiting_places: BTreeSet<(String, String, String, String)> = BTreeSet::new();
-    for (place, members) in &at {
+    for members in at.values() {
         c.rows.folded += members.len() - 1;
         let worst = members
             .iter()
@@ -196,7 +217,6 @@ pub(super) fn recount(
         let known = ["do_now", "do_next", "plan", "informational", "accepted"];
         // Fail closed: a held row, or a bucket nobody knows, needs a decision.
         if buckets.iter().any(|b| !known.contains(&b.as_str())) {
-            waiting_places.insert(place.clone());
             c.problems.needs_decision += 1;
             c.problems.needs_decision_by_severity.add(sev);
         } else if buckets.iter().any(|b| b == "do_now") {
@@ -254,8 +274,8 @@ pub(super) fn recount(
 
     c.fixes.total = fixes.len();
     // A Fix is to do while a place of it is still to change: a problem row a reviewer, a baseline
-    // record or a waiver has not accepted, at a place that does not wait for a decision, or any
-    // dependency advisory. A Fix whose only places wait for a decision is not yet a change to make.
+    // record or a waiver has not accepted, or any advisory not suppressed. A place that waits for a
+    // decision is still to change: the plan lists it, marked as needing a decision (#626).
     let to_do: BTreeSet<String> = problem_rows
         .iter()
         .copied()
@@ -263,9 +283,9 @@ pub(super) fn recount(
             !matches!(
                 text(r, "disposition_kind").as_str(),
                 "Ignored" | "BaselineAccepted" | "WaivedInline"
-            ) && !waiting_places.contains(&place_key_of(r))
+            )
         })
-        .chain(deps.iter())
+        .chain(deps.iter().filter(|d| !is_suppressed_row(d)))
         .map(|r| text(r, "fix_id"))
         .filter(|id| !id.is_empty())
         .collect();
@@ -273,6 +293,94 @@ pub(super) fn recount(
         .iter()
         .filter(|f| to_do.contains(&text(f, "id")))
         .count();
+    // The Fixes by severity (#626): the Fixes to do, each at the severity the plan prints, which is
+    // the worst of its places still to fix (a problem row not accepted, or an advisory not
+    // suppressed), or, with none, the worst of every row it holds. The gate's own tally, from the
+    // rows' `fix_id` and `severity`. A Fix with a problem and nothing left to do is accepted.
+    #[derive(Default)]
+    struct Held {
+        open: Option<usize>,
+        live: Option<usize>,
+        has_problem: bool,
+    }
+    let worse = |slot: &mut Option<usize>, rank: usize| {
+        *slot = Some(slot.map_or(rank, |s| s.min(rank)));
+    };
+    let mut by_fix: BTreeMap<String, Held> = BTreeMap::new();
+    for r in &live {
+        let id = text(r, "fix_id");
+        if id.is_empty() {
+            continue;
+        }
+        let held = by_fix.entry(id).or_default();
+        worse(&mut held.live, severity_slot(&text(r, "severity")));
+        if is_problem(&r) {
+            held.has_problem = true;
+            if !matches!(
+                text(r, "disposition_kind").as_str(),
+                "Ignored" | "BaselineAccepted" | "WaivedInline"
+            ) {
+                worse(&mut held.open, severity_slot(&text(r, "severity")));
+            }
+        }
+    }
+    for d in &deps {
+        let id = text(d, "fix_id");
+        if id.is_empty() {
+            continue;
+        }
+        let held = by_fix.entry(id).or_default();
+        held.has_problem = true;
+        worse(&mut held.live, severity_slot(&text(d, "severity")));
+        if !is_suppressed_row(d) {
+            worse(&mut held.open, severity_slot(&text(d, "severity")));
+        }
+    }
+    // The severity rank of each Fix to do, for the Tasks below.
+    let mut rank_of_fix: BTreeMap<String, usize> = BTreeMap::new();
+    for f in fixes {
+        let id = text(f, "id");
+        let Some(held) = by_fix.get(&id) else {
+            continue;
+        };
+        if to_do.contains(&id) {
+            let rank = held.open.or(held.live).unwrap_or(3);
+            rank_of_fix.insert(id.clone(), rank.min(3));
+            c.fixes
+                .by_severity
+                .add(["critical", "high", "medium", "low"][rank.min(3)]);
+        } else if held.has_problem && held.open.is_none() {
+            c.fixes.accepted += 1;
+        }
+    }
+
+    // The Tasks (#690), from the `tasks` list of the inspection file: how many there are, how many
+    // cover several Fixes, and each once at the highest severity among its Fixes, which is the
+    // gate's own tally of the rows above and never the severity the list states. A Fix the rows
+    // do not know counts at low, so a Task that names one cannot pass as worse than it is; the
+    // Task checks refuse it by name ([`super::tasks_check`]).
+    for t in tasks {
+        let ids: Vec<String> = t
+            .get("fix_ids")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        c.tasks.total += 1;
+        if ids.len() > 1 {
+            c.tasks.of_several_fixes += 1;
+            c.tasks.fixes_in_those += ids.len();
+        }
+        let rank = ids
+            .iter()
+            .map(|id| rank_of_fix.get(id).copied().unwrap_or(3))
+            .min()
+            .unwrap_or(3);
+        c.tasks
+            .by_severity
+            .add(["critical", "high", "medium", "low"][rank]);
+    }
 
     c.other.files_scanned = report.cover.files_scanned;
     c.other.repositories = report.cover.repos.len();
@@ -287,9 +395,13 @@ pub(super) fn recount(
     c.review.review_budget = report.counts.review.review_budget;
     c.review.every_critical_and_unsure_decided =
         report.counts.review.every_critical_and_unsure_decided;
+    // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows
         .iter()
-        .map(|r| text(r, "rule_id"))
+        .map(|r| match text(r, "fitted_rule_id") {
+            fitted if !fitted.is_empty() => fitted,
+            _ => text(r, "rule_id"),
+        })
         .collect::<BTreeSet<_>>()
         .len();
     Ok(c)
@@ -318,6 +430,22 @@ fn identity_failures(c: &ReportCounts) -> Vec<&'static str> {
     }
     if p.total != sev.critical + sev.high + sev.medium + sev.low {
         out.push("problems are not critical + high + medium + low");
+    }
+    if c.fixes.to_do != c.fixes.by_severity.sum() {
+        out.push("Fixes by severity do not add up to the Fixes to do");
+    }
+    // Every Fix to do is in exactly one Task (#690): a Task of several Fixes stands for that many
+    // Fixes and every other Task for one.
+    let t = &c.tasks;
+    if t.total + t.fixes_in_those != c.fixes.to_do + t.of_several_fixes
+        || t.of_several_fixes > t.total
+        || t.fixes_in_those < 2 * t.of_several_fixes
+    {
+        out.push("the Fixes to do are not each in exactly one Task");
+    }
+    let by = &t.by_severity;
+    if t.total != by.critical + by.high + by.medium + by.low {
+        out.push("Tasks by severity do not add up to the Tasks");
     }
     out
 }
@@ -393,12 +521,32 @@ fn integers_in(sentence: &str) -> Vec<u64> {
     out
 }
 
+/// The Key terms diagram's sentence read by its own numbers (#743), apart from the formatter that
+/// prints it: the integers in the sentence, in order, are the recount's Tasks, Fixes to do and
+/// problems. The sentence is also compared string for string with the one rebuilt by
+/// `key_terms_diagram_line`, but a formatter that read the wrong field would print and expect the
+/// same wrong number, so the numbers are held to the recount on their own.
+fn diagram_numbers_problem(printed: &str, want: &ReportCounts) -> Option<String> {
+    let wanted = [
+        want.tasks.total as u64,
+        want.fixes.to_do as u64,
+        want.problems.total as u64,
+    ];
+    let stated = integers_in(printed);
+    (stated != wanted).then(|| {
+        format!(
+            "the sentence states the numbers {stated:?} and the counts give {wanted:?} (Tasks, Fixes, problems)"
+        )
+    })
+}
+
 /// The column that is filled in every data row of a sheet (and never holds the note an empty
 /// sheet carries in its first column), found by its header name.
 fn key_header(sheet: &str) -> Option<&'static str> {
     match sheet {
         v::ALL_PROBLEMS | v::NEEDS_A_DECISION => Some(v::H_SEVERITY),
         v::FIX_PLAN => Some(v::H_FIX_ID),
+        v::TASKS => Some(v::H_TASK_ID),
         v::DEPENDENCIES => Some(v::H_ADVISORY),
         v::YOUR_CONVENTIONS => Some(v::H_HOW_CONSISTENTLY),
         _ => None,
@@ -504,15 +652,12 @@ pub(super) fn counts_problems_with(
     let want = &recounted;
     let stats = &report.cover.stats;
     for (name, printed, w) in [
-        (
-            "critical",
-            stats.critical,
-            want.problems.by_severity.critical,
-        ),
-        ("high", stats.high, want.problems.by_severity.high),
-        ("medium", stats.medium, want.problems.by_severity.medium),
-        ("low", stats.low, want.problems.by_severity.low),
-        ("accepted", stats.accepted, want.problems.accepted),
+        // The cover states Tasks (#690): each once, at its highest severity.
+        ("critical", stats.critical, want.tasks.by_severity.critical),
+        ("high", stats.high, want.tasks.by_severity.high),
+        ("medium", stats.medium, want.tasks.by_severity.medium),
+        ("low", stats.low, want.tasks.by_severity.low),
+        ("accepted", stats.accepted, want.fixes.accepted),
         (
             "dependency_advisories",
             stats.dependency_advisories,
@@ -567,6 +712,11 @@ pub(super) fn counts_problems_with(
             report.methodology.reconciliation.clone(),
             counts_prose::methodology_line(want, report.review_state),
         ),
+        (
+            "key_terms_diagram.counts_line",
+            report.key_terms_diagram.counts_line.clone(),
+            counts_prose::key_terms_diagram_line(want),
+        ),
     ] {
         if printed != expected {
             problems.push(problem(
@@ -575,6 +725,13 @@ pub(super) fn counts_problems_with(
                 format!("the PDF data reads {printed:?} and the counts give {expected:?}"),
             ));
         }
+    }
+    if let Some(message) = diagram_numbers_problem(&report.key_terms_diagram.counts_line, want) {
+        problems.push(problem(
+            "PDF data",
+            "key_terms_diagram.counts_line",
+            message,
+        ));
     }
     for (name, printed, w) in [
         (
@@ -601,6 +758,22 @@ pub(super) fn counts_problems_with(
             ));
         }
     }
+    // The Key terms diagram (#743): the Tasks of the cover, the Fixes to do (each in one Task)
+    // and every problem.
+    let diagram = &report.key_terms_diagram.counts;
+    for (name, printed, w) in [
+        ("tasks", diagram.tasks, want.tasks.total),
+        ("fixes", diagram.fixes, want.fixes.to_do),
+        ("problems", diagram.problems, want.problems.total),
+    ] {
+        if printed != w {
+            problems.push(problem(
+                "PDF data",
+                &format!("key_terms_diagram.counts.{name}"),
+                format!("the Key terms diagram states {printed} and the counts give {w}"),
+            ));
+        }
+    }
     let grid_total: usize = report
         .priority_grid
         .rows
@@ -620,25 +793,9 @@ pub(super) fn counts_problems_with(
     }
     problems.extend(workbook_problems(entries, want));
     problems.extend(order_problems(entries, report, want));
-    if let Some(csv) = entries.get(TICKETS_CSV) {
-        let tickets = csv::Reader::from_reader(csv.as_slice()).records().count();
-        if tickets != want.fixes.to_do {
-            problems.push(problem(
-                TICKETS_CSV,
-                "rows",
-                format!(
-                    "the file lists {tickets} tickets and the counts give {} fixes to do",
-                    want.fixes.to_do
-                ),
-            ));
-        }
-    } else {
-        problems.push(problem(
-            TICKETS_CSV,
-            "rows",
-            "the tickets file is missing, so its rows cannot be counted",
-        ));
-    }
+    // The Tasks: the tickets, the Tasks sheet, the Fix plan's Task column, the inspection file's
+    // list and the PDF's Tasks section are one list, and every Fix to do is in exactly one (#690).
+    problems.extend(super::tasks_check::problems(entries, report, want));
 
     // 4. Count sentences equal the ones rebuilt from the recount.
     let summary = &report.executive_summary;
@@ -741,6 +898,7 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
         (v::ALL_PROBLEMS, want.problems.total),
         (v::NEEDS_A_DECISION, want.problems.needs_decision),
         (v::FIX_PLAN, want.fixes.to_do),
+        (v::TASKS, want.tasks.total),
         (v::DEPENDENCIES, want.rows.dependency),
         (v::YOUR_CONVENTIONS, want.rows.convention),
     ] {
@@ -805,6 +963,103 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
             "Start here has no scorecard Total row",
         )),
     }
+    // The headline block on Start here: the Tasks by severity and in all (#690). The row is the
+    // first under the block's title, because the sheet list above it has a row of the same name.
+    let tasks = &want.tasks.by_severity;
+    let wanted_tasks = vec![
+        tasks.critical,
+        tasks.high,
+        tasks.medium,
+        tasks.low,
+        tasks.sum(),
+    ];
+    let tasks_row: Option<Vec<usize>> = start
+        .iter()
+        .skip_while(|row| row.first().is_none_or(|c| c != v::TASKS_BY_SEVERITY))
+        .find(|row| row.first().is_some_and(|c| c == v::TASKS_ROW))
+        .map(|row| {
+            (1..=5)
+                .map(|i| {
+                    row.get(i)
+                        .and_then(|t| t.parse::<f64>().ok())
+                        .map_or(usize::MAX, |x| x as usize)
+                })
+                .collect()
+        });
+    match tasks_row {
+        Some(printed) if printed != wanted_tasks => problems.push(problem(
+            &xlsx_name,
+            &format!("sheet \"Start here\" {}", v::TASKS_BY_SEVERITY),
+            format!(
+                "the {} row states {printed:?} and the counts give {wanted_tasks:?}",
+                v::TASKS_ROW
+            ),
+        )),
+        Some(_) => {}
+        None => problems.push(problem(
+            &xlsx_name,
+            &format!("sheet \"Start here\" {}", v::TASKS_BY_SEVERITY),
+            format!(
+                "Start here has no {} row under {}",
+                v::TASKS_ROW,
+                v::TASKS_BY_SEVERITY
+            ),
+        )),
+    }
+    // The Fixes those Tasks cover, by severity and in all (#626).
+    let fixes = &want.fixes.by_severity;
+    let wanted_fixes = vec![
+        fixes.critical,
+        fixes.high,
+        fixes.medium,
+        fixes.low,
+        fixes.sum(),
+    ];
+    let fixes_row: Option<Vec<usize>> = start
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::FIXES_ROW))
+        .map(|row| {
+            (1..=5)
+                .map(|i| {
+                    row.get(i)
+                        .and_then(|t| t.parse::<f64>().ok())
+                        .map_or(usize::MAX, |x| x as usize)
+                })
+                .collect()
+        });
+    match fixes_row {
+        Some(printed) if printed != wanted_fixes => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Fixes by severity",
+            format!("the Fixes row states {printed:?} and the counts give {wanted_fixes:?}"),
+        )),
+        Some(_) => {}
+        None => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Fixes by severity",
+            "Start here has no Fixes row",
+        )),
+    }
+    // The Fixes the headline leaves out, in words (#626): the row is there when there are any.
+    let apart = counts_prose::fix_not_counted_phrase(want);
+    let printed_apart: Option<String> = start
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::FIXES_NOT_COUNTED))
+        .map(|row| row.get(1).cloned().unwrap_or_default());
+    match (apart.is_empty(), printed_apart) {
+        (true, None) => {}
+        (false, Some(printed)) if printed == apart => {}
+        (_, printed) => problems.push(problem(
+            &xlsx_name,
+            "sheet \"Start here\" Not counted above",
+            format!(
+                "Start here states {printed:?} for the Fixes not counted and the counts give {apart:?}"
+            ),
+        )),
+    }
+    // The Key terms diagram at the top of the Glossary sheet (#743): its heading row states the
+    // counts in the words rebuilt from the recount.
+    problems.extend(glossary_diagram_problems(xlsx, &xlsx_name, want));
     // The Not checked sheet lists a row for each rule that could not be completed.
     match not_checked_rule_rows(xlsx) {
         Ok(rows) if rows != want.rows.not_checked => problems.push(problem(
@@ -823,6 +1078,54 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
         )),
     }
     problems
+}
+
+/// The Glossary sheet's Key terms diagram (#743) states the counts rebuilt from the recount. Fail
+/// closed: a Glossary sheet that cannot be read, or one with no diagram, is a problem.
+fn glossary_diagram_problems(xlsx: &[u8], xlsx_name: &str, want: &ReportCounts) -> Vec<Problem> {
+    let location = format!("sheet \"{}\" {}", v::GLOSSARY, v::KEY_TERMS_DIAGRAM);
+    let grid = match super::archive::xlsx_sheet_grid(xlsx, v::GLOSSARY) {
+        Ok(grid) => grid,
+        Err(e) => {
+            return vec![problem(
+                xlsx_name,
+                &location,
+                format!("the {} sheet cannot be read: {e}", v::GLOSSARY),
+            )]
+        }
+    };
+    let expected = counts_prose::key_terms_diagram_line(want);
+    match grid
+        .iter()
+        .find(|row| row.first().is_some_and(|c| c == v::KEY_TERMS_DIAGRAM))
+    {
+        None => vec![problem(
+            xlsx_name,
+            &location,
+            format!(
+                "the {} sheet has no {:?} row to state the counts",
+                v::GLOSSARY,
+                v::KEY_TERMS_DIAGRAM
+            ),
+        )],
+        Some(row) => {
+            let printed = row.get(1).cloned().unwrap_or_default();
+            let mut found = Vec::new();
+            if printed != expected {
+                found.push(problem(
+                    xlsx_name,
+                    &location,
+                    format!(
+                        "the Key terms diagram states {printed:?} and the counts give {expected:?}"
+                    ),
+                ));
+            }
+            if let Some(message) = diagram_numbers_problem(&printed, want) {
+                found.push(problem(xlsx_name, &location, message));
+            }
+            found
+        }
+    }
 }
 
 /// The rows of the Not checked sheet that stand for a rule that could not be completed.
@@ -849,7 +1152,7 @@ fn not_checked_rule_rows(xlsx: &[u8]) -> Result<usize, String> {
 /// dependency, escalation and patterns lines recomputed exactly; the Fix plan and Departures lines
 /// (whose totals the object does not carry) may only be there when their list is full.
 fn more_line_problems(report: &AuditReportJson, want: &ReportCounts) -> Vec<Problem> {
-    use crate::report_export::{PDF_MAX_DEPARTURES, PDF_MAX_OTHER_FIXES, PDF_MAX_SERIOUS_PROBLEMS};
+    use crate::report_export::{PDF_MAX_DEPARTURES, PDF_MAX_SERIOUS_PROBLEMS, PDF_MAX_TASK_LINES};
     let mut out = Vec::new();
     let mut expect = |location: &str, printed: &str, expected: String| {
         if printed != expected {
@@ -895,33 +1198,27 @@ fn more_line_problems(report: &AuditReportJson, want: &ReportCounts) -> Vec<Prob
             ),
         );
     }
-    // The totals of these two are not in the object: a line is only possible when the list is
+    // The Tasks section lists the critical and high Tasks up to its cap and counts the rest.
+    let listed = want.tasks.by_severity.critical + want.tasks.by_severity.high;
+    expect(
+        "tasks.more_line",
+        &report.tasks.more_line,
+        line(listed.saturating_sub(PDF_MAX_TASK_LINES), v::TASKS),
+    );
+    // The total of this one is not in the object: a line is only possible when the list is
     // full, and it must be a well formed "and N more" line for its sheet.
     let conv = &report.conventions;
-    let other = &report.other_fixes;
-    for (location, printed, full, sheet) in [
-        (
-            "conventions.more_line",
-            conv.more_line.as_str(),
-            conv.departures.len() >= PDF_MAX_DEPARTURES,
-            v::DEPARTURES,
-        ),
-        (
-            "other_fixes.more_line",
-            other.more_line.as_str(),
-            other.shown >= PDF_MAX_OTHER_FIXES,
-            v::FIX_PLAN,
-        ),
-    ] {
-        if printed.is_empty() {
-            continue;
-        }
-        let well_formed = (1..100_000usize).any(|n| printed == v::more_in_sheet(n, sheet));
-        if !full || !well_formed {
+    if !conv.more_line.is_empty() {
+        let well_formed =
+            (1..100_000usize).any(|n| conv.more_line == v::more_in_sheet(n, v::DEPARTURES));
+        if conv.departures.len() < PDF_MAX_DEPARTURES || !well_formed {
             out.push(problem(
                 "PDF data",
-                location,
-                format!("the PDF data states {printed:?} for a list that is not full or the line is malformed"),
+                "conventions.more_line",
+                format!(
+                    "the PDF data states {:?} for a list that is not full or the line is malformed",
+                    conv.more_line
+                ),
             ));
         }
     }
@@ -1020,17 +1317,22 @@ fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> 
         .collect()
 }
 
-/// Check 7: in every place with more than one problem row, all rows but the head carry
-/// `carried_by` naming the head's `site_id`.
+/// Check 7: in every place with more than one open problem row, all rows but the head carry
+/// `carried_by` naming the head's `site_id`. A row the reviewer ignored is under a closing ruling,
+/// like a false positive: it neither carries nor is carried (#333), so it is not one of them.
 fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
     let Ok(live) = array_of(entries, ALL_FINDINGS_JSON) else {
         // The recount has already refused a package it cannot read.
         return Vec::new();
     };
     let mut at: BTreeMap<(String, String, String, String), Vec<&Value>> = BTreeMap::new();
-    for r in live.iter().filter(|r| {
-        crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
-    }) {
+    for r in live
+        .iter()
+        .filter(|r| {
+            crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
+        })
+        .filter(|r| text(r, "disposition_kind") != "Ignored")
+    {
         at.entry(place_key_of(r)).or_default().push(r);
     }
     let mut out = Vec::new();
@@ -1062,7 +1364,7 @@ fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
 
 // ── Fix order: the gate's own tally of the order words ─────────────────────────────────────
 
-const ORDER_WORDS: [&str; 6] = [
+pub(super) const ORDER_WORDS: [&str; 6] = [
     v::FIX_ORDER_FIRST,
     v::FIX_ORDER_NEXT,
     v::FIX_ORDER_LATER,
@@ -1072,7 +1374,7 @@ const ORDER_WORDS: [&str; 6] = [
 ];
 
 /// The rank of an order word in print order (First is 0). `None` for a word nobody prints.
-fn word_rank(word: &str) -> Option<usize> {
+pub(super) fn word_rank(word: &str) -> Option<usize> {
     ORDER_WORDS.iter().position(|w| *w == word)
 }
 
@@ -1100,7 +1402,7 @@ fn place_rank(buckets: &[String]) -> usize {
 /// for action among the places of its problem rows, else the earliest of the other classes.
 /// An advisory is a place for action, First when critical or high, otherwise Later (the order of a row
 /// with no effort estimate and no decision).
-fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<String, usize> {
+pub(super) fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<String, usize> {
     let mut at: BTreeMap<(String, String, String, String), Vec<&Value>> = BTreeMap::new();
     for r in live.iter().filter(|r| {
         crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
@@ -1127,7 +1429,7 @@ fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<String, usize>
             note(text(m, "fix_id"), rank);
         }
     }
-    for d in deps {
+    for d in deps.iter().filter(|d| !is_suppressed_row(d)) {
         let rank = match text(d, "severity").to_ascii_lowercase().as_str() {
             "critical" | "high" => 0,
             _ => 2,
@@ -1138,13 +1440,13 @@ fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<String, usize>
 }
 
 /// The column of `header` in a sheet grid.
-fn column_of(grid: &[Vec<String>], header: &str) -> Option<usize> {
+pub(super) fn column_of(grid: &[Vec<String>], header: &str) -> Option<usize> {
     grid.first()?.iter().position(|h| h == header)
 }
 
 /// Fix order, recounted. All surfaces take their order words from the rows: the All problems
-/// column tallies to the problems counts, each Fix plan row and each "other fixes" line carries
-/// the order its places give, and the three-things box is empty exactly when nothing is First.
+/// column tallies to the problems counts, each Fix plan row carries the order its places give
+/// (each Task line of the PDF is checked with the Tasks, [`super::tasks_check`]), and the three-things box is empty exactly when nothing is First.
 fn order_problems(
     entries: &Entries,
     report: &AuditReportJson,
@@ -1171,26 +1473,6 @@ fn order_problems(
                 want.problems.first
             ),
         ));
-    }
-
-    // Each "other fixes" line.
-    for line in report.other_fixes.groups.iter().flat_map(|g| &g.lines) {
-        match ranks.get(&line.fix_id) {
-            Some(rank) if word_rank(&line.fix_order) == Some(*rank) => {}
-            Some(rank) => out.push(problem(
-                "PDF data",
-                &format!("other_fixes, fix {}", line.fix_id),
-                format!(
-                    "the line says {:?} and the places of the fix give {:?}",
-                    line.fix_order, ORDER_WORDS[*rank]
-                ),
-            )),
-            None => out.push(problem(
-                "PDF data",
-                &format!("other_fixes, fix {:?}", line.fix_id),
-                "the line names a fix that has no place in the package",
-            )),
-        }
     }
 
     // The workbook: the All problems column and each Fix plan row. Fail closed: a workbook,
@@ -1283,6 +1565,7 @@ fn order_problems(
     if let Some((grid, [order, id])) = plan {
         let dependency_fixes: BTreeSet<String> = deps
             .iter()
+            .filter(|d| !is_suppressed_row(d))
             .map(|d| text(d, "fix_id"))
             .filter(|f| !f.is_empty())
             .collect();

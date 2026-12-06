@@ -211,7 +211,7 @@ pub(crate) async fn onboard_scan(
 /// `repos` means PROJECT-LEVEL (scanned against every repo); a non-empty `repos` scopes the
 /// rule to just those repos. The UI sends each repo's selections plus the project-level set,
 /// and the audit scopes each repo to the rules that apply to it.
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct AuditRuleReq {
     #[serde(default)]
     pub(crate) id: String,
@@ -223,7 +223,7 @@ pub(crate) struct AuditRuleReq {
     pub(crate) repos: Vec<String>,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct AuditReq {
     /// Go ahead when some repos have no local clone; the report then lists them as not
     /// inspected and the release gate refuses to package it. Without it the audit is refused
@@ -513,7 +513,7 @@ pub const FIREBASE_SCOPE_COVERAGE_TOOL: &str = "firebase-scope";
 /// What "Firebase coverage" means in a report (client voice, no dashes): the honest scope of the
 /// Firebase rules, so a reader never mistakes a clean Firebase section for coverage of Dart client
 /// logic or of rules that live only in the console.
-pub const FIREBASE_SCOPE_SENTENCE: &str = "Firebase coverage in this inspection is the security rules files in the repository (Cloud Firestore, Cloud Storage and Realtime Database), the Firebase project configuration and Cloud Functions written in JavaScript or TypeScript. Dart and Flutter client code was read for committed secrets and by the advisory review, but it was not parsed structurally and no Flutter specific rule was applied. Rules and settings that exist only in the Firebase console are not visible to a repository inspection.";
+pub const FIREBASE_SCOPE_SENTENCE: &str = "Firebase coverage in this inspection is the security rules files in the repo (Cloud Firestore, Cloud Storage and Realtime Database), the Firebase project configuration and Cloud Functions written in JavaScript or TypeScript. Dart and Flutter client code was read for committed secrets and by the advisory review, but it was not parsed structurally and no Flutter specific rule was applied. Rules and settings that exist only in the Firebase console are not visible to a repo inspection.";
 
 /// W13 — route a scan's corpus-load failures to the four places built for exactly this, so a
 /// rule that never parsed can no longer disappear.

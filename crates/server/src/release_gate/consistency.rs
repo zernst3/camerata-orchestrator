@@ -1272,36 +1272,17 @@ pub fn pdf_count_reconciliation_problems(
         Some(Ok(tally)) => tally,
     };
     problems.extend(tally_differences("PDF data", "the PDF", &json, &pdf));
-    // The cover counts problems, one for each place, as the All problems sheet lists them.
+    // The cover counts Fixes (#626): `counts_check` holds `cover.stats` to the recount, and it
+    // refuses a package it cannot recount. Here the matrix is held to the problems.
     let problem_places = places_tally(entries, &crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS);
-    let stats = &report.cover.stats;
-    for (severity, printed) in [
-        ("critical", stats.critical),
-        ("high", stats.high),
-        ("medium", stats.medium),
-        ("low", stats.low),
-    ] {
-        let w = by_severity_bucket(&problem_places)
-            .get(severity)
-            .copied()
-            .unwrap_or(0);
-        if w != printed {
-            problems.push(problem(
-                "PDF data",
-                &format!("cover.stats.{severity}"),
-                format!("the PDF summary counts {printed} and {ALL_FINDINGS_JSON} has {w}"),
-            ));
-        }
-    }
-    // The grid counts the places the cover counts, minus those whose bucket the grid leaves out
-    // (accepted, informational, held): its total by severity equals the cover's less those.
+    let place_counts = by_severity_bucket(&problem_places);
+    let cover_places = |severity: &str| place_counts.get(severity).copied().unwrap_or(0);
+    // The grid counts the problems (places) of the All problems sheet, minus those whose bucket
+    // the grid leaves out (accepted, informational, held): its total by severity equals the
+    // problems', less those. The cover counts Fixes, so it is not the reference here.
     let heads = crate::report_export::problem_places(&report.matrix);
-    for (severity, printed) in [
-        ("critical", stats.critical),
-        ("high", stats.high),
-        ("medium", stats.medium),
-        ("low", stats.low),
-    ] {
+    for severity in ["critical", "high", "medium", "low"] {
+        let printed = cover_places(severity);
         let left_out = heads
             .iter()
             .filter(|p| severity_bucket(&p.head.severity) == severity)
@@ -1320,7 +1301,7 @@ pub fn pdf_count_reconciliation_problems(
                 "PDF data",
                 &format!("priority_grid.{severity}"),
                 format!(
-                    "the severity by effort matrix counts {grid} problems here ({left_out} more are left out of it) and the cover counts {printed}"
+                    "the severity by effort matrix counts {grid} problems here ({left_out} more are left out of it) and the problems count {printed}"
                 ),
             ));
         }
@@ -1506,6 +1487,9 @@ pub struct ReadmeProvenance {
     /// repo name to (commit, "uncommitted changes" note present), from `Commit (repo): sha`.
     pub commits: BTreeMap<String, (String, bool)>,
     pub engine_version: Option<String>,
+    /// The build lines (issue #341), verbatim and in README order: `Scanned with and package
+    /// built with: ...`, `Scanned with: ...`, `Package built with: ...`.
+    pub build_lines: Vec<String>,
     pub corpus_version: Option<String>,
     pub rules_last_reviewed: Option<String>,
     pub model_backend: Option<String>,
@@ -1530,6 +1514,10 @@ pub struct ReadmeProvenance {
     pub counted_lines: Option<u64>,
     /// 22c: `Excluded as noise: F files[, L lines]`, as (files, lines).
     pub excluded_noise: Option<(u64, Option<u64>)>,
+    /// #720: the whole `Report version: ...` line, as printed.
+    pub report_version: Option<String>,
+    /// #720: `Inspection date: <date>`.
+    pub inspection_date: Option<String>,
 }
 
 /// `"F files, L lines"` or `"F files"` to (F, L).
@@ -1558,6 +1546,10 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
             p.repos = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("Generated: ") {
             p.generated = Some(v.to_string());
+        } else if line.starts_with("Report version: ") {
+            p.report_version = Some(line.to_string());
+        } else if let Some(v) = line.strip_prefix("Inspection date: ") {
+            p.inspection_date = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("Commit (") {
             if let Some((repo, rest)) = v.split_once("): ") {
                 let note = " (the working tree had uncommitted changes)";
@@ -1569,6 +1561,15 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
             }
         } else if let Some(v) = line.strip_prefix("Engine version: ") {
             p.engine_version = Some(v.to_string());
+        } else if [
+            crate::BUILD_LINE_SAME,
+            crate::BUILD_LINE_SCANNED,
+            crate::BUILD_LINE_PACKAGE,
+        ]
+        .iter()
+        .any(|opening| line.starts_with(opening))
+        {
+            p.build_lines.push(line.to_string());
         } else if let Some(v) = line.strip_prefix("Corpus version: ") {
             p.corpus_version = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("Rules last reviewed on ") {
@@ -1606,12 +1607,17 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
 /// The README lines of a provenance block, by their opening words. A client README names none of
 /// them: it says what each file is and how to import the tickets, and nothing about how the
 /// inspection was run.
-const PROVENANCE_LINE_OPENINGS: [&str; 16] = [
+const PROVENANCE_LINE_OPENINGS: [&str; 20] = [
     "Prepared for: ",
     "Repos inspected: ",
     "Generated: ",
+    "Report version: ",
+    "Inspection date: ",
     "Commit (",
     "Engine version: ",
+    // Both `Scanned with: ` and `Scanned with and package built with: `.
+    "Scanned with",
+    "Package built with: ",
     "Corpus version: ",
     "Corpus rules applied: ",
     "Rules last reviewed on ",
@@ -1658,6 +1664,59 @@ fn manifest_str(manifest: &Value, key: &str) -> Option<String> {
     manifest["inspection"][key].as_str().map(str::to_string)
 }
 
+/// The manifest's report version and its dates (#720), `None` when a value is missing.
+fn manifest_version(manifest: &Value) -> Option<crate::ManifestVersion> {
+    Some(crate::ManifestVersion {
+        number: u32::try_from(manifest["inspection"]["report_version"].as_u64()?).ok()?,
+        dated: manifest_str(manifest, "report_version_dated")?,
+        inspection_date: manifest_str(manifest, "inspection_date")?,
+    })
+}
+
+/// The README's `Report version: ...` line as the manifest's values render it.
+fn manifest_version_line(manifest: &Value) -> Option<String> {
+    Some(crate::readme_version_line(
+        &manifest_version(manifest)?,
+        manifest["inspection"]["replaces_report_seal"].as_str(),
+    ))
+}
+
+/// The cover against the manifest (#720): the report version, the date it was sealed and the
+/// inspection date the PDF's data prints are the manifest's, and the manifest's `generated_at` is
+/// the inspection date. All three files read them from one source, so a disagreement is a broken
+/// package.
+pub fn version_date_problems(data_json: &str, manifest: &Value) -> Vec<Problem> {
+    let cover = serde_json::from_str::<Value>(data_json)
+        .ok()
+        .map(|d| d["cover"].clone())
+        .unwrap_or_default();
+    let from_cover = (|| {
+        Some(crate::ManifestVersion {
+            number: u32::try_from(cover["report_version"].as_u64()?).ok()?,
+            dated: cover["version_dated"].as_str()?.to_string(),
+            inspection_date: cover["generated_at"].as_str()?.to_string(),
+        })
+    })();
+    let from_manifest = manifest_version(manifest);
+    let mut problems = Vec::new();
+    if from_cover.is_none() || from_cover != from_manifest {
+        problems.push(problem(
+            MANIFEST_JSON,
+            "inspection.report_version",
+            "the report version or its dates on the cover disagree with the manifest",
+        ));
+    }
+    let inspection_date = from_manifest.map(|v| v.inspection_date);
+    if manifest["generated_at"].as_str().map(str::to_string) != inspection_date {
+        problems.push(problem(
+            MANIFEST_JSON,
+            "generated_at",
+            "the manifest's generated_at is not its inspection date",
+        ));
+    }
+    problems
+}
+
 /// Each README provenance line equals the manifest's `inspection` block field by field, an
 /// absent value is `null` in the manifest and omitted from the README, and every non-null value
 /// the manifest carries appears in the README (found generically, so a field added to one and
@@ -1690,6 +1749,15 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
     if parsed.generated != manifest["generated_at"].as_str().map(str::to_string) {
         mismatch("Generated");
     }
+    // The report version and its dates (#720), rendered from the manifest by the README's own
+    // function.
+    if parsed.report_version.as_deref().map(|l| format!("{l}\n")) != manifest_version_line(manifest)
+    {
+        mismatch("Report version");
+    }
+    if parsed.inspection_date != manifest_str(manifest, "inspection_date") {
+        mismatch("Inspection date");
+    }
     let manifest_commits: BTreeMap<String, (String, bool)> = repos
         .iter()
         .filter_map(|r| {
@@ -1702,8 +1770,57 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
     if parsed.commits != manifest_commits {
         mismatch("Commit");
     }
-    if parsed.engine_version != manifest_str(manifest, "engine_version") {
-        mismatch("Engine version");
+    // The builds (issue #341). A package that records `package_built_with` states its builds in
+    // the build lines, rendered here from the manifest's two objects, and its `engine_version`
+    // (kept for old readers) names that same package build. A package made before then states
+    // `Engine version:` alone.
+    let package_built_with = manifest["inspection"]
+        .get("package_built_with")
+        .and_then(|v| serde_json::from_value::<crate::onboard::ScanBuild>(v.clone()).ok());
+    match &package_built_with {
+        Some(package) => {
+            let scanned_value = &manifest["inspection"]["scanned_with"];
+            let scanned =
+                serde_json::from_value::<crate::onboard::ScanBuild>(scanned_value.clone());
+            match (scanned_value.is_null(), &scanned) {
+                (false, Err(_)) => mismatch("Scanned with"),
+                _ => {
+                    let scanned = scanned.ok();
+                    let expected: Vec<String> =
+                        crate::render_build_lines(scanned.as_ref(), package)
+                            .lines()
+                            .map(str::to_string)
+                            .collect();
+                    if parsed.build_lines != expected {
+                        mismatch("Scanned with");
+                    }
+                    // The inspection's rule library is the one it was scanned with, when saved.
+                    if let Some(corpus) = scanned.as_ref().and_then(|b| b.corpus_version.as_ref()) {
+                        if manifest_str(manifest, "corpus_version").as_ref() != Some(corpus) {
+                            mismatch("Corpus version (scanned with)");
+                        }
+                    }
+                }
+            }
+            let named = match &package.commit {
+                Some(commit) => format!("camerata {} (commit {commit})", package.version),
+                None => format!("camerata {}", package.version),
+            };
+            if manifest_str(manifest, "engine_version") != Some(named) {
+                mismatch("Engine version");
+            }
+            if parsed.engine_version.is_some() {
+                mismatch("Engine version");
+            }
+        }
+        None => {
+            if parsed.engine_version != manifest_str(manifest, "engine_version") {
+                mismatch("Engine version");
+            }
+            if !parsed.build_lines.is_empty() {
+                mismatch("Scanned with");
+            }
+        }
     }
     if parsed.corpus_version != manifest_str(manifest, "corpus_version") {
         mismatch("Corpus version");
@@ -1799,6 +1916,12 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
     // Generic: every non-null value in the manifest's inspection block is in the README.
     if let Some(inspection) = manifest["inspection"].as_object() {
         for (key, value) in inspection {
+            // `engine_version` names the package build with its full commit, which the README
+            // states as `Package built with` (twelve characters); it is held to
+            // `package_built_with` above instead.
+            if key == "engine_version" && package_built_with.is_some() {
+                continue;
+            }
             let rendered: Vec<String> = match value {
                 Value::String(s) => vec![s.clone()],
                 Value::Array(items) => items
@@ -1842,7 +1965,8 @@ const FIX_PARITY: &str = "one fix per row";
 ///   names a Fix of its `fixes` list;
 /// * every member of every Fix is a rule group of the package's own tree;
 /// * the tickets and the Fix plan sheet list the same Fixes, each once, and each is a Fix of the
-///   `fixes` list: one ticket for each plan row, one plan row for each Fix with a place to fix.
+///   `fixes` list: every plan row is on exactly one ticket (a ticket is one Task and names the
+///   Fixes it covers, #690), and there is one plan row for each Fix with a place to fix.
 pub fn fix_archive_problems(entries: &Entries) -> Vec<Problem> {
     use crate::xlsx_export::vocabulary as v;
     let mut problems = Vec::new();
@@ -1996,7 +2120,7 @@ pub fn fix_archive_problems(entries: &Entries) -> Vec<Problem> {
 /// * every `carried_by` is the `site_id` of a row of `json/inspection.json` at the same repo, file and
 ///   line, and that row is not itself carried;
 /// * the carrier lists the carried row's rule (a rule the carrier shares is not listed twice);
-/// * All problems has one row for each place, and the Place id of that row is the carrier's.
+/// * All problems has one row for each place, and the Row id of that row is the carrier's.
 ///
 /// A package written before the field existed has no `carried_by` on any row and passes.
 pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
@@ -2108,7 +2232,7 @@ pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
     };
     let Some(col) = grid
         .first()
-        .and_then(|h| h.iter().position(|c| c == v::H_PLACE_ID))
+        .and_then(|h| h.iter().position(|c| c == v::H_ROW_ID))
     else {
         return problems;
     };
@@ -2154,18 +2278,30 @@ pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
     problems
 }
 
-/// The Fix id of every ticket of `tickets.csv`.
+/// The Fix id of every Fix the tickets of `tickets.csv` name. A ticket is one Task and lists the
+/// Fix ids it covers one to a line (#690), so a Fix on two tickets is here twice.
 fn ticket_fix_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
     let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
     let headers = reader.headers().map_err(|e| e.to_string())?.clone();
     let col = headers
         .iter()
-        .position(|h| h == crate::xlsx_export::vocabulary::H_FIX_ID)
-        .ok_or_else(|| "the tickets file has no Fix id column".to_string())?;
+        .position(|h| h == crate::xlsx_export::vocabulary::H_FIX_IDS)
+        .ok_or_else(|| "the tickets file has no Fix ids column".to_string())?;
     let mut out = Vec::new();
     for record in reader.records() {
         let record = record.map_err(|e| e.to_string())?;
-        out.push(record.get(col).unwrap_or("").to_string());
+        let ids: Vec<&str> = record
+            .get(col)
+            .unwrap_or("")
+            .lines()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .collect();
+        if ids.is_empty() {
+            // A ticket that names no Fix is kept as an empty id, so the caller refuses it.
+            out.push(String::new());
+        }
+        out.extend(ids.into_iter().map(str::to_string));
     }
     Ok(out)
 }
@@ -2188,6 +2324,65 @@ fn plan_fix_ids(xlsx: &[u8]) -> Result<Vec<String>, String> {
         .filter(|id| !id.is_empty())
         .cloned()
         .collect())
+}
+
+/// A row the collapse folded into a row of another rule (`flagged_by`, no external tool) must have
+/// that rule among `fix_merged_rules`, the structured list of the merged rules whose standard text
+/// its fix carries. A merged rule missing from it means the library has no standard remediation
+/// text for it: the export is refused and the rule is named (no open violations).
+pub fn merged_rule_fix_problems(entries: &Entries) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    let Some(doc) = entries
+        .get(INSPECTION_JSON)
+        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+    else {
+        return problems;
+    };
+    let rows = doc
+        .get("findings")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    for (i, row) in rows.iter().enumerate() {
+        let own = cell_text(row, "rule_id");
+        let covered: BTreeSet<String> = row
+            .get("fix_merged_rules")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_ascii_uppercase)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut named: BTreeSet<String> = BTreeSet::new();
+        for b in row
+            .get("flagged_by")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            let rule = cell_text(b, "rule_id");
+            if rule.is_empty()
+                || rule.eq_ignore_ascii_case(&own)
+                || !cell_text(b, "tool").is_empty()
+                || !named.insert(rule.to_ascii_uppercase())
+            {
+                continue;
+            }
+            if !covered.contains(&rule.to_ascii_uppercase()) {
+                problems.push(problem(
+                    INSPECTION_JSON,
+                    &format!("findings[{i}].fix"),
+                    format!(
+                        "the rule {rule} was merged into this row and the rule library has no \
+                         standard remediation text for it"
+                    ),
+                ));
+            }
+        }
+    }
+    problems
 }
 
 /// Over the rows in memory: the PDF's escalation list has one entry for each place that holds an

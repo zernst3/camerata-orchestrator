@@ -1328,6 +1328,80 @@ fn the_escalation_sentence_reads_every_shape() {
     );
 }
 
+#[test]
+fn the_escalation_sentence_names_a_row_a_hold_lifted_and_never_claims_its_reason_at_critical() {
+    // One held high unauthenticated reach past the budget and one critical one: the reason is
+    // still named at critical (one row passed that way) and the hold is named for the other.
+    let mut block = crate::scan_ledger::EscalationBlock {
+        budget: 20,
+        escalated: 22,
+        over_budget: 2,
+        ..Default::default()
+    };
+    block
+        .over_budget_by_reason
+        .insert("unauthenticated_reach".to_string(), 2);
+    block
+        .over_budget_held
+        .insert("unauthenticated_reach".to_string(), 1);
+    assert_eq!(
+        block.sentence(),
+        "Escalated 22 of a budget of 20 (2 over, all unauthenticated reach at critical, and rows \
+         held for a decision at high or critical with a security reason)"
+    );
+    // Only held rows past the budget: the reason is not claimed at critical.
+    block
+        .over_budget_by_reason
+        .insert("unauthenticated_reach".to_string(), 1);
+    block.escalated = 21;
+    block.over_budget = 1;
+    assert_eq!(
+        block.sentence(),
+        "Escalated 21 of a budget of 20 (1 over, all rows held for a decision at high or \
+         critical with a security reason)"
+    );
+}
+
+#[test]
+fn the_ledger_counts_a_row_only_its_hold_lifted_and_not_one_its_reason_lifts() {
+    use camerata_api_types::review::{EscalationBudget, EscalationCandidate};
+    let cand = |key: &str, reason, severity: &str, rank: u32, held: bool| EscalationCandidate {
+        key: key.to_string(),
+        node_id: "rule:R".to_string(),
+        reason,
+        severity: severity.to_string(),
+        stage2_severity: None,
+        stage2_rank: 1,
+        global_rank: rank,
+        slot: 0,
+        escalated: false,
+        over_budget_reason: None,
+        why: String::new(),
+        held,
+        lane: Default::default(),
+    };
+    let mut candidates = vec![
+        cand("a", EscalationReason::SecretExposure, "critical", 1, false),
+        cand("b", EscalationReason::UnauthenticatedReach, "high", 2, true),
+        cand("d", EscalationReason::RuleMisfit, "low", 3, false),
+        cand("c", EscalationReason::SecretExposure, "high", 4, true),
+    ];
+    for (c, slot) in candidates.iter_mut().zip([1, 2, 2, 3]) {
+        c.slot = slot;
+    }
+    let allowed = EscalationReason::default_over_budget_set();
+    let mut budget = EscalationBudget::compute(1.0, 1, 0);
+    camerata_api_types::review::re_mark(&mut candidates, &mut budget, &allowed);
+    assert!(candidates.iter().all(|c| c.escalated));
+    // b's site rose on b's hold alone, d with it; c's reason passes the budget at high whether
+    // held or not.
+    let held = crate::scan_ledger::EscalationBlock::held_over_budget_rows(&candidates, &allowed);
+    assert_eq!(
+        held.into_iter().collect::<Vec<_>>(),
+        vec![("unauthenticated_reach".to_string(), 2)]
+    );
+}
+
 #[tokio::test]
 async fn changing_the_rate_after_a_review_re_marks_the_stored_candidates_with_no_model_call() {
     let mut report = report_of(&[(SQL, 8)]);
@@ -2402,7 +2476,7 @@ async fn the_unplaced_subgroup_summary_is_mechanical() {
     assert_eq!(
         unplaced.summary.as_deref(),
         Some(
-            "2 sites in this rule group were not placed in a sub-group by the group reviewer; \
+            "2 sites of this rule were not placed in a rule group by the group reviewer; \
              they are kept together here for the architect to review."
         )
     );
@@ -2421,7 +2495,7 @@ async fn the_unplaced_subgroup_summary_is_mechanical() {
         t.node(&unplaced_sub_id(&rule))
             .and_then(|n| n.summary.as_deref()),
         Some(
-            "1 site in this rule group was not placed in a sub-group by the group reviewer; \
+            "1 site of this rule was not placed in a rule group by the group reviewer; \
              it is kept here for the architect to review."
         )
     );
@@ -3421,4 +3495,261 @@ async fn review_scan_report_shows_its_group_review_rows_in_agent_activity() {
             .any(|r| r.role.starts_with("Group review (") && r.status == "blocked"),
         "{rows:#?}"
     );
+}
+
+/// #582: the group reviewer reads every repo's rows at once, so over a run that is not complete it
+/// does not start. A part that failed for a reason other than an outage is enough, and so is an
+/// outage stop.
+#[tokio::test]
+async fn the_group_reviewer_does_not_start_on_an_incomplete_or_stopped_run() {
+    let controls = crate::cost_cap::RunControls::default();
+    let rules = vec![(SQL.to_string(), "Never concatenate SQL.".to_string())];
+
+    // A fix part failed after its retries: the run is incomplete, and no outage is involved.
+    let mut report = report_of(&[(SQL, 3)]);
+    report.failed_passes.push(crate::ai_audit::FailedPass {
+        repo: "acme/app".to_string(),
+        pass: "fix-specific generation".to_string(),
+        reason: "the fix text did not finish".to_string(),
+        files_not_reviewed: 0,
+        class: crate::ai_audit::FailureClass::Content,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    });
+    assert!(report.cross_repo_stage_refusal().is_some());
+    let llm = Reviewer::new(|call| Ok(one_group(call, "x")));
+    let ran = review_scan_report(
+        &mut report,
+        &llm,
+        &controls,
+        &rules,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert!(ran.is_none(), "the group reviewer ran on an incomplete run");
+    assert!(llm.calls().is_empty());
+    assert!(
+        report
+            .ledger
+            .runner_notes()
+            .iter()
+            .any(|n| n.contains("not started")),
+        "{:?}",
+        report.ledger.runner_notes()
+    );
+
+    // A complete run is reviewed as before.
+    let mut report = report_of(&[(SQL, 3)]);
+    assert!(report.cross_repo_stage_refusal().is_none());
+    let llm = Reviewer::new(|call| Ok(one_group(call, "x")));
+    let ran = review_scan_report(
+        &mut report,
+        &llm,
+        &controls,
+        &rules,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert!(ran.is_some());
+    assert!(!llm.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_group_reviewer_that_does_not_start_still_leaves_the_tree_and_its_ledger_blocks() {
+    // The ledger file is saved before the report is sealed, and the seal builds the tree. The
+    // group reviewer always builds it first (deterministic, no model call), so the two agree;
+    // a reviewer that does not start must leave the report in the same shape (found by the
+    // recheck's ledger comparison, #588).
+    let controls = crate::cost_cap::RunControls::default();
+    let rules = vec![(SQL.to_string(), "Never concatenate SQL.".to_string())];
+    let mut report = report_of(&[(SQL, 3)]);
+    // A part that failed after its retries holds the reviewer back (a clone check part whose
+    // reply could not be read no longer does: a recheck redoes it).
+    report.failed_passes.push(crate::ai_audit::FailedPass {
+        repo: "acme/app".to_string(),
+        pass: "fix stage".to_string(),
+        reason: "Anthropic API HTTP 529: overloaded".to_string(),
+        files_not_reviewed: 0,
+        class: crate::ai_audit::FailureClass::Transport,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    });
+    report.tree = None;
+    let llm = Reviewer::new(|call| Ok(one_group(call, "x")));
+    let ran = review_scan_report(
+        &mut report,
+        &llm,
+        &controls,
+        &rules,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert!(ran.is_none());
+    assert!(llm.calls().is_empty());
+    assert!(
+        report.ledger.fix_merge().is_some(),
+        "the tree's ledger blocks are recorded although the reviewer did not start"
+    );
+    assert!(report.tree.is_some());
+}
+
+#[tokio::test]
+async fn a_pipeline_integrity_disclosure_alone_does_not_hold_back_the_group_reviewer() {
+    // A pipeline integrity disclosure is the final bookkeeping check's finding about the run's
+    // own accounting (a recheck on a newer build replaces it, #588): every repository's work is
+    // there, so the stages that span repositories still run.
+    let controls = crate::cost_cap::RunControls::default();
+    let rules = vec![(SQL.to_string(), "Never concatenate SQL.".to_string())];
+    let mut report = report_of(&[(SQL, 3)]);
+    report.failed_passes.push(crate::ai_audit::FailedPass {
+        repo: "acme/app".to_string(),
+        pass: crate::scan_ledger::integrity_pass_name("convention accounting"),
+        reason: "the convention accounting lost a row".to_string(),
+        files_not_reviewed: 0,
+        class: crate::ai_audit::FailureClass::Content,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    });
+    assert!(
+        !report.incomplete_reasons().is_empty(),
+        "the run is still incomplete"
+    );
+    let llm = Reviewer::new(|call| Ok(one_group(call, "x")));
+    let ran = review_scan_report(
+        &mut report,
+        &llm,
+        &controls,
+        &rules,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert!(
+        ran.is_some(),
+        "the group reviewer was held back by a bookkeeping disclosure: {:?}",
+        report.ledger.runner_notes()
+    );
+    assert!(!llm.calls().is_empty());
+}
+
+/// A model that must never be asked.
+struct NeverAsked;
+
+#[async_trait::async_trait]
+impl LlmPort for NeverAsked {
+    async fn complete(&self, _req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        panic!("the group reviewer was asked though it must not start")
+    }
+    async fn complete_streaming(
+        &self,
+        req: LlmRequest,
+        _on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    ) -> anyhow::Result<LlmResponse> {
+        self.complete(req).await
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A group reviewer that does not start over an incomplete scan leaves a part that did not run,
+/// of the class of what held it back: the outage stop, the spend limit, else the failed part
+/// (#582). The run's account then reads it for that cause.
+#[tokio::test]
+async fn a_group_reviewer_that_does_not_start_is_a_part_of_the_class_that_held_it_back() {
+    use crate::ai_audit::{FailedPass, FailureClass};
+    let failed = |pass: &str, class: FailureClass| FailedPass {
+        repo: "acme/app".to_string(),
+        pass: pass.to_string(),
+        reason: "held back".to_string(),
+        files_not_reviewed: 0,
+        class,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    };
+    let outage = |report: &mut ScanReport| {
+        report
+            .ledger
+            .record_outage(crate::run_health::OutageRecord {
+                trigger: crate::run_health::OutageTrigger {
+                    class: FailureClass::Transport,
+                    detail: "3 model calls in a row could not reach the provider".to_string(),
+                    at: "2026-12-02T10:00:00Z".to_string(),
+                },
+                not_run_passes: Vec::new(),
+                not_run_stages: Vec::new(),
+                repos_not_finished: Vec::new(),
+            });
+    };
+    for (name, hold, want) in [
+        (
+            "an outage stop",
+            Box::new(outage) as Box<dyn Fn(&mut ScanReport)>,
+            FailureClass::OutageStop,
+        ),
+        (
+            "a part the spend limit left",
+            Box::new(|r: &mut ScanReport| {
+                r.failed_passes
+                    .push(failed("fix stage", FailureClass::SpendLimit))
+            }),
+            FailureClass::SpendLimit,
+        ),
+        (
+            "a fix stage part that failed after its retries",
+            Box::new(|r: &mut ScanReport| {
+                // A rule fit judge failure comes first: a recheck redoes it, so it neither holds
+                // the stage back nor gives the part its class.
+                r.failed_passes.push(failed(
+                    crate::rule_fit::judge::FAILED_PASS_NAME,
+                    FailureClass::Content,
+                ));
+                r.failed_passes
+                    .push(failed("fix stage", FailureClass::Transport))
+            }),
+            FailureClass::Transport,
+        ),
+    ] {
+        let mut report = report_of(&[("SEC-X-1", 2)]);
+        hold(&mut report);
+        let rules: Vec<(String, String)> = Vec::new();
+        review_scan_report(
+            &mut report,
+            &NeverAsked,
+            &crate::cost_cap::RunControls::default(),
+            &rules,
+            true,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await;
+        let part = report
+            .failed_passes
+            .iter()
+            .find(|f| f.pass == STAGE_GROUP_REVIEW)
+            .unwrap_or_else(|| panic!("after {name} the group reviewer left no part"));
+        assert_eq!(part.class, want, "after {name}");
+        assert!(part.reason.contains("not started"), "{}", part.reason);
+    }
 }

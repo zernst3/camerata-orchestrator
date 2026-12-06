@@ -230,7 +230,7 @@ fn message_for(f: &CandidateFunction) -> String {
          `auth.uid()` instead of accepting it as a parameter at all. A client-side/UI-only \
          check is never a substitute: it constrains nothing once the caller can reach the \
          function directly (e.g. via the PostgREST RPC endpoint), so it provides no actual \
-         authorization. This reflects the migration history in this repository only — confirm \
+         authorization. This reflects the migration history in this repo only — confirm \
          the deployed function definition matches before treating this as settled.",
         f.file, f.line,
     )

@@ -44,6 +44,38 @@ pub enum DecisionState {
     EngineRestored,
 }
 
+impl DecisionState {
+    /// A state that takes the problem off the client's action list: False positive or Ignored.
+    pub fn is_closing(&self) -> bool {
+        matches!(self, DecisionState::FalsePositive | DecisionState::Ignored)
+    }
+}
+
+/// What a closing ruling (False positive or Ignored) is about. A record with no value is a
+/// legacy record, written before the field existed, and is read exactly as it was then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RulingScope {
+    /// Only the rule the ruling names, at its place. Other rules at the place stay open.
+    ThisRule,
+    /// Nothing is wrong at this place, for any rule. Chosen on purpose, with its own reason.
+    WholePlace,
+}
+
+/// The id prefix of a decision on a place (`place:<id>`), the rows of several rules at one line.
+pub const PLACE_PREFIX: &str = "place:";
+
+/// Whether a row rated `severity` stops a ruling on the whole place (#333): a ruling on the whole
+/// place never closes a rule rated High or Critical, and is never made at a place headed by one
+/// (owner ruling 2026-11-30: each rule at such a place is decided on its own). The one home of
+/// this ruling: the decision route, the app, the export and the release gate all ask it.
+pub fn whole_place_blocked(severity: &str) -> bool {
+    matches!(
+        severity.trim().to_ascii_lowercase().as_str(),
+        "high" | "critical"
+    )
+}
+
 /// Whether a decision was made on one site or at a tree node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -154,6 +186,20 @@ pub struct Decision {
     pub confirmed_by_client: Option<ClientAck>,
     #[serde(default)]
     pub revoked_at: Option<String>,
+    /// Closing rulings only: what the ruling is about. `None` on a record that predates the
+    /// field (a legacy record) and on every state that does not close the problem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ruling_scope: Option<RulingScope>,
+    /// Node record only: members the decision left alone because the reviewer had decided them on
+    /// the row itself (a group decision never changes such a row). The reviewer can apply the
+    /// group decision to them with an explicit action; until then each keeps its own decision.
+    /// Shrinks as the action is taken.
+    #[serde(default)]
+    pub kept_own: Vec<String>,
+    /// Per-site record written by that explicit action: the id of the reviewer's own record this
+    /// one replaced, so the audit trail shows per row what the group decision changed.
+    #[serde(default)]
+    pub replaces: Option<String>,
 }
 
 impl Decision {
@@ -165,6 +211,13 @@ impl Decision {
     /// Whether this is a node-scope record (the one that holds `applies_to`).
     pub fn is_node_record(&self) -> bool {
         matches!(self.scope, Scope::Node(_))
+    }
+
+    /// A closing ruling (False positive or Ignored) made on a place (#333). It is about the rules
+    /// it names, so it is never applied to a rule the reviewer decided on its own.
+    pub fn is_closing_place_ruling(&self) -> bool {
+        matches!(&self.scope, Scope::Node(node) if node.starts_with(PLACE_PREFIX))
+            && self.state.is_closing()
     }
 }
 
@@ -198,6 +251,43 @@ pub fn live_by_key(decisions: &[Decision]) -> HashMap<&str, Vec<&Decision>> {
         by_key.entry(d.key.as_str()).or_default().push(d);
     }
     by_key
+}
+
+/// The members of the group decision `node` that an apply-to-kept would still change: each is in
+/// [`Decision::kept_own`], still carries the reviewer's own decision as its latest live record, that
+/// record is older than the group decision (the reviewer has not decided the row again since), and
+/// it is not a merge or a restore (those stand on their own). The tree counts these, the offer
+/// names them, and the server applies to no others, so the three always agree.
+///
+/// A closing ruling on a place applies to none of them (#333): it is about the rules it names, so
+/// "apply to kept" would close another rule under its ruling.
+pub fn kept_own_applicable(decisions: &[Decision], node: &Decision) -> Vec<String> {
+    if node.is_closing_place_ruling() {
+        return Vec::new();
+    }
+    let node_at = decisions.iter().position(|d| d.id == node.id);
+    let live = live_by_key(decisions);
+    node.kept_own
+        .iter()
+        .filter(|key| {
+            let Some(last) = live.get(key.as_str()).and_then(|v| v.last()) else {
+                return false;
+            };
+            if last.inherited_from.is_some()
+                || matches!(
+                    last.state,
+                    DecisionState::MergedInto(_) | DecisionState::EngineRestored
+                )
+            {
+                return false;
+            }
+            match (decisions.iter().position(|d| d.id == last.id), node_at) {
+                (Some(own_at), Some(node_at)) => own_at < node_at,
+                _ => false,
+            }
+        })
+        .cloned()
+        .collect()
 }
 
 /// The decision each site key currently has: the LATEST of its live records (see
@@ -278,6 +368,10 @@ pub struct NewDecisionReq {
     /// not a time, means "now".
     #[serde(default)]
     pub decided_at: String,
+    /// Closing states only: what the ruling is about. Blank is stored as `this_rule`. A place
+    /// decision that closes more than one rule needs `whole_place`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ruling_scope: Option<RulingScope>,
 }
 
 /// One disposition as the UI's onboarding draft held it. The states and buckets are the strings
@@ -457,6 +551,7 @@ mod tests {
 
     fn sample() -> Decision {
         Decision {
+            ruling_scope: None,
             id: "dec-000001".into(),
             key: "sub:SEC-1/0".into(),
             state: DecisionState::TechDebtLater,
@@ -472,6 +567,8 @@ mod tests {
             needed_me: None,
             sample_verdict: Some(SampleVerdict::Duplicate("k9".into())),
             confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
             revoked_at: None,
         }
     }
@@ -497,7 +594,9 @@ mod tests {
             "needed_me": null,
             "sample_verdict": { "duplicate": "k9" },
             "confirmed_by_client": null,
-            "revoked_at": null
+            "revoked_at": null,
+            "kept_own": [],
+            "replaces": null
         });
         assert_eq!(got, want);
         let back: Decision = serde_json::from_value(want).unwrap();
@@ -561,6 +660,7 @@ mod tests {
     #[test]
     fn the_route_bodies_wire_shapes_are_pinned() {
         let new = NewDecisionReq {
+            ruling_scope: None,
             scope: Scope::Node("rule:SEC-1".into()),
             key: String::new(),
             state: DecisionState::Confirmed,

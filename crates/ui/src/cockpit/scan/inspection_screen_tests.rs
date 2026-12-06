@@ -18,7 +18,7 @@ use super::*;
 
 // ── The mounted screen and what it has told us about its elements ─────────────────────────────
 
-struct Screen {
+pub(super) struct Screen {
     vdom: VirtualDom,
     by_html_id: HashMap<String, ElementId>,
     tours: Vec<(String, ElementId)>,
@@ -26,7 +26,7 @@ struct Screen {
 }
 
 impl Screen {
-    fn mount(app: fn() -> Element) -> Self {
+    pub(super) fn mount(app: fn() -> Element) -> Self {
         dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
         let mut vdom = VirtualDom::new(app);
         let mut screen = Self {
@@ -65,7 +65,7 @@ impl Screen {
         }
     }
 
-    async fn pump(&mut self, ms: u64) {
+    pub(super) async fn pump(&mut self, ms: u64) {
         let until = tokio::time::Instant::now() + Duration::from_millis(ms);
         while tokio::time::Instant::now() < until {
             let _ =
@@ -75,7 +75,7 @@ impl Screen {
         }
     }
 
-    fn html(&self) -> String {
+    pub(super) fn html(&self) -> String {
         dioxus_ssr::render(&self.vdom)
     }
 
@@ -103,7 +103,7 @@ impl Screen {
     }
 
     /// The operator types `text` into the text field with html id `html_id`.
-    fn type_into(&self, html_id: &str, text: &str) {
+    pub(super) fn type_into(&self, html_id: &str, text: &str) {
         let id = self.id_of(html_id);
         assert!(
             self.listeners.iter().any(|(n, i)| n == "input" && *i == id),
@@ -126,11 +126,11 @@ impl Screen {
             .handle_event("click", dioxus::dioxus_core::Event::new(data, true), id);
     }
 
-    fn click(&self, html_id: &str) {
+    pub(super) fn click(&self, html_id: &str) {
         self.click_id(self.id_of(html_id));
     }
 
-    fn click_tour(&self, tour: &str) {
+    pub(super) fn click_tour(&self, tour: &str) {
         let id = self
             .tours
             .iter()
@@ -163,7 +163,7 @@ impl Screen {
 // ── The stub server ─────────────────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
-struct SharedProject(Arc<Mutex<Value>>);
+pub(super) struct SharedProject(Arc<Mutex<Value>>);
 
 fn project_json(finder: &str) -> Value {
     json!({
@@ -197,6 +197,7 @@ impl Respond for StepModelsReply {
             "calibration" => ("step_models", "calibration"),
             "fix" => ("step_models", "fix"),
             "group_review" => ("review", "group_review_model"),
+            "rule_fit" => ("review", "rule_fit_model"),
             "duplicate_check" => ("review", "dup_check_model"),
             "clone_judge" => ("review", "clone_judge_model"),
             other => panic!("unknown step {other}"),
@@ -208,7 +209,7 @@ impl Respond for StepModelsReply {
 
 /// What the preflight route answers for the one repo.
 #[derive(Clone, Copy)]
-enum Sizes {
+pub(super) enum Sizes {
     /// The repo, with the Agent finder's figures.
     Back,
     /// The server fails.
@@ -217,7 +218,7 @@ enum Sizes {
     Slow,
 }
 
-async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, SharedProject) {
+pub(super) async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, SharedProject) {
     let server = MockServer::start().await;
     let shared = SharedProject(Arc::new(Mutex::new(project_json(finder))));
     Mock::given(method("GET"))
@@ -256,7 +257,8 @@ async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, SharedProject) 
             "repo": "me/api", "files": 10, "code_chars": 4000,
             "agent_finder": {
                 "pieces": 3, "lines": 900, "joints_calls": 1,
-                "expected_usd": 4.2, "low_usd": 2.52, "high_usd": 7.56
+                "expected_usd": 4.2, "low_usd": 2.52, "high_usd": 7.56,
+                "less_certain": true
             }
         }])),
         Sizes::Failed => ResponseTemplate::new(500),
@@ -269,10 +271,11 @@ async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, SharedProject) 
         .respond_with(preflight)
         .mount(&server)
         .await;
+    super::preflight_start_tests::mount_open_plan(&server).await;
     (server, shared)
 }
 
-async fn mount_job(server: &MockServer, status: &str) {
+pub(super) async fn mount_job(server: &MockServer, status: &str) {
     Mock::given(method("POST"))
         .and(path("/api/onboard/audit/start"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "job_id": "job-9" })))
@@ -321,7 +324,7 @@ fn providers(scan: Option<ScanReportView>) {
 }
 
 /// The inspection screen once rules are proposed.
-fn rules_proposed() -> Element {
+pub(super) fn rules_proposed() -> Element {
     providers(Some(the_report()));
     rsx! { OnboardView { connection: None } }
 }
@@ -336,7 +339,7 @@ fn start_screen() -> Element {
 
 /// The visible text of some markup: tags removed, entities for the few characters the renderer
 /// escapes put back.
-fn visible_text(html: &str) -> String {
+pub(super) fn visible_text(html: &str) -> String {
     let mut out = String::new();
     let mut in_tag = false;
     for c in html.chars() {
@@ -377,7 +380,7 @@ fn block(html: &str, id: &str) -> String {
 }
 
 /// The opening tag of the element with html id `id`.
-fn tag_of(html: &str, id: &str) -> String {
+pub(super) fn tag_of(html: &str, id: &str) -> String {
     let at = html
         .find(&format!("id=\"{id}\""))
         .unwrap_or_else(|| panic!("no element {id}: {html}"));
@@ -395,7 +398,7 @@ fn button_of(html: &str, tour: &str) -> String {
     rest[..rest.find("</button>").unwrap()].to_string()
 }
 
-async fn requests_to(server: &MockServer, route: &str) -> Vec<Value> {
+pub(super) async fn requests_to(server: &MockServer, route: &str) -> Vec<Value> {
     server
         .received_requests()
         .await
@@ -470,15 +473,24 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
         "{estimate}"
     );
     assert!(estimate.contains("about $4.20"), "{estimate}");
-    // The figure is not priced from the Finder model, and the screen names the model it is not
-    // priced for. No range is shown.
+    // The figure is priced for the Finder model, and the screen names it. The server marked the
+    // figure less certain for that model (GitHub #715), and the screen says so. No range is shown.
     assert!(
-        estimate.contains("Not priced for Claude Opus 5.5"),
+        estimate.contains("Priced for Claude Opus 5.5 at its API prices."),
+        "{estimate}"
+    );
+    assert!(
+        estimate.contains("Less certain for this model: few recorded inspections used it, so the figure is fitted on the recorded inspections of every model."),
         "{estimate}"
     );
     assert!(!estimate.contains("most likely"), "{estimate}");
     assert!(estimate.contains("3 pieces, 1 joints call"), "{estimate}");
     assert!(estimate.contains("Other stages are extra."), "{estimate}");
+    // GitHub #336: the label shows its basis.
+    assert!(
+        estimate.contains("At API prices. The finder stage is not batched"),
+        "{estimate}"
+    );
     for engine in ["pass(es)", "rule(s)", "tokens"] {
         assert!(!estimate.contains(engine), "{engine}: {estimate}");
     }
@@ -550,6 +562,38 @@ async fn an_engine_project_shows_run_mode_a_free_full_inspection_and_its_own_est
         "{estimate}"
     );
     assert!(!estimate.contains("finder stage"), "{estimate}");
+    // GitHub #336: the label shows its basis, API prices with the batch discount for the default
+    // mode on the API backend.
+    assert!(
+        estimate.contains("At API prices with prompt caching. The batch discount is applied"),
+        "{estimate}"
+    );
+}
+
+/// GitHub #336: on the CLI backend the Engine figure is still at API prices, and the label says
+/// the run is real time (that backend cannot batch), never that the batch discount is applied.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_cli_backend_engine_estimate_is_at_api_prices_and_says_the_run_is_real_time() {
+    let (server, shared) = stub_server("engine", Sizes::Back).await;
+    {
+        let mut project = shared.0.lock().unwrap();
+        project["backend"] = json!("cli");
+        project["client_engagement"] = json!(false);
+    }
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(900).await;
+    let estimate = visible_text(&block(&screen.html(), "inspection-estimate"));
+    assert!(estimate.contains("Estimated cost"), "{estimate}");
+    assert!(
+        estimate.contains("At API prices with prompt caching. The run is real time"),
+        "{estimate}"
+    );
+    assert!(
+        !estimate.contains("batch discount is applied"),
+        "{estimate}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -591,6 +635,9 @@ async fn the_inspect_button_starts_a_saved_job_with_no_model_and_its_label_chang
     assert!(!before.contains("Audit"), "{before}");
 
     screen.click_tour("run-inspection");
+    screen.pump(1500).await;
+    // Start in the pre-flight panel sends the inspection (#564).
+    screen.click(super::PREFLIGHT_START_ID);
     screen.pump(1500).await;
 
     let started = requests_to(&server, "/api/onboard/audit/start").await;
@@ -635,6 +682,9 @@ async fn an_engine_run_sends_the_pickers_it_still_has_and_never_a_model() {
     screen.pump(200).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
+    // Start in the pre-flight panel sends the inspection (#564).
+    screen.click(super::PREFLIGHT_START_ID);
+    screen.pump(1500).await;
     let started = requests_to(&server, "/api/onboard/audit/start").await;
     assert_eq!(started.len(), 1);
     let body = &started[0];
@@ -665,6 +715,9 @@ async fn full_inspection_and_the_spend_limit_reach_the_request_for_the_engine_fi
     screen.pump(200).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
+    // Start in the pre-flight panel sends the inspection (#564).
+    screen.click(super::PREFLIGHT_START_ID);
+    screen.pump(1500).await;
     let started = requests_to(&server, "/api/onboard/audit/start").await;
     assert_eq!(started.len(), 1);
     assert_eq!(
@@ -692,6 +745,9 @@ async fn an_agent_run_after_an_engine_pick_still_sends_every_file_and_the_defaul
     screen.pick("is-model-finder", "agent");
     screen.pump(900).await;
     screen.click_tour("run-inspection");
+    screen.pump(1500).await;
+    // Start in the pre-flight panel sends the inspection (#564).
+    screen.click(super::PREFLIGHT_START_ID);
     screen.pump(1500).await;
     let started = requests_to(&server, "/api/onboard/audit/start").await;
     assert_eq!(started.len(), 1);
@@ -912,7 +968,7 @@ const AGENT_HELP: [(&str, &str, &str); 5] = [
     (
         "estimate",
         "About The cost estimate",
-        "at fixed rates taken from earlier runs",
+        "Earlier runs show how much model work a piece of that size takes",
     ),
 ];
 

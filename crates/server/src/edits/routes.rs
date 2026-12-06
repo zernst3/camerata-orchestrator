@@ -133,10 +133,11 @@ pub(crate) fn review_of(
     let restored = restored_keys_of(&state.decisions.active(id));
     let sealed = latest.report.clone().seal_with_restored(&restored);
     // The line the project's settings give now, the same one the exports ship.
-    let sealed = state
-        .projects
-        .get(id)
-        .map_or_else(|| sealed.clone(), |p| re_mark_line(&sealed, &p.review));
+    let rules = crate::export_rules::rules_for_review(state, id, latest.report.run_id.as_deref());
+    let sealed = state.projects.get(id).map_or_else(
+        || sealed.clone(),
+        |p| re_mark_line(&sealed, &p.review, rules.as_ref()),
+    );
     // A report saved before the convention model gets its records from what it has (section 9).
     let sealed = sealed.overlaid(crate::conventions::upgrade);
     let reviewed = apply_overlay_with_standards(
@@ -592,6 +593,7 @@ pub(crate) async fn post_merge(
         }
     }
     let decision = NewDecisionReq {
+        ruling_scope: None,
         scope: Scope::Site,
         key: req.key.clone(),
         state: DecisionState::MergedInto(req.target.trim().to_string()),
@@ -708,7 +710,8 @@ pub(crate) async fn get_reviewed_report(
     };
     let (_, reviewed) = review_of(&state, &id, &latest);
     let report = reviewed.report();
-    let held: Vec<String> = crate::release_gate::holds::hold_set(&reviewed)
+    let corpus = crate::routes::load_review_corpus(&state, &id).await;
+    let held: Vec<String> = crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_ref())
         .awaiting_a_ruling
         .into_iter()
         .collect();

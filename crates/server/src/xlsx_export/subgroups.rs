@@ -53,6 +53,8 @@ pub(crate) struct SiteFact {
     pub repo: String,
     pub path: String,
     pub line: usize,
+    /// The package of an advisory site: part of the place key.
+    pub place_subject: String,
     pub severity: String,
     pub headline: String,
     /// The places the row stands for (an older report's merge counts each).
@@ -64,9 +66,14 @@ pub(crate) struct SiteFact {
     pub decided: String,
     /// Why the row waits for a reviewer, empty when it does not.
     pub waiting: String,
-    /// The rule that flagged the row, its title and the standard it cites. A sub-group can hold
-    /// rows of several rules, and a Fix lists every one.
+    /// The rule that flagged the row. Part of the place key, so it is the row's own even when the
+    /// row was fitted to a library rule.
     pub rule_id: String,
+    /// The rule the row is named by and counts under in its Fix ([`FindingRow::counted_rule_id`]):
+    /// the library rule a finder-named row was fitted to (#696), else [`Self::rule_id`]. The
+    /// title, `rule_known` and `citation` are this rule's. A sub-group can hold rows of several
+    /// rules, and a Fix lists every one.
+    pub counted_rule_id: String,
     pub rule_title: String,
     /// Whether the corpus has the rule; one it lacks is named by id beside its plain name.
     pub rule_known: bool,
@@ -77,6 +84,9 @@ pub(crate) struct SiteFact {
     /// The class of the place by the one place rule: every row at the place, whatever the rule or
     /// the Fix, decides it.
     pub class: PlaceClass,
+    /// The outside tool that found the row (`eslint`), empty for a row no outside tool found. The
+    /// Task rule reads it ([`super::tasks`]).
+    pub tool: String,
 }
 
 impl SiteFact {
@@ -85,8 +95,13 @@ impl SiteFact {
     /// THE place key ([`crate::review_tree::place_key`]): a whole-file place is a place of its own
     /// rule, so the whole-file problems of two rules in one file are two places.
     pub fn place(&self) -> (String, String, usize, String) {
-        let (repo, path, line, rule) =
-            crate::review_tree::place_key(&self.repo, &self.path, self.line, &self.rule_id);
+        let (repo, path, line, rule) = crate::review_tree::place_key(
+            &self.repo,
+            &self.path,
+            self.line,
+            &self.rule_id,
+            &self.place_subject,
+        );
         (repo.to_string(), path.to_string(), line, rule.to_string())
     }
 
@@ -137,6 +152,10 @@ pub(crate) struct SubgroupFacts {
     pub fix: String,
     /// The primary row's own fix for its code, as the worked example.
     pub worked_example: String,
+    /// `fix` and `worked_example` with their code-span backticks intact (the PDF sets the code
+    /// runs from them; every plain-text artifact reads the plain forms above).
+    pub fix_raw: String,
+    pub worked_example_raw: String,
     /// The Fix order of the sub-group, by the one Fix rule ([`class_of_fix`]).
     pub class: FixClass,
     pub is_dependency: bool,
@@ -251,43 +270,75 @@ fn subgroup_facts_with(
         .iter()
         .filter(|n| n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id))
     {
-        let in_group: Vec<&FindingRow> = rows.iter().filter(|r| r.facts.group == node.id).collect();
-        let dep_in_group: Vec<&DepRow> = deps.iter().filter(|d| d.facts.group == node.id).collect();
-        let label = client_text("label", &node.label);
-        let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
-        let summary = client_text("summary", node.summary.as_deref().unwrap_or_default());
-        let why_business = client_text(
-            "why_business",
-            node.why_business.as_deref().unwrap_or_default(),
-        );
-        let why_technical = client_text(
-            "why_technical",
-            node.why_technical.as_deref().unwrap_or_default(),
-        );
-        let label = if label.flags.is_empty() {
-            label.text
-        } else {
-            vocabulary::H_FIX.to_string()
+        // A rule group with rows in several repositories is in one Fix for each (#612): the group
+        // is read once for each, over the rows of that repository.
+        let variants: Vec<(Option<String>, String)> = match fixes.fixes_of_subgroup(&node.id) {
+            [] => vec![(None, String::new())],
+            list => list.to_vec(),
         };
-        let fix_id = fixes
-            .fix_of_subgroup(&node.id)
-            .map(str::to_string)
-            .unwrap_or_default();
-
-        if !dep_in_group.is_empty() {
-            let rank = dep_in_group
+        for (fix_repo, fix_id) in variants {
+            let in_group: Vec<&FindingRow> = rows
+                .iter()
+                .filter(|r| {
+                    r.facts.group == node.id && fix_repo.as_ref().is_none_or(|x| r.repo == *x)
+                })
+                .collect();
+            let dep_in_group: Vec<&DepRow> = deps
+                .iter()
+                .filter(|d| {
+                    d.facts.group == node.id && fix_repo.as_ref().is_none_or(|x| d.repo == *x)
+                })
+                .collect();
+            let label = client_text("label", &node.label);
+            let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
+            let summary = client_text("summary", node.summary.as_deref().unwrap_or_default());
+            let why_business = client_text(
+                "why_business",
+                node.why_business.as_deref().unwrap_or_default(),
+            );
+            let why_technical = client_text(
+                "why_technical",
+                node.why_technical.as_deref().unwrap_or_default(),
+            );
+            let label = if label.flags.is_empty() {
+                label.text
+            } else {
+                vocabulary::H_FIX.to_string()
+            };
+            if !dep_in_group.is_empty() {
+                // An advisory the baseline or a waiver carries is shown in the Fix (it is still a row
+                // of the group) and is never a change to make: it drives no severity, no order and
+                // no place count, as a suppressed problem row drives none. A Fix of only such advisories
+                // has nothing still to fix: `open` is empty, and its severity and order are read from
+                // all of its advisories (the Fix plan leaves it out, so only the sheets that list
+                // every Fix show them).
+                let is_open = |d: &&DepRow| !crate::finding_status::is_suppressed(&d.status);
+                let driving: Vec<&DepRow> = dep_in_group
+                    .iter()
+                    .copied()
+                    .filter(|d| is_open(d))
+                    .collect();
+                let rank = (if driving.is_empty() {
+                    &dep_in_group
+                } else {
+                    &driving
+                })
                 .iter()
                 .map(|d| severity_rank(&d.severity))
                 .min()
                 .unwrap_or(3);
-            let severity = severity_title(rank).to_string();
-            let mut sites: Vec<SiteFact> = dep_in_group
-                .iter()
-                .map(|d| SiteFact {
+                let severity = severity_title(rank).to_string();
+                let site_of_dep = |d: &&DepRow| SiteFact {
                     site_id: d.facts.site_id.clone(),
                     repo: d.repo.clone(),
                     path: d.path.clone(),
                     line: 0,
+                    place_subject: crate::review_tree::place_subject_of(
+                        crate::dep_audit::DEP_AUDIT_RULE_ID,
+                        0,
+                        &d.package,
+                    )
+                    .to_string(),
                     severity: title_case(&d.severity),
                     headline: format!("{}: {}", d.package, d.advisory),
                     count: 1,
@@ -296,24 +347,149 @@ fn subgroup_facts_with(
                     decided: String::new(),
                     waiting: String::new(),
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                    counted_rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
                     rule_title: "Known vulnerable dependency".to_string(),
                     rule_known: true,
                     citation: String::new(),
                     also_rules: Vec::new(),
                     class: dependency_class(&d.severity),
+                    tool: String::new(),
+                };
+                let by_place_and_headline = |a: &SiteFact, b: &SiteFact| {
+                    (&a.repo, &a.path, &a.headline).cmp(&(&b.repo, &b.path, &b.headline))
+                };
+                let mut sites: Vec<SiteFact> = dep_in_group.iter().map(site_of_dep).collect();
+                sites.sort_by(by_place_and_headline);
+                let mut open_sites: Vec<SiteFact> = driving.iter().map(site_of_dep).collect();
+                open_sites.sort_by(by_place_and_headline);
+                let example = dep_in_group
+                    .iter()
+                    .find_map(|d| {
+                        d.fixed_version
+                            .as_ref()
+                            .map(|v| format!("Upgrade {} to {v}.", d.package))
+                    })
+                    .unwrap_or_default();
+                out.push(SubgroupFacts {
+                    id: node.id.clone(),
+                    fix_id,
+                    label,
+                    cause: cause.text,
+                    summary: summary.text,
+                    why_business: why_business.text,
+                    why_technical: why_technical.text,
+                    rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
+                    rule_title: "Known vulnerable dependency".to_string(),
+                    citation: String::new(),
+                    category: "Dependencies".to_string(),
+                    class: class_of_fix(
+                        (if open_sites.is_empty() {
+                            &sites
+                        } else {
+                            &open_sites
+                        })
+                        .iter()
+                        .map(|s| s.class),
+                    ),
+                    severity,
+                    live: sites,
+                    open: open_sites,
+                    effort: String::new(),
+                    fix: DEPENDENCY_FIX.to_string(),
+                    fix_raw: DEPENDENCY_FIX.to_string(),
+                    worked_example_raw: example.clone(),
+                    worked_example: example,
+                    is_dependency: true,
+                });
+                continue;
+            }
+
+            let live: Vec<&FindingRow> = in_group.iter().copied().filter(|r| !r.is_fp).collect();
+            let open: Vec<&FindingRow> = live
+                .iter()
+                .copied()
+                .filter(|r| {
+                    // Only a problem row (a defect or a departure) is a change still to make; a
+                    // convention row or a row for a rule that could not be completed is not, so the
+                    // Fix plan and the count of Fixes to do (and the gate's recount) agree.
+                    crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&r.kind.tag())
+                        && !matches!(
+                            r.disposition_kind,
+                            Some(
+                                Disposition::Ignored
+                                    | Disposition::BaselineAccepted
+                                    | Disposition::WaivedInline
+                            )
+                        )
                 })
                 .collect();
-            sites.sort_by(|a, b| {
-                (&a.repo, &a.path, &a.headline).cmp(&(&b.repo, &b.path, &b.headline))
-            });
-            let example = dep_in_group
+            if open.is_empty() && (!include_closed || live.is_empty()) {
+                continue;
+            }
+            // A sub-group with nothing left to fix describes itself from its ignored sites.
+            let basis: &[&FindingRow] = if open.is_empty() { &live } else { &open };
+            let primary = basis
                 .iter()
-                .find_map(|d| {
-                    d.fixed_version
-                        .as_ref()
-                        .map(|v| format!("Upgrade {} to {v}.", d.package))
-                })
-                .unwrap_or_default();
+                .copied()
+                .find(|r| primary_ids.contains(&r.facts.site_id))
+                .unwrap_or(basis[0]);
+            let rank = basis
+                .iter()
+                .map(|r| severity_rank(&r.severity))
+                .min()
+                .unwrap_or(3);
+            let severity = severity_title(rank).to_string();
+            let effort = effort_majority(basis.iter().map(|r| r.effort.as_str()));
+            let site_of = |r: &&FindingRow| SiteFact {
+                site_id: r.facts.site_id.clone(),
+                repo: r.repo.clone(),
+                path: r.path.clone(),
+                line: r.line,
+                place_subject: r.place_subject.clone(),
+                severity: title_case(&r.severity),
+                headline: r.headline.clone(),
+                count: r.site_count.max(1),
+                review_level: r.facts.review_level.clone(),
+                escalated: r.facts.escalated,
+                decided: super::sheets::decision_so_far(r),
+                waiting: if r.needs_review {
+                    r.why_waiting.clone().unwrap_or_default()
+                } else {
+                    String::new()
+                },
+                rule_id: r.rule_id.clone(),
+                counted_rule_id: r.counted_rule_id().to_string(),
+                rule_title: own_name(r.counted_rule_id(), corpus).0,
+                rule_known: own_name(r.counted_rule_id(), corpus).1,
+                citation: counted_citation(r, corpus),
+                also_rules: also_rules_of(r, corpus),
+                class: {
+                    let (repo, path, line, rule) = crate::review_tree::place_key(
+                        &r.repo,
+                        &r.path,
+                        r.line,
+                        &r.rule_id,
+                        &r.place_subject,
+                    );
+                    place_classes
+                        .get(&(repo.to_string(), path.to_string(), line, rule.to_string()))
+                        .copied()
+                        // Fail closed: a row whose place is unknown is not settled.
+                        .unwrap_or(PlaceClass::NeedsDecision)
+                },
+                tool: r
+                    .provenance
+                    .strip_prefix("Preview: ")
+                    .unwrap_or_default()
+                    .to_string(),
+            };
+            let by_place = |a: &SiteFact, b: &SiteFact| {
+                (&a.repo, &a.path, a.line, &a.site_id).cmp(&(&b.repo, &b.path, b.line, &b.site_id))
+            };
+            let mut sites: Vec<SiteFact> = open.iter().map(site_of).collect();
+            sites.sort_by(by_place);
+            let mut live_sites: Vec<SiteFact> = live.iter().map(site_of).collect();
+            live_sites.sort_by(by_place);
             out.push(SubgroupFacts {
                 id: node.id.clone(),
                 fix_id,
@@ -322,125 +498,30 @@ fn subgroup_facts_with(
                 summary: summary.text,
                 why_business: why_business.text,
                 why_technical: why_technical.text,
-                rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
-                rule_title: "Known vulnerable dependency".to_string(),
-                citation: String::new(),
-                category: "Dependencies".to_string(),
-                class: class_of_fix(sites.iter().map(|s| s.class)),
+                rule_id: primary.counted_rule_id().to_string(),
+                rule_title: own_name(primary.counted_rule_id(), corpus).0,
+                citation: counted_citation(primary, corpus),
+                category: primary.category.clone(),
+                class: class_of_fix(
+                    if sites.is_empty() {
+                        &live_sites
+                    } else {
+                        &sites
+                    }
+                    .iter()
+                    .map(|s| s.class),
+                ),
                 severity,
-                live: sites.clone(),
                 open: sites,
-                effort: String::new(),
-                fix: DEPENDENCY_FIX.to_string(),
-                worked_example: example,
-                is_dependency: true,
+                live: live_sites,
+                effort,
+                fix: primary.fix.clone().unwrap_or_default(),
+                worked_example: primary.fix_specific.clone().unwrap_or_default(),
+                fix_raw: primary.fix_raw.clone().unwrap_or_default(),
+                worked_example_raw: primary.fix_specific_raw.clone().unwrap_or_default(),
+                is_dependency: false,
             });
-            continue;
         }
-
-        let live: Vec<&FindingRow> = in_group.iter().copied().filter(|r| !r.is_fp).collect();
-        let open: Vec<&FindingRow> = live
-            .iter()
-            .copied()
-            .filter(|r| {
-                // Only a problem row (a defect or a departure) is a change still to make; a
-                // convention row or a row for a rule that could not be completed is not, so the
-                // Fix plan and the count of Fixes to do (and the gate's recount) agree.
-                crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&r.kind.tag())
-                    && !matches!(
-                        r.disposition_kind,
-                        Some(
-                            Disposition::Ignored
-                                | Disposition::BaselineAccepted
-                                | Disposition::WaivedInline
-                        )
-                    )
-            })
-            .collect();
-        if open.is_empty() && (!include_closed || live.is_empty()) {
-            continue;
-        }
-        // A sub-group with nothing left to fix describes itself from its ignored sites.
-        let basis: &[&FindingRow] = if open.is_empty() { &live } else { &open };
-        let primary = basis
-            .iter()
-            .copied()
-            .find(|r| primary_ids.contains(&r.facts.site_id))
-            .unwrap_or(basis[0]);
-        let rank = basis
-            .iter()
-            .map(|r| severity_rank(&r.severity))
-            .min()
-            .unwrap_or(3);
-        let severity = severity_title(rank).to_string();
-        let effort = effort_majority(basis.iter().map(|r| r.effort.as_str()));
-        let site_of = |r: &&FindingRow| SiteFact {
-            site_id: r.facts.site_id.clone(),
-            repo: r.repo.clone(),
-            path: r.path.clone(),
-            line: r.line,
-            severity: title_case(&r.severity),
-            headline: r.headline.clone(),
-            count: r.site_count.max(1),
-            review_level: r.facts.review_level.clone(),
-            escalated: r.facts.escalated,
-            decided: super::sheets::decision_so_far(r),
-            waiting: if r.needs_review {
-                r.why_waiting.clone().unwrap_or_default()
-            } else {
-                String::new()
-            },
-            rule_id: r.rule_id.clone(),
-            rule_title: own_name(&r.rule_id, corpus).0,
-            rule_known: own_name(&r.rule_id, corpus).1,
-            citation: r.citation_label.clone(),
-            also_rules: also_rules_of(r, corpus),
-            class: {
-                let (repo, path, line, rule) =
-                    crate::review_tree::place_key(&r.repo, &r.path, r.line, &r.rule_id);
-                place_classes
-                    .get(&(repo.to_string(), path.to_string(), line, rule.to_string()))
-                    .copied()
-                    // Fail closed: a row whose place is unknown is not settled.
-                    .unwrap_or(PlaceClass::NeedsDecision)
-            },
-        };
-        let by_place = |a: &SiteFact, b: &SiteFact| {
-            (&a.repo, &a.path, a.line, &a.site_id).cmp(&(&b.repo, &b.path, b.line, &b.site_id))
-        };
-        let mut sites: Vec<SiteFact> = open.iter().map(site_of).collect();
-        sites.sort_by(by_place);
-        let mut live_sites: Vec<SiteFact> = live.iter().map(site_of).collect();
-        live_sites.sort_by(by_place);
-        out.push(SubgroupFacts {
-            id: node.id.clone(),
-            fix_id,
-            label,
-            cause: cause.text,
-            summary: summary.text,
-            why_business: why_business.text,
-            why_technical: why_technical.text,
-            rule_id: primary.rule_id.clone(),
-            rule_title: own_name(&primary.rule_id, corpus).0,
-            citation: primary.citation_label.clone(),
-            category: primary.category.clone(),
-            class: class_of_fix(
-                if sites.is_empty() {
-                    &live_sites
-                } else {
-                    &sites
-                }
-                .iter()
-                .map(|s| s.class),
-            ),
-            severity,
-            open: sites,
-            live: live_sites,
-            effort,
-            fix: primary.fix.clone().unwrap_or_default(),
-            worked_example: primary.fix_specific.clone().unwrap_or_default(),
-            is_dependency: false,
-        });
     }
     out
 }
@@ -452,6 +533,16 @@ fn own_name(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> (String,
     match corpus.and_then(|c| c.get_by_id(rule_id)) {
         Some(rule) => (rule.title.clone(), true),
         None => (crate::client_text::plain_rule_name(rule_id), false),
+    }
+}
+
+/// The standard a row's counted rule cites, as the workbook prints it: the row's own citation,
+/// or for a row fitted to a library rule (#696) that rule's.
+fn counted_citation(row: &FindingRow, corpus: Option<&camerata_rules::RuleSet>) -> String {
+    if row.fitted_from().is_some() {
+        crate::report_export::resolve_citation(row.counted_rule_id(), None, corpus).label
+    } else {
+        row.citation_label.clone()
     }
 }
 
@@ -469,7 +560,8 @@ fn also_rules_of(
         .chain(row.also_locations.iter().map(|l| l.rule_id.as_str()))
         .chain(row.also_match_ids.iter().map(String::as_str))
     {
-        if !id.is_empty() && id != row.rule_id && !ids.contains(&id) {
+        if !id.is_empty() && id != row.rule_id && id != row.counted_rule_id() && !ids.contains(&id)
+        {
             ids.push(id);
         }
     }
@@ -579,6 +671,9 @@ pub(crate) struct FixFacts {
     pub fix: String,
     /// The primary's own fix for its code, as the worked example.
     pub worked_example: String,
+    /// `fix` and `worked_example` with their code-span backticks intact (see [`SubgroupFacts`]).
+    pub fix_raw: String,
+    pub worked_example_raw: String,
     /// The three folders holding most of the open places, with their counts.
     pub folders: Vec<String>,
     /// The Fix order, or the class when no place of it is for action: [`class_of_fix`] over the
@@ -590,6 +685,19 @@ pub(crate) struct FixFacts {
     pub decision: String,
     /// The other fixes this one shares places with without containing them.
     pub shares: Vec<String>,
+    /// The repository of a Fix split from a Fix that spanned several (#612); empty otherwise.
+    pub repo: String,
+    /// The other Fixes split from the same Fix: the same change in another repository.
+    pub siblings: Vec<String>,
+    /// What the Fix covers in plain words ([`vocabulary::fix_covers`]): the places still to fix,
+    /// counted as the Places cell counts them, and, for an upgrade, the advisories still to fix.
+    pub covers: String,
+    /// The advisories of an upgrade still to fix (zero for any other Fix).
+    pub covers_advisories: usize,
+    /// Who found the rows still to fix, once each and sorted: the name of an outside tool, or the
+    /// empty string for a row no outside tool found. Read from every row, before the rows at one
+    /// place are folded, so a place a tool and a model both flagged names both.
+    pub found_by: Vec<String>,
 }
 
 fn effort_rank(effort: &str) -> u8 {
@@ -646,6 +754,21 @@ fn union_places<'a>(lists: impl Iterator<Item = &'a [SiteFact]>) -> Vec<SiteFact
     by_place.into_values().collect()
 }
 
+/// The severity rank of a Fix (0 critical to 3 low): the worst of the places still to fix, or,
+/// when none is, the worst of every place of the Fix. THE one rule: the Fix plan, the tickets, the
+/// PDF lines and the headline counts all read a Fix's severity through it, and the release gate
+/// restates it from the rows' files (#626).
+pub(crate) fn fix_severity_rank<'a>(
+    open: impl Iterator<Item = &'a str>,
+    live: impl Iterator<Item = &'a str>,
+) -> u8 {
+    let rank_of = |s: &str| severity_rank(&s.to_ascii_lowercase());
+    open.map(rank_of)
+        .min()
+        .or_else(|| live.map(rank_of).min())
+        .unwrap_or(3)
+}
+
 fn fold_fix(
     id: &str,
     mut members: Vec<SubgroupFacts>,
@@ -678,13 +801,10 @@ fn fold_fix(
     for s in &live_all {
         *review_levels.entry(s.review_level.clone()).or_default() += 1;
     }
-    let severity = severity_title(
-        members
-            .iter()
-            .map(|m| severity_rank(&m.severity.to_ascii_lowercase()))
-            .min()
-            .unwrap_or(3),
-    )
+    let severity = severity_title(fix_severity_rank(
+        open_all.iter().map(|s| s.severity.as_str()),
+        live_all.iter().map(|s| s.severity.as_str()),
+    ))
     .to_string();
     let effort = members
         .iter()
@@ -766,8 +886,10 @@ fn fold_fix(
     for (order, m) in members.iter().enumerate() {
         let in_open = !m.open.is_empty();
         for site in basis(m) {
+            // A row fitted to a library rule is that rule's in the Fix (#696): one rule, counted
+            // once, never the finder's own name beside it.
             let acc = accs
-                .entry(site.rule_id.clone())
+                .entry(site.counted_rule_id.clone())
                 .or_insert_with(|| blank(&site.rule_title, site.rule_known, &site.citation, order));
             note(acc, &site, multi_repo, in_open);
             // A rule collapsed into the row is a rule of the Fix at the row's place.
@@ -783,10 +905,19 @@ fn fold_fix(
     for (rule_id, acc) in extra {
         accs.entry(rule_id).or_insert(acc);
     }
+    // The places of the Fix, each once. A dependency Fix lists each advisory, so its sites are
+    // counted by place (a package in a lockfile), not by advisory.
+    let distinct_places = |sites: &[SiteFact]| -> usize {
+        sites
+            .iter()
+            .map(SiteFact::place)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    };
     let fix_places = if open_all.is_empty() {
-        live_all.len()
+        distinct_places(&live_all)
     } else {
-        open_all.len()
+        distinct_places(&open_all)
     };
     let mut rules: Vec<(u8, usize, String, FixRule)> = accs
         .into_iter()
@@ -835,11 +966,17 @@ fn fold_fix(
             fix_texts.push(m.fix.clone());
         }
     }
-    let worked_example = members
+    let (worked_example, worked_example_raw) = members
         .iter()
-        .map(|m| m.worked_example.clone())
-        .find(|w| !w.is_empty())
+        .map(|m| (m.worked_example.clone(), m.worked_example_raw.clone()))
+        .find(|(w, _)| !w.is_empty())
         .unwrap_or_default();
+    let mut fix_raw_texts: Vec<String> = Vec::new();
+    for m in &members {
+        if !m.fix_raw.is_empty() && !fix_raw_texts.contains(&m.fix_raw) {
+            fix_raw_texts.push(m.fix_raw.clone());
+        }
+    }
     let mut categories: Vec<String> = Vec::new();
     for m in &members {
         if !m.category.is_empty() && !categories.contains(&m.category) {
@@ -859,6 +996,12 @@ fn fold_fix(
     } else {
         &open_all
     };
+    let covers_advisories = if is_dependency { open_all.len() } else { 0 };
+    let covers_places = if is_dependency {
+        distinct_places(&open_all)
+    } else {
+        open_all.iter().map(|s| s.count).sum()
+    };
     FixFacts {
         id: id.to_string(),
         members: members.iter().map(|m| m.id.clone()).collect(),
@@ -876,13 +1019,23 @@ fn fold_fix(
             .iter()
             .filter(|s| !open_keys.contains(&s.place()))
             .count(),
-        live_sites: live_all.iter().map(|s| s.count).sum(),
-        open_site_total: open_all.iter().map(|s| s.count).sum(),
+        live_sites: if is_dependency {
+            distinct_places(&live_all)
+        } else {
+            live_all.iter().map(|s| s.count).sum()
+        },
+        open_site_total: if is_dependency {
+            distinct_places(&open_all)
+        } else {
+            open_all.iter().map(|s| s.count).sum()
+        },
         review_levels,
         escalated: live_all.iter().filter(|s| s.escalated).count(),
         effort,
         fix: fix_texts.join("\n\n"),
+        fix_raw: fix_raw_texts.join("\n\n"),
         worked_example,
+        worked_example_raw,
         folders: top_folders(
             folder_basis
                 .iter()
@@ -893,6 +1046,16 @@ fn fold_fix(
         is_dependency,
         decision,
         shares,
+        repo: node.map(|n| n.repo.clone()).unwrap_or_default(),
+        siblings: Vec::new(),
+        covers: vocabulary::fix_covers(is_dependency, covers_advisories, covers_places),
+        covers_advisories,
+        found_by: members
+            .iter()
+            .flat_map(|m| m.open.iter().map(|s| s.tool.clone()))
+            .collect::<std::collections::BTreeSet<String>>()
+            .into_iter()
+            .collect(),
         open: open_all,
     }
 }
@@ -975,7 +1138,25 @@ pub(crate) fn fix_facts(
         .into_iter()
         .map(|(id, members)| {
             let node = fixes.fixes().iter().find(|n| n.id == id);
-            fold_fix(&id, members, node, multi_repo)
+            let mut facts = fold_fix(&id, members, node, multi_repo);
+            // The same change in another repository, each named by its Fix id and repository.
+            facts.siblings = node
+                .map(|n| {
+                    n.siblings
+                        .iter()
+                        .map(|sid| {
+                            let repo = fixes
+                                .fixes()
+                                .iter()
+                                .find(|o| o.id == *sid)
+                                .map(|o| o.repo.as_str())
+                                .unwrap_or_default();
+                            vocabulary::same_change_in(sid, repo)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            facts
         })
         .collect()
 }
@@ -1084,8 +1265,10 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
         let mut rules: Vec<String> = Vec::new();
         let mut decisions: Vec<String> = Vec::new();
         for r in &at {
-            if !rules.contains(&r.rule_id) {
-                rules.push(r.rule_id.clone());
+            // A row fitted to a library rule is named by that rule (#696).
+            let rule = r.counted_rule_id().to_string();
+            if !rules.contains(&rule) {
+                rules.push(rule);
             }
             // The place's decision, without the fix order a row recommends (that is the Fix's):
             // "Open", "Confirmed by the reviewer", "Needs a decision".
@@ -1099,19 +1282,22 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
                 decisions.push(state);
             }
         }
+        // The fix written for this place (its head row's own), else the rule's, cut from the RAW
+        // text so the code runs survive; `what_to_do` is the same runs as plain text.
+        let what_to_do_segments = crate::report_export::first_sentences_raw(
+            head.fix_specific_raw
+                .as_deref()
+                .filter(|t| !t.trim().is_empty())
+                .or(head.fix_raw.as_deref())
+                .unwrap_or_default(),
+            2,
+            400,
+        );
         out.push(crate::report_export::EscalatedSiteJson {
             place: vocabulary::place_text(&head.repo, &head.path, head.line),
             rules_line: format!("{}: {}", vocabulary::H_RULES, rules.join(", ")),
-            // The fix written for this place (its head row's own), else the rule's.
-            what_to_do: crate::report_export::first_sentences(
-                head.fix_specific
-                    .as_deref()
-                    .filter(|t| !t.trim().is_empty())
-                    .or(head.fix.as_deref())
-                    .unwrap_or_default(),
-                2,
-                400,
-            ),
+            what_to_do: crate::report_export::fix_text::join_plain(&what_to_do_segments),
+            what_to_do_segments,
             effort: String::new(),
             group: head.facts.group.clone(),
             fix_id: head.facts.fix_id.clone(),
@@ -1143,6 +1329,8 @@ pub(crate) struct PdfSections {
     pub escalated: Vec<crate::report_export::EscalatedSiteJson>,
     /// One pattern for each Fix.
     pub patterns: Vec<crate::report_export::PatternJson>,
+    /// The Tasks, in the order of the first Fix of each in the plan (#690).
+    pub tasks: Vec<crate::report_export::TaskLineJson>,
     /// The facts of each Fix by id, for the top three.
     pub fixes: std::collections::HashMap<String, PdfFixFacts>,
     /// "Your conventions".
@@ -1167,14 +1355,17 @@ pub(crate) fn pdf_sections(
     // What each escalated place's Fix asks of the reader, in two sentences, and its effort.
     for entry in &mut escalated {
         if let Some(g) = facts.iter().find(|g| g.id == entry.fix_id) {
-            // Last resort: the Fix's own text.
+            // Last resort: the Fix's own text, from the RAW form so the code runs survive and the
+            // cut never lands inside a span.
             if entry.what_to_do.is_empty() {
                 let text = if g.worked_example.is_empty() {
-                    &g.fix
+                    &g.fix_raw
                 } else {
-                    &g.worked_example
+                    &g.worked_example_raw
                 };
-                entry.what_to_do = crate::report_export::first_sentences(text, 2, 400);
+                entry.what_to_do_segments = crate::report_export::first_sentences_raw(text, 2, 400);
+                entry.what_to_do =
+                    crate::report_export::fix_text::join_plain(&entry.what_to_do_segments);
             }
             entry.effort = g.effort.clone();
         }
@@ -1199,10 +1390,43 @@ pub(crate) fn pdf_sections(
     // A Fix that holds only conventions, or only rules that could not be completed, is no fix: it
     // is not on the Fix plan sheet and has no line in the PDF.
     let with_problems = super::sheets::fixes_with_problems(&rows, &deps);
+    // The Tasks of the plan (#690): the same rules the tickets and the Tasks sheet read, over the
+    // Fixes in plan order so a Task takes its place from its first Fix.
+    // It is the one list of Fixes of the plan the tickets, the Tasks sheet and the counts read.
+    let plan_ordered = plan_facts(reviewed, &rows, &deps, corpus);
+    let (tasks, mut task_of) = {
+        let plan: Vec<&FixFacts> = plan_ordered.iter().collect();
+        let tasks = super::tasks::tasks_of(&plan);
+        let task_of: std::collections::HashMap<String, String> = tasks
+            .iter()
+            .flat_map(|t| {
+                t.fixes
+                    .iter()
+                    .map(|i| (plan[*i].id.clone(), t.id.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let lines = tasks
+            .iter()
+            .map(|t| crate::report_export::TaskLineJson {
+                task_id: t.id.clone(),
+                title: t.title.clone(),
+                severity: t.severity.clone(),
+                area: t.area.clone(),
+                fixes: t.fixes.len(),
+                repos: t.repos.clone(),
+                covers: vocabulary::task_covers(t.fixes.len(), t.places, &t.repos),
+                fix_order: vocabulary::fix_class_label(t.class).to_string(),
+            })
+            .collect::<Vec<_>>();
+        (lines, task_of)
+    };
     let patterns = facts
         .into_iter()
         .filter(|g| with_problems.contains(&g.id))
         .map(|g| crate::report_export::PatternJson {
+            task_id: task_of.remove(&g.id).unwrap_or_default(),
+            repo: super::tasks::repo_of(&g),
             pointer: format!(
                 "{} {}, see the All problems sheet, filter Fix id = {}",
                 g.live_sites,
@@ -1222,6 +1446,7 @@ pub(crate) fn pdf_sections(
                 g.label.clone()
             },
             is_dependency: g.is_dependency,
+            covers: g.covers,
             group: g.id,
             rule_id: g.rule_id,
             rule_title: g.rule_title,
@@ -1247,6 +1472,7 @@ pub(crate) fn pdf_sections(
         })
         .collect();
     PdfSections {
+        tasks,
         escalated,
         patterns,
         fixes: by_id,

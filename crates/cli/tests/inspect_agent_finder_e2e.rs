@@ -36,6 +36,10 @@ struct Scripted {
 #[async_trait]
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        // The rule fit judge (#616) is answered "no listed rule fits": this model scripts other stages.
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(LlmResponse {
             reported_model: None,
@@ -59,6 +63,10 @@ impl LlmPort for Scripted {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            on_delta(&reply.text);
+            return Ok(reply);
+        }
         let r = self.complete(req).await?;
         on_delta(&r.text);
         Ok(r)
@@ -261,6 +269,7 @@ fn args(repo: &Path, export: &Path, client_engagement: bool) -> InspectArgs {
         clone_judge_model: None,
         group_review_model: None,
         dup_check_model: None,
+        rule_fit_model: None,
         escalation_rate: None,
         escalation_floor: None,
         full: true,
@@ -311,6 +320,7 @@ async fn run_agent(
                 resume: None,
                 llm: Some(&llm),
                 preflight_sink: &|_| {},
+                tools: None,
             },
         ),
     ))
@@ -534,6 +544,7 @@ fn the_run_builds_its_own_agent_from_the_setup_with_the_key_and_the_meter() {
                 resume: None,
                 llm: Some(&llm),
                 preflight_sink: &|_| {},
+                tools: None,
             },
         ))
         .await;
@@ -648,6 +659,7 @@ fn settings_that_cannot_go_together_are_refused_before_the_agent_or_the_model_is
                     resume: None,
                     llm: Some(&llm),
                     preflight_sink: &|_| {},
+                    tools: None,
                 },
             ),
         ))
@@ -699,6 +711,7 @@ fn the_agent_finder_prints_its_own_estimate_never_the_engines() {
                     resume: None,
                     llm: Some(&llm),
                     preflight_sink: &|text| seen.lock().unwrap().push_str(text),
+                    tools: None,
                 },
             ),
         ))

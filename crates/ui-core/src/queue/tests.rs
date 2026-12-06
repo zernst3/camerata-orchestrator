@@ -411,7 +411,7 @@ fn the_cells_read_the_reason_the_node_and_the_door() {
     assert_eq!(
         Some(node_cell(within).as_str()),
         within.node_path.last().map(|c| c.label.as_str()),
-        "the cell is the sub-group; the whole path is its title"
+        "the cell is the rule group; the whole path is its title"
     );
     assert!(node_title(within).contains(" > "), "{}", node_title(within));
     assert_eq!(
@@ -548,10 +548,14 @@ fn no_queue_text_has_an_em_dash_or_a_raw_nul() {
         keys_hint(false, true).to_string(),
         keys_hint(false, false).to_string(),
         l.footer.clone().unwrap_or_default(),
+        doubt_heading(13),
     ];
     for e in &l.entries {
         match e {
-            Entry::Line(t) | Entry::OverBand(t) | Entry::BelowHeading(t) => texts.push(t.clone()),
+            Entry::Line(t)
+            | Entry::OverBand(t)
+            | Entry::BelowHeading(t)
+            | Entry::DoubtHeading(t) => texts.push(t.clone()),
             Entry::Row(r) => {
                 texts.push(reason_cell(r));
                 texts.push(node_cell(r));
@@ -610,7 +614,7 @@ fn the_detail_context_of_a_queue_row_is_read_from_the_queue_it_sits_in() {
                 let n = r.node_path.len();
                 n >= 2 && r.node_path[n - 2].id == *rule_node && r.node_path[n - 1].label == *label
             }),
-            "{label} is a sub-group of the same rule in the queue"
+            "{label} is a rule group of the same rule in the queue"
         );
     }
     let mut seen = ctx.subgroups.clone();
@@ -990,4 +994,130 @@ fn the_queue_counts_its_possible_duplicates() {
         format!("Back to rank order ({want} paired)")
     );
     assert_eq!(possible_duplicate_count(&view()), 0);
+}
+
+// ── Danger before doubt: the operator's Possible false positive list ─────────────────────────
+
+/// The base queue with its last two budgeted rows on the doubt list (escalated for a doubt
+/// alone, inside what the urgent rows left of the budget) and one more past the budget for
+/// unverified evidence.
+fn doubt_view() -> QueueView {
+    use camerata_api_types::review::EscalationLane;
+    let mut v = view();
+    let within: Vec<usize> = (0..v.escalated.len())
+        .filter(|&i| band_of(&v.escalated[i]) == Band::WithinBudget)
+        .collect();
+    for &i in &within[within.len() - 2..] {
+        let c = &mut v.escalated[i].candidate;
+        c.reason = EscalationReason::ConflictingVerdicts;
+        c.lane = EscalationLane::Doubt;
+    }
+    let mut over = v.escalated[within[0]].clone();
+    over.candidate.key = "doubt-over".to_string();
+    over.candidate.reason = EscalationReason::EvidenceUnverified;
+    over.candidate.over_budget_reason = Some(EscalationReason::EvidenceUnverified);
+    over.candidate.lane = EscalationLane::Doubt;
+    over.site.site_key = "doubt-over".to_string();
+    v.escalated.push(over);
+    v
+}
+
+#[test]
+fn rows_escalated_for_a_doubt_alone_are_drawn_after_every_urgent_row_under_their_heading() {
+    let v = doubt_view();
+    let l = layout(
+        &v,
+        &QueueState {
+            shown: 10_000,
+            ..QueueState::default()
+        },
+    );
+    let heading_at = l
+        .entries
+        .iter()
+        .position(|e| matches!(e, Entry::DoubtHeading(_)))
+        .expect("the doubt list has a heading");
+    let Entry::DoubtHeading(text) = &l.entries[heading_at] else {
+        unreachable!()
+    };
+    assert_eq!(text, "3 escalated for a doubt, not a danger");
+    assert_eq!(
+        doubt_heading(1_200),
+        "1,200 escalated for a doubt, not a danger"
+    );
+    let rows_before: Vec<Band> = l.entries[..heading_at]
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Row(r) => Some(band_of(r)),
+            _ => None,
+        })
+        .collect();
+    let rows_after: Vec<Band> = l.entries[heading_at..]
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Row(r) => Some(band_of(r)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        rows_before.iter().all(|b| *b != Band::Doubt),
+        "every urgent row comes first"
+    );
+    assert_eq!(rows_after, vec![Band::Doubt; 3]);
+    assert_eq!(
+        l.row_count(),
+        v.escalated.len(),
+        "nothing is dropped: every escalated row is drawn once"
+    );
+    // The line counts every row inside the budget, the two doubts that took what was left
+    // included; the over-budget band names only the urgent rows past it.
+    let Some(Entry::Line(line)) = l.entries.iter().find(|e| matches!(e, Entry::Line(_))) else {
+        panic!("the line is drawn");
+    };
+    let in_budget = v
+        .escalated
+        .iter()
+        .filter(|r| r.candidate.over_budget_reason.is_none())
+        .count();
+    assert_eq!(
+        line,
+        &format!(
+            "the line: {} of a budget of {}",
+            thousands(in_budget),
+            thousands(v.budget.budget)
+        )
+    );
+    // The doubt past the budget still says so, and the counts line still counts it over.
+    let over_doubt = v
+        .escalated
+        .iter()
+        .find(|r| r.candidate.key == "doubt-over")
+        .unwrap();
+    assert_eq!(reason_cell(over_doubt), "Unverified evidence (over)");
+    let over_rows = v
+        .escalated
+        .iter()
+        .filter(|r| r.candidate.over_budget_reason.is_some())
+        .count();
+    assert!(
+        counts_line(&v).contains(&format!("{} over budget", thousands(over_rows))),
+        "{}",
+        counts_line(&v)
+    );
+}
+
+#[test]
+fn a_queue_with_no_doubt_row_draws_no_doubt_heading() {
+    let v = view();
+    let l = layout(
+        &v,
+        &QueueState {
+            shown: 10_000,
+            ..QueueState::default()
+        },
+    );
+    assert!(!l
+        .entries
+        .iter()
+        .any(|e| matches!(e, Entry::DoubtHeading(_))));
 }

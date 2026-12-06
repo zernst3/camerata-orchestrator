@@ -727,17 +727,15 @@ async fn rescan_changes_does_not_refuse_a_file_over_the_limit() {
 
 // ── Item 4 (gap closed): the preview linters' results honor Excluded by agreement ───────────
 
-/// A stub `ruff` (first on PATH) that reports one problem in `seeds/q.py` and one in `src/a.py`.
-fn install_stub_ruff(rig: &Rig) {
-    use std::os::unix::fs::PermissionsExt;
+/// A stub `ruff`, served as Camerata's pinned ruff (#587: never one from PATH), that reports one
+/// problem in `seeds/q.py` and one in `src/a.py`. The returned fixture must outlive the test.
+fn install_stub_ruff(rig: &mut Rig) -> crate::pinned_tools::fixtures::FakeTools {
     let json = r#"[{"code":"S608","message":"Possible SQL injection","filename":"seeds/q.py","location":{"row":1,"column":1}},{"code":"S608","message":"Possible SQL injection","filename":"src/a.py","location":{"row":1,"column":1}}]"#;
-    let bin = rig.tools.path().join("ruff");
-    std::fs::write(
-        &bin,
-        format!("#!/bin/sh\ncat <<'EOF'\n{json}\nEOF\nexit 1\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tools = crate::pinned_tools::fixtures::FakeTools::with_tool_script(
+        crate::pinned_tools::Artifact::Ruff,
+        &format!("#!/bin/sh\ncat <<'EOF'\n{json}\nEOF\nexit 1\n"),
+    );
+    rig.fx.state = rig.fx.state.clone().with_tool_env(tools.env.clone());
     write_file(&rig.fx.checkout, "src/a.py", "q = 1\n");
     write_file(&rig.fx.checkout, "seeds/q.py", "q = 1\n");
     commit_all(&rig.fx.checkout, "python files");
@@ -753,6 +751,7 @@ fn install_stub_ruff(rig: &Rig) {
             });
         })
         .unwrap();
+    tools
 }
 
 fn preview_paths(findings: &[crate::onboard::Finding]) -> Vec<String> {
@@ -768,8 +767,8 @@ fn preview_paths(findings: &[crate::onboard::Finding]) -> Vec<String> {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn the_job_path_drops_a_linter_result_in_an_excluded_file() {
-    let rig = rig();
-    install_stub_ruff(&rig);
+    let mut rig = rig();
+    let _ruff = install_stub_ruff(&mut rig);
     let entry = first_inspection(&rig).await;
     assert_eq!(
         preview_paths(&entry.report.findings),
@@ -792,8 +791,8 @@ async fn the_synchronous_path_drops_a_linter_result_in_an_excluded_file() {
     use axum::http::{header, Request};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
-    let rig = rig();
-    install_stub_ruff(&rig);
+    let mut rig = rig();
+    let _ruff = install_stub_ruff(&mut rig);
     rig.fx
         .state
         .projects
@@ -818,5 +817,84 @@ async fn the_synchronous_path_drops_a_linter_result_in_an_excluded_file() {
         ["src/a.py"],
         "{:?}",
         report.message
+    );
+}
+
+/// #587, the PO's ruling: the changed-file list comes from gitoxide, and when it cannot be made
+/// (here: a damaged index, so the uncommitted changes cannot be listed) the delta becomes a full
+/// rescan of that repository and says so in the run's record. Never a partial rescan.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_diff_that_cannot_be_made_rescans_the_repository_in_full_and_says_so() {
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!(
+            "SKIPPED a_diff_that_cannot_be_made_rescans_the_repository_in_full_and_says_so: it \
+             needs a system git to build its fixture, and none is installed"
+        );
+        return;
+    }
+    let rig = rig();
+    let sha = git(&rig.fx.checkout, &["rev-parse", "HEAD"]);
+    let mut report = super::test_support::report_at(REPO, &sha);
+    report.provenance.audit_model = Some("test-model".to_string());
+    rig.fx
+        .state
+        .set_last_scan(rig.fx.project_id.clone(), report);
+    write_file(
+        &rig.fx.checkout,
+        "src/changed.ts",
+        &changed_ts(CHANGED_MARKER_NEW),
+    );
+    commit_all(&rig.fx.checkout, "edit");
+    std::fs::write(
+        rig.fx.checkout.join(".git").join("index"),
+        b"DIRC acme damaged",
+    )
+    .unwrap();
+    let every_file = crate::onboard::read_local_repo_files(
+        &rig.fx.checkout,
+        &crate::onboard::scope::RepoScope::none(),
+    )
+    .unwrap()
+    .files
+    .len();
+    assert!(every_file > 1);
+
+    let outcome = rescan_changes(&rig.fx.state, &rig.fx.project_id, REPO)
+        .await
+        .expect("allowed");
+
+    let RescanOutcome::Started {
+        job_id,
+        notes,
+        changed_files,
+        ..
+    } = outcome
+    else {
+        panic!("expected a job");
+    };
+    assert!(
+        notes.iter().any(|n| n.contains("rescanned in full")),
+        "the fallback is said: {notes:?}"
+    );
+    assert_eq!(
+        changed_files, every_file,
+        "every file is rescanned, none carried"
+    );
+    assert_eq!(wait_for_job(&rig.fx, &job_id).await, "done");
+    let latest = rig.fx.state.inspections.latest(&rig.fx.project_id).unwrap();
+    assert!(
+        latest
+            .report
+            .message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("rescanned in full"),
+        "the run's record says so: {:?}",
+        latest.report.message
     );
 }

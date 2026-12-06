@@ -7,9 +7,35 @@
 //!
 //! Run them with `scripts/clickthrough.sh`. They need Google Chrome (a missing Chrome fails, never
 //! skips) and the `liveview-review` feature.
+//!
+//! The whole-app tests (`full_app.rs`, #757) open the whole app from the Projects home instead of
+//! the review lanes, against the server in this process, and can start an inspection that calls no
+//! model. A story's own seed and screen live in its own file (`story_extension.rs` is the worked
+//! example); see `docs/UI_TESTING.md`.
 
 #[path = "clickthrough/support.rs"]
 mod support;
+
+#[path = "clickthrough/place_ruling.rs"]
+mod place_ruling;
+
+#[path = "clickthrough/held_tree.rs"]
+mod held_tree;
+
+/// The whole-app server: the router in this process, with the recorded judgments in scope.
+#[path = "clickthrough/app_server.rs"]
+mod app_server;
+
+/// The command line's zero-token rehearsal kit (#568), shared, not copied: its recorded judgments
+/// answer every model pass of an inspection a whole-app test starts.
+#[path = "../../cli/tests/rehearsal/mod.rs"]
+mod rehearsal;
+
+#[path = "clickthrough/full_app.rs"]
+mod full_app;
+
+#[path = "clickthrough/story_extension.rs"]
+mod story_extension;
 
 use support::{Seed, Stack};
 
@@ -265,9 +291,11 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     let subgroup = format!("sub:{rule}/0");
 
     // What the batch covers, worked out from the fixture: the sub-group's sites, less the held
-    // rows (always excluded), the ones that already say Confirmed and the row a merge took
-    // out of play (a batch never overwrites a merge). The two outliers are ticked; one of
-    // them is held, so it stays out and the other goes in.
+    // rows (always excluded), the row a merge took out of play (a batch never overwrites a merge)
+    // and every row the reviewer already decided on the row itself, whatever its state
+    // (#611: a group decision never changes such a row; it says how many kept their own
+    // decision). The two outliers are ticked; one of them is held, so it stays out and the other
+    // goes in.
     let members = model.subgroup_of_rule(rule);
     let held = model.held();
     let prior = model.prior_states();
@@ -283,33 +311,33 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     );
     let covered: Vec<&String> = members
         .iter()
-        .filter(|m| {
-            !held.contains(*m)
-                && !matches!(
-                    prior.get(*m).map(String::as_str),
-                    Some("confirmed" | "merged")
-                )
-        })
+        .filter(|m| !held.contains(*m) && !prior.contains_key(*m))
         .collect();
     let held_here = members.iter().filter(|m| held.contains(*m)).count();
     let merged_here = members
         .iter()
         .filter(|m| !held.contains(*m) && prior.get(*m).map(String::as_str) == Some("merged"))
         .count();
-    let already = members
+    let kept_own = members
         .iter()
-        .filter(|m| !held.contains(*m) && prior.get(*m).map(String::as_str) == Some("confirmed"))
+        .filter(|m| {
+            !held.contains(*m)
+                && prior
+                    .get(*m)
+                    .is_some_and(|state| state.as_str() != "merged")
+        })
         .count();
     assert_eq!(
         (
             members.len(),
             held_here,
             merged_here,
-            already,
+            kept_own,
             covered.len()
         ),
-        (13, 5, 1, 2, 5),
-        "the fixture's arithmetic"
+        (13, 5, 1, 4, 3),
+        "the fixture's arithmetic: two confirmed, one false positive and one tech debt row were \
+         decided on the row itself and keep their own decision"
     );
 
     open_subgroup(
@@ -363,7 +391,7 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
         "{sentence}"
     );
     assert!(
-        sentence.contains(&format!("{already} already hold this decision")),
+        sentence.contains(&format!("{kept_own} rows kept their own decision.")),
         "{sentence}"
     );
 
@@ -699,18 +727,43 @@ fn open_site(stack: &Stack, category: &str, rule: &str, place: &str) {
 /// Click Export (the gate must be clear), script the save dialog, and return the zip the app
 /// saved through the platform.
 fn export_zip(stack: &Stack) -> Vec<u8> {
-    let path = stack
-        .data
-        .path()
-        .join(format!("export-{}.zip", stack.platform_calls().len()));
+    let export = start_export(stack);
+    finish_export(stack, export)
+}
+
+/// An export that was pressed: where the save dialog writes, and how many platform calls came
+/// before it.
+struct Export {
+    path: std::path::PathBuf,
+    calls_before: usize,
+}
+
+/// Script the save dialog and press Export.
+fn start_export(stack: &Stack) -> Export {
+    let calls_before = stack.platform_calls().len();
+    let path = stack.data.path().join(format!("export-{calls_before}.zip"));
     stack.script_platform(&serde_json::json!({ "saves": [path] }));
     stack.click(".export-clear .btn-run", "Export product");
-    stack.wait_for(
+    Export { path, calls_before }
+}
+
+/// Wait for the pressed export to be saved and return the zip. The platform's record of the
+/// save is waited on, not the saved toast: the toast leaves after a few seconds.
+fn finish_export(stack: &Stack, export: Export) -> Vec<u8> {
+    let save = stack.wait_for_platform_call(
         "the save dialog to have been asked",
-        "T.has('.toast-host', 'Product export saved.')",
+        export.calls_before,
+        "save_file",
     );
-    std::fs::read(&path)
-        .unwrap_or_else(|e| panic!("the app saved nothing at {}: {e}", path.display()))
+    assert_eq!(save["outcome"], "Saved", "{save}");
+    assert_eq!(save["path"], serde_json::json!(export.path), "{save}");
+    // The button is back before the next step presses anything.
+    stack.wait_for(
+        "the Export button to be back",
+        "T.has('.export-clear .btn-run', 'Export product')",
+    );
+    std::fs::read(&export.path)
+        .unwrap_or_else(|e| panic!("the app saved nothing at {}: {e}", export.path.display()))
 }
 
 /// The names of the files in a zip.
@@ -837,6 +890,25 @@ fn workbook_sheet_rows(zip_bytes: &[u8], sheet_name: &str) -> Vec<Vec<String>> {
         rows.push(cells);
     }
     rows
+}
+
+/// The saved toast is gone after a few seconds and a burst of other toasts pushes it out
+/// sooner, so a loaded machine can look for it too late. The export is waited on through the
+/// save itself.
+#[test]
+fn an_export_is_seen_saved_after_its_toast_has_gone() {
+    let stack = Stack::open(Seed::Clean);
+    let export = start_export(&stack);
+    stack.wait_for(
+        "the saved toast",
+        "T.has('.toast-host', 'Product export saved.')",
+    );
+    stack.wait_for(
+        "the saved toast to go",
+        "!T.has('.toast-host', 'Product export saved.')",
+    );
+    let zip_bytes = finish_export(&stack, export);
+    assert!(zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).is_ok());
 }
 
 #[test]
@@ -2055,4 +2127,193 @@ fn a_place_with_two_rules_is_decided_once_a_rule_decided_alone_wins_and_the_gate
     assert!(last["inherited_from"].is_null(), "{last}");
     assert_eq!(last["reason"], own);
     stack.assert_no_model_calls();
+}
+
+#[test]
+fn open_returns_only_after_the_first_tree_read_has_landed() {
+    // The proxy holds the tree read for a while. A test that marks the request log right after
+    // open must not see that boot read arrive as its own request.
+    let stack = Stack::open_holding(
+        Seed::Base,
+        "/review/tree",
+        std::time::Duration::from_millis(1500),
+    );
+    let tree_reads = stack
+        .requests()
+        .iter()
+        .filter(|r| r.method == "GET" && r.path().ends_with("/review/tree"))
+        .count();
+    // The base seed holds rows, so the app reads the tree twice at boot: once for the export gate
+    // panel and once for the tree lane. A third read is a duplicate and fails here.
+    assert_eq!(
+        tree_reads,
+        2,
+        "open returns after exactly the two boot tree reads: {:?}",
+        stack.requests()
+    );
+    let opened = stack.mark();
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    assert_eq!(
+        stack.requests_since(opened),
+        vec![],
+        "a boot read landed after open returned"
+    );
+}
+
+#[test]
+fn a_click_survives_the_target_being_redrawn_under_it() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, the page replaces the node, as a re-render does.
+    stack.click_with(".triage-tab", "Escalations", |s| {
+        assert!(s.js_bool(
+            "(() => { const e = document.querySelector('[data-t-click]'); \
+             e.replaceWith(e.cloneNode(true)); return true; })()"
+        ));
+    });
+    stack.wait_text(".review-queue-budget", "Budget");
+}
+
+#[test]
+fn a_press_that_lands_off_its_target_is_pressed_again() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, something covers the page (as a scroll or a re-draw moves
+    // what is under the pointer): the first press lands on the cover, which then goes away. The
+    // tab never got the press, so it is pressed again.
+    stack.click_with(".triage-tab", "Escalations", |s| {
+        assert!(s.js_bool(
+            "(() => { const c = document.createElement('div'); c.id = 't-cover'; \
+             c.style.cssText = 'position:fixed;inset:0;z-index:2147483647;'; \
+             c.addEventListener('click', () => c.remove()); \
+             document.body.appendChild(c); return true; })()"
+        ));
+    });
+    assert_eq!(stack.js("T.count('#t-cover')").as_u64(), Some(0));
+    stack.wait_text(".review-queue-budget", "Budget");
+}
+
+#[test]
+fn a_press_on_the_redrawn_target_counts_and_is_not_pressed_again() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, the app re-draws the tab: the pointer's arrival swaps the
+    // marked node for a copy (the same element to the app, so the press on it acts). The copy had
+    // the press, so the tab must not be pressed a second time.
+    stack.click_with(".triage-tab", "Escalations", |s| {
+        assert!(s.js_bool(
+            "(() => { window.tPresses = 0; window.tSwapped = false; \
+             document.addEventListener('click', (ev) => { \
+               if (ev.target.closest && ev.target.closest('.triage-tab')) window.tPresses += 1; \
+             }, { capture: true }); \
+             document.addEventListener('mousemove', () => { \
+               const e = document.querySelector('[data-t-click]'); \
+               if (!e) return; \
+               const copy = e.cloneNode(true); copy.removeAttribute('data-t-click'); \
+               e.replaceWith(copy); window.tSwapped = true; \
+             }, { capture: true, once: true }); return true; })()"
+        ));
+    });
+    assert!(
+        stack.js_bool("window.tSwapped === true"),
+        "the tab was not re-drawn"
+    );
+    stack.wait_text(".review-queue-budget", "Budget");
+    assert_eq!(
+        stack.js("window.tPresses").as_u64(),
+        Some(1),
+        "the re-drawn tab was pressed again"
+    );
+}
+
+#[test]
+#[should_panic(expected = "a control that acts")]
+fn a_press_that_lands_on_another_control_fails_the_test() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, another control moves under the pointer and takes the
+    // press. The app may have acted on it, so the test cannot go on: it fails, naming the control,
+    // instead of pressing the tab again.
+    stack.click_with(".triage-tab", "Escalations", |s| {
+        assert!(s.js_bool(
+            "(() => { const b = document.createElement('button'); b.id = 't-decoy'; \
+             b.textContent = 'Decoy'; \
+             b.style.cssText = 'position:fixed;inset:0;z-index:2147483647;'; \
+             b.addEventListener('click', () => b.remove()); \
+             document.body.appendChild(b); return true; })()"
+        ));
+    });
+}
+
+/// Put two rows on top of the page, each with a Tick button of the same kind, label and class,
+/// as the outlier tick boxes and the per-card Prev and Next buttons are. `keyed` gives each row an
+/// id, as the app does; without one the rows differ only by their text (a file and line). With
+/// `aside`, the second row's Tick sits further right, and the row itself listens for clicks (the
+/// liveview's own mark, `data-dioxus-id`), as a site row does.
+fn add_twin_rows(stack: &Stack, keyed: bool, aside: bool) {
+    assert!(stack.js_bool(&format!(
+        "(() => {{ const keyed = {keyed}, aside = {aside}; \
+         const box = document.createElement('div'); box.id = 't-rows'; \
+         box.style.cssText = 'position:fixed;top:120px;left:120px;width:420px;\
+           z-index:2147483647;background:#fff;'; \
+         for (const [n, place] of [[1, 'src/a.rs:10'], [2, 'src/b.rs:20']]) {{ \
+           const row = document.createElement('div'); row.className = 't-row'; \
+           if (keyed) row.id = 't-row-' + n; \
+           row.style.cssText = 'display:flex;height:40px;align-items:center;'; \
+           const tick = document.createElement('button'); tick.className = 't-twin'; \
+           tick.textContent = 'Tick'; \
+           tick.addEventListener('click', () => {{ window.tTicked = n; }}); \
+           const where = document.createElement('span'); where.textContent = place; \
+           if (aside && n === 2) {{ \
+             where.style.cssText = 'display:inline-block;width:240px;'; row.append(where, tick); \
+             row.setAttribute('data-dioxus-id', '9999'); \
+             row.addEventListener('click', () => {{ window.tRowPressed = n; }}); \
+           }} else {{ row.append(tick, where); }} \
+           box.appendChild(row); \
+         }} \
+         document.body.appendChild(box); return true; }})()"
+    )));
+}
+
+/// Remove the first twin row when the pointer arrives, so the second slides under it.
+fn remove_the_first_row_on_arrival(stack: &Stack) {
+    assert!(stack.js_bool(
+        "(() => { document.addEventListener('mousemove', () => { \
+           const row = document.querySelector('#t-rows .t-row'); \
+           if (row) row.remove(); \
+         }, { capture: true, once: true }); return true; })()"
+    ));
+}
+
+#[test]
+#[should_panic(expected = "a control that acts")]
+fn a_press_on_a_twin_in_another_row_fails_the_test() {
+    let stack = Stack::open(Seed::Base);
+    // Between the find and the press, the target's row is removed (a poll re-drew the list) and
+    // the next row's Tick slides under the pointer. It is the same kind of control with the same
+    // label, but in another row: ticking it acts on the wrong row, so the test cannot go on.
+    add_twin_rows(&stack, true, false);
+    stack.click_with("#t-rows .t-twin", "", remove_the_first_row_on_arrival);
+}
+
+#[test]
+#[should_panic(expected = "a control that acts")]
+fn a_press_on_a_twin_in_another_row_with_no_id_fails_the_test() {
+    let stack = Stack::open(Seed::Base);
+    // As above, with rows the app gives no id: the rows' own text (a file and line) tells them
+    // apart.
+    add_twin_rows(&stack, false, false);
+    stack.click_with("#t-rows .t-twin", "", remove_the_first_row_on_arrival);
+}
+
+#[test]
+#[should_panic(expected = "a node the app listens on")]
+fn a_press_inside_another_row_that_listens_fails_the_test() {
+    let stack = Stack::open(Seed::Base);
+    // The liveview marks each node it listens on, as it does a tree node's click handler.
+    assert!(
+        stack.js_bool("!!document.querySelector('.tree-node[data-dioxus-id]')"),
+        "the liveview no longer marks the nodes it listens on"
+    );
+    // Between the find and the press, the target's row is removed and the press lands on the
+    // next row's text. Nothing there is a control, but the row has a click handler (a site row
+    // focuses its site): the app may have acted on it, so the test cannot go on.
+    add_twin_rows(&stack, true, true);
+    stack.click_with("#t-rows .t-twin", "", remove_the_first_row_on_arrival);
 }

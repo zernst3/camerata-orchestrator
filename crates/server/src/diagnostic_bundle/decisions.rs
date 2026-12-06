@@ -54,6 +54,8 @@ pub mod enums {
         "generated_unsearched",
         "not_inspected_type",
         "not_inspected_versions_only",
+        "symlink",
+        "name_not_text",
     ];
     pub const STAGE: &[&str] = &[
         "scan_pass",
@@ -66,6 +68,7 @@ pub mod enums {
         "clone_judge",
         "finder",
         "duplicate_check",
+        "rule_fit",
     ];
     pub const FAILURE_CLASS: &[&str] = &[
         "transport",
@@ -77,6 +80,9 @@ pub mod enums {
         "rate_limited",
     ];
     pub const VERDICT: &[&str] = &["same", "different", "unclear"];
+    /// `rule_fit::FitOutcome` and `rule_fit::FitBy` (#616).
+    pub const FIT_OUTCOME: &[&str] = &["fit", "no_fit", "not_judged"];
+    pub const FIT_BY: &[&str] = &["engine", "model"];
     /// `ProjectBackend`, as `ModelsRecord.backend` and an attempt's backend hold it.
     pub const BACKEND: &[&str] = &["cli", "api"];
     /// `ScanMode`, lower-cased by its `Debug` name (it has no serde form).
@@ -114,6 +120,8 @@ pub mod enums {
         STAGE,
         FAILURE_CLASS,
         VERDICT,
+        FIT_OUTCOME,
+        FIT_BY,
         BACKEND,
         SCAN_MODE,
         FINDER,

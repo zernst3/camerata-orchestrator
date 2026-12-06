@@ -809,8 +809,8 @@ pub(crate) fn clone_judge_model_of(project: &crate::project::Project) -> String 
 pub(crate) struct SetStepModelReq {
     /// The step key: `audit` | `calibration` | `fix` | `research_chat` | `story_authoring` |
     /// `decomposition` | `escalation` | `clarification` | `group_review`, `duplicate_check`,
-    /// `finder_model`, `clone_judge` and `finder` (all kept in the project's review settings, not
-    /// its step models).
+    /// `finder_model`, `clone_judge`, `rule_fit`, `chat` and `finder` (all kept in the project's
+    /// review settings, not its step models).
     pub(crate) step: String,
     /// The model id to bind (e.g. `claude-opus-5`). Blank is accepted for `fix`, `duplicate_check`,
     /// `finder_model` and `clone_judge`, where it clears the setting back to the default (see
@@ -902,6 +902,9 @@ enum ReviewModelStep {
     DuplicateCheck,
     FinderModel,
     CloneJudge,
+    RuleFit,
+    /// The chat assistant's model while the project is open (#454).
+    Chat,
 }
 
 impl ReviewModelStep {
@@ -910,14 +913,16 @@ impl ReviewModelStep {
             "duplicate_check" => Some(Self::DuplicateCheck),
             "finder_model" => Some(Self::FinderModel),
             "clone_judge" => Some(Self::CloneJudge),
+            "rule_fit" => Some(Self::RuleFit),
+            "chat" => Some(Self::Chat),
             _ => None,
         }
     }
 }
 
 /// Set (or clear) one of the project's review-setting models: the possible-duplicate check
-/// (`duplicate_check`), the agent finder (`finder_model`) or the clone judge (`clone_judge`) on
-/// the step-models route. The other review settings are kept as they are. A blank model clears
+/// (`duplicate_check`), the agent finder (`finder_model`), the clone judge (`clone_judge`), the
+/// rule fit judge (`rule_fit`) or the chat assistant (`chat`, #454) on the step-models route. The other review settings are kept as they are. A blank model clears
 /// the setting, so the built-in default applies again.
 fn set_review_model(
     state: &AppState,
@@ -934,6 +939,8 @@ fn set_review_model(
         ReviewModelStep::DuplicateCheck => settings.dup_check_model = model,
         ReviewModelStep::FinderModel => settings.finder_model = model,
         ReviewModelStep::CloneJudge => settings.clone_judge_model = model,
+        ReviewModelStep::RuleFit => settings.rule_fit_model = model,
+        ReviewModelStep::Chat => settings.chat_model = model,
     }
     match state.projects.set_review_settings(id, settings) {
         Some(Ok(p)) => Json(serde_json::json!({ "ok": true, "project": p })),
@@ -953,8 +960,10 @@ fn set_project_finder(state: &AppState, id: &str, word: &str) -> Json<serde_json
     let Some(project) = state.projects.get(id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
     };
+    // The operator has chosen now: the note that an old project moved to the agent finder goes.
     let settings = camerata_api_types::project::ReviewSettings {
         finder,
+        finder_moved_to_agent: false,
         ..project.review
     };
     match state.projects.set_review_settings(id, settings) {
@@ -1232,6 +1241,11 @@ pub(crate) async fn rescan_alternatives_handler(
     let Some(project) = state.projects.get(&id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
     };
+    // Intel Macs are not supported (the owner's ruling on #587): one plain line, before the
+    // corpus or the source is read and before any model call.
+    if let Some(line) = state.machine_refusal() {
+        return Json(serde_json::json!({ "ok": false, "message": line }));
+    }
     if let Some(why) = state.source_ops.deleting_refusal(&project.id) {
         return Json(serde_json::json!({ "ok": false, "message": why }));
     }
@@ -1545,6 +1559,16 @@ pub(crate) async fn rescan_alternatives_handler(
             std::mem::take(&mut all_discarded),
         );
         report.fold_rescan_recommendations(all_recs_by_repo.clone());
+        // #584: the rows folded in came from this rescan's model calls, so the client report's
+        // list of model stages adds them to the run's own record.
+        let rescan_telemetry = rescan_meter.stage_telemetry(0);
+        if rescan_telemetry.stages.iter().any(|s| s.usage.calls > 0) {
+            let stages = crate::stage_models::RecordedStageModels::with_later_calls(
+                report.ledger.model_stages(),
+                &rescan_telemetry,
+            );
+            report.ledger.record_model_stages(stages);
+        }
         // W6: fold any freshly-failed pass into the stored report so a LATER export still
         // discloses it — never let a rescan's failure disappear once this handler returns.
         report.failed_passes.extend(all_failed_passes.clone());

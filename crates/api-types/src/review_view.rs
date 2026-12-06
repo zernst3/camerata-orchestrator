@@ -330,6 +330,13 @@ pub struct CarriedRuleView {
     pub escalation_rank: Option<u32>,
     /// The decision the carried row stands under now: its own, or the place's inherited one.
     pub decision: Option<DecisionView>,
+    /// The release gate needs a decision on this row by name or with its Fix: critical or marked
+    /// unsure as the gate reads it (export-time bounds included), decided or not.
+    #[serde(default)]
+    pub needs_own_decision: bool,
+    /// The reviewer decided this row on the row itself (their own record, or a severity edit).
+    #[serde(default)]
+    pub decided_alone: bool,
 }
 
 /// The row that carries this one (D2): where its decision is made unless it is decided alone.
@@ -438,6 +445,11 @@ pub struct SiteRow {
     /// Every rule id of the Fix, so a reviewer sees what a decision on it covers.
     #[serde(default)]
     pub fix_rules: Vec<String>,
+    /// The other Fixes split from the same Fix: the same change in another repository (#612). A
+    /// Fix lists places in one repository, so a change found in several repositories is one Fix
+    /// for each, linked here. Empty when the Fix was not split.
+    #[serde(default)]
+    pub fix_siblings: Vec<String>,
     /// The place this row heads or is carried at (node id `place:<id>`); empty when the row is
     /// alone at its place. Deciding the place writes a record for every rule it covers.
     #[serde(default)]
@@ -464,6 +476,16 @@ pub struct SiteRow {
     pub merged_into: Option<MergedIntoView>,
     /// Why the release gate holds the row, when it does.
     pub held: Option<HoldReason>,
+    /// The release gate needs a decision on this row made on the row itself or with its Fix: it is
+    /// critical or marked unsure, as the gate reads it (export-time bounds included), decided or
+    /// not. A batch decision never overwrites such a row the reviewer decided alone.
+    #[serde(default)]
+    pub needs_own_decision: bool,
+    /// The reviewer decided this row on the row itself: their own record or a severity edit, not a
+    /// record a group decision wrote. A Fix or rule group decision never overwrites such a row
+    /// that needs its own decision.
+    #[serde(default)]
+    pub decided_alone: bool,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
     /// The reviewer added this finding.
@@ -504,6 +526,24 @@ pub struct ReviewCounts {
     pub held: usize,
 }
 
+/// The Fixes of the run as the client report counts them (#626): the Fixes to do by the severity
+/// the Fix plan prints (a Fix that waits for a decision is one of them), and the Fixes with nothing
+/// left to do. A package upgrade that covers 2,500 advisories is
+/// one Fix, so one critical. From the report's own counts object, so the app and the report agree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixHeadline {
+    /// The Fixes on the Fix plan.
+    pub to_do: usize,
+    pub critical: usize,
+    pub high: usize,
+    pub medium: usize,
+    pub low: usize,
+    /// Fixes with nothing left to do: every problem accepted as risk or covered by a waiver or a
+    /// baseline record.
+    pub accepted: usize,
+}
+
 /// The numbers on the lane switcher (spec section 4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -538,6 +578,9 @@ pub struct ReviewShellView {
     pub run_id: String,
     pub engine_version: String,
     pub counts: ReviewCounts,
+    /// The Fixes by severity, as the report states them.
+    #[serde(default)]
+    pub fixes: FixHeadline,
     pub budget: EscalationBudget,
     pub lanes: LaneCounts,
     pub export_gate: ExportGateView,
@@ -608,6 +651,11 @@ pub struct NodeDecisionSummary {
     pub covered: usize,
     /// How many members it deliberately left out (unticked outliers, held rows).
     pub left_out: usize,
+    /// How many rows kept their own decision: the reviewer had decided them on the row itself, and
+    /// a group decision never changes such a row. The reviewer can apply the decision to them
+    /// with an explicit action.
+    #[serde(default)]
+    pub kept_own: usize,
 }
 
 /// One node of the tree (spec section 5, `TreeNodeView`). Never lists its sites.
@@ -967,6 +1015,34 @@ pub struct ExportGateView {
     /// option or leaves the rule to the client before a client package can be built.
     #[serde(default)]
     pub split_rules: Vec<SplitRuleHold>,
+    /// The site keys of every row the gate needs a decision on, critical or unsure as the gate
+    /// reads it (export-time bounds included), decided or not. A group action on a screen leaves
+    /// each of them for a decision of its own, so the screen never has to work the set out.
+    #[serde(default)]
+    pub needs_own_decision: Vec<String>,
+    /// Set when the rule corpus could not be read in full (missing, a rule file that does not parse,
+    /// or no rules): `needs_own_decision` may then lack the rows a rule raises to critical at
+    /// export. A screen's group action waits instead of writing.
+    #[serde(default)]
+    pub corpus_problem: Option<String>,
+    /// The Fix (`fix:<id>`) of each held row, by site key, so the panel lists held work Fix by Fix
+    /// (#613). By row, not by rule group: a rule group with rows in two repositories is in one Fix
+    /// for each (#612). A row in no Fix is absent.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fixes: std::collections::BTreeMap<String, String>,
+    /// The library rule each held row was fitted to (#616, #696), by site key: the counted rule
+    /// every surface names and counts such a row by. A row with no fit is absent.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fitted_rules: std::collections::BTreeMap<String, String>,
+    /// Why the run did not complete, when it did not (#582): a client package is refused whatever
+    /// the rows say. Empty for a complete run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete_run: Vec<String>,
+    /// The Area (review tree node id) of the first place of each Fix in `fixes`, among ALL its
+    /// places (repository, then file, then line), held or not: the panel lists a Fix there, so it
+    /// stays put as its rows are ruled (#613).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fix_homes: std::collections::BTreeMap<String, String>,
 }
 
 /// A rule the release gate holds because it is split with no decision.
@@ -1014,6 +1090,9 @@ pub struct StageModelsView {
     /// The agent finder's model. Empty: not set, the run uses its built-in default.
     #[serde(default)]
     pub finder_model: String,
+    /// The rule fit judge's model. Empty: not set.
+    #[serde(default)]
+    pub rule_fit: String,
     /// The possible-duplicate check's model. Empty: not set.
     #[serde(default)]
     pub duplicate_check: String,
@@ -1168,6 +1247,12 @@ mod tests {
             merged_without_decision: vec![row("k2", HoldReason::MergedWithoutDecision)],
             node_decisions_missing_members: Vec::new(),
             split_rules: Vec::new(),
+            needs_own_decision: Vec::new(),
+            corpus_problem: None,
+            fixes: Default::default(),
+            fitted_rules: Default::default(),
+            incomplete_run: Vec::new(),
+            fix_homes: Default::default(),
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
     }

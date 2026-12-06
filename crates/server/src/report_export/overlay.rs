@@ -246,7 +246,9 @@ impl ReviewedReport {
         if unfold && !ruled_out.is_empty() {
             self.report = self.report.overlaid(|r| {
                 let unfolded = super::unfold::unfold_ruled_out(r, &|f| {
-                    ruled_out.contains(&super::finding_key(f))
+                    ruled_out
+                        .contains(&super::finding_key(f))
+                        .then_some(super::unfold::RuledOut::Legacy)
                 });
                 if unfolded > 0 {
                     r.attach_tree();
@@ -277,23 +279,29 @@ impl ReviewerDecisions for ReviewedReport {
 /// candidates' marks and the rows' escalation columns are rewritten on the copy
 /// ([`crate::review_tree::ReviewTree::re_mark`]); the stored inspection is untouched.
 ///
-/// This is THE place the line moves. The review screens and every export load the report through
-/// it (`review_of` and `reviewed_for_export`, before [`apply_overlay`]), so the queue the reviewer
-/// works from and the escalations, review levels and PDF a client receives are marked by the same
-/// line. A report with no tree is returned as it is.
+/// This is THE place the line moves. The review screens, every export of the app and the command
+/// line's export and recheck pass the report through it (`review_of`, `reviewed_for_export`,
+/// `release_product_export`, before [`apply_overlay`]), so the queue the reviewer works from and
+/// the escalations, review levels and PDF a client receives are marked by the same line.
+///
+/// `rules` are the rules the inspection ran with, which the line needs to read an uncited
+/// AI finding or a missing fix as a hold; without them only the hold a row carries by itself is
+/// read. A report with no tree is returned as it is.
 pub fn re_mark_line(
     sealed: &SealedReport,
     settings: &camerata_api_types::project::ReviewSettings,
+    rules: Option<&camerata_rules::RuleSet>,
 ) -> SealedReport {
     sealed.overlaid(|report| {
         let code_lines = report.code_lines;
+        let test_file_count = report.test_file_count;
         let Some(tree) = report.tree.as_mut() else {
             return;
         };
         let counted_lines = Some(tree.budget.counted_lines)
             .filter(|n| *n > 0)
             .unwrap_or(code_lines);
-        tree.re_mark(
+        tree.re_mark_with(
             &crate::review_tree::RankSettings {
                 rate_per_kloc: settings.escalation_rate_per_kloc,
                 floor: settings.escalation_floor,
@@ -301,7 +309,23 @@ pub fn re_mark_line(
                 over_budget_reasons: settings.over_budget_reasons.clone(),
             },
             &mut report.findings,
+            super::HoldContext {
+                corpus: rules,
+                test_file_count,
+            },
         );
+        // The ledger's over-budget set is the one the line is marked with now, so the rows it
+        // counts as risen on a hold alone (`derived_from_tree`) are counted under the same set
+        // the marks were made with, and not the set the scan recorded.
+        if let Some(mut block) = report.ledger.escalation().cloned() {
+            block.over_budget_reasons = settings
+                .over_budget_reasons
+                .iter()
+                .map(|r| r.as_str().to_string())
+                .collect();
+            block.over_budget_set_recorded = true;
+            report.ledger.record_escalation(block);
+        }
     })
 }
 
@@ -368,13 +392,31 @@ pub fn apply_overlay_with_standards(
         superseded = taken;
         // A ruling on a row does not rule out the places of other rules it carries: each becomes
         // a row of its own, held, before edits and merges so a reviewer can work on it.
-        let ruled_out: HashSet<String> = effective_by_key(&records)
+        // A record that says what it is about rules out that and nothing else (False positive or
+        // Ignored); a record from before the field existed is read as it always was (False
+        // positive only, every carried rule unfolded).
+        let ruled_out: HashMap<String, super::unfold::RuledOut> = effective_by_key(&records)
             .into_iter()
-            .filter(|(_, d)| d.state == DecisionState::FalsePositive)
-            .map(|(key, _)| key.to_string())
+            .filter_map(|(key, d)| {
+                use super::unfold::RuledOut;
+                use camerata_api_types::decisions::RulingScope;
+                let mode = match (&d.state, d.ruling_scope) {
+                    (DecisionState::FalsePositive, None) => RuledOut::Legacy,
+                    (
+                        DecisionState::FalsePositive | DecisionState::Ignored,
+                        Some(RulingScope::ThisRule),
+                    ) => RuledOut::ThisRule,
+                    (
+                        DecisionState::FalsePositive | DecisionState::Ignored,
+                        Some(RulingScope::WholePlace),
+                    ) => RuledOut::WholePlace,
+                    _ => return None,
+                };
+                Some((key.to_string(), mode))
+            })
             .collect();
         let unfolded =
-            super::unfold::unfold_ruled_out(r, &|f| ruled_out.contains(&super::finding_key(f)));
+            super::unfold::unfold_ruled_out(r, &|f| ruled_out.get(&super::finding_key(f)).copied());
 
         let outcome = apply_edits(&mut r.findings, &edits);
         applied = outcome.applied;
@@ -392,6 +434,17 @@ pub fn apply_overlay_with_standards(
                 apply_splits(tree, &mut r.findings, &outcome.splits);
                 // A split moves rows between sub-groups, so the Fixes are worked out again from
                 // the tree as it now stands.
+                let block = tree.refresh_fixes(&r.findings);
+                r.ledger.record_fix_merge(block);
+                let places = tree.refresh_places(&r.findings);
+                r.ledger.record_place_merge(places);
+            }
+        }
+        // A tree stored before the split by repository (#612) holds a Fix over several repositories.
+        // The Fixes are worked out again here, so the app (which reads this overlay) and the export
+        // agree: one Fix for each repository.
+        if let Some(tree) = r.tree.as_mut() {
+            if tree.fixes_span_repos() {
                 let block = tree.refresh_fixes(&r.findings);
                 r.ledger.record_fix_merge(block);
                 let places = tree.refresh_places(&r.findings);
@@ -487,7 +540,20 @@ fn compute_levels(
                 Some(ReviewLevel::PersonallyReviewed)
             } else {
                 match node_of.get(parent) {
-                    Some(node) => Some(ReviewLevel::ReviewedAsPattern((*node).to_string())),
+                    Some(node) => {
+                        // A decision made on a Fix before it was split by repository (#612) is
+                        // the pattern of the Fix the row is in now.
+                        let now = report
+                            .tree
+                            .as_ref()
+                            .filter(|t| t.is_split_origin(node))
+                            .zip(f.group_path.get(2))
+                            .and_then(|(t, sub)| t.fix_of_row(sub, &f.repo))
+                            .map(|fx| fx.node_id());
+                        Some(ReviewLevel::ReviewedAsPattern(
+                            now.unwrap_or_else(|| (*node).to_string()),
+                        ))
+                    }
                     // An inherited record whose node record is missing is not a pattern the
                     // reviewer decided: the release gate reports it. The site still has a ruling.
                     None => Some(ReviewLevel::PersonallyReviewed),
@@ -839,7 +905,14 @@ fn apply_field(f: &mut Finding, field: EditField, new: &str) {
                 f.captures.remove(super::FIX_SOURCE_CAPTURE);
             }
         }
-        EditField::Severity => f.severity = new.to_ascii_lowercase(),
+        EditField::Severity => {
+            f.severity = new.to_ascii_lowercase();
+            // A dependency row lowered for a development-only package says so in its detail;
+            // the reviewer's severity replaces that one, so the sentence would no longer be true.
+            if f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
+                crate::dep_scope::drop_lowered_sentence(f);
+            }
+        }
         EditField::RuleId => f.rule_id = new.to_string(),
         EditField::Kind => {
             if let Some(kind) = crate::edits::parse_kind(new) {

@@ -11,9 +11,12 @@ async fn body_json(resp: Response) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+mod chat_ask_finding;
 mod credentials_engagement;
 mod exports_context;
 mod lint_merge_severity;
+mod old_project_defaults;
+mod rule_snapshot_export;
 mod runs_feedback;
 mod scan_dedup_ci;
 mod settings_projects;

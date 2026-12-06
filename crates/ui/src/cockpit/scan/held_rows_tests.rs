@@ -8,7 +8,7 @@
 use super::*;
 use crate::cockpit::export_gate::HeldRows;
 use crate::cockpit::tree::{DoorRequest, ShellRefresh};
-use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason};
+use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason, TreeView};
 use camerata_ui::review_io::{RecordingWrites, ReviewApi};
 use camerata_ui::review_source::{
     FixtureReviewSource, ReviewSource, ReviewSourceError, SourceFuture, SourceWindow,
@@ -88,6 +88,8 @@ fn gate_of(held: &[usize], review_only: usize) -> ExportGateView {
 struct Server {
     gate: Rc<RefCell<ExportGateView>>,
     fail: Rc<Cell<bool>>,
+    /// Reading the review tree fails (#613: the line stands alone).
+    tree_fails: Rc<Cell<bool>>,
 }
 
 /// A review source whose export gate is the stub's; every other read is the fixture's.
@@ -101,6 +103,11 @@ impl ReviewSource for GateSource {
         self.inner.shell()
     }
     fn tree(&self) -> SourceFuture<'_, camerata_api_types::review_view::TreeView> {
+        if self.server.tree_fails.get() {
+            return Box::pin(std::future::ready(Err(ReviewSourceError {
+                message: "the tree could not be read".to_string(),
+            })));
+        }
         self.inner.tree()
     }
     fn sites_page<'a>(
@@ -162,6 +169,8 @@ thread_local! {
     static WITH_TABLE: Cell<bool> = const { Cell::new(true) };
     /// Every event listener the screen has drawn, by render batch, in order.
     static LISTENERS: RefCell<Vec<Vec<(String, ElementId)>>> = const { RefCell::new(Vec::new()) };
+    /// The element each dynamic `id` attribute landed on, newest last.
+    static IDS: RefCell<Vec<(String, ElementId)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The export panel over the table, as the results screen mounts them: one provider line for the
@@ -232,6 +241,41 @@ fn note_listeners(m: &dioxus::dioxus_core::Mutations) {
     if !batch.is_empty() {
         LISTENERS.with(|l| l.borrow_mut().push(batch));
     }
+    IDS.with(|ids| {
+        let mut ids = ids.borrow_mut();
+        for e in &m.edits {
+            if let Mutation::SetAttribute {
+                name: "id",
+                value: dioxus::dioxus_core::AttributeValue::Text(text),
+                id,
+                ..
+            } = e
+            {
+                ids.push((text.clone(), *id));
+            }
+        }
+    });
+}
+
+/// The element the dynamic `id` landed on most recently.
+fn element(dom_id: &str) -> ElementId {
+    IDS.with(|ids| {
+        ids.borrow()
+            .iter()
+            .rev()
+            .find(|(t, _)| t == dom_id)
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("no element with id {dom_id}"))
+    })
+}
+
+fn press(vdom: &VirtualDom, dom_id: &str) {
+    send(
+        vdom,
+        "click",
+        element(dom_id),
+        Box::new(dioxus::html::SerializedMouseData::default()),
+    );
 }
 
 fn mount(gate: ExportGateView, with_table: bool) -> (VirtualDom, Server) {
@@ -239,10 +283,12 @@ fn mount(gate: ExportGateView, with_table: bool) -> (VirtualDom, Server) {
     let server = Server {
         gate: Rc::new(RefCell::new(gate)),
         fail: Rc::new(Cell::new(false)),
+        tree_fails: Rc::new(Cell::new(false)),
     };
     SERVER.with(|s| *s.borrow_mut() = Some(server.clone()));
     WITH_TABLE.with(|w| w.set(with_table));
     LISTENERS.with(|l| l.borrow_mut().clear());
+    IDS.with(|l| l.borrow_mut().clear());
     let mut vdom = VirtualDom::new(app);
     note_listeners(&vdom.rebuild_to_vec());
     (vdom, server)
@@ -284,6 +330,14 @@ fn send(vdom: &VirtualDom, name: &str, id: ElementId, data: Box<dyn std::any::An
 /// The listeners drawn in the first render batch after the first one that has any of `name`: for
 /// the export line that is its buttons, in document order ("Show them", then "Open Review").
 fn line_buttons() -> Vec<ElementId> {
+    // The held work tree's fold button (#613) is drawn under the line, not in it.
+    let fold: Option<ElementId> = IDS.with(|ids| {
+        ids.borrow()
+            .iter()
+            .rev()
+            .find(|(t, _)| t == crate::cockpit::export_gate::HELD_FOLD_ID)
+            .map(|(_, id)| *id)
+    });
     LISTENERS.with(|l| {
         l.borrow()
             .iter()
@@ -292,7 +346,7 @@ fn line_buttons() -> Vec<ElementId> {
             .map(|batch| {
                 batch
                     .iter()
-                    .filter(|(n, _)| n == "click")
+                    .filter(|(n, id)| n == "click" && Some(*id) != fold)
                     .map(|(_, id)| *id)
                     .collect()
             })
@@ -687,6 +741,7 @@ async fn when_the_gate_cannot_be_read_the_export_button_shows_and_no_line_does()
     let server = Server {
         gate: Rc::new(RefCell::new(gate_of(&all_held(), 0))),
         fail: Rc::new(Cell::new(true)),
+        tree_fails: Rc::new(Cell::new(false)),
     };
     SERVER.with(|s| *s.borrow_mut() = Some(server));
     WITH_TABLE.with(|w| w.set(true));
@@ -781,6 +836,7 @@ impl wiremock::Respond for DecisionPost {
         }
         wiremock::ResponseTemplate::new(200).set_body_json(DecisionRecorded {
             decision: Decision {
+                ruling_scope: None,
                 id: "d1".to_string(),
                 key,
                 state: DecisionState::Confirmed,
@@ -796,6 +852,8 @@ impl wiremock::Respond for DecisionPost {
                 needed_me: None,
                 sample_verdict: None,
                 confirmed_by_client: None,
+                kept_own: Vec::new(),
+                replaces: None,
                 revoked_at: None,
             },
             inherited_count: 0,
@@ -1087,6 +1145,18 @@ fn note_tours(m: &dioxus::dioxus_core::Mutations, tours: &mut Vec<(String, Eleme
         {
             tours.push((text.clone(), *id));
         }
+        // The pre-flight's Start (#564) is found by its html id, kept with the markers.
+        if let Mutation::SetAttribute {
+            name: "id",
+            value: AttributeValue::Text(text),
+            id,
+            ..
+        } = e
+        {
+            if text == super::PREFLIGHT_START_ID {
+                tours.push((text.clone(), *id));
+            }
+        }
     }
 }
 
@@ -1179,6 +1249,7 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
         })))
         .mount(&server)
         .await;
+    super::preflight_start_tests::mount_open_plan(&server).await;
     let report = serde_json::json!({
         "repos": ["acme/portal"], "files_scanned": 1, "gated": false, "proposed_rules": [],
         "findings": [finding_json(0, true)], "run_id": "20261118T101500Z-ab12cd"
@@ -1222,6 +1293,20 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
         run,
         Box::new(dioxus::html::SerializedMouseData::default()),
     );
+    // Start in the pre-flight panel sends the inspection (#564).
+    pump_tours(&mut vdom, 400, &mut tours).await;
+    let go = tours
+        .iter()
+        .rev()
+        .find(|(t, _)| t == super::PREFLIGHT_START_ID)
+        .map(|(_, id)| *id)
+        .expect("the pre-flight's Start");
+    send(
+        &vdom,
+        "click",
+        go,
+        Box::new(dioxus::html::SerializedMouseData::default()),
+    );
     let mut html = String::new();
     for _ in 0..60 {
         pump_tours(&mut vdom, 50, &mut tours).await;
@@ -1256,5 +1341,350 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
     assert!(
         rendered(&vdom).contains("is not saving this review"),
         "the banner is still there after the decision"
+    );
+}
+
+// ── #613: the held work as one tree, Fix by Fix ────────────────────────────────────────────
+
+/// A gate holding rows in two rule groups of one rule of the fixture's tree, all three in one Fix
+/// (keyed by site key), and that rule's label and the two rule group ids.
+async fn gate_in_the_tree() -> (ExportGateView, TreeView, String, String, String) {
+    use camerata_api_types::review_view::TreeLevel;
+    let tree = FixtureReviewSource::base()
+        .tree()
+        .await
+        .expect("the fixture's tree");
+    let rule = tree
+        .nodes
+        .iter()
+        .find(|r| {
+            r.level == TreeLevel::Rule
+                && tree
+                    .nodes
+                    .iter()
+                    .filter(|s| s.parent.as_deref() == Some(r.id.as_str()))
+                    .count()
+                    >= 2
+        })
+        .expect("a rule with two rule groups")
+        .clone();
+    let subs: Vec<String> = tree
+        .nodes
+        .iter()
+        .filter(|s| s.parent.as_deref() == Some(rule.id.as_str()))
+        .map(|s| s.id.clone())
+        .take(2)
+        .collect();
+    let mut gate = ExportGateView::default();
+    let fix = "fix:0123456789ab".to_string();
+    for (i, sub) in [&subs[0], &subs[0], &subs[1]].into_iter().enumerate() {
+        let mut row = held_row(format!("acme-held-{i}"), i);
+        row.node_id = sub.clone();
+        gate.fixes.insert(row.key.clone(), fix.clone());
+        gate.held.push(row);
+    }
+    (gate, tree, subs[0].clone(), subs[1].clone(), fix)
+}
+
+/// Press every collapsed node's expand button until the whole tree is drawn, as a reviewer opening
+/// each level would.
+async fn expand_everything(vdom: &mut VirtualDom, nodes: &[camerata_ui_core::held_tree::HeldNode]) {
+    fn paths(
+        nodes: &[camerata_ui_core::held_tree::HeldNode],
+        parent: Option<&str>,
+        out: &mut Vec<String>,
+    ) {
+        for n in nodes {
+            if n.level == camerata_ui_core::held_tree::HeldLevel::Row {
+                continue;
+            }
+            let path = parent.map_or_else(|| n.id.clone(), |p| format!("{p}\u{1f}{}", n.id));
+            out.push(path.clone());
+            paths(&n.children, Some(&path), out);
+        }
+    }
+    let mut all = Vec::new();
+    paths(nodes, None, &mut all);
+    for path in all {
+        press(
+            vdom,
+            &crate::cockpit::export_gate::held_button_id("toggle", &path),
+        );
+        pump(vdom, 20).await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_panel_lists_held_work_as_one_tree_and_each_fix_and_row_opens_in_review() {
+    use camerata_ui_core::held_tree::held_tree;
+    let (gate, tree, group, other_group, fix) = gate_in_the_tree().await;
+    let nodes = held_tree(&gate, &tree);
+    let (mut vdom, _) = mount(gate, false);
+    pump(&mut vdom, 150).await;
+    let html = rendered(&vdom);
+    // Still one line, and the tree folded under it: no level is drawn until it is opened.
+    assert_eq!(count(&html, "role=\"alert\""), 1, "{html}");
+    assert!(
+        html.contains("data-test=\"held-work-tree\""),
+        "the held work tree: {html}"
+    );
+    assert!(html.contains("Held work by Fix (3)"), "{html}");
+    assert!(!html.contains("held-tree-node"), "folded: {html}");
+
+    // The reviewer opens it with its button: the Areas appear, and nothing below them yet.
+    press(&vdom, crate::cockpit::export_gate::HELD_FOLD_ID);
+    pump(&mut vdom, 50).await;
+    let html = rendered(&vdom);
+    assert!(html.contains("Area: "), "{html}");
+    assert!(
+        !html.contains("Fix: "),
+        "a level below is drawn only once expanded: {html}"
+    );
+
+    // Every level, opened one by one: Area, Fix, Rule group, place, rows, with their counts.
+    expand_everything(&mut vdom, &nodes).await;
+    let html = rendered(&vdom);
+    for level in ["Area: ", "Fix: ", "Rule group: ", "Place: "] {
+        assert!(html.contains(level), "the {level} level: {html}");
+    }
+    assert!(
+        html.contains("Fix 0123456789ab</span><span class=\"held-tree-count\">3 held"),
+        "the Fix counts all three rows once, across its two rule groups: {html}"
+    );
+    assert!(
+        !html.contains("Rule: "),
+        "no Rule level in the PO's order: {html}"
+    );
+    assert!(
+        !html.contains("sub-group"),
+        "the level is a Rule group: {html}"
+    );
+
+    // Open Fix opens the first of its rule groups in Review; each Go to row opens its row.
+    let fix_path = format!("{}\u{1f}{fix}", nodes[0].id);
+    press(
+        &vdom,
+        &crate::cockpit::export_gate::held_button_id("openfix", &fix_path),
+    );
+    pump(&mut vdom, 30).await;
+    assert_eq!(
+        probe().door.peek().clone(),
+        Some(Door::Node { id: group.clone() })
+    );
+    let mut opened = Vec::new();
+    fn rows(
+        nodes: &[camerata_ui_core::held_tree::HeldNode],
+        parent: Option<&str>,
+        out: &mut Vec<String>,
+    ) {
+        for n in nodes {
+            let path = parent.map_or_else(|| n.id.clone(), |p| format!("{p}\u{1f}{}", n.id));
+            if n.level == camerata_ui_core::held_tree::HeldLevel::Row {
+                out.push(path);
+            } else {
+                rows(&n.children, Some(&path), out);
+            }
+        }
+    }
+    let mut row_paths = Vec::new();
+    rows(&nodes, None, &mut row_paths);
+    assert_eq!(row_paths.len(), 3);
+    for path in &row_paths {
+        poke(&vdom, || probe().door.set(None));
+        press(
+            &vdom,
+            &crate::cockpit::export_gate::held_button_id("go", path),
+        );
+        pump(&mut vdom, 30).await;
+        opened.extend(probe().door.peek().clone());
+    }
+    for (i, node) in [&group, &group, &other_group].into_iter().enumerate() {
+        assert!(
+            opened.contains(&Door::Site {
+                key: format!("acme-held-{i}"),
+                rule_id: "AI-RULE-1".to_string(),
+                node_id: node.clone(),
+            }),
+            "row {i}: {opened:?}"
+        );
+    }
+
+    // Folding it again removes the levels.
+    press(&vdom, crate::cockpit::export_gate::HELD_FOLD_ID);
+    pump(&mut vdom, 50).await;
+    let html = rendered(&vdom);
+    assert!(!html.contains("held-tree-node"), "folded again: {html}");
+}
+
+/// A failed read of the review tree leaves the one line and no tree (the gate itself still
+/// refuses at export; the tree is only a way into the rows).
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_tree_read_leaves_the_line_and_no_tree() {
+    let (gate, _, _, _, _) = gate_in_the_tree().await;
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let server = Server {
+        gate: Rc::new(RefCell::new(gate)),
+        fail: Rc::new(Cell::new(false)),
+        tree_fails: Rc::new(Cell::new(true)),
+    };
+    SERVER.with(|s| *s.borrow_mut() = Some(server));
+    WITH_TABLE.with(|w| w.set(false));
+    LISTENERS.with(|l| l.borrow_mut().clear());
+    IDS.with(|l| l.borrow_mut().clear());
+    let mut vdom = VirtualDom::new(app);
+    note_listeners(&vdom.rebuild_to_vec());
+    pump(&mut vdom, 150).await;
+    let html = rendered(&vdom);
+    assert!(
+        html.contains("Export blocked: 3 held rows need a decision"),
+        "{html}"
+    );
+    assert!(
+        !html.contains("held-work-tree"),
+        "no tree without the review tree: {html}"
+    );
+}
+
+/// The rendered panel names a fitted row by its counted rule (#696), and two held rules at one
+/// place (#333) are two rows at that place; ruling one (the gate's next read, after the shell's
+/// refresh) leaves the other, and the counts fall at once.
+#[tokio::test(flavor = "current_thread")]
+async fn the_panel_names_a_fitted_row_and_ruling_one_of_two_rules_at_a_place_leaves_the_other() {
+    use camerata_ui_core::held_tree::held_tree;
+    let (mut gate, tree, group, other_group, _) = gate_in_the_tree().await;
+    // Rows 0 and 1 share a place (src/h00.ts:10); row 1 was filed as AI-0042 and fitted.
+    gate.held[1].path = gate.held[0].path.clone();
+    gate.held[1].line = gate.held[0].line;
+    gate.held[1].rule_id = "AI-0042".to_string();
+    gate.fitted_rules.insert(
+        gate.held[1].key.clone(),
+        "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+    );
+    let _ = (&group, &other_group);
+    let nodes = held_tree(&gate, &tree);
+    let (mut vdom, server) = mount(gate.clone(), false);
+    pump(&mut vdom, 150).await;
+    press(&vdom, crate::cockpit::export_gate::HELD_FOLD_ID);
+    pump(&mut vdom, 40).await;
+    expand_everything(&mut vdom, &nodes).await;
+    let html = rendered(&vdom);
+    assert!(
+        html.contains("SEC-NO-RAW-SQL-CONCAT-1 (filed by the finder as AI-0042)"),
+        "the fitted row is named by its counted rule: {html}"
+    );
+    assert_eq!(
+        html.matches("src/h00.ts:10</span>").count(),
+        1,
+        "the two rules at one place sit under that one place: {html}"
+    );
+    assert!(html.contains("Held work by Fix (3)"), "{html}");
+
+    // Rule one of them: the gate's next read no longer holds it, and the shell refreshes.
+    let ruled = gate.held.remove(1);
+    gate.fitted_rules.remove(&ruled.key);
+    *server.gate.borrow_mut() = gate;
+    poke(&vdom, || {
+        let mut r = probe().refresh;
+        r += 1;
+    });
+    pump(&mut vdom, 150).await;
+    let html = rendered(&vdom);
+    assert!(
+        html.contains("Held work by Fix (2)"),
+        "the count falls at once: {html}"
+    );
+    assert!(!html.contains("filed by the finder as AI-0042"), "{html}");
+    assert!(
+        html.contains("src/h00.ts:10"),
+        "the other rule at the place is still listed: {html}"
+    );
+}
+
+/// #613 round 3: a failed read of the review tree after a good one drops the tree it had and says
+/// the tree could not be read, rather than show a tree that may be stale.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_tree_read_after_a_good_one_drops_the_stale_tree_and_says_so() {
+    let (gate, _, _, _, _) = gate_in_the_tree().await;
+    let (mut vdom, server) = mount(gate, false);
+    pump(&mut vdom, 150).await;
+    assert!(
+        rendered(&vdom).contains("held-work-tree"),
+        "the first read drew the tree"
+    );
+    server.tree_fails.set(true);
+    poke(&vdom, || {
+        let mut r = probe().refresh;
+        r += 1;
+    });
+    pump(&mut vdom, 150).await;
+    let html = rendered(&vdom);
+    assert!(
+        !html.contains("held-work-tree"),
+        "the stale tree is gone: {html}"
+    );
+    assert!(
+        html.contains("The held work could not be read"),
+        "the panel says why there is no tree: {html}"
+    );
+    assert!(
+        html.contains("Export blocked: 3 held rows need a decision"),
+        "the line stays: {html}"
+    );
+}
+
+/// #613 round 3: while the tree is folded nothing is built, however often the gate is read; it is
+/// built when opened, and not again until the gate or the tree changes.
+#[tokio::test(flavor = "current_thread")]
+async fn the_folded_tree_is_never_built_and_the_open_one_only_once_per_change() {
+    let (gate, _, _, _, _) = gate_in_the_tree().await;
+    let builds = || crate::cockpit::export_gate::HELD_TREE_BUILDS.with(std::cell::Cell::get);
+    let (mut vdom, _server) = mount(gate, false);
+    pump(&mut vdom, 150).await;
+    let start = builds();
+    for _ in 0..3 {
+        poke(&vdom, || {
+            let mut r = probe().refresh;
+            r += 1;
+        });
+        pump(&mut vdom, 60).await;
+    }
+    assert_eq!(builds(), start, "no build while folded");
+    press(&vdom, crate::cockpit::export_gate::HELD_FOLD_ID);
+    pump(&mut vdom, 60).await;
+    assert_eq!(builds(), start + 1, "one build when opened");
+    poke(&vdom, || {
+        let mut r = probe().refresh;
+        r += 1;
+    });
+    pump(&mut vdom, 100).await;
+    assert_eq!(
+        builds(),
+        start + 1,
+        "the same gate and tree are not built again"
+    );
+}
+
+/// #582: the incomplete-run line names each reason on its own, and adds no instruction of its own
+/// that could contradict one (a reason may already say how to finish).
+#[test]
+fn the_incomplete_run_line_lists_each_reason_on_its_own() {
+    use dioxus::prelude::*;
+    fn one(_: ()) -> Element {
+        let gate = ExportGateView {
+            incomplete_run: vec![
+                "the provider stopped answering".to_string(),
+                "3 names the finder used are not judged: run camerata inspect --recheck-saved"
+                    .to_string(),
+            ],
+            ..ExportGateView::default()
+        };
+        rsx! { crate::cockpit::export_gate::ExportGate { gate, button { "Export product" } } }
+    }
+    let html = crate::test_harness::render_props(one, ());
+    assert!(!html.contains("Run it again"), "{html}");
+    assert_eq!(
+        html.matches("class=\"export-incomplete-reason\"").count(),
+        2,
+        "{html}"
     );
 }

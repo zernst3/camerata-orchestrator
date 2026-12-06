@@ -224,3 +224,65 @@ fn every_export_state_shows_the_help_button() {
         assert!(html.contains("class=\"help-button\""), "{id}");
     }
 }
+
+/// #613: the blocked states list the held work under the line as one tree, in the PO's order (Area,
+/// Fix, Rule group, place, rows), with the count of held rows at every level. The gallery draws it
+/// open, every level expanded.
+#[test]
+fn export_blocked_lists_the_held_work_as_one_tree_by_fix() {
+    let ds = dataset_base();
+    let html = page("export/blocked");
+    assert!(html.contains("data-test=\"held-work-tree\""), "{html}");
+    let rows = camerata_ui_core::tree::export::held_keys(&ds.gate).len();
+    let others = ds.gate.node_decisions_missing_members.len() + ds.gate.split_rules.len();
+    assert!(
+        html.contains(&format!("Held work by Fix ({})", rows + others)),
+        "the tree counts every hold once: {html}"
+    );
+    for level in ["Area: ", "Fix: ", "Rule group: ", "Place: "] {
+        assert!(html.contains(level), "{level}: {html}");
+    }
+    assert_eq!(
+        html.matches("class=\"btn-edit-sm held-tree-go\"").count(),
+        rows + others,
+        "one go button per held row and per other hold"
+    );
+}
+
+/// #613 round 3: every class the held work tree draws has a style rule of its own in
+/// `style.rs`, so no level renders as a browser default list.
+#[test]
+fn every_held_tree_class_has_a_style_rule() {
+    let html = page("export/blocked");
+    let mut classes: Vec<String> = html
+        .split("class=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .flat_map(|list| {
+            list.split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .filter(|c| c.starts_with("held-") || c == "export-incomplete")
+        .collect();
+    classes.sort();
+    classes.dedup();
+    assert!(classes.len() > 8, "the tree is drawn: {classes:?}");
+    let css = GLOBAL_CSS;
+    let missing: Vec<&String> = classes
+        .iter()
+        .filter(|c| {
+            let sel = format!(".{c}");
+            !css.match_indices(&sel).any(|(i, _)| {
+                css[i + sel.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
+            })
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "classes with no style rule: {missing:?}"
+    );
+}

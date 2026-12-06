@@ -219,19 +219,33 @@ impl ReviewTree {
         }
     }
 
-    /// Move the line again over the stored candidates with new settings: no model call, no
-    /// candidate added or dropped. Rewrites the budget, the candidates' marks and the rows'
-    /// columns.
+    /// [`Self::re_mark_with`] reading only the hold a row carries by itself, for tests.
+    #[cfg(test)]
     pub fn re_mark(
         &mut self,
         settings: &super::RankSettings,
         rows: &mut [crate::onboard::Finding],
+    ) {
+        self.re_mark_with(settings, rows, Default::default());
+    }
+
+    /// Move the line again over the stored candidates with new settings: no model call, no
+    /// candidate added or dropped. Reads each candidate's hold from its row first
+    /// ([`super::write_held`]), so a saved run's held rows rise when it is loaded or replayed.
+    /// Rewrites the budget, the candidates' marks and the rows' columns.
+    /// `hold` carries the rules the inspection ran with, for the holds that need them.
+    pub fn re_mark_with(
+        &mut self,
+        settings: &super::RankSettings,
+        rows: &mut [crate::onboard::Finding],
+        hold: crate::report_export::HoldContext<'_>,
     ) {
         self.budget = camerata_api_types::review::EscalationBudget::compute(
             settings.rate_per_kloc,
             settings.floor,
             settings.counted_lines,
         );
+        super::write_held(&mut self.candidates, rows, hold);
         camerata_api_types::review::re_mark(
             &mut self.candidates,
             &mut self.budget,
@@ -301,11 +315,23 @@ impl ReviewTree {
     pub fn batch_members(&self, node_id: &str) -> Vec<String> {
         // A Fix covers the members of every sub-group in it.
         if node_id.starts_with(super::FIX_PREFIX) {
+            // The id of a Fix that was split by repository (#612) covers every Fix split from it.
+            let bare = node_id.strip_prefix(super::FIX_PREFIX).unwrap_or(node_id);
             let mut keys: Vec<String> = self
-                .fix(node_id)
-                .into_iter()
-                .flat_map(|fx| fx.members.iter())
-                .flat_map(|sub| self.batch_members(sub))
+                .fixes
+                .iter()
+                .filter(|fx| fx.id == bare || fx.split_from == bare)
+                .flat_map(|fx| {
+                    let own: std::collections::BTreeSet<&str> =
+                        fx.site_keys.iter().map(String::as_str).collect();
+                    // A split Fix covers only the rows it holds: with no site keys it covers none.
+                    let split = fx.is_split();
+                    fx.members
+                        .iter()
+                        .flat_map(|sub| self.batch_members(sub))
+                        // A split Fix covers only its own repository's rows of a shared member.
+                        .filter(move |k| !split || own.contains(k.as_str()))
+                })
                 .collect();
             keys.sort();
             keys.dedup();

@@ -1,17 +1,24 @@
 # Testing the Dioxus UI (camerata-ui)
 
-The UI is a Dioxus **desktop** crate (wry/WebKit, no wasm). Browser E2E (Playwright, which Dioxus
-recommends but targets `dx serve` = web) is therefore NOT a fit and we deliberately skip it. What we
-DO have, runnable in plain `cargo test -p camerata-ui` with no browser/wasm toolchain:
+The UI is a Dioxus **desktop** crate (wry/WebKit, no wasm). Playwright against `dx serve` (web) is not
+a fit, so the browser tier below drives the app's own liveview build instead. The tests, cheapest
+first:
 
-1. **Pure-logic unit tests** — the bulk of coverage. Extract logic out of components into plain
+1. **Pure-logic unit tests**: the bulk of coverage. Extract logic out of components into plain
    functions and test those (e.g. `chat_model_groups`). Highest ROI; keep doing this first.
-2. **Tier 1 — component render tests** (`dioxus-ssr`): render a component to an HTML string and assert
-   its structure.
-3. **Tier 2 — network-helper tests** (`wiremock`): point a `reqwest` helper at a fake BFF and assert
+2. **Tier 1, component render tests** (`dioxus-ssr`): render a component to an HTML string and
+   assert its structure.
+3. **Tier 2, network-helper tests** (`wiremock`): point a `reqwest` helper at a fake BFF and assert
    the request it sends.
+4. **Tier 3, real-component click tests**: mount the real component in a `VirtualDom`, fire real
+   events at its listeners and assert what went to a stub server and what the screen then shows.
+   Plain `cargo test -p camerata-ui`, no browser.
+5. **Tier 4, the click-through harness**: the real app in a real browser against a real seeded
+   server, for whole flows. `scripts/clickthrough.sh`, Google Chrome required.
 
-Both dev-deps live in `crates/ui/Cargo.toml`.
+Tiers 1 to 3 run in plain `cargo test -p camerata-ui` with no browser or wasm toolchain; their
+dev-deps live in `crates/ui/Cargo.toml`. A feature the owner clicks through gets a Tier 3 test for
+each control and a Tier 4 test for the whole flow.
 
 ---
 
@@ -81,7 +88,7 @@ the `CAMERATA_BFF_URL` seam (`crate::bff_base()` in `main.rs`) and assert the re
 returns the `CAMERATA_BFF_URL` env override, else the production const). Convert helpers as you add
 tests for them.
 
-**The pattern** (see `crates/ui/src/chat.rs` → `add_chat_learning_resolves_active_then_posts_the_reply`):
+**The pattern** (see `crates/ui/src/chat/tests_context.rs` → `add_chat_learning_resolves_active_then_posts_the_reply`):
 
 ```rust
 #[tokio::test]
@@ -123,14 +130,135 @@ the call is still correct; the key just guarantees no overlap.
 
 ---
 
+## Tier 3: real-component click tests
+
+The real screen (or panel) is mounted in a `VirtualDom` over a wiremock stub of the server. The test
+finds an element by a stable mark (`id`, `data-control`, `data-place`), fires the real event at its
+listener (the same closure a click runs), pumps the dom and asserts two things: the request that went
+to the stub and what the screen then shows. The pattern is the `Mounted` helper in
+`crates/ui/src/cockpit/scan/convention_click_tests.rs`. Use it for every control of a feature: each
+button, each empty, loading, error and refusal state. It is fast and runs everywhere, but the server
+is a stub and the page is not a browser.
+
+---
+
+## Tier 4: the click-through harness (whole flows)
+
+`crates/ui/tests/clickthrough.rs` and `crates/ui/tests/clickthrough/`, run by
+`scripts/clickthrough.sh` (feature `liveview-review`; CI does not run it, the Mac gate does). Each
+test seeds a fresh data folder with `camerata seed-review`, starts a server on it, starts the
+liveview build of the app in front of it (`camerata-ui liveview`: the real components, served to a
+browser on 127.0.0.1) and a headless Google Chrome on the page, then clicks and types like a person
+and reads what the screen and the server's own files say. A request-logging proxy sits between the
+liveview build and the server, so a test can assert the requests a click sent. A missing Chrome
+fails the test; it never skips. A test that could reach a model ends with `assert_no_model_calls`.
+
+Two mounts:
+
+- **The review lanes** (`Stack::open(seed)`): `camerata-ui liveview --project <id>` serves the review
+  shell of one project and nothing else (`liveview_serves_only_the_review_lanes`), against
+  `camerata-server` as a process.
+- **The whole app** (`Stack::open_app(seed)`, #757): `camerata-ui liveview --app` serves the desktop
+  window's own content (`AppShell`): the Projects home, the real `CockpitNav` with every in-project
+  tab, the Inspection setup and its live run, the results and the review shell, Settings. Only the
+  desktop's launch side effects are left out. The server is the real router in the test's own
+  process, built from `AppState::from_data_dir`, with a middleware that puts the zero-token seams in
+  scope around every request: when a test clicks **Start inspection**, the job runs on the recorded
+  judgments of the zero-token rehearsal (#568, the shared kit in `crates/cli/tests/rehearsal`). The
+  finder's turns go to the real API transport over the rehearsal's scripted wire, every other pass
+  to its scripted model behind a fake Message Batches API. The scripted replies never reach the
+  usage meter, and the developer's provider keys are taken out of the environment. Every provider
+  client is pointed at the harness's own proxy (`Refusals`), which refuses each connection and keeps
+  what it asked for: a call that went around the seams never succeeds, so the meter alone could not
+  show it. In a whole-app stack `assert_no_model_calls` therefore also fails when a model provider
+  (Anthropic, OpenRouter, OpenAI) was asked anything after the stack opened (saving a provider key
+  in the seed makes the app read that provider's model list, which is listed but allowed).
+  `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,
+  start an inspection and land on Review.
+
+**Settling.** A screen draws before its first reads return, so a test that clicks or marks the
+request log right after a screen opens can race those reads (#747). `Stack::open`,
+`Stack::open_project` and `Stack::open_screen` return only once the screen has settled: every boot
+read the screen names has landed, nothing is in flight at the proxy, no loading marker is on the
+page and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POLLS`: the usage
+meter, the health and notification watchers) are logged but never waited on. A click is pressed
+again only when its target never had the press: Chrome found the marked node gone, or the page moved
+under the pointer and the press landed on something inert. The mark puts a listener on the target
+and the page judges where each press landed as it lands. A control's identity is what it is (its
+kind, role, label or text, route and class) and where it sits (the ids of it and of every element
+holding it, innermost first; the app gives each row, card and tree node an id built from what it
+shows). Where two twins share both (rows with no id), the target's row text (its file and line, say)
+must match too. A press on the copy the app re-drew in the target's place, with the same identity,
+or on a control holding the target counts as landed and is never repeated, since a second press
+would export or start twice. A press that lands on anything else that acts fails the test at once,
+naming what it hit, since the app may have acted on it. That covers a twin in another row, any other
+control or focusable region and any node the app listens on: a row, card, tree node or overlay with
+a click handler that does not hold the target (the liveview marks each such node with
+`data-dioxus-id`). Only a press on something inert (the target's own row or region, or a node
+nothing listens on) is pressed again. Wait on what stays, not on a toast: a toast leaves after a few
+seconds and a burst of others pushes it out sooner, so a loaded machine can look for it too late. A
+save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). Never
+widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
+
+**Adding a story's seed and screen.** A story extends the harness from its own test file, with no
+change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked example.
+
+- **A seed** is an associated constant on `Seed`: a `camerata seed-review` variant and an optional
+  setup that runs once the server is up, through the server's own routes. Names are made up, and a
+  value shaped like a secret is built at run time with `made_up_secret` (never a literal that looks
+  like a key). A story that needs new seeded data adds a `--variant` to `camerata seed-review` and
+  names it.
+
+  ```rust
+  #[allow(non_upper_case_globals)]
+  impl Seed {
+      pub const Pack: Seed = Seed::variant("base").then(link_the_pack_sample);
+  }
+
+  fn link_the_pack_sample(project: &SeededProject) {
+      project.link_repo("acme/agent-pack-sample", &[("README.md", "# A sample\n")]);
+  }
+  ```
+
+  `Seed::Inspect` is the base project ready for a zero-token inspection (API backend, a made-up key,
+  the maintainer's own engagement); a story that needs that and more calls `ready_to_inspect` from
+  its own setup.
+
+- **A screen** is a `Screen` value: the nav tab's exact text, what the screen shows once it is there,
+  and the reads it makes when it opens (the end of each path). The route itself is the real nav: a
+  story adds its `CockpitView` and tab to the cockpit, and the whole-app mount serves it with no
+  change to the mount.
+
+  ```rust
+  pub const AGENT_PACK: Screen = Screen {
+      tab: "Agent Pack",
+      shows: (".agent-pack-head", "Agent Pack"),
+      boot_reads: &["/agent-pack"],
+  };
+  // stack.open_project("Acme Portal", &full_app::INSPECTION);
+  // stack.open_screen(&AGENT_PACK);
+  ```
+
+  To find a new screen's boot reads, open it once and read `stack.requests_since(mark)`; name the
+  reads that are the screen's own (a resource it loads when it mounts), not the app-wide ones every
+  view shares. `full_app.rs` holds the screens of every tab the cockpit has today, with their reads.
+  `open_screen` opens a screen that is not showing: a tab that is already open reads nothing again.
+
+**Nothing is left running.** Every process a stack starts (the server when it is a process, the
+liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
+its own process group kills them if the test process itself is killed before its drop can run (a
+stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775).
+
+---
+
 ## What to test, in ROI order
 
 1. Extract + unit-test pure logic (the default; most bugs live here).
 2. Tier-1 render tests for the components most prone to "shape" regressions (the chat panel's model
    selector, the settings editors, the review panel).
 3. Tier-2 wiremock tests for the network helpers whose request contract matters.
-
-Skip Tier-3 (browser E2E) on the desktop crate until/unless we add a `dioxus-web` target.
+4. Tier-3 click tests for every control a feature adds.
+5. One Tier-4 click-through per whole flow the owner walks.
 
 ---
 

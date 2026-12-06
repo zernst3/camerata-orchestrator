@@ -102,25 +102,31 @@ pub(super) use camerata_ui_core::adopt::{
 mod audit_calls;
 mod banners_panels;
 mod cost_panel;
+mod detected_stacks;
 mod exports;
 mod findings_table;
 mod inspection_run;
 mod onboard;
+mod preflight_panel;
 mod queue_table;
 mod repo_health;
 mod rescan;
+mod run_figures_panel;
 mod scan_results;
 mod wire;
 pub use audit_calls::*;
 pub use banners_panels::*;
 pub use cost_panel::*;
+pub(crate) use detected_stacks::*;
 pub use exports::*;
 pub use findings_table::*;
 pub(crate) use inspection_run::*;
 pub use onboard::*;
+pub(crate) use preflight_panel::*;
 pub use queue_table::*;
 pub use repo_health::*;
 pub use rescan::*;
+pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
 pub(super) use wire::*;
 
@@ -210,6 +216,11 @@ mod order_preset_followup_tests;
 #[cfg(test)]
 mod resume_button_tests;
 
+/// A failed part offers the diagnostic bundle: the click asks the server to make it and the
+/// banner shows where it was saved and its preview, or the server's reason.
+#[cfg(test)]
+mod diagnostic_bundle_button_tests;
+
 /// The pre-start check: a file over the read limit is a warning and leaves Start on; a pattern
 /// that matches nothing holds Start until it is fixed or removed.
 #[cfg(test)]
@@ -220,6 +231,16 @@ mod over_limit_start_tests;
 #[cfg(test)]
 mod inspection_screen_tests;
 
+/// The pre-flight before Start (#564): Inspect shows the plan, Start in the panel sends it, and
+/// Start stays off when the server says it would refuse.
+#[cfg(test)]
+mod preflight_start_tests;
+
 /// Loading the saved draft never turns an unreadable part into "nothing saved".
 #[cfg(test)]
 mod draft_load_tests;
+
+/// The AI app chip and its "Found in" line (#370, #723), mounted over the real stack detection
+/// of a temp repo.
+#[cfg(test)]
+mod ai_app_stack_tests;

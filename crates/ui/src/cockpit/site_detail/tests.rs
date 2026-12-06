@@ -121,6 +121,8 @@ fn carried_rule(n: usize, severity: &str) -> camerata_api_types::review_view::Ca
         escalation_reason: None,
         escalation_rank: None,
         decision: None,
+        needs_own_decision: false,
+        decided_alone: false,
     }
 }
 
@@ -212,7 +214,7 @@ fn a_plain_site_draws_every_line_of_spec_section_8_with_an_edit_for_each_field()
         "Rule",
         "Kind",
         "Category",
-        "Sub-group",
+        "Rule group",
         "Where",
         "Stage 1",
         "Decision",
@@ -469,8 +471,8 @@ fn an_open_edit_swaps_the_value_for_its_control_a_required_reason_and_commit() {
         clean(&html);
         assert!(html.contains(DETAIL_FORM_ID), "{field:?}: {html}");
         if field == EditField::Subgroup {
-            assert!(html.contains("Move this site to a sub-group"));
-            assert!(html.contains("New sub-group"));
+            assert!(html.contains("Move this site to a rule group"));
+            assert!(html.contains("New rule group"));
             continue;
         }
         assert!(html.contains("(required)"), "{field:?}");
@@ -617,18 +619,18 @@ fn the_split_picker_offers_the_rules_sub_groups_and_a_new_one_with_a_label() {
     }));
     let html = page(row.clone(), existing);
     assert!(html.contains("sub 1: policies") && html.contains("sub 2: grants"));
-    assert!(html.contains("New sub-group"));
-    assert!(!html.contains("Label of the new sub-group"));
+    assert!(html.contains("New rule group"));
+    assert!(!html.contains("Label of the new rule group"));
     let new = mode(DetailMode::Split(SplitDraft {
         choice: SplitChoice::New,
         new_label: "test fixtures".into(),
         reason: "r".into(),
-        error: Some("A new sub-group needs a label.".into()),
+        error: Some("A new rule group needs a label.".into()),
     }));
     let html = page(row, new);
-    assert!(html.contains("Label of the new sub-group"));
+    assert!(html.contains("Label of the new rule group"));
     assert!(html.contains("test fixtures"));
-    assert!(html.contains("A new sub-group needs a label."));
+    assert!(html.contains("A new rule group needs a label."));
 }
 
 #[test]
@@ -652,7 +654,7 @@ fn the_split_picker_values_are_indexes_and_new_selects_the_label_input() {
         html.contains(&format!(r#"<option value="{SPLIT_NEW_VALUE}""#)),
         "{html}"
     );
-    assert!(!html.contains("Label of the new sub-group"));
+    assert!(!html.contains("Label of the new rule group"));
     // The select never carries a raw NUL, whichever choice is current.
     let new = page(row, draft(SplitChoice::New, ""));
     assert!(!new.contains('\u{0}'), "a raw NUL in the markup");
@@ -660,7 +662,7 @@ fn the_split_picker_values_are_indexes_and_new_selects_the_label_input() {
         new.contains(&format!(r#"<option value="{SPLIT_NEW_VALUE}" selected"#)),
         "{new}"
     );
-    assert!(new.contains("Label of the new sub-group"));
+    assert!(new.contains("Label of the new rule group"));
 }
 
 #[test]
@@ -704,7 +706,7 @@ fn the_add_form_has_every_field_the_snippet_read_only_and_the_gates_reason() {
 fn the_pane_waits_for_a_field_letter_and_says_which_ones() {
     let html = page(plain(), mode(DetailMode::PickField));
     assert!(html.contains("Edit which field?"), "{html}");
-    assert!(html.contains("S severity") && html.contains("U sub-group"));
+    assert!(html.contains("S severity") && html.contains("U rule group"));
 }
 
 #[test]
@@ -1353,7 +1355,7 @@ fn the_merge_pickers_empty_line_is_the_hosts_own_text() {
     assert!(html.contains("site-detail-candidate-none"), "{html}");
     assert!(html.contains(context.pool_none), "{html}");
     assert!(
-        !html.contains("Open its sub-group in the tree first"),
+        !html.contains("Open its rule group in the tree first"),
         "{html}"
     );
 }

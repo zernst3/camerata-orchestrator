@@ -58,10 +58,11 @@ impl<'a> ReviewComposer<'a> {
 
     fn queue_row(&self, g: &QueueGroup) -> Option<QueueRow> {
         let c = &self.candidates[g.candidate];
-        // The row that heads the place shows it; the candidate stays the best-ranked one.
+        // The row that heads the place now shows it (the promoted row once the carrier is ruled
+        // out by name); the candidate stays the best-ranked one.
         let shown = self
             .place_of(&c.key)
-            .and_then(|p| self.row(&p.carrier))
+            .and_then(|p| self.row(&self.head_of(p)))
             .or_else(|| self.row(&c.key))?;
         Some(QueueRow {
             candidate: c.clone(),

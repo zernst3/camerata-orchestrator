@@ -1126,6 +1126,11 @@ html, body {
 .scan-stack { display: flex; gap: 10px; align-items: baseline; font-size: 12px; }
 .scan-stack-repo { font-weight: 700; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .scan-stack-tech { color: var(--ink-soft); }
+.scan-stack-entry { display: flex; flex-direction: column; gap: 2px; }
+/* The AI app chip (#370): the stack's one chip, so the reason the repo counts as an AI app is seen. */
+.scan-stack-chip { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.scan-stack-ai { border-color: var(--accent); background: var(--accent-wash); color: var(--ink); }
+.scan-stack-found { font-size: 12px; color: var(--ink-soft); margin: 0; overflow-wrap: anywhere; }
 .findings-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 
 /* Critical (security) row highlight: applied to the whole <tr> via chorale 0.2.3's
@@ -1301,6 +1306,11 @@ html, body {
 .review-stats-total { margin: 4px 0; font-variant-numeric: tabular-nums; }
 .review-stats-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .review-stats-table th, .review-stats-table td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); }
+/* The Run figures panel (#293): one table, view buttons above it, Copy below. */
+.run-figures-views { display: flex; gap: 6px; margin: 10px 0 6px; flex-wrap: wrap; }
+.run-figures-table td:first-child { color: var(--ink); font-weight: 600; }
+.run-figures-empty td { color: var(--ink-faint); font-weight: 400; }
+.run-figures .cost-panel-actions { margin-top: 10px; align-items: center; }
 .pane-snippet {
   margin: 0 0 8px; padding: 6px 8px; overflow-x: auto;
   border: 1px solid var(--line); border-radius: 3px;
@@ -1987,6 +1997,7 @@ html, body {
 .audit-cost-val { font-size: 22px; font-weight: 800; color: var(--ink); }
 .audit-cost-meta { font-size: 12px; color: var(--ink-faint); }
 .audit-cost-note { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-faint); }
+.audit-cost-basis { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-faint); }
 /* Deep-tier callout inside the cost note: amber + bold so the priciest option reads as a
    deliberate, expensive choice that's already baked into the figure above it. */
 .audit-cost-deep-note { color: #854d0e; font-weight: 600; }
@@ -7125,6 +7136,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-shell .triage-tab[disabled] { opacity: .55; cursor: default; }
 .lane-note { font-size: 11px; color: var(--ink-faint); margin-left: 4px; }
 .review-strip { margin: 0 0 10px; }
+.strip-fixes { font-weight: 600; }
 .strip-held { color: var(--danger-color); font-weight: 700; }
 .strip-held-zero { color: var(--ink-faint); }
 .review-loading { color: var(--ink-faint); font-size: 13px; margin: 6px 0 10px; }
@@ -7299,6 +7311,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   padding: 5px 8px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--accent);
   border-top: 1px dashed var(--accent); border-bottom: 1px solid var(--line); background: transparent;
 }
+/* The rows escalated for a doubt alone follow every urgent row under their own heading. */
+.queue-doubt-heading td {
+  padding: 4px 8px; font-size: 11.5px; color: var(--ink-soft); background: transparent;
+  border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); white-space: normal;
+}
 
 /* ── The Engine Check lane (review UI spec section 7) ──────────────────────────────────────── */
 .engine-lane { width: 100%; }
@@ -7414,6 +7431,41 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   .gate-reason { grid-row: 2; grid-column: 2 / 4; }
 }
 .export-clear { margin: 10px 0; }
+/* The held work tree under the export-blocked line (#613): Area, Fix, Rule group, place, rows. */
+.export-incomplete {
+  margin: 8px 0; padding: 8px 12px; border: 1px solid var(--danger-color); border-radius: 6px;
+  background: rgba(220, 38, 38, 0.08); color: var(--ink); font-weight: 600; font-size: 13px;
+}
+.held-work-tree { margin: 6px 0 10px; }
+.export-incomplete-head { margin: 0 0 4px; }
+.export-incomplete-reasons { margin: 0; padding-left: 18px; font-weight: 500; }
+.export-incomplete-reason { margin: 2px 0; }
+.held-work-unread { margin: 6px 0; color: var(--ink-soft); font-size: 12.5px; }
+.held-work-fold { font-weight: 600; }
+.held-tree-level { list-style: none; margin: 0; padding: 0 0 0 18px; }
+.held-tree-top { padding-left: 0; margin-top: 6px; }
+.held-tree-node {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
+  padding: 3px 0; font-size: 12.5px; color: var(--ink);
+}
+.held-tree-node > .held-tree-level { flex: 1 1 100%; }
+.held-tree-toggle { min-width: 22px; padding: 0 4px; line-height: 1.3; }
+.held-tree-level-name { color: var(--ink-soft); font-size: 11.5px; }
+.held-tree-label { font-weight: 600; }
+.held-tree-area > .held-tree-label { font-size: 13.5px; }
+.held-tree-count { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.held-tree-count::before { content: "("; }
+.held-tree-count::after { content: ")"; }
+.held-tree-also { color: var(--ink-soft); font-style: italic; }
+.held-tree-reason { color: var(--ink-soft); flex: 1 1 240px; }
+.held-tree-row { border-bottom: 1px dotted var(--line); }
+.held-tree-fix > .held-tree-label { color: var(--accent); }
+.held-tree-fix { border-left: 2px solid var(--line); padding-left: 6px; }
+.held-tree-rule-group > .held-tree-label { font-weight: 500; }
+.held-tree-rule-group { border-left: 1px dotted var(--line); padding-left: 6px; }
+.held-tree-place > .held-tree-label { font-family: var(--mono, ui-monospace, monospace); font-weight: 500; }
+.held-tree-open-fix, .held-tree-go { margin-left: 4px; }
+
 /* The site detail (review UI spec section 8): the pane a focused site opens in every lane. */
 .site-detail-page { max-width: 760px; margin: 12px auto; padding: 0 16px; }
 .site-detail { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; min-width: 0; }

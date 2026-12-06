@@ -113,6 +113,7 @@ async fn a_server_that_is_not_there_is_named() {
 async fn a_decision_is_posted_as_json_and_the_record_comes_back() {
     let server = MockServer::start().await;
     let req = NewDecisionReq {
+        ruling_scope: None,
         scope: Scope::Node("sub:X/1".to_string()),
         key: String::new(),
         state: DecisionState::Confirmed,
@@ -362,6 +363,21 @@ fn a_refusal_is_read_whatever_route_wrote_it() {
     );
 }
 
+#[test]
+fn a_decision_refused_because_its_fix_was_split_says_so_in_plain_words() {
+    use camerata_api_types::decisions::DecisionError;
+    let body = serde_json::to_vec(&DecisionError {
+        ok: false,
+        code: "fix_was_split".to_string(),
+        message: "the server's own wording".to_string(),
+    })
+    .unwrap();
+    assert_eq!(
+        refusal_message(422, &body),
+        "This Fix was split per repository. Reload to decide each repository's Fix."
+    );
+}
+
 /// Counts the sites reads a host makes.
 struct Counting {
     inner: FixtureReviewSource,
@@ -415,7 +431,7 @@ async fn tree_never_requests_more_than_one_sites_page_per_open() {
                 && n.level == camerata_api_types::review_view::TreeLevel::Subgroup
         })
         .max_by_key(|n| n.counts.sites)
-        .expect("a sub-group of more than one page")
+        .expect("a rule group of more than one page")
         .id
         .clone();
     let mut state = TreeState::default();
@@ -596,6 +612,7 @@ async fn the_client_acknowledgement_posts_who_and_the_note_on_the_decision() {
     let dec = FixtureReviewSource::base()
         .recorded
         .post_decision(NewDecisionReq {
+            ruling_scope: None,
             scope: Scope::Site,
             key: "k".to_string(),
             state: DecisionState::Ignored,

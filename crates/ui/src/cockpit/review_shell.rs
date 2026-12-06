@@ -13,7 +13,7 @@
 
 use camerata_api_types::review_view::ReviewShellView;
 use camerata_ui_core::tree::shell::{
-    held_text, is_empty_run, lane_for_key, lane_tabs, strip_text, Lane, NO_INSPECTION,
+    fixes_text, held_text, is_empty_run, lane_for_key, lane_tabs, strip_text, Lane, NO_INSPECTION,
 };
 use camerata_ui_core::tree::ViewStatus;
 use dioxus::prelude::*;
@@ -106,6 +106,10 @@ pub(crate) fn ReviewShell(
                         } else {
                             div { class: "progress-strip review-strip", role: "group", "aria-label": "Review progress",
                                 span { class: "progress-counts", "{strip_text(&shell.counts)}" }
+                                if let Some(fixes) = fixes_text(&shell.fixes) {
+                                    span { class: "progress-eta", " \u{b7} " }
+                                    span { class: "strip-fixes", "{fixes}" }
+                                }
                                 if let Some(held) = held_text(&shell.counts) {
                                     span { class: "progress-eta", " \u{b7} " }
                                     span { class: "strip-held", "{held}" }

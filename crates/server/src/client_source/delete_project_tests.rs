@@ -131,6 +131,7 @@ fn seed(
         .record_site(
             pid,
             &NewDecisionReq {
+                ruling_scope: None,
                 scope: Scope::Site,
                 key: format!("key-{tag}"),
                 state: DecisionState::Ignored,
@@ -195,6 +196,7 @@ fn seed(
     for suffix in [
         ".cache.json",
         ".ledger.json",
+        ".report.json",
         ".finder-run.json",
         ".run-difference.md",
     ] {
@@ -212,6 +214,7 @@ fn seed(
     );
     put(cli.join(format!("{set}.cache.json")), sentinel.to_string());
     put(cli.join(format!("{set}.ledger.json")), sentinel.to_string());
+    put(cli.join(format!("{set}.report.json")), sentinel.to_string());
 
     // A saved run of the project, with a finder room and a trace inside it.
     let run_dir = cli.join("runs").join(format!("run-{tag}"));
@@ -226,6 +229,9 @@ fn seed(
         attempt: 1,
         engine_version: "9.9.9".to_string(),
         pin: None,
+        reruns: Vec::new(),
+        released_seal: None,
+        restarted_from: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: repo.to_string(),
@@ -256,6 +262,8 @@ fn seed(
         incomplete_reasons: Vec::new(),
         notes: Vec::new(),
         segments: Vec::new(),
+        export_held: false,
+        reopened_from: None,
     };
     put(
         run_dir.join("run.json"),
@@ -1550,6 +1558,9 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         attempt: 1,
         engine_version: "9.9.9".to_string(),
         pin: None,
+        reruns: Vec::new(),
+        released_seal: None,
+        restarted_from: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: REPO.to_string(),
@@ -1580,6 +1591,8 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         incomplete_reasons: Vec::new(),
         notes: Vec::new(),
         segments: Vec::new(),
+        export_held: false,
+        reopened_from: None,
     };
     let run_json = run_dir.join("run.json");
     write(&run_json, &serde_json::to_string(&record).unwrap());

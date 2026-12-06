@@ -248,6 +248,9 @@ impl Page {
 
 struct Stub {
     server: MockServer,
+    /// The backend the stub's project reports: the same as the Chat backend setting unless a
+    /// test says otherwise (`project_on`), so the older tests keep their meaning.
+    backend: String,
 }
 
 impl Stub {
@@ -281,7 +284,10 @@ impl Stub {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
             .mount(&server)
             .await;
-        Self { server }
+        Self {
+            server,
+            backend: chat_backend.to_string(),
+        }
     }
 
     /// The model registry answers with two Claude models.
@@ -321,9 +327,16 @@ impl Stub {
 
     /// The project context the server reports for its active project.
     async fn project(&self, client_engagement: bool, scan: bool) {
+        self.project_on(client_engagement, scan, &self.backend.clone())
+            .await;
+    }
+
+    /// The project context, with the project's own Backend setting (#454: the chat follows it).
+    async fn project_on(&self, client_engagement: bool, scan: bool, backend: &str) {
         let mut body = serde_json::json!({
             "ok": true, "project_id": "proj-16", "project_name": "Faktura Test",
             "client_engagement": client_engagement,
+            "backend": backend,
             "selected_rules_section": "Total selected: 96 rule(s)\nSEC-1\n"
         });
         if scan {
@@ -437,7 +450,7 @@ macro_rules! bff {
 }
 
 const NO_PROJECT_LINE: &str = "No project open: answers come from the guides and the rules catalog";
-const BLOCKED_LINE: &str = "This project is a client engagement: the chat runs only on the API. Set Chat backend to API in Settings, or turn off Client engagement in this project&#39;s settings.";
+const BLOCKED_LINE: &str = "This project is a client engagement: the chat runs only on the API, like the project&#39;s inspection. Set this project&#39;s Backend to API in its Settings, or turn off Client engagement there.";
 
 // ── Part 1: the model select ──────────────────────────────────────────────────
 
@@ -699,6 +712,7 @@ async fn a_focused_finding_is_a_row_and_is_sent() {
         detail: "Hardcoded password literal.".into(),
         repo: "me/api".into(),
         project_id: "proj-16".into(),
+        ..FindingContext::default()
     };
     let mut page = Page::mount(true, Some(finding)).await;
     page.settle(500).await; // a finding opens the panel by itself
@@ -773,6 +787,85 @@ async fn a_client_project_on_the_api_is_allowed() {
     assert_eq!(posts[0]["project_id"], "proj-16");
 }
 
+/// #454: the panel follows the PROJECT's backend, the rule its inspection follows, not the Chat
+/// backend setting. A client project on the API may send while the Chat backend is cli; one on
+/// the cli is blocked while the Chat backend is API.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_client_lock_follows_the_projects_backend_not_the_chat_backend() {
+    for (chat_backend, project_backend, blocked) in [("cli", "api", false), ("api", "cli", true)] {
+        let stub = Stub::start(chat_backend, None).await;
+        stub.registry_ok().await;
+        stub.project_on(true, true, project_backend).await;
+        let _env = bff!(stub);
+        let mut page = Page::mount(true, None).await;
+        page.click_fab().await;
+        page.settle_until("Project open: Faktura Test", 5000).await;
+        page.settle(300).await;
+        assert_eq!(
+            page.html().contains(BLOCKED_LINE),
+            blocked,
+            "chat backend {chat_backend}, project backend {project_backend}: {}",
+            page.html()
+        );
+        page.type_text("Hello").await;
+        page.press_enter().await;
+        assert_eq!(
+            stub.chat_posts().await.len(),
+            usize::from(!blocked),
+            "chat backend {chat_backend}, project backend {project_backend}"
+        );
+    }
+}
+
+/// #454: the chat model is a per-project role. With a project open, the chat sends the project's
+/// Chat model (over the app-level one), and a pick in the chat box saves it back to the project
+/// through the step-models route, not to the app setting.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_chat_model_is_the_open_projects_chat_model_role() {
+    let stub = Stub::start("api", Some("claude-opus-5")).await;
+    stub.registry_ok().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "project_id": "proj-16", "project_name": "Faktura Test",
+            "client_engagement": false, "backend": "api", "chat_model": "claude-sonnet-5"
+        })))
+        .mount(&stub.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/proj-16/step-models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
+        .mount(&stub.server)
+        .await;
+    let _env = bff!(stub);
+    let mut page = Page::mount(true, None).await;
+    page.click_fab().await;
+    page.settle_until("Project open: Faktura Test", 5000).await;
+    page.settle(300).await;
+    page.type_text("Hello").await;
+    page.press_enter().await;
+    let posts = stub.chat_posts().await;
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0]["model"], "claude-sonnet-5", "the project's role");
+    page.pick_model("claude-opus-5").await;
+    let saved = stub
+        .requests_to("POST", "/api/projects/proj-16/step-models")
+        .await;
+    assert_eq!(
+        saved,
+        vec![serde_json::json!({ "step": "chat", "model": "claude-opus-5" })],
+        "the pick is the project's role"
+    );
+    assert!(
+        stub.requests_to("POST", "/api/settings/chat-model")
+            .await
+            .is_empty(),
+        "not the app setting while a project is open"
+    );
+}
+
 // ── Round 2: a project's conversation, finding and pulled issues stay with that project ──
 
 /// LEAVING A CLIENT PROJECT. The replies about it are gone from the transcript, and the next
@@ -834,6 +927,7 @@ async fn a_finding_from_another_project_is_not_sent_under_the_open_project() {
         detail: "from the client project".into(),
         repo: "client/api".into(),
         project_id: "proj-CLIENT".into(),
+        ..FindingContext::default()
     };
     let mut page = Page::mount(true, Some(finding)).await; // a finding opens the panel itself
     page.settle(500).await;

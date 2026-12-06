@@ -99,6 +99,34 @@ pub(crate) fn one_hour_cache_is_cheaper(items: usize) -> bool {
     items >= 2
 }
 
+/// THE WARM RULE (#240): whether a submission sends its first cache-marked item in real time,
+/// and waits for the reply, before the rest are submitted.
+///
+/// A batch runs its items side by side, so items that start before the first has written the
+/// cache each write the shared prefix again, at the 1-hour write price. One call that has
+/// finished first turns every later item into a read. It needs a prefix to share, so:
+///
+/// * `batch_warm` off: never.
+/// * fewer than two marked items: never (nothing to share).
+/// * the batch asks for the 5-minute cache: the warm write would be a 5-minute one and is likely
+///   to have expired before the batch starts. Never.
+/// * `cache_unproven`: an earlier warm reply in this run reported no cache write and no cache
+///   read, so the prefix is under the model's minimum cacheable size and the marks do nothing;
+///   another warm call would only be a real-time call at full price. Never.
+pub(crate) fn should_warm_batch(
+    eff: crate::efficiency::EfficiencyConfig,
+    marked_items: usize,
+    cache_unproven: bool,
+    batch_ttl: CacheTtl,
+) -> bool {
+    eff.batch_warm && marked_items >= 2 && !cache_unproven && batch_ttl == CacheTtl::OneHour
+}
+
+/// True when a reply shows the cache did nothing: no tokens written and none read.
+pub(crate) fn reply_shows_no_caching(resp: &LlmResponse) -> bool {
+    resp.cache_creation_input_tokens == 0 && resp.cache_read_input_tokens == 0
+}
+
 /// The Message Batches calls the batch scan path makes. A seam so the path runs against a fake
 /// in tests; production implements it on the real [`Llm`].
 #[async_trait::async_trait]
@@ -242,6 +270,23 @@ pub(crate) struct BatchWork {
     pub ci: usize,
     pub bi: usize,
     pub req: LlmRequest,
+}
+
+/// Whether an error row that was NOT billed is a credit or billing refusal (the account or the
+/// credential was refused), and if so, stop the run now through run health. Both batch paths
+/// (the scan pass's [`submit_round`] and the stage runner) call this, so a credit row maps to
+/// the same class, the same stop reason and the same message in each. Waiting or sending again
+/// fixes neither, so a caller that gets `true` never resends the row in that attempt; nothing
+/// is recorded on the meter for it, because the provider did not bill it.
+pub(crate) fn stop_run_on_billing_row(meter: Option<&UsageMeter>, error: &str) -> bool {
+    use camerata_llm::failure::{classify_text, FailureClass};
+    if classify_text(error).0 != FailureClass::AuthOrBilling {
+        return false;
+    }
+    if let Some(m) = meter {
+        m.health().note_failure(FailureClass::AuthOrBilling, error);
+    }
+    true
 }
 
 /// Why one batch item has no reply, and whether sending it again is safe.
@@ -423,7 +468,7 @@ pub(crate) async fn submit_round(
                             .iter()
                             .map(|(path, _)| path.clone())
                             .collect(),
-                        class: camerata_llm::failure::FailureClass::SpendLimit,
+                        class: camerata_llm::failure::FailureClass::OutageStop,
                     });
                 }
             }
@@ -504,12 +549,30 @@ pub(crate) async fn submit_round(
                                 reprice(&mut billed);
                                 m.record_stage(Stage::ScanPass, &billed);
                             }
+                            // A credit or billing row (never billed) stops the run now, as in the
+                            // stage runner, and is neither resubmitted nor second-tried.
+                            // A row the batch never ran (canceled or expired first, nothing
+                            // billed) is sent only by a resume (the run folder resends it when
+                            // the same items are submitted again), never by this process: a
+                            // send now would be billed once now and once more by that resume.
+                            let unrun = camerata_llm::failure::is_unrun_batch_row(&error);
+                            let sendable =
+                                !refused && !unrun && !stop_run_on_billing_row(ctx.meter, &error);
+                            let error = if unrun {
+                                format!(
+                                    "the batch was {} before this item ran; nothing was billed, \
+                                     and a resume sends it",
+                                    error.trim()
+                                )
+                            } else {
+                                error
+                            };
                             out.results.insert(
                                 w.custom_id.clone(),
                                 Err(ItemFailure {
                                     reason: error,
-                                    resubmittable: !refused,
-                                    second_tryable: !refused,
+                                    resubmittable: sendable,
+                                    second_tryable: sendable,
                                 }),
                             );
                         }
@@ -539,7 +602,38 @@ pub(crate) async fn submit_round(
                 );
                 let error = disclosable_error(&format!("{:#}", failure.error));
                 let item = match &failure.batch_id {
-                    // Nothing was accepted, so nothing can be running: safe to send again.
+                    // The request may have reached the provider and been accepted with only the
+                    // reply lost (a time-out after sending, a dropped connection, a 5xx): the
+                    // batch may be running and billed. It is NOT sent again, which could bill the
+                    // same items twice outside the cap's sight.
+                    None if classify_pass_error(&failure.error) == FailureClass::Transport
+                        && !camerata_llm::failure::never_reached_provider(&failure.error) =>
+                    {
+                        if let Some(m) = ctx.meter {
+                            m.record_note(format!(
+                                "a batch of {} item(s) may have been accepted by the provider \
+                                 although its reply was lost ({error}); it was NOT sent again, \
+                                 since a second submission could bill the same items twice. \
+                                 Check the Anthropic console. Custom ids: {}.",
+                                sub.len(),
+                                sub.iter()
+                                    .map(|w| w.custom_id.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ));
+                        }
+                        ItemFailure {
+                            reason: format!(
+                                "the batch submission may have been accepted by the provider \
+                                 although its reply was lost ({error}); it was not sent again, \
+                                 so it cannot be billed twice"
+                            ),
+                            resubmittable: false,
+                            second_tryable: false,
+                        }
+                    }
+                    // Nothing was accepted (the request provably never reached the provider, or
+                    // the provider refused it), so nothing can be running: safe to send again.
                     None => ItemFailure {
                         reason: format!("batch submission failed ({error})"),
                         resubmittable: true,
@@ -591,9 +685,7 @@ pub(crate) fn note_batch_call<T>(meter: Option<&UsageMeter>, result: &anyhow::Re
     let Some(m) = meter else { return };
     match result {
         Ok(_) => m.health().note_success(),
-        Err(e) => m
-            .health()
-            .note_failure(classify_pass_error(e), &e.to_string()),
+        Err(e) => m.health().note_failed_error(e),
     }
 }
 

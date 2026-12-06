@@ -12,6 +12,7 @@ mod activity;
 mod conventions;
 mod joints;
 mod piece;
+mod plan;
 mod rating;
 #[cfg(test)]
 mod tests;
@@ -39,6 +40,7 @@ use crate::stage_telemetry::Stage;
 pub use activity::FinderActivity;
 use camerata_api_types::audit::RuleConvention;
 use piece::{PieceReport, Shared, StoredPiece};
+pub use plan::{piece_figures, PieceFigures};
 
 /// Settings of one finder run that are not on [`RunControls`].
 #[derive(Debug, Clone, PartialEq)]
@@ -266,6 +268,11 @@ fn refused_key(key: &str) -> String {
     format!("{key}#refused")
 }
 
+/// The marker of a piece that ended on a stop that repeats (see `piece::splits_on_resume`).
+fn split_key(key: &str) -> String {
+    format!("{key}#split")
+}
+
 /// Expand a planned piece against the stored lines of an earlier attempt: a finished piece is
 /// replayed, a refused piece is run in two halves (by path order), and anything else runs.
 /// The stored line of each refused piece that was split into halves goes to `split_parents`: its
@@ -275,6 +282,7 @@ fn expand(
     lines: &HashMap<String, AbsorbedLine>,
     out: &mut Vec<Work>,
     split_parents: &mut Vec<AbsorbedLine>,
+    halves: &mut HashSet<String>,
 ) {
     if let Some(line) = lines.get(&piece.key) {
         if let Ok(stored) = serde_json::from_str::<StoredPiece>(&line.text) {
@@ -287,6 +295,7 @@ fn expand(
             split_parents.push(line.clone());
             let mid = piece.files.len() / 2;
             for (suffix, files) in [("a", &piece.files[..mid]), ("b", &piece.files[mid..])] {
+                halves.insert(format!("{}/{suffix}", piece.key));
                 expand(
                     Piece {
                         key: format!("{}/{suffix}", piece.key),
@@ -296,12 +305,36 @@ fn expand(
                     lines,
                     out,
                     split_parents,
+                    halves,
                 );
             }
         } else {
             out.push(Work::RefusedFinal(piece, line.clone()));
         }
         return;
+    }
+    if let Some(line) = lines.get(&split_key(&piece.key)) {
+        if piece.files.len() >= 2 {
+            split_parents.push(line.clone());
+            let mid = piece.files.len() / 2;
+            for (suffix, files) in [("a", &piece.files[..mid]), ("b", &piece.files[mid..])] {
+                halves.insert(format!("{}/{suffix}", piece.key));
+                expand(
+                    Piece {
+                        key: format!("{}/{suffix}", piece.key),
+                        unit: piece.unit.clone(),
+                        files: files.to_vec(),
+                    },
+                    lines,
+                    out,
+                    split_parents,
+                    halves,
+                );
+            }
+            return;
+        }
+        // One file cannot be halved: it runs again whole and, if it ends the same way, stays a
+        // named failed part.
     }
     out.push(Work::Fresh(piece));
 }
@@ -457,7 +490,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             let limits = super::PieceLimits::for_piece_reading(
                 piece.files.len(),
                 read_pages,
-                piece::estimate_usd(lines),
+                piece::estimate_usd(&shared.options.model, lines),
             );
             let runs =
                 match piece::converse(shared, index, &piece, &room, &not_served, &list, &limits)
@@ -483,6 +516,9 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             if report.failures.is_empty() {
                 if let Some(m) = shared.meter {
                     let cost: f64 = report.usage.iter().filter_map(|u| u.cost_usd).sum();
+                    if shared.halves.contains(&piece.key) {
+                        m.half_finished();
+                    }
                     m.piece_finished(Some(cost), report.problems.len());
                 }
                 if let Ok(text) = serde_json::to_string(&StoredPiece {
@@ -499,6 +535,17 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                     for usage in &report.usage {
                         m.record_wasted(Stage::Finder, &piece::response_of(shared.options, usage));
                     }
+                }
+                if report.split_on_resume {
+                    store(
+                        shared,
+                        &checkpoint_line(
+                            shared.options,
+                            split_key(&piece.key),
+                            &report.usage,
+                            String::from("split"),
+                        ),
+                    );
                 }
                 if report.refused {
                     store(
@@ -710,8 +757,15 @@ pub async fn find_repo(
             .unwrap_or_default();
     let mut works: Vec<Work> = Vec::new();
     let mut split_parents: Vec<AbsorbedLine> = Vec::new();
+    let mut halves: HashSet<String> = HashSet::new();
     for p in planned {
-        expand(p, &stored_lines, &mut works, &mut split_parents);
+        expand(
+            p,
+            &stored_lines,
+            &mut works,
+            &mut split_parents,
+            &mut halves,
+        );
     }
     if let Some(m) = meter {
         for line in &split_parents {
@@ -727,6 +781,15 @@ pub async fn find_repo(
             .filter(|w| !matches!(w, Work::Fresh(_)))
             .count();
         m.begin_pieces(works.len(), held);
+        // The halves among the works, and the ones a stored attempt holds.
+        let is_half = |w: &Work| halves.contains(&w.piece().key);
+        m.begin_halves(
+            works.iter().filter(|w| is_half(w)).count(),
+            works
+                .iter()
+                .filter(|w| is_half(w) && !matches!(w, Work::Fresh(_)))
+                .count(),
+        );
     }
     let shared = Shared {
         agent,
@@ -737,6 +800,7 @@ pub async fn find_repo(
         options,
         meter,
         n_pieces: works.len(),
+        halves,
         activity: FINDER_ACTIVITY.try_with(Clone::clone).ok(),
     };
 
@@ -1239,6 +1303,25 @@ tokio::task_local! {
     static AGENT_OVERRIDE: std::sync::Arc<dyn PieceAgent>;
 }
 
+tokio::task_local! {
+    /// Set for a rerun of a saved run's deterministic stages (#588): the run's list of model
+    /// replies it needed and did not hold. While it is set no agent is ever built or asked.
+    static STORE_ONLY: crate::run_store::store_only::StoreOnlyMisses;
+}
+
+/// Run `fut` as a rerun's finder when `misses` is set: every piece is answered from the run's
+/// stored lines or is a miss, whatever agent the run would have built or a test handed in.
+/// Carried with the future like the finder's setup: never global.
+pub async fn with_optional_store_only<F: std::future::Future>(
+    misses: Option<crate::run_store::store_only::StoreOnlyMisses>,
+    fut: F,
+) -> F::Output {
+    match misses {
+        Some(m) => STORE_ONLY.scope(m, fut).await,
+        None => fut.await,
+    }
+}
+
 /// Run `fut` with `agent` standing in for the run's piece agent. The one test seam of the finder,
 /// carried with the future the way the run's checkpoint folder is
 /// ([`crate::checkpoint::with_run_checkpoints`]): never global, so two runs in one process cannot
@@ -1250,9 +1333,76 @@ pub async fn with_agent_override<F: std::future::Future>(
     AGENT_OVERRIDE.scope(agent, fut).await
 }
 
+/// The test agent standing in for the run's piece agent in the caller's task, if one does (see
+/// [`with_agent_override`]). A job that runs its audit in a task of its own reads it before the
+/// task starts and carries it there with [`with_carried_agent_override`]. Production never sets
+/// one, so this is `None` there.
+pub fn current_agent_override() -> Option<std::sync::Arc<dyn PieceAgent>> {
+    AGENT_OVERRIDE.try_with(std::sync::Arc::clone).ok()
+}
+
+/// Run `fut` with `agent` standing in for the run's piece agent when it is `Some` (the value
+/// [`current_agent_override`] read in the task that started the job), else as it is.
+pub async fn with_carried_agent_override<F: std::future::Future>(
+    agent: Option<std::sync::Arc<dyn PieceAgent>>,
+    fut: F,
+) -> F::Output {
+    match agent {
+        Some(agent) => with_agent_override(agent, fut).await,
+        None => fut.await,
+    }
+}
+
 /// Whether a test agent stands in for the run's piece agent (see [`with_agent_override`]).
 pub fn agent_override_is_set() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        if AGENT_FACTORY_OVERRIDE.try_with(|_| ()).is_ok() {
+            return true;
+        }
+    }
     AGENT_OVERRIDE.try_with(|_| ()).is_ok()
+}
+
+/// Builds a test agent from the run's shared meter (`test-support` only).
+#[cfg(any(test, feature = "test-support"))]
+pub type AgentFactoryOverride = std::sync::Arc<
+    dyn Fn(std::sync::Arc<UsageMeter>) -> std::sync::Arc<dyn PieceAgent> + Send + Sync,
+>;
+
+#[cfg(any(test, feature = "test-support"))]
+tokio::task_local! {
+    static AGENT_FACTORY_OVERRIDE: AgentFactoryOverride;
+}
+
+/// Run `fut` with a test agent that is built, once for each repository, from the run's own
+/// shared meter: the seam that lets a test put the real API transport over a scripted wire, with
+/// every turn counted on the run's meter. Carried with the future like [`with_agent_override`].
+#[cfg(any(test, feature = "test-support"))]
+pub async fn with_agent_factory_override<F: std::future::Future>(
+    factory: AgentFactoryOverride,
+    fut: F,
+) -> F::Output {
+    AGENT_FACTORY_OVERRIDE.scope(factory, fut).await
+}
+
+/// The agent factory override in scope here, if any (`test-support` only): a job the app spawns
+/// carries it into its own task, the way the app's other test seams are carried.
+#[cfg(any(test, feature = "test-support"))]
+pub fn agent_factory_override_in_scope() -> Option<AgentFactoryOverride> {
+    AGENT_FACTORY_OVERRIDE.try_with(std::sync::Arc::clone).ok()
+}
+
+/// Run `fut` under `factory` when there is one (`test-support` only).
+#[cfg(any(test, feature = "test-support"))]
+pub async fn with_optional_agent_factory_override<F: std::future::Future>(
+    factory: Option<AgentFactoryOverride>,
+    fut: F,
+) -> F::Output {
+    match factory {
+        Some(f) => AGENT_FACTORY_OVERRIDE.scope(f, fut).await,
+        None => fut.await,
+    }
 }
 
 pub use super::cli_agent::EngagementKind;
@@ -1475,6 +1625,30 @@ pub(crate) async fn find_repo_for_run_with(
     };
     let empty = camerata_rules::RuleSet::default();
     let corpus = corpus.unwrap_or(&empty);
+    // A rerun of the deterministic stages never asks a model (#588): whatever agent would have
+    // been built or handed in, the pieces are answered from the run's stored lines or they are a
+    // miss. Decided before anything else, so no seam below can reach a real or scripted agent.
+    // A rerun that lost its store-only twin refuses; it never falls through to a real agent.
+    if STORE_ONLY.try_with(|_| ()).is_err() && crate::checkpoint::in_rerun_scope() {
+        anyhow::bail!(
+            "this is a rerun of the deterministic stages and no store-only finder is in place, \
+             so no agent is built and nothing was sent"
+        );
+    }
+    if let Ok(misses) = STORE_ONLY.try_with(Clone::clone) {
+        let agent = crate::run_store::store_only::StoreOnlyAgent::new(misses.clone());
+        return find_repo(
+            &agent,
+            repo,
+            files,
+            selected,
+            corpus,
+            controls,
+            &options,
+            meter.map(|m| &**m),
+        )
+        .await;
+    }
     if let Ok(agent) = AGENT_OVERRIDE.try_with(std::sync::Arc::clone) {
         return find_repo(
             &*agent,
@@ -1487,6 +1661,27 @@ pub(crate) async fn find_repo_for_run_with(
             meter.map(|m| &**m),
         )
         .await;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        if let Ok(factory) = AGENT_FACTORY_OVERRIDE.try_with(std::sync::Arc::clone) {
+            let shared_meter = meter.map_or_else(
+                || std::sync::Arc::new(UsageMeter::with_controls(controls.clone())),
+                std::sync::Arc::clone,
+            );
+            let agent = factory(shared_meter);
+            return find_repo(
+                &*agent,
+                repo,
+                files,
+                selected,
+                corpus,
+                controls,
+                &options,
+                meter.map(|m| &**m),
+            )
+            .await;
+        }
     }
     let setup = FINDER_SETUP.try_with(std::sync::Arc::clone).ok();
     let llm_key = llm

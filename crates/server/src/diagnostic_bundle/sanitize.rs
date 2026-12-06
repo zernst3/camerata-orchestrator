@@ -130,6 +130,7 @@ pub const ADMITTED_EXTENSIONS: &[&str] = &[
 /// workspace.
 pub const CAMERATA_CRATES: &[&str] = &[
     "agent",
+    "ai-detect",
     "api-types",
     "app-core",
     "camerata-check",
@@ -141,6 +142,7 @@ pub const CAMERATA_CRATES: &[&str] = &[
     "fleet",
     "gateway",
     "intake",
+    "key-reader",
     "linter-registry",
     "liveness",
     "llm",

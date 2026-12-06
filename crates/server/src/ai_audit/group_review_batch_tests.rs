@@ -25,7 +25,7 @@ const MODEL: &str = "claude-fable-5-1";
 const INPUT_TOKENS: u64 = 2_000;
 const OUTPUT_TOKENS: u64 = 300;
 const CACHE_READ_TOKENS: u64 = 1_500;
-const CREDIT_ERROR: &str =
+pub(super) const CREDIT_ERROR: &str =
     "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing.";
 
 // ── Fixtures ───────────────────────────────────────────────────────────────────────────────
@@ -51,7 +51,7 @@ fn site(rule: &str, i: usize) -> Finding {
 }
 
 /// A report holding `n` sites of each `(rule, n)`; one rule group per rule.
-fn report_of(rules: &[(&str, usize)]) -> ScanReport {
+pub(super) fn report_of(rules: &[(&str, usize)]) -> ScanReport {
     let mut report = ScanReport::gated(&["acme/app".to_string()]);
     report.gated = false;
     report.code_lines = 40_000;
@@ -160,7 +160,7 @@ impl LlmPort for Realtime {
 
 /// A fake Message Batches API that answers each item with the stand-in group review reply (or an
 /// error row).
-struct FakeBatch {
+pub(super) struct FakeBatch {
     realtime: Realtime,
     /// Per accepted batch (`msgbatch_<n>`): `(custom id, the reply the item gets)`.
     batches: Mutex<Vec<Vec<(String, String)>>>,
@@ -177,7 +177,7 @@ struct FakeBatch {
 }
 
 impl FakeBatch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             realtime: Realtime::new(),
             batches: Mutex::new(Vec::new()),
@@ -193,11 +193,11 @@ impl FakeBatch {
         self.hang = true;
         self
     }
-    fn erroring(mut self, text: &str) -> Self {
+    pub(super) fn erroring(mut self, text: &str) -> Self {
         self.error_rows = Some(text.to_string());
         self
     }
-    fn batch_count(&self) -> usize {
+    pub(super) fn batch_count(&self) -> usize {
         self.batches.lock().unwrap().len()
     }
     fn items_sent(&self) -> usize {
@@ -281,11 +281,11 @@ impl BatchApi for FakeBatch {
     }
 }
 
-fn seam(api: &Arc<FakeBatch>) -> BatchSeam {
+pub(super) fn seam(api: &Arc<FakeBatch>) -> BatchSeam {
     BatchSeam::new(api.clone() as Arc<dyn BatchApi>)
 }
 
-async fn run(
+pub(super) async fn run(
     report: &mut ScanReport,
     llm: &dyn LlmPort,
     batch: bool,
@@ -306,11 +306,15 @@ async fn group_review_in_batch_mode_submits_through_the_batch_runner() {
     assert_eq!(outcome.rules_reviewed, 2, "{outcome:?}");
     assert_eq!(outcome.rules_failed, 0);
     assert!(api.batch_count() >= 1, "the calls went out as a batch");
-    assert_eq!(api.items_sent(), 2, "one item per rule group");
+    assert_eq!(
+        api.items_sent(),
+        1,
+        "one item per rule group, less the first, which warmed the cached prefix in real time"
+    );
     assert_eq!(
         api.realtime.asked().len(),
-        0,
-        "and nothing was sent in real time"
+        1,
+        "and that one warm call is all that was sent in real time"
     );
 }
 
@@ -376,8 +380,8 @@ async fn the_stage_entry_batches_on_the_api_backend_when_the_run_is_a_batch_run(
     )
     .await
     .expect("it ran");
-    assert_eq!(api.items_sent(), 2);
-    assert_eq!(api.realtime.asked().len(), 0);
+    assert_eq!(api.items_sent(), 1, "the other group went as the warm call");
+    assert_eq!(api.realtime.asked().len(), 1);
 }
 
 // ── 2. The shared prefix is one cached block ───────────────────────────────────────────────
@@ -423,8 +427,11 @@ async fn the_batch_item_carries_the_cached_prefix_as_its_own_block() {
     let llm = seam(&api);
     run(&mut report, &llm, true, None).await;
     let items = api.items.lock().unwrap().clone();
-    assert_eq!(items.len(), 2);
-    let mut firsts = Vec::new();
+    assert_eq!(items.len(), 1, "the other group was the warm call");
+    // The warm call's cached prefix is the one the batch item carries.
+    let warm = api.realtime.asked();
+    assert_eq!(warm.len(), 1);
+    let mut firsts = vec![warm[0].prompt[..warm[0].cache_breakpoints[0]].to_string()];
     for item in &items {
         let content = serde_json::to_value(&item.params.messages[0].content).unwrap();
         let blocks = content.as_array().expect("cached content is blocks");
@@ -464,7 +471,7 @@ async fn a_resumed_run_with_a_submitted_group_review_batch_fetches_it_and_resubm
     }
     assert_eq!(first.batch_count(), 1, "the batch was submitted once");
     let in_flight = first.batches.lock().unwrap()[0].clone();
-    assert_eq!(in_flight.len(), 2);
+    assert_eq!(in_flight.len(), 1, "the other group went as the warm call");
 
     // Second process: a fresh API that knows the batch the first one left running, and the same
     // checkpoint.
@@ -536,11 +543,12 @@ async fn the_meter_charges_batched_group_review_at_the_batch_and_cache_prices() 
     let realtime = usage_cost_usd(MODEL, &usage, PriceBasis::realtime()).expect("priced");
     assert!(batch < realtime, "the batch price is the discounted one");
 
+    // One item at the batch price, and the warm call at the real-time stub's own price.
     let snap = meter.snapshot();
     assert_eq!(snap.calls, 2);
     assert!(
-        (snap.cost_usd - 2.0 * batch).abs() < 1e-6,
-        "two items at the batch price {batch}: {}",
+        (snap.cost_usd - (batch + 0.01)).abs() < 1e-6,
+        "one item at the batch price {batch} plus the 0.01 warm call: {}",
         snap.cost_usd
     );
     assert_eq!(snap.cache_read_input_tokens, 2 * CACHE_READ_TOKENS);
@@ -591,8 +599,11 @@ async fn a_credit_error_on_a_batch_row_stops_the_run_and_is_not_resent() {
     );
     let trigger = meter.health().trigger().expect("a trigger");
     assert_eq!(trigger.class, FailureClass::AuthOrBilling);
-    assert_eq!(outcome.rules_reviewed, 0);
-    assert_eq!(outcome.rules_failed, 2);
+    assert_eq!(
+        outcome.rules_reviewed, 1,
+        "the warm call's reply was absorbed"
+    );
+    assert_eq!(outcome.rules_failed, 1);
     let classes: Vec<FailureClass> = report.failed_passes.iter().map(|f| f.class).collect();
     assert!(
         classes.contains(&FailureClass::AuthOrBilling),
@@ -736,7 +747,11 @@ async fn a_group_that_gained_a_row_since_the_stop_is_asked_again_and_the_others_
     )
     .await;
     assert_eq!(outcome.rules_reviewed, 2);
-    assert_eq!(first.items_sent(), 2);
+    assert_eq!(
+        first.items_sent(),
+        1,
+        "the other group went as the warm call"
+    );
 
     // The resume reads a report where the SQL group has one more row.
     let second = Arc::new(FakeBatch::new());
@@ -772,4 +787,247 @@ fn the_estimate_is_the_batch_price_when_the_stage_runs_batched() {
         (batched - full * crate::llm::BATCH_MULT).abs() < 1e-9,
         "{batched} vs {full}"
     );
+}
+
+// ── A credit stop during the rule summaries keeps its class and resumes ─────────────────────
+
+/// Answers every call with the stand-in reply, except that, while `stop` is set, a rule-level
+/// summary call fails with a credit error. Keeps who it was asked.
+struct CreditStopsSummaries {
+    stop: std::sync::atomic::AtomicBool,
+    chunks_asked: AtomicUsize,
+    summaries_asked: AtomicUsize,
+}
+
+impl CreditStopsSummaries {
+    fn new(stop: bool) -> Self {
+        Self {
+            stop: std::sync::atomic::AtomicBool::new(stop),
+            chunks_asked: AtomicUsize::new(0),
+            summaries_asked: AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl LlmPort for CreditStopsSummaries {
+    async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        let is_summary = req
+            .system
+            .as_deref()
+            .is_some_and(|s| s.starts_with(&rule_summary_system_prompt()));
+        if !is_summary {
+            self.chunks_asked.fetch_add(1, Ordering::SeqCst);
+        } else {
+            self.summaries_asked.fetch_add(1, Ordering::SeqCst);
+            if self.stop.load(Ordering::SeqCst) {
+                return Err(anyhow::Error::new(
+                    camerata_llm::failure::LlmCallFailure::new(
+                        FailureClass::AuthOrBilling,
+                        CREDIT_ERROR,
+                    ),
+                ));
+            }
+        }
+        let text = reply_for(req.system.as_deref(), &req.prompt);
+        let mut r = response(&text);
+        r.backend = "stub".to_string();
+        r.cost_usd = Some(0.01);
+        Ok(r)
+    }
+    async fn complete_streaming(
+        &self,
+        req: LlmRequest,
+        on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    ) -> anyhow::Result<LlmResponse> {
+        let resp = self.complete(req).await?;
+        on_delta(&resp.text);
+        Ok(resp)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_credit_stop_during_the_rule_summaries_keeps_its_class_and_a_resume_asks_only_them() {
+    let dir = tempfile::tempdir().unwrap();
+    // One rule group over a chunk's size: two chunk calls and one rule-level summary call.
+    let sites = MAX_CHUNK_MEMBERS + 20;
+
+    // First process: the chunks are read, the summary call is refused for credit.
+    let first = CreditStopsSummaries::new(true);
+    let mut report = report_of(&[(SQL, sites)]);
+    let meter = UsageMeter::default();
+    checkpoint::with_run_checkpoints(
+        Some(dir.path().to_path_buf()),
+        run(&mut report, &first, false, Some(&meter)),
+    )
+    .await;
+    let summary_failures: Vec<_> = report
+        .failed_passes
+        .iter()
+        .filter(|f| f.reason.contains("rule-level summary"))
+        .collect();
+    assert_eq!(summary_failures.len(), 1, "{:?}", report.failed_passes);
+    assert_eq!(
+        summary_failures[0].class,
+        FailureClass::AuthOrBilling,
+        "a credit stop keeps its class"
+    );
+    assert_eq!(first.chunks_asked.load(Ordering::SeqCst), 2);
+
+    // Second process, credit restored: only the failed summary is asked, and every summary is
+    // there when it ends.
+    let second = CreditStopsSummaries::new(false);
+    let mut report = report_of(&[(SQL, sites)]);
+    let outcome = checkpoint::with_run_checkpoints(
+        Some(dir.path().to_path_buf()),
+        run(&mut report, &second, false, None),
+    )
+    .await;
+    assert_eq!(
+        second.chunks_asked.load(Ordering::SeqCst),
+        0,
+        "no chunk was read again"
+    );
+    assert_eq!(second.summaries_asked.load(Ordering::SeqCst), 1);
+    assert!(
+        report.failed_passes.is_empty(),
+        "{:?}",
+        report.failed_passes
+    );
+    assert_eq!(outcome.rules_reviewed, 1, "{outcome:?}");
+    assert_eq!(outcome.rules_failed, 0);
+}
+
+// ── 4. A batch over a partial repo set (#582) ───────────────────────────────────────────────
+
+/// A report over `repos`, with `n` sites of each rule in every repo.
+fn report_over(repos: &[&str], rules: &[(&str, usize)]) -> ScanReport {
+    let names: Vec<String> = repos.iter().map(|r| (*r).to_string()).collect();
+    let mut report = ScanReport::gated(&names);
+    report.gated = false;
+    report.code_lines = 40_000;
+    for repo in repos {
+        for (rule, n) in rules {
+            for i in 0..*n {
+                let mut f = site(rule, i);
+                f.repo = (*repo).to_string();
+                report.findings.push(f);
+            }
+        }
+    }
+    report.assign_site_keys();
+    report
+}
+
+/// The first process: a group review batch over `repos` is submitted and the process is killed
+/// while it waits. Returns the batch it left running.
+async fn killed_while_a_batch_waits(
+    dir: &std::path::Path,
+    repos: &[&str],
+) -> Vec<(String, String)> {
+    let first = Arc::new(FakeBatch::new().hanging());
+    let first_llm = seam(&first);
+    let mut report = report_over(repos, &[(SQL, 3), (SECRETS, 2)]);
+    let run_future = checkpoint::with_run_checkpoints(
+        Some(dir.to_path_buf()),
+        run(&mut report, &first_llm, true, None),
+    );
+    let killed = async {
+        while first.polls_on_hung.load(Ordering::SeqCst) < 3 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    };
+    tokio::select! {
+        _ = run_future => panic!("the first process was meant to be killed while a batch waited"),
+        () = killed => {}
+    }
+    let in_flight = first.batches.lock().unwrap()[0].clone();
+    assert!(!in_flight.is_empty());
+    in_flight
+}
+
+/// #582 part 3: a group review batch computed over a PARTIAL repo set (an older build reviewed
+/// while a repo was still unfinished) is never absorbed into the review of the whole set. Each
+/// group is asked again over every repo's rows.
+#[tokio::test(start_paused = true)]
+async fn a_group_review_batch_over_a_partial_repo_set_is_never_absorbed() {
+    let dir = tempfile::tempdir().unwrap();
+    let in_flight = killed_while_a_batch_waits(dir.path(), &["acme/app"]).await;
+
+    // The resume: every repo has finished, and the provider still holds the partial batch.
+    let second = Arc::new(FakeBatch::new());
+    second
+        .known
+        .lock()
+        .unwrap()
+        .insert("msgbatch_0".to_string(), in_flight);
+    second.batches.lock().unwrap().push(Vec::new());
+    let second_llm = seam(&second);
+    let mut report = report_over(&["acme/app", "acme/web"], &[(SQL, 3), (SECRETS, 2)]);
+    let outcome = checkpoint::with_run_checkpoints(
+        Some(dir.path().to_path_buf()),
+        run(&mut report, &second_llm, true, None),
+    )
+    .await;
+    assert_eq!(outcome.rules_reviewed, 2, "{outcome:?}");
+    assert!(
+        second
+            .fetched
+            .lock()
+            .unwrap()
+            .contains(&"msgbatch_0".to_string()),
+        "the partial batch was fetched by id"
+    );
+    // Both groups were asked again, over both repos' rows.
+    let asked_prompts: Vec<String> = second
+        .realtime
+        .asked()
+        .iter()
+        .map(|r| r.prompt.clone())
+        .chain(second.items.lock().unwrap().iter().map(item_prompt))
+        .collect();
+    assert_eq!(
+        asked_prompts.len(),
+        2,
+        "a group was absorbed from the partial batch instead of asked again: {asked_prompts:#?}"
+    );
+    for prompt in &asked_prompts {
+        assert!(prompt.contains("acme/web"), "{prompt}");
+    }
+}
+
+/// #582 part 4: the partial batch's rows are not used, but they were paid for: their cost is in
+/// the run's usage, so it counts toward the spend limit.
+#[tokio::test(start_paused = true)]
+async fn a_group_review_batch_that_is_not_absorbed_is_still_metered() {
+    let dir = tempfile::tempdir().unwrap();
+    let in_flight = killed_while_a_batch_waits(dir.path(), &["acme/app"]).await;
+    let stale_rows = in_flight.len() as u64;
+
+    let second = Arc::new(FakeBatch::new());
+    second
+        .known
+        .lock()
+        .unwrap()
+        .insert("msgbatch_0".to_string(), in_flight);
+    second.batches.lock().unwrap().push(Vec::new());
+    let second_llm = seam(&second);
+    let meter = UsageMeter::default();
+    let mut report = report_over(&["acme/app", "acme/web"], &[(SQL, 3), (SECRETS, 2)]);
+    checkpoint::with_run_checkpoints(
+        Some(dir.path().to_path_buf()),
+        run(&mut report, &second_llm, true, Some(&meter)),
+    )
+    .await;
+    let asked = (second.realtime.asked().len() + second.items_sent()) as u64;
+    let usage = meter.snapshot();
+    assert_eq!(
+        usage.calls,
+        asked + stale_rows,
+        "the stale batch's rows are not in the ledger: {usage:?}"
+    );
+    assert!(usage.cost_usd > 0.0);
 }

@@ -772,3 +772,62 @@ async fn a_duplicate_check_batch_submitted_before_a_stop_is_fetched_by_a_real_ti
     );
     assert!(hinted(&r, "src/c.rs"), "its answers were applied");
 }
+
+/// #582: the check reads pairs across every repo's rows, so over a run that is not complete (here
+/// a part failed after its retries, no outage) it does not start and sends nothing.
+#[tokio::test]
+async fn the_check_does_not_start_on_an_incomplete_run() {
+    let mut r = report();
+    r.failed_passes.push(crate::ai_audit::FailedPass {
+        repo: "acme/app".to_string(),
+        pass: "fix-specific generation".to_string(),
+        reason: "the fix text did not finish".to_string(),
+        files_not_reviewed: 0,
+        class: crate::ai_audit::FailureClass::Content,
+        files: Vec::new(),
+        attempts: Vec::new(),
+        scope_note: false,
+    });
+    let llm = Script::new(c_same_d_different);
+    run(&mut r, &llm).await;
+    assert_eq!(llm.calls(), 0, "the check started on an incomplete run");
+    assert!(!any_hint(&r));
+    assert!(
+        r.ledger
+            .runner_notes()
+            .iter()
+            .any(|n| n.contains("possible-duplicate check: not started")),
+        "{:?}",
+        r.ledger.runner_notes()
+    );
+}
+
+/// #584: a run saved before the client report's model stage record existed, whose duplicate check
+/// a newer build runs: the report names the check's model instead of "model not recorded", and
+/// the run's other stages stay as the older run's.
+#[tokio::test]
+async fn the_duplicate_check_of_an_older_run_names_its_model_in_the_client_report() {
+    let mut r = report();
+    r.provenance.audit_model = Some("acme-old-scan-model".to_string());
+    assert!(r.ledger.model_stages().is_none(), "the older format");
+    let llm = Script::new(c_same_d_different);
+    let mut controls = RunControls::default();
+    controls.review.dup_check_model = "acme-dup-model".to_string();
+    check_possible_duplicates(&mut r, &llm, &controls, false, false, None, None).await;
+    let record = r.ledger.model_stages().expect("the check is recorded");
+    assert!(record.partial);
+    let listed = crate::report_export::model_stages(&r);
+    let lines: Vec<&str> = listed.stages.iter().map(|s| s.line.as_str()).collect();
+    assert!(
+        lines.contains(&"Duplicate check: acme-dup-model, default reasoning effort, live."),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"Finder: acme-old-scan-model, effort not recorded."),
+        "{lines:?}"
+    );
+    assert_eq!(
+        listed.note.as_deref(),
+        Some(crate::report_export::model_stages::OLDER_RUN_NOTE)
+    );
+}

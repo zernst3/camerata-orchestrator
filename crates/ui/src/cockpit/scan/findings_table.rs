@@ -295,7 +295,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
     /// are two of its doors (the `O` key and the modal's button are the others).
     #[props(default)]
     on_open_code: Callback<()>,
-    /// Open the STACKED GROUP VIEW on the focused finding's rule group (`B`): every row of the
+    /// Open the STACKED GROUP VIEW on the focused finding's rule (`B`): every row of the
     /// group as a card, to decide the same fix in many places from one screen.
     #[props(default)]
     on_open_stack: Callback<()>,
@@ -366,7 +366,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                     if r.stackable {
                         button {
                             class: "btn-edit-sm pane-stack",
-                            title: "Show every row of this rule group as a card with its code, to decide the same fix in many places at once (B).",
+                            title: "Show every row of this rule as a card with its code, to decide the same fix in many places at once (B).",
                             onclick: move |_| on_open_stack.call(()),
                             "Stack"
                         }
@@ -1136,9 +1136,9 @@ pub(in crate::cockpit) fn FindingsTable(
     let pane_context: Option<PaneContext> =
         super::pane_context::use_pane_context(focused_target, project_id.clone());
 
-    // THE REVIEW TIMER's "opened a group": the rule group the cursor is in (INTERNAL, step 7a).
+    // THE REVIEW TIMER's "opened a group": the rule the cursor is in (INTERNAL, step 7a).
     // A memo, so the effect below runs when the GROUP changes and not on every move within it.
-    // Keyed on the rule group (repo and rule id), which does not change when the Queue is re-cut.
+    // Keyed on the rule (repo and rule id), which does not change when the Queue is re-cut.
     let focused_group = use_memo({
         let id_map = id_map.clone();
         let key_to_row_id = key_to_row_id.clone();
@@ -1219,8 +1219,12 @@ pub(in crate::cockpit) fn FindingsTable(
     // (which is what advances the cursor, and what makes a bulk decision shrink the table), and
     // where each came from is remembered so ONE undo puts all of them back on screen, not merely
     // in the map.
-    let apply_rows = use_callback(
-        move |(rows, state, reason): (Vec<FindingView>, TriageState, String)| -> bool {
+    // `group` is true for every door that decides rows the reviewer has not each opened (the
+    // toolbar, the group bars, the stacked view) and false for the focused row. A group action
+    // reads the release gate first: it leaves every row the gate lists as needing a decision of
+    // its own, and with no gate read it decides nothing (#615).
+    let apply_rows_for = use_callback(
+        move |(rows, state, reason, group): (Vec<FindingView>, TriageState, String, bool)| -> bool {
             // Every caller checks for an empty set first and says something suitable ("nothing
             // is checked", "no row is focused"), because only the caller knows what happened.
             // An empty set arriving here is therefore a bug in a new caller. In release it is
@@ -1235,7 +1239,71 @@ pub(in crate::cockpit) fn FindingsTable(
                 dispositions: dispositions.peek().clone(),
                 triage_view,
             };
-            let Some(entry) = model.dispose_with_undo(&rows, state, &reason, now) else {
+            // The rows the release gate says need a decision of their own, as the server lists
+            // them (export-time severity bounds included, decided or not), plus the rows it holds
+            // for a missing decision on a critical or unsure row.
+            let mut needs_decision = std::collections::HashSet::new();
+            if group {
+                let gate_read = held_ctx.is_some_and(|h| *h.loaded.peek());
+                let Some(h) = held_ctx.filter(|_| gate_read) else {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        "The release gate has not been read, so this group decision cannot tell \
+                         which findings need a decision of their own. Nothing was decided. Wait \
+                         for the export panel to load, then try again.",
+                    );
+                    return false;
+                };
+                let gate = h.gate.peek();
+                // A gate read on a rule corpus that did not read in full may lack the rows a rule
+                // raises to critical at export: the action waits rather than writing on them.
+                if let Some(problem) = gate.corpus_problem.clone() {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        format!(
+                            "{problem} Nothing was decided. Restore the rule corpus, then try \
+                             again."
+                        ),
+                    );
+                    return false;
+                }
+                needs_decision.extend(gate.needs_own_decision.iter().cloned());
+                needs_decision.extend(
+                    gate.held
+                        .iter()
+                        .filter(|r| {
+                            matches!(
+                                r.reason,
+                                camerata_api_types::review_view::HoldReason::CriticalWithoutDecision
+                                    | camerata_api_types::review_view::HoldReason::UnsureWithoutDecision
+                            )
+                        })
+                        .map(|r| r.key.clone()),
+                );
+                if rows
+                    .iter()
+                    .all(|f| camerata_ui_core::triage::group_keeps_out(f, &needs_decision))
+                {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Warning,
+                        "Each of these findings needs a decision of its own (it is critical or \
+                         marked unsure). Open one and decide it, or decide its Fix. Nothing was \
+                         decided.",
+                    );
+                    return false;
+                }
+            }
+            let Some(entry) = model.dispose_with_undo_excluding(
+                &rows,
+                state,
+                &reason,
+                now,
+                &needs_decision,
+                group,
+            ) else {
                 // The required-reason invariant (or an empty row set). The same wording as
                 // every other refusal, and it names the count.
                 crate::toast::push_toast(
@@ -1245,6 +1313,14 @@ pub(in crate::cockpit) fn FindingsTable(
                 );
                 return false;
             };
+            // Only the rows that were written: a row the action left out stays in the table and
+            // is not logged as reviewed.
+            let written: std::collections::HashSet<String> =
+                entry.decided_keys().map(str::to_string).collect();
+            let rows: Vec<FindingView> = rows
+                .into_iter()
+                .filter(|f| written.contains(&finding_key(f)))
+                .collect();
             dispositions.set(model.dispositions);
             // The review timer observes the decision (INTERNAL, step 7a): the row is now
             // "reviewed by the operator, at this time, after this much active time".
@@ -1299,6 +1375,12 @@ pub(in crate::cockpit) fn FindingsTable(
             true
         },
     );
+    // The group door: every caller but the focused row. One name, so a new door is a group door.
+    let apply_rows = Callback::new(
+        move |(rows, state, reason): (Vec<FindingView>, TriageState, String)| {
+            apply_rows_for.call((rows, state, reason, true))
+        },
+    );
     // APPLY one disposition to the focused row. A single closure for every entry point of the
     // pane and the viewer, over the one write path above.
     //
@@ -1315,7 +1397,7 @@ pub(in crate::cockpit) fn FindingsTable(
         let Some(f) = focused_for_apply.clone() else {
             return false;
         };
-        if !apply_rows.call((vec![f], state, reason)) {
+        if !apply_rows_for.call((vec![f], state, reason, false)) {
             return false;
         }
         prompt.set(None);
@@ -1587,7 +1669,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // ── THE STACKED GROUP VIEW's doors and link (work order B.2) ───────────────────────────
     //
     // Two doors, one function: the pane's `B` and the bulk bar's "Review all N stacked" button
-    // both ask for a rule group by its header line. The rows are every row of that group in
+    // both ask for a rule by its header line. The rows are every row of that group in
     // THIS table, in the table's current order preset; the stack takes them as a snapshot, so a
     // card stays on screen after its row has been decided and has left the table.
     let open_stack = use_callback({
@@ -1948,6 +2030,15 @@ pub(in crate::cockpit) fn FindingsTable(
                 }) as RowCellRenderer<FindingView>,
             );
         }
+        // #454: "Ask about this finding" on every row of every triage table. The button writes the
+        // chat's ask signal; it reads no state of the table, so the renderer captures nothing.
+        m.insert(
+            ASK_COLUMN,
+            std::sync::Arc::new(move |f: &FindingView, _val: &CellValue| {
+                let target = crate::cockpit::ask::AskTarget::of_finding(f);
+                rsx! { crate::cockpit::ask::AskButton { target } }
+            }) as RowCellRenderer<FindingView>,
+        );
         // REMOVED (design §9.3): the "Needs review" cell renderer — an orange chip followed by
         // the model's hedging SENTENCE, inline, at 300px, on every row that had one. It was
         // the only renderer in the Queue that drew prose it had recovered with a regex. The
@@ -2234,7 +2325,7 @@ pub(in crate::cockpit) fn FindingsTable(
             filter_enabled: true,
             selection_enabled: true,
             resize_enabled: true,
-            // Grouped by RULE GROUP -> file; the wrapper collapses every group on mount so a
+            // Grouped by RULE -> file; the wrapper collapses every group on mount so a
             // long audit opens collapsed and the architect drills in deliberately.
             //
             // The outer key is `RULE_GROUP_COLUMN`, not the visible "type" column, because the
@@ -2418,6 +2509,7 @@ fn HeldGalleryPage(props: HeldGalleryProps) -> Element {
             filter: Signal::new(props.filter_on),
             show_requests: Signal::new(0),
             table_keys: Signal::new(None),
+            loaded: Signal::new(true),
         }
     });
     rsx! {

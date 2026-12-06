@@ -764,7 +764,7 @@ impl Correction {
             CorrectionKind::Deescalate => {
                 "Take it out of the queue: you did not need to see this row"
             }
-            CorrectionKind::Subgroup => "Move it to another sub-group",
+            CorrectionKind::Subgroup => "Move it to another rule group",
             CorrectionKind::Text => "Edit its wording",
             CorrectionKind::Summary => "Edit the group summary",
             CorrectionKind::Restore => "Put it back into review",
@@ -799,7 +799,7 @@ pub fn field_label(field: EditField) -> &'static str {
         EditField::Detail => "Detail",
         EditField::Fix => "Fix",
         EditField::Severity => "Severity",
-        EditField::Subgroup => "Sub-group",
+        EditField::Subgroup => "Rule group",
         EditField::Summary => "Summary",
         EditField::WhyBusiness => "Why it matters to the business",
         EditField::WhyTechnical => "Why it matters technically",
@@ -837,6 +837,7 @@ pub fn correction_request(
     };
     let decision = |state: DecisionState, needed_me: Option<bool>, reason: &str| {
         CorrectionRequest::Decision(NewDecisionReq {
+            ruling_scope: None,
             scope: Scope::Site,
             key: key.to_string(),
             state,
@@ -914,12 +915,12 @@ pub fn correction_request(
         }
         CorrectionKind::Subgroup => {
             if value.is_empty() {
-                return Err("Name the sub-group to move this row to.".to_string());
+                return Err("Name the rule group to move this row to.".to_string());
             }
             if value == card.placement.subgroup_label {
-                return Err("The row is already in that sub-group.".to_string());
+                return Err("The row is already in that rule group.".to_string());
             }
-            need_reason("move this row to another sub-group")?;
+            need_reason("move this row to another rule group")?;
             Ok(edit(EditField::Subgroup, value, key))
         }
         CorrectionKind::Text => {
@@ -940,7 +941,7 @@ pub fn correction_request(
         }
         CorrectionKind::Summary => {
             let Some(node) = card.placement.node_path.last() else {
-                return Err("This row has no sub-group whose summary can be edited.".to_string());
+                return Err("This row has no rule group whose summary can be edited.".to_string());
             };
             if value.is_empty() {
                 return Err("The summary cannot be empty.".to_string());

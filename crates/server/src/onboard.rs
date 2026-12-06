@@ -27,20 +27,27 @@ pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
 pub mod patterns_matrix;
+pub mod placeholder_paths;
 pub mod propose;
 pub(crate) mod redact;
 pub mod report;
 pub mod scope;
+pub mod secret_only;
 pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
+
+#[cfg(test)]
+mod git_reads_tests;
 
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
 pub use architectural::{arch_violation_to_finding, audit_architectural, ARCH_PREVIEW_TOOL};
 pub use audit::{audit_content, audit_files};
 pub use files::{read_local_repo_files, ExtractedRepo};
 pub use greenfield::{scaffold_greenfield_blocking, GreenfieldResult};
-pub use propose::{detect_stack, propose_corpus_rules, propose_rules};
+pub use propose::{
+    detect_stack, detect_stack_with_ai_manifests, propose_corpus_rules, propose_rules,
+};
 #[allow(unused_imports)]
 pub(crate) use report::csv_escape;
 pub use report::{
@@ -95,6 +102,22 @@ pub const AUDIT_RULES: &[&str] = &[
     "SEC-NO-DISABLED-TLS-1",
     "SEC-NO-UNSAFE-DESERIALIZATION-1",
 ];
+
+/// Whether `f` is a failed part a recheck of the saved run redoes (`camerata inspect
+/// --recheck-saved`): a rule fit judge call that failed without stopping the run (the recheck
+/// asks again with `--judge-rule-fits`), or a clone check part whose reply could not be used (the
+/// recheck reads the stored reply again, or asks again with `--reask-failed-judge`). Neither is
+/// missing work of a repository, so neither holds back a stage that reads across repos
+/// ([`ScanReport::cross_repo_stage_refusal`]). An outage or a spend limit stop of either is the
+/// run's stop and is not one of these.
+pub fn is_redone_by_a_recheck(f: &crate::ai_audit::FailedPass) -> bool {
+    use crate::ai_audit::FailureClass;
+    if matches!(f.class, FailureClass::OutageStop | FailureClass::SpendLimit) {
+        return false;
+    }
+    crate::rule_fit::judge::is_failed_pass(f)
+        || (f.pass == clone_advisory::FAILED_PASS_NAME && f.class == FailureClass::Content)
+}
 
 /// The `Finding::captures` key recording which kind of producer made a finding: `semantic` for
 /// the language-model review, `deterministic` for the content floor. The incremental delta rescan
@@ -165,6 +188,13 @@ impl BookkeepingCaptures {
                 if *key == crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE
                     || *key == crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE
                 {
+                    continue;
+                }
+
+                // The birth mark of a model-written row stays: the evidence check reads it after
+                // this step, and held aside it would restore by row identity onto a floor row that
+                // shares the identity (#546).
+                if *key == evidence_check::MODEL_WRITTEN_CAPTURE {
                     continue;
                 }
 
@@ -427,7 +457,7 @@ pub struct Finding {
     /// What the group reviewer (stage 2) said about this site, as columns: why it is or is not an
     /// escalation candidate and where it stands against the line, why it is an outlier, the
     /// sub-group and cause it was placed in, and any disagreement with stage 1. Internal: no
-    /// client export reads it. Empty until the group reviewer has read the site's rule group.
+    /// client export reads it. Empty until the group reviewer has read the site's rule.
     #[serde(
         default,
         skip_serializing_if = "camerata_api_types::review::SiteReview::is_empty"
@@ -749,7 +779,19 @@ pub struct RepoStack {
     pub languages: Vec<String>,
     /// Frameworks detected from manifest contents (e.g. `React`, `ASP.NET`).
     pub frameworks: Vec<String>,
+    /// Why the `AI app` framework was set (#370, #723): every piece of evidence, one per file,
+    /// library and kind, in the order the inspection setup shows them (dependencies first, then
+    /// imports, then provider hosts; by file within a kind). Empty exactly when `frameworks`
+    /// has no `AI app`. Left out of the JSON when empty, so a stack without AI use serializes as
+    /// before, and a report saved before this field existed reads back with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_signals: Vec<AiSignal>,
 }
+
+/// One piece of evidence that a repo builds on a model API, and its kind (#370, #723). Defined in
+/// the pure `camerata-ai-detect` crate, which stack detection calls for every file; re-exported
+/// here so the JSON shape of `RepoStack::ai_signals` and every caller stay the same.
+pub use camerata_ai_detect::{AiSignal, AiSignalKind};
 
 /// Real code-volume for one language (P6, 2026-09-29): non-blank source lines counted from the
 /// exact files the scan read, after the same noise-pruning `code_chars`/`files_excluded` already
@@ -818,6 +860,11 @@ pub struct CoverageNote {
 /// The pass name a repo that could not be read is recorded under. Stable: a persisted report
 /// carries it.
 pub const REPOSITORY_READ_PASS: &str = "repository read";
+
+/// The pass name a git read of an inspected repository that failed is recorded under (#587): the
+/// repository is there, but gitoxide could not read part of it. Stable: a persisted report
+/// carries it.
+pub const GIT_READ_PASS: &str = "git read";
 
 /// Split a repo's generated files into the ones the secret checks searched and the ones they did
 /// not: with the floor off `searched` is empty, and a file over the search ceiling or not text
@@ -978,7 +1025,15 @@ pub struct ScanProvenance {
     /// previously persisted report still loads.
     #[serde(default)]
     pub model_sessions: Vec<crate::llm::ModelSession>,
+    /// The build this inspection was scanned with: version, commit, dirty flag and rule library,
+    /// filled from the run's pin at scan time (issue #341). An export made later, by a newer
+    /// build, states it as saved and never recomputes it. `None` for a report saved before it was
+    /// recorded; the package then says "Scanned with: not recorded".
+    #[serde(default)]
+    pub scanned_with: Option<ScanBuild>,
 }
+
+pub use crate::run_store::engine_pin::ScanBuild;
 
 /// The full scan result across one or more repos. Brownfield onboarding treats a
 /// SET of inter-related repos (e.g. a .NET API + a Python worker + a React app) as
@@ -1097,7 +1152,7 @@ pub struct ScanReport {
     pub provenance: ScanProvenance,
     /// Per-rule recommendation for every MULTI-OPTION semantic rule this scan evaluated —
     /// keyed by rule id (uppercased). Surfaced alongside `findings` so the UI can render the
-    /// "Evaluated against: <option> (AI recommended) · Why? · Change" control per rule group,
+    /// "Evaluated against: <option> (AI recommended) · Why? · Change" control per rule,
     /// including rules with zero violations (the review panel lists every multi-option rule
     /// in scope, not just the ones with findings). Populated across ALL scanned repos; when a
     /// project-level rule is scanned in more than one repo the LAST repo processed wins (a
@@ -1198,7 +1253,34 @@ impl ScanReport {
     /// every part that did not run (spend limit or outage stop), a fatal AI error and any repo
     /// not inspected. Files left out as scope (vendored, generated, binary, over the size limit)
     /// are not failures and are not counted here.
+    ///
+    /// A finder-named id recorded not judged counts too (#616, PO ruling on #695): the findings
+    /// under it may belong to a library rule, and nothing ships to a client until a recheck has
+    /// had them judged ([`crate::rule_fit::hold_reason_for`] names the way: the app's resume for an
+    /// app run, the command line's recheck otherwise).
     pub fn incomplete_reasons(&self) -> Vec<String> {
+        let mut out = self.incomplete_reasons_besides_rule_fit();
+        out.extend(crate::rule_fit::hold_reason_for(
+            crate::rule_fit::not_judged_ids(self).len(),
+            self.ledger.rule_fit().app_run,
+        ));
+        out
+    }
+
+    /// [`Self::incomplete_reasons`] without the hold for finder-named ids not judged: what would
+    /// still be unfinished once a recheck has had every id judged. A failed rule fit judge call
+    /// is a failed part and is still counted here; a caller that redoes it leaves it out of
+    /// `failed_passes` first.
+    pub fn incomplete_reasons_besides_rule_fit(&self) -> Vec<String> {
+        self.incomplete_reasons_over(|_| true)
+    }
+
+    /// [`Self::incomplete_reasons_besides_rule_fit`], counting only the failed parts `counts`
+    /// keeps.
+    fn incomplete_reasons_over(
+        &self,
+        counts: impl Fn(&crate::ai_audit::FailedPass) -> bool,
+    ) -> Vec<String> {
         use crate::ai_audit::FailureClass;
         let mut out: Vec<String> = Vec::new();
         if let Some(e) = &self.ai_error {
@@ -1222,7 +1304,11 @@ impl ScanReport {
             ));
         }
         // A disclosed limit of the scope (a tool not run by policy) is not a failed part.
-        let parts = || self.failed_passes.iter().filter(|f| !f.scope_note);
+        let parts = || {
+            self.failed_passes
+                .iter()
+                .filter(|f| !f.scope_note && counts(f))
+        };
         let did_not_run = parts()
             .filter(|f| matches!(f.class, FailureClass::SpendLimit | FailureClass::OutageStop))
             .count();
@@ -1246,8 +1332,14 @@ impl ScanReport {
             ));
         }
         if did_not_run > 0 || self.ledger.is_outage_stopped() || self.ledger.is_cost_capped() {
-            let cause = if self.ledger.is_outage_stopped() {
-                "the run stopped because the model provider could not be reached"
+            // The stop record's own cause (a rate limit, billing, the network), the same words
+            // the stop line prints.
+            let outage_cause = self
+                .ledger
+                .outage()
+                .map(|o| format!("the run stopped because {}", o.trigger.phrase()));
+            let cause = if let Some(outage_cause) = &outage_cause {
+                outage_cause.as_str()
             } else if self.ledger.is_cost_capped() {
                 match self.ledger.cost_cap() {
                     Some(c) if c.cost_unknown => {
@@ -1269,6 +1361,63 @@ impl ScanReport {
             ));
         }
         out
+    }
+
+    /// The operator note for one of the scan's deterministic merges (the preview checks, the
+    /// runtime pass, the dependency audit) when it must not run on this report; `None` when it
+    /// may. After an outage stop nothing later runs (#582 lists "the merges"): a merge would add
+    /// rows to an inspection that is exported to nobody, and the dependency audit and the runtime
+    /// pass reach out to the network. A resume runs them over the whole inspection. Every caller
+    /// (the command line, the app's job, the synchronous endpoint) asks this one function.
+    pub fn scan_merges_refusal(&self, what: &str) -> Option<String> {
+        let outage = self.ledger.outage()?;
+        Some(format!(
+            "{what}: not run, because the run stopped ({}); a resume runs it",
+            outage.trigger.phrase()
+        ))
+    }
+
+    /// Record `note` once among the run notes.
+    pub fn note_once(&mut self, note: String) {
+        if !self.ledger.runner_notes().contains(&note) {
+            self.ledger.record_runner_notes(vec![note]);
+        }
+    }
+
+    /// Why a stage that reads across repos (the group reviewer, the possible-duplicate check) must
+    /// not start on this report, in plain words for the operator; `None` when it may.
+    ///
+    /// Owner ruling (#582): "A failure stops/pauses the scan, period." Such a stage reads every
+    /// repo's rows and fix text at once, so over a partial row set it would spend on a review
+    /// that the resume has to throw away and redo, and its output would describe an inspection
+    /// that never happened. It refuses while any part failed or did not run
+    /// ([`Self::incomplete_reasons`]) and while the run is outage-stopped. The outage stop is
+    /// named on its own although `incomplete_reasons` already counts it: the stage must never
+    /// start after a stop, whatever a later change to that list does.
+    ///
+    /// A failed part a recheck of the saved run redoes ([`is_redone_by_a_recheck`]) does not hold
+    /// such a stage back: it is not missing work of a repository, the stage reads the rows either
+    /// way, and a recheck that finishes the run must find the stage's work there. Held back by it,
+    /// the stage would never run, and the recheck would finish a run without it.
+    pub fn cross_repo_stage_refusal(&self) -> Option<String> {
+        // A pipeline integrity disclosure is the final checks' finding about the run's own
+        // bookkeeping, not missing work: every repository's findings are there, and a recheck on
+        // a newer build replaces it (#588). It does not hold back a stage that spans repos.
+        let reasons = self.incomplete_reasons_over(|f| {
+            !f.pass
+                .starts_with(crate::scan_ledger::INTEGRITY_PASS_PREFIX)
+                && !is_redone_by_a_recheck(f)
+        });
+        if !reasons.is_empty() {
+            return Some(reasons.join("; "));
+        }
+        if let Some(outage) = self.ledger.outage() {
+            return Some(format!(
+                "the run stopped because {}",
+                outage.trigger.phrase()
+            ));
+        }
+        None
     }
 
     /// Record a repo the scan was asked to inspect and could not (a folder that is gone, files
@@ -1953,8 +2102,17 @@ pub async fn scan_repos(
         }
         let dir = dir.clone();
         let repo_scope = scope.for_repo(spec);
-        match tokio::task::spawn_blocking(move || read_local_repo_files(&dir, &repo_scope)).await {
-            Ok(Ok(extracted)) => {
+        // The dependency files the walk named for AI detection only are opened in the same
+        // blocking task, for stack detection and nothing else (#370).
+        match tokio::task::spawn_blocking(move || {
+            read_local_repo_files(&dir, &repo_scope).map(|extracted| {
+                let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
+                (extracted, ai_manifests)
+            })
+        })
+        .await
+        {
+            Ok(Ok((extracted, ai_manifests))) => {
                 let ExtractedRepo {
                     files,
                     truncated,
@@ -1969,7 +2127,7 @@ pub async fn scan_repos(
                 for (lang, n) in repo_lang_lines {
                     *lang_lines.entry(lang).or_insert(0) += n;
                 }
-                stacks.push(detect_stack(spec, &files));
+                stacks.push(detect_stack_with_ai_manifests(spec, &files, &ai_manifests));
                 repos_ok.push(spec.to_string());
                 if truncated {
                     notes.push(format!(
@@ -2390,6 +2548,10 @@ pub async fn audit_repos_with_llm_controlled(
     let mut secret_search_totals: Vec<(usize, usize, usize, usize)> = Vec::new();
     // Bytes of over-limit files the secret search has opened so far in this run, all repos.
     let mut secret_search_bytes_used: u64 = 0;
+    // The same for the files the inspection prunes (build output, vendored code, lockfiles),
+    // which have their own budget and their own per-repo totals.
+    let mut secret_only_bytes_used: u64 = 0;
+    let mut secret_only_totals: Vec<crate::scan_ledger::SecretOnlyTotals> = Vec::new();
     let mut code_chars_total = 0usize;
     let mut code_lines_total = 0usize;
     let mut lang_lines_total: std::collections::BTreeMap<String, usize> =
@@ -2433,6 +2595,9 @@ pub async fn audit_repos_with_llm_controlled(
     // still gets its ref recorded, since the dir is what was attempted. A dirty tree never
     // blocks the scan; it is only disclosed here.
     let mut audited_refs: Vec<AuditedRef> = Vec::new();
+    // Git reads of a repository that is there but could not be read (#587): (repo, what failed
+    // and why), each a coverage note on the report, never a silent gap.
+    let mut git_read_notes: Vec<(String, String)> = Vec::new();
     // When the deep tier is on, the WHOLE file set per repo is captured here (the deep lenses
     // read the full repo, not just the incrementally-changed files) and run after the standard
     // audit completes. Empty / unused when `deep` is false.
@@ -2542,7 +2707,13 @@ pub async fn audit_repos_with_llm_controlled(
         // Provenance (P1): capture THIS source dir's git identity before anything else —
         // unconditional, so even a repo whose subsequent file-read fails still gets its ref
         // recorded (the dir is what was attempted).
-        audited_refs.push(capture_audited_ref(spec, dir).await);
+        let (stamp, stamp_problems) = capture_audited_ref(spec, dir).await;
+        audited_refs.push(stamp);
+        git_read_notes.extend(
+            stamp_problems
+                .into_iter()
+                .map(|why| (spec.to_string(), why)),
+        );
         // The rule ids actually SELECTED for this repo (bound to it, or project-level) —
         // reused both by the semantic (LLM) filter below and by the architectural-engine
         // call further down, so the two engines agree on "what applies to this repo".
@@ -2566,7 +2737,9 @@ pub async fn audit_repos_with_llm_controlled(
             read_local_repo_files(&dir, &repo_scope).map(|extracted| {
                 let noise_lines =
                     count::excluded_noise_lines(&dir, &extracted.excluded_noise_paths);
-                (extracted, noise_lines)
+                // Opened for stack detection only (#370): never read, billed or counted.
+                let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
+                (extracted, noise_lines, ai_manifests)
             })
         })
         .await
@@ -2592,10 +2765,27 @@ pub async fn audit_repos_with_llm_controlled(
                     excluded_by_agreement,
                     generated,
                     not_inspected,
+                    ai_detection_only: _,
+                    symlinks,
+                    names_not_text,
                     unclassified_types: _,
+                    secret_only,
+                    secret_only_unnamed,
+                    git_read_failure,
                 },
                 noise_lines,
+                ai_manifests,
             )) => {
+                if let Some(why) = git_read_failure {
+                    git_read_notes.push((
+                        spec.to_string(),
+                        format!(
+                            "The list of committed files could not be read ({why}). Files a \
+                             .gitignore hides were not added to the inspection, so a committed \
+                             secret in one of them may be missing."
+                        ),
+                    ));
+                }
                 // H9: the path-only floor rules still run over every file the walk named but
                 // could not read: a 2 MB `.pem` or a binary `.p12` is a secret file by its name.
                 // A long-line file is not here: `long_line_contents` carries its text, and the
@@ -2664,6 +2854,34 @@ pub async fn audit_repos_with_llm_controlled(
                         oversize_not_text,
                         oversize_over_budget,
                     ));
+                    // Build output, vendored code and lockfiles: never read, billed or counted,
+                    // searched for secrets by the same pattern checks, on their own byte budget.
+                    // No model call.
+                    let (root, repo_name) = (repo_root_for_history.clone(), spec.to_string());
+                    let spent_before = secret_only_bytes_used;
+                    let mut used = spent_before;
+                    let joined = tokio::task::spawn_blocking(move || {
+                        let r = secret_only::search(
+                            &root,
+                            &repo_name,
+                            &secret_only,
+                            &secret_only_unnamed,
+                            &mut used,
+                            secret_only::MAX_SECRET_ONLY_TOTAL_BYTES,
+                        );
+                        (r, used)
+                    })
+                    .await;
+                    let (mut result, used, failure) =
+                        secret_only::settle_join(joined, spent_before);
+                    secret_only_bytes_used = used;
+                    if let Some(reason) = failure {
+                        all_failed_passes.push(secret_only::failed_pass(spec, reason));
+                    } else {
+                        audit::enrich_secret_context(&mut result.findings, &files);
+                        oversize_secret_findings.extend(result.findings);
+                        secret_only_totals.push(result.totals);
+                    }
                 }
                 let unread_paths: Vec<String> = skipped_oversize
                     .iter()
@@ -2714,6 +2932,8 @@ pub async fn audit_repos_with_llm_controlled(
                         excluded_by_agreement,
                         long_line: skipped_long_line,
                         generated,
+                        symlink: symlinks,
+                        name_not_text: names_not_text,
                         sizes: &skipped_sizes,
                         file_cap,
                     },
@@ -2796,7 +3016,7 @@ pub async fn audit_repos_with_llm_controlled(
                 }
                 // Kept as a local (not just pushed into `stacks`) so the stack-exception filter
                 // below (P7) can read `repo_stack.frameworks` for THIS repo specifically.
-                let repo_stack = detect_stack(spec, &files);
+                let repo_stack = detect_stack_with_ai_manifests(spec, &files, &ai_manifests);
                 stacks.push(repo_stack.clone());
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
@@ -2837,7 +3057,17 @@ pub async fn audit_repos_with_llm_controlled(
                     // the already-fetched file set `audit_files` works from — see
                     // `attach_secret_history_capture`'s doc comment for why it lives here,
                     // in the impure orchestration layer, instead of `onboard::audit`.
-                    attach_secret_history_capture(&mut floor, &repo_root_for_history).await;
+                    if let Some(why) =
+                        attach_secret_history_capture(&mut floor, &repo_root_for_history).await
+                    {
+                        git_read_notes.push((
+                            spec.to_string(),
+                            format!(
+                                "How many earlier commits hold each secret could not be read \
+                                 ({why}), so those findings have no history line."
+                            ),
+                        ));
+                    }
                     if let Some((jstore, jid)) = job {
                         jstore.det_tool_done(
                             jid,
@@ -3906,6 +4136,14 @@ pub async fn audit_repos_with_llm_controlled(
     bookkeeping.restore(&mut all_findings);
     let mut report = build_report(repos_ok, stacks, files_total, all_findings);
     report.discarded = all_discarded;
+    for (repo, message) in git_read_notes {
+        report.coverage_notes.push(CoverageNote {
+            tool_failed: false,
+            repo: Some(repo),
+            tool: GIT_READ_PASS.to_string(),
+            message,
+        });
+    }
     report.tree = Some(crate::review_tree::ReviewTree {
         nodes: tree_sub_nodes,
         ..crate::review_tree::ReviewTree::default()
@@ -3955,6 +4193,8 @@ pub async fn audit_repos_with_llm_controlled(
         &report.findings,
         &report.discarded,
     );
+    #[cfg(any(test, feature = "test-support"))]
+    let lost_finder_rows = crate::test_defects::lost_finder_rows(lost_finder_rows);
     report.conventions = all_conventions;
     // W1: fold every scan-time STAGE-level ledger integrity gap into the SAME existing
     // `FailedPass` disclosure mechanism `all_failed_passes` already uses — runtime never
@@ -3977,24 +4217,10 @@ pub async fn audit_repos_with_llm_controlled(
     // ("N rules could not be mechanically checked...") directly from the ledger instead of
     // from a pile of per-rule `FailedPass` entries.
     let repo_label = report.repos.join(", ");
-    if !lost_finder_rows.is_empty() {
-        all_failed_passes.push(crate::ai_audit::FailedPass {
-            repo: repo_label.clone(),
-            pass: "pipeline integrity (convention accounting)".to_string(),
-            reason: format!(
-                "{} finder row(s) counted for rules with options are in neither the final rows nor \
-                 the rows set aside (first: {} at {}:{})",
-                lost_finder_rows.len(),
-                lost_finder_rows[0].0,
-                lost_finder_rows[0].1,
-                lost_finder_rows[0].2,
-            ),
-            files_not_reviewed: 0,
-            class: crate::ai_audit::FailureClass::Content,
-            files: Vec::new(),
-            attempts: Vec::new(),
-            scope_note: false,
-        });
+    if let Some(failure) =
+        crate::scan_ledger::convention_accounting_failure(&repo_label, &lost_finder_rows)
+    {
+        all_failed_passes.push(failure);
     }
     for stage in pipeline_ledger.stages() {
         // A stage that ran over one repo is disclosed against that repo, not the whole project.
@@ -4023,10 +4249,16 @@ pub async fn audit_repos_with_llm_controlled(
     // total `camerata count` prints (it comes from the same file filter). Lives on the ledger,
     // never on a client export. Skipped when no model ran, so a deterministic-only scan carries
     // no empty record.
+    let telemetry = meter.stage_telemetry(code_lines_total);
+    // #584: which model each stage ran on, for the client report, recorded on every run: an empty
+    // record says no model ran, where a missing one means a run saved before the record existed.
+    report
+        .ledger
+        .record_model_stages(crate::stage_models::RecordedStageModels::from_telemetry(
+            &telemetry,
+        ));
     if report.actual_usage.as_ref().is_some_and(|u| u.calls > 0) {
-        report
-            .ledger
-            .record_stage_telemetry(meter.stage_telemetry(code_lines_total));
+        report.ledger.record_stage_telemetry(telemetry);
     }
     // W6: never a silent omission — surface every failed/timed-out pass so the export's
     // methodology and summary can disclose it explicitly instead of shipping quietly
@@ -4057,7 +4289,7 @@ pub async fn audit_repos_with_llm_controlled(
     }
     // Provenance (P1): stamp exactly what was audited, so the report is board-forwardable
     // without an asterisk. `osv_scanner_version` is the PINNED version Camerata provisions
-    // (`tool_provisioning::OSV_SCANNER_VERSION`) — the dep-audit pass itself runs AFTER this
+    // (`pinned_tools::pins::OSV_SCANNER_VERSION`) — the dep-audit pass itself runs AFTER this
     // function returns (in the caller), gated on the same `run_deterministic` flag.
     // W19: hand the integrity gate what this scan was actually FED. Recorded at the same
     // point provenance is stamped, because that is where the file totals and the resolved
@@ -4067,6 +4299,9 @@ pub async fn audit_repos_with_llm_controlled(
     let ai_ran_for_ledger = report.actual_usage.as_ref().is_some_and(|u| u.calls > 0);
     for (searched, over_ceiling, not_text, over_budget) in &secret_search_totals {
         skipped_files_total.record_secret_search(*searched, *over_ceiling, *not_text, *over_budget);
+    }
+    for totals in &secret_only_totals {
+        skipped_files_total.record_secret_only(*totals);
     }
     let skipped_totals = skipped_files_total.totals();
     let file_cap_hits = skipped_files_total.file_cap_hits();
@@ -4097,7 +4332,13 @@ pub async fn audit_repos_with_llm_controlled(
         group_review_model: None,
         audited_refs,
         audit_model: ai_ran.then(|| crate::ai_audit::resolve_audit_model(model)),
-        calibration_model: calibration_model.map(str::to_string),
+        // The same rule as `audit_model`: the resolved model calibration actually ran on, read
+        // from the stage that asked it, and `None` only when calibration made no model call. The
+        // caller's raw pick named no model when there was no pick, though the default ran (#568).
+        calibration_model: report
+            .ledger
+            .calibration_model_that_ran()
+            .map(str::to_string),
         clone_judge_model: clone_judge_model_used,
         mode: match mode {
             crate::ai_audit::ScanMode::Sequential => "sequential",
@@ -4111,13 +4352,16 @@ pub async fn audit_repos_with_llm_controlled(
         audited_rule_ids,
         camerata_version: env!("CARGO_PKG_VERSION").to_string(),
         osv_scanner_version: run_deterministic
-            .then(|| crate::tool_provisioning::OSV_SCANNER_VERSION.to_string()),
+            .then(|| crate::pinned_tools::pins::OSV_SCANNER_VERSION.to_string()),
         vulnerability_data: None,
         started_at,
         finished_at: chrono::Utc::now().to_rfc3339(),
         // Filled by [`audit_repos`], the one place that builds a real CLI `Llm`; an injected
         // [`crate::llm::LlmPort`] has no Claude Code sessions to report.
         model_sessions: Vec::new(),
+        // Filled by the caller from the run's pin (the cockpit job, the synchronous route and
+        // `camerata inspect`), which knows the build and the rule library the run started on.
+        scanned_with: None,
     };
     // Stamp `ai_covered` exactly here, not earlier: `run_ai_review` may have been forced false
     // above (the `Blocked` gate), and `report.ai_error` (from `first_ai_error`) only reaches its
@@ -4176,9 +4420,10 @@ fn fold_spend_records(
     if let Some(outage) = meter.outage_record() {
         all_failed_passes.extend(outage.failed_passes());
         notes.push(format!(
-            "INCOMPLETE: the run stopped because the model provider could not be reached; {} \
-             scan pass(es) and {} stage(s) were never sent (see the list of passes that did not \
-             run). Run it again when the provider is back.",
+            "INCOMPLETE: the run stopped because {}; {} scan pass(es) and {} stage(s) were never \
+             sent (see the list of passes that did not run). Run it again when the provider is \
+             back.",
+            outage.trigger.phrase(),
             outage.not_run_passes.len(),
             outage.not_run_stages.len()
         ));
@@ -4187,113 +4432,410 @@ fn fold_spend_records(
 }
 
 /// P4 (floor findings get finding-level treatment): whether a committed-secret finding ALSO
-/// appears in an EARLIER commit — the one cheap context fact that needs real git plumbing,
+/// appears in an EARLIER commit, the one cheap context fact that needs the repository's history,
 /// unlike `onboard::audit::enrich_secret_context`'s `.gitignore`/secret-kind facts, which work
-/// from the already-fetched file set alone and stay pure. Mirrors `capture_audited_ref`'s
-/// async git-shelling pattern below (`tokio::process::Command`, fail-soft): a non-git
-/// `repo_root`, no `git` on PATH, or an unparseable result all just leave the finding's
-/// `history-status` capture unset rather than failing the scan. Purely additive — never
-/// removes or overwrites a capture a caller already set.
-async fn attach_secret_history_capture(findings: &mut [Finding], repo_root: &std::path::Path) {
+/// from the already-fetched file set alone and stay pure. Read through gitoxide (#587), one walk
+/// for every secret path of the repository ([`commits_touching_paths`]).
+///
+/// A `repo_root` in no repository leaves the finding's `history-status` capture unset. A
+/// repository that is there but whose history cannot be read also leaves it unset, and its
+/// reason is returned so the inspection says so ([`GIT_READ_PASS`]): never a silent gap. Purely
+/// additive: never removes or overwrites a capture a caller already set.
+pub(crate) async fn attach_secret_history_capture(
+    findings: &mut [Finding],
+    repo_root: &std::path::Path,
+) -> Option<String> {
     let secret_indices: Vec<usize> = findings
         .iter()
         .enumerate()
         .filter(|(_, f)| audit::SECRET_SHAPED_RULES.contains(&f.rule_id.as_str()))
+        .filter(|(_, f)| !f.captures.contains_key("history-status"))
         .map(|(i, _)| i)
         .collect();
+    if secret_indices.is_empty() {
+        return None;
+    }
+    // One walk for every distinct path, however many rows each path has.
+    let mut paths: Vec<String> = secret_indices
+        .iter()
+        .map(|&i| findings[i].path.clone())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    let counts = match commits_touching_paths(repo_root, paths).await {
+        Ok(Some(counts)) => counts,
+        Ok(None) => return None,
+        Err(why) => return Some(why),
+    };
     for i in secret_indices {
-        if findings[i].captures.contains_key("history-status") {
+        let Some(count) = counts.get(&findings[i].path) else {
             continue;
-        }
-        let path = findings[i].path.clone();
-        if let Some(count) = commits_touching_path(repo_root, &path).await {
-            let status = if count > 1 {
-                format!(
-                    "also present in {} earlier commit(s) in this repository's history — \
-                     removing it from the current tree alone will not remove it from history",
-                    count - 1
-                )
-            } else {
-                "committed once so far in this repository's history".to_string()
-            };
-            findings[i]
-                .captures
-                .insert("history-status".to_string(), status);
-        }
+        };
+        let status = history_status(count);
+        findings[i]
+            .captures
+            .insert("history-status".to_string(), status);
+    }
+    None
+}
+
+/// How many commits touched one path, and whether the history that was counted is only part of
+/// the repository's (a shallow copy: the walk reached a commit whose parents this copy does not
+/// hold).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HistoryCount {
+    pub commits: usize,
+    pub partial: bool,
+}
+
+/// The finding's `history-status` text for `count`. A partial history says so: a shallow copy
+/// can never show that a secret was committed only once.
+fn history_status(count: &HistoryCount) -> String {
+    match (count.partial, count.commits) {
+        (false, n) if n > 1 => format!(
+            "also present in {} earlier commit(s) in this repo's history. Removing it \
+             from the current tree alone will not remove it from history",
+            n - 1
+        ),
+        (false, _) => "committed once so far in this repo's history".to_string(),
+        (true, n) if n > 1 => format!(
+            "also present in {} earlier commit(s) in the part of this repo's history this \
+             copy holds. It is a shallow copy, so older commits were not checked. Removing it \
+             from the current tree alone will not remove it from history",
+            n - 1
+        ),
+        (true, _) => "committed once in the part of this repo's history this copy holds. \
+                      It is a shallow copy, so older commits were not checked"
+            .to_string(),
     }
 }
 
-/// `git rev-list --all --count -- <path>`, run in `repo_root`. `None` on any failure (no
-/// `.git` in `repo_root`, no `git` on PATH, non-zero exit, non-UTF8/unparseable output) — the
-/// caller treats that as "unknown," never a hard error.
-async fn commits_touching_path(repo_root: &std::path::Path, path: &str) -> Option<usize> {
-    let output = tokio::process::Command::new("git")
-        .args(crate::workspace::GIT_NO_REPO_COMMANDS)
-        .args(["rev-list", "--all", "--count", "--", path])
-        .current_dir(repo_root)
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
+#[cfg(test)]
+thread_local! {
+    /// How many history walks this thread made (tests only).
+    static HISTORY_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What `git rev-list --all --count -- <path>` gives for each of `paths`, read in `repo_root` in
+/// process through gitoxide (no system git is needed: #587), in one walk. `Ok(None)` when
+/// `repo_root` is in no repository. `Err` when a repository is there but its history cannot be
+/// read (a commit or tree missing from the store that is not a shallow boundary, an unreadable
+/// repository): the caller says so, and never takes it for "no history". A dropped future stops
+/// the walk at its next commit.
+pub(crate) async fn commits_touching_paths(
+    repo_root: &std::path::Path,
+    paths: Vec<String>,
+) -> Result<Option<std::collections::HashMap<String, HistoryCount>>, String> {
+    #[cfg(test)]
+    HISTORY_QUERIES.with(|c| c.set(c.get() + 1));
+    let root = repo_root.to_path_buf();
+    crate::client_source::git::blocking_until_dropped(move |stop| {
+        commits_touching_paths_blocking(&root, &paths, stop)
+    })
+    .await
+    .unwrap_or_else(|why| Err(format!("the history read stopped: {why}")))
+}
+
+/// [`commits_touching_paths`] for one path (tests).
+#[cfg(test)]
+pub(crate) async fn commits_touching_path(
+    repo_root: &std::path::Path,
+    path: &str,
+) -> Result<Option<HistoryCount>, String> {
+    Ok(commits_touching_paths(repo_root, vec![path.to_string()])
+        .await?
+        .map(|mut counts| counts.remove(path).expect("every asked path is counted")))
+}
+
+/// The walk. For each path, with git's default history simplification: from `HEAD` and every
+/// ref, a commit counts when the path differs from each of its parents (a root commit, when it
+/// has the path), and a merge that keeps one parent's version follows only that parent. A commit
+/// the repository lists as shallow is a root here, as it is for git, and the count says its
+/// history is partial. Each commit is read once for all paths.
+fn commits_touching_paths_blocking(
+    repo_root: &std::path::Path,
+    paths: &[String],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Option<std::collections::HashMap<String, HistoryCount>>, String> {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    if !crate::client_source::git::in_a_repository(repo_root) {
+        return Ok(None);
     }
-    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
+    let mut repo = crate::client_source::git::open_trusted(repo_root)?;
+    repo.object_cache_size_if_unset(64 * 1024 * 1024);
+    // The paths are relative to `repo_root`, which may be a folder inside the repository.
+    let prefix = match repo.workdir() {
+        Some(workdir) => {
+            let root = repo_root
+                .canonicalize()
+                .map_err(|e| format!("{} could not be read: {e}", repo_root.display()))?;
+            let workdir = workdir
+                .canonicalize()
+                .map_err(|e| format!("the repository's folder could not be read: {e}"))?;
+            root.strip_prefix(&workdir)
+                .map_err(|_| {
+                    format!(
+                        "{} is not inside the repository's working tree",
+                        repo_root.display()
+                    )
+                })?
+                .to_path_buf()
+        }
+        None => std::path::PathBuf::new(),
+    };
+    let shallow: HashSet<gix::ObjectId> = repo
+        .shallow_commits()
+        .map_err(|e| format!("the list of shallow commits could not be read: {e}"))?
+        .map(|commits| commits.iter().copied().collect())
+        .unwrap_or_default();
+
+    let mut tips: Vec<gix::ObjectId> = Vec::new();
+    if let Ok(head) = repo.head_id() {
+        tips.push(head.detach());
+    }
+    let references = repo
+        .references()
+        .map_err(|e| format!("the references could not be read: {e}"))?;
+    for reference in references
+        .all()
+        .map_err(|e| format!("the references could not be read: {e}"))?
+    {
+        let mut reference = reference.map_err(|e| format!("a reference could not be read: {e}"))?;
+        // A ref to a tree or a blob names no history: git's walk skips it too.
+        if let Ok(id) = reference.peel_to_id() {
+            if let Some(commit) = crate::client_source::git::commit_of(&repo, id.detach()) {
+                tips.push(commit);
+            }
+        }
+    }
+
+    // Each commit once: its tree and its parents (none past a shallow boundary).
+    let mut commits: HashMap<gix::ObjectId, (gix::ObjectId, Vec<gix::ObjectId>)> = HashMap::new();
+    let mut read_commit =
+        |id: gix::ObjectId| -> Result<(gix::ObjectId, Vec<gix::ObjectId>), String> {
+            if let Some(found) = commits.get(&id) {
+                return Ok(found.clone());
+            }
+            let commit = repo
+                .find_commit(id)
+                .map_err(|e| format!("commit {id} could not be read: {e}"))?;
+            let tree = commit
+                .tree_id()
+                .map_err(|e| format!("the tree of commit {id} could not be read: {e}"))?
+                .detach();
+            let parents = if shallow.contains(&id) {
+                Vec::new()
+            } else {
+                commit.parent_ids().map(gix::Id::detach).collect()
+            };
+            commits.insert(id, (tree, parents.clone()));
+            Ok((tree, parents))
+        };
+
+    let mut counts = HashMap::new();
+    for path in paths {
+        let full = prefix.join(path).to_string_lossy().replace('\\', "/");
+        // What the path is in a commit's tree: its object and mode, or nothing.
+        let mut at: HashMap<gix::ObjectId, Option<(gix::ObjectId, u16)>> = HashMap::new();
+        let mut entry_in =
+            |id: gix::ObjectId,
+             read_commit: &mut dyn FnMut(
+                gix::ObjectId,
+            )
+                -> Result<(gix::ObjectId, Vec<gix::ObjectId>), String>|
+             -> Result<Option<(gix::ObjectId, u16)>, String> {
+                if let Some(found) = at.get(&id) {
+                    return Ok(*found);
+                }
+                let (tree, _) = read_commit(id)?;
+                let found = repo
+                    .find_tree(tree)
+                    .map_err(|e| format!("tree {tree} could not be read: {e}"))?
+                    .lookup_entry_by_path(&full)
+                    .map_err(|e| format!("{full} could not be looked up in tree {tree}: {e}"))?
+                    .map(|e| (e.object_id(), e.mode().value()));
+                at.insert(id, found);
+                Ok(found)
+            };
+        let mut seen: HashSet<gix::ObjectId> = HashSet::new();
+        let mut queue: VecDeque<gix::ObjectId> = tips.iter().copied().collect();
+        let mut count = HistoryCount {
+            commits: 0,
+            partial: false,
+        };
+        while let Some(id) = queue.pop_front() {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("the inspection stopped".to_string());
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            let mine = entry_in(id, &mut read_commit)?;
+            let (_, parents) = read_commit(id)?;
+            if shallow.contains(&id) {
+                count.partial = true;
+            }
+            if parents.is_empty() {
+                count.commits += usize::from(mine.is_some());
+                continue;
+            }
+            let mut same_as = None;
+            for parent in &parents {
+                if entry_in(*parent, &mut read_commit)? == mine {
+                    same_as = Some(*parent);
+                    break;
+                }
+            }
+            match same_as {
+                Some(parent) => queue.push_back(parent),
+                None => {
+                    count.commits += 1;
+                    queue.extend(parents);
+                }
+            }
+        }
+        counts.insert(path.clone(), count);
+    }
+    Ok(Some(counts))
 }
 
 /// Capture ONE source dir's git identity for the `ScanProvenance` stamp: full commit SHA
-/// (`git rev-parse HEAD`), current branch (`git rev-parse --abbrev-ref HEAD`), and a dirty
-/// flag (`git status --porcelain`). Mirrors `workspace::checkout_status`'s git-shelling
-/// pattern. Fail-soft: a non-git dir or a `git` invocation failure yields `None` fields
-/// rather than blocking the scan — a dirty or ref-less tree is disclosed, never blocking.
-async fn capture_audited_ref(spec: &str, dir: &std::path::Path) -> AuditedRef {
-    async fn run(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
-        let mut cmd = tokio::process::Command::new("git");
-        cmd.args(crate::workspace::GIT_NO_REPO_COMMANDS)
-            .args(args)
-            .current_dir(dir)
-            .kill_on_drop(true);
-        cmd.output().await.ok()
+/// (as `git rev-parse HEAD`), current branch (as `git rev-parse --abbrev-ref HEAD`: `HEAD` when
+/// detached) and a dirty flag (as `git status --porcelain`: any change, or any file that is
+/// neither tracked nor ignored). Read in process through gitoxide, so no system git is needed
+/// (#587); a dirty-flag read runs no command the repository's configuration names (no
+/// `core.fsmonitor`).
+///
+/// A folder in no repository has no stamp. A repository that is there but cannot be read is
+/// never mistaken for that: each read that failed is returned with its reason, for the
+/// inspection's coverage notes ([`GIT_READ_PASS`]), and a tree whose changes cannot be read is
+/// marked as having them, never as clean.
+async fn capture_audited_ref(spec: &str, dir: &std::path::Path) -> (AuditedRef, Vec<String>) {
+    let (spec, dir) = (spec.to_string(), dir.to_path_buf());
+    let fallback = AuditedRef {
+        repo: spec.clone(),
+        sha: None,
+        branch: None,
+        dirty: false,
+        origin_url: None,
+        default_branch: None,
+    };
+    crate::client_source::git::blocking_until_dropped(move |_| audited_ref_blocking(&spec, &dir))
+        .await
+        .unwrap_or_else(|why| {
+            (
+                fallback,
+                vec![format!(
+                    "The commit stamp could not be read: the read stopped ({why})."
+                )],
+            )
+        })
+}
+
+fn audited_ref_blocking(spec: &str, dir: &std::path::Path) -> (AuditedRef, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut stamp = AuditedRef {
+        repo: spec.to_string(),
+        sha: None,
+        branch: None,
+        dirty: false,
+        origin_url: None,
+        default_branch: None,
+    };
+    if !crate::client_source::git::in_a_repository(dir) {
+        return (stamp, problems);
     }
-    let sha = run(dir, &["rev-parse", "HEAD"])
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty());
-    let branch = run(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty());
-    let dirty = run(dir, &["status", "--porcelain"])
-        .await
-        .map(|o| !o.stdout.is_empty())
-        .unwrap_or(false);
+    let repo = match crate::client_source::git::open_trusted(dir) {
+        Ok(repo) => repo,
+        Err(why) => {
+            problems.push(format!(
+                "The repository's git data could not be read ({why}), so the report has no \
+                 commit stamp, branch or uncommitted changes for it."
+            ));
+            stamp.dirty = true;
+            return (stamp, problems);
+        }
+    };
+    let head = repo.head();
+    match &head {
+        Ok(head) if head.is_unborn() => {}
+        Ok(head) => {
+            match repo.head_id() {
+                Ok(id) => stamp.sha = Some(id.to_string()),
+                Err(e) => problems.push(format!(
+                    "The inspected commit could not be read ({e}), so the report has no commit \
+                     stamp for this repository."
+                )),
+            }
+            stamp.branch = Some(match head.referent_name() {
+                Some(name) => name.shorten().to_string(),
+                None => "HEAD".to_string(),
+            });
+        }
+        Err(e) => problems.push(format!(
+            "The checked-out commit and branch could not be read ({e}), so the report has no \
+             commit stamp for this repository."
+        )),
+    }
+    let first_change = repo
+        .status(gix::progress::Discard)
+        .and_then(|status| status.into_iter(None))
+        .map_err(|e| e.to_string())
+        .map(|mut items| {
+            items
+                .next()
+                .map(|item| item.map(|_| ()).map_err(|e| e.to_string()))
+        });
+    stamp.dirty = dirty_from_first_change(first_change, &mut problems);
     // The origin URL goes into the deletion record and the delivered provenance, so credentials a
     // hand-made clone may carry in it are scrubbed here, at the one capture point.
-    let origin_url = run(dir, &["config", "--get", "remote.origin.url"])
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| crate::workspace::scrub_remote_url(&String::from_utf8_lossy(&o.stdout)))
-        .filter(|s| !s.is_empty());
-    // `origin/main` -> `main`. Absent when the clone has no `refs/remotes/origin/HEAD`.
-    let default_branch = run(
-        dir,
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-    )
-    .await
-    .filter(|o| o.status.success())
-    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    .and_then(|s| s.strip_prefix("origin/").map(str::to_string))
-    .filter(|s| !s.is_empty());
-    AuditedRef {
-        repo: spec.to_string(),
-        sha,
-        branch,
-        dirty,
-        origin_url,
-        default_branch,
+    match crate::client_source::git::origin_url_blocking(dir) {
+        Ok(url) => {
+            stamp.origin_url = url
+                .map(|url| crate::workspace::scrub_remote_url(&url))
+                .filter(|s| !s.is_empty());
+        }
+        Err(why) => problems.push(format!("The origin could not be read ({why}).")),
     }
+    // `origin/main` -> `main`. Absent when the clone has no `refs/remotes/origin/HEAD`.
+    stamp.default_branch = repo
+        .find_reference("refs/remotes/origin/HEAD")
+        .ok()
+        .and_then(|reference| match reference.target() {
+            gix::refs::TargetRef::Symbolic(name) => name
+                .shorten()
+                .to_string()
+                .strip_prefix("origin/")
+                .map(str::to_string)
+                .filter(|s| !s.is_empty()),
+            gix::refs::TargetRef::Object(_) => None,
+        });
+    (stamp, problems)
+}
+
+/// The dirty flag from the status's first change: none is clean, one is dirty. Unknown is never
+/// clean: a status that could not start, or whose first change could not be read, marks the
+/// tree as having changes and adds the reason to `problems`.
+fn dirty_from_first_change(
+    first: Result<Option<Result<(), String>>, String>,
+    problems: &mut Vec<String>,
+) -> bool {
+    match first {
+        Ok(None) => false,
+        Ok(Some(Ok(()))) => true,
+        Ok(Some(Err(why))) | Err(why) => {
+            problems.push(uncommitted_unreadable(&why));
+            true
+        }
+    }
+}
+
+/// The note when the dirty flag cannot be read.
+fn uncommitted_unreadable(why: &str) -> String {
+    format!(
+        "Whether the folder had uncommitted changes could not be read ({why}). The report marks \
+         it as having them."
+    )
 }
 #[cfg(test)]
 mod tests {
@@ -4516,7 +5058,7 @@ mod tests {
         crate::test_git::clone_as(&url, &clone, "git@github.com:acme/app.git");
         // `clone_as` rewrote origin, so the tracking ref `origin/HEAD` still exists from the clone.
 
-        let got = capture_audited_ref("acme/app", &clone).await;
+        let got = capture_audited_ref("acme/app", &clone).await.0;
 
         assert_eq!(got.sha.as_deref(), Some(sha.as_str()));
         assert_eq!(
@@ -4538,7 +5080,7 @@ mod tests {
             &[("a.txt", "one\n")],
         );
 
-        let got = capture_audited_ref("acme/app", &repo).await;
+        let got = capture_audited_ref("acme/app", &repo).await.0;
 
         assert_eq!(
             got.origin_url.as_deref(),
@@ -4577,7 +5119,7 @@ mod tests {
             .unwrap();
         assert!(set.success());
 
-        let got = capture_audited_ref("acme/app", &repo).await;
+        let got = capture_audited_ref("acme/app", &repo).await.0;
         let _ = commits_touching_path(&repo, "a.txt").await;
         let _ = crate::onboard::files::read_local_repo_files(
             &repo,
@@ -4604,7 +5146,7 @@ mod tests {
     #[tokio::test]
     async fn audited_ref_has_no_origin_for_a_plain_folder() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let got = capture_audited_ref("acme/app", tmp.path()).await;
+        let got = capture_audited_ref("acme/app", tmp.path()).await.0;
         assert_eq!(got.sha, None);
         assert_eq!(got.origin_url, None);
         assert_eq!(got.default_branch, None);
@@ -4821,6 +5363,53 @@ mod tests {
         );
     }
 
+    /// #546: the birth mark of a model-written row survives the held-aside step, so the evidence
+    /// check that follows it (as the scan calls it) still knows the row is model-written, even
+    /// under a floor rule id the ledger lists as deterministic.
+    #[test]
+    fn a_model_row_under_a_floor_rule_id_is_still_held_by_the_check_after_the_held_aside_step() {
+        let dir =
+            std::env::temp_dir().join(format!("camerata-pipeline-546-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/excluded.rs"), "fn a() { db.execute(q); }\n").unwrap();
+        let mut row = Finding {
+            repo: "acme/shop".to_string(),
+            path: "src/excluded.rs".to_string(),
+            line: 0,
+            rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+            snippet: "db.execute(q);".to_string(),
+            ..Finding::default()
+        };
+        row.captures.insert(
+            evidence_check::MODEL_WRITTEN_CAPTURE.to_string(),
+            "1".to_string(),
+        );
+        let mut ledger = crate::scan_ledger::ScanLedger::default();
+        ledger.record_rule(
+            "acme/shop",
+            "SEC-NO-RAW-SQL-CONCAT-1",
+            crate::scan_ledger::RuleTier::Deterministic,
+            true,
+            None,
+            1,
+            1,
+        );
+        let mut rows = vec![row];
+        BookkeepingCaptures::default().take(&mut rows);
+        assert!(rows[0]
+            .captures
+            .contains_key(evidence_check::MODEL_WRITTEN_CAPTURE));
+        let admitted = vec![("src/a.rs".to_string(), "fn b() {}\n".to_string())];
+        evidence_check::verify_and_record(&mut ledger, &mut rows, &admitted, Some(&dir));
+        assert!(
+            rows[0]
+                .captures
+                .contains_key(evidence_check::EVIDENCE_UNVERIFIED_CAPTURE),
+            "{:?}",
+            rows[0].captures
+        );
+    }
+
     /// A capture that records bookkeeping (a severity-adjustment sentence, a history status, the
     /// producer, the carried-from commit) must not read as "the same captured object": two
     /// unrelated findings in different files that share one stay separate rows through the merge
@@ -5018,6 +5607,7 @@ mod tests {
             repo: "me/budget".into(),
             languages: vec!["Rust".into()],
             frameworks: vec!["sqlx".into()],
+            ai_signals: Vec::new(),
         };
         let d = domains_for_stack(&sqlx);
         assert!(
@@ -5038,6 +5628,7 @@ mod tests {
             repo: "me/api".into(),
             languages: vec!["Rust".into()],
             frameworks: vec!["SeaORM".into()],
+            ai_signals: Vec::new(),
         };
         assert!(domains_for_stack(&seaorm).contains(&"rust:seaorm".to_string()));
     }
@@ -5049,6 +5640,7 @@ mod tests {
             repo: "me/web".into(),
             languages: vec!["JavaScript".into()],
             frameworks: vec!["Next.js".into()],
+            ai_signals: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         assert!(domains.contains(&"javascript:next".to_string()));
@@ -5067,6 +5659,7 @@ mod tests {
             repo: "acme/app".into(),
             languages: vec!["TypeScript".into()],
             frameworks: vec!["React".into(), "Express".into()],
+            ai_signals: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in [
@@ -5116,6 +5709,7 @@ mod tests {
             repo: "me/svc".into(),
             languages: vec!["Python".into()],
             frameworks: vec!["FastAPI".into(), "SQLAlchemy".into()],
+            ai_signals: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in ["python", "python:fastapi", "api-layer", "sql"] {
@@ -6859,7 +7453,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn deterministic_only_runs_floor_and_skips_ai() {
         // Disable the always-on dep-audit pass so this test does not trigger
-        // `ensure_osv_scanner` → `download_osv_scanner` (live network request).
+        // the pinned osv-scanner provisioning (a live download).
         // This test exercises the deterministic floor + scan-mode selector logic,
         // not dep-audit. See `crate::dep_audit::DISABLE_ENV_VAR`.
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
@@ -6907,7 +7501,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn deterministic_off_skips_floor() {
         // Disable the always-on dep-audit pass so this test does not trigger
-        // `ensure_osv_scanner` → `download_osv_scanner` (live network request).
+        // the pinned osv-scanner provisioning (a live download).
         // This test exercises the scan-mode selector (deterministic gate), not dep-audit.
         // See `crate::dep_audit::DISABLE_ENV_VAR`.
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
@@ -8308,6 +8902,7 @@ mod tests {
                 cwd: "/work/me/api".to_string(),
                 created_at: "2026-07-23T00:01:00Z".to_string(),
             }],
+            scanned_with: None,
         };
         let json = serde_json::to_string(&prov).unwrap();
         let back: ScanProvenance = serde_json::from_str(&json).unwrap();
@@ -8390,6 +8985,212 @@ mod tests {
         );
     }
 
+    /// Run `git add -f` for `paths` (a gitignored link is staged on purpose).
+    fn git_add_force(dir: &std::path::Path, paths: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(["add", "-f"])
+            .args(paths)
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("git add failed");
+        assert!(status.success(), "git add -f must succeed for {paths:?}");
+    }
+
+    /// A tracked symbolic link is never read through: not to a file in the repository, not to a
+    /// folder, not to a file outside the repository, not to nothing. Each is listed as a symbolic
+    /// link, and the line total counts only the real files.
+    #[cfg(unix)]
+    #[test]
+    fn a_tracked_symlink_is_listed_and_never_read_or_counted() {
+        use std::os::unix::fs::symlink;
+        let base = tempfile::TempDir::new().expect("tempdir");
+        let outside = base.path().join("acme-outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.rs"), "fn leaked_outside() {}\n").unwrap();
+        let root = base.path().join("acme-repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        git_init(&root);
+        std::fs::write(root.join(".gitignore"), "ignored-link.rs\n").unwrap();
+        std::fs::write(root.join("src/real.rs"), "fn real() {}\n").unwrap();
+        std::fs::write(root.join("lib/a.rs"), "fn lib_a() {}\n").unwrap();
+        symlink("real.rs", root.join("src/inside-link.rs")).unwrap();
+        symlink(outside.join("secret.rs"), root.join("src/outside-link.rs")).unwrap();
+        symlink("../lib", root.join("src/folder-link")).unwrap();
+        symlink(
+            base.path().join("acme-nothing.rs"),
+            root.join("src/dangling.rs"),
+        )
+        .unwrap();
+        symlink(outside.join("secret.rs"), root.join("ignored-link.rs")).unwrap();
+        git_add(
+            &root,
+            &[
+                ".gitignore",
+                "src/real.rs",
+                "lib/a.rs",
+                "src/inside-link.rs",
+                "src/outside-link.rs",
+                "src/folder-link",
+                "src/dangling.rs",
+            ],
+        );
+        git_add_force(&root, &["ignored-link.rs"]);
+
+        let extracted =
+            read_local_repo_files(&root, &crate::onboard::scope::RepoScope::none()).expect("scan");
+        let mut paths: Vec<&str> = extracted.files.iter().map(|(p, _)| p.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [".gitignore", "lib/a.rs", "src/real.rs"],
+            "only real files are read"
+        );
+        assert!(
+            extracted
+                .files
+                .iter()
+                .all(|(_, c)| !c.contains("leaked_outside")),
+            "a file outside the repository must not be read through a link"
+        );
+        assert_eq!(
+            extracted.symlinks,
+            [
+                "ignored-link.rs",
+                "src/dangling.rs",
+                "src/folder-link",
+                "src/inside-link.rs",
+                "src/outside-link.rs"
+            ],
+            "every link is listed, none dropped"
+        );
+        let real: Vec<(String, String)> = extracted
+            .files
+            .iter()
+            .filter(|(p, _)| p.ends_with(".rs"))
+            .cloned()
+            .collect();
+        let (lines, _) = propose::count_source_lines(&real);
+        assert_eq!(lines, 2, "a link's target is never counted");
+        // It reaches Coverage under its own reason, with the client-facing label.
+        let mut list = crate::scan_ledger::SkippedFileList::default();
+        list.push(
+            "acme/repo",
+            "src/inside-link.rs".to_string(),
+            crate::scan_ledger::SkipReason::Symlink,
+        );
+        assert_eq!(list.totals().symlink, 1);
+        assert_eq!(
+            crate::scan_ledger::SkipReason::Symlink.label(),
+            "a symbolic link; what it points to is not read through it"
+        );
+    }
+
+    /// A tracked file whose folder is now a link (a dirty tree) is read through neither a link to
+    /// a folder outside the repository nor one inside it: each is listed as a symbolic link.
+    #[cfg(unix)]
+    #[test]
+    fn a_tracked_file_under_a_folder_swapped_for_a_link_is_not_read_through_it() {
+        use std::os::unix::fs::symlink;
+        let base = tempfile::TempDir::new().expect("tempdir");
+        let outside = base.path().join("acme-outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("a.rs"), "fn leaked_outside() {}\n").unwrap();
+        let root = base.path().join("acme-repo");
+        std::fs::create_dir_all(root.join("dirout")).unwrap();
+        std::fs::create_dir_all(root.join("dirin")).unwrap();
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        git_init(&root);
+        std::fs::write(root.join("dirout/a.rs"), "fn first() {}\n").unwrap();
+        std::fs::write(root.join("dirin/b.rs"), "fn second() {}\n").unwrap();
+        std::fs::write(root.join("lib/b.rs"), "fn lib_b() {}\n").unwrap();
+        git_add(&root, &["dirout/a.rs", "dirin/b.rs", "lib/b.rs"]);
+        // The tree is now dirty: both tracked folders became links.
+        std::fs::remove_dir_all(root.join("dirout")).unwrap();
+        std::fs::remove_dir_all(root.join("dirin")).unwrap();
+        symlink(&outside, root.join("dirout")).unwrap();
+        symlink(root.join("lib"), root.join("dirin")).unwrap();
+
+        let extracted =
+            read_local_repo_files(&root, &crate::onboard::scope::RepoScope::none()).expect("scan");
+        let paths: Vec<&str> = extracted.files.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["lib/b.rs"],
+            "only the real file is read, under its own name"
+        );
+        assert!(extracted
+            .files
+            .iter()
+            .all(|(_, c)| !c.contains("leaked_outside")));
+        for listed in ["dirout/a.rs", "dirin/b.rs"] {
+            assert!(
+                extracted.symlinks.iter().any(|p| p == listed),
+                "{listed} must be listed: {:?}",
+                extracted.symlinks
+            );
+        }
+    }
+
+    /// The one check every reader of a repository file uses: a regular file whose real path is
+    /// the repository's path for it.
+    #[cfg(unix)]
+    #[test]
+    fn a_regular_file_inside_is_told_from_a_link_or_a_file_under_a_linked_folder() {
+        use std::os::unix::fs::symlink;
+        let base = tempfile::TempDir::new().expect("tempdir");
+        let root = base.path().join("acme-repo");
+        let outside = base.path().join("acme-outside");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("src/real.rs"), "x\n").unwrap();
+        std::fs::write(outside.join("o.rs"), "x\n").unwrap();
+        symlink(root.join("src/real.rs"), root.join("src/link.rs")).unwrap();
+        symlink(&outside, root.join("linked")).unwrap();
+        use files::is_regular_file_inside as inside;
+        assert!(inside(&root, &root.join("src/real.rs")));
+        assert!(!inside(&root, &root.join("src/link.rs")));
+        assert!(!inside(&root, &root.join("linked/o.rs")));
+        assert!(!inside(&root, &root.join("src/missing.rs")));
+        assert!(!inside(&root, &outside.join("o.rs")));
+        assert!(matches!(
+            files::read_for_secret_search(&root, "src/link.rs"),
+            files::SecretRead::NotText
+        ));
+    }
+
+    /// A path spelled differently from the disk only in case, or in the Unicode form of a name,
+    /// is the same file on a filesystem that folds them (macOS): it is read, not called a link.
+    /// The checks are skipped where the filesystem does not fold the spelling.
+    #[test]
+    fn a_spelling_that_differs_from_disk_is_a_file_not_a_link() {
+        let base = tempfile::TempDir::new().expect("tempdir");
+        let root = base.path().join("acme-repo");
+        std::fs::create_dir_all(root.join("Src")).unwrap();
+        std::fs::write(root.join("Src/Real.rs"), "x\n").unwrap();
+        let composed = "caf\u{e9}.rs";
+        let decomposed = "cafe\u{301}.rs";
+        std::fs::write(root.join(composed), "x\n").unwrap();
+        let mut checked = 0;
+        if root.join("src/real.rs").exists() {
+            checked += 1;
+            assert!(
+                files::is_regular_file_inside(&root, &root.join("src/real.rs")),
+                "a case-only difference is the same file"
+            );
+        }
+        if root.join(decomposed).exists() {
+            checked += 1;
+            assert!(
+                files::is_regular_file_inside(&root, &root.join(decomposed)),
+                "a decomposed name is the same file"
+            );
+        }
+        eprintln!("spelling checks run: {checked}");
+    }
+
     #[test]
     fn gitignore_walk_scans_tracked_env() {
         // A .env file that is NOT in .gitignore (committed/tracked) must still be scanned.
@@ -8459,7 +9260,7 @@ mod tests {
             rule_id: "SEC-NO-SECRET-FILE-1".to_string(),
             ..Finding::default()
         }];
-        attach_secret_history_capture(&mut findings, root).await;
+        let _ = attach_secret_history_capture(&mut findings, root).await;
         let status = findings[0]
             .captures
             .get("history-status")
@@ -8468,6 +9269,30 @@ mod tests {
             status.contains("earlier commit"),
             "expected an earlier-commit note, got: {status:?}"
         );
+    }
+
+    /// Two rows on one path ask git about that path once, not once per row.
+    #[tokio::test]
+    async fn attach_secret_history_capture_asks_git_once_per_path() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let root = dir.path();
+        git_init(root);
+        std::fs::write(root.join(".env"), "SECRET=first\n").expect("write");
+        git_add(root, &[".env"]);
+        git_commit(root, "add");
+        let row = |rule: &str| Finding {
+            repo: "me/api".to_string(),
+            path: ".env".to_string(),
+            rule_id: rule.to_string(),
+            ..Finding::default()
+        };
+        let mut findings = vec![row("SEC-NO-SECRET-FILE-1"), row("SEC-NO-VENDOR-TOKEN-1")];
+        let before = HISTORY_QUERIES.with(std::cell::Cell::get);
+        let _ = attach_secret_history_capture(&mut findings, root).await;
+        assert_eq!(HISTORY_QUERIES.with(std::cell::Cell::get) - before, 1);
+        assert!(findings
+            .iter()
+            .all(|f| f.captures.contains_key("history-status")));
     }
 
     #[tokio::test]
@@ -8480,7 +9305,7 @@ mod tests {
             rule_id: "SEC-NO-SECRET-FILE-1".to_string(),
             ..Finding::default()
         }];
-        attach_secret_history_capture(&mut findings, root).await;
+        let _ = attach_secret_history_capture(&mut findings, root).await;
         assert!(
             !findings[0].captures.contains_key("history-status"),
             "no git repo — must degrade gracefully, never fabricate a history status"
@@ -8501,7 +9326,7 @@ mod tests {
             rule_id: "SEC-NO-DISABLED-TLS-1".to_string(),
             ..Finding::default()
         }];
-        attach_secret_history_capture(&mut findings, root).await;
+        let _ = attach_secret_history_capture(&mut findings, root).await;
         assert!(
             !findings[0].captures.contains_key("history-status"),
             "a structural (non-secret-shaped) rule must never get a history-status capture"

@@ -181,6 +181,9 @@ impl RunControls {
         {
             self.clone_judge_model = Some(project.clone_judge_model.trim().to_string());
         }
+        if blank(&self.review.rule_fit_model) {
+            self.review.rule_fit_model = project.rule_fit_model.clone();
+        }
     }
 
     /// The model this run's group reviewer (stage 2) calls: the explicit pick, else the built-in
@@ -197,6 +200,12 @@ impl RunControls {
         crate::possible_duplicate::check::resolve_dup_check_model(Some(
             self.review.dup_check_model.as_str(),
         ))
+    }
+
+    /// The model this run's rule fit judge calls (#616): the project setting or the
+    /// `--rule-fit-model` flag, else Sonnet 5.5. Never the environment.
+    pub fn rule_fit_model_for(&self) -> String {
+        crate::rule_fit::judge::resolve_rule_fit_model(Some(self.review.rule_fit_model.as_str()))
     }
 
     /// The model this run's agent finder calls: the explicit pick, else the built-in default.
@@ -269,6 +278,7 @@ pub fn models_the_run_will_use(
             ("fix generation", fix),
         ]
     };
+    roles.push(("the rule fit judge", controls.rule_fit_model_for()));
     roles.push(("the duplicate check", controls.dup_check_model_for()));
     if deep {
         roles.push(("the deep tier", scan));
@@ -713,9 +723,12 @@ mod tests {
             .iter()
             .map(|(roles, model)| (model.as_str(), roles.as_str()))
             .collect();
-        // The duplicate check's own default, Sonnet 5.5, is a third.
+        // The default of the rule fit judge and of the duplicate check, Sonnet 5.5, is a third.
         assert_eq!(all.len(), 3, "three models fill the roles: {all:?}");
-        assert_eq!(by_model["claude-sonnet-5-5"], "the duplicate check");
+        assert_eq!(
+            by_model["claude-sonnet-5-5"],
+            "the rule fit judge, the duplicate check"
+        );
         assert!(by_model["claude-sonnet-5"].contains("the scan"));
         assert!(by_model["claude-sonnet-5"].contains("fix generation"));
         assert!(by_model["claude-opus-5-5"].contains("calibration"));

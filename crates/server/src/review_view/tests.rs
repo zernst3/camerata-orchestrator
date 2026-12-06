@@ -14,6 +14,7 @@ use crate::review_tree::{NodeLevel, Outlier, OutlierBy};
 
 fn decision(id: &str, key: &str, state: DecisionState, run: &str) -> Decision {
     Decision {
+        ruling_scope: None,
         id: id.to_string(),
         key: key.to_string(),
         state,
@@ -29,6 +30,8 @@ fn decision(id: &str, key: &str, state: DecisionState, run: &str) -> Decision {
         needed_me: None,
         sample_verdict: None,
         confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
         revoked_at: None,
     }
 }
@@ -52,6 +55,8 @@ fn candidate(
         escalated: false,
         over_budget_reason: None,
         why: "reachable without signing in".to_string(),
+        held: false,
+        lane: Default::default(),
     }
 }
 
@@ -185,7 +190,7 @@ fn the_line_is_marked_from_the_current_settings_where_the_report_is_loaded_and_n
     let sealed = staged();
     let load = |stores: &Stores| {
         apply_overlay(
-            &crate::report_export::re_mark_line(&sealed, &stores.settings),
+            &crate::report_export::re_mark_line(&sealed, &stores.settings, None),
             &[],
             &[],
             &[],
@@ -985,7 +990,7 @@ fn placed_overlay(
     decisions: &[Decision],
 ) -> crate::report_export::ReviewedReport {
     apply_overlay(
-        &crate::report_export::re_mark_line(sealed, &Stores::default().settings),
+        &crate::report_export::re_mark_line(sealed, &Stores::default().settings, None),
         decisions,
         &[],
         &[],
@@ -1835,4 +1840,167 @@ fn a_no_carried_from_an_earlier_run_still_has_its_card() {
     let reviewed = apply_overlay(&report, &decisions, &[], &[]);
     let lane = compose(&reviewed, &stores, |c| c.engine_check());
     assert!(cards_of(&lane, RuledOutFlagged).contains(&carried));
+}
+
+// ── the Fix counts in the review shell (#626) ──────────────────────────────────────────────
+
+fn shell_fixes_with(
+    reviewed: &crate::report_export::ReviewedReport,
+    cache: &super::FixCountsCache,
+) -> camerata_api_types::review_view::FixHeadline {
+    super::test_support::compose_with(reviewed, &Stores::default(), Some(cache), |c| {
+        c.shell().fixes
+    })
+}
+
+fn shell_fixes(
+    reviewed: &crate::report_export::ReviewedReport,
+) -> camerata_api_types::review_view::FixHeadline {
+    shell_fixes_with(reviewed, &super::FixCountsCache::new())
+}
+
+fn report_fixes(
+    reviewed: &crate::report_export::ReviewedReport,
+) -> camerata_api_types::review_view::FixHeadline {
+    let c = crate::report_export::report_counts(
+        reviewed,
+        None,
+        &crate::report_export::ReportOptions::default(),
+    )
+    .fixes;
+    camerata_api_types::review_view::FixHeadline {
+        to_do: c.to_do,
+        critical: c.by_severity.critical,
+        high: c.by_severity.high,
+        medium: c.by_severity.medium,
+        low: c.by_severity.low,
+        accepted: c.accepted,
+    }
+}
+
+#[test]
+fn the_shell_fixes_equal_the_report_counts_on_one_fixture() {
+    let mut held = row("SEC-AUTHZ-4", "src/h.rs", 9, "high");
+    held.needs_review = true;
+    let sealed = sealed(
+        vec![
+            row("SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs", 5, "critical"),
+            row("SEC-NO-RAW-SQL-CONCAT-1", "src/b.rs", 6, "medium"),
+            held,
+            row("SEC-RULE-C", "src/c.rs", 7, "low"),
+        ],
+        |_| {},
+    );
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let shell = shell_fixes(&reviewed);
+    assert!(shell.to_do >= 3, "anti-vacuity: {shell:?}");
+    assert_eq!(shell, report_fixes(&reviewed));
+}
+
+#[test]
+fn a_second_read_hits_the_cache_and_a_decision_misses_it() {
+    let sealed = sealed(
+        vec![
+            row("SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs", 5, "high"),
+            row("SEC-AUTHZ-4", "src/z.rs", 5, "high"),
+        ],
+        |_| {},
+    );
+    let cache = super::FixCountsCache::new();
+    let before = apply_overlay(&sealed, &[], &[], &[]);
+    let first = shell_fixes_with(&before, &cache);
+    assert_eq!(first.to_do, 2);
+    assert_eq!(cache.walks(), 1, "the first read walks the report");
+    assert_eq!(shell_fixes_with(&before, &cache), first);
+    assert_eq!(cache.walks(), 1, "the second read is a hit");
+    let key = key_of(&sealed, "src/a.rs");
+    let ruled = apply_overlay(
+        &sealed,
+        &[decision("d1", &key, DecisionState::FalsePositive, RUN)],
+        &[],
+        &[],
+    );
+    let after = shell_fixes_with(&ruled, &cache);
+    assert_eq!(cache.walks(), 2, "a decision is a miss");
+    assert_eq!(after.to_do, 1, "{after:?}");
+    assert_eq!(after, report_fixes(&ruled));
+}
+
+#[test]
+fn the_cache_key_changes_with_the_engine_version_the_corpus_free_inputs_and_the_stored_fixes() {
+    let rows = || {
+        vec![
+            row("SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs", 5, "high"),
+            row("SEC-AUTHZ-4", "src/z.rs", 5, "high"),
+        ]
+    };
+    let with_fixes = |r: &mut crate::onboard::ScanReport| {
+        let findings = r.findings.clone();
+        if let Some(t) = r.tree.as_mut() {
+            t.refresh_fixes(&findings);
+        }
+    };
+    let a = apply_overlay(&sealed(rows(), with_fixes), &[], &[], &[]);
+    assert!(
+        !a.report().tree.as_ref().unwrap().fixes.is_empty(),
+        "anti-vacuity: the tree stores Fixes"
+    );
+    let key = |r: &crate::report_export::ReviewedReport, v: &str| super::fix_counts_key(r, None, v);
+    assert_eq!(key(&a, "1"), key(&a, "1"));
+    assert_ne!(key(&a, "1"), key(&a, "2"), "the engine version");
+    // The same rows grouped another way (a regroup): the group path, and with it the Fixes the
+    // tree stores, are part of the key.
+    let regrouped = apply_overlay(
+        &sealed(
+            {
+                let mut r = rows();
+                r[0].group_path = vec![
+                    "cat:other".to_string(),
+                    "rule:other".to_string(),
+                    "sub:other/0".to_string(),
+                ];
+                r
+            },
+            with_fixes,
+        ),
+        &[],
+        &[],
+        &[],
+    );
+    assert_ne!(key(&a, "1"), key(&regrouped, "1"), "the grouping");
+    let severity = apply_overlay(
+        &sealed(
+            {
+                let mut r = rows();
+                r[0].severity = "low".to_string();
+                r
+            },
+            with_fixes,
+        ),
+        &[],
+        &[],
+        &[],
+    );
+    assert_ne!(key(&a, "1"), key(&severity, "1"), "a row's severity");
+}
+
+#[test]
+fn the_fix_counts_of_a_thirty_thousand_site_review_shell_are_worked_out_once() {
+    let sealed = thirty_thousand();
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let cache = super::FixCountsCache::new();
+    let t = Instant::now();
+    let first = shell_fixes_with(&reviewed, &cache);
+    let first_shell = t.elapsed();
+    for _ in 0..2 {
+        assert_eq!(shell_fixes_with(&reviewed, &cache), first);
+    }
+    eprintln!("30,000 sites: first shell with the Fix counts {first_shell:?}, {first:?}");
+    assert!(first.to_do > 0, "{first:?}");
+    assert_eq!(cache.walks(), 1, "three shells, one walk of the report");
+    // One loose bound for the whole first read (a debug build on a busy machine).
+    assert!(
+        first_shell.as_secs_f64() < 60.0,
+        "the first shell with the Fix counts took {first_shell:?}"
+    );
 }
