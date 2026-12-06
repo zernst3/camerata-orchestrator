@@ -945,6 +945,7 @@ pub async fn create_branch(root: &Path, repo: &str, branch: &str) -> anyhow::Res
 /// write each `(path, content)` file → `git add -A` → commit (tolerating "nothing to
 /// commit" on a re-apply) → push the branch with the authenticated URL (token stays out of
 /// config). Returns the local working-copy path.
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_local_and_push(
     projects: &crate::project::ProjectStore,
     dir: &Path,

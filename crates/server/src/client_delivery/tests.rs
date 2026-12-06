@@ -492,6 +492,7 @@ async fn every_delivery_primitive_refuses_a_client_repo_itself_and_passes_an_int
     macro_rules! both {
         ($name:expr, |$repo:ident, $owner:ident, $nm:ident| $call:expr) => {{
             let ($repo, $owner, $nm) = (client_repo, c_owner, c_name);
+            let _ = (&$repo, &$owner, &$nm);
             let err = ($call).await.expect_err($name);
             assert!(
                 super::refusal_in(&err).is_some(),
@@ -499,6 +500,7 @@ async fn every_delivery_primitive_refuses_a_client_repo_itself_and_passes_an_int
                 $name
             );
             let ($repo, $owner, $nm) = (own_repo, o_owner, o_name);
+            let _ = (&$repo, &$owner, &$nm);
             let err = ($call).await.expect_err($name);
             assert!(
                 super::refusal_in(&err).is_none(),
