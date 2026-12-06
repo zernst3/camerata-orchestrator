@@ -7395,6 +7395,32 @@ What still changes an id on purpose: reordering two calls in one function swaps 
 
 **The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
 
+## 6v. Scheduled inspections: the schedule record (#491)
+
+**What it is.** One schedule per inspection project: when the project is re-inspected and whether that is paused. The record and its validation are pure (`crates/app-core/src/inspection_schedule.rs`); the store is `ScheduleStore` (`crates/server/src/schedules.rs`). Nothing is wired into the app yet: the Schedule panel (#500) and `camerata schedule set | show | pause | resume` sit on it later, once the spend limit setting (#673) and the key check (#505) exist to supply the live facts.
+
+**Fields.** Exactly five: `kind` (`monthly`, `after_each_release` or `both`), `day` (1 to 28), `time` (local time, `"HH:MM"`), `release_tag_pattern` (only for the release kinds, `null` for monthly) and `paused`. The file wraps the record with a `version` (1). Both levels use `#[serde(deny_unknown_fields)]`, so the keys are a closed set: a file with any other key does not load.
+
+**What it never holds.** No model, no rule, no spend figure and no secret. Models and rules come from the project settings at run time. The spend limit is the "Scheduled inspection spend limit" row of Settings, Limits (#673), which has no default. The API key stays in the keychain; the schedule only ever sees the key check's result (pass or one of three reasons), never the key.
+
+**Refusals and their facts.** `validate_save` judges the operator's input against a `SaveFacts` value the caller gathers: whether the project has a released inspection (the #420 definition), whether the spend limit is set and the key check result. The checks run in this order and the first failure is returned; a refused save writes nothing:
+
+| Check | Fact or field | Sentence |
+|---|---|---|
+| Released inspection | `has_released_inspection` | "A schedule needs a released inspection first. Release this project's inspection, then set the schedule." |
+| Run kind | `kind` is a release kind | "Not saved: the release trigger is not available yet." (until #498) |
+| Day | `day` outside 1 to 28 | "Not saved: pick a day from 1 to 28." |
+| Spend limit | `spend_limit_set` | "Not saved: set the scheduled inspection spend limit first." |
+| Key check | prompt needed | "Not saved: Camerata cannot read its API key without a keychain prompt." |
+| Key check | no key stored | "Not saved: no API key is stored." |
+| Key check | reader not installed | "Not saved: the key reader is not installed at its stable path." (provisional wording, open on the #491 PR) |
+
+Resuming a paused schedule runs the same key check (`validate_resume`, through `check_key`) and nothing else. Pausing needs no check: it stops spend, it never starts it. Saving over a paused schedule keeps it paused, so an edit never restarts spend by itself.
+
+**Next due time.** `next_due(record, now)` builds the routine scheduler's string `monthly day D HH:MM` and reuses `camerata_app_core::schedule::next_fire`: the next slot strictly after `now`, in local time. A paused schedule, a release-only schedule and a record that is not well formed have none. Deciding what is due, slot claims and catch-up are #492.
+
+**Store and the malformed-file rule.** `<data_dir>/camerata/schedules/<project_id>.json`, the file name from `inspections::file_stem`. Writes go to a temp file in the same folder (its name carries the process id and a counter, since the app and the command line may both write) and are then renamed over the file. Within one process a lock serializes read-modify-write changes. Nothing is cached: every read goes to the file. A missing file is no schedule. A file that cannot be read, does not parse, carries an unknown key, has another version or holds a record that breaks a schedule rule (a day outside 1 to 28, a pattern on a monthly record, no pattern on a release record) is unreadable: it is logged as a warning (path and reason, never its text), the operator sees "The saved schedule could not be read. It is treated as no schedule. Set it again." and it is treated as no schedule, never as due. It is left in place until the schedule is set again, which replaces it. Pause and resume of an unreadable schedule change nothing.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.
@@ -7525,6 +7551,7 @@ JSON files in `dirs::data_dir()/camerata/`:
 | `escalations.json` | `EscalationStore` (`crates/server/src/escalation.rs`) | Routine escalations: a blocked run's reason/options/suggestions, the human↔lead-engineer conversation, status (open/resolved), and the translated resume directive. |
 | `inspections/<project_id>.json` | `InspectionStore` (`crates/server/src/inspections.rs`) | One file per project: every completed inspection as an `InspectionEntry` (id, `InspectionKind` Full or DeltaRetest, the audited refs with commit, branch, origin and default branch, the sealed report with its finding excerpts, the Claude Code sessions its model calls created, the `PackageRecord` of the client package generated from it, and `rule_digest`, the rules it ran with). The durable twin of the in-memory last scan: `AppState::get_last_scan` falls back to the latest entry after a restart, so exports and the review screen never need the source. Written atomically (temp file and rename). |
 | `inspections/rule-snapshots/sha256-<hex>.json` | `InspectionStore::keep_rule_snapshot` (`crates/server/src/inspections/rule_snapshots.rs`) | The rule snapshot of each inspection's run, copied when the inspection is recorded, one file per distinct rule library. Every export and review screen reads its rules from here (section 14). |
+| `schedules/<project_id>.json` | `ScheduleStore` (`crates/server/src/schedules.rs`) | One file per project: the project's inspection schedule (`version` and the record: run kind, day, local time, release tag pattern, paused flag). No model, rule, spend figure or secret, and the keys are a closed set. A malformed file is treated as no schedule. Written atomically (temp file and rename). Not wired into the app state yet. See 6v. |
 | `source-records.json` | `SourceRecordStore` (`crates/server/src/client_source/records.rs`) | Machine-local proof of source deletion (`DeletionRecord`: what was removed from where and when, byte and file counts, outcome per location, the method sentence, residuals) and re-fetch records. Per-project strictly increasing `seq` decides whether a repo is deleted or fetched back; timestamps are never compared. Never exported with a project. |
 | `scan-cache.json` | `ScanCacheStore` (`crates/server/src/scan_cache.rs`) | Per-project incremental-scan manifest (file fingerprints and the last AI findings). Holds finding excerpts, so source deletion purges the repo's slice (`remove_repo`). |
 

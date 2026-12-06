@@ -12,6 +12,7 @@
 
 pub mod checkpoint;
 pub mod escalation;
+pub mod inspection_schedule;
 pub mod lifecycle;
 pub mod project;
 pub mod prompt_kernel;
