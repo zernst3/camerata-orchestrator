@@ -21,6 +21,8 @@ pub(in crate::cockpit) mod mark {
     pub const CHANGE_FOR_ALL: &str = "change-for-all";
     pub const CANCEL: &str = "cancel-change";
     pub const REFUSED: &str = "repo-path-refused";
+    /// **Resolve…** on the repo health panel.
+    pub const RESOLVE: &str = "resolve-repo-folder";
 }
 
 /// What the server said about a picked folder it would not take as it is.

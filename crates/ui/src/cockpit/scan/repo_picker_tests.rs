@@ -76,8 +76,12 @@ struct Mounted {
 
 impl Mounted {
     fn mount() -> Self {
+        Self::mount_app(Harness)
+    }
+
+    fn mount_app(app: fn() -> Element) -> Self {
         dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-        let mut vdom = VirtualDom::new(Harness);
+        let mut vdom = VirtualDom::new(app);
         let edits = vdom.rebuild_to_vec();
         let this = Self {
             vdom,
@@ -324,4 +328,93 @@ async fn change_for_all_saves_with_the_operators_confirm() {
         repo_path_posts(&server).await.last(),
         Some(&json!({ "repo": "acme/widgets", "path": ROOT, "confirm": true }))
     );
+}
+
+// ── **Resolve…** on the repo health panel ──────────────────────────────────────────────────
+
+#[component]
+fn HealthHarness() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    rsx! {
+        RepoHealthPanel { project_id: "proj-7".to_string() }
+    }
+}
+
+/// A stub where `acme/widgets` needs resolving in project `proj-7` and the picked folder is inside
+/// the repository `enclosing`.
+async fn health_server(enclosing: &str) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/proj-7/repo-health"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": true,
+            "repos": [{ "repo": "acme/widgets", "resolved": false, "reason": "no local checkout" }],
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/repo-path"))
+        .and(body_json(
+            json!({ "repo": "acme/widgets", "path": SUB, "project": "proj-7" }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": false, "code": "inside_repository", "repo": enclosing, "root": ROOT,
+            "message": format!(
+                "This folder is inside the repository {enclosing} ({ROOT}). Pick the repository's own folder."
+            ),
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/repo-path"))
+        .and(body_json(
+            json!({ "repo": "acme/widgets", "path": ROOT, "project": "proj-7" }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn resolve_offers_the_root_of_the_repository_being_resolved() {
+    let server = health_server("acme/widgets").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+    let mut ui = Mounted::mount_app(HealthHarness);
+    ui.until("the panel", |h| h.contains("Resolve")).await;
+    pick_next(SUB);
+    ui.click(super::repo_picker::mark::RESOLVE);
+    ui.until("the notice", |h| h.contains(&notice_html())).await;
+    ui.click("use-enclosing-repository");
+    ui.until("the notice gone", |h| !h.contains(&notice_html()))
+        .await;
+    assert_eq!(
+        repo_path_posts(&server).await.last(),
+        Some(&json!({ "repo": "acme/widgets", "path": ROOT, "project": "proj-7" })),
+        "the root is saved for the repository being resolved"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn resolve_never_offers_another_repositorys_root() {
+    let server = health_server("acme/gauges").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+    let mut ui = Mounted::mount_app(HealthHarness);
+    ui.until("the panel", |h| h.contains("Resolve")).await;
+    pick_next(SUB);
+    ui.click(super::repo_picker::mark::RESOLVE);
+    let html = ui
+        .until("the notice", |h| {
+            h.contains("This folder is inside the repository acme/gauges")
+        })
+        .await;
+    assert!(
+        !html.contains("Use acme/gauges instead"),
+        "another repository's root is offered for acme/widgets: {html}"
+    );
+    assert_eq!(repo_path_posts(&server).await.len(), 1);
 }

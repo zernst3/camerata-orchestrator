@@ -45,10 +45,17 @@ async fn resolve_repo_path(
     mut notice: Signal<Option<(String, super::repo_picker::PathNotice)>>,
     mut refresh: Signal<u32>,
 ) {
-    use super::repo_picker::{save_repo_path, SaveOutcome};
+    use super::repo_picker::{save_repo_path, PathNotice, SaveOutcome};
     notice.set(None);
     match save_repo_path(&repo, &folder, Some(&project), confirm).await {
         SaveOutcome::Saved => refresh += 1,
+        // **Use <name> instead** is offered only when the enclosing repository is the one being
+        // resolved: another repository's root is never saved as this one's folder.
+        SaveOutcome::Notice(PathNotice::Inside { name, message, .. })
+            if !name.trim().eq_ignore_ascii_case(repo.trim()) =>
+        {
+            notice.set(Some((repo, PathNotice::Refused(message))))
+        }
         SaveOutcome::Notice(n) => notice.set(Some((repo, n))),
     }
 }
@@ -113,6 +120,7 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                                 span { class: "repo-health-reason", "{reason}" }
                                 button {
                                     class: "btn-edit-sm",
+                                    "data-control": super::repo_picker::mark::RESOLVE,
                                     onclick: {
                                         let repo = repo.clone();
                                         let project = project_id.clone();
