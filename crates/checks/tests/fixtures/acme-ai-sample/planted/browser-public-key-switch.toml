@@ -1,0 +1,7 @@
+# The same switch with the key read from NEXT_PUBLIC_ACME_OPENAI_KEY: one finding for the switch, pointing to JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 for the key.
+id = "browser-public-key-switch"
+issue = 371
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/DemoChat.tsx"
+marker = "planted: browser-public-key-switch"
+expect = "finding"

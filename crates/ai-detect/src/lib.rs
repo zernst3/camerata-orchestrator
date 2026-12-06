@@ -1122,6 +1122,14 @@ fn provider_host(s: &str) -> Option<String> {
     })
 }
 
+/// The model provider host a string literal's text names as a whole host, lowercased as written
+/// there (`api.openai.com`, `my-resource.openai.azure.com`), or `None`. This is how other crates
+/// read the one reviewed table ([`PROVIDER_HOSTS`]), so a rule that asks "does this literal call a
+/// model API" (the browser rule, #371) answers from the same list detection arms on.
+pub fn provider_host_in(literal: &str) -> Option<String> {
+    provider_host(&literal.to_ascii_lowercase())
+}
+
 /// Words that must appear in a source file before it is worth lexing: a provider host or a Deno
 /// specifier scheme or CDN. Keeps the scan off the vast majority of files.
 fn worth_lexing(lc: &str) -> bool {
