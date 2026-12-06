@@ -7049,12 +7049,21 @@ Each row gets an action, and one repo plus one action is one rule group and so o
 | Action | When | Fix text |
 |---|---|---|
 | direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
-| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to a release that ships fixed dependencies", with the minimum fixed version of each transitive package |
+| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to pull in P V or later" (or "fixed dependencies" for several packages), stating that D at its lockfile version must be upgraded to a version that pulls in each transitive package's minimum fixed version |
 | override | transitive and no direct dependency reaches it | "Add an override for P to >= V" |
 | package | the lockfile tree could not be read | "Upgrade P to >= V" |
 | no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
 
-The registry is never asked, so a via Fix states the minimum fixed version of the transitive package and not the parent version that carries it. Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
+The registry is never asked, so a via Fix names no parent version to upgrade to (#624 is that later feature).
+
+**Via Fix text (#643).** The client can only act on the parent, so no surface tells them to install the transitive package's fixed version. `dep_upgrade_groups::parent_upgrade` is the one producer of the sentence: "Upgrade D from version C to a version that pulls in P V or later. P is not a direct dependency. It comes in through D, so D is the package to upgrade." It reads only stored row captures: the action (`dep_upgrade` = `via:D`), the parent's version in the lockfile (`dep_upgrade_parent_version`, sorted and comma separated when the parent is installed at several versions) and `osv_fixed_version`. Several packages under one parent are listed by name with the highest minimum of each, the first five named and the rest counted. Where it is used:
+
+- the row's `fix_specific`, rewritten by the regroup for every via row (the dependency check wrote "Upgrade P to >= V (the patched version)." before the tree was read). The app's detail Fix field and the overlay read it;
+- the Fix node's label, cause (which adds that the inspection does not look up which D version does that) and summary, written by `write_texts`;
+- the Dependencies sheet's What to do cell and `json/dependencies.json` `action` (empty only for a direct upgrade, which the sheet states from `fixed_version`);
+- the workbook Fix's `fix` and worked example, which the Fix plan and the PDF's data read.
+
+Direct, override, package and no fix rows keep their text. A row an earlier build regrouped stores `via:D` and no parent version: the regroup reads the tree for it when the folder is there, and otherwise the sentence leaves out "from version C". Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
 
 **Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
 

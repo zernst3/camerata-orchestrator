@@ -362,12 +362,26 @@ fn subgroup_facts_with(
                 sites.sort_by(by_place_and_headline);
                 let mut open_sites: Vec<SiteFact> = driving.iter().map(site_of_dep).collect();
                 open_sites.sort_by(by_place_and_headline);
+                // A package that comes in through a parent is fixed by upgrading the parent: the
+                // Fix and its worked example say so, from the one producer the row's own Fix and
+                // the Dependencies sheet read (#643). Any other Fix keeps the package upgrade.
+                let ups: Vec<&crate::dep_upgrade_groups::ParentUpgrade> = dep_in_group
+                    .iter()
+                    .filter_map(|d| d.parent_upgrade.as_ref())
+                    .collect();
+                let all_via = ups.len() == dep_in_group.len();
+                let dependency_fix = all_via
+                    .then(|| crate::dep_upgrade_groups::parent_upgrade_fix(&ups))
+                    .flatten()
+                    .unwrap_or_else(|| DEPENDENCY_FIX.to_string());
                 let example = dep_in_group
                     .iter()
-                    .find_map(|d| {
-                        d.fixed_version
+                    .find_map(|d| match &d.parent_upgrade {
+                        Some(up) => crate::dep_upgrade_groups::parent_upgrade_fix(&[up]),
+                        None => d
+                            .fixed_version
                             .as_ref()
-                            .map(|v| format!("Upgrade {} to {v}.", d.package))
+                            .map(|v| format!("Upgrade {} to {v}.", d.package)),
                     })
                     .unwrap_or_default();
                 out.push(SubgroupFacts {
@@ -395,8 +409,8 @@ fn subgroup_facts_with(
                     live: sites,
                     open: open_sites,
                     effort: String::new(),
-                    fix: DEPENDENCY_FIX.to_string(),
-                    fix_raw: DEPENDENCY_FIX.to_string(),
+                    fix_raw: dependency_fix.clone(),
+                    fix: dependency_fix,
                     worked_example_raw: example.clone(),
                     worked_example: example,
                     is_dependency: true,

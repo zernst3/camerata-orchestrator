@@ -3343,9 +3343,14 @@ problem once except All source rows. The full list, with the glossary, is in
 action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
 with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
 closes, across every lockfile of the repo. A package that comes in through another package is grouped
-under the direct dependency that brings it in. The lockfile does not say which release of that
-dependency ships the fix and the registry is not asked, so the fix names the lowest fixed version of
-the package with the advisory and offers an override as the alternative. A package no direct
+under the direct dependency that brings it in, and its fix tells you to upgrade that parent, not to
+install the package yourself, because the parent decides which version it pulls in. The fix names the
+parent, its version in your lockfile, the package with the advisory and the lowest version that fixes
+it, for example: "Upgrade web from version 1.0.0 to a version that pulls in qs 6.2.0 or later. qs is
+not a direct dependency. It comes in through web, so web is the package to upgrade." The inspection
+does not look up which release of the parent does that, so check the parent's releases for the first
+one that does. The same sentence appears in the fix, its worked example, the advisory's own fix in
+the app, the What to do column of the Dependencies sheet and the PDF. A package no direct
 dependency reaches gets an override fix (unless a workspace folder pattern could not be read, when
 the fix says to upgrade the package and makes no claim about who brings it in), and an advisory with
 no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`
