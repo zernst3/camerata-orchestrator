@@ -40,8 +40,8 @@ pub(super) fn recheck(to: &str, resolved: &[usize]) -> RetestEvidence {
     }
 }
 
-/// All three findings resolved, tests clean, review passed, nothing introduced, no approval.
-fn good() -> FixEvidence {
+/// All three findings resolved, tests clean, review passed, no new problem, no approval.
+pub(super) fn good() -> FixEvidence {
     FixEvidence {
         scope: Scope::Included,
         run: RunEvidence::Committed { commit: sha(CUR) },
@@ -51,7 +51,7 @@ fn good() -> FixEvidence {
             newly_failing: vec![],
         },
         review: ReviewEvidence::Passed { commit: sha(CUR) },
-        introduced: vec![],
+        new_problems: no_new_problems(),
         approval: ApprovalEvidence::None,
         delivery: DeliveryEvidence::NotDelivered,
     }
@@ -61,6 +61,20 @@ fn with(f: impl FnOnce(&mut FixEvidence)) -> FixEvidence {
     let mut e = good();
     f(&mut e);
     e
+}
+
+pub(super) fn no_new_problems() -> NewProblemsEvidence {
+    NewProblemsEvidence::Checked {
+        commit: sha(CUR),
+        introduced: vec![],
+    }
+}
+
+fn problems(introduced: &[&str]) -> NewProblemsEvidence {
+    NewProblemsEvidence::Checked {
+        commit: sha(CUR),
+        introduced: introduced.iter().map(|s| s.to_string()).collect(),
+    }
 }
 
 pub(super) fn approved() -> ApprovalEvidence {
@@ -373,12 +387,104 @@ fn every_rule_gives_its_state() {
         (
             "a new problem holds it",
             with(|e| {
-                e.introduced = vec!["fp9".into()];
+                e.new_problems = problems(&["fp9"]);
                 e.approval = approved();
             }),
             claimed(vec![Hold::NewProblems {
                 fingerprints: vec!["fp9".into()],
             }]),
+        ),
+        // New problems: the check names its commit like every other piece of evidence.
+        (
+            "no check for new problems is missing",
+            with(|e| {
+                e.new_problems = NewProblemsEvidence::NotChecked;
+                e.approval = approved();
+            }),
+            claimed(vec![Hold::NoNewProblemCheck]),
+        ),
+        (
+            "a clean new-problem check of an earlier commit is missing",
+            with(|e| {
+                e.new_problems = NewProblemsEvidence::Checked {
+                    commit: sha(OLD),
+                    introduced: vec![],
+                };
+                e.approval = approved();
+            }),
+            claimed(vec![Hold::NoNewProblemCheck]),
+        ),
+        (
+            "new problems found on an earlier commit are missing, not failing",
+            with(|e| {
+                e.new_problems = NewProblemsEvidence::Checked {
+                    commit: sha(OLD),
+                    introduced: vec!["fp9".into()],
+                };
+            }),
+            claimed(vec![Hold::NoNewProblemCheck]),
+        ),
+        // The owner's Mark could not verify (#407).
+        (
+            "the owner's mark on the current commit is could not verify with the reason",
+            with(|e| {
+                e.approval = ApprovalEvidence::MarkedCouldNotVerify {
+                    commit: sha(CUR),
+                    reason: "the client's staging is down".into(),
+                }
+            }),
+            cnv(vec![R::MarkedByOwner {
+                detail: "the client's staging is down".into(),
+            }]),
+        ),
+        (
+            "the owner's mark comes after the evidence reasons",
+            with(|e| {
+                e.recheck = None;
+                e.tests = TestEvidence::NoSuite { acknowledged: false };
+                e.approval = ApprovalEvidence::MarkedCouldNotVerify {
+                    commit: sha(CUR),
+                    reason: "r".into(),
+                };
+            }),
+            cnv(vec![
+                R::NoSuiteNotAcknowledged,
+                R::MarkedByOwner { detail: "r".into() },
+            ]),
+        ),
+        (
+            "a still open finding beats the owner's mark",
+            with(|e| {
+                let mut r = recheck(CUR, &[0, 1]);
+                r.still_open = fps(&[2]);
+                e.recheck = Some(r);
+                e.approval = ApprovalEvidence::MarkedCouldNotVerify {
+                    commit: sha(CUR),
+                    reason: "r".into(),
+                };
+            }),
+            FixState::StillOpen,
+        ),
+        (
+            "a known failure beats the owner's mark",
+            with(|e| {
+                e.review = ReviewEvidence::SentBack { commit: sha(CUR) };
+                e.approval = ApprovalEvidence::MarkedCouldNotVerify {
+                    commit: sha(CUR),
+                    reason: "r".into(),
+                };
+            }),
+            claimed(vec![Hold::ReviewSentBack]),
+        ),
+        (
+            "the owner's mark on an earlier commit no longer applies",
+            with(|e| {
+                e.approval = ApprovalEvidence::MarkedCouldNotVerify {
+                    commit: sha(OLD),
+                    reason: "r".into(),
+                }
+            }),
+            FixState::AwaitingApproval,
         ),
         // Combinations: every reason, every hold, in a fixed order.
         (
@@ -441,7 +547,7 @@ fn every_rule_gives_its_state() {
                     newly_failing: vec!["t".into()],
                 };
                 e.review = ReviewEvidence::SentBack { commit: sha(CUR) };
-                e.introduced = vec!["fp9".into()];
+                e.new_problems = problems(&["fp9"]);
             }),
             claimed(vec![
                 Hold::NoReCheck,
@@ -461,7 +567,7 @@ fn every_rule_gives_its_state() {
                 r.not_rechecked = fps(&[2]);
                 r.ai_incomplete = true;
                 e.recheck = Some(r);
-                e.introduced = vec!["fp9".into()];
+                e.new_problems = problems(&["fp9"]);
             }),
             claimed(vec![Hold::NewProblems {
                 fingerprints: vec!["fp9".into()],
@@ -485,6 +591,10 @@ fn every_rule_gives_its_state() {
                     newly_failing: vec![],
                 };
                 e.review = ReviewEvidence::Passed { commit: sha("") };
+                e.new_problems = NewProblemsEvidence::Checked {
+                    commit: sha(""),
+                    introduced: vec![],
+                };
                 e.approval = ApprovalEvidence::Approved { commit: sha("") };
                 e.delivery = DeliveryEvidence::Delivered { commit: sha("") };
             }),
@@ -492,6 +602,7 @@ fn every_rule_gives_its_state() {
                 Hold::NoReCheck,
                 Hold::NoTestRun,
                 Hold::NoReview,
+                Hold::NoNewProblemCheck,
                 Hold::ApprovalVoid {
                     approved_commit: sha(""),
                 },
@@ -674,6 +785,38 @@ fn a_moved_entry_alone_is_still_open() {
             to: "src/x.rs".into()
         }
     );
+}
+
+#[test]
+fn a_voided_approval_is_reported_whatever_the_state() {
+    let voided = |e: &FixEvidence| fix_state(&findings(3), e).voided_approval;
+    // Under Could not verify the hold list is not shown, so the report carries the commit.
+    let e = with(|e| {
+        e.tests = TestEvidence::NoSuite {
+            acknowledged: false,
+        };
+        e.approval = ApprovalEvidence::Approved { commit: sha(OLD) };
+    });
+    assert_eq!(state(&e), cnv(vec![CouldNotVerify::NoSuiteNotAcknowledged]));
+    assert_eq!(voided(&e), Some(sha(OLD)));
+    let e =
+        with(|e| e.approval = ApprovalEvidence::ApprovedWithoutVerification { commit: sha(OLD) });
+    assert_eq!(voided(&e), Some(sha(OLD)));
+    // A current approval, no approval, an owner's mark or no commit yet: nothing voided.
+    assert_eq!(voided(&with(|e| e.approval = approved())), None);
+    assert_eq!(voided(&good()), None);
+    let e = with(|e| {
+        e.approval = ApprovalEvidence::MarkedCouldNotVerify {
+            commit: sha(OLD),
+            reason: "r".into(),
+        }
+    });
+    assert_eq!(voided(&e), None);
+    let e = with(|e| {
+        e.run = RunEvidence::Building;
+        e.approval = ApprovalEvidence::Approved { commit: sha(OLD) };
+    });
+    assert_eq!(voided(&e), None);
 }
 
 #[test]

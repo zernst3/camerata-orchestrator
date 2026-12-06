@@ -29,28 +29,37 @@
 //! 2. The run: not started is **To do**, running is **Building**, stopped is **Stopped** with the
 //!    run's reason. Only a run that ended in a commit goes on; that commit is the *current
 //!    commit*.
-//! 3. Every piece of evidence must be for the current commit. A re-check, a test run, a review or
-//!    an approval for another commit is out of date and counts as missing (#407: "missing or out
-//!    of date"). An empty commit id never matches.
+//! 3. Every piece of evidence must be for the current commit. A re-check, a test run, a review, a
+//!    search for new problems, an owner decision or a delivery for another commit is out of date
+//!    and counts as missing (#407: "missing or out of date"). An empty commit id never matches.
 //! 4. The re-check gives each finding its own state ([`FindingState`]). Any finding still
 //!    reported, at its own path or at a new one, makes the Fix **Still open** (a rename is not a
 //!    fix).
 //! 5. Known failures: a test newly failing against the baseline, a review that sent the change
-//!    back or a new problem introduced in a changed file. Any of them makes the Fix
-//!    **Claimed fixed**, naming the failures and anything still missing. The change has to go
-//!    back to the builder; that is not a question of whether it could be verified.
+//!    back or a new problem in a changed file. Any of them makes the Fix **Claimed fixed**,
+//!    naming the failures and anything still missing. The change has to go back to the builder;
+//!    that is not a question of whether it could be verified.
 //! 6. An approval without verification for the current commit (#407, owner ruling A3):
 //!    **Approved, not verified**. It never counts as fixed, and later evidence does not turn it
 //!    into verified fixed: the owner approves again.
-//! 7. Evidence that came back but cannot settle the question: **Could not verify**, naming every
+//! 7. The owner marked the current commit could not verify (#407): **Could not verify**, naming
+//!    the evidence reasons that apply and then the owner's reason.
+//! 8. Evidence that came back but cannot settle the question: **Could not verify**, naming every
 //!    reason (AI review incomplete, rules changed, repository not re-checked, tests could not run,
 //!    no suite and not acknowledged).
-//! 8. Evidence not there yet for the current commit: **Claimed fixed**, naming what is missing.
-//! 9. Everything present and good: with no approval, **Awaiting approval**; with an approval for
-//!    the current commit, **Verified fixed**; with an approval for an earlier commit, the
-//!    approval is void and the Fix falls back to **Claimed fixed** (#407).
-//! 10. A delivery of the current commit overrides steps 4 to 9: **Delivered**, or **Merged** once
-//!     the client merged it, each carrying whether the delivered commit was verified fixed.
+//! 9. Evidence not there yet for the current commit: **Claimed fixed**, naming what is missing.
+//! 10. Everything present and good: with no approval, **Awaiting approval**; with an approval for
+//!     the current commit, **Verified fixed**; with an approval for an earlier commit, the
+//!     approval is void and the Fix falls back to **Claimed fixed** (#407).
+//! 11. A delivery of the current commit overrides steps 4 to 10: **Delivered**, or **Merged** once
+//!     the client merged it, each carrying whether the delivered commit was verified fixed. A
+//!     delivery is a fact this function reports, not one it allows: the guarded push (#408) is
+//!     what refuses to deliver a commit without a current approval, and a Fix delivered without
+//!     one reads Delivered, not verified.
+//!
+//! An approval of either kind for an earlier commit is reported in
+//! [`FixStateReport::voided_approval`] whatever the state, and among the holds when the state is
+//! Claimed fixed.
 //!
 //! "Everything good" means: every finding resolved by a re-check of the current commit, with the
 //! AI review finished and the rule selection unchanged (either one names its reason even when
@@ -58,26 +67,32 @@
 //! under the same conditions); the client's tests ran on the current commit with no new failure
 //! against the baseline, or the repository has no suite and the owner acknowledged that (Part B
 //! ruling; [`FixStateReport::no_test_suite`] carries it so later text can say the change was not
-//! tested); the adversarial review passed on the current commit; no new problem was introduced.
-//! A Fix with no findings never passes the re-check: there is nothing to verify, and an empty
-//! list must not read as "all resolved".
+//! tested); the adversarial review passed on the current commit; the search for new problems ran
+//! on the current commit and found none. A Fix with no findings never passes the re-check: there
+//! is nothing to verify, and an empty list must not read as "all resolved".
 //!
 //! # Family order
 //!
 //! [`family_state`] returns the least advanced state of a Family's Fixes, by this total order
 //! from least to most advanced:
 //!
-//! Stopped, To do, Building, Still open, Could not verify, Claimed fixed, Awaiting approval,
-//! Approved not verified, Delivered (not verified), Merged (not verified), Verified fixed,
-//! Delivered (verified), Merged (verified), Not requested.
+//! Stopped, To do, Building, Still open, Claimed fixed with a known failure, Could not verify,
+//! Claimed fixed (only missing evidence), Awaiting approval, Approved not verified, Delivered (not
+//! verified), Merged (not verified), Verified fixed, Delivered (verified), Merged (verified), Not
+//! requested.
 //!
 //! Why: a Stopped run needs the owner before anything else moves, so it decides first. Still
-//! open is known to be wrong and goes back to the builder, so it sits below Could not verify,
-//! which needs the owner to rerun or decide, and both sit below Claimed fixed, which may still
-//! become verified on its own. Every state that does not count as fixed ranks below every state
-//! that does, so a Family counts as fixed only when every requested Fix in it does. Not requested
-//! ranks last so that it never decides a Family that holds requested work; a Family of only
-//! excluded Fixes is Not requested. Among Fixes of the same rank, the first one decides.
+//! open and a known failure are known to be wrong and go back to the builder, so they sit below
+//! Could not verify, which needs the owner to rerun or decide; all three sit below Claimed fixed
+//! that only waits for evidence, which may still become verified on its own. Every state that does
+//! not count as fixed ranks below every state that does, so a Family counts as fixed only when
+//! every requested Fix in it does. Not requested ranks last so that it never decides a Family
+//! that holds requested work; a Family of only excluded Fixes is Not requested. Among Fixes of the
+//! same rank, the first one decides.
+//!
+//! A Family is built, approved and delivered as one commit on one branch, so its Fixes share their
+//! run, approval and delivery; mixed delivery states inside one Family come only from
+//! inconsistent input, and the order then reports the verification gap first.
 
 use camerata_api_types::uow::{RetestEvidence, SourceFinding};
 use serde::Serialize;
@@ -169,6 +184,22 @@ pub enum ApprovalEvidence {
     Approved { commit: CommitSha },
     /// Approved without verification for `commit` (owner ruling A3).
     ApprovedWithoutVerification { commit: CommitSha },
+    /// The owner marked `commit` could not verify, with a reason shown to the client later
+    /// (#407).
+    MarkedCouldNotVerify { commit: CommitSha, reason: String },
+}
+
+/// The search for new problems in the files the change touched (`FixOutcome::introduced`,
+/// produced with the re-check, #406).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewProblemsEvidence {
+    /// No search has run on the change.
+    NotChecked,
+    /// The search ran on `commit`; `introduced` are the fingerprints of new problems it found.
+    Checked {
+        commit: CommitSha,
+        introduced: Vec<String>,
+    },
 }
 
 /// The Fix's delivery (#408 to #411). A pull request closed without merging is `NotDelivered`.
@@ -191,10 +222,7 @@ pub struct FixEvidence {
     pub recheck: Option<RetestEvidence>,
     pub tests: TestEvidence,
     pub review: ReviewEvidence,
-    /// Fingerprints of new problems the change introduced in the files it touched
-    /// (`FixOutcome::introduced`). Any entry holds the Fix back; a stale list can only hold back,
-    /// never promote.
-    pub introduced: Vec<String>,
+    pub new_problems: NewProblemsEvidence,
     pub approval: ApprovalEvidence,
     pub delivery: DeliveryEvidence,
 }
@@ -240,8 +268,14 @@ pub enum CouldNotVerify {
     AiReviewIncomplete,
     RulesChanged,
     RepositoryNotReChecked,
-    TestsCouldNotRun { detail: String },
+    TestsCouldNotRun {
+        detail: String,
+    },
     NoSuiteNotAcknowledged,
+    /// The owner marked the current commit could not verify (#407), with the reason.
+    MarkedByOwner {
+        detail: String,
+    },
 }
 
 /// What holds a Claimed fixed Fix back: evidence missing for the current commit, or a known
@@ -257,6 +291,8 @@ pub enum Hold {
     NoTestRun,
     /// No review has passed or sent back the current commit.
     NoReview,
+    /// No search for new problems has run on the current commit.
+    NoNewProblemCheck,
     /// Tests failing now that passed in the baseline.
     NewlyFailingTests { tests: Vec<String> },
     /// The review sent the current commit back.
@@ -265,6 +301,17 @@ pub enum Hold {
     NewProblems { fingerprints: Vec<String> },
     /// The approval was for an earlier commit, so it is void (#407).
     ApprovalVoid { approved_commit: CommitSha },
+}
+
+impl Hold {
+    /// Whether this hold is a known failure (the change has to go back to the builder) rather
+    /// than missing evidence or a void approval.
+    fn is_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::NewlyFailingTests { .. } | Self::ReviewSentBack | Self::NewProblems { .. }
+        )
+    }
 }
 
 /// A Fix's state. Computed by [`fix_state`] only; serialized for display, never deserialized.
@@ -322,16 +369,17 @@ impl FixState {
             Self::ToDo => 1,
             Self::Building => 2,
             Self::StillOpen => 3,
-            Self::CouldNotVerify { .. } => 4,
-            Self::ClaimedFixed { .. } => 5,
-            Self::AwaitingApproval => 6,
-            Self::ApprovedNotVerified => 7,
-            Self::Delivered { verified: false } => 8,
-            Self::Merged { verified: false } => 9,
-            Self::VerifiedFixed => 10,
-            Self::Delivered { verified: true } => 11,
-            Self::Merged { verified: true } => 12,
-            Self::NotRequested => 13,
+            Self::ClaimedFixed { holds } if holds.iter().any(Hold::is_failure) => 4,
+            Self::CouldNotVerify { .. } => 5,
+            Self::ClaimedFixed { .. } => 6,
+            Self::AwaitingApproval => 7,
+            Self::ApprovedNotVerified => 8,
+            Self::Delivered { verified: false } => 9,
+            Self::Merged { verified: false } => 10,
+            Self::VerifiedFixed => 11,
+            Self::Delivered { verified: true } => 12,
+            Self::Merged { verified: true } => 13,
+            Self::NotRequested => 14,
         }
     }
 }
@@ -342,9 +390,13 @@ pub struct FixStateReport {
     pub state: FixState,
     /// One entry per finding of the Fix, in the Fix's order.
     pub findings: Vec<FindingBreakdown>,
-    /// The repository has no test suite and the owner acknowledged it: a verified state was
-    /// reached without tests, and text about it must say so.
+    /// The repository has no test suite and the owner acknowledged it. Set from the test
+    /// evidence whatever the state; on a verified state it means the change was verified without
+    /// tests, and text about it must say so.
     pub no_test_suite: bool,
+    /// The commit of an approval that is void because a later commit exists (#407), whatever
+    /// the state, so the approval pane can say which approval a later commit voided.
+    pub voided_approval: Option<CommitSha>,
 }
 
 /// The state of a Fix whose findings are `findings`, from its `evidence`. The steps and their
@@ -385,6 +437,10 @@ pub fn fix_state(findings: &[SourceFinding], evidence: &FixEvidence) -> FixState
         state,
         findings: breakdown,
         no_test_suite,
+        voided_approval: match &evidence.run {
+            RunEvidence::Committed { commit } => voided_approval(commit, &evidence.approval),
+            _ => None,
+        },
     }
 }
 
@@ -515,38 +571,50 @@ fn before_delivery(
     }
 
     // New problems in the changed files.
-    if !evidence.introduced.is_empty() {
-        failed = true;
-        holds.push(Hold::NewProblems {
-            fingerprints: evidence.introduced.clone(),
-        });
+    match &evidence.new_problems {
+        NewProblemsEvidence::Checked {
+            commit: c,
+            introduced,
+        } if commit.same_as(c.as_str()) => {
+            if !introduced.is_empty() {
+                failed = true;
+                holds.push(Hold::NewProblems {
+                    fingerprints: introduced.clone(),
+                });
+            }
+        }
+        _ => holds.push(Hold::NoNewProblemCheck),
     }
 
     // The approval: for the current commit, for an earlier one (void) or none.
-    let (approved_current, approved_unverified) = match &evidence.approval {
-        ApprovalEvidence::None => (false, false),
-        ApprovalEvidence::Approved { commit: c } => (commit.same_as(c.as_str()), false),
+    // The owner's decision: an approval or a mark for an earlier commit no longer applies; a
+    // voided approval is named among the holds.
+    let (approved_current, approved_unverified, marked) = match &evidence.approval {
+        ApprovalEvidence::None => (false, false, None),
+        ApprovalEvidence::Approved { commit: c } => (commit.same_as(c.as_str()), false, None),
         ApprovalEvidence::ApprovedWithoutVerification { commit: c } => {
             let current = commit.same_as(c.as_str());
-            (current, current)
+            (current, current, None)
         }
+        ApprovalEvidence::MarkedCouldNotVerify { commit: c, reason } => (
+            false,
+            false,
+            commit.same_as(c.as_str()).then(|| reason.clone()),
+        ),
     };
-    match &evidence.approval {
-        ApprovalEvidence::Approved { commit: c }
-        | ApprovalEvidence::ApprovedWithoutVerification { commit: c }
-            if !approved_current =>
-        {
-            holds.push(Hold::ApprovalVoid {
-                approved_commit: c.clone(),
-            });
-        }
-        _ => {}
+    if let Some(approved_commit) = voided_approval(commit, &evidence.approval) {
+        holds.push(Hold::ApprovalVoid { approved_commit });
     }
 
     if failed {
         FixState::ClaimedFixed { holds }
     } else if approved_unverified {
         FixState::ApprovedNotVerified
+    } else if let Some(detail) = marked {
+        unverifiable.push(CouldNotVerify::MarkedByOwner { detail });
+        FixState::CouldNotVerify {
+            reasons: unverifiable,
+        }
     } else if !unverifiable.is_empty() {
         FixState::CouldNotVerify {
             reasons: unverifiable,
@@ -557,6 +625,19 @@ fn before_delivery(
         FixState::VerifiedFixed
     } else {
         FixState::AwaitingApproval
+    }
+}
+
+/// The commit of an approval (of either kind) for a commit other than `commit`: void (#407).
+fn voided_approval(commit: &CommitSha, approval: &ApprovalEvidence) -> Option<CommitSha> {
+    match approval {
+        ApprovalEvidence::Approved { commit: c }
+        | ApprovalEvidence::ApprovedWithoutVerification { commit: c }
+            if !commit.same_as(c.as_str()) =>
+        {
+            Some(c.clone())
+        }
+        _ => None,
     }
 }
 

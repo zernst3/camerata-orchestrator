@@ -1,16 +1,16 @@
 //! The exhaustive sweep over every combination of the evidence enums, and the Family order over
 //! every pair of states (#404). Helpers come from `fix_state_tests.rs`.
 
-use super::tests::{approved, claimed, cnv, findings, recheck, sha, CUR, OLD};
+use super::tests::{approved, claimed, cnv, findings, no_new_problems, recheck, sha, CUR, OLD};
 use super::*;
 use std::collections::BTreeMap;
 
 // ── Exhaustive sweep ────────────────────────────────────────────────────────────────────────
 
-/// Every value of every evidence enum the state reads, for a Fix of two findings.
-fn every_evidence() -> Vec<FixEvidence> {
-    let scopes = [Scope::Included, Scope::Excluded];
-    let runs = vec![
+/// Calls `f` with every value of every evidence enum the state reads, for a Fix of two findings
+/// (several million inputs, so they are walked, never collected).
+fn for_each_evidence(mut f: impl FnMut(&FixEvidence)) {
+    let runs = [
         RunEvidence::NotStarted,
         RunEvidence::Building,
         RunEvidence::Stopped { reason: "r".into() },
@@ -19,9 +19,9 @@ fn every_evidence() -> Vec<FixEvidence> {
     ];
     let mut rechecks = vec![None, Some(recheck(OLD, &[0, 1]))];
     // Each finding: resolved, still open, moved, not re-checked, both resolved and still open,
-    // or not mentioned; with each AI and rules flag.
-    for a in 0..6 {
-        for b in 0..6 {
+    // both resolved and not re-checked, or not mentioned; with each AI and rules flag.
+    for a in 0..7 {
+        for b in 0..7 {
             for ai in [false, true] {
                 for rules in [false, true] {
                     let mut r = recheck(CUR, &[]);
@@ -39,6 +39,10 @@ fn every_evidence() -> Vec<FixEvidence> {
                                 r.resolved.push(fp.clone());
                                 r.still_open.push(fp);
                             }
+                            5 => {
+                                r.resolved.push(fp.clone());
+                                r.not_rechecked.push(fp);
+                            }
                             _ => {}
                         }
                     }
@@ -49,7 +53,7 @@ fn every_evidence() -> Vec<FixEvidence> {
             }
         }
     }
-    let tests = vec![
+    let tests = [
         TestEvidence::NotRun,
         TestEvidence::CouldNotRun {
             commit: sha(CUR),
@@ -76,45 +80,63 @@ fn every_evidence() -> Vec<FixEvidence> {
             acknowledged: false,
         },
     ];
-    let reviews = vec![
+    let reviews = [
         ReviewEvidence::NotRun,
         ReviewEvidence::Passed { commit: sha(CUR) },
         ReviewEvidence::Passed { commit: sha(OLD) },
         ReviewEvidence::SentBack { commit: sha(CUR) },
     ];
-    let introduced = [vec![], vec!["fp9".to_string()]];
-    let approvals = vec![
+    let new_problems = [
+        NewProblemsEvidence::NotChecked,
+        no_new_problems(),
+        NewProblemsEvidence::Checked {
+            commit: sha(CUR),
+            introduced: vec!["fp9".into()],
+        },
+        NewProblemsEvidence::Checked {
+            commit: sha(OLD),
+            introduced: vec![],
+        },
+    ];
+    let approvals = [
         ApprovalEvidence::None,
         ApprovalEvidence::Approved { commit: sha(CUR) },
         ApprovalEvidence::Approved { commit: sha(OLD) },
         ApprovalEvidence::ApprovedWithoutVerification { commit: sha(CUR) },
         ApprovalEvidence::ApprovedWithoutVerification { commit: sha(OLD) },
+        ApprovalEvidence::MarkedCouldNotVerify {
+            commit: sha(CUR),
+            reason: "r".into(),
+        },
+        ApprovalEvidence::MarkedCouldNotVerify {
+            commit: sha(OLD),
+            reason: "r".into(),
+        },
     ];
-    let deliveries = vec![
+    let deliveries = [
         DeliveryEvidence::NotDelivered,
         DeliveryEvidence::Delivered { commit: sha(CUR) },
         DeliveryEvidence::Merged { commit: sha(CUR) },
         DeliveryEvidence::Delivered { commit: sha(OLD) },
     ];
-    let mut all = Vec::new();
-    for scope in scopes {
+    let mut e = super::tests::good();
+    for scope in [Scope::Included, Scope::Excluded] {
+        e.scope = scope;
         for run in &runs {
+            e.run = run.clone();
             for recheck in &rechecks {
+                e.recheck = recheck.clone();
                 for test in &tests {
+                    e.tests = test.clone();
                     for review in &reviews {
-                        for intro in &introduced {
+                        e.review = review.clone();
+                        for problems in &new_problems {
+                            e.new_problems = problems.clone();
                             for approval in &approvals {
+                                e.approval = approval.clone();
                                 for delivery in &deliveries {
-                                    all.push(FixEvidence {
-                                        scope,
-                                        run: run.clone(),
-                                        recheck: recheck.clone(),
-                                        tests: test.clone(),
-                                        review: review.clone(),
-                                        introduced: intro.clone(),
-                                        approval: approval.clone(),
-                                        delivery: delivery.clone(),
-                                    });
+                                    e.delivery = delivery.clone();
+                                    f(&e);
                                 }
                             }
                         }
@@ -123,7 +145,6 @@ fn every_evidence() -> Vec<FixEvidence> {
             }
         }
     }
-    all
 }
 
 /// Every finding resolved by a re-check of the current commit, with the AI review finished and
@@ -155,68 +176,8 @@ fn everything_else_good(e: &FixEvidence) -> bool {
         && e.run == RunEvidence::Committed { commit: sha(CUR) }
         && tests_ok
         && e.review == ReviewEvidence::Passed { commit: sha(CUR) }
-        && e.introduced.is_empty()
+        && e.new_problems == no_new_problems()
         && e.approval == approved()
-}
-
-#[test]
-fn no_input_without_a_passing_recheck_is_verified_fixed() {
-    let all = every_evidence();
-    assert!(all.len() > 500_000, "the sweep shrank: {}", all.len());
-    let fx = findings(2);
-    let mut verified = 0usize;
-    let mut each_state: BTreeMap<String, usize> = BTreeMap::new();
-    for e in &all {
-        let s = fix_state(&fx, e).state;
-        let tag = serde_json::to_value(&s).unwrap()["state"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        *each_state.entry(tag).or_default() += 1;
-        if s.counts_as_fixed() {
-            verified += 1;
-            assert!(
-                passing_recheck_of_every_finding(e) && everything_else_good(e),
-                "counted as fixed without full evidence: {s:?} from {e:?}"
-            );
-        }
-        if matches!(
-            e.approval,
-            ApprovalEvidence::ApprovedWithoutVerification { .. }
-        ) {
-            assert!(
-                !s.counts_as_fixed() && s != FixState::VerifiedFixed,
-                "approved without verification counted as fixed: {s:?} from {e:?}"
-            );
-        }
-        if s == FixState::VerifiedFixed {
-            assert!(
-                !delivered_current(e),
-                "a delivery of the current commit was ignored: {e:?}"
-            );
-        }
-    }
-    // The converse: full evidence is reached and does count, so the sweep is not vacuous.
-    assert!(verified > 0, "nothing reached verified fixed");
-    for word in [
-        "not_requested",
-        "to_do",
-        "building",
-        "stopped",
-        "still_open",
-        "could_not_verify",
-        "claimed_fixed",
-        "awaiting_approval",
-        "approved_not_verified",
-        "verified_fixed",
-        "delivered",
-        "merged",
-    ] {
-        assert!(
-            each_state.contains_key(word),
-            "the sweep never reached {word}"
-        );
-    }
 }
 
 fn delivered_current(e: &FixEvidence) -> bool {
@@ -228,16 +189,80 @@ fn delivered_current(e: &FixEvidence) -> bool {
     }
 }
 
+/// The state's name, without paying for a serializer on every one of millions of inputs.
+fn word(s: &FixState) -> &'static str {
+    match s {
+        FixState::NotRequested => "not requested",
+        FixState::ToDo => "to do",
+        FixState::Building => "building",
+        FixState::Stopped { .. } => "stopped",
+        FixState::StillOpen => "still open",
+        FixState::CouldNotVerify { .. } => "could not verify",
+        FixState::ClaimedFixed { .. } => "claimed fixed",
+        FixState::AwaitingApproval => "awaiting approval",
+        FixState::ApprovedNotVerified => "approved not verified",
+        FixState::VerifiedFixed => "verified fixed",
+        FixState::Delivered { .. } => "delivered",
+        FixState::Merged { .. } => "merged",
+    }
+}
+
 #[test]
-fn full_evidence_with_a_current_approval_is_always_verified() {
+fn no_input_without_a_passing_recheck_is_verified_fixed() {
     let fx = findings(2);
-    for e in every_evidence() {
-        if passing_recheck_of_every_finding(&e)
-            && everything_else_good(&e)
-            && e.delivery == DeliveryEvidence::NotDelivered
-        {
-            assert_eq!(fix_state(&fx, &e).state, FixState::VerifiedFixed, "{e:?}");
+    let mut inputs = 0usize;
+    let mut verified = 0usize;
+    let mut each_state: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for_each_evidence(|e| {
+        inputs += 1;
+        let s = fix_state(&fx, e).state;
+        *each_state.entry(word(&s)).or_default() += 1;
+        let full = passing_recheck_of_every_finding(e) && everything_else_good(e);
+        if s.counts_as_fixed() {
+            verified += 1;
+            assert!(
+                full,
+                "counted as fixed without full evidence: {s:?} from {e:?}"
+            );
         }
+        // The converse: full evidence with a current approval is always verified fixed.
+        if full && e.delivery == DeliveryEvidence::NotDelivered {
+            assert_eq!(s, FixState::VerifiedFixed, "{e:?}");
+        }
+        if matches!(
+            e.approval,
+            ApprovalEvidence::ApprovedWithoutVerification { .. }
+                | ApprovalEvidence::MarkedCouldNotVerify { .. }
+        ) {
+            assert!(
+                !s.counts_as_fixed(),
+                "an owner decision without verification counted as fixed: {s:?} from {e:?}"
+            );
+        }
+        if s == FixState::VerifiedFixed {
+            assert!(
+                !delivered_current(e),
+                "a delivery of the current commit was ignored: {e:?}"
+            );
+        }
+    });
+    assert!(inputs > 5_000_000, "the sweep shrank: {inputs}");
+    assert!(verified > 0, "nothing reached verified fixed");
+    for w in [
+        "not requested",
+        "to do",
+        "building",
+        "stopped",
+        "still open",
+        "could not verify",
+        "claimed fixed",
+        "awaiting approval",
+        "approved not verified",
+        "verified fixed",
+        "delivered",
+        "merged",
+    ] {
+        assert!(each_state.contains_key(w), "the sweep never reached {w}");
     }
 }
 
@@ -250,6 +275,7 @@ fn the_order() -> Vec<FixState> {
         FixState::ToDo,
         FixState::Building,
         FixState::StillOpen,
+        claimed(vec![Hold::NoReCheck, Hold::ReviewSentBack]),
         cnv(vec![CouldNotVerify::RulesChanged]),
         claimed(vec![Hold::NoReCheck]),
         FixState::AwaitingApproval,
@@ -310,6 +336,18 @@ fn family_edges() {
     let b = FixState::Stopped { reason: "b".into() };
     assert_eq!(family_state(&[a.clone(), b.clone()]), Some(a.clone()));
     assert_eq!(family_state(&[b.clone(), a]), Some(b));
+    // A known failure is never hidden behind a Fix that is only missing evidence.
+    let failing = claimed(vec![Hold::NewlyFailingTests {
+        tests: vec!["t".into()],
+    }]);
+    assert_eq!(
+        family_state(&[claimed(vec![Hold::NoReCheck]), failing.clone()]),
+        Some(failing.clone())
+    );
+    assert_eq!(
+        family_state(&[cnv(vec![CouldNotVerify::RulesChanged]), failing.clone()]),
+        Some(failing)
+    );
     // Three Fixes: the least advanced is found wherever it sits.
     assert_eq!(
         family_state(&[
