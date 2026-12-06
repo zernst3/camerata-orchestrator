@@ -15,6 +15,7 @@ tests would not catch a real bug.
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
+| camerata-checks `model_calls` (model call sites, #458) | 2026-12-06 | 526 mutants: 286 caught, 111 missed, 0 timeouts, 129 unviable in the first run. After `model_calls/tests/mutation_kills.rs`, two `--iterate` reruns of the misses caught 102 of the 111. Final: 388 caught, 9 missed, 129 unviable; catch rate 97.7% (caught over caught and missed). The 9 are ledgered as equivalent below | cargo-mutants 27.1.0 on the call recognition and model id files (`ecma.rs`, `ecma_values.rs`, `python.rs`, `python_values.rs`, `resolve.rs`, `scoped.rs`), about 46 minutes, then 11 and 2 for the reruns. The SDK table is data and is not mutated; a test pins the one property of it a ledgered survivor relies on |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -65,6 +66,17 @@ are on for this run only.
 CARGO_INCREMENTAL=1 cargo mutants -p camerata-ai-detect --in-place
 ```
 
+The model call-site extractor (#458) is a module of `camerata-checks`, so its run is limited to its
+files and to its own tests by name; `--iterate` then retests only the mutants the last run missed.
+
+```
+CARGO_INCREMENTAL=1 cargo mutants -p camerata-checks --in-place \
+  -f crates/checks/src/model_calls/ecma.rs -f crates/checks/src/model_calls/ecma_values.rs \
+  -f crates/checks/src/model_calls/python.rs -f crates/checks/src/model_calls/python_values.rs \
+  -f crates/checks/src/model_calls/resolve.rs -f crates/checks/src/model_calls/scoped.rs \
+  -- --lib -- model_calls
+```
+
 The new branch in the server that sets the `AI app` label (`detect_frameworks` and
 `detect_stack_with_ai_manifests` in `onboard/propose.rs`) is not mutated, since each mutant would
 rebuild the server. A test per branch outcome covers it instead (`ai_signal_tests.rs`: a file with a
@@ -100,3 +112,35 @@ cargo-mutants does not change the `+ 3` where the search for an escaped literal'
 starts, so a review found that bug by hand: starting at `+ 2` let `'\''` close on the quote it
 escapes, and a `'"'` after it then hid the next host. `edge.rs` has a Rust and a C case for it,
 each failing before the fix.
+
+## camerata-checks `model_calls`
+
+The first run missed 111 mutants. `model_calls/tests/mutation_kills.rs` kills 102 of them: renamed
+and member `require` bindings, which constructions are SDK clients, where a client stored on `this`
+or `self` is visible, options objects held in constants or spread, shorthand options, the Vercel AI
+SDK model value through constants, the constant-hop limit on every path in both languages, shadowing
+by parameters and locals, scopes through objects, assignments, fields and lambdas, Python import
+aliases, dict entries, class attributes and `os.environ`. They also pin the exact length and key-shape limits.
+Writing them settled one behaviour: a chain of constants is named by the constant that holds the
+value in the code (`C0` in `const C1 = C0`), which is where a reader would change it.
+
+Nine survivors are equivalent and are ledgered here:
+
+- `worth_parsing` returning `true`. It is a speed filter only: a file with none of the table's
+  names has no import, client or call the extractor could match, so parsing it gives nothing.
+- The guard `v.kind() == "identifier"` in `Imports::add_require` returning `true`. The other value
+  kinds of a `{ key: value }` pattern (a nested pattern or a default) insert a key no code looks up,
+  so the names the file uses are bound the same way.
+- The three guards in the JavaScript `assigned_key` (`is("value")` twice and `is("right")`)
+  returning `true`, and the guard on `right` in the Python `assigned_key`. A construction can only be
+  the value of a declarator or field, and a construction on the left of an assignment has a member
+  or subscript as its parent, never the assignment, so the guard never sees a false case.
+- The guard `object.kind() == "object"` in `option` returning `true`. The only extra case it lets
+  through is a constant that aliases another constant object (`const A = B`), which it then reads
+  correctly; every other kind still ends as "built outside".
+- The guard `expr.kind() == "assignment"` in Python `record_assignment` returning `true`. It differs
+  only for an augmented assignment to a name the module never assigned, which fails at runtime.
+- `&&` becoming `||` in `shared_operation`. The shape rule matches method paths of two segments or
+  more, and every such path in the table has one known operation, so the shapes never disagree and
+  never lack one. `every_method_path_the_shape_rule_can_match_has_one_known_operation` fails if a
+  table change ever breaks that.

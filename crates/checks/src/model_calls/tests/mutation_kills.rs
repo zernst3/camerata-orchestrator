@@ -772,3 +772,22 @@ fn other_python_locals_and_conditions_do_not_shadow_a_constant() {
         }
     );
 }
+
+/// The ledgered `shared_operation` survivor is equivalent only while this holds: every method path
+/// of two segments or more (the paths the shape rule matches) has one operation across the
+/// table, and a known one.
+#[test]
+fn every_method_path_the_shape_rule_can_match_has_one_known_operation() {
+    use super::super::table::{sdks_for, SdkLang};
+    use std::collections::HashMap;
+    for lang in [SdkLang::Ecma, SdkLang::Python] {
+        let mut seen: HashMap<&str, Option<Operation>> = HashMap::new();
+        for sdk in sdks_for(lang) {
+            for shape in sdk.methods.iter().filter(|s| s.name.contains('.')) {
+                assert!(shape.operation.is_some(), "{}", shape.name);
+                let first = *seen.entry(shape.name).or_insert(shape.operation);
+                assert_eq!(first, shape.operation, "{}", shape.name);
+            }
+        }
+    }
+}
