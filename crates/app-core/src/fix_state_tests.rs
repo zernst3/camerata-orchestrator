@@ -736,7 +736,29 @@ fn each_finding_state_comes_from_the_recheck() {
         ]
     );
 
+    // Only the AI review unfinished: a finding listed resolved is still Resolved (it really is
+    // gone), and only the not-re-checked one reads AI review incomplete.
     r.ai_incomplete = true;
+    let e = with(|e| e.recheck = Some(r.clone()));
+    let got: Vec<FindingState> = fix_state(&findings(5), &e)
+        .findings
+        .into_iter()
+        .map(|f| f.state)
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            FindingState::Resolved,
+            FindingState::StillOpen,
+            FindingState::Moved {
+                to: "src/new.rs".into()
+            },
+            FindingState::AiReviewIncomplete,
+            FindingState::NotReChecked,
+        ],
+        "an unfinished AI review alone leaves a resolved finding Resolved"
+    );
+
     r.rules_changed = true;
     let e = with(|e| e.recheck = Some(r.clone()));
     let got: Vec<FindingState> = fix_state(&findings(5), &e)
@@ -768,6 +790,27 @@ fn each_finding_state_comes_from_the_recheck() {
         .findings
         .iter()
         .all(|f| f.state == FindingState::NoReCheckYet));
+}
+
+/// Every finding listed resolved but the AI review unfinished: each finding reads Resolved,
+/// and the Fix itself is Could not verify naming the unfinished review, never fixed.
+#[test]
+fn resolved_findings_under_an_unfinished_ai_review_leave_the_fix_could_not_verify() {
+    let mut r = recheck(CUR, &[0, 1, 2]);
+    r.ai_incomplete = true;
+    let e = with(|e| e.recheck = Some(r));
+    let report = fix_state(&findings(3), &e);
+    assert!(report
+        .findings
+        .iter()
+        .all(|f| f.state == FindingState::Resolved));
+    assert!(
+        matches!(&report.state, FixState::CouldNotVerify { reasons }
+            if reasons.contains(&CouldNotVerify::AiReviewIncomplete)),
+        "{:?}",
+        report.state
+    );
+    assert!(!report.state.counts_as_fixed());
 }
 
 #[test]

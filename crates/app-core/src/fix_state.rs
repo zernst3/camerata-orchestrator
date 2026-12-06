@@ -233,7 +233,9 @@ pub struct FixEvidence {
 pub enum FindingState {
     /// No re-check of the current commit yet.
     NoReCheckYet,
-    /// The re-check no longer reports it, with the AI review finished and the rules unchanged.
+    /// The re-check lists it resolved and the rule selection is unchanged. The AI review need
+    /// not have finished: a finding listed resolved is gone. An unfinished AI review is named on
+    /// the Fix instead, which is then Could not verify, never fixed.
     Resolved,
     /// The re-check still reports it where it was.
     StillOpen,
