@@ -532,6 +532,25 @@ enum Command {
         #[command(subcommand)]
         action: CorpusAction,
     },
+
+    /// Scheduled inspections (epic #271). Operator only: nothing here goes into a client file.
+    /// See `camerata::schedule_cmd`'s module doc comment.
+    Schedule {
+        #[command(subcommand)]
+        action: ScheduleAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ScheduleAction {
+    /// Print one project's schedule history (#493): a row per slot, newest first, with its
+    /// trigger, when it was claimed, its outcome, the reason and the date it was released. Reads
+    /// `<data dir>/camerata/schedule-history/<project>.jsonl` and changes nothing. A project with
+    /// no history prints "No slot has come due yet."
+    History {
+        /// The project id.
+        project: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1091,6 +1110,14 @@ async fn main() -> anyhow::Result<()> {
                     },
                 )
                 .await
+            }
+        },
+        Command::Schedule { action } => match action {
+            ScheduleAction::History { project } => {
+                let rendered = camerata::schedule_cmd::run_history(&project).await?;
+                print!("{}", rendered.stdout);
+                eprint!("{}", rendered.stderr);
+                Ok(())
             }
         },
     }

@@ -141,6 +141,7 @@ mod scan_cli_version;
 pub mod scan_mirror;
 pub mod scan_routing;
 pub mod scan_tools;
+pub mod schedule_history;
 pub mod scope_registration;
 pub mod seed;
 pub mod severity_bounds;
