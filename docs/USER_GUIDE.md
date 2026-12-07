@@ -3140,6 +3140,18 @@ snapshot (one saved before snapshots existed), or whose snapshot does not verify
 export, and the refusal names the command that saves one: `camerata run snapshot-rules --run <RUN-ID>
 --from <RULE LIBRARY FOLDER>`. A review screen with no verified snapshot shows no rule data.
 
+**An inspection whose rule corpus did not load in full cannot be exported or decided in groups.**
+That is an inspection started with a rule file that did not parse, with no corpus folder at the
+corpus path or with a corpus folder that holds no rule files. The rules that did not load never ran,
+so a problem one of them raises to critical at export would ship as an ordinary row. The export
+(PDF, package and triage log), the export panel, a group decision and `camerata inspect --export`
+refuse with "The rule corpus did not load in full when this inspection started: ..." and name each
+file, or the folder, by its path. An internal export is refused too: the missing rules never ran, so
+an internal report of that inspection could never be finished. Nothing is recorded and no file is
+written. Fix the rule corpus and run the inspection again. An inspection with the agent finder stops
+at its start instead ("N rule file(s) did not load, so the agent finder would run without those
+rules ..."), before anything is spent.
+
 `camerata run snapshot-rules --run <RUN-ID> --from <RULE LIBRARY FOLDER>` saves the snapshot for such
 a run from a rule library folder (for example the `rules/` folder of the Camerata commit the run was
 made on). It loads the folder the way an inspection does and writes the snapshot only when the
@@ -4691,6 +4703,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Enter the client name in the inspection setup before exporting..." | The Client name is empty. | Fill the **Client name** field. |
 | "The client name is longer than N characters" / "contains a line break..." / "too long for the workbook footer" | The name does not fit the footer. | Shorten it. |
 | "This package records an inspection that did not run to completion, so it is not for a client" | The release gate refused an incomplete package. | Finish the run, then export again. |
+| "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | The inspection started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |

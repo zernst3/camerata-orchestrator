@@ -1,0 +1,9 @@
+{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-03T09:00:00Z","event":"claimed","reason":"Claimed by the hourly check."}
+{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-03T09:02:00Z","run_id":"run-acme-shop-0903","event":"running","reason":"The scheduled run started."}
+{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-03T11:20:00Z","run_id":"run-acme-shop-0903","event":"waiting_for_review","reason":"The run completed. Its draft is waiting for your review."}
+{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-05T14:40:00Z","run_id":"run-acme-shop-0903","event":"signed_off","reason":"Signed off by the owner."}
+{"slot":{"month":"2026-09"},"trigger":"monthly","at":"2026-09-05T15:10:00Z","run_id":"run-acme-shop-0903","event":"released","reason":"Released through the normal export."}
+{"slot":{"month":"2026-10"},"trigger":"monthly","at":"2026-11-03T09:05:00Z","event":"missed","reason":"No check ran while this slot was due."}
+{"slot":{"month":"2026-11"},"trigger":"catch_up","at":"2026-11-03T09:05:00Z","event":"claimed","reason":"Claimed by the hourly check as the one catch-up."}
+{"slot":{"month":"2026-11"},"trigger":"catch_up","at":"2026-11-03T09:07:00Z","run_id":"run-acme-shop-1103","event":"running","reason":"The scheduled run started."}
+{"slot":{"month":"2026-11"},"trigger":"catch_up","at":"2026-11-03T10:40:00Z","run_id":"run-acme-shop-1103","event":"failed","reason":"Stopped by a provider outage. Not complete: 1 part did not run."}
