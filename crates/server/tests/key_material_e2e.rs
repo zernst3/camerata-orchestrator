@@ -350,10 +350,19 @@ async fn key_material_is_found_once_per_site_named_and_never_leaves_redaction() 
     ] {
         assert!(report_json.contains(kind), "the client report names {kind}");
     }
+    // A control event proves the capture is live: the deterministic inspection itself logs
+    // nothing when every producer redacts its rows, so an empty capture alone would prove nothing.
+    tracing::warn!("key material e2e: log capture control");
     let logged = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
     assert!(
-        !logged.is_empty(),
-        "the log capture must see the inspection's events"
+        logged.contains("key material e2e: log capture control"),
+        "the log capture must see events: {logged}"
+    );
+    // The seal's belt-and-braces sweep finds nothing to mask: every row was redacted when it was
+    // built, the snippets included.
+    assert!(
+        !logged.contains("reached seal unredacted"),
+        "a producer left key material for the seal sweep: {logged}"
     );
     for site in &sites {
         for (name, text) in surfaces
