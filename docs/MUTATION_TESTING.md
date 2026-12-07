@@ -15,7 +15,7 @@ tests would not catch a real bug.
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
-| schedule history (#493) | 2026-12-06 | app-core `schedule_history.rs`: 84 mutants, 65 caught, 0 missed, 19 unviable. Server `schedule_history.rs` (the run mapping and the store): 38 mutants, 31 caught, 0 missed, 7 unviable | cargo-mutants 27.1.0, `--in-place`, nextest; the app-core run used the crate's own tests, the server run the server library tests named `schedule_history` (about 68 minutes). The first app-core run missed 6 (Display forms and two accessors); `the_plain_forms_are_the_values_themselves` kills them |
+| schedule history (#493) | 2026-12-06, round 2 2026-12-07 | Round 1: app-core `schedule_history.rs`: 84 mutants, 65 caught, 0 missed, 19 unviable. Server `schedule_history.rs` (the run mapping and the store): 38 mutants, 31 caught, 0 missed, 7 unviable. Round 2 (the #271 transitions, the folder sync): app-core `schedule_history.rs` again: 82 mutants, 63 caught, 0 missed, 19 unviable. Server, the changed store functions (`append_text`, `open_to_append`, `missing_folders`, `folders_to_sync`): 25 mutants, 19 caught, 4 missed, 2 unviable; the 4 were in the untested branch for a file created by another writer between two opens, so `open_to_append` now tries `create_new` first and opens the existing file only on AlreadyExists. Its rerun: 5 mutants, 2 caught, 1 missed, 2 unviable. The one left is ledgered as equivalent below | cargo-mutants 27.1.0, `--in-place`, nextest; the app-core runs used the crate's own tests, the server runs the server library tests named `schedule_history` (round 1 about 68 minutes; round 2 55 and 9 minutes). The run mapping did not change in round 2 (docs only), so its round 1 result stands. The first app-core run missed 6 (Display forms and two accessors); `the_plain_forms_are_the_values_themselves` kills them |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -101,3 +101,13 @@ cargo-mutants does not change the `+ 3` where the search for an escaped literal'
 starts, so a review found that bug by hand: starting at `+ 2` let `'\''` close on the quote it
 escapes, and a `'"'` after it then hid the next host. `edge.rs` has a Rust and a C case for it,
 each failing before the fix.
+
+## Schedule history (#493)
+
+One survivor is equivalent and is ledgered here:
+
+- In `open_to_append` (`crates/server/src/schedule_history.rs`), the guard `e.kind() ==
+  ErrorKind::AlreadyExists` replaced with `true`. The file is created with `create_new` first;
+  any other error from that create (a missing folder, no permission to create) means the file is
+  not there, so the mutant's open of an existing file fails too and the append still returns an
+  error. Only the error's wording can differ, and no caller reads it beyond showing it.

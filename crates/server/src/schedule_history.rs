@@ -206,29 +206,20 @@ fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryE
 }
 
 /// Open `path` to append and read, creating it when it does not exist. The flag says whether
-/// this call created it: only then does a folder entry need to reach the disk.
+/// this call created it: only then does a folder entry need to reach the disk. The file is
+/// created with `create_new` first, so "created by this call" is the filesystem's own answer:
+/// when it is already there (written before, or by another writer a moment ago) the existing
+/// file is opened and is not new. There is no window between a check and a create.
 fn open_to_append(path: &Path) -> std::io::Result<(std::fs::File, bool)> {
-    use std::io::ErrorKind;
-    let open = || {
-        std::fs::OpenOptions::new()
-            .append(true)
-            .read(true)
-            .open(path)
+    let options = |create_new: bool| {
+        let mut options = std::fs::OpenOptions::new();
+        options.append(true).read(true).create_new(create_new);
+        options
     };
-    match open() {
-        Ok(file) => Ok((file, false)),
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            match std::fs::OpenOptions::new()
-                .append(true)
-                .read(true)
-                .create_new(true)
-                .open(path)
-            {
-                Ok(file) => Ok((file, true)),
-                // Another writer created it between the two opens: it is not new to this call.
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => open().map(|f| (f, false)),
-                Err(e) => Err(e),
-            }
+    match options(true).open(path) {
+        Ok(file) => Ok((file, true)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            options(false).open(path).map(|file| (file, false))
         }
         Err(e) => Err(e),
     }
