@@ -71,7 +71,7 @@ fn layer2_runner_with_activity(
         return Box::new(NoopChecks);
     }
     match on_activity {
-        Some(cb) => runner_for_worktree_with_heartbeat(worktree, cb.clone()),
+        Some(cb) => runner_for_worktree_with_heartbeat(worktree, cb),
         None => runner_for_worktree(worktree),
     }
 }
