@@ -642,6 +642,7 @@ async fn a_pattern_for_an_unread_repo_has_no_remove_button_and_blocks_start() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn not_read_groups_and_general_rules_lines_are_listed_rows_expand_and_start_stays_on() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
     let server = MockServer::start().await;
     stub_screen(&server).await;
     let mut body = sizes(serde_json::json!([]));
