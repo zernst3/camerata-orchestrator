@@ -314,18 +314,39 @@ impl Drop for ServerGuard {
 }
 
 /// SIGTERM, a short grace poll, then SIGKILL; always reaped.
-fn terminate(mut child: Child) {
+fn terminate(child: Child) {
+    terminate_with(child, send_term);
+}
+
+/// SIGTERM to `pid` through `/bin/kill`. The workspace forbids `unsafe`, so the signal does not
+/// go through libc. `.output()` (not `.status()`) so a "no such process" gripe from `kill` is
+/// captured instead of splattering the app console.
+#[cfg(unix)]
+fn send_term(pid: u32) {
+    let _ = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .output();
+}
+
+#[cfg(not(unix))]
+fn send_term(_pid: u32) {}
+
+/// [`terminate`], with the SIGTERM sender passed in so a test can see what is signalled.
+///
+/// A child already reaped (the health wait's `try_wait` saw it exit) is never signalled: its pid
+/// is free once reaped, and the OS may already have handed it to an unrelated process. `Child`
+/// keeps the status it reaped, so `try_wait` answers from it without asking the OS. A child that
+/// exits after this check is a zombie until it is reaped below, so its pid is still ours.
+fn terminate_with(mut child: Child, send_term: impl FnOnce(u32)) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
     #[cfg(unix)]
     {
         // Graceful first: SIGTERM triggers the server's shutdown hook (reaps its own
-        // `claude` children), then poll briefly before escalating to SIGKILL. The
-        // workspace forbids `unsafe`, so the signal goes through `/bin/kill`.
-        // `.output()` (not `.status()`) so a "no such process" gripe from `kill`
-        // is captured instead of splattering the app console.
-        let _ = Command::new("kill")
-            .arg("-TERM")
-            .arg(child.id().to_string())
-            .output();
+        // `claude` children), then poll briefly before escalating to SIGKILL.
+        send_term(child.id());
         let deadline = Instant::now() + Duration::from_millis(2000);
         while Instant::now() < deadline {
             match child.try_wait() {
@@ -335,6 +356,8 @@ fn terminate(mut child: Child) {
             }
         }
     }
+    #[cfg(not(unix))]
+    let _ = send_term;
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -965,6 +988,37 @@ mod tests {
         left
     }
 
+    /// A child the guard has already reaped (the health wait's `try_wait` saw it exit) is not
+    /// signalled again: its pid is free, and the OS may have handed it to another process.
+    #[cfg(unix)]
+    #[test]
+    fn terminate_never_signals_a_child_already_reaped() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("sh runs");
+        // Reaped: the status is kept, so `try_wait` answers from it from now on.
+        child.wait().expect("sh exits");
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+        let mut signalled = Vec::new();
+        terminate_with(child, |pid| signalled.push(pid));
+        assert_eq!(signalled, Vec::<u32>::new(), "a reaped pid was signalled");
+
+        // A live child is still sent SIGTERM first, and is gone afterwards.
+        let child = Command::new("sleep").arg("30").spawn().expect("sleep runs");
+        let pid = child.id();
+        let mut signalled = Vec::new();
+        terminate_with(child, |pid| {
+            signalled.push(pid);
+            send_term(pid);
+        });
+        assert_eq!(signalled, vec![pid]);
+        assert!(
+            !present(&pid.to_string()),
+            "pid {pid} still in the process table"
+        );
+    }
+
     /// The app may give up on a start while the server is still coming up (the window closes,
     /// the launcher's own deadline passes): the start future is dropped mid health wait. The
     /// child it spawned, and the watchdog started with it, must not outlive that.
@@ -1008,6 +1062,7 @@ mod tests {
             );
         };
         let mut pids = watchdogs_of(&server_pid);
+        assert_eq!(pids.len(), 1, "one watchdog per spawn: {pids:?}");
         pids.push(server_pid.clone());
 
         drop(start);

@@ -703,7 +703,26 @@ mod tests {
         );
     }
 
-    /// The shutdown handler ends the process without destructors: it removes what is in flight.
+    /// A pid no process can have: one the OS never hands out. Linux hands out pids below
+    /// `/proc/sys/kernel/pid_max`; macOS below 99999 (`PID_MAX`). `offset` picks a distinct one.
+    #[cfg(unix)]
+    fn never_handed_out_pid(offset: u32) -> u32 {
+        #[cfg(target_os = "linux")]
+        let first_free: u32 = std::fs::read_to_string("/proc/sys/kernel/pid_max")
+            .expect("pid_max is readable")
+            .trim()
+            .parse()
+            .expect("pid_max is a number");
+        #[cfg(not(target_os = "linux"))]
+        let first_free: u32 = 99_999;
+        let pid = first_free + offset;
+        assert!(
+            !crate::process_alive::is_alive(pid),
+            "pid {pid} is above every pid the OS hands out, yet answers"
+        );
+        pid
+    }
+
     /// Every process makes one empty working folder for its `claude` calls and cannot remove it
     /// itself; the next start removes a gone process's, and leaves the rest alone.
     #[cfg(unix)]
@@ -712,8 +731,8 @@ mod tests {
         let root = Root::new("cwd-sweep");
         std::fs::create_dir_all(&root.0).unwrap();
         let folder = |suffix: &str| root.0.join(format!("{EMPTY_CWD_PREFIX}{suffix}"));
-        // A pid that is certainly gone: above any pid the OS hands out.
-        let gone = folder("3999999");
+        // A pid that is certainly gone: one the OS never hands out.
+        let gone = folder(&never_handed_out_pid(0).to_string());
         // Another live process's (the parent shell of the test run is alive).
         let live_other = folder(&std::os::unix::process::parent_id().to_string());
         // This process's own, still in use.
@@ -724,13 +743,13 @@ mod tests {
             std::fs::create_dir_all(dir).unwrap();
         }
         // A file (not a folder) with a gone process's name.
-        let file = folder("3999998");
+        let file = folder(&never_handed_out_pid(1).to_string());
         std::fs::write(&file, "not a folder").unwrap();
         // A link with a gone process's name (the temp folder is shared): not ours, even though
         // what it points at is a folder.
         let target = root.0.join("linked");
         std::fs::create_dir_all(&target).unwrap();
-        let link = folder("3999996");
+        let link = folder(&never_handed_out_pid(2).to_string());
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
         assert_eq!(sweep_leftover_empty_cwds_in(&root.0), 1);
@@ -748,16 +767,23 @@ mod tests {
 
     /// The start-up entry point sweeps the system temp folder, where [`engine_empty_cwd`] makes
     /// its folder.
+    ///
+    /// The count is not asserted: the folder is shared, so a server starting in another test
+    /// process may sweep it between the plant and this call, and this call then removes nothing.
+    /// Every such sweep goes through this same entry point (the server's start-up is its only
+    /// caller), so a broken entry point cannot be covered by another's sweep.
     #[cfg(unix)]
     #[test]
     fn the_start_up_sweep_reads_the_system_temp_folder() {
         // A pid that is certainly gone, distinct from the other sweep test's.
-        let gone = std::env::temp_dir().join(format!("{EMPTY_CWD_PREFIX}3999995"));
+        let gone =
+            std::env::temp_dir().join(format!("{EMPTY_CWD_PREFIX}{}", never_handed_out_pid(3)));
         std::fs::create_dir_all(&gone).unwrap();
-        assert!(sweep_leftover_empty_cwds() >= 1);
-        assert!(!gone.exists());
+        sweep_leftover_empty_cwds();
+        assert!(!gone.exists(), "the start-up sweep left {}", gone.display());
     }
 
+    /// The shutdown handler ends the process without destructors: it removes what is in flight.
     #[test]
     fn the_shutdown_cleanup_removes_a_live_registered_directory() {
         let _registry = registry_lock();
