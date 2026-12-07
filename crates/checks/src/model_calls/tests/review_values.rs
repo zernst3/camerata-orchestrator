@@ -25,6 +25,11 @@ fn f3_a_write_inside_a_module_level_block_makes_the_name_reassigned() {
         "MODEL = 'acme-a'\nfor MODEL in ['acme-b']:\n    pass\n",
         "MODEL = 'acme-a'\nwith open('m') as MODEL:\n    pass\n",
         "MODEL = 'acme-a'\nwhile not ready:\n    MODEL = 'acme-b'\n",
+        "MODEL = 'acme-a'\ntry:\n    pass\nexcept Exception as MODEL:\n    pass\n",
+        "MODEL = 'acme-a'\nif (MODEL := load()):\n    pass\n",
+        "MODEL = 'acme-a'\n\n\ndef MODEL():\n    pass\n",
+        "MODEL = 'acme-a'\n\n\nclass MODEL:\n    pass\n",
+        "MODEL = 'acme-a'\nMODEL += '-b'\n",
     ] {
         let reason = python_reason(body);
         assert!(reason.contains("more than once"), "{body}: {reason}");
@@ -103,9 +108,13 @@ const c = new OpenAI();
 c.chat.completions.create({ model: CONFIG.model, messages: [] });
 c.chat.completions.create({ model: CONFIG.models.chat, messages: [] });
 c.chat.completions.create(REQUEST);
+const OTHER = { model: "acme-4", models: { n: 1 } };
+delete OTHER.model;
+OTHER.models.n++;
+c.chat.completions.create({ model: OTHER.model, messages: [] });
 "#,
     )]);
-    assert_eq!(found.len(), 3);
+    assert_eq!(found.len(), 4);
     for site in &found {
         assert!(model_reason(site).contains("more than once"), "{site:#?}");
     }
@@ -330,5 +339,19 @@ function e(models) {
             name: "MODEL".into(),
             value: "acme-1".into()
         }
+    );
+}
+
+#[test]
+fn f7_an_unknown_provider_key_is_not_copied_into_the_reason() {
+    let site = one(
+        "app/a.py",
+        "from langchain.chat_models import init_chat_model\nllm = init_chat_model('acme-x', model_provider='acme-private-key')\n",
+    );
+    let reason = site.provider.reason().expect("provider not determined");
+    assert!(!reason.as_str().contains("acme-private-key"), "{reason}");
+    assert!(
+        reason.as_str().contains("not in LangChain's provider list"),
+        "{reason}"
     );
 }

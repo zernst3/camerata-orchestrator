@@ -222,7 +222,7 @@ pub(super) fn named_provider(
         return match listed(&key) {
             Some((_, Some(provider))) => resolve::provider(provider),
             Some((listed_key, None)) => resolve::unmapped_provider_key(listed_key),
-            None => resolve::unknown_provider_key(&key),
+            None => resolve::unknown_provider_key(),
         };
     }
     let prefix = model

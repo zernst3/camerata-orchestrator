@@ -312,3 +312,14 @@ fn a_client_from_a_local_helper_stays_open_to_the_shape_rule() {
     assert_eq!(found.len(), 2, "{found:#?}");
     assert!(found.iter().all(|s| s.provider.reason().is_some()));
 }
+
+#[test]
+fn a_stopped_reader_names_every_file_of_its_group_unread() {
+    let a = ("src/a.ts".to_string(), String::new());
+    let b = ("app/b.py".to_string(), String::new());
+    let (found, unread) = super::super::stopped(&[&a, &b]);
+    assert!(found.is_empty());
+    let files: Vec<&str> = unread.iter().map(|u| u.file.as_str()).collect();
+    assert_eq!(files, vec!["src/a.ts", "app/b.py"]);
+    assert!(unread[0].reason.as_str().contains("stopped unexpectedly"));
+}

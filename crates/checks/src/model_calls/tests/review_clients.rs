@@ -294,3 +294,17 @@ fn f5_every_row_and_page_names_how_it_was_checked() {
         ]
     );
 }
+
+#[test]
+fn f8_python_response_wrappers_on_a_module_client_and_an_inline_client() {
+    let found = sites(&[(
+        "app/more.py",
+        "import openai\nfrom openai import OpenAI\nopenai.chat.completions.with_raw_response.create(model='acme-chat-2', messages=[])\nOpenAI().embeddings.with_streaming_response.create(model='acme-embed-1', input='hi')\n",
+    )]);
+    let got: Vec<Option<&str>> = found.iter().map(|s| s.model.value()).collect();
+    assert_eq!(got, vec![Some("acme-chat-2"), Some("acme-embed-1")]);
+    assert!(
+        found.iter().all(|s| provider(s) == Some("openai")),
+        "{found:#?}"
+    );
+}

@@ -266,12 +266,13 @@ pub(crate) fn unmapped_provider_key(key: &str) -> Fact<String> {
     ))
 }
 
-/// A `model_provider` keyword that is not in LangChain's provider list.
-pub(crate) fn unknown_provider_key(key: &str) -> Fact<String> {
-    provider_not_determined(format!(
-        "the provider key `{key}` is not in LangChain's provider list, so the provider is not \
-         determined"
-    ))
+/// A `model_provider` keyword that is not in LangChain's provider list. The key is the client's
+/// own text, so it is not repeated.
+pub(crate) fn unknown_provider_key() -> Fact<String> {
+    provider_not_determined(
+        "the `model_provider` keyword names a key that is not in LangChain's provider list, so the \
+         provider is not determined",
+    )
 }
 
 pub(crate) fn gateway_string() -> Fact<String> {
