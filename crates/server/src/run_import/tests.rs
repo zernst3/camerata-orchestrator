@@ -12,12 +12,88 @@ use super::*;
 use crate::onboard::{AuditedRef, CoverageNote, Finding, ScanReport};
 
 mod parity;
+mod real_run;
 
 pub(super) const RUN: &str = "run-acme-20261126-0001";
 pub(super) const REPO: &str = "acme/app";
-pub(super) const DIGEST: &str = "corpus-digest-acme-1";
-const FINGERPRINT: &str = "rules-fp-acme-1";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// The two rules of the fixture's library, the ones its rows are of.
+const RULE_IDS: [&str; 2] = ["SEC-NO-RAW-SQL-CONCAT-1", "SEC-NO-VENDOR-TOKEN-1"];
+
+/// A rule of the fixture's library: grounded and universal, so `camerata inspect` selects it,
+/// with two options when `options` (the second is the default).
+pub(super) fn library_rule(id: &str, options: bool) -> camerata_rules::Rule {
+    let mut rule = camerata_rules::bare_rule(id, "universal");
+    rule.verification = camerata_rules::Verification::Grounded;
+    if options {
+        rule.options = ["first", "second"]
+            .into_iter()
+            .map(|o| camerata_rules::RuleOption {
+                id: o.to_string(),
+                label: o.to_string(),
+                directive: format!("Check {id} the {o} way."),
+                why: String::new(),
+                remediation: None,
+                finding_headline: None,
+                finding_detail: None,
+                escalation: None,
+                effort: None,
+                violates: false,
+            })
+            .collect();
+        rule.default_option = Some("second".to_string());
+    }
+    rule
+}
+
+/// The rule library the fixture run was pinned to.
+pub(super) fn fixture_rules() -> &'static camerata_rules::RuleSet {
+    static RULES: std::sync::LazyLock<camerata_rules::RuleSet> = std::sync::LazyLock::new(|| {
+        let mut set = camerata_rules::RuleSet::default();
+        set.push(library_rule(RULE_IDS[0], true));
+        set.push(library_rule(RULE_IDS[1], false));
+        set
+    });
+    &RULES
+}
+
+/// The digest of [`fixture_rules`], the run's pinned rule library.
+pub(super) fn digest() -> String {
+    camerata_rules::corpus_version(fixture_rules())
+}
+
+/// The rule selection `camerata inspect` makes from [`fixture_rules`] for the fixture's repo:
+/// proposed from the library and curated, through the functions the command line uses.
+pub(super) fn fixture_selection() -> Vec<crate::onboard::SelectedRule> {
+    let proposed = crate::onboard::propose_rules_from_library(
+        fixture_rules(),
+        &[(REPO.to_string(), vec!["rust".to_string()])],
+    );
+    crate::onboard::curated_rule_selection(&proposed)
+}
+
+/// The rule selection fingerprint the run's record keeps: its scan key's
+/// ([`crate::scan_cache::AiScanKey::new`]).
+pub(super) fn record_fingerprint(selected: &[crate::onboard::SelectedRule]) -> String {
+    crate::scan_cache::AiScanKey::new("claude-sonnet-5-5", None, selected).directives_fingerprint
+}
+
+/// Stamp `report` with the rule selection `selected` the way `audit_repos` does: the ids it
+/// audited and the scan cache's fingerprint of them with each rule's content.
+pub(super) fn stamp_selection(report: &mut ScanReport, selected: &[crate::onboard::SelectedRule]) {
+    report.provenance.audited_rule_ids = selected.iter().map(|r| r.id.clone()).collect();
+    report.provenance.rules_fingerprint =
+        crate::scan_cache::rules_fingerprint_with_content(selected.iter().map(|r| {
+            (
+                r.id.as_str(),
+                r.repos.as_slice(),
+                fixture_rules()
+                    .get_by_id(&r.id)
+                    .map(camerata_rules::Rule::content_hash),
+            )
+        }));
+}
 
 fn secret() -> Planted {
     planted(SecretShape::StripeLiveSecretKey)
@@ -49,7 +125,7 @@ pub(super) fn fixture_report() -> ScanReport {
     report.provenance.started_at = "2026-11-26T20:00:00Z".to_string();
     report.provenance.finished_at = "2026-11-26T20:40:00Z".to_string();
     report.provenance.camerata_version = env!("CARGO_PKG_VERSION").to_string();
-    report.provenance.rules_fingerprint = FINGERPRINT.to_string();
+    stamp_selection(&mut report, &fixture_selection());
     report.provenance.audit_model = Some("claude-sonnet-5-5".to_string());
     report.provenance.audited_refs = vec![AuditedRef {
         repo: REPO.to_string(),
@@ -104,7 +180,7 @@ pub(super) fn run_record_json(run_id: &str) -> serde_json::Value {
                 "prompt_schema": crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
                 "clone_prompt_schema": crate::onboard::clone_advisory::cache::PROMPT_SCHEMA_VERSION
             },
-            "corpus_version": DIGEST,
+            "corpus_version": digest(),
             "clone_judge_model": "claude-haiku-5-5"
         },
         "project_key": "acme-app-1234abcd",
@@ -123,12 +199,12 @@ pub(super) fn run_record_json(run_id: &str) -> serde_json::Value {
             "mode": "parallel",
             "resolved": true
         },
-        "rules_fingerprint": FINGERPRINT,
+        "rules_fingerprint": record_fingerprint(&fixture_selection()),
         "ai_scan_key": {
             "audit_model": "claude-sonnet-5-5",
             "calibration_model": "",
             "prompt_schema_version": crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
-            "directives_fingerprint": FINGERPRINT
+            "directives_fingerprint": record_fingerprint(&fixture_selection())
         },
         "nonce_seed": "00",
         "args": {},
@@ -201,7 +277,7 @@ fn request(dir: &Path) -> ImportRequest<'_> {
     ImportRequest {
         run_dir: dir,
         project_id: None,
-        rule_digest: DIGEST,
+        rules: Some(fixture_rules()),
     }
 }
 
@@ -263,7 +339,11 @@ fn a_complete_run_is_imported_into_the_project_holding_its_repos_and_survives_a_
     assert_eq!(entries[0].id, done.entry_id);
     assert_eq!(entries[0].report.run_id.as_deref(), Some(RUN));
     assert_eq!(entries[0].repos[0].sha.as_deref(), Some(COMMIT));
-    assert_eq!(entries[0].rules_fingerprint, FINGERPRINT);
+    assert_eq!(
+        entries[0].rules_fingerprint,
+        fixture_report().provenance.rules_fingerprint,
+        "the entry keeps the report's own fingerprint"
+    );
     // A new app process on the same data folder sees it.
     let reopened = AppState::from_data_dir(app._dir.path());
     let latest = reopened.inspections.latest(&app.project_id);
@@ -460,31 +540,23 @@ fn a_report_of_another_run_is_refused() {
 }
 
 #[test]
-fn a_report_of_another_rule_selection_is_refused() {
-    let mut report = fixture_report();
-    report.provenance.rules_fingerprint = "rules-fp-acme-other".to_string();
-    let folder = saved_run(report);
-    let app = app();
-    let r = refused(&app, &request(&folder.dir));
-    assert_eq!(r.code(), "engine_pin_mismatch");
-    assert!(r.to_string().contains("rule selection"), "{r}");
-}
-
-#[test]
 fn a_run_pinned_to_another_rule_library_is_refused() {
     let folder = saved_run(fixture_report());
     let app = app();
+    let mut other = fixture_rules().clone();
+    other.push(library_rule("ACME-IMPORT-OTHER-1", false));
+    let other_digest = camerata_rules::corpus_version(&other);
     let r = refused(
         &app,
         &ImportRequest {
-            rule_digest: "corpus-digest-acme-2",
+            rules: Some(&other),
             ..request(&folder.dir)
         },
     );
     assert_eq!(r.code(), "rule_digest_mismatch");
     let text = r.to_string();
-    assert!(text.contains(DIGEST), "{text}");
-    assert!(text.contains("corpus-digest-acme-2"), "{text}");
+    assert!(text.contains(&digest()), "{text}");
+    assert!(text.contains(&other_digest), "{text}");
 }
 
 #[test]
@@ -494,7 +566,7 @@ fn a_run_is_refused_when_no_rule_library_is_loaded() {
     let r = refused(
         &app,
         &ImportRequest {
-            rule_digest: "",
+            rules: None,
             ..request(&folder.dir)
         },
     );
@@ -513,7 +585,7 @@ fn a_run_that_recorded_no_rule_library_is_refused_even_when_none_is_loaded() {
     let r = refused(
         &app,
         &ImportRequest {
-            rule_digest: "",
+            rules: None,
             ..request(&folder.dir)
         },
     );

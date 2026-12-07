@@ -1389,6 +1389,139 @@ impl AppState {
         );
     }
 
+    /// Open every store of the data folder `dir` (`<data dir>/camerata`), as `serve` does.
+    ///
+    /// On a first launch the folder does not exist yet: it is made first (readable by this user
+    /// only), so the governance event log, the feedback store and the orchestrator decision log
+    /// open on a brand new data folder instead of warning that they could not (#858). When it
+    /// cannot be made, that is said as an error and each store that then fails to open still
+    /// warns that it could not, as before: governance events are never lost without a word.
+    fn open_data_folder(&mut self, dir: &std::path::Path) {
+        if !dir.exists() {
+            if let Err(e) = crate::run_store::create_private_dir(dir) {
+                tracing::error!(
+                    path = %dir.display(),
+                    error = %e,
+                    "the data folder could not be made; the stores kept in it will not open"
+                );
+            }
+        }
+        self.open_json_stores(dir);
+        // Central artifact store (ROUTE-A): per-story decision records + investigation
+        // notes are versioned here. Opened on the same data dir as the other stores.
+        // Best-effort: if the store can't be opened (no runtime handle, or sqlx error),
+        // the UoW keeps its inline-decisions behaviour so the app still runs.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let db_path = dir.join("artifacts.db");
+            let opened = tokio::task::block_in_place(|| {
+                handle.block_on(camerata_persistence::SqliteStore::open_path(&db_path))
+            });
+            if let Ok(store) = opened {
+                let store: Arc<dyn camerata_persistence::ArtifactStore> = Arc::new(store);
+                self.artifacts = Some(store.clone());
+                self.uow = std::mem::take(&mut self.uow).with_artifacts(store);
+            }
+
+            // Enforcement-catch ledger: append-only SQLite log of every gate deny,
+            // layer-2 bounce, and floor audit catch. Opened best-effort (fail-soft):
+            // if it can't open, a no-op ledger is used and runs/scans are unaffected.
+            let ledger_path = dir.join("enforcement_catches.db");
+            self.enforcement_ledger = tokio::task::block_in_place(|| {
+                handle.block_on(crate::enforcement_ledger::EnforcementLedger::open(
+                    &ledger_path,
+                ))
+            });
+
+            // Governance-event audit trail (Phase H1 foundation): a READABLE SQLite
+            // log of a governed run's lifecycle (run started, agent steps, gate
+            // verdicts, escalations, sign-off, commit/PR gates, how it finished).
+            // Opened best-effort, same fail-soft pattern as the enforcement ledger
+            // above: on open failure, log a warning and leave `governance_log` as
+            // `None` so startup and every run/scan path is unaffected. No lifecycle
+            // site calls `record_governance` yet in this phase — that instrumentation
+            // is a later phase; this just wires the plumbing.
+            let governance_path = dir.join("governance_events.db");
+            self.governance_log = match tokio::task::block_in_place(|| {
+                handle.block_on(camerata_persistence::GovernanceLog::open(&governance_path))
+            }) {
+                Ok(log) => {
+                    tracing::info!(
+                        path = %governance_path.display(),
+                        "governance-event log opened"
+                    );
+                    Some(Arc::new(log))
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        path = %governance_path.display(),
+                        error = %e,
+                        "governance-event log could not open; governance events will \
+                         not be recorded this session"
+                    );
+                    None
+                }
+            };
+
+            // Product-Owner feedback loop: the defect-report store (auto-capture +
+            // click-to-report ingest). Opened best-effort, same fail-soft pattern as
+            // the governance log above: on open failure, log a warning and leave
+            // `feedback_store` as `None` so startup and every request path is
+            // unaffected (the endpoints degrade to `{ ok: false, ... }` / empty
+            // lists rather than a 500).
+            let feedback_path = dir.join("feedback.db");
+            self.feedback_store = match tokio::task::block_in_place(|| {
+                handle.block_on(camerata_persistence::FeedbackStore::open(&feedback_path))
+            }) {
+                Ok(store) => {
+                    tracing::info!(
+                        path = %feedback_path.display(),
+                        "feedback store opened"
+                    );
+                    Some(Arc::new(store))
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        path = %feedback_path.display(),
+                        error = %e,
+                        "feedback store could not open; defect reports will not be \
+                         recorded this session"
+                    );
+                    None
+                }
+            };
+
+            // The confidence engine's decision + calibration store. Opened
+            // best-effort, same fail-soft pattern as the stores above: on open
+            // failure, log a warning and leave `orchestrator_decisions` as `None`
+            // so startup is unaffected (no lifecycle site calls
+            // `record_orchestrator_decision` yet — that instrumentation is the
+            // orchestrator-loop phase; this just wires the plumbing).
+            let orchestrator_decisions_path = dir.join("orchestrator_decisions.db");
+            self.orchestrator_decisions = match tokio::task::block_in_place(|| {
+                handle.block_on(camerata_persistence::OrchestratorDecisionLog::open(
+                    &orchestrator_decisions_path,
+                ))
+            }) {
+                Ok(log) => {
+                    tracing::info!(
+                        path = %orchestrator_decisions_path.display(),
+                        "orchestrator-decision log opened"
+                    );
+                    Some(Arc::new(log))
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        path = %orchestrator_decisions_path.display(),
+                        error = %e,
+                        "orchestrator-decision log could not open; decisions will not \
+                         be recorded this session"
+                    );
+                    None
+                }
+            };
+        }
+    }
+
     /// The REAL runtime state: a CLEAN SLATE (no seeded stories, clarifications,
     /// or routines) plus the provider selected from the environment (GitHub when
     /// `CAMERATA_GITHUB_TOKEN` is set, native otherwise). This is what `serve`
@@ -1408,120 +1541,7 @@ impl AppState {
         // restart. Falls back to an in-memory store if the data dir can't be
         // resolved (the app still runs; it just won't persist that session).
         if let Some(dir) = crate::app_dirs::camerata_dir() {
-            state.open_json_stores(&dir);
-            // Central artifact store (ROUTE-A): per-story decision records + investigation
-            // notes are versioned here. Opened on the same data dir as the other stores.
-            // Best-effort: if the store can't be opened (no runtime handle, or sqlx error),
-            // the UoW keeps its inline-decisions behaviour so the app still runs.
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                let db_path = dir.join("artifacts.db");
-                let opened = tokio::task::block_in_place(|| {
-                    handle.block_on(camerata_persistence::SqliteStore::open_path(&db_path))
-                });
-                if let Ok(store) = opened {
-                    let store: Arc<dyn camerata_persistence::ArtifactStore> = Arc::new(store);
-                    state.artifacts = Some(store.clone());
-                    state.uow = state.uow.with_artifacts(store);
-                }
-
-                // Enforcement-catch ledger: append-only SQLite log of every gate deny,
-                // layer-2 bounce, and floor audit catch. Opened best-effort (fail-soft):
-                // if it can't open, a no-op ledger is used and runs/scans are unaffected.
-                let ledger_path = dir.join("enforcement_catches.db");
-                state.enforcement_ledger = tokio::task::block_in_place(|| {
-                    handle.block_on(crate::enforcement_ledger::EnforcementLedger::open(
-                        &ledger_path,
-                    ))
-                });
-
-                // Governance-event audit trail (Phase H1 foundation): a READABLE SQLite
-                // log of a governed run's lifecycle (run started, agent steps, gate
-                // verdicts, escalations, sign-off, commit/PR gates, how it finished).
-                // Opened best-effort, same fail-soft pattern as the enforcement ledger
-                // above: on open failure, log a warning and leave `governance_log` as
-                // `None` so startup and every run/scan path is unaffected. No lifecycle
-                // site calls `record_governance` yet in this phase — that instrumentation
-                // is a later phase; this just wires the plumbing.
-                let governance_path = dir.join("governance_events.db");
-                state.governance_log = match tokio::task::block_in_place(|| {
-                    handle.block_on(camerata_persistence::GovernanceLog::open(&governance_path))
-                }) {
-                    Ok(log) => {
-                        tracing::info!(
-                            path = %governance_path.display(),
-                            "governance-event log opened"
-                        );
-                        Some(Arc::new(log))
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            path = %governance_path.display(),
-                            error = %e,
-                            "governance-event log could not open; governance events will \
-                             not be recorded this session"
-                        );
-                        None
-                    }
-                };
-
-                // Product-Owner feedback loop: the defect-report store (auto-capture +
-                // click-to-report ingest). Opened best-effort, same fail-soft pattern as
-                // the governance log above: on open failure, log a warning and leave
-                // `feedback_store` as `None` so startup and every request path is
-                // unaffected (the endpoints degrade to `{ ok: false, ... }` / empty
-                // lists rather than a 500).
-                let feedback_path = dir.join("feedback.db");
-                state.feedback_store = match tokio::task::block_in_place(|| {
-                    handle.block_on(camerata_persistence::FeedbackStore::open(&feedback_path))
-                }) {
-                    Ok(store) => {
-                        tracing::info!(
-                            path = %feedback_path.display(),
-                            "feedback store opened"
-                        );
-                        Some(Arc::new(store))
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            path = %feedback_path.display(),
-                            error = %e,
-                            "feedback store could not open; defect reports will not be \
-                             recorded this session"
-                        );
-                        None
-                    }
-                };
-
-                // The confidence engine's decision + calibration store. Opened
-                // best-effort, same fail-soft pattern as the stores above: on open
-                // failure, log a warning and leave `orchestrator_decisions` as `None`
-                // so startup is unaffected (no lifecycle site calls
-                // `record_orchestrator_decision` yet — that instrumentation is the
-                // orchestrator-loop phase; this just wires the plumbing).
-                let orchestrator_decisions_path = dir.join("orchestrator_decisions.db");
-                state.orchestrator_decisions = match tokio::task::block_in_place(|| {
-                    handle.block_on(camerata_persistence::OrchestratorDecisionLog::open(
-                        &orchestrator_decisions_path,
-                    ))
-                }) {
-                    Ok(log) => {
-                        tracing::info!(
-                            path = %orchestrator_decisions_path.display(),
-                            "orchestrator-decision log opened"
-                        );
-                        Some(Arc::new(log))
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            path = %orchestrator_decisions_path.display(),
-                            error = %e,
-                            "orchestrator-decision log could not open; decisions will not \
-                             be recorded this session"
-                        );
-                        None
-                    }
-                };
-            }
+            state.open_data_folder(&dir);
         }
         // Feature flags: load from .camerata/features.toml (CWD-relative) with env
         // overrides applied on top. Loaded last so the flags are available to every
@@ -5882,6 +5902,9 @@ mod enforcement_capture_tests {
 
 #[cfg(test)]
 mod lib_multirepo_tests;
+
+#[cfg(test)]
+mod data_folder_first_launch_tests;
 
 #[cfg(test)]
 mod preview_evidence_tests;

@@ -798,6 +798,15 @@ pub async fn propose_corpus_rules(repo_domains: &[(String, Vec<String>)]) -> Vec
     }
     let (set, errs) = camerata_rules::load_corpus_lenient(&path).await;
     crate::log_corpus_load_errors("rule proposal", &errs);
+    propose_rules_from_library(&set, repo_domains)
+}
+
+/// [`propose_corpus_rules`] over a rule library already loaded: every rule of `set`, each with
+/// its own title, options and default option, bound and recommended as described there.
+pub fn propose_rules_from_library(
+    set: &camerata_rules::RuleSet,
+    repo_domains: &[(String, Vec<String>)],
+) -> Vec<ProposedRule> {
     // The union of all repos' domains selects the candidate rules from the corpus.
     let mut all_domains = std::collections::BTreeSet::new();
     for (_, ds) in repo_domains {

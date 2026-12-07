@@ -27,14 +27,30 @@
 //! # The pin check
 //!
 //! The run's engine pin ([`crate::run_store::engine_pin::EnginePin`]) must be present and name
-//! its build, the report must be the one that build made for this run (its run id, Camerata
-//! version and rule selection fingerprint match the run's record), and the digest of the rule
-//! library loaded now must be the run's. The rule library is checked against what is loaded now
+//! its build, the report must be the one that build made for this run (its run id and Camerata
+//! version match the run's record, and so does its rule selection, see below), and the digest of
+//! the rule library loaded now must be the run's. The rule library is checked against what is
+//! loaded now
 //! because the review screens and every export the app makes from the entry read rules from the
 //! library loaded now, and the export states that library's digest. The build commit is NOT
 //! required to be the importing build's: the command line build that ran the inspection may not
 //! have the import at all, and the app reads and exports a stored entry with its own build
 //! anyway (as it does for its own scans after an update).
+//!
+//! # The rule selection
+//!
+//! The run's record keeps one fingerprint of its rule selection: the ids and directives the run
+//! was started with ([`crate::scan_cache::directives_fingerprint`], the same digest the run's
+//! scan key holds). The report keeps the ids it audited (`provenance.audited_rule_ids`) and a
+//! fingerprint of another kind, over ids, repos and each rule's content, made for the scan cache
+//! ([`crate::scan_cache::rules_fingerprint_with_content`]). The two fingerprints never match, so
+//! the import compares like with like (#858): it recomputes the record's kind from the report's
+//! ids, each under its default directive in the rule library loaded now (whose digest has just
+//! been proved to be the run's), exactly as `camerata inspect` chose them
+//! ([`crate::onboard::curated_rule_selection`]). A report with a rule more or less, a run started
+//! with a directive that is not the library's default, or a report naming a rule the library
+//! does not hold is refused. A record saved before this check is read the same way, so a run
+//! already saved imports without a rerun.
 
 use std::path::{Path, PathBuf};
 
@@ -49,9 +65,10 @@ pub struct ImportRequest<'a> {
     pub run_dir: &'a Path,
     /// The app project to import into; `None` finds the one project whose repos are the run's.
     pub project_id: Option<&'a str>,
-    /// The digest ([`camerata_rules::corpus_version`]) of the rule library loaded now; empty when
-    /// none loaded.
-    pub rule_digest: &'a str,
+    /// The rule library loaded now; `None` when none loaded. Its digest
+    /// ([`camerata_rules::corpus_version`]) must be the run's, and the run's rule selection is
+    /// read back through it (see "The pin check").
+    pub rules: Option<&'a camerata_rules::RuleSet>,
 }
 
 /// What an import did.
@@ -483,6 +500,10 @@ pub fn import_cli_run(
     }
     let record = read_record_at(request.run_dir)?;
     let run_id = record.run_id.clone();
+    let rule_digest = request
+        .rules
+        .map(camerata_rules::corpus_version)
+        .unwrap_or_default();
     // A held run (every part done, only the client release gate refused) is the one incomplete
     // run the app takes: the owner decides the held rows here and exports from the app.
     // A complete run left running by a killed recheck of it is still complete (#646).
@@ -502,7 +523,7 @@ pub fn import_cli_run(
                     crate::run_store::engine_pin::check_pin_for_rerun(
                         record.pin.as_ref(),
                         &crate::run_store::engine_pin::BuildId::current(),
-                        request.rule_digest,
+                        &rule_digest,
                     )
                     .err()
                 })
@@ -510,12 +531,14 @@ pub fn import_cli_run(
             run_id,
         });
     }
-    let pin = check_pin(&record, request.rule_digest)?;
+    let pin = check_pin(&record, &rule_digest)?;
+    // `check_pin` refused a run whose library is not the one loaded now, so one is loaded here.
+    let rules = request.rules.unwrap_or(&NO_RULES);
     let mut report = read_report(&run_id, request.run_dir)?;
     if busy() {
         return Err(ImportRefusal::RunBusy { run_id });
     }
-    check_report_is_the_runs(&record, pin, &report)?;
+    check_report_is_the_runs(&record, pin, rules, &report)?;
     // #616: a run saved before rule fit existed has finder-named ids nobody judged. That is
     // recorded on the report as it comes in, so the run reads as unfinished (below, and at every
     // export from the app) until a recheck with `--judge-rule-fits` has had them judged.
@@ -1024,10 +1047,25 @@ fn read_report(run_id: &str, run_dir: &Path) -> Result<ScanReport, ImportRefusal
     })
 }
 
+/// An empty rule library, read only when none is loaded (which [`check_pin`] has refused by then).
+static NO_RULES: std::sync::LazyLock<camerata_rules::RuleSet> =
+    std::sync::LazyLock::new(camerata_rules::RuleSet::default);
+
 /// The report must be the one the run's pinned engine made for this run.
+///
+/// The rule selection is compared like with like (#858). The run's record keeps the fingerprint
+/// of the ids and directives it was started with ([`crate::scan_cache::directives_fingerprint`]);
+/// the report states the ids it audited (`provenance.audited_rule_ids`) and a fingerprint of
+/// another kind (ids, repos and rule content, for the scan cache). So the record's kind is
+/// recomputed from the report's ids, each under its default directive in `rules`, the run's own
+/// library ([`check_pin`] has proved its digest is the run's), the way `camerata inspect` chose
+/// them ([`crate::onboard::curated_rule_selection`]). A rule more or less, or a directive the run
+/// was started with that is not the library's default, gives another fingerprint and is refused.
+/// Records saved before this check read the same way: nothing new is needed from them.
 fn check_report_is_the_runs(
     record: &RunRecord,
     pin: &crate::run_store::engine_pin::EnginePin,
+    rules: &camerata_rules::RuleSet,
     report: &ScanReport,
 ) -> Result<(), ImportRefusal> {
     let mismatch = |why: String| {
@@ -1048,12 +1086,20 @@ fn check_report_is_the_runs(
             report.provenance.camerata_version, pin.build.version
         ));
     }
-    if report.provenance.rules_fingerprint != record.rules_fingerprint {
-        return mismatch(
+    let selection = crate::onboard::selection::library_selection_fingerprint(
+        &report.provenance.audited_rule_ids,
+        rules,
+    );
+    match selection {
+        Err(id) => mismatch(format!(
+            "the report names rule {id}, which the run's rule library does not hold, so its rule \
+             selection cannot be checked against the one the run was started with"
+        )),
+        Ok(fp) if fp != record.rules_fingerprint => mismatch(
             "the report's rule selection is not the one the run was started with".to_string(),
-        );
+        ),
+        Ok(_) => Ok(()),
     }
-    Ok(())
 }
 
 /// The app project the run goes into: the one named, which must hold exactly the repos of the run,
@@ -1156,10 +1202,10 @@ pub async fn import_cli_run_here(
     let run_dir = run_dir_in(&crate::run_store::runs_dir(), run_id)?;
     let data_dir = crate::app_dirs::camerata_dir().ok_or(ImportRefusal::NoDataDir)?;
     let corpus_path = camerata_rules::corpus_path();
-    let rule_digest = if corpus_path.exists() {
-        camerata_rules::corpus_version(&camerata_rules::load_corpus_lenient(&corpus_path).await.0)
+    let rules = if corpus_path.exists() {
+        Some(camerata_rules::load_corpus_lenient(&corpus_path).await.0)
     } else {
-        String::new()
+        None
     };
     let state = AppState::from_data_dir(&data_dir);
     import_cli_run(
@@ -1167,7 +1213,7 @@ pub async fn import_cli_run_here(
         &ImportRequest {
             run_dir: &run_dir,
             project_id,
-            rule_digest: &rule_digest,
+            rules: rules.as_ref(),
         },
     )
 }

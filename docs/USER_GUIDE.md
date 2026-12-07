@@ -2038,9 +2038,12 @@ camerata run import --run <RUN-ID>
 - **What it checks.** The run must be complete (finish it with `camerata inspect --resume <ID>`)
   or held (see "A held inspection" below).
   Its engine pin must name its build. The saved report must be the one that build made for this
-  run. The rule library this copy of Camerata loads must be the one the run was pinned to (the
-  review screens and every export read rules from the library loaded now). The report must
-  be there and readable. Each refusal says which of these failed, writes nothing and exits 1.
+  run: the same run, the same Camerata version and the same rule selection (the rules the report
+  says it audited, each with the directive the run was started with). The rule library this copy
+  of Camerata loads must be the one the run was pinned to (the review screens and every export
+  read rules from the library loaded now). The report must be there and readable. Each refusal
+  says which of these failed, writes nothing and exits 1. A run saved by an earlier build imports
+  the same way; it needs no rerun.
 - **What it does.** The report goes through the same steps an app inspection goes through before
   it is stored (the reviewer's restores, the patterns across services and the secret sweep), then
   opens on the review screens like an inspection run in the app.
