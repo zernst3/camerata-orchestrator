@@ -487,9 +487,21 @@ pub fn write_operator_stop(
     }
     let (json_path, md_path) = paths_next_to(ledger_file);
     let json = serde_json::to_string_pretty(&current).map_err(std::io::Error::other)?;
-    std::fs::write(&json_path, json)?;
-    std::fs::write(&md_path, current.render_md())?;
+    // Whole files or none: the command line's forced exit (#697) may end the process while this
+    // runs, and a torn `failures.json` would lose the history the next attempt reads.
+    write_whole(&json_path, json.as_bytes())?;
+    write_whole(&md_path, current.render_md().as_bytes())?;
     Ok(Some((json_path, md_path)))
+}
+
+/// Write `bytes` to `path` through a temporary file beside it and a rename, so a reader (or a
+/// process that ends mid-write) sees the old file or the new one, never a torn one.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
 }
 
 /// Write `failures.json` and `failures.md` next to `ledger_file`. Returns the two paths, or

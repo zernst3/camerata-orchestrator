@@ -140,11 +140,30 @@ where
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = s;
     };
-    let ended = run_until_stopped(&control, pipeline(control.clone()), heard).await;
-    // From here this path records the stop itself; a forced exit leaves the run alone.
+    // A forced exit that took the stop over ends the run here once it recorded the stop, even
+    // while the run's own stop still waits on a cancel (#697).
+    let forced = async {
+        match &reach {
+            Some(reach) => reach.forced_done().await,
+            None => std::future::pending().await,
+        }
+    };
+    let ended = tokio::select! {
+        biased;
+        ended = run_until_stopped(&control, pipeline(control.clone()), heard) => Some(ended),
+        done = forced => return Err(forced_stop(&control, done)),
+    };
+    // From here this path records the stop itself, unless the forced exit claimed it first: then
+    // it waits for the forced exit's record and returns that (the process ends with it).
     if let Some(reach) = &reach {
-        reach.settle();
+        if !reach.settle() {
+            let done = reach.forced_done().await;
+            return Err(forced_stop(&control, done));
+        }
     }
+    let Some(ended) = ended else {
+        unreachable!("the run's path ended")
+    };
     match ended {
         Ended::Finished(result) => result,
         Ended::Stopped(report) => {
@@ -173,4 +192,15 @@ where
             })))
         }
     }
+}
+
+/// The stop the listener's forced exit recorded, as this run's end (#697).
+fn forced_stop(control: &RunControl, done: listener::ForcedDone) -> InspectError {
+    control.release_store();
+    InspectError::StoppedByOperator(Box::new(OperatorStopped {
+        signal: done.signal,
+        report: done.report,
+        run_id: control.last_run_id(),
+        failure_report: done.failure_report,
+    }))
 }

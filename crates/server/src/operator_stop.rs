@@ -99,6 +99,10 @@ pub struct RunControl {
     /// Batches whose cancel was asked and has not answered yet. A forced exit asks again for each
     /// ([`Self::cancel_reachable`]): the thread waiting on the first answer may never run again.
     canceling: Mutex<Vec<(String, Arc<dyn BatchApi>)>>,
+    /// Every cancel that answered, in order, with its outcome (`Err`: why not), the stop's and
+    /// the late submits' alike. A forced exit's report starts from these, so a batch the stop
+    /// already heard back on is listed even though the stop's own report never got written.
+    answered: Mutex<Vec<(String, Result<(), String>)>>,
     /// The run's operator ledger file, once the run knows it: the stop's failure report goes
     /// beside it.
     ledger_file: Mutex<Option<PathBuf>>,
@@ -206,10 +210,24 @@ impl RunControl {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// True while a batch is live or its cancel was asked and has not answered: a forced exit
-    /// would have something to cancel ([`Self::cancel_reachable`]).
-    pub fn has_uncanceled_batches(&self) -> bool {
-        !self.live_lock().is_empty() || !self.canceling_lock().is_empty()
+    fn answered_lock(&self) -> std::sync::MutexGuard<'_, Vec<(String, Result<(), String>)>> {
+        self.answered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Move every live batch to the canceling list in one step (both locks held, live first), so
+    /// a forced exit looking in between never finds a batch on neither list. Returns what moved.
+    fn take_live_into_canceling(&self) -> Vec<(String, Arc<dyn BatchApi>)> {
+        let mut live = self.live_lock();
+        let mut canceling = self.canceling_lock();
+        let moved: Vec<(String, Arc<dyn BatchApi>)> = std::mem::take(&mut *live);
+        for (id, api) in &moved {
+            if !canceling.iter().any(|(c, _)| c == id) {
+                canceling.push((id.clone(), api.clone()));
+            }
+        }
+        moved
     }
 
     /// A batch submit leaves for the provider; it counts as in flight until the guard drops (the
@@ -230,6 +248,8 @@ impl RunControl {
         if outcome.is_ok() {
             self.note_batch_finished(batch_id);
         }
+        self.answered_lock()
+            .push((batch_id.to_string(), outcome.clone()));
         self.late
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -362,16 +382,26 @@ impl RunControl {
     /// THE stop. From the first instruction no new send or batch leaves the run, and every network
     /// wait ends at its next step. Then every live batch is canceled at the provider, each within
     /// [`CANCEL_TIMEOUT`], and the result says which were and which were not. Calling it again
-    /// cancels nothing twice: a batch leaves the list once its cancel was asked.
+    /// cancels nothing twice: a batch leaves the live list once its cancel was asked. (The command
+    /// line's forced exit, [`Self::cancel_reachable`], asks again for a cancel that never
+    /// answered.)
     pub async fn stop(&self) -> StopReport {
         self.stopped.store(true, Ordering::SeqCst);
         self.wait.stop();
-        let live: Vec<(String, Arc<dyn BatchApi>)> = std::mem::take(&mut *self.live_lock());
+        let live = self.take_live_into_canceling();
         let mut report = StopReport {
             at: crate::client_source::records::now_rfc3339(),
             ..StopReport::default()
         };
-        self.cancel_each(live, CANCEL_TIMEOUT, &mut report).await;
+        for (id, outcome) in self.cancel_each(live, CANCEL_TIMEOUT).await {
+            match outcome {
+                Ok(()) => report.canceled.push(id),
+                Err(error) => report.not_canceled.push(UncanceledBatch {
+                    batch_id: id,
+                    error,
+                }),
+            }
+        }
         report.canceled.sort();
         report
             .not_canceled
@@ -398,72 +428,114 @@ impl RunControl {
 }
 
 impl RunControl {
-    /// Ask the provider to cancel each of `batches` at once, side by side, each within `within`,
-    /// and put each in `report`: canceled, or not canceled with why. While a cancel has not
-    /// answered its batch is in the canceling list, where a forced exit finds it.
+    /// Ask the provider to cancel each of `batches` (already on the canceling list) at once, side
+    /// by side, each within `within`. Each outcome is kept on the control as it answers
+    /// (`Err`: why not) and the batch leaves the canceling list; all are returned in the end.
     async fn cancel_each(
         &self,
         batches: Vec<(String, Arc<dyn BatchApi>)>,
         within: Duration,
-        report: &mut StopReport,
-    ) {
-        {
-            let mut canceling = self.canceling_lock();
-            for (id, api) in &batches {
-                if !canceling.iter().any(|(c, _)| c == id) {
-                    canceling.push((id.clone(), api.clone()));
-                }
-            }
-        }
+    ) -> Vec<(String, Result<(), String>)> {
         let cancels = batches.into_iter().map(|(id, api)| async move {
-            let outcome = tokio::time::timeout(within, api.cancel_batch(&id)).await;
+            let outcome = match tokio::time::timeout(within, api.cancel_batch(&id)).await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(crate::failure::scrub_message(
+                    &crate::ai_audit::disclosable_error(&format!("{e:#}")),
+                    crate::failure::MAX_RECORD_MESSAGE_CHARS,
+                )),
+                Err(_elapsed) => Err(format!(
+                    "the provider did not answer the cancel within {}",
+                    seconds(within)
+                )),
+            };
+            self.answered_lock().push((id.clone(), outcome.clone()));
             self.canceling_lock().retain(|(c, _)| c != &id);
             (id, outcome)
         });
-        for (id, outcome) in futures::future::join_all(cancels).await {
-            match outcome {
-                Ok(Ok(())) => report.canceled.push(id),
-                Ok(Err(e)) => report.not_canceled.push(UncanceledBatch {
-                    batch_id: id,
-                    error: crate::failure::scrub_message(
-                        &crate::ai_audit::disclosable_error(&format!("{e:#}")),
-                        crate::failure::MAX_RECORD_MESSAGE_CHARS,
-                    ),
-                }),
-                Err(_elapsed) => report.not_canceled.push(UncanceledBatch {
-                    batch_id: id,
-                    error: format!(
-                        "the provider did not answer the cancel within {}",
-                        seconds(within)
-                    ),
-                }),
-            }
-        }
+        futures::future::join_all(cancels).await
     }
 
-    /// The command line's forced exit (#697): the process ends within `within`, whether or not
-    /// [`Self::stop`] ever ran (a pipeline thread that never yields again keeps it from running,
-    /// or from hearing back on its cancels). From the first instruction no new send or batch
-    /// leaves the run. Then every batch this control still holds is canceled, each within
+    /// The command line's forced exit (#697): the process ends soon, whether or not
+    /// [`Self::stop`] ever ran or heard back (a pipeline thread that never yields again keeps it
+    /// from running, or from hearing back on its cancels). From the first instruction no new send
+    /// or batch leaves the run. Then every batch this control still holds is canceled, each within
     /// `within`: every live batch, and every batch whose cancel was asked and has not answered
-    /// (asked again, as the first answer may never be heard). The report lists each by id,
-    /// canceled or not, with every batch accepted late and any submit still on its way. It does
-    /// not touch the run folder: its thread may be held by the blocked pipeline.
-    pub async fn cancel_reachable(&self, within: Duration) -> StopReport {
+    /// (asked again: the first answer may never be heard). `cut_short` ends the wait early (the
+    /// operator pressed Ctrl+C once more).
+    ///
+    /// The report is the whole stop, not just this round: every cancel that ever answered on this
+    /// control (the stop's own and the late submits' included; a batch any cancel canceled counts
+    /// as canceled), every batch whose cancel did not answer before the exit, every batch still
+    /// live, and any submit still on its way, each listed by id. It does not touch the run folder:
+    /// the blocked pipeline may hold it.
+    pub async fn cancel_reachable(
+        &self,
+        within: Duration,
+        cut_short: impl std::future::Future<Output = ()>,
+    ) -> StopReport {
         self.stopped.store(true, Ordering::SeqCst);
         self.wait.stop();
-        let mut targets: Vec<(String, Arc<dyn BatchApi>)> = std::mem::take(&mut *self.live_lock());
-        for (id, api) in self.canceling_lock().iter() {
-            if !targets.iter().any(|(t, _)| t == id) {
-                targets.push((id.clone(), api.clone()));
-            }
+        self.take_live_into_canceling();
+        let targets: Vec<(String, Arc<dyn BatchApi>)> = self.canceling_lock().clone();
+        let target_ids: Vec<String> = targets.iter().map(|(id, _)| id.clone()).collect();
+        tokio::select! {
+            _ = self.cancel_each(targets, within) => {}
+            () = cut_short => {}
         }
         let mut report = StopReport {
             at: crate::client_source::records::now_rfc3339(),
             ..StopReport::default()
         };
-        self.cancel_each(targets, within, &mut report).await;
-        self.settle_late(&mut report);
+        let answered = self.answered_lock().clone();
+        let mut ids: Vec<&String> = answered.iter().map(|(id, _)| id).collect();
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            let outcomes = answered.iter().filter(|(a, _)| a == id).map(|(_, o)| o);
+            if outcomes.clone().any(Result::is_ok) {
+                report.canceled.push(id.clone());
+            } else if let Some(Err(error)) = outcomes.last() {
+                report.not_canceled.push(UncanceledBatch {
+                    batch_id: id.clone(),
+                    error: error.clone(),
+                });
+            }
+        }
+        let listed = |report: &StopReport, id: &str| {
+            report.canceled.iter().any(|c| c == id)
+                || report.not_canceled.iter().any(|b| b.batch_id == id)
+        };
+        for id in target_ids {
+            if !listed(&report, &id) {
+                report.not_canceled.push(UncanceledBatch {
+                    batch_id: id,
+                    error: "the process exited before the provider answered the cancel".to_string(),
+                });
+            }
+        }
+        for id in self.live_batches() {
+            if !listed(&report, &id) {
+                report.not_canceled.push(UncanceledBatch {
+                    batch_id: id,
+                    error: "accepted as the run stopped; not canceled before the process exited"
+                        .to_string(),
+                });
+            }
+        }
+        let pending = self.submits_in_flight();
+        if pending > 0 {
+            report.not_canceled.push(UncanceledBatch {
+                batch_id: "(not known yet)".to_string(),
+                error: format!(
+                    "{pending} batch submit(s) were still on their way when the process exited; \
+                     the provider may still accept them, so check the console"
+                ),
+            });
+        }
+        report.canceled.sort();
+        report
+            .not_canceled
+            .sort_by(|a, b| a.batch_id.cmp(&b.batch_id));
         report
     }
 }

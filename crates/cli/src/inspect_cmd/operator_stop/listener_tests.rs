@@ -25,7 +25,7 @@ enum Cancel {
     Answers,
     Refused,
     NeverAnswers,
-    /// The first cancel never answers, a later one does.
+    /// The first cancel of the batch never answers, a later one does.
     FirstNeverAnswers,
 }
 
@@ -93,8 +93,13 @@ impl BatchApi for Provider {
         anyhow::bail!("not fetched here")
     }
     async fn cancel_batch(&self, batch_id: &str) -> anyhow::Result<()> {
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
-        self.asked.lock().unwrap().push(batch_id.to_string());
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = {
+            let mut asked = self.asked.lock().unwrap();
+            let before = asked.iter().filter(|a| *a == batch_id).count();
+            asked.push(batch_id.to_string());
+            before
+        };
         let how = self
             .cancel
             .iter()
@@ -150,15 +155,26 @@ struct BlockedRun {
     ledger: std::path::PathBuf,
     ready: Receiver<()>,
     release: Sender<()>,
-    thread: std::thread::JoinHandle<Result<(), String>>,
+    thread: std::thread::JoinHandle<Result<(), Ended>>,
     _dir: tempfile::TempDir,
+}
+
+/// How the run's pipeline behaves once its batches are live.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pipeline {
+    /// Blocks its thread at once.
+    Blocked,
+    /// Yields until the run's own stop began, then blocks its thread.
+    BlockedAfterStop,
+    /// Never blocks: it waits, yielding, as a run waiting on its batches does.
+    Healthy,
 }
 
 fn blocked_run(
     stop: StopListener,
     provider: Arc<Provider>,
     batches: &[&str],
-    after_stop: bool,
+    pipeline: Pipeline,
 ) -> BlockedRun {
     let dir = tempfile::tempdir().unwrap();
     let ledger = dir.path().join("run.ledger.json");
@@ -177,9 +193,15 @@ fn blocked_run(
                 control.note_batch_submitted(id, provider.clone());
             }
             ready_tx.send(()).unwrap();
-            if after_stop {
-                while !control.is_stopped() {
-                    tokio::task::yield_now().await;
+            match pipeline {
+                Pipeline::Blocked => {}
+                Pipeline::BlockedAfterStop => {
+                    while !control.is_stopped() {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                Pipeline::Healthy => {
+                    std::future::pending::<()>().await;
                 }
             }
             // The pipeline's thread never yields again until the test lets it go.
@@ -188,9 +210,9 @@ fn blocked_run(
         }));
         match result {
             Err(InspectError::Failed(_)) => Ok(()),
-            Err(InspectError::StoppedByOperator(stopped)) => Err(format!("stopped: {stopped}")),
-            Err(e) => Err(format!("{e:?}")),
-            Ok(_) => Err("finished".to_string()),
+            Err(InspectError::StoppedByOperator(stopped)) => Err(Ended::Stopped(stopped)),
+            Err(e) => Err(Ended::Other(format!("{e:?}"))),
+            Ok(_) => Err(Ended::Other("finished".to_string())),
         }
     });
     ready.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -217,10 +239,46 @@ impl BlockedRun {
         report["operator_stop"].clone()
     }
 
-    fn release(self) -> Result<(), String> {
+    /// Let the pipeline go: once the forced exit took the stop over, the run's path returns the
+    /// forced exit's record as its stop (in production the process is gone by then), and it is
+    /// the note on disk.
+    fn release_as_forced_stop(self) {
+        let note = self.stop_note();
+        let ended = self.release();
+        let Err(Ended::Stopped(stopped)) = ended else {
+            panic!("the run ended as the forced exit's stop: {ended:?}");
+        };
+        assert_eq!(
+            serde_json::to_value(&stopped.report).unwrap(),
+            note,
+            "the run's path returned the forced record"
+        );
+    }
+
+    fn release(self) -> Result<(), Ended> {
         let _ = self.ready.try_recv();
         let _ = self.release.send(());
         self.thread.join().unwrap()
+    }
+}
+
+/// How a run that did not end on its pipeline's own error ended.
+#[derive(Debug)]
+enum Ended {
+    Stopped(Box<crate::inspect_cmd::operator_stop::OperatorStopped>),
+    Other(#[allow(dead_code)] String),
+}
+
+/// Wait (a bounded while) until the provider was asked `n` cancels.
+fn until_asked(provider: &Provider, n: usize) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while provider.asked().len() < n {
+        assert!(
+            Instant::now() < end,
+            "the provider was asked {:?}",
+            provider.asked()
+        );
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -258,7 +316,12 @@ const SHORT: ExitWindow = ExitWindow {
 fn a_second_ctrl_c_cancels_the_live_batch_of_a_blocked_pipeline_before_it_exits() {
     let (stop, signals, exited) = listener(LONG);
     let provider = Provider::new(&[]);
-    let run = blocked_run(stop, provider.clone(), &["msgbatch_live_0"], false);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_live_0"],
+        Pipeline::Blocked,
+    );
 
     signals.send(StopSignal::Interrupt).unwrap();
     signals.send(StopSignal::Interrupt).unwrap();
@@ -283,7 +346,7 @@ fn a_second_ctrl_c_cancels_the_live_batch_of_a_blocked_pipeline_before_it_exits(
             .contains("second Ctrl+C"),
         "{note}"
     );
-    run.release().unwrap();
+    run.release_as_forced_stop();
 }
 
 #[test]
@@ -297,7 +360,7 @@ fn when_the_window_runs_out_each_cancel_that_fails_or_never_answers_is_listed_by
         stop,
         provider.clone(),
         &["msgbatch_ok_0", "msgbatch_refused_0", "msgbatch_silent_0"],
-        false,
+        Pipeline::Blocked,
     );
 
     let sent = Instant::now();
@@ -332,14 +395,19 @@ fn when_the_window_runs_out_each_cancel_that_fails_or_never_answers_is_listed_by
         "every cancel that failed or did not answer is listed by id: {note}"
     );
     assert_eq!(note["forced_exit"]["signal"], "SIGTERM", "{note}");
-    run.release().unwrap();
+    run.release_as_forced_stop();
 }
 
 #[test]
 fn a_cancel_the_stop_began_and_never_finished_is_asked_again_by_the_forced_exit() {
     let (stop, signals, exited) = listener(SHORT);
     let provider = Provider::new(&[("msgbatch_live_0", Cancel::FirstNeverAnswers)]);
-    let run = blocked_run(stop, provider.clone(), &["msgbatch_live_0"], true);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_live_0"],
+        Pipeline::BlockedAfterStop,
+    );
 
     signals.send(StopSignal::Interrupt).unwrap();
     let code = exited
@@ -354,10 +422,146 @@ fn a_cancel_the_stop_began_and_never_finished_is_asked_again_by_the_forced_exit(
     );
     let note = run.stop_note();
     assert_eq!(ids(&note["canceled"]), vec!["msgbatch_live_0".to_string()]);
-    // Let go, the run's own stop gets its thread back and ends as a stop (in production the
-    // process is gone by then).
-    let ended = run.release().unwrap_err();
-    assert!(ended.starts_with("stopped:"), "{ended}");
+    // Let go, the run's path returns the forced exit's record as its stop, without waiting on
+    // its own unanswered cancel (in production the process is gone by then).
+    let Err(Ended::Stopped(stopped)) = run.release() else {
+        panic!("the run ended as the forced exit's stop");
+    };
+    assert_eq!(stopped.report.canceled, vec!["msgbatch_live_0".to_string()]);
+    assert!(stopped.report.forced_exit.is_some());
+}
+
+/// Review of #697: a cancel the run's own stop already heard back on (here a refusal) is in the
+/// forced note, though the stop's own report was never written; the run's path then returns the
+/// forced record instead of writing a second one.
+#[test]
+fn a_cancel_the_stop_already_heard_back_on_is_in_the_forced_note() {
+    let (stop, signals, exited) = listener(LONG);
+    let provider = Provider::new(&[
+        ("msgbatch_refused_0", Cancel::Refused),
+        ("msgbatch_slow_0", Cancel::FirstNeverAnswers),
+    ]);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_ok_0", "msgbatch_refused_0", "msgbatch_slow_0"],
+        Pipeline::Healthy,
+    );
+
+    signals.send(StopSignal::Interrupt).unwrap();
+    until_asked(&provider, 3);
+    signals.send(StopSignal::Interrupt).unwrap();
+    let code = exited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the second Ctrl+C ended the process");
+
+    assert_eq!(code, EXIT_INTERRUPTED);
+    let note = run.stop_note();
+    assert_eq!(
+        ids(&note["canceled"]),
+        vec!["msgbatch_ok_0".to_string(), "msgbatch_slow_0".to_string()],
+        "{note}"
+    );
+    assert_eq!(
+        ids(&note["not_canceled"]),
+        vec!["msgbatch_refused_0".to_string()],
+        "the refusal the stop heard is listed: {note}"
+    );
+    let Err(Ended::Stopped(stopped)) = run.release() else {
+        panic!("the run ended as the forced exit's stop");
+    };
+    assert!(stopped.report.forced_exit.is_some(), "{:?}", stopped.report);
+    assert_eq!(
+        stopped.report.not_canceled[0].batch_id, "msgbatch_refused_0",
+        "the run's path returns the forced record"
+    );
+}
+
+/// Review of #697: a pipeline that unblocks while the forced exit is still canceling does not
+/// write its own record or end the run before the forced exit's note is written.
+#[test]
+fn a_pipeline_that_unblocks_during_the_forced_exit_waits_for_its_note() {
+    let window = ExitWindow {
+        total: Duration::from_secs(3),
+        forced_share: Duration::from_secs(2),
+        note_share: Duration::from_millis(500),
+    };
+    let (stop, signals, exited) = listener(window);
+    let provider = Provider::new(&[("msgbatch_silent_0", Cancel::NeverAnswers)]);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_silent_0"],
+        Pipeline::Blocked,
+    );
+
+    signals.send(StopSignal::Interrupt).unwrap();
+    signals.send(StopSignal::Interrupt).unwrap();
+    until_asked(&provider, 1);
+    // The forced exit is waiting on the cancel; the pipeline thread comes back now.
+    let ended = run.release();
+    let Err(Ended::Stopped(stopped)) = ended else {
+        panic!("the run ended as the forced exit's stop: {ended:?}");
+    };
+    assert!(
+        stopped.report.forced_exit.is_some(),
+        "the run's path waited for the forced record: {:?}",
+        stopped.report
+    );
+    assert_eq!(
+        stopped
+            .report
+            .not_canceled
+            .iter()
+            .map(|b| b.batch_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["msgbatch_silent_0"],
+        "the unanswered cancel is listed by id"
+    );
+    assert!(stopped.failure_report.is_some(), "the note was written");
+    assert_eq!(
+        exited.recv_timeout(Duration::from_secs(30)).unwrap(),
+        EXIT_INTERRUPTED
+    );
+}
+
+/// A Ctrl+C during the forced exit's cancels ends them at once; the batch whose cancel had not
+/// answered is still listed by id.
+#[test]
+fn one_more_ctrl_c_cuts_the_forced_cancels_short_and_still_lists_the_batch() {
+    let (stop, signals, exited) = listener(LONG);
+    let provider = Provider::new(&[("msgbatch_silent_0", Cancel::NeverAnswers)]);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_silent_0"],
+        Pipeline::Blocked,
+    );
+
+    signals.send(StopSignal::Interrupt).unwrap();
+    signals.send(StopSignal::Interrupt).unwrap();
+    until_asked(&provider, 1);
+    let cut = Instant::now();
+    signals.send(StopSignal::Interrupt).unwrap();
+    let code = exited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the third Ctrl+C ended the process");
+
+    assert_eq!(code, EXIT_INTERRUPTED);
+    // Without the cut the cancel would hold the exit for the whole CANCEL_TIMEOUT (7 seconds).
+    assert!(
+        cut.elapsed() < camerata_server::operator_stop::CANCEL_TIMEOUT / 2,
+        "the third Ctrl+C did not wait out the cancel: {:?}",
+        cut.elapsed()
+    );
+    let note = run.stop_note();
+    assert!(ids(&note["canceled"]).is_empty(), "{note}");
+    assert_eq!(
+        ids(&note["not_canceled"]),
+        vec!["msgbatch_silent_0".to_string()],
+        "{note}"
+    );
+    run.release_as_forced_stop();
 }
 
 /// The normal stop is unchanged: a pipeline that yields is stopped by [`run_stoppable`] itself,

@@ -11,7 +11,9 @@
 //! in the window, and writes a stop note to the failure report: the signal, why the exit was
 //! forced, every batch canceled and every batch NOT canceled, by id. A blocked pipeline thread so
 //! never leaves a batch running and billing unrecorded after the process is gone. The window is
-//! never widened: the forced exit's own work fits inside it.
+//! never widened: the forced exit's own work fits inside it, and one more signal cuts its cancels
+//! short. Exactly one path records the stop ([`RunReach`]): the run's own once its stop ended, or
+//! the forced exit once it took the stop over first; the run's path then returns that record.
 
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
@@ -50,21 +52,56 @@ impl ExitWindow {
     };
 }
 
-/// The run a listener's forced exit reaches: [`super::run_stoppable`] attaches its run control
-/// here, and marks the stop settled once the normal stop ended (it records the stop itself then).
-/// Held weakly: once the run is gone there is nothing left to cancel.
-#[derive(Clone, Default)]
-pub struct RunReach(Arc<Mutex<Reach>>);
+/// The run a listener's forced exit reaches, and which path records its stop. Exactly one does:
+/// [`super::run_stoppable`] once its own stop ended ([`Self::settle`]), or the forced exit once it
+/// claimed the run before that ([`Self::claim`]). A run whose stop the forced exit claimed waits
+/// for the forced exit's record ([`Self::forced_done`]) instead of writing its own, so the process
+/// is never ended by the run's path while the forced exit is still canceling. The control is held
+/// weakly: once the run is gone there is nothing left to cancel.
+#[derive(Clone)]
+pub struct RunReach {
+    state: Arc<Mutex<Reach>>,
+    done: Arc<tokio::sync::watch::Sender<Option<ForcedDone>>>,
+}
+
+impl Default for RunReach {
+    fn default() -> Self {
+        Self {
+            state: Arc::default(),
+            done: Arc::new(tokio::sync::watch::Sender::new(None)),
+        }
+    }
+}
 
 #[derive(Default)]
 struct Reach {
     control: Option<Weak<RunControl>>,
-    settled: bool,
+    phase: Phase,
+}
+
+/// Who records the run's stop.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Not decided yet.
+    #[default]
+    Running,
+    /// The run's own path ([`super::run_stoppable`]).
+    Settled,
+    /// The listener's forced exit.
+    Forced,
+}
+
+/// What the forced exit recorded: the run's path returns it as the stop.
+#[derive(Debug, Clone)]
+pub(crate) struct ForcedDone {
+    pub signal: StopSignal,
+    pub report: StopReport,
+    pub failure_report: Option<std::path::PathBuf>,
 }
 
 impl RunReach {
     fn lock(&self) -> std::sync::MutexGuard<'_, Reach> {
-        self.0
+        self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -73,22 +110,51 @@ impl RunReach {
     pub(crate) fn attach(&self, control: &Arc<RunControl>) {
         let mut reach = self.lock();
         reach.control = Some(Arc::downgrade(control));
-        reach.settled = false;
+        reach.phase = Phase::Running;
     }
 
-    /// The run ended on its own or its normal stop ended: that path records the stop, and a
-    /// forced exit leaves it alone.
-    pub(crate) fn settle(&self) {
-        self.lock().settled = true;
+    /// The run's own path ended (finished, or its stop ended) and records the stop itself: true.
+    /// False when the forced exit claimed the stop first; the run's path then waits for
+    /// [`Self::forced_done`] and records nothing.
+    pub(crate) fn settle(&self) -> bool {
+        let mut reach = self.lock();
+        match reach.phase {
+            Phase::Running | Phase::Settled => {
+                reach.phase = Phase::Settled;
+                true
+            }
+            Phase::Forced => false,
+        }
     }
 
-    /// The run's control, while the run lives and its stop has not settled.
-    fn reachable(&self) -> Option<Arc<RunControl>> {
-        let reach = self.lock();
-        if reach.settled {
+    /// The forced exit takes the stop over: the run's control, while the run lives and its own
+    /// path has not settled. `None` leaves the stop to the run's path.
+    fn claim(&self) -> Option<Arc<RunControl>> {
+        let mut reach = self.lock();
+        if reach.phase != Phase::Running {
             return None;
         }
-        reach.control.as_ref().and_then(Weak::upgrade)
+        let control = reach.control.as_ref().and_then(Weak::upgrade)?;
+        reach.phase = Phase::Forced;
+        Some(control)
+    }
+
+    /// The forced exit recorded the stop.
+    fn finish(&self, done: ForcedDone) {
+        self.done.send_replace(Some(done));
+    }
+
+    /// The forced exit's record, once it is written (never, unless it claimed the stop).
+    pub(crate) async fn forced_done(&self) -> ForcedDone {
+        let mut rx = self.done.subscribe();
+        let done = match rx.wait_for(Option::is_some).await {
+            Ok(done) => done.clone(),
+            Err(_) => None,
+        };
+        match done {
+            Some(done) => done,
+            None => std::future::pending().await,
+        }
     }
 }
 
@@ -247,28 +313,25 @@ async fn listen<S: SignalSource>(
         Forced::Again(second) => second.exit_code(),
         Forced::Window => first.exit_code(),
     };
-    forced_exit(first, forced, reach, deadline, window).await;
+    forced_exit(&mut signals, first, forced, reach, deadline, window).await;
     code
 }
 
-/// The forced exit's own work, all of it done by `deadline`: cancel every batch the run's control
-/// still holds, each within the time left, and write the stop note. A cancel that fails or does
-/// not answer in time is listed by id, never skipped.
-async fn forced_exit(
+/// The forced exit's own work, all of it done by `deadline`: take the stop over from the run's
+/// path, cancel every batch the run's control still holds, each within the time left, write the
+/// stop note and hand it to the run's path. A cancel that fails or does not answer in time is
+/// listed by id, never skipped. One more signal cuts the cancels short; the batches whose cancel
+/// had not answered are still listed. When the run's own path already settled the stop (or there
+/// is no run), it is left to that path, as before #697.
+async fn forced_exit<S: SignalSource>(
+    signals: &mut S,
     first: StopSignal,
     forced: Forced,
     reach: &RunReach,
     deadline: Instant,
     window: ExitWindow,
 ) {
-    let control = reach.reachable();
-    // Work for the forced exit: the run's own stop never began (its thread is blocked), or a
-    // batch is live or still waits on its cancel. Otherwise the run's own stop did its cancels
-    // and is recording itself; it keeps the whole window, as before #697.
-    let needed = control
-        .as_ref()
-        .is_some_and(|c| !c.is_stopped() || c.has_uncanceled_batches());
-    let Some(control) = control.filter(|_| needed) else {
+    let Some(control) = reach.claim() else {
         match forced {
             Forced::Again(_) => eprintln!(
                 "camerata inspect: exiting at once; check the provider console for batches"
@@ -294,32 +357,39 @@ async fn forced_exit(
                 .as_secs_f64()
         ),
     };
-    eprintln!(
-        "camerata inspect: the stop did not finish ({reason}); canceling the live batches before \
-         exiting."
-    );
     let cancel_by = deadline
         .checked_sub(window.note_share)
         .unwrap_or_else(Instant::now);
     let within = cancel_by
         .saturating_duration_since(Instant::now())
         .min(CANCEL_TIMEOUT);
-    let mut report = control.cancel_reachable(within).await;
+    // Nothing is printed before the cancels: a pipeline thread blocked on stderr must not hold
+    // them up.
+    let mut report = control
+        .cancel_reachable(within, async {
+            signals.next().await;
+        })
+        .await;
     report.forced_exit = Some(ForcedExit {
         signal: first.name().to_string(),
-        reason,
+        reason: reason.clone(),
     });
     let failure_report = match control.ledger_file() {
         Some(ledger) => write_note(ledger, report.clone(), deadline).await,
         None => None,
     };
+    reach.finish(ForcedDone {
+        signal: first,
+        report: report.clone(),
+        failure_report: failure_report.clone(),
+    });
     let stopped = OperatorStopped {
         signal: first,
         report,
         run_id: control.last_run_id(),
         failure_report,
     };
-    eprintln!("{stopped}");
+    eprintln!("camerata inspect: the stop did not finish ({reason}); exiting.\n{stopped}");
 }
 
 /// Write the stop note into the failure report beside `ledger`, giving up at `deadline` (a disk
