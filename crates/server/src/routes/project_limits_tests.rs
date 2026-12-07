@@ -265,9 +265,98 @@ fn save_limits_req(key: LimitKey, value: u64) -> SaveLimitsReq {
 
 #[test]
 fn the_refusal_names_the_running_count_and_the_limit() {
-    let limits = Limits::defaults();
+    let limits = SaveLimitsReq::defaults().resolve().unwrap();
     assert_eq!(agents_at_once_refusal(&limits, 2), None);
     assert!(agents_at_once_refusal(&limits, 3)
         .unwrap()
         .starts_with("Not started: 3 of 3 agents"));
+}
+
+/// Round 2 must-fix 5: the per-unit budget has one way in. The older
+/// `POST /api/projects/:id/dev-run-spend-limit` accepted any cents (750 among them), which the
+/// run start then refused as not a whole number of dollars, so it is gone and a value it would
+/// have taken can no longer be saved.
+#[tokio::test]
+async fn the_older_spend_limit_route_is_retired_and_the_limits_route_is_the_one_way() {
+    let (state, app, id) = app_with_project();
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/dev-run-spend-limit"),
+        Some(json!({ "dev_run_spend_limit_cents": 750 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the older route is retired");
+    let project = state.projects.get(&id).unwrap();
+    assert_eq!(project.dev_run_spend_limit_cents, None, "nothing was saved");
+    assert!(
+        project.limits().is_ok(),
+        "the run start still reads the limits"
+    );
+
+    // The limits route takes whole dollars only, so what it saves the run start can read.
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/limits"),
+        Some(save_with(LimitKey::PerUnitBudgetDollars, Some(8))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let project = state.projects.get(&id).unwrap();
+    assert_eq!(project.dev_run_spend_limit_cents, Some(800));
+    assert_eq!(project.limits().unwrap().per_unit_budget_dollars(), Some(8));
+}
+
+/// Should-fix 6: a tier offers the levels its model accepts. Every tier's model in today's
+/// catalog accepts an effort setting, so each offers all five.
+#[tokio::test]
+async fn every_tier_offers_the_levels_its_model_accepts() {
+    let (_state, app, id) = app_with_project();
+    let (_, view) = call(&app, "GET", &format!("/api/projects/{id}/limits"), None).await;
+    for tier in view["tiers"].as_array().unwrap() {
+        assert_eq!(
+            tier["options"],
+            json!(["low", "medium", "high", "xhigh", "max"]),
+            "{tier}"
+        );
+    }
+}
+
+/// A tier whose model takes no effort setting offers nothing, and its entry is not saved.
+#[test]
+fn a_tier_whose_model_takes_no_effort_offers_nothing_and_saves_nothing() {
+    let no_haiku = |model: &str| !model.starts_with("claude-haiku-");
+    assert!(tier_effort_options(ModelTier::Haiku, no_haiku).is_empty());
+    assert_eq!(tier_effort_options(ModelTier::Opus, no_haiku).len(), 5);
+    let mut req = SaveLimitsReq::defaults();
+    req.tier_effort
+        .insert("haiku".to_string(), "max".to_string());
+    req.tier_effort
+        .insert("opus".to_string(), "max".to_string());
+    assert_eq!(check_tier_efforts(&mut req, no_haiku), Ok(()));
+    assert!(!req.tier_effort.contains_key("haiku"), "nothing to choose");
+    assert_eq!(req.tier_effort["opus"], "max");
+}
+
+/// A word that is no effort level is refused by the save with the sentence naming the tier.
+#[tokio::test]
+async fn a_tier_effort_that_is_no_level_is_refused_and_nothing_is_saved() {
+    let (state, app, id) = app_with_project();
+    let mut req = SaveLimitsReq::defaults();
+    req.tier_effort
+        .insert("sonnet".to_string(), "extreme".to_string());
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/limits"),
+        Some(serde_json::to_value(req).unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("extreme"),
+        "{body}"
+    );
+    assert_eq!(state.projects.get(&id).unwrap().limits, Default::default());
 }

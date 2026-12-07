@@ -335,19 +335,34 @@ pub(crate) async fn resume_governed_run(
     directive: &str,
 ) -> Result<(String, &'static str), &'static str> {
     // Guard: a checkpoint resumes at most once.
-    if state.checkpoints.mark_resumed(&checkpoint.id).is_none() {
+    if state
+        .checkpoints
+        .get(&checkpoint.id)
+        .is_none_or(|c| c.resumed.is_some())
+    {
         return Err("checkpoint already resumed or unknown");
     }
     let live = live_mode_enabled();
     let mode = if live { "live" } else { "scripted" };
     let story_id = checkpoint.story_id.clone();
+    // Agents at once (#673): a resumed run takes an agent again. A refused resume leaves the
+    // checkpoint unconsumed, so the owner can resume it once a slot is free.
+    let (run_id, refused) =
+        super::create_run_within_limits(state, &story_id, mode, crate::run::RunKind::Watched);
+    if refused.is_some() {
+        return Ok((run_id, mode));
+    }
+    if state.checkpoints.mark_resumed(&checkpoint.id).is_none() {
+        // Another resume consumed it between the check and now.
+        state
+            .runs
+            .fail_with_reason(&run_id, "This checkpoint was already resumed.".to_string());
+        return Err("checkpoint already resumed or unknown");
+    }
     let (title, desc) = match state.stories.get(&story_id).await {
         Ok(Some(s)) => (s.title, s.description),
         _ => (story_id.clone(), String::new()),
     };
-    let run_id = state
-        .runs
-        .create(&story_id, mode, crate::run::RunKind::Watched);
     state
         .record_governance(
             camerata_persistence::GovernanceEvent::info(run_id.clone(), "run_started", "system")
@@ -698,7 +713,12 @@ pub(crate) async fn start_governed_run(
     let live = live_mode_enabled();
     let mode = if live { "live" } else { "scripted" };
     let kind_label = format!("{kind:?}");
-    let run_id = state.runs.create(story_id, mode, kind);
+    // Agents at once (#673): checked under the runs lock with the run's creation. A refused
+    // start is a run that failed with the sentence; it never reaches an agent.
+    let (run_id, refused) = super::create_run_within_limits(state, story_id, mode, kind);
+    if refused.is_some() {
+        return (run_id, mode);
+    }
     state
         .record_governance(
             camerata_persistence::GovernanceEvent::info(run_id.clone(), "run_started", "system")

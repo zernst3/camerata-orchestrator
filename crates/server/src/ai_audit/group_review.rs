@@ -1129,7 +1129,7 @@ fn chunk_request(
             .with_max_tokens(staged_max_tokens(
                 chunk.len(),
                 OUTPUT_TOKENS_PER_MEMBER,
-                camerata_ui_core::scan::GROUP_REVIEW_EFFORT,
+                run_stage_effort(camerata_api_types::limits::InspectionStage::GroupReview),
             ))
             .with_temperature(AUDIT_TEMPERATURE)
             .with_response_schema(reply_schemas::stage2_reply_schema())
@@ -2105,7 +2105,7 @@ pub async fn review_groups(
                 .with_max_tokens(staged_max_tokens(
                     1,
                     2_000,
-                    camerata_ui_core::scan::GROUP_REVIEW_EFFORT,
+                    run_stage_effort(camerata_api_types::limits::InspectionStage::GroupReview),
                 ))
                 .with_temperature(AUDIT_TEMPERATURE)
                 .with_response_schema(reply_schemas::rule_summary_reply_schema())

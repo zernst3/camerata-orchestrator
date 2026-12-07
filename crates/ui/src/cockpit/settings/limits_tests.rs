@@ -2,12 +2,17 @@
 //! The Limits section's draft (#673): what the owner typed becomes the save request only when
 //! every field holds a whole number inside its bounds.
 
-use camerata_api_types::limits::{LimitKey, Limits, SaveLimitsReq, WHOLE_NUMBER_MESSAGE};
+use camerata_api_types::limits::{LimitKey, SaveLimitsReq, WHOLE_NUMBER_MESSAGE};
 
 use super::limits::LimitsDraft;
 
 fn draft() -> LimitsDraft {
-    LimitsDraft::from_view(&Limits::defaults().view())
+    LimitsDraft::from_view(
+        &camerata_api_types::limits::SavedLimits::default()
+            .resolve()
+            .unwrap()
+            .view(),
+    )
 }
 
 #[test]

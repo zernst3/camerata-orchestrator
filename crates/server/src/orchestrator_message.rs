@@ -435,3 +435,7 @@ impl DecisionRecorder for RealDecisionRecorder {
         self.state.record_orchestrator_decision(record).await
     }
 }
+
+#[cfg(test)]
+#[path = "orchestrator_message_limits_tests.rs"]
+mod limits_tests;

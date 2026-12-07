@@ -62,3 +62,43 @@ fn a_limit_changed_in_settings_is_saved_and_kept_after_a_reload() {
     );
     stack.assert_no_model_calls();
 }
+
+/// Round 2 (#673): a value past its bound shows its message under the row, Save limits stays off
+/// and nothing is saved. A setting nothing reads yet says when it takes effect. (The server's own
+/// refusal sentence under Save is clicked through against a stub server in
+/// `crates/ui/src/cockpit/settings/limits_click_tests.rs`: the form never sends a value the
+/// server would refuse.)
+#[test]
+fn a_value_past_its_bound_is_not_saved_and_unread_settings_say_when() {
+    let stack = Stack::open_app(Seed::Base);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&LIMITS_ON_SETTINGS);
+
+    // Review rounds is saved but nothing reads it yet.
+    stack.wait_text(
+        "[data-control='limit-takes-effect-review_rounds']",
+        "Takes effect when #659 lands.",
+    );
+
+    // Past its bound: the message shows under the row and Save limits is off.
+    stack.click(".limits-view-btn", "Run limits");
+    stack.type_into(AGENTS_FIELD, "", "2000");
+    stack.wait_text(
+        "[data-control='limit-error-agents_at_once']",
+        "Type a whole number from 1 to",
+    );
+    assert!(
+        stack.js_bool("document.querySelector(\"[data-control='limits-save']\").disabled"),
+        "Save limits is off"
+    );
+    assert_eq!(agents_at_once(&stack)["value"], 3, "nothing was saved");
+
+    // The per-tier efforts are saved now and read when the coordinator lands.
+    stack.click(".limits-view-btn", "Effort");
+    stack.click("[data-control='limits-automatic-effort']", "");
+    stack.wait_text(
+        "[data-control='limits-tier-takes-effect']",
+        "Takes effect when #661 lands.",
+    );
+    stack.assert_no_model_calls();
+}

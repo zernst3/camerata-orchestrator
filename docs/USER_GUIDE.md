@@ -2345,6 +2345,8 @@ All project-level configuration lives in the **Settings** nav item (§17), not o
 Development page. The settings that affect runs are:
 
 - **Loop guard**: the maximum number of revise iterations a governed run may take before it stops.
+  It is not **Review rounds** in Settings, This project, Limits, the rounds of review a piece of
+  work gets before it comes to you to decide (that setting takes effect when #659 lands).
 - **Model configuration**: the full tier-map, suggested profile, helper-agent models, Designer band
   toggle, and L3 AI code review config (see §17).
 - **Stall thresholds**: two numeric fields (in seconds) that control how long a run can be idle
@@ -4220,14 +4222,14 @@ means no budget.
 
 | Limit | Default | What it bounds |
 |---|---|---|
-| Agents at once | 3 | The most agents that run at the same time. A run start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."). A run waiting on you does not count. |
+| Agents at once | 3 | The most governed runs that hold an agent at the same time, counted by run (the agents a run starts for its parts are not counted yet). A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
 | Compiling agents | 3 | The most agents that build or run tests at the same time. |
-| Review rounds | 3 | The review rounds a piece of work gets before it comes to you. |
+| Review rounds | 3 | The review rounds a piece of work gets before it comes to you. Not the **Loop guard** (§6), which caps how often one run's checks send its work back. |
 | Messages per agent | 10 | The most messages one agent may send to other agents in a run. |
 | Open questions | 1 | The most questions one agent may have waiting on you at once. |
 | Agent turns | 40 | The most model turns one agent on the API takes before it stops and reports what it has. |
-| CLI turns | 40 | The most turns one agent on the Claude CLI takes. |
-| CLI time | 60 minutes | The longest one agent on the Claude CLI may run. |
+| CLI turns | 40 | The most turns one agent on the Claude CLI takes before the CLI stops it. |
+| CLI time | 60 minutes | The longest one agent on the Claude CLI may run before it is stopped. |
 | CLI daily tokens | 5,000,000 | The most tokens the Claude CLI may use on this project in one day. |
 | Escalation steps | 2 | How many times work may move to a stronger model before it comes to you. |
 | Engagement budget | not set | The most the whole engagement may spend on model calls. |
@@ -4236,19 +4238,28 @@ means no budget.
 | Work in progress | 5 | The most pieces of work started and not yet finished at once. |
 | Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
 
-Agents at once, Agent turns and Per-unit budget are read by the runs Camerata starts today. The
-others are saved now and read by the console stories that use them as each one lands.
+Agents at once, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
+Camerata starts today. The others are saved now and say "Takes effect when #N lands." under the
+row: the console story that uses each one reads it when it lands.
 
 **Save limits** saves the whole set and shows "Limits saved. They apply from the next run start." A
 run that is going keeps the limits it started with; the next run start reads the change. If the
 save fails the toast reads "Could not save limits." and what you typed stays. **Reset to defaults**
-asks "Reset all limits on this project to their defaults?" with **Cancel** and **Reset**.
+asks "Reset all limits on this project to their defaults?" with **Cancel** and **Reset**, and
+says "The engagement and per-unit budgets are cleared. A client engagement starts no development
+run until a per-unit budget is set again." A value the server refuses shows its sentence just
+above **Save limits**, and what you typed stays. **Save limits** and **Reset to defaults** are off
+while a save is going.
 
-**Effort** holds the check box **Automatic effort** (on by default: Camerata picks each agent's
-effort). Turn it off and one select per model tier appears (Haiku, Sonnet, Opus, Fable; each
-defaults to high). Below, **Inspection stage effort** lists each inspection stage with the effort it
-asks for: scan passes high, fix writing low; alternatives, detail writing, calibration, group
-review and rule fit medium. It never changes on its own.
+**Effort** holds the check box **Automatic effort** (on by default). Turn it off and one select
+per model tier appears (Haiku, Sonnet, Opus, Fable; each defaults to high), offering the effort
+levels that tier's model accepts; a tier whose model takes no effort setting says so instead.
+Automatic effort and the per-tier efforts are saved now and say "Takes effect when #661 lands."
+Below, **Inspection stage effort** lists each inspection stage with the effort it asks for: scan
+passes high, fix writing low; alternatives, detail writing, calibration, group review and rule fit
+medium. An inspection reads them when it starts: each stage's requests ask for its effort, and the
+most a reply may write is sized from it. They never change on their own. The pre-flight estimate
+does not change with them.
 
 **Context per role** and **Review table** are filled by their own stories; for now each says it is
 not set here yet.
@@ -4257,8 +4268,8 @@ If the limits cannot be loaded the section reads "Could not load limits." with *
 no project open it reads "Create or select a project to set limits." If a saved limit cannot be
 read (edited by hand, or out of its bounds), the section shows the sentence naming it, for example
 "The saved Agents at once setting is 0, which is outside 1 to 32. Nothing was started. Set it again
-in Settings, This project, Limits.", and no run starts until the limits are saved again. Camerata
-never falls back to a default on its own.
+in Settings, This project, Limits.", and no run or inspection starts until the limits are saved
+again. Camerata never falls back to a default on its own.
 
 Limits are not part of a project export: an imported project starts at the defaults.
 

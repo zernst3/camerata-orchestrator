@@ -120,16 +120,27 @@ fn the_scan_sees_a_constant_declared_for_a_limit() {
 fn every_limit_the_registry_says_is_read_is_read_there() {
     let root = workspace_root();
     for key in LimitKey::ALL {
-        if let ReadBy::Code(file) = key.spec().read_by {
-            let text = std::fs::read_to_string(root.join(file))
-                .unwrap_or_else(|e| panic!("{key:?} names {file}, which cannot be read: {e}"));
-            let by_key = format!("LimitKey::{key:?}");
-            let by_accessor = format!(".{}()", key.id());
-            assert!(
-                text.contains(&by_key) || text.contains(&by_accessor),
-                "the registry says {file} reads {}, but it names neither {by_key} nor {by_accessor}",
-                key.spec().label
-            );
+        if let ReadBy::Code(files) = key.spec().read_by {
+            assert!(!files.is_empty(), "{key:?} names no reader");
+            for file in files {
+                let text = std::fs::read_to_string(root.join(file))
+                    .unwrap_or_else(|e| panic!("{key:?} names {file}, which cannot be read: {e}"));
+                let by_key = format!("LimitKey::{key:?}");
+                let by_accessor = format!(".{}()", key.id());
+                // The accessor of a limit with a unit in its id may drop the unit: `.cli_time()`.
+                let short = ["_minutes", "_dollars", "_percent"]
+                    .iter()
+                    .find_map(|unit| key.id().strip_suffix(unit))
+                    .map(|id| format!(".{id}()"));
+                assert!(
+                    text.contains(&by_key)
+                        || text.contains(&by_accessor)
+                        || short.as_ref().is_some_and(|s| text.contains(s.as_str())),
+                    "the registry says {file} reads {}, but it names neither {by_key} nor \
+                     {by_accessor}",
+                    key.spec().label
+                );
+            }
         }
     }
 }
@@ -144,4 +155,182 @@ fn a_limit_no_code_reads_yet_names_the_story_that_will() {
             );
         }
     }
+}
+
+// ── The inventory (round 2 must-fix 1) ─────────────────────────────────────────────────────
+
+use super::inventory::{Class, INVENTORY, SCOPE};
+
+/// The words a limit's constant name is made of. A name holding one of them is limit-like and
+/// must be classified (recall first: a name that is not a limit costs one line in the list).
+const LIMIT_WORDS: &[&str] = &[
+    "MAX",
+    "LIMIT",
+    "CAP",
+    "TIMEOUT",
+    "TURNS",
+    "ROUNDS",
+    "DEPTH",
+    "BUDGET",
+    "SLOTS",
+    "PARALLEL",
+    "CONCURREN",
+];
+
+/// The name a source line declares as a `const` or `static`, whatever its visibility.
+fn declared_name(line: &str) -> Option<&str> {
+    let mut rest = line.trim_start();
+    if let Some(after) = rest.strip_prefix("pub") {
+        rest = after.trim_start();
+        if rest.starts_with('(') {
+            rest = &rest[rest.find(')')? + 1..];
+        }
+        rest = rest.trim_start();
+    }
+    let rest = rest
+        .strip_prefix("const ")
+        .or_else(|| rest.strip_prefix("static "))?;
+    let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    let name = &rest[..end];
+    (!name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+    .then_some(name)
+}
+
+fn limit_like(name: &str) -> bool {
+    LIMIT_WORDS.iter().any(|w| name.contains(w))
+}
+
+/// Every (file, name) of a limit-like constant declared in the inventory's scope.
+fn limit_like_constants() -> Vec<(String, String)> {
+    let root = workspace_root();
+    let mut files = Vec::new();
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        if dir.is_file() {
+            out.push(dir.to_path_buf());
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            walk(&entry.path(), out);
+        }
+    }
+    for place in SCOPE {
+        let path = root.join(place);
+        assert!(
+            path.exists(),
+            "the inventory's scope names {place}, which is not there"
+        );
+        walk(&path, &mut files);
+    }
+    let mut found = Vec::new();
+    for file in files {
+        if file.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let rel = file.strip_prefix(&root).unwrap().display().to_string();
+        // Test files hold fixtures, not limits; the forbidden-name scan above still reads them.
+        if rel.ends_with("_tests.rs") || rel.contains("/tests/") || rel.ends_with("/tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for line in text.lines() {
+            if let Some(name) = declared_name(line) {
+                if limit_like(name) {
+                    found.push((rel.clone(), name.to_string()));
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+#[test]
+fn every_limit_like_constant_in_the_console_is_registered_or_classified() {
+    let found = limit_like_constants();
+    assert!(
+        found.len() >= 5,
+        "the scan found only {} constants: it is not reading the console",
+        found.len()
+    );
+    let unclassified: Vec<String> = found
+        .iter()
+        .filter(|(file, name)| {
+            !INVENTORY
+                .iter()
+                .any(|e| e.file == file.as_str() && e.name == name.as_str())
+        })
+        .map(|(file, name)| {
+            format!(
+                "{file} declares `{name}`, a limit-like constant the inventory does not \
+                 classify. Register it as a setting, or add it to limits/inventory.rs as known \
+                 debt (with its story) or as not a console limit (with the reason)."
+            )
+        })
+        .collect();
+    assert!(unclassified.is_empty(), "{}", unclassified.join("\n"));
+}
+
+#[test]
+fn every_inventory_entry_is_still_in_its_file_and_says_why() {
+    let root = workspace_root();
+    for e in INVENTORY {
+        let text = std::fs::read_to_string(root.join(e.file)).unwrap_or_else(|err| {
+            panic!(
+                "the inventory names {}, which cannot be read: {err}",
+                e.file
+            )
+        });
+        assert!(
+            text.contains(e.name),
+            "the inventory names `{}` in {}, which is no longer there: remove or move the entry",
+            e.name,
+            e.file
+        );
+        match e.class {
+            // The registry's own tests hold the setting's default and help.
+            Class::Registered(_) => {}
+            Class::KnownDebt { story, what } => {
+                assert!(
+                    story.starts_with('#') && story[1..].chars().all(|c| c.is_ascii_digit()),
+                    "{}: {story}",
+                    e.name
+                );
+                assert!(what.ends_with('.'), "{}: {what}", e.name);
+            }
+            Class::NotConsoleLimit(why) => {
+                assert!(why.ends_with('.') && why.len() > 20, "{}: {why}", e.name)
+            }
+        }
+    }
+}
+
+#[test]
+fn the_inventory_scan_reads_every_declaration_form() {
+    assert_eq!(declared_name("pub const MAX_X: u8 = 1;"), Some("MAX_X"));
+    assert_eq!(
+        declared_name("    pub(crate) const MAX_Y: u8 = 1;"),
+        Some("MAX_Y")
+    );
+    assert_eq!(
+        declared_name("pub(in crate::a) static TIMEOUT: u8 = 1;"),
+        Some("TIMEOUT")
+    );
+    assert_eq!(
+        declared_name("static mut DEPTH_CAP: u8 = 1;"),
+        Some("DEPTH_CAP")
+    );
+    assert_eq!(declared_name("const fn max_x() {}"), None);
+    assert_eq!(declared_name("let max = MAX_X;"), None);
+    assert!(limit_like("DEFAULT_AGENT_TOTAL_TIMEOUT_SECS"));
+    assert!(!limit_like("RUN_ID_PREFIX"));
 }

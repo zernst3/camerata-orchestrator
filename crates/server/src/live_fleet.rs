@@ -312,23 +312,28 @@ pub(crate) fn greenfield_run_controls(
     governance: Option<Arc<camerata_persistence::GovernanceLog>>,
     run_id: &str,
 ) -> Result<crate::api_agent_driver::DriverControls, camerata_api_types::limits::LimitError> {
-    let meter = project
-        .and_then(|p| p.dev_run_spend_limit())
-        .and_then(|usd| crate::api_agent_driver::SpendMeter::with_limit(usd).ok())
-        .unwrap_or_else(crate::api_agent_driver::SpendMeter::unlimited);
-    // The Agent turns limit (#673), read at the run start. A saved limit that cannot be read is
+    // The run's limits (#673), read once at its start. A saved limit that cannot be read is
     // refused by name; the registry default is only for work with no project.
-    let max_turns = match project {
-        Some(p) => p.limits()?.agent_turns(),
-        None => camerata_api_types::limits::Limits::defaults().agent_turns(),
+    let limits = match project {
+        Some(p) => p.limits()?,
+        None => no_project_limits(),
     };
-    Ok(crate::api_agent_driver::DriverControls {
-        spend: Some(meter),
-        max_turns: Some(max_turns),
-        read_log: Some(crate::api_agent_driver::ReadLog::new()),
-        governance: governance.map(|log| (log, run_id.to_string())),
-        ..Default::default()
-    })
+    // The per-unit budget is the run's one spend meter (an unlimited meter still counts).
+    let meter = limits
+        .per_unit_budget_dollars()
+        .and_then(|usd| crate::api_agent_driver::SpendMeter::with_limit(usd as f64).ok())
+        .unwrap_or_else(crate::api_agent_driver::SpendMeter::unlimited);
+    let mut controls = crate::api_agent_driver::DriverControls::for_run(&limits);
+    controls.spend = Some(meter);
+    controls.read_log = Some(crate::api_agent_driver::ReadLog::new());
+    controls.governance = governance.map(|log| (log, run_id.to_string()));
+    Ok(controls)
+}
+
+/// The limits of a greenfield run with no project: the registry's.
+#[allow(clippy::disallowed_methods)] // Reviewed: no project, so no saved limits (#673).
+fn no_project_limits() -> camerata_api_types::limits::Limits {
+    camerata_api_types::limits::Limits::defaults()
 }
 
 /// The TIERED live run path: identical to [`execute_live_run`] except every plan task

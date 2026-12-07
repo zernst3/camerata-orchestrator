@@ -527,6 +527,8 @@ impl ProjectStore {
 
     /// Set the most one governed dev run of the project may spend, in whole cents (`None`
     /// clears it). `None` when no project has that id; `Err` text when the amount is zero.
+    /// Test-only: the console sets it as the Per-unit budget through the limits route (#673).
+    #[cfg(test)]
     pub fn set_dev_run_spend_limit(
         &self,
         project_id: &str,

@@ -10,10 +10,15 @@
 //!   refused when the limits are resolved, with a sentence naming the setting.
 //! - [`Limits`] is the resolved, checked set a run reads at its start. Its fields are private: the
 //!   only ways to build one are [`SavedLimits::resolve`] (a project's saved values) and
-//!   [`Limits::defaults`] (the registry's defaults, for work with no project). Code that needs a
-//!   limit takes a `&Limits`, so a number cannot reach it without a setting behind it. The guard
-//!   test (`limits/guard_tests.rs`) also fails if a constant for a registered limit is declared
-//!   anywhere in the workspace.
+//!   [`Limits::defaults`] (the registry's defaults, for work with no project). `Limits::defaults`
+//!   is a disallowed method in `clippy.toml`: each call outside this module carries an `#[allow]`
+//!   at a reviewed site where there is no project. Code that needs a limit takes a `&Limits` or a
+//!   value only a `&Limits` builds ([`AgentLimits`], [`StageEfforts`]), so a number cannot reach
+//!   it without a setting behind it.
+//! - The guard tests (`limits/guard_tests.rs`) fail if a constant for a registered limit is
+//!   declared anywhere in the workspace, and if a limit-like constant in the console's run code is
+//!   not on the inventory (`limits/inventory.rs`), which names each as registered, as known debt
+//!   with its story, or as not a console limit with the reason.
 //!
 //! A run reads its limits once, when it starts. A setting changed while a run is going applies to
 //! the next run start; the running run keeps the values it started with.
@@ -40,6 +45,18 @@ pub const SAVED_MESSAGE: &str = "Limits saved. They apply from the next run star
 /// The question the Reset to defaults button asks before it resets.
 pub const RESET_QUESTION: &str = "Reset all limits on this project to their defaults?";
 
+/// Shown under the reset question: the budgets have no default, so a reset clears them.
+pub const RESET_BUDGETS_NOTE: &str = "The engagement and per-unit budgets are cleared. A client \
+     engagement starts no development run until a per-unit budget is set again.";
+
+/// The story that reads Automatic effort and the effort per model tier (the coordinator).
+pub const TIER_EFFORT_STORY: &str = "#661";
+
+/// The line under a setting that is saved but not read yet.
+pub fn takes_effect_line(story: &str) -> String {
+    format!("Takes effect when {story} lands.")
+}
+
 // ── Run limits ────────────────────────────────────────────────────────────────────────────────
 
 /// One run limit. The serde name (`agents_at_once`) is the key a project saves it under and the
@@ -64,11 +81,11 @@ pub enum LimitKey {
     UsageLinePercent,
 }
 
-/// Which code reads a limit. Kept honest by a test: a `Code` entry's file must name the key.
+/// Which code reads a limit. Kept honest by a test: each file of a `Code` entry must name the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadBy {
-    /// Read at run start by this file (a path from the workspace root).
-    Code(&'static str),
+    /// Read at run start by these files (paths from the workspace root).
+    Code(&'static [&'static str]),
     /// Saved and shown, but no code reads it yet: the story that will read it.
     NotYet(&'static str),
 }
@@ -203,12 +220,13 @@ impl LimitKey {
         match self {
             LimitKey::AgentsAtOnce => spec(
                 "Agents at once",
-                "The most agents that run at the same time. A run start past it is refused \
-                 with the reason.",
-                "agents",
+                "The most governed runs that hold an agent at the same time, counted by run \
+                 (the agents a run starts for its parts are not counted until #664). A start \
+                 past it is refused with the reason.",
+                "runs",
                 Some(3),
                 32,
-                ReadBy::Code("crates/server/src/routes/project_limits.rs"),
+                ReadBy::Code(&["crates/server/src/routes/project_limits.rs"]),
             ),
             LimitKey::CompilingAgents => spec(
                 "Compiling agents",
@@ -221,7 +239,8 @@ impl LimitKey {
             ),
             LimitKey::ReviewRounds => spec(
                 "Review rounds",
-                "The review rounds a piece of work gets before it comes to you to decide.",
+                "The rounds of review a piece of work gets before it comes to you to decide. \
+                 Not the Loop guard, which caps how often one run's checks send its work back.",
                 "rounds",
                 Some(3),
                 10,
@@ -252,7 +271,7 @@ impl LimitKey {
                     "turns",
                     Some(40),
                     1_000,
-                    ReadBy::Code("crates/server/src/dev_implement_run.rs"),
+                    ReadBy::Code(&["crates/server/src/api_agent_driver.rs"]),
                 )
             },
             LimitKey::CliTurns => spec(
@@ -261,7 +280,7 @@ impl LimitKey {
                 "turns",
                 Some(40),
                 1_000,
-                ReadBy::NotYet("#663"),
+                ReadBy::Code(&["crates/agent/src/lib.rs"]),
             ),
             LimitKey::CliTimeMinutes => spec(
                 "CLI time",
@@ -269,7 +288,7 @@ impl LimitKey {
                 "minutes",
                 Some(60),
                 1_440,
-                ReadBy::NotYet("#663"),
+                ReadBy::Code(&["crates/agent/src/lib.rs"]),
             ),
             LimitKey::CliDailyTokens => spec(
                 "CLI daily tokens",
@@ -303,7 +322,10 @@ impl LimitKey {
                 "US dollars",
                 None,
                 1_000_000,
-                ReadBy::Code("crates/server/src/dev_implement_run.rs"),
+                ReadBy::Code(&[
+                    "crates/server/src/dev_implement_run.rs",
+                    "crates/server/src/live_fleet.rs",
+                ]),
             ),
             LimitKey::ContainerTimeoutMinutes => spec(
                 "Container timeout",
@@ -514,7 +536,7 @@ impl SavedLimits {
     /// key, a value that is not a whole number or one outside its bounds is refused with a
     /// sentence naming the setting. It never falls back to the default.
     pub fn resolve(&self) -> Result<Limits, LimitError> {
-        let mut limits = Limits::defaults();
+        let mut limits = Limits::registry_defaults();
         for (id, raw) in &self.run {
             let Some(key) = LimitKey::from_id(id) else {
                 return Err(LimitError::new(
@@ -548,7 +570,7 @@ impl SavedLimits {
                     format_args!("is {n}, which is outside {} to {}", spec.min, spec.max),
                 ),
             })?;
-            limits.run.insert(key, checked);
+            limits.run.set(key, checked)?;
         }
         if let Some(raw) = &self.automatic_effort {
             limits.automatic_effort = raw.as_bool().ok_or_else(|| {
@@ -575,6 +597,7 @@ impl SavedLimits {
             let label = format!("{} effort", stage.label());
             limits
                 .stage_effort
+                .0
                 .insert(stage, effort_value(&label, raw)?);
         }
         Ok(limits)
@@ -616,68 +639,241 @@ impl SavedLimits {
                 ),
             )
         })?;
-        limits.run.insert(LimitKey::PerUnitBudgetDollars, checked);
+        limits.run.set(LimitKey::PerUnitBudgetDollars, checked)?;
         Ok(limits)
     }
 }
 
 // ── The resolved limits a run reads ───────────────────────────────────────────────────────────
 
+/// Every run limit's checked value. A limit that always has one (every limit but the budgets) is
+/// a plain number here, so reading it can never fall back to anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RunValues {
+    agents_at_once: u64,
+    compiling_agents: u64,
+    review_rounds: u64,
+    messages_per_agent: u64,
+    open_questions: u64,
+    agent_turns: u64,
+    cli_turns: u64,
+    cli_time_minutes: u64,
+    cli_daily_tokens: u64,
+    escalation_steps: u64,
+    engagement_budget_dollars: Option<u64>,
+    per_unit_budget_dollars: Option<u64>,
+    container_timeout_minutes: u64,
+    work_in_progress: u64,
+    usage_line_percent: u64,
+}
+
+/// A registry default that always has a value. The registry test
+/// `only_the_budgets_are_not_set_by_default` keeps every key but the budgets set.
+const fn required_default(default: Option<u64>) -> u64 {
+    match default {
+        Some(n) => n,
+        // Unreachable for a key that is not a budget (the registry test above); the smallest
+        // value any limit allows, never a silent "no limit".
+        None => 1,
+    }
+}
+
+impl RunValues {
+    fn defaults() -> Self {
+        let d = |k: LimitKey| required_default(k.spec().default);
+        Self {
+            agents_at_once: d(LimitKey::AgentsAtOnce),
+            compiling_agents: d(LimitKey::CompilingAgents),
+            review_rounds: d(LimitKey::ReviewRounds),
+            messages_per_agent: d(LimitKey::MessagesPerAgent),
+            open_questions: d(LimitKey::OpenQuestions),
+            agent_turns: d(LimitKey::AgentTurns),
+            cli_turns: d(LimitKey::CliTurns),
+            cli_time_minutes: d(LimitKey::CliTimeMinutes),
+            cli_daily_tokens: d(LimitKey::CliDailyTokens),
+            escalation_steps: d(LimitKey::EscalationSteps),
+            engagement_budget_dollars: LimitKey::EngagementBudgetDollars.spec().default,
+            per_unit_budget_dollars: LimitKey::PerUnitBudgetDollars.spec().default,
+            container_timeout_minutes: d(LimitKey::ContainerTimeoutMinutes),
+            work_in_progress: d(LimitKey::WorkInProgress),
+            usage_line_percent: d(LimitKey::UsageLinePercent),
+        }
+    }
+
+    fn get(&self, key: LimitKey) -> Option<u64> {
+        match key {
+            LimitKey::AgentsAtOnce => Some(self.agents_at_once),
+            LimitKey::CompilingAgents => Some(self.compiling_agents),
+            LimitKey::ReviewRounds => Some(self.review_rounds),
+            LimitKey::MessagesPerAgent => Some(self.messages_per_agent),
+            LimitKey::OpenQuestions => Some(self.open_questions),
+            LimitKey::AgentTurns => Some(self.agent_turns),
+            LimitKey::CliTurns => Some(self.cli_turns),
+            LimitKey::CliTimeMinutes => Some(self.cli_time_minutes),
+            LimitKey::CliDailyTokens => Some(self.cli_daily_tokens),
+            LimitKey::EscalationSteps => Some(self.escalation_steps),
+            LimitKey::EngagementBudgetDollars => self.engagement_budget_dollars,
+            LimitKey::PerUnitBudgetDollars => self.per_unit_budget_dollars,
+            LimitKey::ContainerTimeoutMinutes => Some(self.container_timeout_minutes),
+            LimitKey::WorkInProgress => Some(self.work_in_progress),
+            LimitKey::UsageLinePercent => Some(self.usage_line_percent),
+        }
+    }
+
+    /// Set a checked value. A blank value for a limit that needs one was already refused by
+    /// [`LimitSpec::check`]; it is refused here again, by name, rather than stored.
+    fn set(&mut self, key: LimitKey, value: Option<u64>) -> Result<(), LimitError> {
+        let need = |v: Option<u64>| {
+            v.ok_or_else(|| LimitError::new(key.spec().label, "is blank, and it needs a number"))
+        };
+        match key {
+            LimitKey::AgentsAtOnce => self.agents_at_once = need(value)?,
+            LimitKey::CompilingAgents => self.compiling_agents = need(value)?,
+            LimitKey::ReviewRounds => self.review_rounds = need(value)?,
+            LimitKey::MessagesPerAgent => self.messages_per_agent = need(value)?,
+            LimitKey::OpenQuestions => self.open_questions = need(value)?,
+            LimitKey::AgentTurns => self.agent_turns = need(value)?,
+            LimitKey::CliTurns => self.cli_turns = need(value)?,
+            LimitKey::CliTimeMinutes => self.cli_time_minutes = need(value)?,
+            LimitKey::CliDailyTokens => self.cli_daily_tokens = need(value)?,
+            LimitKey::EscalationSteps => self.escalation_steps = need(value)?,
+            LimitKey::EngagementBudgetDollars => self.engagement_budget_dollars = value,
+            LimitKey::PerUnitBudgetDollars => self.per_unit_budget_dollars = value,
+            LimitKey::ContainerTimeoutMinutes => self.container_timeout_minutes = need(value)?,
+            LimitKey::WorkInProgress => self.work_in_progress = need(value)?,
+            LimitKey::UsageLinePercent => self.usage_line_percent = need(value)?,
+        }
+        Ok(())
+    }
+}
+
+/// A count as a `usize` (every limit's bounds fit one).
+fn as_count(n: u64) -> usize {
+    usize::try_from(n).unwrap_or(usize::MAX)
+}
+
 /// The checked limits a run reads at its start. Built only by [`SavedLimits::resolve`] or
 /// [`Limits::defaults`]; there is no way to build one from a bare number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
-    run: BTreeMap<LimitKey, Option<u64>>,
+    run: RunValues,
     automatic_effort: bool,
     tier_effort: BTreeMap<ModelTier, &'static str>,
-    stage_effort: BTreeMap<InspectionStage, &'static str>,
+    stage_effort: StageEfforts,
+}
+
+/// What one agent of a run may use, from the run's [`Limits`]: its turns on the API, and its
+/// turns and wall-clock time on the Claude CLI. Only [`Limits::agent_limits`] builds one, so a
+/// driver cannot be handed a bare number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentLimits {
+    turns: usize,
+    cli_turns: usize,
+    cli_time: std::time::Duration,
+}
+
+impl AgentLimits {
+    /// Agent turns: the most model turns one agent on the API takes.
+    pub fn agent_turns(&self) -> usize {
+        self.turns
+    }
+
+    /// CLI turns: the most turns one agent on the Claude CLI takes (its `--max-turns`).
+    pub fn cli_turns(&self) -> usize {
+        self.cli_turns
+    }
+
+    /// CLI time: the longest one agent on the Claude CLI may run before it is stopped.
+    pub fn cli_time(&self) -> std::time::Duration {
+        self.cli_time
+    }
+}
+
+/// The effort each inspection stage asks for, from the run's [`Limits`]. The default is every
+/// stage at the effort it used before it was a setting: what an inspection with no project (the
+/// `camerata inspect` command line) runs with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageEfforts(BTreeMap<InspectionStage, &'static str>);
+
+impl Default for StageEfforts {
+    fn default() -> Self {
+        Self(
+            InspectionStage::ALL
+                .into_iter()
+                .map(|s| (s, s.default_effort()))
+                .collect(),
+        )
+    }
+}
+
+impl StageEfforts {
+    /// The effort `stage` asks for.
+    pub fn get(&self, stage: InspectionStage) -> &'static str {
+        // Every stage is in the map: the default fills all, and a save only replaces one.
+        self.0
+            .get(&stage)
+            .copied()
+            .unwrap_or_else(|| stage.default_effort())
+    }
 }
 
 impl Limits {
-    /// Every limit at the registry's default: what a project with nothing saved runs with, and
-    /// what work with no project runs with.
+    /// Every limit at the registry's default: what work with no project runs with. A disallowed
+    /// method outside this module (`clippy.toml`): a run with a project reads
+    /// `Project::limits()`, never this.
     pub fn defaults() -> Self {
+        Self::registry_defaults()
+    }
+
+    fn registry_defaults() -> Self {
         Self {
-            run: LimitKey::ALL
-                .into_iter()
-                .map(|k| (k, k.spec().default))
-                .collect(),
+            run: RunValues::defaults(),
             automatic_effort: true,
             tier_effort: ModelTier::ALL
                 .into_iter()
                 .map(|t| (t, DEFAULT_TIER_EFFORT))
                 .collect(),
-            stage_effort: InspectionStage::ALL
-                .into_iter()
-                .map(|s| (s, s.default_effort()))
-                .collect(),
+            stage_effort: StageEfforts::default(),
         }
     }
 
     /// A limit's value. `None` only for an optional limit that is not set.
     pub fn get(&self, key: LimitKey) -> Option<u64> {
-        self.run.get(&key).copied().flatten()
+        self.run.get(key)
     }
 
-    /// A limit that always has a value, as a count.
-    fn count(&self, key: LimitKey) -> usize {
-        let value = self.get(key).or(key.spec().default).unwrap_or(1);
-        usize::try_from(value).unwrap_or(usize::MAX)
-    }
-
-    /// Agents at once: the most governed runs going at the same time.
+    /// Agents at once: the most governed runs holding an agent at the same time.
     pub fn agents_at_once(&self) -> usize {
-        self.count(LimitKey::AgentsAtOnce)
+        as_count(self.run.agents_at_once)
     }
 
     /// Agent turns: the most model turns one agent on the API takes.
     pub fn agent_turns(&self) -> usize {
-        self.count(LimitKey::AgentTurns)
+        as_count(self.run.agent_turns)
+    }
+
+    /// CLI turns: the most turns one agent on the Claude CLI takes.
+    pub fn cli_turns(&self) -> usize {
+        as_count(self.run.cli_turns)
+    }
+
+    /// CLI time: the longest one agent on the Claude CLI may run.
+    pub fn cli_time(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.run.cli_time_minutes.saturating_mul(60))
+    }
+
+    /// What each agent of a run may use: handed to every driver the run builds.
+    pub fn agent_limits(&self) -> AgentLimits {
+        AgentLimits {
+            turns: self.agent_turns(),
+            cli_turns: self.cli_turns(),
+            cli_time: self.cli_time(),
+        }
     }
 
     /// The per-unit budget in whole US dollars, when set.
     pub fn per_unit_budget_dollars(&self) -> Option<u64> {
-        self.get(LimitKey::PerUnitBudgetDollars)
+        self.run.per_unit_budget_dollars
     }
 
     pub fn automatic_effort(&self) -> bool {
@@ -692,19 +888,25 @@ impl Limits {
     }
 
     pub fn stage_effort(&self, stage: InspectionStage) -> &'static str {
-        self.stage_effort
-            .get(&stage)
-            .copied()
-            .unwrap_or_else(|| stage.default_effort())
+        self.stage_effort.get(stage)
+    }
+
+    /// Each inspection stage's effort: handed to an inspection at its start.
+    pub fn stage_efforts(&self) -> StageEfforts {
+        self.stage_effort.clone()
     }
 
     /// These limits as a project saves them (every value written out).
     pub fn to_saved(&self) -> SavedLimits {
         SavedLimits {
-            run: self
-                .run
-                .iter()
-                .map(|(k, v)| (k.id().to_string(), v.map_or(Value::Null, Value::from)))
+            run: LimitKey::ALL
+                .into_iter()
+                .map(|k| {
+                    (
+                        k.id().to_string(),
+                        self.get(k).map_or(Value::Null, Value::from),
+                    )
+                })
                 .collect(),
             automatic_effort: Some(Value::Bool(self.automatic_effort)),
             tier_effort: self
@@ -712,16 +914,17 @@ impl Limits {
                 .iter()
                 .map(|(t, e)| (t.id().to_string(), Value::from(*e)))
                 .collect(),
-            stage_effort: self
-                .stage_effort
-                .iter()
-                .map(|(s, e)| (s.id().to_string(), Value::from(*e)))
+            stage_effort: InspectionStage::ALL
+                .into_iter()
+                .map(|s| (s.id().to_string(), Value::from(self.stage_effort(s))))
                 .collect(),
         }
     }
 
-    /// These limits as the Settings screen reads them.
+    /// These limits as the Settings screen reads them. Every tier offers every effort level here;
+    /// the server narrows each tier's levels to the ones its model accepts.
     pub fn view(&self) -> LimitsView {
+        let levels: Vec<String> = EFFORT_LEVELS.iter().map(|e| e.to_string()).collect();
         LimitsView {
             rows: LimitKey::ALL
                 .into_iter()
@@ -736,6 +939,10 @@ impl Limits {
                         min: s.min,
                         max: s.max,
                         value: self.get(k),
+                        takes_effect: match s.read_by {
+                            ReadBy::Code(_) => None,
+                            ReadBy::NotYet(story) => Some(takes_effect_line(story)),
+                        },
                     }
                 })
                 .collect(),
@@ -747,6 +954,7 @@ impl Limits {
                     label: t.label().to_string(),
                     default: DEFAULT_TIER_EFFORT.to_string(),
                     value: self.tier_effort(t).to_string(),
+                    options: levels.clone(),
                 })
                 .collect(),
             stages: InspectionStage::ALL
@@ -756,9 +964,11 @@ impl Limits {
                     label: s.label().to_string(),
                     default: s.default_effort().to_string(),
                     value: self.stage_effort(s).to_string(),
+                    options: levels.clone(),
                 })
                 .collect(),
-            efforts: EFFORT_LEVELS.iter().map(|e| e.to_string()).collect(),
+            efforts: levels,
+            tier_effort_takes_effect: Some(takes_effect_line(TIER_EFFORT_STORY)),
             refused: None,
         }
     }
@@ -773,8 +983,12 @@ pub struct LimitsView {
     pub automatic_effort: bool,
     pub tiers: Vec<EffortRowView>,
     pub stages: Vec<EffortRowView>,
-    /// The effort levels a select offers, lowest first.
+    /// Every effort level, lowest first.
     pub efforts: Vec<String>,
+    /// Under Automatic effort and the per-tier pickers: when they take effect (nothing reads
+    /// them until the coordinator lands).
+    #[serde(default)]
+    pub tier_effort_takes_effect: Option<String>,
     /// Set when the saved limits cannot be read: the sentence naming the setting. The rows then
     /// show the defaults, and no run starts until the limits are saved again.
     #[serde(default)]
@@ -792,6 +1006,10 @@ pub struct LimitRowView {
     pub min: u64,
     pub max: u64,
     pub value: Option<u64>,
+    /// For a limit no code reads yet: "Takes effect when #N lands." `None` = read at the next
+    /// run start.
+    #[serde(default)]
+    pub takes_effect: Option<String>,
 }
 
 /// One effort row (a tier or an inspection stage).
@@ -801,6 +1019,10 @@ pub struct EffortRowView {
     pub label: String,
     pub default: String,
     pub value: String,
+    /// The effort levels this row's select offers: for a tier, only the levels its model
+    /// accepts. Empty for a tier whose model takes no effort setting.
+    #[serde(default)]
+    pub options: Vec<String>,
 }
 
 /// `POST /api/projects/:id/limits`: the whole set, as the Save limits button sends it.
@@ -820,7 +1042,7 @@ pub struct SaveLimitsReq {
 impl SaveLimitsReq {
     /// The request that puts every limit back to its default.
     pub fn defaults() -> Self {
-        Self::from_limits(&Limits::defaults())
+        Self::from_limits(&Limits::registry_defaults())
     }
 
     /// The request that saves `limits` as they are.
@@ -874,6 +1096,10 @@ impl SaveLimitsReq {
 #[cfg(test)]
 #[path = "limits/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "limits/inventory.rs"]
+mod inventory;
 
 #[cfg(test)]
 #[path = "limits/guard_tests.rs"]

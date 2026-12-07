@@ -57,7 +57,7 @@ fn the_owner_defaults_are_the_registry_defaults() {
     assert_eq!(d(LimitKey::OpenQuestions), Some(1));
     // The constant the agent turns limit replaced was 40; the default keeps today's behavior.
     assert_eq!(d(LimitKey::AgentTurns), Some(40));
-    assert_eq!(Limits::defaults().agents_at_once(), 3);
+    assert_eq!(registry_limits().agents_at_once(), 3);
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn a_typed_zero_or_word_asks_for_a_whole_number_above_zero() {
 #[test]
 fn nothing_saved_resolves_to_every_default() {
     let limits = SavedLimits::default().resolve().unwrap();
-    assert_eq!(limits, Limits::defaults());
+    assert_eq!(limits, registry_limits());
     for key in LimitKey::ALL {
         assert_eq!(limits.get(key), key.spec().default, "{key:?}");
     }
@@ -281,4 +281,10 @@ fn reset_sends_every_default() {
     let wire = serde_json::to_value(&req).unwrap();
     assert_eq!(wire["run"]["agents_at_once"], json!(3));
     assert_eq!(wire["run"]["per_unit_budget_dollars"], Value::Null);
+}
+
+/// The registry's limits, as a project with nothing saved and work with no project see them.
+#[allow(clippy::disallowed_methods)] // Reviewed: the test of the defaults themselves (#673).
+fn registry_limits() -> Limits {
+    Limits::defaults()
 }

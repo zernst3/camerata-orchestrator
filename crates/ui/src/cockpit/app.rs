@@ -333,6 +333,14 @@ pub(super) fn GateSelfCheck() -> Element {
     }
 }
 
+/// The `data-control` mark of the Loop guard's line on how it differs from Review rounds.
+const LOOP_GUARD_NOT_REVIEW_ROUNDS: &str = "loop-guard-not-review-rounds";
+
+/// How the Loop guard differs from Review rounds in Limits (#673): two different counts.
+pub(crate) const LOOP_GUARD_VS_REVIEW_ROUNDS: &str = "This is not Review rounds in Settings, \
+     This project, Limits: that setting is the rounds of review a piece of work gets before it \
+     comes to you to decide, and takes effect when #659 lands.";
+
 /// The loop-guard control (#29): adjust the active project's max developer→checker
 /// bounce-and-revise iterations. Reads the current value from the active project and
 /// writes it back via `POST /api/projects/:id/max-iterations`. On reaching the cap a
@@ -374,6 +382,9 @@ pub(super) fn LoopGuardControl() -> Element {
                 span { class: "loop-guard-title", "Loop guard — max revise iterations" }
                 span { class: "loop-guard-sub",
                     "How many developer→checker bounce-and-revise passes a dirty stage may take before the loop stops and the outstanding violations are raised for review. Default: 1."
+                }
+                span { class: "loop-guard-sub", "data-control": LOOP_GUARD_NOT_REVIEW_ROUNDS,
+                    "{LOOP_GUARD_VS_REVIEW_ROUNDS}"
                 }
             }
             div { class: "loop-guard-row",

@@ -848,7 +848,7 @@ fn build_claude_driver_builds_on_api_and_cli_paths_without_spawn() {
         None,  // on_activity — no heartbeat in this unit test
         None,  // governance — no log wired in this unit test
         crate::llm::ProjectBackend::Api,
-        &DriverControls::default(),
+        &DriverControls::without_a_run(),
     )
     .expect("building must not panic / spawn"); // Result — the compliance gate can fail-closed
 
@@ -865,7 +865,7 @@ fn build_claude_driver_builds_on_api_and_cli_paths_without_spawn() {
         None,  // on_activity — no heartbeat in this unit test
         None,  // governance — no log wired in this unit test
         crate::llm::ProjectBackend::Cli,
-        &DriverControls::default(),
+        &DriverControls::without_a_run(),
     )
     .expect("building must not panic / spawn");
 }
@@ -890,7 +890,7 @@ fn build_claude_driver_blocks_on_api_backend_with_no_key() {
         None,                            // on_activity
         None,                            // governance
         crate::llm::ProjectBackend::Api, // Api backend, and no key is configured
-        &DriverControls::default(),
+        &DriverControls::without_a_run(),
     );
     let err = result
         .err()

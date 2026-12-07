@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use camerata_api_types::limits::{
-    LimitKey, Limits, LimitsView, SaveLimitsReq, RESET_QUESTION, SAVED_MESSAGE,
+    LimitKey, LimitsView, SaveLimitsReq, RESET_BUDGETS_NOTE, RESET_QUESTION, SAVED_MESSAGE,
     WHOLE_NUMBER_MESSAGE,
 };
 use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations, ScopeId};
@@ -174,14 +174,35 @@ struct Held {
     posts: Vec<Value>,
     fail_loads: bool,
     fail_saves: bool,
+    /// The sentence a load reports when the saved limits cannot be read.
+    refused: Option<String>,
+    /// A sentence every save is refused with (400), as the server refuses a value.
+    refuse_saves: Option<String>,
+    /// How long a save takes to answer.
+    save_delay: Duration,
+    /// Tiers whose model takes no effort setting: they offer no level.
+    no_effort_tiers: Vec<&'static str>,
 }
 
 impl Held {
     fn view(&self) -> LimitsView {
-        self.saved
+        let mut view = self
+            .saved
             .as_ref()
             .map(|r| r.resolve().expect("a valid saved set").view())
-            .unwrap_or_else(|| Limits::defaults().view())
+            .unwrap_or_else(|| {
+                camerata_api_types::limits::SavedLimits::default()
+                    .resolve()
+                    .unwrap()
+                    .view()
+            });
+        view.refused = self.refused.clone();
+        for tier in &mut view.tiers {
+            if self.no_effort_tiers.contains(&tier.id.as_str()) {
+                tier.options.clear();
+            }
+        }
+        view
     }
 }
 
@@ -215,11 +236,18 @@ async fn stub(active: Value) -> (MockServer, Arc<Mutex<Held>>) {
             if held.fail_saves {
                 return ResponseTemplate::new(500);
             }
+            if let Some(sentence) = held.refuse_saves.clone() {
+                return ResponseTemplate::new(400)
+                    .set_body_json(json!({ "error": sentence, "setting": "Agents at once" }));
+            }
+            let delay = held.save_delay;
             let req: SaveLimitsReq = serde_json::from_value(body).unwrap();
             match req.resolve() {
                 Ok(limits) => {
                     held.saved = Some(req);
-                    ResponseTemplate::new(200).set_body_json(limits.view())
+                    ResponseTemplate::new(200)
+                        .set_body_json(limits.view())
+                        .set_delay(delay)
                 }
                 Err(why) => ResponseTemplate::new(400)
                     .set_body_json(json!({ "error": why.sentence, "setting": why.setting })),
@@ -249,6 +277,7 @@ fn posts(held: &Arc<Mutex<Held>>) -> Vec<Value> {
 // ── The flow ─────────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn the_run_limits_panel_lists_every_limit_with_its_default_and_help() {
     let (server, _held) = stub(project()).await;
     let (m, _env) = open_limits(&server).await;
@@ -277,6 +306,7 @@ async fn the_run_limits_panel_lists_every_limit_with_its_default_and_help() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn changing_agents_at_once_to_two_and_saving_sends_it_and_says_when_it_applies() {
     let (server, held) = stub(project()).await;
     let (mut m, _env) = open_limits(&server).await;
@@ -299,6 +329,7 @@ async fn changing_agents_at_once_to_two_and_saving_sends_it_and_says_when_it_app
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn zero_shows_its_message_under_the_row_and_save_sends_nothing() {
     let (server, held) = stub(project()).await;
     let (mut m, _env) = open_limits(&server).await;
@@ -327,6 +358,7 @@ async fn zero_shows_its_message_under_the_row_and_save_sends_nothing() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn reset_asks_first_then_requests_every_default() {
     let (server, held) = stub(project()).await;
     let (mut m, _env) = open_limits(&server).await;
@@ -354,6 +386,7 @@ async fn reset_asks_first_then_requests_every_default() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn turning_automatic_effort_off_shows_a_picker_per_tier() {
     let (server, held) = stub(project()).await;
     let (mut m, _env) = open_limits(&server).await;
@@ -391,6 +424,7 @@ async fn turning_automatic_effort_off_shows_a_picker_per_tier() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn context_per_role_and_review_table_each_show_their_own_panel() {
     let (server, _held) = stub(project()).await;
     let (mut m, _env) = open_limits(&server).await;
@@ -403,6 +437,7 @@ async fn context_per_role_and_review_table_each_show_their_own_panel() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn a_load_error_offers_try_again() {
     let (server, held) = stub(project()).await;
     held.lock().unwrap().fail_loads = true;
@@ -417,6 +452,7 @@ async fn a_load_error_offers_try_again() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn a_save_error_keeps_the_typed_values() {
     let (server, held) = stub(project()).await;
     held.lock().unwrap().fail_saves = true;
@@ -434,6 +470,7 @@ async fn a_save_error_keeps_the_typed_values() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn no_project_says_to_create_or_select_one() {
     let (server, _held) = stub(Value::Null).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -442,4 +479,162 @@ async fn no_project_says_to_create_or_select_one() {
         h.contains("Create or select a project to set limits.")
     })
     .await;
+}
+
+// ── Round 2: the refusal, the server's sentence, a save in flight, what takes effect when ────
+
+/// The opening tag of the element carrying `mark`.
+fn tag_of(html: &str, mark: &str) -> String {
+    let at = html
+        .find(&format!("data-control=\"{mark}\""))
+        .unwrap_or_else(|| panic!("no {mark}"));
+    let start = html[..at].rfind('<').unwrap();
+    let end = at + html[at..].find('>').unwrap();
+    html[start..=end].to_string()
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refused_load_shows_its_sentence_above_the_rows() {
+    let (server, held) = stub(project()).await;
+    let sentence = "The saved Agents at once setting is \"three\", which is not a whole number. \
+                    Nothing was started. Set it again in Settings, This project, Limits.";
+    held.lock().unwrap().refused = Some(sentence.to_string());
+    let (m, _env) = open_limits(&server).await;
+    let html = m.html();
+    let refused = html.find("limits-refused").expect("the refusal shows");
+    let rows = html.find("Agents at once</label>").expect("the rows show");
+    assert!(refused < rows, "the sentence sits above the rows");
+    assert!(html.contains("which is not a whole number"), "{html}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_servers_refusal_shows_under_save_and_the_typed_value_stays() {
+    let (server, held) = stub(project()).await;
+    let sentence = "The saved Agents at once setting is 2000, which is outside 1 to 32. Nothing \
+                    was started. Set it again in Settings, This project, Limits.";
+    held.lock().unwrap().refuse_saves = Some(sentence.to_string());
+    let (mut m, _env) = open_limits(&server).await;
+    m.type_into("limit-input-agents_at_once", "2").await;
+    m.click("limits-save").await;
+    let html = m
+        .until("the refusal shows", |h| h.contains("limits-save-error"))
+        .await;
+    let error = html.find("limits-save-error").unwrap();
+    let save = html.find("data-control=\"limits-save\"").unwrap();
+    assert!(error < save, "the sentence sits just above the Save button");
+    assert!(html.contains("which is outside 1 to 32"), "{html}");
+    assert!(html.contains("value=\"2\""), "the typed value stays");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn save_turns_off_while_a_save_is_in_flight() {
+    let (server, held) = stub(project()).await;
+    held.lock().unwrap().save_delay = Duration::from_millis(600);
+    let (mut m, _env) = open_limits(&server).await;
+    m.type_into("limit-input-agents_at_once", "2").await;
+    assert!(!tag_of(&m.html(), "limits-save").contains("disabled"));
+    m.click("limits-save").await;
+    let html = m.html();
+    assert!(
+        tag_of(&html, "limits-save").contains("disabled"),
+        "Save is off during the save: {}",
+        tag_of(&html, "limits-save")
+    );
+    assert!(tag_of(&html, "limits-reset").contains("disabled"));
+    m.until("the save answered", |h| {
+        !tag_of(h, "limits-save").contains("disabled")
+    })
+    .await;
+    assert_eq!(posts(&held).len(), 1, "one save went");
+    assert_eq!(m.toasts().last().map(String::as_str), Some(SAVED_MESSAGE));
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_setting_nothing_reads_yet_says_when_it_takes_effect() {
+    let (server, _held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    let html = m.html();
+    assert!(
+        tag_of(&html, "limit-takes-effect-review_rounds").contains("limit-takes-effect"),
+        "Review rounds is not read yet"
+    );
+    assert!(html.contains("Takes effect when #659 lands."), "{html}");
+    for read_now in [
+        "agents_at_once",
+        "agent_turns",
+        "cli_turns",
+        "cli_time_minutes",
+    ] {
+        assert!(
+            !html.contains(&format!("limit-takes-effect-{read_now}")),
+            "{read_now} is read at the next run start"
+        );
+    }
+    m.click("limits-view-effort").await;
+    m.change("limits-automatic-effort", "false").await;
+    let html = m.html();
+    assert!(html.contains("limits-tier-takes-effect"));
+    assert!(html.contains("Takes effect when #661 lands."));
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_tier_offers_only_the_levels_its_model_accepts() {
+    let (server, held) = stub(project()).await;
+    held.lock().unwrap().no_effort_tiers = vec!["haiku"];
+    let (mut m, _env) = open_limits(&server).await;
+    m.click("limits-view-effort").await;
+    m.change("limits-automatic-effort", "false").await;
+    let html = m.html();
+    assert!(
+        html.contains("limits-tier-haiku-none"),
+        "no picker for Haiku"
+    );
+    assert!(html.contains("Its model takes no effort setting."));
+    assert!(
+        !html.contains("data-control=\"limits-tier-haiku\""),
+        "no select for Haiku"
+    );
+    let opus = &html[html.find("data-control=\"limits-tier-opus\"").unwrap()..];
+    let opus = &opus[..opus.find("</select>").unwrap()];
+    for level in ["low", "medium", "high", "xhigh", "max"] {
+        assert!(
+            opus.contains(&format!("value=\"{level}\"")),
+            "Opus offers {level}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn reset_says_the_budgets_are_cleared() {
+    let (server, _held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    m.click("limits-reset").await;
+    let html = m.html();
+    assert!(html.contains(RESET_QUESTION));
+    assert!(html.contains(RESET_BUDGETS_NOTE), "{html}");
+}
+
+/// Review rounds and the Loop guard are two counts: the Loop guard on the same page says which
+/// is which (the PO ruling on #673 Q7 is still open; until then they stay separate).
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_loop_guard_says_it_is_not_review_rounds() {
+    let (server, _held) =
+        stub(json!({ "id": PROJECT, "name": "Acme Portal", "max_iterations": 1 })).await;
+    let (mut m, _env) = open_limits(&server).await;
+    let html = m
+        .until("the Loop guard", |h| {
+            h.contains(crate::cockpit::app::LOOP_GUARD_VS_REVIEW_ROUNDS)
+        })
+        .await;
+    assert!(
+        html.contains("Review rounds"),
+        "the Review rounds row is on the page"
+    );
 }

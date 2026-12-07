@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use camerata_api_types::limits::{
-    LimitKey, LimitsView, SaveLimitsReq, RESET_QUESTION, SAVED_MESSAGE,
+    LimitKey, LimitsView, SaveLimitsReq, RESET_BUDGETS_NOTE, RESET_QUESTION, SAVED_MESSAGE,
 };
 use dioxus::prelude::*;
 
@@ -36,6 +36,7 @@ const MARK_SAVE: &str = "limits-save";
 const MARK_SAVE_ERROR: &str = "limits-save-error";
 const MARK_STAGE_ROWS: &str = "limits-stage-rows";
 const MARK_TIER_PICKERS: &str = "limits-tier-pickers";
+const MARK_TIER_TAKES_EFFECT: &str = "limits-tier-takes-effect";
 
 /// The four views under the Limits heading.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -279,6 +280,7 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
                     if confirm_reset() {
                         div { class: "limits-confirm", "data-control": MARK_CONFIRM,
                             p { "{RESET_QUESTION}" }
+                            p { class: "section-hint", "{RESET_BUDGETS_NOTE}" }
                             button {
                                 class: "btn-secondary",
                                 "data-control": MARK_RESET_CANCEL,
@@ -368,6 +370,13 @@ fn RunLimitsPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Eleme
                                 span { class: "limit-default", "{spec.default_text()}" }
                             }
                             p { class: "limit-help", "{row.help}" }
+                            if let Some(line) = row.takes_effect.clone() {
+                                p {
+                                    class: "limit-help limit-takes-effect",
+                                    "data-control": "limit-takes-effect-{key.id()}",
+                                    "{line}"
+                                }
+                            }
                             if let Some(message) = error {
                                 p { class: "limit-error", "data-control": "{error_mark}", "{message}" }
                             }
@@ -385,7 +394,6 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
     let Some(d) = draft() else {
         return rsx! {};
     };
-    let efforts = view.efforts.clone();
     rsx! {
         div { class: "limits-effort", "data-control": MARK_EFFORT_PANEL,
             label { class: "limit-check",
@@ -404,7 +412,14 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
                 " Automatic effort"
             }
             p { class: "limit-help",
-                "On: Camerata picks each agent's effort. Off: each model tier uses the effort picked below."
+                "On: each agent's effort is picked for it. Off: each model tier uses the effort picked below."
+            }
+            if let Some(line) = view.tier_effort_takes_effect.clone() {
+                p {
+                    class: "limit-help limit-takes-effect",
+                    "data-control": MARK_TIER_TAKES_EFFECT,
+                    "{line}"
+                }
             }
             if !d.automatic_effort {
                 div { class: "limits-rows", "data-control": MARK_TIER_PICKERS,
@@ -414,7 +429,7 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
                             label: tier.label.clone(),
                             default: tier.default.clone(),
                             value: d.tier_effort.get(&tier.id).cloned().unwrap_or(tier.value.clone()),
-                            efforts: efforts.clone(),
+                            efforts: tier.options.clone(),
                             on_pick: move |picked: String| {
                                 let mut next = draft.peek().clone();
                                 if let Some(d) = next.as_mut() {
@@ -428,7 +443,8 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
             }
             p { class: "limit-name limits-subhead", "Inspection stage effort" }
             p { class: "limit-help",
-                "Each inspection stage asks for this effort. It never changes on its own."
+                "Each inspection stage asks for this effort, and the most a reply may write is sized \
+                 from it. It is read when an inspection starts and never changes on its own."
             }
             div { class: "limits-rows", "data-control": MARK_STAGE_ROWS,
                 for stage in view.stages.iter().cloned() {
@@ -437,7 +453,7 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
                         label: stage.label.clone(),
                         default: stage.default.clone(),
                         value: d.stage_effort.get(&stage.id).cloned().unwrap_or(stage.value.clone()),
-                        efforts: efforts.clone(),
+                        efforts: stage.options.clone(),
                         on_pick: move |picked: String| {
                             let mut next = draft.peek().clone();
                             if let Some(d) = next.as_mut() {
@@ -452,7 +468,8 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
     }
 }
 
-/// One effort row: name, select, default.
+/// One effort row: name, select, default. The select offers `efforts`, the levels the row's
+/// model accepts; a row with none says its model takes no effort setting.
 #[component]
 fn EffortSelect(
     mark: String,
@@ -466,16 +483,22 @@ fn EffortSelect(
         div { class: "limit-row",
             div { class: "limit-line",
                 label { class: "limit-name", "{label}" }
-                select {
-                    class: "tier-map-input limit-input",
-                    "data-control": "{mark}",
-                    value: "{value}",
-                    onchange: move |e| on_pick.call(e.value()),
-                    for effort in efforts.iter() {
-                        option { value: "{effort}", selected: *effort == value, "{effort}" }
+                if efforts.is_empty() {
+                    span { class: "limit-help", "data-control": "{mark}-none",
+                        "Its model takes no effort setting."
                     }
+                } else {
+                    select {
+                        class: "tier-map-input limit-input",
+                        "data-control": "{mark}",
+                        value: "{value}",
+                        onchange: move |e| on_pick.call(e.value()),
+                        for effort in efforts.iter() {
+                            option { value: "{effort}", selected: *effort == value, "{effort}" }
+                        }
+                    }
+                    span { class: "limit-default", "Default: {default}" }
                 }
-                span { class: "limit-default", "Default: {default}" }
             }
         }
     }

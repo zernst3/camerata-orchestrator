@@ -432,6 +432,9 @@ mod drift_tests;
 mod output_caps_tests;
 
 #[cfg(test)]
+mod stage_effort_setting_tests;
+
+#[cfg(test)]
 mod structured_output_tests;
 
 #[cfg(test)]

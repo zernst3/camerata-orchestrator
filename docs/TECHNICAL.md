@@ -1161,52 +1161,106 @@ Every number the console uses as a limit has a default and is a setting (owner r
 2026-11-30). The one registry is `camerata_api_types::limits` (`crates/api-types/src/limits.rs`):
 
 - `LimitKey` names each run limit and `LimitKey::spec()` gives its label, one sentence of help,
-  unit, default, bounds and `ReadBy` (the file that reads it, or the story that will).
+  unit, default, bounds and `ReadBy` (the files that read it, or the story that will).
 - `SavedLimits` is what a project stores: `Project::limits` in `crates/app-core/src/project.rs`,
   in the projects file beside the other project settings (`#[serde(default)]`, so a project saved
   before limits existed loads with every default). Values are kept as raw JSON so a value that
   cannot be read never stops the project from loading; it is refused when the limits are
   resolved. The per-unit budget is not in the map: it is the existing
-  `dev_run_spend_limit_cents`, so there is one source for it.
-- `Limits` is the checked set a run reads. Its fields are private and it is built only by
-  `SavedLimits::resolve` / `resolve_for_project` (through `Project::limits()`) or
-  `Limits::defaults()` (work with no project). Code that needs a limit takes a `&Limits`.
+  `dev_run_spend_limit_cents`, so there is one source for it, and the limits route is the only
+  way to set it (the older `POST /api/projects/:id/dev-run-spend-limit` is retired).
+- `Limits` is the checked set a run reads. Its fields are private (a named field per limit) and
+  it is built only by `SavedLimits::resolve` / `resolve_for_project` (through
+  `Project::limits()`) or `Limits::defaults()`. `Limits::defaults` is a disallowed method in
+  `clippy.toml`, `crates/server/clippy.toml` and `crates/llm/clippy.toml`; each call carries an
+  `#[allow(clippy::disallowed_methods)]` at a reviewed site where there is no project
+  (`DriverControls::without_a_run`, `live_fleet::no_project_limits`,
+  `dev_implement_run::no_project_limits`, `project_limits::run_start_limits` with no open
+  project, and the Settings view beside a refusal). Code that needs a limit takes a `&Limits` or
+  a value only a `&Limits` builds: `AgentLimits` (Agent turns, CLI turns, CLI time) and
+  `StageEfforts`.
 - The effort settings (Automatic effort, effort per model tier, each inspection stage's effort)
-  are saved in the same `SavedLimits`. The stage defaults equal today's `scan::*_EFFORT`
-  constants (a ui-core test keeps them equal). No code reads the effort settings yet.
+  are saved in the same `SavedLimits`. The stage defaults equal the `scan::*_EFFORT` constants (a
+  ui-core test keeps them equal).
 
 **Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
-keeps the value: `start_run` (`routes/runs.rs`) checks Agents at once through
-`run_start_limits_refusal` (`routes/project_limits.rs`); the brownfield dev run
-(`dev_implement_run.rs`) and the greenfield tiered run (`live_fleet::greenfield_run_controls`)
-put the Agent turns limit and the per-unit budget into the run's `DriverControls`, which every
-child driver shares. A setting saved while a run is going applies from the next run start.
+keeps the value. A setting saved while a run is going applies from the next run start.
+
+- **Agents at once.** Every path that starts a governed run creates it through
+  `project_limits::create_run_within_limits`, which counts the runs holding an agent and creates
+  the run under the one `RunStore` lock (`RunStore::create_unless`), so two starts at the same
+  moment cannot both take the last slot. The paths: the run start route (`start_run`, which also
+  checks first so it can answer 409), `start_governed_run` (the orchestrator chat's
+  `RealTurnExecutor` and the routines call it directly) and `resume_governed_run` (a resumed run
+  takes an agent again; a refused resume leaves the checkpoint unconsumed). A refused start is a
+  run recorded as `Failed` with the sentence, which never reaches an agent. The count is by run:
+  the agents a run starts for its parts are not counted until #664.
+- **Agent turns, CLI turns, CLI time.** The run's `DriverControls` carries `AgentLimits`;
+  `DriverControls` has no `Default` and is built only by `DriverControls::for_run(&Limits)` or
+  `without_a_run()`. `apply_controls` sets the API loop's turns from it; `build_claude_driver`
+  and the orchestrator factory's CLI lead call `ClaudeCliDriver::with_agent_limits`, which passes
+  the CLI turns as `--max-turns` and the CLI time as the subprocess's hard ceiling (in place of
+  `agent_total_timeout`). The brownfield dev run reads its limits first, before any branch,
+  session or agent is made; the greenfield tiered run reads them in
+  `live_fleet::greenfield_run_controls`. Every child driver shares the run's controls. A child
+  the gateway binary builds with no injected factory (not the server path) keeps the CLI's own
+  defaults.
+- **Per-unit budget.** The dev run and the greenfield run read it through
+  `Limits::per_unit_budget_dollars()` into the run's one spend meter.
+- **Inspection stage effort.** Both inspection starts (`start_audit_job` and the synchronous
+  `onboard_audit`) read the project's stage efforts with `inspection_stage_efforts` and run the
+  inspection inside `ai_audit::with_run_stage_efforts` (a tokio task-local around the job's
+  task). `ai_audit::run_stage_effort` reads it for every stage request (`stage_effort`,
+  `with_stage_effort`, `fix_effort`, the rule fit judge) and every cap sized from the effort
+  (`scan_max_tokens`, `alternatives_max_tokens`, `fix_max_tokens`, `calibration_max_tokens`, the
+  group review caps and `regen_call_max_tokens_at`). The stage telemetry records each call's
+  effort when the call returns, inside the run, so the report's Model stages names the effort it
+  was sent at. Outside a run (the pre-flight estimate, `camerata inspect`, a recheck of a saved
+  run) each stage uses its default. The pre-flight estimate does not price effort today, so a
+  saved effort leaves the estimate unchanged.
 
 **Fail closed.** An unknown key, a value that is not a whole number or one outside its bounds is
 refused with a `LimitError` whose sentence names the setting and says where to fix it. The run
-start answers 409 with it, a dev run fails with it and `GET /api/projects/:id/limits` returns the
-defaults with `refused` set to it. Nothing falls back to a default silently.
+start answers 409 with it, a governed run started any other way fails with it, a dev run fails
+with it before anything is made, an inspection is refused with it before anything is read or
+sent and `GET /api/projects/:id/limits` returns the defaults with `refused` set to it. Nothing
+falls back to a default silently.
 
 **Agents at once** counts every run that holds an agent (`Planned`, `Executing`, `Gating`); a run
-waiting on the owner does not count. Today every governed run runs under the open project, so
-the count is every such run. The **Agent turns** limit replaced `api_agent_driver::MAX_ITERATIONS`
-(the default keeps its 40).
+waiting on the owner does not count. The **Agent turns** limit replaced
+`api_agent_driver::MAX_ITERATIONS` (the default keeps its 40); **CLI time**'s default is
+`DEFAULT_AGENT_TOTAL_TIMEOUT_SECS` (60 minutes; an agent crate test keeps them equal).
 
-Routes: `GET /api/projects/:id/limits` (`LimitsView`: every row with its default, help, bounds and
-value, the effort rows and `refused`) and `POST /api/projects/:id/limits` (`SaveLimitsReq`, the
-whole set; 400 with `{ error, setting }` for a value out of its bounds, and nothing is saved).
+Routes: `GET /api/projects/:id/limits` (`LimitsView`: every row with its default, help, bounds,
+value and `takes_effect` for a limit nothing reads yet; the effort rows, each tier's `options`
+and `tier_effort_takes_effect`; and `refused`) and `POST /api/projects/:id/limits`
+(`SaveLimitsReq`, the whole set; 400 with `{ error, setting }` for a value out of its bounds, and
+nothing is saved). A tier offers the effort levels its model accepts: every level when the
+newest catalog model of the family accepts an effort setting
+(`camerata_llm::model_registry::accepts_effort`), none when it does not, in which case its entry
+is dropped from the save. A known level a tier does not offer is refused by the save.
 
-**The guard.** `crates/api-types/src/limits/guard_tests.rs` scans every crate's `src/` and
-`tests/` and fails if a constant or static is declared for a registered limit (its own name such
-as `AGENTS_AT_ONCE`, `DEFAULT_` / `MAX_` forms or a name it replaced such as `MAX_ITERATIONS`). It
-also checks every `ReadBy::Code` file really reads its limit. Together with the private `Limits`
-type this is the test that fails if a limit constant is read without a setting behind it.
+**The guard.** `crates/api-types/src/limits/guard_tests.rs`:
 
-Limits not read by any code yet (saved and shown so their stories read them): compiling agents
-(#664), review rounds (#659), messages per agent and open questions (#666), CLI turns, CLI time
-and CLI daily tokens (#663), escalation steps (#661), engagement budget (#659), container timeout
-(#658), work in progress and usage line (#664). Context per role is #710 and the review table is
-#711.
+- fails if a constant or static is declared anywhere in the workspace for a registered limit (its
+  own name such as `AGENTS_AT_ONCE`, `DEFAULT_` / `MAX_` forms or a name it replaced such as
+  `MAX_ITERATIONS`);
+- checks every `ReadBy::Code` file really reads its limit (names `LimitKey::X`, its id or its
+  accessor);
+- inventories every limit-like constant (a name with MAX, LIMIT, CAP, TIMEOUT, TURNS, ROUNDS,
+  DEPTH, BUDGET, SLOTS, PARALLEL or CONCURREN) in the console's run code: the agent, gateway,
+  fleet and app-core crates and the server's run-path files. Each must be on the inventory
+  (`limits/inventory.rs`) as registered, as known debt with its story or as not a console limit
+  with the reason, and every inventory entry must still be in its file. Known debt today: the
+  delegation depth (`DEFAULT_MAX_DEPTH` and the API child's `max_depth: 1`, #663/#664) and the
+  Loop guard's `max_iterations` (the PO call on #673 Q7).
+
+Limits not read by any code yet (saved and shown with "Takes effect when #N lands." under the row,
+so their stories read them): compiling agents (#664), review rounds (#659), messages per agent and
+open questions (#666), CLI daily tokens (#663), escalation steps (#661), engagement budget (#659),
+container timeout (#658), work in progress and usage line (#664). Automatic effort and the effort
+per model tier are read by the coordinator (#661). Context per role is #710 and the review table
+is #711.
 
 ### Cancellation
 
@@ -2933,9 +2987,9 @@ current defaults.
   unpaired ("acme-a and acme-b, low and high reasoning effort"): which model ran at which effort is
   in the operator telemetry only. The Glossary's "Model stages" entry, the last Key term, explains
   the list and names every stage; the before and after test allows exactly that one added term.
-  The effort is derived from the stage's fixed effort and the served model, which is true only while
-  `stage_effort` is fixed in code: before #673 makes it editable per project, the response must
-  carry the effort it was sent at and the meter must record that (a blocker on #673). Tests:
+  The effort is derived from the stage's effort and the served model when the call returns, inside
+  the run, so with a stage effort saved on the project (#673) it is the effort the call was sent at
+  (`ai_audit/stage_effort_setting_tests.rs`). Tests:
   `report_export/model_stages_effort_tests.rs`,
   `stage_telemetry/tests.rs` (`each_stage_counts_its_calls_by_the_effort_they_were_sent_at`,
   `the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it`), `stage_models/tests.rs`,
