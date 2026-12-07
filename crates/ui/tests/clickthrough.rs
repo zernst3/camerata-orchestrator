@@ -1248,6 +1248,7 @@ fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
     let before = top_of_confirmed(&stack);
 
     // The window closes: nothing below the bar moves, and the bar still says what was done.
+    stack.close_undo_windows();
     stack.wait_for("the undo window to close", &format!("{LIVE_UNDO} === 0"));
     assert_eq!(
         top_of_confirmed(&stack),
@@ -1326,6 +1327,7 @@ fn the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer() {
     );
 
     // The window closes: nothing moves, and the dock still says what was done.
+    stack.close_undo_windows();
     stack.wait_for("the dock's window to close", &format!("{LIVE_DOCK} === 0"));
     let after = tops(&stack);
     assert_eq!(
@@ -1464,6 +1466,7 @@ fn the_escalations_undo_dock_closing_does_not_move_the_lane() {
         before.as_str().is_some_and(|b| b.starts_with("1:")),
         "the dock closed before the lane was measured: {before}"
     );
+    stack.close_undo_windows();
     stack.wait_for("the dock's window to close", &format!("{LIVE_DOCK} === 0"));
     let after = lane_top(&stack);
     assert_eq!(

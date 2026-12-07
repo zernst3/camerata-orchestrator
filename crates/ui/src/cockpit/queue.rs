@@ -977,7 +977,7 @@ pub(crate) fn QueueHost(
                 .as_ref()
                 .is_some_and(|u| u.seconds_left(shown).is_some())
             {
-                now_ms.set(epoch.elapsed().as_millis() as u64);
+                now_ms.set(crate::cockpit::undo_clock::now_ms(epoch));
             }
         }
     });
@@ -1048,7 +1048,7 @@ pub(crate) fn QueueHost(
                         undo.set(Some(TreeUndo::for_site(
                             &decision.id,
                             st,
-                            epoch.elapsed().as_millis() as u64,
+                            crate::cockpit::undo_clock::now_ms(epoch),
                         )));
                         prompt.set(None);
                         super::viewer::focus_element(QUEUE_REGION_ID);
@@ -1191,7 +1191,7 @@ pub(crate) fn QueueHost(
                                 &decision_id,
                                 plan.keys.len(),
                                 p.state,
-                                epoch.elapsed().as_millis() as u64,
+                                crate::cockpit::undo_clock::now_ms(epoch),
                             )));
                             prompt.set(None);
                             super::viewer::focus_element(QUEUE_REGION_ID);
@@ -1359,7 +1359,7 @@ pub(crate) fn QueueHost(
             };
             // A spent dock's button is disabled; a press that raced the close does nothing.
             if entry
-                .seconds_left(epoch.elapsed().as_millis() as u64)
+                .seconds_left(crate::cockpit::undo_clock::now_ms(epoch))
                 .is_none()
             {
                 return;

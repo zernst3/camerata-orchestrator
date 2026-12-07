@@ -1378,7 +1378,7 @@ pub(crate) fn TreeHost(
                 .as_ref()
                 .is_some_and(|u| u.seconds_left(shown).is_some())
             {
-                now_ms.set(epoch.elapsed().as_millis() as u64);
+                now_ms.set(crate::cockpit::undo_clock::now_ms(epoch));
             }
         }
     });
@@ -1539,7 +1539,7 @@ pub(crate) fn TreeHost(
                         undo.set(Some(TreeUndo::for_site(
                             &decision.id,
                             st,
-                            epoch.elapsed().as_millis() as u64,
+                            crate::cockpit::undo_clock::now_ms(epoch),
                         )));
                         prompt.set(None);
                         let _ = node;
@@ -1717,7 +1717,7 @@ pub(crate) fn TreeHost(
                                     &decision_id,
                                     plan.keys.len(),
                                     st,
-                                    epoch.elapsed().as_millis() as u64,
+                                    crate::cockpit::undo_clock::now_ms(epoch),
                                 )));
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
                                 prompt.set(None);
@@ -1939,7 +1939,7 @@ pub(crate) fn TreeHost(
             };
             // A spent dock's button is disabled; a press that raced the close does nothing.
             if entry
-                .seconds_left(epoch.elapsed().as_millis() as u64)
+                .seconds_left(crate::cockpit::undo_clock::now_ms(epoch))
                 .is_none()
             {
                 return;

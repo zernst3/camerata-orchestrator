@@ -1251,7 +1251,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
                 .as_ref()
                 .is_some_and(|u| u.seconds_left(shown).is_some())
             {
-                now_ms.set(epoch.elapsed().as_millis() as u64);
+                now_ms.set(crate::cockpit::undo_clock::now_ms(epoch));
             }
         }
     });
@@ -1390,7 +1390,7 @@ impl DetailCtl {
     }
 
     fn now(&self) -> u64 {
-        self.epoch.elapsed().as_millis() as u64
+        crate::cockpit::undo_clock::now_ms(self.epoch)
     }
 
     fn commit(&self, row: &SiteRow, ctx: &DetailContext, run_id: &str) {
