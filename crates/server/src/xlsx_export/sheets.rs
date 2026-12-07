@@ -1377,6 +1377,7 @@ pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>
 pub(super) fn rules_checked_table(
     coverage: &[CoverageRow],
     applied: &[RulesAppliedRow],
+    areas_applied: &[crate::report_export::coverage_gaps::RepoNoteJson],
     lay: &Layout,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Table {
@@ -1531,6 +1532,20 @@ pub(super) fn rules_checked_table(
         .put(v::H_ALTERNATIVE_APPLIED, Cell::wrap(join(&|a| &a.chosen)))
         .put(v::H_EVIDENCE, Cell::wrap(join(&|a| &a.evidence)))
         .put(v::H_RULE_ID, Cell::text(*rule_id));
+        table.rows.push(c.assemble(&table.cols));
+    }
+    // #855: the areas whose rules ran on each repo, one row per repo after the rules. A positive
+    // statement, so it sits here and never on Not checked.
+    for note in areas_applied {
+        let areas = note
+            .text
+            .strip_prefix(v::GAP_RULES_APPLIED)
+            .and_then(|t| t.strip_prefix(": "))
+            .unwrap_or(&note.text);
+        let mut c = RowCells::default();
+        c.put(v::H_AREA, Cell::text(v::GAP_RULES_APPLIED))
+            .put(v::H_RULE, Cell::wrap(&note.repo))
+            .put(v::H_RESULT, Cell::wrap(areas));
         table.rows.push(c.assemble(&table.cols));
     }
     table.empty_note = Some("No rules were recorded as checked for this inspection.".into());
@@ -1708,10 +1723,8 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(v::GAP_DEPENDENCY, note, "", "", "", "", "");
     }
     let g = n.gaps;
-    // #855: what each repo was checked against, and each stack read under the general rules only.
-    for note in &g.rules_applied {
-        push(v::GAP_RULES_APPLIED, &note.text, "", &note.repo, "", "", "");
-    }
+    // #855: each stack read under the general rules only. What each repo was checked against
+    // ("Rules applied") is on Rules checked: it is not a gap.
     for note in &g.general_rules_only {
         push(
             v::GAP_GENERAL_RULES_ONLY,

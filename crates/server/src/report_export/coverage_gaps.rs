@@ -104,16 +104,17 @@ pub struct CoverageGapsJson {
     pub scope_limited_note: Option<String>,
     /// #855: each type of file nothing reads or lists, per repo, with how many files: "File type
     /// not recognized (.zzz, 2 files)". The files themselves are in `skipped_files`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unrecognized_types: Vec<RepoNoteJson>,
-    /// #855: the rule groups applied to each repo, one entry per repo: "Rules applied: API Layer,
-    /// Javascript, ...". Filled by [`rules_applied`], which needs the rule library; empty when
-    /// the caller did not ask.
-    #[serde(default)]
+    /// #855: the areas whose rules ran on each repo, one entry per repo: "Rules applied: API
+    /// Layer, Javascript, ...". Filled by [`rules_applied`], which needs the rule library; empty
+    /// when the caller did not ask. A positive statement, not a gap: it is not counted by
+    /// [`CoverageGapsJson::is_empty`], so a clean run still reads as clean.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules_applied: Vec<RepoNoteJson>,
-    /// #855: one entry per detected language or framework with no rule group of its own, per
-    /// repo: "Kotlin: read under the general rules only; no rules written for Kotlin yet."
-    #[serde(default)]
+    /// #855: one entry per detected language or framework with no rules of its own, per repo:
+    /// "Kotlin: read under the general rules only; no rules written for Kotlin yet."
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub general_rules_only: Vec<RepoNoteJson>,
 }
 
@@ -497,7 +498,6 @@ impl CoverageGapsJson {
             && self.evidence_note.is_none()
             && self.scope_limited_rules.is_empty()
             && self.unrecognized_types.is_empty()
-            && self.rules_applied.is_empty()
             && self.general_rules_only.is_empty()
     }
 }

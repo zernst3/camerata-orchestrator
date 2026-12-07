@@ -757,6 +757,15 @@ pub(crate) fn mapped_framework_labels() -> Vec<&'static str> {
 /// alone has no rule group of its own.
 const CROSS_FRAMEWORK_DOMAINS: &[&str] = &["ui", "fullstack"];
 
+/// Domains that have a mapping row and a witness but no corpus folder yet, because the first
+/// rule of the family has not landed (`ai-app`, epic #369). Exempt from the "no witness names a
+/// domain the corpus does not have" gate in the tests, and
+/// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one` fails
+/// the build when the corpus gains the folder, so the exemption cannot outlive its reason. A
+/// stack whose only own domain is listed here has no rules of its own yet, so Coverage says it
+/// was read under the general rules only (#855) until the first rule lands.
+pub(crate) const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &["ai-app"];
+
 /// Labels that say how a repo is built, not what code is read: the language beside them carries
 /// the rules (Go for `Go modules`, C# for `.NET`), so they never get a "general rules only" line.
 const BUILD_MARKER_LABELS: &[&str] = &["Go modules", ".NET"];
@@ -774,6 +783,10 @@ const GENERAL_RULES_ONLY_WORDING: &[(&str, &str)] = &[
         "read under the general Rust rules only; smart contract checks are outside this \
          inspection.",
     ),
+    (
+        camerata_ui_core::scan::ai_app::AI_APP,
+        "read under the general rules only; no AI app rules yet.",
+    ),
 ];
 
 /// Whether `domain` is a rule group no single stack owns: one a language with no row of its own
@@ -790,15 +803,21 @@ fn is_general_domain(domain: &str) -> bool {
     .any(|list| list.contains(&domain))
 }
 
-/// Whether a detected language or framework has a rule group of its own: its row in
-/// [`LANGUAGE_DOMAINS`] or [`FRAMEWORK_DOMAINS`] names a group that is not general
-/// ([`is_general_domain`]). Read from the same tables [`domains_for_stack`] reads, so a stack that
-/// gains a rule group loses its "general rules only" line with no other change.
+/// Whether a detected language or framework has rules of its own: its row in
+/// [`LANGUAGE_DOMAINS`] or [`FRAMEWORK_DOMAINS`] names a domain that is not general
+/// ([`is_general_domain`]) and has rules ([`DOMAINS_AWAITING_FIRST_RULE`] lists the ones that do
+/// not yet). Shared groups such as `sql`, `iac` and `ci-cd` count. Read from the same tables
+/// [`domains_for_stack`] reads, so a stack whose domain gains its first rule loses its "general
+/// rules only" line with no other change.
 fn has_own_rule_group(label: &str, table: &[(&str, &[&str])]) -> bool {
     table
         .iter()
         .find(|(l, _)| *l == label)
-        .is_some_and(|(_, domains)| domains.iter().any(|d| !is_general_domain(d)))
+        .is_some_and(|(_, domains)| {
+            domains
+                .iter()
+                .any(|d| !is_general_domain(d) && !DOMAINS_AWAITING_FIRST_RULE.contains(d))
+        })
 }
 
 /// The line Coverage, the pre-start check and `camerata count` print for a stack with no rule
@@ -1499,13 +1518,6 @@ mod tests {
             &[("package.json", r#"{"dependencies":{"openai":"4.0.0"}}"#)],
         ),
     ];
-
-    /// Domains that have a mapping row and a witness but no corpus folder yet, because the first
-    /// rule of the family has not landed (`ai-app`, epic #369). Exempt from the "no witness names
-    /// a domain the corpus does not have" gate below, and
-    /// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one`
-    /// fails the build when the corpus gains the folder, so the exemption cannot outlive its reason.
-    const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &["ai-app"];
 
     /// req_a6: every corpus domain has a witness repo in [`DOMAIN_WITNESSES`], AND that witness
     /// really does produce the domain through the PRODUCTION pipeline (`detect_stack` →

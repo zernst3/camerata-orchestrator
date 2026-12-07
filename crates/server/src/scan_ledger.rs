@@ -1691,7 +1691,7 @@ impl SkippedFileList {
             (skips.excluded_never_read, SkipReason::ExcludedNeverRead),
             (skips.symlink, SkipReason::Symlink),
             (skips.name_not_text, SkipReason::NameNotText),
-            // Last, so a repo full of images never pushes another reason out of the PDF's list.
+            // Last in the repo; `finish` also moves these rows after every other repo's rows.
             (skips.unrecognized, SkipReason::UnrecognizedType),
         ] {
             for path in paths {
@@ -1755,7 +1755,15 @@ impl SkippedFileList {
 
     /// The named files and the count of those not named.
     pub fn finish(self) -> (Vec<SkippedFile>, usize) {
-        (self.listed, self.beyond_cap_total)
+        // Files of a type nothing recognizes come after every other row of every repo (#855
+        // review round 2), so one repo full of images never pushes another repo's skipped files
+        // out of the PDF's capped list. Every other row keeps its order.
+        let (mut listed, unrecognized): (Vec<SkippedFile>, Vec<SkippedFile>) = self
+            .listed
+            .into_iter()
+            .partition(|f| f.reason != SkipReason::UnrecognizedType);
+        listed.extend(unrecognized);
+        (listed, self.beyond_cap_total)
     }
 }
 
@@ -5056,6 +5064,54 @@ mod tests {
     }
 
     // ── Item 31: "excluded by agreement" is a skip reason like the others ───────────────────
+
+    /// #855 review round 2: one repo's files of a type nothing recognizes come after every other
+    /// repo's skipped files, so the PDF's capped list never loses another repo's over-limit file
+    /// to a repo full of images.
+    #[test]
+    fn unrecognized_files_come_after_every_repos_other_skipped_files() {
+        let sizes: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        let skips = |oversize: Vec<String>, unrecognized: Vec<String>| RepoSkips {
+            oversize,
+            beyond_cap: Vec::new(),
+            not_text: Vec::new(),
+            excluded_by_agreement: Vec::new(),
+            long_line: Vec::new(),
+            generated: Vec::new(),
+            generated_unsearched: Vec::new(),
+            not_inspected_type: Vec::new(),
+            excluded_never_read: Vec::new(),
+            symlink: Vec::new(),
+            name_not_text: Vec::new(),
+            sizes: &sizes,
+            file_cap: 20_000,
+            unrecognized,
+            unrecognized_types: Vec::new(),
+        };
+        let mut list = SkippedFileList::default();
+        list.record_repo(
+            "acme/a",
+            skips(
+                vec!["data/a.json".to_string()],
+                vec!["img/1.png".to_string(), "img/2.png".to_string()],
+            ),
+        );
+        list.record_repo("acme/b", skips(vec!["data/b.json".to_string()], Vec::new()));
+        let (listed, _) = list.finish();
+        let order: Vec<(&str, &str)> = listed
+            .iter()
+            .map(|f| (f.repo.as_str(), f.path.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("acme/a", "data/a.json"),
+                ("acme/b", "data/b.json"),
+                ("acme/a", "img/1.png"),
+                ("acme/a", "img/2.png"),
+            ]
+        );
+    }
 
     #[test]
     fn a_file_excluded_by_agreement_is_recorded_named_counted_and_worded() {

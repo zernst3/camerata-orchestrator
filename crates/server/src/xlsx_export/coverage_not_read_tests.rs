@@ -1,6 +1,7 @@
 //! #855 golden: the workbook's Coverage sheet (Not checked) for a repo with a smart contract file,
 //! a file of a type nothing reads, a Kotlin file and a package.json naming ethers. The rows the
-//! change adds are pinned exactly: kind of gap, what, repo.
+//! change adds are pinned exactly: kind of gap, what, repo. "Rules applied" is not a gap: it is a
+//! row of Rules checked, and a clean run still says "Everything in scope was checked.".
 
 use std::collections::HashMap;
 
@@ -106,12 +107,6 @@ fn the_coverage_sheet_carries_both_groups_and_the_general_rules_lines() {
         rows,
         [
             [
-                v::GAP_RULES_APPLIED,
-                "Rules applied: Javascript, Universal.",
-                "",
-                REPO
-            ],
-            [
                 v::GAP_GENERAL_RULES_ONLY,
                 "Kotlin: read under the general rules only; no rules written for Kotlin yet.",
                 "",
@@ -162,4 +157,69 @@ fn the_coverage_sheet_carries_both_groups_and_the_general_rules_lines() {
         ),
         "{summary}"
     );
+}
+
+/// The rows of `sheet` whose first column is `first`.
+fn rows_starting(bytes: &[u8], sheet: &str, first: &str) -> Vec<Vec<String>> {
+    crate::release_gate::xlsx_sheet_grid(bytes, sheet)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.first().is_some_and(|c| c == first))
+        .collect()
+}
+
+fn workbook(report: crate::onboard::ScanReport) -> Vec<u8> {
+    super::build_workbook(
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
+        Some(crate::export_rules::test_support::bundled_rules()),
+        &crate::report_export::ReportOptions::default(),
+    )
+    .unwrap()
+}
+
+/// Review round 2: "Rules applied" is on the Rules checked sheet, one row per repo, and never on
+/// Not checked.
+#[test]
+fn rules_applied_is_a_row_of_rules_checked_not_a_gap() {
+    let bytes = workbook(report());
+    let applied = rows_starting(&bytes, v::RULES_CHECKED, v::GAP_RULES_APPLIED);
+    assert_eq!(applied.len(), 1, "{applied:?}");
+    assert_eq!(applied[0][1], REPO, "{applied:?}");
+    assert_eq!(applied[0][2], "Javascript, Universal.", "{applied:?}");
+    assert!(rows_starting(&bytes, v::NOT_CHECKED, v::GAP_RULES_APPLIED).is_empty());
+}
+
+/// Review round 2: a run with nothing left out still reads as clean. The workbook's Not checked
+/// sheet says "Everything in scope was checked.", the PDF data has no gap (so no "not reviewed"
+/// card), and the Rules applied line is still stated.
+#[test]
+fn a_clean_run_still_reads_everything_in_scope_was_checked() {
+    let mut report = super::tests::report_with(Vec::new(), vec!["SEC-NO-HARDCODED-SECRETS-1"]);
+    report.ledger.record_rule(
+        REPO,
+        "SEC-NO-HARDCODED-SECRETS-1",
+        RuleTier::Semantic,
+        true,
+        None,
+        3,
+        0,
+    );
+    let grid =
+        crate::release_gate::xlsx_sheet_grid(&workbook(report.clone()), v::NOT_CHECKED).unwrap();
+    assert!(
+        grid.iter().any(|r| r
+            .first()
+            .is_some_and(|c| c == "Everything in scope was checked.")),
+        "{grid:?}"
+    );
+    let pdf = crate::report_export::build_report_json(
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
+        Some(crate::export_rules::test_support::bundled_rules()),
+        &crate::report_export::ReportOptions::default(),
+    );
+    assert!(pdf.coverage_gaps.is_empty(), "{:?}", pdf.coverage_gaps);
+    assert_eq!(pdf.coverage_gaps.rules_applied.len(), 1);
+    assert!(pdf.coverage_gaps.rules_applied[0]
+        .text
+        .starts_with("Rules applied: "));
 }

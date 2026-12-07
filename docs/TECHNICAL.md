@@ -1951,7 +1951,7 @@ reminder to delete the exemption.
 
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
-Stack detection (`onboard/propose.rs`) adds two labels with no rule group. `CHAIN_CLIENT_LIBRARIES`
+Stack detection (`onboard/propose.rs`) adds two labels with no rules of their own. `CHAIN_CLIENT_LIBRARIES`
 is the one table of chain client libraries: each row pairs the dependency file names it is read
 from with the package and the name shown. `ethers`, `viem`, `web3`, `wagmi`, `@solana/web3.js`,
 `@solana/kit` and `@coral-xyz/anchor` count in `package.json` (a quoted key followed by a colon,
@@ -1965,14 +1965,17 @@ admitted files and from the dependency files opened for detection only (`go.mod`
 
 `general_rules_only_lines(stack)` derives the general rules line from the stack to domain map
 (`LANGUAGE_DOMAINS`, `FRAMEWORK_DOMAINS`), never from a list of stack names. A detected language or
-framework has a rule group of its own when its row names a domain outside the defaults
+framework has rules of its own when its row names a domain outside the defaults
 (`DEFAULT_LANGUAGE_DOMAINS`), the API surface, the always on domains and the cross framework
-domains (`ui`, `fullstack`); otherwise it gets "<Name>: read under the general rules only; no
+domains (`ui`, `fullstack`) that also has rules: a domain in `DOMAINS_AWAITING_FIRST_RULE` (today
+`ai-app`) does not count, so AI app gets the line until its first rule lands and the gate test
+drops the domain from that list. Shared groups such as `sql`, `iac` and `ci-cd` count; otherwise it gets "<Name>: read under the general rules only; no
 rules written for <Name> yet.". Build markers (`Go modules`, `.NET`) are not stacks and get no
 line. A label with no row at all gets the line too, and `GENERAL_RULES_ONLY_WORDING`, next to the
-detection, holds the two wording overrides: "Blockchain client (<libraries>): read under the
-general rules only; no blockchain rules yet." and "Anchor program: read under the general Rust
-rules only; smart contract checks are outside this inspection.". A repo whose every stack has a
+detection, holds the wording overrides: "Blockchain client (<libraries>): read under the
+general rules only; no blockchain rules yet.", "Anchor program: read under the general Rust
+rules only; smart contract checks are outside this inspection." and "AI app: read under the
+general rules only; no AI app rules yet.". A repo whose every stack has a
 group gets no line. The lines reach `camerata count` (`general_rules_only`, text `rules:` lines),
 the preflight wire (`RepoSizeWire::general_rules_only`) and the desktop's pre-start check
 (`OverLimitBlock::general_rules_only`, under "Read under the general rules only"), and Coverage
@@ -1982,6 +1985,15 @@ Coverage's "Rules applied" line per repo (`coverage_gaps::rules_applied`, filled
 sites because it needs the corpus) names the corpus domains of the rules that ran on the repo,
 through `category_display_label`. A repo where none ran says "Rules applied: none ran on this
 repository."; an export without the rule library says the line is not stated rather than guess.
+It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as a
+plain line above the "Coverage, not reviewed this scan" card (which it never opens), and the
+workbook writes it as a row of Rules checked (Area "Rules applied", the repo, the areas), never on
+Not checked, so a clean run keeps "Everything in scope was checked.". The three new
+`CoverageGapsJson` fields are skipped when empty, so an export with nothing to state keeps its
+shape. `SkippedFileList::finish` moves every `UnrecognizedType` row after every other repo's rows,
+so one repo's images never push another repo's skipped files out of the PDF's capped list. A
+tracked name that is not UTF-8 and of no recognized type is named under the name-not-text
+reason, never silent.
 
 ### `ai_audit.rs` — LLM architectural audit
 

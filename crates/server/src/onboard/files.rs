@@ -1516,6 +1516,10 @@ impl WalkSink {
                     self.admitted.sizes.insert(rel.clone(), len);
                     self.not_inspected.push(rel);
                 }
+            } else if name_only {
+                // A name that is not UTF-8 is never silent (#855 review round 2): named as not
+                // read for its name, like a listed type above.
+                self.names_not_text.push(rel);
             } else if let Some(len) = size {
                 *self.unclassified.entry(type_key(&rel)).or_insert(0) += 1;
                 // Named as well as tallied (#855): Coverage lists it as a type not recognized.
@@ -3898,6 +3902,22 @@ mod tests {
         }
     }
 
+    /// #855 review round 2: a tracked file whose name is not UTF-8 and whose type nothing
+    /// recognizes is named as not read for its name, never silent.
+    #[test]
+    fn a_bad_name_of_an_unrecognized_type_is_named_not_silent() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        repo_with_index_only_paths(root, &[b"notes_\xff.zzz"]);
+        let extracted = scan(root);
+        assert_eq!(extracted.names_not_text, ["notes_\\xFF.zzz"]);
+        assert!(
+            extracted.unrecognized.is_empty(),
+            "{:?}",
+            extracted.unrecognized
+        );
+    }
+
     #[test]
     fn two_bad_names_that_differ_in_one_byte_are_both_named_and_counted() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -3941,8 +3961,13 @@ mod tests {
         let extracted = read_local_repo_files(root, &scope).unwrap();
         assert_eq!(
             extracted.names_not_text,
-            ["Views/Index_\\xFF.cshtml", "src/legacy_\\xFF.py"],
-            "a bad name of a type not inspected yet is named too, as a good one is"
+            [
+                "Views/Index_\\xFF.cshtml",
+                "logo_\\xFF.png",
+                "src/legacy_\\xFF.py"
+            ],
+            "a bad name of a type not inspected yet is named too, as a good one is; so is one of \
+             a type nothing recognizes (#855), as a good one is"
         );
         assert_eq!(
             extracted.excluded_by_agreement,

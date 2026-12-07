@@ -355,13 +355,17 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    and Coverage says so on its general rules line (below).
 
    **Read under the general rules only.** Each language or framework the scan detects that has no
-   rule group of its own gets one line, in the pre-start check, in `camerata count` and in the
+   rules of its own gets one line, in the pre-start check, in `camerata count` and in the
    package's Coverage section: "Kotlin: read under the general rules only; no rules written for
    Kotlin yet." The files are read and billed like any other; the line says which rules they were
    held to. A Blockchain client reads "Blockchain client (ethers): read under the general rules
    only; no blockchain rules yet." and an Anchor program reads "Anchor program: read under the
-   general Rust rules only; smart contract checks are outside this inspection." Coverage also
-   names, per repo, the rule groups that ran on it ("Rules applied: Javascript, Universal.").
+   general Rust rules only; smart contract checks are outside this inspection." A stack whose own
+   rules have not been written yet counts the same way: an **AI app** reads "AI app: read under the
+   general rules only; no AI app rules yet." until the first AI rule lands. Coverage also names,
+   per repo, the areas whose rules ran on it ("Rules applied: Javascript, Universal."): a plain
+   Coverage line in the PDF and a row of the workbook's Rules checked sheet. It is not a gap, so a
+   run with nothing left out still says "Everything in scope was checked."
 
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
    not check out or select a branch for the operator. Switch branches first if the operator wants a different branch

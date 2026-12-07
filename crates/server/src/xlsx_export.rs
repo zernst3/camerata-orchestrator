@@ -2602,7 +2602,13 @@ pub fn build_workbook_with_counts(
                 report.repos.len() > 1,
             ),
         ),
-        sheets::rules_checked_table(&coverage_rows, &rules_applied_rows, &lay, corpus),
+        sheets::rules_checked_table(
+            &coverage_rows,
+            &rules_applied_rows,
+            &gaps.rules_applied,
+            &lay,
+            corpus,
+        ),
     ];
     if let Some(patterns) = &patterns_json {
         tables.push(sheets::patterns_table(patterns));
