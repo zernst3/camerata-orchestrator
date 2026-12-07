@@ -4421,3 +4421,4 @@ async fn the_first_judging_recheck_pins_the_rule_fit_model_on_an_older_run() {
 
 mod complete_run;
 mod dep_scope;
+mod lock_order;
