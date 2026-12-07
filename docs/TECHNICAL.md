@@ -3757,10 +3757,15 @@ not. Findings are matched by `finding_match_key`: repo, path and the content
 fingerprint baselines use (rule id plus whitespace-collapsed snippet), so a
 finding quoted at a neighbouring line still matches; repeats are matched one
 for one. Findings the fingerprint pass leaves unmatched get a second pass by
-site: the same repo, path and rule id with lines within the semantic merge
-window (5 lines). These are counted as "matched by site", separately from the
-fingerprint count, because the model quoted the same defect on a nearby line
-with a different snippet. The `convention` tier holds the convention-observed,
+site: the same repo, path and rule id with lines within
+`repeatability::RUN_MATCH_WINDOW` (5 lines, the same number as the in-run
+semantic merge window). These are counted as "matched by site", separately
+from the fingerprint count, because the model quoted the same defect on a
+nearby line with a different snippet. This pairing (`repeatability::pair_runs`)
+is the one rule for "the same problem in two runs": the review tree's moved
+sites (`review_tree::match_runs`) and the agent finder's `--compare-with` note
+are built on it, so no two comparisons of the same pair of runs disagree.
+The `convention` tier holds the convention-observed,
 no-convention and not-assessed rows: they carry no calibration confidence but
 cite model-chosen evidence, so they are not part of the control. The
 `deterministic` tier is the control: the content-rule floor plus the native
@@ -5351,6 +5356,19 @@ Operator side only. None of these is in any export.
 the findings of every `*.cache.json` (the other finder's scan cache), and matches the two runs'
 problems. A folder that does not exist or holds nothing is an error: a comparison with nothing is
 never silent (`crates/cli/src/inspect_cmd/finder.rs`, `agent_finder/run_diff.rs`).
+
+The note does not match problems itself: `run_diff::diff_runs` takes its pairs from the shared
+pairing, `review_tree::match_runs` (the same fingerprint of rule and quoted code at any distance,
+else the same rule within `repeatability::RUN_MATCH_WINDOW` lines; see "Repeatability: measuring
+run-to-run drift"), and only words them. Because the fingerprint pairs at any distance, two
+different problems under one rule in one file that quote the same short code (a bare brace) are
+one problem to the note, as they are to the review tree and to `camerata repeatability`. Each
+pair counts as in both runs and is listed as rated differently when its severities differ; every
+row in no pair is listed under the run that has it. Before #534 the note had its own matcher (3
+lines, or the same quote of 8 or more characters), so it could disagree with the review tree about
+the same two runs. Two results changed with the shared pairing: an empty quote under one rule in
+one file now pairs at any distance, and quotes that differ only in whitespace now count as the same
+quote (the fingerprint collapses whitespace; the old matcher compared trimmed text exactly).
 
 ### Refusals before any spend
 
