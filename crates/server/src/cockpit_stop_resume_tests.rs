@@ -31,13 +31,13 @@ const JOINTS_USD: f64 = 0.5;
 /// call). While `credit_out_for` names a folder, a run of that folder's piece fails the way the
 /// provider refuses an account with no credit, before anything is paid.
 #[derive(Clone, Default)]
-struct StandIn {
+pub(crate) struct StandIn {
     seen: Arc<Mutex<Vec<String>>>,
     credit_out_for: Arc<Mutex<Option<String>>>,
 }
 
 impl StandIn {
-    fn seen(&self) -> Vec<String> {
+    pub(crate) fn seen(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
     }
 
@@ -157,12 +157,12 @@ impl PieceAgent for StandIn {
 }
 
 /// An app inspection of the synthetic repository on the agent finder, ready to be started.
-struct Rig {
+pub(crate) struct Rig {
     _root: tempfile::TempDir,
     _guards: Vec<camerata_test_env::EnvGuard>,
-    state: AppState,
-    project_id: String,
-    agent: StandIn,
+    pub(crate) state: AppState,
+    pub(crate) project_id: String,
+    pub(crate) agent: StandIn,
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
@@ -194,7 +194,7 @@ fn stage_repo(dest: &std::path::Path) {
     git(dest, &["commit", "-q", "-m", "fixture"]);
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
     let state_dir = root.path().join("state");
@@ -265,7 +265,7 @@ fn rig() -> Rig {
     }
 }
 
-fn request(max_cost_usd: Option<f64>) -> AuditReq {
+pub(crate) fn request(max_cost_usd: Option<f64>) -> AuditReq {
     serde_json::from_value(serde_json::json!({
         "repos": ["acme/three"],
         "rules": [{
@@ -347,7 +347,7 @@ impl Rig {
 /// Run `fut` on a runtime whose worker threads have a large stack: the job runs the whole
 /// pipeline on a worker as one deep chain of futures, and a 2 MiB worker stack overflows in a
 /// debug build (the command line's agent finder tests run on a big stack for the same reason).
-fn on_big_stacks<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
+pub(crate) fn on_big_stacks<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
         .spawn(move || {

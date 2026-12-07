@@ -128,6 +128,59 @@ pub async fn gather_scan_facts(
     out
 }
 
+/// The cost checkpoint's pre-flight plan for a new run: THE one producer (#635). `camerata
+/// inspect`, `--plan-only` and the app's scan job all build the plan a new run projects from here,
+/// from the run's own controls and the facts its pre-flight priced, so a run started from the app
+/// pauses where the same run started from the command line would.
+///
+/// `Ok(None)` when the run has no plan to project from: its finder is the engine's (only the agent
+/// finder's pieces are priced) or no piece is planned. `Err` names a repository that could not be
+/// read: its pieces would be missing from the projection, so the run must not start.
+pub fn checkpoint_plan_for_run(
+    controls: &crate::cost_cap::RunControls,
+    facts: &[RepoScanFacts],
+) -> Result<Option<crate::cost_checkpoint::CheckpointPlan>, String> {
+    if controls.finder != crate::ai_audit::agent_finder::FinderChoice::Agent {
+        return Ok(None);
+    }
+    if let Some(bad) = facts.iter().find(|f| f.read_error.is_some()) {
+        return Err(format!(
+            "{} could not be read ({})",
+            bad.repo,
+            bad.read_error.as_deref().unwrap_or("unknown error")
+        ));
+    }
+    Ok(wording::agent_finder_checkpoint_plan(
+        facts,
+        controls.finder_force_pieces,
+        &crate::ai_audit::agent_finder::finder_model_for(controls),
+    ))
+}
+
+/// [`checkpoint_plan_for_run`] for a new run started from the app, which has not gathered its
+/// pre-flight facts: they are gathered here the way the command line gathers them
+/// ([`gather_scan_facts`] over the run's sources, rules and exclusion list), and only for the agent
+/// finder, the one finder with a plan. `Err` is the sentence the job fails with: the run does not
+/// start, so it never runs without the plan the command line's run would have.
+pub async fn new_run_checkpoint_plan(
+    controls: &crate::cost_cap::RunControls,
+    sources: &[(String, std::path::PathBuf)],
+    selected: &[SelectedRule],
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> Result<Option<crate::cost_checkpoint::CheckpointPlan>, String> {
+    if controls.finder != crate::ai_audit::agent_finder::FinderChoice::Agent {
+        return Ok(None);
+    }
+    let facts = gather_scan_facts(sources, selected, corpus, &controls.scope).await;
+    checkpoint_plan_for_run(controls, &facts).map_err(|why| {
+        format!(
+            "This inspection did not start: the plan its cost checkpoint projects from could not \
+             be built, because {why}. Nothing was saved and no model was called. Check that the \
+             repository's local folder is there and can be read, then start again."
+        )
+    })
+}
+
 /// The facts of a repo that could not be read: nothing counted, the reason kept.
 fn unreadable(spec: &str, why: &str) -> RepoScanFacts {
     RepoScanFacts {

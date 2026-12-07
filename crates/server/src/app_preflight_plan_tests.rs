@@ -1,0 +1,227 @@
+//! #635: a fresh inspection started from the app runs under the cost checkpoint's pre-flight plan,
+//! the same plan the command line sets on a new run, built by the same function.
+//!
+//! The inspection goes through `POST /api/onboard/audit/start`, as the scan screen's Start sends
+//! it, on the synthetic three-piece repository of [`crate::cockpit_stop_resume_tests`]. Its finder
+//! runs on that module's scripted stand-in agent, built by a test factory that also reads the
+//! run's own shared meter, so the test sees the plan the run's projection actually uses. The fake
+//! `claude` plays the stages after the finder. No live or paid model call.
+
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{header, Request};
+use tower::ServiceExt;
+
+use super::*;
+use crate::ai_audit::agent_finder::run::{with_agent_factory_override, AgentFactoryOverride};
+use crate::ai_audit::agent_finder::PieceAgent;
+use crate::ai_audit::UsageMeter;
+use crate::cockpit_resume_tests::{body_json, finished};
+use crate::cockpit_stop_resume_tests::{on_big_stacks, request, rig};
+use crate::cost_checkpoint::CheckpointPlan;
+
+/// What the run's meter carried when the finder started: the plan, and the two controls the plan
+/// is built from (the forced piece count and the finder model).
+#[derive(Debug, Clone)]
+struct Seen {
+    plan: Option<CheckpointPlan>,
+    force_pieces: Option<usize>,
+    finder_model: String,
+}
+
+/// A fresh start from the app: the run's projection starts from the pre-flight plan of its three
+/// pieces, equal to the plan the command line's producer builds from the same repository and
+/// controls. Before #635 the app's run carried no plan, so a projection before the first piece
+/// priced nothing.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan() {
+    on_big_stacks(async {
+        if !camerata_test_env::python3_on_path_for(
+            "a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+        let slot = seen.clone();
+        let agent = rig.agent.clone();
+        let factory: AgentFactoryOverride = Arc::new(move |meter: Arc<UsageMeter>| {
+            let controls = meter.controls();
+            slot.lock().unwrap().push(Seen {
+                plan: controls.checkpoint.plan.clone(),
+                force_pieces: controls.finder_force_pieces,
+                finder_model: crate::ai_audit::agent_finder::finder_model_for(controls),
+            });
+            Arc::new(agent.clone()) as Arc<dyn PieceAgent>
+        });
+
+        let resp = with_agent_factory_override(
+            factory,
+            crate::router(rig.state.clone()).oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/onboard/audit/start")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_string(&request(Some(100.0))).unwrap(),
+                    ))
+                    .unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_json(resp).await;
+        let job_id = body["job_id"].as_str().expect("a job id").to_string();
+        let job = finished(&rig.state, &job_id).await;
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        assert_eq!(
+            rig.agent.seen(),
+            vec!["alpha", "beta", "gamma", "joints"],
+            "the whole inspection ran"
+        );
+
+        let seen = seen.lock().unwrap().clone();
+        let first = seen.first().expect("the run's finder started");
+
+        // The command line's producer, on the facts the command line gathers for the same
+        // repository, rules and controls.
+        let repo = rig
+            .state
+            .settings
+            .repo_path("acme/three")
+            .expect("the rig sets the folder");
+        let sources = vec![("acme/three".to_string(), std::path::PathBuf::from(repo))];
+        let selected = vec![crate::onboard::SelectedRule {
+            id: "unchecked-input".to_string(),
+            directive: "Every input must be checked before it is used.".to_string(),
+            repos: Vec::new(),
+        }];
+        let facts = crate::preflight::gather_scan_facts(
+            &sources,
+            &selected,
+            None,
+            &crate::onboard::scope::ScanScope::default(),
+        )
+        .await;
+        let expected = crate::preflight::wording::agent_finder_checkpoint_plan(
+            &facts,
+            first.force_pieces,
+            &first.finder_model,
+        )
+        .expect("three pieces are planned");
+        assert_eq!(expected.pieces, 3, "{expected:?}");
+
+        for s in &seen {
+            let plan = s
+                .plan
+                .as_ref()
+                .expect("the app's run carries the pre-flight checkpoint plan");
+            assert_eq!(plan, &expected, "the app's plan is the command line's");
+        }
+    });
+}
+
+/// Two made-up repositories of a few hundred lines each, in a folder of their own.
+fn two_repos() -> (tempfile::TempDir, Vec<(String, std::path::PathBuf)>) {
+    let root = tempfile::tempdir().unwrap();
+    let mut sources = Vec::new();
+    for (name, units) in [
+        ("acme/api", ["routes", "store"]),
+        ("acme/web", ["pages", "forms"]),
+    ] {
+        let dir = root.path().join(name.replace('/', "-"));
+        for unit in units {
+            let folder = dir.join(unit);
+            std::fs::create_dir_all(&folder).unwrap();
+            let text: String = (1..=300)
+                .map(|i| format!("pub fn {unit}_item_{i:04}() -> u64 {{ {i} * 3 + 1 }}\n"))
+                .collect();
+            std::fs::write(folder.join("lib.rs"), text).unwrap();
+        }
+        sources.push((name.to_string(), dir));
+    }
+    (root, sources)
+}
+
+fn agent_controls(force_pieces: Option<usize>) -> crate::cost_cap::RunControls {
+    crate::cost_cap::RunControls {
+        finder: crate::ai_audit::agent_finder::FinderChoice::Agent,
+        finder_force_pieces: force_pieces,
+        max_cost_usd: Some(25.0),
+        ..crate::cost_cap::RunControls::default()
+    }
+}
+
+fn rules() -> Vec<crate::onboard::SelectedRule> {
+    vec![crate::onboard::SelectedRule {
+        id: "unchecked-input".to_string(),
+        directive: "Every input must be checked before it is used.".to_string(),
+        repos: Vec::new(),
+    }]
+}
+
+/// The command line and the app build one plan for the same inputs: the app's fresh start
+/// (`new_run_checkpoint_plan`, which gathers its own facts) and the command line's
+/// (`checkpoint_plan_for_run` on the facts `camerata inspect` gathers) agree for every repository
+/// and every forced piece count, with the forced count honoured.
+#[tokio::test]
+async fn the_command_line_and_the_app_build_one_plan_for_the_same_inputs() {
+    let (_root, sources) = two_repos();
+    let selected = rules();
+    let mut pieces = Vec::new();
+    for force_pieces in [None, Some(2)] {
+        let controls = agent_controls(force_pieces);
+        let app = crate::preflight::new_run_checkpoint_plan(&controls, &sources, &selected, None)
+            .await
+            .expect("both repositories can be read");
+        let facts =
+            crate::preflight::gather_scan_facts(&sources, &selected, None, &controls.scope).await;
+        let cli = crate::preflight::checkpoint_plan_for_run(&controls, &facts)
+            .expect("both repositories can be read");
+        let app = app.expect("the agent finder plans its pieces");
+        assert_eq!(Some(&app), cli.as_ref(), "force_pieces {force_pieces:?}");
+        assert!(app.per_piece_usd > 0.0, "{app:?}");
+        if let Some(n) = force_pieces {
+            assert_eq!(app.pieces, 2 * n, "{app:?}");
+        }
+        pieces.push(app.pieces);
+    }
+    assert_ne!(
+        pieces[0], pieces[1],
+        "the forced piece count reaches the plan"
+    );
+    // The engine finder has no plan on either path, and the app reads nothing for one.
+    let engine = crate::cost_cap::RunControls {
+        finder: crate::ai_audit::agent_finder::FinderChoice::Engine,
+        ..agent_controls(None)
+    };
+    let gone = vec![("acme/gone".to_string(), _root.path().join("not-here"))];
+    assert_eq!(
+        crate::preflight::new_run_checkpoint_plan(&engine, &gone, &selected, None).await,
+        Ok(None)
+    );
+}
+
+/// Fail closed: a fresh app run whose plan cannot be built (a repository folder that is gone by
+/// the time the job reads it) does not start, with a sentence that names the repository and why.
+/// The command line's producer refuses the same input.
+#[tokio::test]
+async fn a_plan_that_cannot_be_built_refuses_the_start() {
+    let (root, mut sources) = two_repos();
+    sources.push(("acme/gone".to_string(), root.path().join("not-here")));
+    let selected = rules();
+    let controls = agent_controls(None);
+    let why = crate::preflight::new_run_checkpoint_plan(&controls, &sources, &selected, None)
+        .await
+        .expect_err("a repository that cannot be read refuses the start");
+    assert!(why.starts_with("This inspection did not start: "), "{why}");
+    assert!(why.contains("acme/gone could not be read"), "{why}");
+    assert!(why.contains("no model was called"), "{why}");
+    assert!(!why.contains('\u{2014}'), "{why}");
+    let facts =
+        crate::preflight::gather_scan_facts(&sources, &selected, None, &controls.scope).await;
+    assert!(crate::preflight::checkpoint_plan_for_run(&controls, &facts).is_err());
+}
