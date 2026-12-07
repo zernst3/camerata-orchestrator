@@ -104,7 +104,9 @@ fn golden_block(id: &str) -> String {
         .find(&format!("\n## {id}: "))
         .unwrap_or_else(|| panic!("{id} is in the golden text"));
     let rest = &rules[start + 1..];
-    let end = rest.find("\n## ").map_or(rest.len(), |at| at + 1);
+    // Each block starts with its own blank line, so the next block's "\n## " begins with the
+    // separator: the block ends just before it.
+    let end = rest.find("\n## ").unwrap_or(rest.len());
     rest[..end].to_string()
 }
 

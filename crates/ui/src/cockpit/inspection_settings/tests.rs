@@ -174,8 +174,8 @@ fn the_words_are_the_new_ones_and_the_old_labels_are_gone() {
 #[test]
 fn the_hidden_rows_show_marked_as_not_used_after_the_reveal() {
     let html = page("hidden-rows-shown");
-    // Ten rows: the Chat model row (#454) joined the nine.
-    assert_eq!(row_order(&html).len(), 10, "{html}");
+    // Eleven rows: the Chat model row (#454) joined the nine, and the Rule index row (#787).
+    assert_eq!(row_order(&html).len(), 11, "{html}");
     assert!(html.contains("not used by the Agent finder"), "{html}");
     assert!(
         !html.contains("Show the 2 rows"),
