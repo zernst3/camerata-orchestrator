@@ -6138,7 +6138,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
-| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean] [--force]` | Write a demo review project into a data directory through the server's own stores. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
+| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A cut-off last line or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
@@ -10209,7 +10209,17 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   rehearsal's recorded judgments (the shared kit above) and makes no model call. Its provider
   clients find the harness's own refusing proxy and no provider key, so a call that went around the
   seams fails `assert_no_model_calls` instead of being refused unseen. A story adds its
-  own seed and screen from its own test file; `docs/UI_TESTING.md` (Tier 4) says how. A watchdog
+  own seed and screen from its own test file; `docs/UI_TESTING.md` (Tier 4) says how. The Agent Pack's
+  lane (#773) has its own test binary (`crates/ui/tests/clickthrough_pack.rs`) on the same harness
+  and the same whole-app mount (no second mount: the pack's route is its nav tab). Its seed,
+  `Seed::Pack`, is `camerata seed-review --variant pack` (`crates/server/src/seed/pack.rs`): the
+  made-up client project Acme on a client engagement, its one repository `acme/agent-pack-sample`
+  as a real git clone holding the files a coding tool reads beside the inspected code and one
+  sealed, released inspection of it, the same bytes every time apart from the moments the server
+  stamps its own writes. Its hook (`stack.pack_sample()`) commits a client's edit to the clone and
+  re-runs the token-free check at the new commit: a deterministic-only re-inspection through the
+  server's own start route, which is where the pack's check runs (#554). A client inspection
+  refuses to start on a build with uncommitted changes, so the hook needs a committed build. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described

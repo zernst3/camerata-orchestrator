@@ -244,6 +244,39 @@ change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked ex
   view shares. `full_app.rs` holds the screens of every tab the cockpit has today, with their reads.
   `open_screen` opens a screen that is not showing: a tab that is already open reads nothing again.
 
+**A lane with its own test binary: the Agent Pack (#773).** The pack's tests live in
+`crates/ui/tests/clickthrough_pack.rs` (target `clickthrough_pack`), which links the same harness
+(`support.rs`, `app_server.rs`, the rehearsal kit) and none of the other lanes' tests, so the
+pack's stories add their files there and never edit `clickthrough.rs`. `scripts/clickthrough.sh`
+runs every `clickthrough*` binary. There is no second mount: the pack is served by the whole-app
+mount, and its route is the real nav tab once the cockpit has it (#765).
+
+- **`Seed::Pack`** (`clickthrough/pack.rs`) is `camerata seed-review --variant pack`: the made-up
+  client project **Acme** on a client engagement (API backend), its one repository
+  `acme/agent-pack-sample` linked to a real git clone under the data folder and one sealed
+  inspection of it with every held row released. Beside the code the findings point at, the clone
+  holds the files a coding tool reads that a client typically has: `AGENTS.md`, a
+  `.claude/settings.json` with one allow entry of the client's own, a pull request template and
+  `CODEOWNERS` (`crates/server/src/seed/pack.rs`). It is deterministic: the commit carries a fixed
+  identity and date, so two seeds give the same commit id, the same project and inspection ids and
+  the same stores (only the moments the server stamps a write whose route takes no time differ: a
+  merge, an Engine Check verdict, a decision the fixture gives no time).
+- **The hook** is `stack.pack_sample()`: `commit_client_edit(files, message)` commits an edit as the
+  client would (`Some(text)` writes a file, `None` removes it; the date depends only on the number
+  of commits, so the same edits give the same ids), `check_at_head()` runs the token-free
+  re-inspection at the current commit through the server's own start route (the deterministic
+  checks only, so no model can be asked) and returns the inspection it recorded; `advance` does
+  both. Each re-inspection is where the pack's check runs (#554), so the hook re-runs it with no
+  change once the check exists. A client inspection refuses to start on a build with uncommitted
+  changes, so commit before running a test that calls the hook.
+
+  ```rust
+  let stack = Stack::open_app(Seed::Pack);
+  let sample = stack.pack_sample();
+  let checked = sample.advance(&[("CODEOWNERS", None)], "The client removes CODEOWNERS");
+  assert_eq!(checked.sha, sample.head());
+  ```
+
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
 its own process group kills them if the test process itself is killed before its drop can run (a
