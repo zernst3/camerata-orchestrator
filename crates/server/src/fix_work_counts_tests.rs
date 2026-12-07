@@ -1555,3 +1555,296 @@ fn each_finding_carries_its_printed_row_id_and_never_the_raw_key() {
     assert!(!text.contains("src/cart.ts"), "{text}");
     assert!(!text.contains("SYN-cart"), "{text}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Review round 2 (PR 843): `check` covers each of the nine states, each per-Fix row, the fixed
+// marks and the severity tiers, not only the totals.
+
+#[test]
+fn check_catches_a_change_to_any_state_row_mark_or_tier() {
+    let (findings, fixes, decisions) = acme_shop();
+    let good = run(&findings, &fixes, &decisions).unwrap();
+    assert_eq!(good.check(), Ok(()), "anti-vacuity");
+    // acme-shop: per_fix[0] is fx01 (To do, cart-a critical and cart-b high), per_finding[0] is
+    // cart-a under fx01 and per_finding[9] is csrf under fx08 (Verified, fixed).
+    type Tamper = fn(&mut FixWorkCounts);
+    let cases: [(Tamper, &str); 12] = [
+        (
+            |c| {
+                c.findings.to_do += 1;
+                c.findings.building -= 1;
+            },
+            "a finding moved from Building to To do",
+        ),
+        (
+            |c| {
+                c.fixes.to_do += 1;
+                c.fixes.building -= 1;
+            },
+            "a Fix moved from Building to To do on the strip",
+        ),
+        (
+            |c| c.per_fix[0].state = WorkState::Verified,
+            "a Fix row's state",
+        ),
+        (
+            |c| c.per_fix[0].counts_as_fixed = true,
+            "a To do Fix row marked as counting as fixed",
+        ),
+        (
+            |c| {
+                let delivered_not_verified = c
+                    .per_fix
+                    .iter_mut()
+                    .find(|r| r.state == WorkState::Delivered && !r.counts_as_fixed)
+                    .unwrap();
+                delivered_not_verified.counts_as_fixed = true;
+            },
+            "a Delivered not verified Fix row marked as counting as fixed",
+        ),
+        (
+            |c| {
+                c.per_fix[0].by_severity.critical -= 1;
+                c.per_fix[0].by_severity.low += 1;
+            },
+            "a Fix row's severities",
+        ),
+        (
+            |c| c.per_fix[0].held = 0,
+            "a Fix row holding fewer than it counts",
+        ),
+        (
+            |c| c.per_finding[0].severity = "low",
+            "a finding's severity tier",
+        ),
+        (
+            |c| {
+                if let FindingOutcome::InFix { fixed, .. } = &mut c.per_finding[0].outcome {
+                    *fixed = true;
+                }
+                if let FindingOutcome::InFix { fixed, .. } = &mut c.per_finding[9].outcome {
+                    *fixed = false;
+                }
+            },
+            "a To do finding marked fixed, a Verified one unmarked",
+        ),
+        (
+            |c| {
+                if let FindingOutcome::InFix { state, .. } = &mut c.per_finding[0].outcome {
+                    *state = WorkState::Building;
+                }
+                if let FindingOutcome::InFix { state, .. } = &mut c.per_finding[5].outcome {
+                    *state = WorkState::ToDo;
+                }
+            },
+            "two findings' states swapped against their Fix rows",
+        ),
+        (
+            |c| {
+                if let FindingOutcome::InFix { fix, .. } = &mut c.per_finding[0].outcome {
+                    *fix = FixId::new("fx99");
+                }
+            },
+            "a finding under a Fix with no row",
+        ),
+        (
+            |c| {
+                c.findings.delivered_not_verified -= 1;
+                c.fixes.delivered_not_verified -= 1;
+            },
+            "Delivered not verified undercounted",
+        ),
+    ];
+    let mut passed: Vec<&str> = Vec::new();
+    for (tamper, what) in cases {
+        let mut bad = good.clone();
+        tamper(&mut bad);
+        if bad.check().is_ok() {
+            passed.push(what);
+        }
+    }
+    assert!(
+        passed.is_empty(),
+        "check passed these tampered counts: {passed:#?}"
+    );
+}
+
+#[test]
+fn a_sealed_accepted_finding_also_accepted_at_fix_time_counts_once_at_fix_time() {
+    let findings = [sealed("legacy-md5", "low", PlaceClass::AcceptedRisk)];
+    let c = run(
+        &findings,
+        &[],
+        &[decide(
+            "legacy-md5",
+            DecisionOutcome::AcceptedByClient,
+            Some("Dana, Acme security lead"),
+        )],
+    )
+    .unwrap();
+    assert_eq!(
+        c.accepted,
+        DecisionTally {
+            total: 1,
+            in_sealed_inspection: 0,
+            at_fix_time: 1,
+        }
+    );
+    assert_eq!(
+        c.per_finding[0].outcome,
+        FindingOutcome::Accepted {
+            decided_by: DecidedBy::AtFixTime {
+                client_person: Some("Dana, Acme security lead".to_string()),
+            },
+        }
+    );
+    assert!(c.adds_up());
+}
+
+#[test]
+fn fix_it_on_a_held_finding_that_needs_no_decision_is_refused() {
+    for class in [
+        FOR_ACTION,
+        PlaceClass::AcceptedRisk,
+        PlaceClass::InformationOnly,
+    ] {
+        let findings = [sealed("cart", "high", class)];
+        let err = run(
+            &findings,
+            &[fix("fx01", &["cart"], FixState::ToDo)],
+            &[decide("cart", DecisionOutcome::FixIt, None)],
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            CountsError::ChosenToFixWithoutDecision {
+                finding: key("cart"),
+            },
+            "{class:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            blocked(&format!(
+                "Finding {} was chosen to fix, but the sealed inspection does not list it as \
+                 needing a decision.",
+                key("cart").printed_id()
+            )),
+            "{class:?}"
+        );
+    }
+}
+
+#[test]
+fn the_not_verified_lines_use_the_ruled_words() {
+    let (findings, fixes, decisions) = acme_shop();
+    let c = run(&findings, &fixes, &decisions).unwrap();
+    assert_eq!(
+        c.fixes.not_verified_lines(),
+        vec![
+            "1 delivered, not verified yet".to_string(),
+            "1 merged, not verified yet".to_string(),
+        ]
+    );
+    let none = StateCounts {
+        delivered: 3,
+        merged: 2,
+        ..StateCounts::default()
+    };
+    assert!(none.not_verified_lines().is_empty());
+    let only_merged = StateCounts {
+        merged: 4,
+        merged_not_verified: 2,
+        ..StateCounts::default()
+    };
+    assert_eq!(
+        only_merged.not_verified_lines(),
+        vec![format!("2 {MERGED_NOT_VERIFIED}")]
+    );
+    assert_eq!(DELIVERED_NOT_VERIFIED, "delivered, not verified yet");
+    assert_eq!(MERGED_NOT_VERIFIED, "merged, not verified yet");
+}
+
+#[test]
+fn every_work_state_is_listed_once_with_its_strip_word() {
+    let words: Vec<&str> = WorkState::ALL.iter().map(|s| s.label()).collect();
+    assert_eq!(
+        words,
+        [
+            "To do",
+            "Building",
+            "Awaiting approval",
+            "Verified",
+            "Delivered",
+            "Merged",
+            "Not requested",
+            "Could not verify",
+            "Still open",
+        ]
+    );
+    let strip = StateCounts::default().strip();
+    for (i, (word, _)) in strip.iter().enumerate() {
+        assert_eq!(*word, WorkState::ALL[i].label());
+    }
+}
+
+#[test]
+fn each_new_check_names_what_is_off() {
+    let (findings, fixes, decisions) = acme_shop();
+    let good = run(&findings, &fixes, &decisions).unwrap();
+
+    let mut bad = good.clone();
+    bad.fixes.to_do += 1;
+    bad.fixes.building -= 1;
+    let err = bad.check().unwrap_err();
+    assert_eq!(
+        err,
+        CountsError::StateDoesNotAddUp {
+            of: "Fixes",
+            state: WorkState::ToDo,
+            counted: 4,
+            expected: 5,
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        blocked("The counted Fixes in To do come to 4, not 5.")
+    );
+
+    let mut bad = good.clone();
+    bad.per_fix[0].held = 0;
+    let err = bad.check().unwrap_err();
+    assert_eq!(
+        err,
+        CountsError::FixRowWrong {
+            fix: FixId::new("fx01"),
+            what: "it holds fewer findings than are counted under it",
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        blocked("The row of Fix fx01 is wrong: it holds fewer findings than are counted under it.")
+    );
+
+    let mut bad = good.clone();
+    if let FindingOutcome::InFix { fixed, .. } = &mut bad.per_finding[0].outcome {
+        *fixed = true;
+    }
+    if let FindingOutcome::InFix { fixed, .. } = &mut bad.per_finding[9].outcome {
+        *fixed = false;
+    }
+    let err = bad.check().unwrap_err();
+    assert_eq!(
+        err,
+        CountsError::FindingWrong {
+            finding: key("cart-a"),
+            what: "it is marked fixed under a Fix that does not count as fixed",
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        blocked(&format!(
+            "Finding {} is wrong: it is marked fixed under a Fix that does not count as fixed.",
+            key("cart-a").printed_id()
+        ))
+    );
+}

@@ -70,7 +70,8 @@
 //! out at Fix time would be counted twice: each is an error naming the finding and both places.
 //! So the caller passes each Fix with the findings it holds NOW: a finding the owner accepted or
 //! ruled out at Fix time (#403) leaves every Fix's list. A "Fix it" choice on a finding no Fix
-//! holds, and a finding the sealed package does not have, are errors naming the finding. A
+//! holds, a "Fix it" choice on a finding the sealed inspection does not list as needing a
+//! decision and a finding the sealed package does not have are errors naming the finding. A
 //! finding for action in no Fix and with no decision would be counted nowhere, so it is an error
 //! naming the finding: a finding for action is in the package's Fix plan, so the engagement must
 //! hold it (an excluded Fix still holds it, as Not requested).
@@ -98,18 +99,32 @@
 //! Delivered and Merged keep a separate not-verified count (`delivered_not_verified`,
 //! `merged_not_verified`), and every screen that prints Delivered or Merged prints it as
 //! `<n> delivered, not verified yet` (or `<n> merged, not verified yet`) (#399, #413; ruled by
-//! the PO on #412).
+//! the PO on #412). The words come from one place: [`StateCounts::not_verified_lines`], built
+//! on [`DELIVERED_NOT_VERIFIED`] and [`MERGED_NOT_VERIFIED`].
 //!
 //! # The identity
 //!
 //! For findings: the nine states plus accepted, ruled out and not attempted equal the sealed
-//! `problems.total`. For Fixes: the nine states equal the number of Fixes. Every sub-count adds
-//! up to its total and agrees with the per-finding and per-Fix lists, and no not-verified part is
-//! larger than its state ([`FixWorkCounts::check`]). These hold by construction once the input
-//! is accepted, and are checked again before the counts are returned, in every build: a broken
-//! part returns [`CountsError::DoesNotAddUp`] or [`CountsError::MoreThanItsWhole`]. Every
-//! refusal starts with "Counts do not add up. Export is blocked." and names the finding (or the
-//! Fix or the count), and nothing is counted.
+//! `problems.total`. For Fixes: the nine states equal the number of Fixes. [`FixWorkCounts::check`]
+//! checks every part against the per-finding and per-Fix lists:
+//!
+//! - every total and sub-count (accepted, ruled out, not attempted, findings fixed);
+//! - each of the nine states, over findings and over Fixes, one by one;
+//! - each per-Fix row: its state, whether it counts as fixed (only Verified, Delivered or Merged
+//!   can; Verified always does), its finding count, its severities and that it holds at least
+//!   the findings counted under it;
+//! - each finding counted under a Fix: that the Fix has a row, that the finding's state is the
+//!   Fix's state and that it is marked fixed only under a Fix that counts as fixed;
+//! - the severity tiers of the findings against the sealed tiers;
+//! - the not-verified parts: Delivered and Merged exactly, Approved not verified no larger than
+//!   Could not verify.
+//!
+//! These hold by construction once the input is accepted, and are checked again before the
+//! counts are returned, in every build: a broken part returns an error
+//! ([`CountsError::DoesNotAddUp`], [`CountsError::StateDoesNotAddUp`],
+//! [`CountsError::MoreThanItsWhole`], [`CountsError::FixRowWrong`] or
+//! [`CountsError::FindingWrong`]). Every refusal starts with "Counts do not add up. Export is
+//! blocked." and names the finding (or the Fix or the count), and nothing is counted.
 //!
 //! # The strip
 //!
@@ -130,6 +145,13 @@ use crate::review_tree::PlaceClass;
 
 /// The first sentence of every refusal: the strip and the export print it as given.
 pub const COUNTS_DO_NOT_ADD_UP: &str = "Counts do not add up. Export is blocked.";
+
+/// The words after the number for Delivered Fixes or findings not verified yet, as every screen
+/// prints them: "2 delivered, not verified yet" (#399, #413; ruled by the PO on #412).
+pub const DELIVERED_NOT_VERIFIED: &str = "delivered, not verified yet";
+
+/// The words after the number for Merged Fixes or findings not verified yet.
+pub const MERGED_NOT_VERIFIED: &str = "merged, not verified yet";
 
 /// A finding of the sealed package: the site key of the row that heads its place. Never printed
 /// or serialised in the counts: [`Self::printed_id`] names it.
@@ -243,6 +265,41 @@ pub enum WorkState {
 }
 
 impl WorkState {
+    /// Every state, in the strip's order and then Could not verify and Still open.
+    pub const ALL: [Self; 9] = [
+        Self::ToDo,
+        Self::Building,
+        Self::AwaitingApproval,
+        Self::Verified,
+        Self::Delivered,
+        Self::Merged,
+        Self::NotRequested,
+        Self::CouldNotVerify,
+        Self::StillOpen,
+    ];
+
+    /// The word the strip and the refusals print for the state.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ToDo => "To do",
+            Self::Building => "Building",
+            Self::AwaitingApproval => "Awaiting approval",
+            Self::Verified => "Verified",
+            Self::Delivered => "Delivered",
+            Self::Merged => "Merged",
+            Self::NotRequested => "Not requested",
+            Self::CouldNotVerify => "Could not verify",
+            Self::StillOpen => "Still open",
+        }
+    }
+
+    /// Whether a Fix in this state can count as fixed (Verified always does; Delivered and
+    /// Merged do after verification).
+    fn can_count_as_fixed(self) -> bool {
+        matches!(self, Self::Verified | Self::Delivered | Self::Merged)
+    }
+
     /// The state a Fix in `state` is counted under.
     #[must_use]
     pub fn of(state: &FixState) -> Self {
@@ -266,6 +323,7 @@ impl WorkState {
 /// Whether a hold is a known failure (the change goes back to the builder) rather than missing
 /// evidence or a void approval: the same split #404 ranks by. Every hold is named, so a new one
 /// has to be placed here.
+// Twin of #404's private `Hold::is_failure` (app-core fix_state.rs); keep the two in step.
 fn is_known_failure(hold: &Hold) -> bool {
     match hold {
         Hold::NewlyFailingTests { .. } | Hold::ReviewSentBack | Hold::NewProblems { .. } => true,
@@ -331,6 +389,20 @@ impl StateCounts {
             ("Merged", self.merged),
             ("Not requested", self.not_requested),
         ]
+    }
+
+    /// The not-verified lines a screen prints beside Delivered and Merged, each only when not
+    /// zero: "1 delivered, not verified yet", "2 merged, not verified yet".
+    #[must_use]
+    pub fn not_verified_lines(&self) -> Vec<String> {
+        [
+            (self.delivered_not_verified, DELIVERED_NOT_VERIFIED),
+            (self.merged_not_verified, MERGED_NOT_VERIFIED),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, words)| format!("{n} {words}"))
+        .collect()
     }
 
     fn slot(&self, state: WorkState) -> &usize {
@@ -620,7 +692,177 @@ impl FixWorkCounts {
                 whole_count: fixed_states,
             });
         }
+        self.check_states()?;
+        self.check_rows()
+    }
+
+    /// Each of the nine states over findings and over Fixes, one by one, and the severity tiers
+    /// of the findings against the sealed tiers.
+    fn check_states(&self) -> Result<(), CountsError> {
+        for state in WorkState::ALL {
+            let findings = self
+                .per_finding
+                .iter()
+                .filter(
+                    |w| matches!(&w.outcome, FindingOutcome::InFix { state: s, .. } if *s == state),
+                )
+                .count();
+            let fixes = self.per_fix.iter().filter(|r| r.state == state).count();
+            for (of, counted, expected) in [
+                ("findings", findings, self.findings.of(state)),
+                ("Fixes", fixes, self.fixes.of(state)),
+            ] {
+                if counted != expected {
+                    return Err(CountsError::StateDoesNotAddUp {
+                        of,
+                        state,
+                        counted,
+                        expected,
+                    });
+                }
+            }
+        }
+        let mut tiers = SeverityCounts::default();
+        for w in &self.per_finding {
+            tiers.add(w.severity);
+        }
+        let sealed = &self.before.problems.by_severity;
+        for (what, counted, expected) in [
+            ("critical findings", tiers.critical, sealed.critical),
+            ("high findings", tiers.high, sealed.high),
+            ("medium findings", tiers.medium, sealed.medium),
+            ("low findings", tiers.low, sealed.low),
+        ] {
+            if counted != expected {
+                return Err(CountsError::DoesNotAddUp {
+                    what,
+                    counted,
+                    expected,
+                });
+            }
+        }
         Ok(())
+    }
+
+    /// Each per-Fix row against the findings counted under it, each finding in a Fix against its
+    /// Fix's row, and the Delivered and Merged not-verified parts exactly.
+    fn check_rows(&self) -> Result<(), CountsError> {
+        let mut rows: BTreeMap<&FixId, RowTally<'_>> = BTreeMap::new();
+        for row in &self.per_fix {
+            let wrong = |what| CountsError::FixRowWrong {
+                fix: row.fix.clone(),
+                what,
+            };
+            if rows.insert(&row.fix, RowTally::new(row)).is_some() {
+                return Err(wrong("it is listed twice"));
+            }
+            if row.counts_as_fixed && !row.state.can_count_as_fixed() {
+                return Err(wrong("it counts as fixed in a state that never does"));
+            }
+            if row.state == WorkState::Verified && !row.counts_as_fixed {
+                return Err(wrong("it is Verified but does not count as fixed"));
+            }
+        }
+        let mut findings_not_verified = (0, 0);
+        for w in &self.per_finding {
+            let FindingOutcome::InFix { fix, state, fixed } = &w.outcome else {
+                continue;
+            };
+            let wrong = |what| CountsError::FindingWrong {
+                finding: w.finding.clone(),
+                what,
+            };
+            let Some(t) = rows.get_mut(fix) else {
+                return Err(wrong("it is counted under a Fix with no row"));
+            };
+            if *state != t.row.state {
+                return Err(wrong("its state is not its Fix's state"));
+            }
+            if *fixed && !t.row.counts_as_fixed {
+                return Err(wrong(
+                    "it is marked fixed under a Fix that does not count as fixed",
+                ));
+            }
+            t.findings += 1;
+            t.by_severity.add(w.severity);
+            match (t.row.state, t.row.counts_as_fixed) {
+                (WorkState::Delivered, false) => findings_not_verified.0 += 1,
+                (WorkState::Merged, false) => findings_not_verified.1 += 1,
+                _ => {}
+            }
+        }
+        let mut fixes_not_verified = (0, 0);
+        for t in rows.values() {
+            let wrong = |what| CountsError::FixRowWrong {
+                fix: t.row.fix.clone(),
+                what,
+            };
+            if t.row.findings != t.findings {
+                return Err(wrong(
+                    "its finding count is not the findings counted under it",
+                ));
+            }
+            if t.row.by_severity != t.by_severity {
+                return Err(wrong("its severities are not those of its findings"));
+            }
+            if t.row.held < t.row.findings {
+                return Err(wrong("it holds fewer findings than are counted under it"));
+            }
+            match (t.row.state, t.row.counts_as_fixed) {
+                (WorkState::Delivered, false) => fixes_not_verified.0 += 1,
+                (WorkState::Merged, false) => fixes_not_verified.1 += 1,
+                _ => {}
+            }
+        }
+        let (f, x) = (&self.findings, &self.fixes);
+        for (what, counted, expected) in [
+            (
+                "findings delivered without being verified",
+                findings_not_verified.0,
+                f.delivered_not_verified,
+            ),
+            (
+                "findings merged without being verified",
+                findings_not_verified.1,
+                f.merged_not_verified,
+            ),
+            (
+                "Fixes delivered without being verified",
+                fixes_not_verified.0,
+                x.delivered_not_verified,
+            ),
+            (
+                "Fixes merged without being verified",
+                fixes_not_verified.1,
+                x.merged_not_verified,
+            ),
+        ] {
+            if counted != expected {
+                return Err(CountsError::DoesNotAddUp {
+                    what,
+                    counted,
+                    expected,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One per-Fix row and what the findings counted under it add up to.
+struct RowTally<'a> {
+    row: &'a FixWorkRow,
+    findings: usize,
+    by_severity: SeverityCounts,
+}
+
+impl<'a> RowTally<'a> {
+    fn new(row: &'a FixWorkRow) -> Self {
+        Self {
+            row,
+            findings: 0,
+            by_severity: SeverityCounts::default(),
+        }
     }
 }
 
@@ -711,6 +953,23 @@ pub enum CountsError {
     BesideRuledOut { places: usize },
     /// "Fix it" was recorded for a finding no Fix holds.
     ChosenToFixInNoFix { finding: FindingKey },
+    /// "Fix it" was recorded for a finding the sealed inspection does not list as needing a
+    /// decision: only such a finding has the choice (#403).
+    ChosenToFixWithoutDecision { finding: FindingKey },
+    /// One of the nine states, over findings or over Fixes, disagrees with the lists.
+    StateDoesNotAddUp {
+        of: &'static str,
+        state: WorkState,
+        counted: usize,
+        expected: usize,
+    },
+    /// A per-Fix row disagrees with the findings counted under it or with its state.
+    FixRowWrong { fix: FixId, what: &'static str },
+    /// A finding counted under a Fix disagrees with that Fix's row.
+    FindingWrong {
+        finding: FindingKey,
+        what: &'static str,
+    },
     /// A total or a list of the computed counts disagrees with what it must equal.
     DoesNotAddUp {
         what: &'static str,
@@ -775,6 +1034,28 @@ impl fmt::Display for CountsError {
                 "Finding {} was chosen to fix but is in no Fix.",
                 finding.printed_id()
             ),
+            Self::ChosenToFixWithoutDecision { finding } => write!(
+                f,
+                "Finding {} was chosen to fix, but the sealed inspection does not list it as \
+                 needing a decision.",
+                finding.printed_id()
+            ),
+            Self::StateDoesNotAddUp {
+                of,
+                state,
+                counted,
+                expected,
+            } => write!(
+                f,
+                "The counted {of} in {} come to {counted}, not {expected}.",
+                state.label()
+            ),
+            Self::FixRowWrong { fix, what } => {
+                write!(f, "The row of Fix {} is wrong: {what}.", fix.as_str())
+            }
+            Self::FindingWrong { finding, what } => {
+                write!(f, "Finding {} is wrong: {what}.", finding.printed_id())
+            }
             Self::DoesNotAddUp {
                 what,
                 counted,
@@ -1073,6 +1354,12 @@ fn holding_of<'a>(
         let in_fix = fixes.get(k).map(|h| &input.fixes[h[0]].id);
         let decision = match (d.outcome, in_fix) {
             (DecisionOutcome::FixIt, Some(_)) => {
+                if !sealed
+                    .get(k)
+                    .is_some_and(|f| matches!(f.class, PlaceClass::NeedsDecision))
+                {
+                    return Err(CountsError::ChosenToFixWithoutDecision { finding: k.clone() });
+                }
                 fix_it.insert(k);
                 continue;
             }
