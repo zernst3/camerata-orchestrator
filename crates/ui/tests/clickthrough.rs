@@ -1186,6 +1186,10 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         "the stale chip to go",
         "T.count('.site-row .mark-stale') === 0",
     );
+    stack.wait_for(
+        "the bar to say the decision was reapplied",
+        "T.text('.site-detail-undo').includes('Confirmed reapplied.')",
+    );
     let decisions = stack.store("decisions");
     let rec = decisions["decisions"]
         .as_array()
@@ -1208,6 +1212,342 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
     let mut expected = opening;
     expected.shift(None, "confirmed");
     stack.assert_shell_counts(&expected);
+    stack.assert_no_model_calls();
+}
+
+/// A live undo bar in the detail: its window is still open.
+const LIVE_UNDO: &str = "T.count('.site-detail-undo .pane-undo-btn:not([disabled])')";
+
+/// #779: the undo window closing never moves the pane under the pointer. The bar sits above the
+/// fields; when it went away, the Reapply a reviewer was pressing moved up by its height and the
+/// press landed on Confirmed, which saved the row as Confirmed with no reason. The closed bar now
+/// keeps its place, with no live button, until the pane moves to another site.
+#[test]
+fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Moved);
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    let (decided, edited) = (moved_place(&model, "sql-03"), moved_place(&model, "sql-04"));
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    let top_of_confirmed = |stack: &Stack| {
+        stack.js(
+            "T.find('.site-detail-actions .pane-dispose', 'Confirmed').getBoundingClientRect().top",
+        )
+    };
+
+    // Reapply the stale edit: the undo bar is live above the fields.
+    stack.click(".site-row .col-loc", &edited);
+    stack.wait_for("the stale edit", "T.count('.site-detail-stale') === 1");
+    stack.click(".site-detail-stale .site-detail-line-action", "Reapply");
+    stack.wait_for("the live undo bar", &format!("{LIVE_UNDO} === 1"));
+    // The reload that follows the write removes the stale line and moves the buttons up: measure
+    // only once it has landed, or the close below would be blamed for a move that is not its own.
+    stack.wait_for(
+        "the stale line to go",
+        "T.count('.site-detail-stale') === 0",
+    );
+    let before = top_of_confirmed(&stack);
+
+    // The window closes: nothing below the bar moves, and the bar still says what was done.
+    stack.close_undo_windows();
+    stack.wait_for("the undo window to close", &format!("{LIVE_UNDO} === 0"));
+    assert_eq!(
+        top_of_confirmed(&stack),
+        before,
+        "the decision buttons moved when the undo window closed"
+    );
+    assert!(
+        stack.text(".site-detail-undo").contains("Edit reapplied."),
+        "{}",
+        stack.text(".site-detail-undo")
+    );
+
+    // Another site: the closed bar is gone from its pane.
+    stack.click(".site-row .col-loc", &decided);
+    stack.wait_for(
+        "the stale decision",
+        "T.count('.site-detail-decision .site-detail-line-action') === 2",
+    );
+    assert_eq!(stack.js("T.count('.site-detail-undo')"), 0);
+    stack.assert_no_model_calls();
+}
+
+/// A live undo dock above the columns: its window is still open.
+const LIVE_DOCK: &str = "T.count('.tree-undo-dock .pane-undo-btn:not([disabled])')";
+
+/// #779, one level up: the Tree's undo dock sits above both columns, so when its window closed it
+/// went away and the whole detail pane moved up by its height. Press Confirmed on one row (it arms
+/// the dock), open a row with a stale decision, and the Reapply under the pointer became Confirmed
+/// when the dock closed: the row was saved as Confirmed with no reason. The closed dock now keeps
+/// its place, spent, so nothing moves.
+#[test]
+fn the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Moved);
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    let (other, decided) = (moved_place(&model, "sql-01"), moved_place(&model, "sql-03"));
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    // The two buttons' tops, with whether the dock is still live in the same read, so a slow
+    // click cannot let the window close between the two.
+    let tops = |stack: &Stack| {
+        stack.js(&format!(
+            "{LIVE_DOCK} + ':' + [T.find('.site-detail-actions .pane-dispose', 'Confirmed'), T.find('.site-detail-decision .site-detail-line-action', 'Reapply')].map(e => e.getBoundingClientRect().top).join()"
+        ))
+    };
+
+    // Confirm one row: the dock is live above the columns.
+    stack.click(".site-row .col-loc", &other);
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
+
+    // Open the row with the stale decision, and wait for the reloads to settle.
+    stack.click(".site-row .col-loc", &decided);
+    stack.wait_for(
+        "the stale decision",
+        "T.count('.site-detail-decision .site-detail-line-action') === 2",
+    );
+    // A reviewer reads the pane from the top of the page; scrolled down, the browser would
+    // anchor the content and hide the move, so scroll every ancestor to the top first.
+    stack.js(
+        "(() => { for (let e = document.querySelector('.site-detail-actions'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
+    );
+    let before = tops(&stack);
+    assert!(
+        before.as_str().is_some_and(|b| b.starts_with("1:")),
+        "the dock closed before the buttons were measured: {before}"
+    );
+
+    // The window closes: nothing moves, and the dock still says what was done.
+    stack.close_undo_windows();
+    stack.wait_for("the dock's window to close", &format!("{LIVE_DOCK} === 0"));
+    let after = tops(&stack);
+    assert_eq!(
+        after.as_str().map(|a| a.trim_start_matches("0:")),
+        before.as_str().map(|b| b.trim_start_matches("1:")),
+        "the detail moved when the undo dock closed"
+    );
+    assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
+    assert!(
+        stack.text(".tree-undo-dock").contains("confirmed"),
+        "{}",
+        stack.text(".tree-undo-dock")
+    );
+
+    // Reapply, where it was: the decision comes back with its reason, not an empty one.
+    stack.click(".site-detail-decision .site-detail-line-action", "Reapply");
+    stack.wait_for(
+        "the stale chip to go",
+        "T.count('.site-row .mark-stale') === 0",
+    );
+    let decisions = stack.store("decisions");
+    let rec = decisions["decisions"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        rec["reason"], "the status comes straight from the query string",
+        "{rec}"
+    );
+    stack.assert_no_model_calls();
+}
+
+/// #779: pressing Undo edit leaves the bar in place, spent, instead of removing it at once: a
+/// double click on the button would otherwise land on the Headline row's edit pencil that moved up
+/// under it.
+#[test]
+fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Moved);
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    let edited = moved_place(&model, "sql-04");
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    stack.click(".site-row .col-loc", &edited);
+    stack.wait_for("the stale edit", "T.count('.site-detail-stale') === 1");
+    stack.click(".site-detail-stale .site-detail-line-action", "Reapply");
+    stack.wait_for("the live undo bar", &format!("{LIVE_UNDO} === 1"));
+
+    // The reload after the Reapply must have landed before anything is measured.
+    stack.wait_for(
+        "the stale line to go",
+        "T.count('.site-detail-stale') === 0",
+    );
+    let discarded = |stack: &Stack| {
+        stack.store("edits")["edits"]
+            .as_array()
+            .map(|all| all.iter().filter(|e| !e["discarded_at"].is_null()).count())
+            .unwrap_or(0)
+    };
+    // The bar's place: a double click on Undo edit lands here twice. (The head loses its
+    // "edited" chip when the edit goes and can wrap onto one line less, so the fields below move;
+    // the bar, first in the pane, does not.)
+    let bar_top = |stack: &Stack| {
+        stack.js("document.querySelector('.site-detail-undo').getBoundingClientRect().top")
+    };
+    let (discarded_before, bar_before) = (discarded(&stack), bar_top(&stack));
+
+    // Undo edit: the bar stays, spent, and reads "Undone."; no live button is left, so a second
+    // click of a double click meets the inert bar and not whatever moved up under it.
+    stack.click(".site-detail-undo .pane-undo-btn", "Undo edit");
+    stack.wait_for("the spent bar", "T.count('.site-detail-undo.spent') === 1");
+    assert_eq!(stack.js(LIVE_UNDO), 0);
+
+    // Wait for the discard write to land (the edits file holds one more discarded edit) and the
+    // reload after it, then check the bar: it still reads "Undone." and is
+    // where it was.
+    let start = std::time::Instant::now();
+    while discarded(&stack) <= discarded_before {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "the discard never landed: {}",
+            stack.store("edits")
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // The reload after the write is what drops the head's "edited" chip: wait for that, not for
+    // a fixed time, so the checks below read the page after it.
+    stack.wait_for(
+        "the edited chip to leave the head",
+        "T.count('.site-detail-head .mark-edited') === 0",
+    );
+    let bar = stack.text(".site-detail-undo");
+    assert!(bar.contains("Undone."), "{bar}");
+    assert!(!bar.contains("Edit reapplied."), "{bar}");
+    assert_eq!(
+        bar_top(&stack),
+        bar_before,
+        "the spent bar moved after Undo edit, so a second click would land elsewhere"
+    );
+    assert_eq!(stack.js("T.count('.site-detail-undo.spent')"), 1);
+    stack.assert_no_model_calls();
+}
+
+/// #779, the Escalations lane: its undo dock sits above the lane as the Tree's does, so it must
+/// keep its place when its window closes too. It needs no stale row: it pins the lane's own top
+/// edge, which is what a closing dock moved, rather than a Reapply button.
+#[test]
+fn the_escalations_undo_dock_closing_does_not_move_the_lane() {
+    let stack = Stack::open(Seed::Moved);
+    stack.click(".triage-tab", "Escalations");
+    stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
+    stack.click(".queue-row .col-loc", "");
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
+    stack.js(
+        "(() => { for (let e = document.querySelector('.review-queue-lane'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
+    );
+    let lane_top = |stack: &Stack| {
+        stack.js(&format!(
+            "{LIVE_DOCK} + ':' + document.querySelector('.review-queue-lane').getBoundingClientRect().top"
+        ))
+    };
+    let before = lane_top(&stack);
+    assert!(
+        before.as_str().is_some_and(|b| b.starts_with("1:")),
+        "the dock closed before the lane was measured: {before}"
+    );
+    stack.close_undo_windows();
+    stack.wait_for("the dock's window to close", &format!("{LIVE_DOCK} === 0"));
+    let after = lane_top(&stack);
+    assert_eq!(
+        after.as_str().map(|a| a.trim_start_matches("0:")),
+        before.as_str().map(|b| b.trim_start_matches("1:")),
+        "the lane moved when the undo dock closed"
+    );
+    assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
+    stack.assert_no_model_calls();
+}
+
+/// #779: pressing the dock's own Undo leaves the bar in place, reading "Undone.", and the lane does
+/// not move: the dock is not removed at once, so nothing slides up under a second click.
+#[test]
+fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
+    let stack = Stack::open(Seed::Moved);
+    stack.click(".triage-tab", "Escalations");
+    stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
+    stack.click(".queue-row .col-loc", "");
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
+    let revoked = |stack: &Stack| {
+        stack.store("decisions")["decisions"]
+            .as_array()
+            .map(|all| all.iter().filter(|d| !d["revoked_at"].is_null()).count())
+            .unwrap_or(0)
+    };
+    // The decision is written before the dock arrives, so the store is settled; count what is
+    // already revoked, then wait for Undo to revoke one more.
+    let revoked_before = revoked(&stack);
+    stack.js(
+        "(() => { for (let e = document.querySelector('.review-queue-lane'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
+    );
+    let lane_top = |stack: &Stack| {
+        stack.js("document.querySelector('.review-queue-lane').getBoundingClientRect().top")
+    };
+    let before = lane_top(&stack);
+
+    let reads = stack.requests().len();
+    stack.click(".tree-undo-dock .pane-undo-btn", "Undo");
+    stack.wait_for(
+        "the dock to read Undone.",
+        "T.text('.tree-undo-dock').includes('Undone.')",
+    );
+    assert_eq!(stack.js(LIVE_DOCK), 0);
+    assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
+    // Wait for the revoke to land in the decisions file (a deadline, never a fixed sleep); the
+    // dock still reads "Undone." and the lane is where it was.
+    let start = std::time::Instant::now();
+    while revoked(&stack) <= revoked_before {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "the revoke never landed: {}",
+            stack.store("decisions")
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // The revoke's reload of the queue has landed and nothing is in flight: only now is the lane
+    // measured, so a slow reload cannot hide a late move.
+    stack.settle(reads, &["/review/queue"]);
+    assert!(
+        stack.text(".tree-undo-dock").contains("Undone."),
+        "{}",
+        stack.text(".tree-undo-dock")
+    );
+    assert_eq!(
+        lane_top(&stack),
+        before,
+        "the lane moved after the dock's Undo"
+    );
     stack.assert_no_model_calls();
 }
 

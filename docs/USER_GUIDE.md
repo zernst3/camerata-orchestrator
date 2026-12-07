@@ -1315,7 +1315,8 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   are left as they are").
 
 If nothing is left to write, the prompt says "Nothing to write: every site here is held, an outlier
-you did not tick, already recorded or kept its own decision." After a batch the Undo bar shows for five seconds.
+you did not tick, already recorded or kept its own decision." After a batch the Undo bar works for five
+seconds, then stays, greyed.
 
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
@@ -1374,6 +1375,19 @@ server refuses a blank reason either way.
 12. **Buttons**: the four decisions, **Merge into** (key M), **Add finding** (key A) and, on a row the
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."
+
+**The undo bar.** After an edit, a merge or a **Reapply**, a bar at the very top of the pane, above
+the site's header line, says what was done, with an undo button for five seconds. When the five
+seconds are up the bar stays where it is, greyed and without its button, until you open another
+site, so nothing in the pane moves under the pointer. Pressing **Undo edit** (or **Undo**) leaves the
+bar in place the same way, greyed, so a double click cannot land on whatever moved up; once the undo
+has gone through, its words become "Undone.". If the undo fails, the words stay as they were and the
+message says what went wrong. The bar above the Tree and the Escalations lanes, which says "1 row
+confirmed." after a decision on the row, behaves the same: when its five seconds are up it stays
+greyed in place with its words, and after you press its **Undo** it reads "Undone." once the undo has
+gone through, until the next decision replaces it. Screen readers read the words of the bars as
+status messages, not the countdown, and add "Undo no longer available" once the window has closed.
+**Reapply** on a stale decision records the earlier decision again with its state and its reason.
 
 **Merge into (key M).** Opens "Merge this site into another (the row stays in the tree)". Search by
 `path:line` or rule, pick the target, give a reason ("Why these are one problem (required)").
