@@ -112,9 +112,12 @@ const OTHER = { model: "acme-4", models: { n: 1 } };
 delete OTHER.model;
 OTHER.models.n++;
 c.chat.completions.create({ model: OTHER.model, messages: [] });
+const COUNTED = { model: "acme-5" };
+COUNTED.model++;
+c.chat.completions.create({ model: COUNTED.model, messages: [] });
 "#,
     )]);
-    assert_eq!(found.len(), 4);
+    assert_eq!(found.len(), 5);
     for site in &found {
         assert!(model_reason(site).contains("more than once"), "{site:#?}");
     }
@@ -127,6 +130,8 @@ fn f4_javascript_twin_a_write_to_another_key_leaves_the_constant_settled() {
         r#"import OpenAI from "openai";
 const CONFIG = { model: "acme-1", retries: 1 };
 CONFIG.retries = 3;
+CONFIG["retries"] = 4;
+log(typeof CONFIG.model, !CONFIG.model);
 function local(CONFIG) {
   CONFIG.model = "acme-other";
 }
@@ -372,4 +377,14 @@ fn f4_twin_a_write_into_another_objects_key_leaves_the_constant_settled() {
     for site in &found {
         assert_eq!(site.model.value(), Some("acme-1"), "{site:#?}");
     }
+}
+
+#[test]
+fn n16_twin_a_loop_with_no_declaration_writes_the_module_name_and_declares_nothing() {
+    let site = one(
+        "src/a.ts",
+        "import OpenAI from 'openai';\nlet MODEL = 'acme-1';\nconst c = new OpenAI();\nfunction e(models) {\n  for (MODEL of models) {}\n  return c.chat.completions.create({ model: MODEL, messages: [] });\n}\n",
+    );
+    let reason = model_reason(&site);
+    assert!(reason.contains("not a constant"), "{reason}");
 }
