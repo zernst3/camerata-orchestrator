@@ -1,5 +1,6 @@
 #!/bin/bash
-# clickthrough: run the review lanes' click-through tests (review UI spec sections 13 and 14).
+# clickthrough: run every click-through test binary (the review lanes, review UI spec sections 13
+# and 14, and the Agent Pack harness).
 #
 # Each test starts a fresh `camerata seed-review` server on a free port, the liveview build of the
 # review lanes in front of it (`camerata-ui liveview`, feature `liveview-review`) and a headless
@@ -21,4 +22,6 @@ if [ ! -x "$CHROME" ]; then
     exit 1
 fi
 
-exec cargo test -p camerata-ui --features liveview-review --test clickthrough "$@"
+# Every click-through binary: the review lanes and the whole app (`clickthrough`) and each lane
+# that has its own (`clickthrough_pack`, the Agent Pack's).
+exec cargo test -p camerata-ui --features liveview-review --test 'clickthrough*' "$@"

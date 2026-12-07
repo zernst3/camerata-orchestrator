@@ -132,7 +132,7 @@ pub fn spawn_tracker_poller(
         let mut baseline = true;
         let mut last: Option<Arc<dyn WorkItemProvider>> = None;
         loop {
-            let provider = provider_cell.current().provider;
+            let provider = provider_cell.current().reader();
             if !last.as_ref().is_some_and(|l| Arc::ptr_eq(l, &provider)) {
                 cursor = None;
                 baseline = true;

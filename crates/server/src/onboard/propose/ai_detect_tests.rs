@@ -98,12 +98,22 @@ fn a_repo_with_no_ai_library_gets_no_ai_app_rules() {
         .build()
         .unwrap()
         .block_on(propose_corpus_rules(&[("acme/api".to_string(), domains)]));
+    // The proposal lists the whole library, so an `ai-app` rule is there, but only as available:
+    // none is recommended for a repo with no AI library.
     let ai: Vec<&str> = proposed
         .iter()
-        .filter(|r| r.domain == "ai-app")
+        .filter(|r| r.domain == "ai-app" && r.recommended)
         .map(|r| r.id.as_str())
         .collect();
-    assert!(ai.is_empty(), "no AI library, no ai-app rules: {ai:?}");
+    assert!(
+        ai.is_empty(),
+        "no AI library, no recommended ai-app rules: {ai:?}"
+    );
+    let listed = proposed
+        .iter()
+        .find(|r| r.id == "AI-APP-NO-BROWSER-PROVIDER-CALLS-1")
+        .expect("the whole library is listed");
+    assert!(!listed.recommended, "{listed:?}");
 }
 
 #[test]
@@ -119,8 +129,16 @@ fn an_ai_repo_binds_every_ai_app_rule_the_corpus_has() {
         .build()
         .unwrap()
         .block_on(propose_corpus_rules(&[("acme/chat".to_string(), domains)]));
-    // While the corpus has no `ai-app` folder this is vacuous; once the first rule lands it
-    // proves the whole path (detect, map, bind) end to end.
+    // The whole path (detect, map, bind) end to end. Not vacuous: the first `ai-app` rule
+    // (#371) must be among them.
+    assert!(
+        proposed
+            .iter()
+            .any(|r| r.id == "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+                && r.recommended
+                && r.repos.iter().any(|x| x == "acme/chat")),
+        "the browser rule must bind to an AI repo"
+    );
     let unbound: Vec<&str> = proposed
         .iter()
         .filter(|r| r.domain == "ai-app" && !r.repos.iter().any(|x| x == "acme/chat"))

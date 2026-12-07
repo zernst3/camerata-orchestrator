@@ -32,6 +32,8 @@ pub mod release_gate_cmd;
 /// difference between the two runs (H5).
 pub mod repeatability_cmd;
 pub mod run_snapshot_cmd;
+/// `camerata schedule`: scheduled inspections; `history` prints a project's schedule history.
+pub mod schedule_cmd;
 /// `camerata seed-review`: write a demo review project into a data directory (no model).
 pub mod seed_review_cmd;
 pub mod worktracker_demo;

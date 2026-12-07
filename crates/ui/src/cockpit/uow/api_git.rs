@@ -155,6 +155,9 @@ pub(in crate::cockpit) async fn fetch_uow_pr(story_id: &str) -> PrInfoResult {
 pub(in crate::cockpit) enum OpenPrOutcome {
     Opened(u64, String),
     Blocked(String),
+    /// A client engagement: nothing was sent, and this is the notice to show under the control
+    /// (#785).
+    Refused(String),
     Failed,
 }
 
@@ -173,6 +176,14 @@ pub(in crate::cockpit) async fn open_uow_pr(story_id: &str, base_branch: &str) -
         Ok(r) => r,
         Err(_) => return OpenPrOutcome::Failed,
     };
+    if resp.status().as_u16() == 409 {
+        // A delivery refusal (#785) carries the notice; any other 409 is a plain failure.
+        let body = resp.json::<serde_json::Value>().await.unwrap_or_default();
+        return match crate::delivery_notice::refusal_notice(&body) {
+            Some(notice) => OpenPrOutcome::Refused(notice),
+            None => OpenPrOutcome::Failed,
+        };
+    }
     if resp.status().as_u16() == 400 {
         let reason = resp
             .json::<serde_json::Value>()

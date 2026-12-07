@@ -22,6 +22,10 @@ mod place_ruling;
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 
+/// #785: delivery controls refuse on a client engagement.
+#[path = "clickthrough/client_delivery.rs"]
+mod client_delivery;
+
 /// The whole-app server: the router in this process, with the recorded judgments in scope.
 #[path = "clickthrough/app_server.rs"]
 mod app_server;

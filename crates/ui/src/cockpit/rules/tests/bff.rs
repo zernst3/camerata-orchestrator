@@ -372,7 +372,9 @@ async fn open_governance_pr_posts_repos_and_parses_results() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::open_governance_pr(&["me/api".to_string()]).await;
+    let res = super::open_governance_pr(&["me/api".to_string()])
+        .await
+        .done();
 
     let results = res.expect("Some when ok=true");
     assert_eq!(results.len(), 1);
@@ -405,7 +407,9 @@ async fn create_ticket_posts_repo_findings_title_and_returns_url() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::create_ticket("me/api", &[], Some("Tech debt: resolve later")).await;
+    let url = super::create_ticket("me/api", &[], Some("Tech debt: resolve later"))
+        .await
+        .done();
 
     assert_eq!(url.as_deref(), Some("https://github.com/me/api/issues/7"));
 }
@@ -424,7 +428,7 @@ async fn create_ticket_returns_none_when_not_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::create_ticket("me/api", &[], None).await;
+    let url = super::create_ticket("me/api", &[], None).await.done();
 
     assert!(url.is_none());
 }

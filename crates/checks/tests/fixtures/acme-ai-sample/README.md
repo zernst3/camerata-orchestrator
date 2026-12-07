@@ -12,6 +12,8 @@ produce.
 
 - `planted/`: the key. One TOML file per planted case, named after the case id. See
   `planted/README.md` for the format.
+- `web/`: a Next.js client app with client components, an app router route handler and a
+  `pages/api` route (the browser rule's cases, #371).
 - `js-service/`: the JavaScript and TypeScript service (added by the first story that plants a
   case in it).
 - `py-service/`: the Python service (added the same way).
