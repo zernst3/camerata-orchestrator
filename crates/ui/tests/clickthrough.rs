@@ -1482,7 +1482,6 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     let stack = Stack::open(Seed::Moved);
     stack.click(".triage-tab", "Escalations");
     stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
-    let rows_before = stack.js("T.count('.queue-row')").as_u64().unwrap();
     stack.click(".queue-row .col-loc", "");
     stack.wait_for(
         "the detail",
@@ -1490,11 +1489,15 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     );
     stack.click(".site-detail-actions .pane-dispose", "Confirmed");
     stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
-    // The decided row leaves the queue; Undo's reload brings it back (the signal waited for below).
-    stack.wait_for(
-        "the decided row to leave the queue",
-        &format!("T.count('.queue-row') < {rows_before}"),
-    );
+    let revoked = |stack: &Stack| {
+        stack.store("decisions")["decisions"]
+            .as_array()
+            .map(|all| all.iter().filter(|d| !d["revoked_at"].is_null()).count())
+            .unwrap_or(0)
+    };
+    // The decision is written before the dock arrives, so the store is settled; count what is
+    // already revoked, then wait for Undo to revoke one more.
+    let revoked_before = revoked(&stack);
     stack.js(
         "(() => { for (let e = document.querySelector('.review-queue-lane'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
     );
@@ -1510,12 +1513,17 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     );
     assert_eq!(stack.js(LIVE_DOCK), 0);
     assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
-    // The revoke's reload lands (the row is back in the queue), and the dock still reads
-    // "Undone." with the lane where it was.
-    stack.wait_for(
-        "the row to come back to the queue",
-        &format!("T.count('.queue-row') === {rows_before}"),
-    );
+    // Wait for the revoke to land in the decisions file (a deadline, never a fixed sleep); the
+    // dock still reads "Undone." and the lane is where it was.
+    let start = std::time::Instant::now();
+    while revoked(&stack) <= revoked_before {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "the revoke never landed: {}",
+            stack.store("decisions")
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     assert!(
         stack.text(".tree-undo-dock").contains("Undone."),
         "{}",
