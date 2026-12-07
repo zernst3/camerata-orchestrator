@@ -1,5 +1,6 @@
-//! Construction sites: every `X::new(` or `X::from(` in a file where `X` names
-//! `tokio::process::Command`, and every one the reader cannot place as tokio or std.
+//! Construction sites: every `X::new` or `X::from` in a file where `X` names
+//! `tokio::process::Command`, and every one the reader cannot place as tokio or std. A call
+//! (`X::new(..)`) and the path passed as a function (`.map(X::new)`) are both constructions.
 //!
 //! The reader follows the file's own `use` declarations (nested groups and `as` renames
 //! included) and `type` aliases. It fails closed: a bare `Command` the file binds to both
@@ -41,6 +42,19 @@ impl Bindings {
             [one, rest @ ..] if rest.iter().all(|k| k == one) => Some(*one),
             _ => Some(Binding::Unknown),
         }
+    }
+}
+
+impl Bindings {
+    /// Whether `name` is a `Command` or a `process` module this file binds to tokio's, or one
+    /// the reader cannot place.
+    pub fn may_be_tokio(&self, name: &str) -> bool {
+        [&self.commands, &self.modules].iter().any(|list| {
+            matches!(
+                Self::lookup(list, name),
+                Some(Binding::Tokio | Binding::Unknown)
+            )
+        })
     }
 }
 
@@ -99,8 +113,9 @@ pub fn constructions(masked: &str, b: &Bindings) -> Vec<Construction> {
         let mut i = 0;
         while let Some(at) = masked[i..].find(ctor).map(|p| p + i) {
             i = at + ctor.len();
-            let after = skip_ws(bytes, i);
-            if bytes.get(after) != Some(&b'(') || bytes.get(i).is_some_and(|c| is_ident_byte(*c)) {
+            // Not followed by `(` is still a construction: the path passed as a function
+            // (`.map(tokio::process::Command::new)`) builds a command per call.
+            if bytes.get(i).is_some_and(|c| is_ident_byte(*c)) {
                 continue;
             }
             let start = path_start(bytes, at);
@@ -258,13 +273,6 @@ fn type_aliases(masked: &str) -> Vec<(String, String)> {
         }
     }
     out
-}
-
-fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    i
 }
 
 #[cfg(test)]

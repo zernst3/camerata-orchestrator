@@ -27,7 +27,7 @@ pub struct FnBody {
 /// The file-level facts the guard needs.
 #[derive(Debug, Default)]
 pub struct Regions {
-    /// The whole file is test-only (`#![cfg(test)]`).
+    /// The whole file is test-only (`#![cfg(test)]` before its first item).
     pub whole_file_test: bool,
     pub test_ranges: Vec<Range<usize>>,
     pub test_mod_decls: Vec<TestModDecl>,
@@ -51,7 +51,9 @@ impl Regions {
 /// Read the regions of `masked`; `source` is the unmasked text, for `#[path = ".."]` values.
 pub fn regions(source: &str, masked: &str) -> Regions {
     let mut out = Regions {
-        whole_file_test: squash(masked).contains("#![cfg(test)]"),
+        whole_file_test: top_inner_attributes(masked)
+            .iter()
+            .any(|a| a == "cfg(test)"),
         ..Regions::default()
     };
     let bytes = masked.as_bytes();
@@ -76,6 +78,27 @@ pub fn regions(source: &str, masked: &str) -> Regions {
         i = attrs.end.max(at + 2);
     }
     out.fns = fn_bodies(masked);
+    out
+}
+
+/// The file's own inner attributes (`#![..]`), whitespace removed: only those before its first
+/// item apply to the whole file. A `#![cfg(test)]` further down belongs to the inline module it
+/// sits in, which this reader does not follow, so that module stays production.
+fn top_inner_attributes(masked: &str) -> Vec<String> {
+    let bytes = masked.as_bytes();
+    let mut out = Vec::new();
+    let mut i = skip_ws(bytes, 0);
+    while bytes[i..].starts_with(b"#!") {
+        let open = skip_ws(bytes, i + 2);
+        if bytes.get(open) != Some(&b'[') {
+            break;
+        }
+        let Some(close) = matching(bytes, open) else {
+            break;
+        };
+        out.push(squash(&masked[open + 1..close]));
+        i = skip_ws(bytes, close + 1);
+    }
     out
 }
 
@@ -253,6 +276,16 @@ mod tests {
         );
         assert!(r.is_test(src.find("body").unwrap()));
         assert!(!r.is_test(src.find("mod z").unwrap()));
+    }
+
+    #[test]
+    fn only_an_inner_cfg_test_before_the_first_item_marks_the_whole_file() {
+        assert!(read("// note\n#![allow(x)]\n#![ cfg( test ) ]\nfn f() {}\n").whole_file_test);
+        assert!(read("#![cfg(test)]").whole_file_test);
+        assert!(!read("fn f() {}\nmod m {\n    #![cfg(test)]\n}\n").whole_file_test);
+        assert!(!read("use a::b;\n#![cfg(test)]\n").whole_file_test);
+        assert!(!read("#![cfg(any(test, x))]\nfn f() {}\n").whole_file_test);
+        assert!(!read("#[cfg(test)]\nmod m;\n").whole_file_test);
     }
 
     #[test]

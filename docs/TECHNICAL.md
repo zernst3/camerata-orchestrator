@@ -710,10 +710,16 @@ timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is se
 function that builds one sets the flag, hands the command to a helper that does
 (`stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
 `crates/checks/src/subprocess.rs`, `run_version_probe` in `crates/checks/src/version_probe.rs`) or
-owns the child through a type whose `Drop` stops it (`PreviewServer`). The spawn reap guard (`crates/test-env/tests/spawn_reap_guard/`) holds this
-mechanically: it reads every crate's source and fails on a production construction that is neither
-flagged nor on its reviewed list, on any `Command` it cannot place as tokio's or std's and on a
-reviewed entry whose helper or owner no longer reaps the child. Test code is out of its scope.
+owns the child through a type whose `Drop` stops it (`PreviewServer`). The spawn reap guard
+(`crates/test-env/tests/spawn_reap_guard/`) holds this mechanically: it reads every crate's source
+and fails on a production construction (a call, or the constructor passed as a function) that is
+neither flagged nor on its reviewed list, on any `Command` it cannot place as tokio's or std's, on
+a re-export or public alias of tokio's `Command` at any visibility and on a reviewed entry whose
+helper or owner no longer reaps the child. Test code is out of its scope: a crate's own `tests/`
+and `benches/` folders, a file whose first lines hold `#![cfg(test)]` and `#[cfg(test)]` items
+with the files they declare. Two limits: it counts flags rather than pairing them with commands (two flags
+on one command cover a second command in the same function), and it does not see a qualified-path
+construction (`<T>::new`). The decision record lists every limit.
 
 The app's own server is a `std::process` child. `ServerGuard` (`crates/ui/src/server_process.rs`)
 owns it from the moment it spawns, so a start given up on during the health wait stops it too, and

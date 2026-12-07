@@ -148,10 +148,37 @@ masked. A production function that constructs a tokio command passes when it cal
 `kill_on_drop(true)` at least once per construction; otherwise it must be on the reviewed list
 (`reviewed.rs`) as a helper handoff, an owner `Drop` or one flag for several `match` arms. The
 list's evidence (the helper still sets the flag, the owner still has its `Drop`) is checked on
-every run. It fails closed on a `Command` it cannot place as tokio's or std's (both imported, a
-glob, a re-export), on a construction outside a function and on a stale entry. It does not see a
-conversion through `.into()` (only named constructions), and it does not follow a `#[path]` child
-of a test module (that file stays production, the safe direction).
+every run. A construction is a call (`Command::new(..)`, `Command::from(..)`) or the constructor
+passed as a function (`.map(tokio::process::Command::new)`).
+
+It fails closed on a `Command` it cannot place as tokio's or std's (both imported, a glob, an
+import from another crate path), on a construction outside a function, on a stale entry and on
+a re-export: a `pub use` or `pub type` alias with any visibility scope (`pub(crate)`,
+`pub(super)`, `pub(self)`, `pub(in path)`) that names `tokio::process` or a `Command` or
+`process` module the file binds to tokio's (`pub type Launch = Command;`). A private alias is
+followed inside its own file.
+
+Test code is out of scope. Only these count as test code:
+
+- a file under a crate's own `tests/` or `benches/` folder (one directly beside a `Cargo.toml`
+  inside the workspace, not a `src/tests/` module folder);
+- a file whose `#![cfg(test)]` comes before its first item (one further down belongs to an
+  inline module, which stays production);
+- an item under `#[cfg(test)]`, `#[test]` or `#[tokio::test]`;
+- a file such an item or a test-only file declares with `mod x;`.
+
+Only a crate's own `templates` folder is skipped as data; one anywhere else is read.
+
+Its limits:
+
+- It counts flags, it does not pair them with commands: a function passes when it sets
+  `kill_on_drop(true)` at least as many times as it constructs commands, so two flags on one
+  command cover a second, unflagged command in the same function.
+- It reads a construction by the path written in front of `::new` or `::from`, so a qualified
+  path (`<tokio::process::Command>::new`, `<T>::new` for a generic `T`) is not seen.
+- It does not see a conversion through `.into()` (only named constructions).
+- It does not follow a `#[path]` child of a test module (that file stays production, the safe
+  direction).
 
 `ARCH-RESOURCE-LIFECYCLE-1` still fires on a planted spawn without the flag in a scanned project:
 `camerata-check`'s `needs_review_only_findings_pass_default_gate_but_fail_strict` plants one.

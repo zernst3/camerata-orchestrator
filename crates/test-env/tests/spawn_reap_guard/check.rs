@@ -8,10 +8,10 @@
 //! so an entry goes stale (and fails) when its helper stops setting the flag or its site goes
 //! away.
 
-use crate::lex::mask;
+use crate::lex::{is_ident_byte, mask};
 use crate::regions::{regions, Regions};
 use crate::reviewed::{Reviewed, Verdict};
-use crate::sites::{bindings, constructions, Binding};
+use crate::sites::{bindings, constructions, Binding, Bindings};
 
 /// One source file: its workspace-relative path (`/`-separated), its text and whether the
 /// crate compiles it only for tests (a `tests/` target, or a module declared under
@@ -52,16 +52,17 @@ pub fn check(files: &[Source<'_>], reviewed: &[Reviewed]) -> Vec<String> {
         if file.test_only {
             continue;
         }
-        if let Some(line) = reexport_line(&scan.masked) {
-            problems.push(format!(
-                "{}:{line}: re-exports tokio::process; a renamed Command cannot be followed \
-                 across files, so import tokio::process::Command where it is used",
-                file.path
-            ));
-        }
         // Imports inside test items are scoped to them, so the names production code sees
         // are read with the test regions blanked out.
         let b = bindings(&without_test_regions(&scan.masked, &scan.regions));
+        if let Some(line) = reexport_line(&scan.masked, &b) {
+            problems.push(format!(
+                "{}:{line}: re-exports tokio::process (a `pub use` or a public `type` alias, \
+                 at any visibility); a renamed Command cannot be followed across files, so \
+                 import tokio::process::Command where it is used",
+                file.path
+            ));
+        }
         let sites: Vec<_> = constructions(&scan.masked, &b)
             .into_iter()
             .filter(|c| !scan.regions.is_test(c.at))
@@ -204,25 +205,56 @@ fn without_test_regions(masked: &str, regions: &Regions) -> String {
     String::from_utf8(bytes).unwrap_or_default()
 }
 
-fn reexport_line(masked: &str) -> Option<usize> {
-    let squashed_at = |at: usize| -> String {
-        let end = masked[at..].find(';').map_or(masked.len(), |p| p + at);
-        masked[at..end]
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect()
-    };
+/// The line of the first item that makes a tokio command reachable under another path from
+/// outside this file: a `pub use` or a `pub type` alias, with any visibility scope
+/// (`pub(crate)`, `pub(super)`, `pub(self)`, `pub(in path)`). It is one when it names
+/// `tokio::..process` (a group such as `tokio::{process::Command}` too), or names a `Command` or
+/// `process` module this file binds to tokio's or cannot place (`use tokio::process::Command;`
+/// then `pub type Launch = Command;`). A private alias is followed inside its own file by
+/// [`crate::sites`], so it is not one.
+fn reexport_line(masked: &str, b: &Bindings) -> Option<usize> {
+    let bytes = masked.as_bytes();
     let mut i = 0;
     while let Some(at) = masked[i..].find("pub").map(|p| p + i) {
         i = at + 3;
-        let decl = squashed_at(at);
-        let is_use = decl.starts_with("pubuse") || decl.starts_with("pub(crate)use");
-        // `tokio::process::..` or a group such as `tokio::{process::Command}`.
-        if is_use && decl.contains("tokio") && decl.contains("process") {
+        let starts_word = at == 0 || !is_ident_byte(bytes[at - 1]);
+        if !starts_word || bytes.get(at + 3).is_some_and(|c| is_ident_byte(*c)) {
+            continue;
+        }
+        let mut k = skip_ws(bytes, at + 3);
+        if bytes.get(k) == Some(&b'(') {
+            // The scope never nests parentheses: `crate`, `super`, `self` or `in a::b`.
+            let Some(close) = masked[k..].find(')') else {
+                continue;
+            };
+            k = skip_ws(bytes, k + close + 1);
+        }
+        let keyword_end = (k..bytes.len())
+            .find(|&e| !is_ident_byte(bytes[e]))
+            .unwrap_or(bytes.len());
+        if !matches!(&masked[k..keyword_end], "use" | "type") {
+            continue;
+        }
+        let end = masked[keyword_end..]
+            .find(';')
+            .map_or(masked.len(), |p| p + keyword_end);
+        let decl = &masked[keyword_end..end];
+        let names_tokio = decl.contains("tokio") && decl.contains("process");
+        let names_a_binding = decl
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .any(|word| b.may_be_tokio(word));
+        if names_tokio || names_a_binding {
             return Some(line_of(masked, at));
         }
     }
     None
+}
+
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
 }
 
 fn count(haystack: &str, needle: &str) -> usize {

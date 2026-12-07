@@ -9,8 +9,9 @@
 //! reviewed list ([`reviewed::REVIEWED`]) with a helper or owner that reaps the child.
 //!
 //! It fails closed: a `Command` it cannot place as tokio's or std's, a construction outside a
-//! function, a re-export of `tokio::process` or a reviewed entry whose evidence is gone all
-//! fail too. Test code (`tests/` targets, `#[cfg(test)]` items and modules) is out of scope.
+//! function, a re-export or public alias of `tokio::process` (at any visibility) or a reviewed
+//! entry whose evidence is gone all fail too. Test code (a crate's own `tests/` and `benches/` folders, `#[cfg(test)]` items and
+//! modules, a file whose first lines hold `#![cfg(test)]`) is out of scope.
 //! The decision record is `docs/decisions/2026-06-24_runtime_resource_hygiene.md`.
 #![allow(clippy::unwrap_used)]
 
@@ -33,8 +34,30 @@ fn workspace_root() -> PathBuf {
         .unwrap()
 }
 
-/// Every `.rs` file under `dir`, skipping build output, hidden folders and the embedded
-/// scaffold template tree (data, not workspace code).
+/// Whether `dir` is a crate's own folder (it holds a `Cargo.toml`).
+fn is_crate_root(dir: &Path) -> bool {
+    dir.join("Cargo.toml").is_file()
+}
+
+/// Whether `file` sits under a folder named one of `names` directly in a crate's own folder
+/// (`crates/x/tests/..`), not merely under any folder of that name (`crates/x/src/tests/..` is
+/// a module of the library, compiled into it unless a `#[cfg(test)]` declaration says not).
+/// Only folders inside `root` count: a checkout that itself sits in some `tests` folder is not
+/// test code.
+fn under_crate_level(root: &Path, file: &Path, names: &[&str]) -> bool {
+    file.ancestors().skip(1).any(|dir| {
+        dir.starts_with(root)
+            && dir != root
+            && dir
+                .file_name()
+                .is_some_and(|n| names.iter().any(|name| n == *name))
+            && dir.parent().is_some_and(is_crate_root)
+    })
+}
+
+/// Every `.rs` file under `dir`, skipping build output, hidden folders and a crate's own
+/// `templates` folder (the embedded scaffold template tree: data, not workspace code). A
+/// `templates` folder anywhere else is read.
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -44,7 +67,8 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if path.is_dir() {
-            if name == "target" || name == "templates" || name.starts_with('.') {
+            let crate_templates = name == "templates" && is_crate_root(dir);
+            if name == "target" || crate_templates || name.starts_with('.') {
                 continue;
             }
             rust_files(&path, out);
@@ -112,8 +136,8 @@ fn workspace_sources(root: &Path) -> Vec<(String, String, bool)> {
         .map(|f| fs::read_to_string(f).unwrap_or_else(|e| panic!("read {}: {e}", f.display())))
         .collect();
 
-    // Test-only: a file under a crate's `tests/` or `benches/`, then every file a test-only
-    // file or a `#[cfg(test)] mod x;` declaration loads, to a fixed point.
+    // Test-only: a file under a crate's own `tests/` or `benches/` folder, then every file a
+    // test-only file or a `#[cfg(test)] mod x;` declaration loads, to a fixed point.
     let read: Vec<(String, regions::Regions)> = texts
         .iter()
         .map(|text| {
@@ -124,14 +148,7 @@ fn workspace_sources(root: &Path) -> Vec<(String, String, bool)> {
         .collect();
     let mut test_only: BTreeSet<PathBuf> = files
         .iter()
-        .filter(|f| {
-            let rel = f
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            rel.contains("/tests/") || rel.contains("/benches/")
-        })
+        .filter(|f| under_crate_level(root, f, &["tests", "benches"]))
         .cloned()
         .collect();
     loop {
@@ -342,4 +359,135 @@ fn a_cfg_test_module_file_is_found_by_its_declaration() {
         marked("crates/server/src/tool_provisioning.rs"),
         Some(false)
     );
+}
+
+#[test]
+fn a_reexport_with_a_restricted_visibility_or_a_public_alias_fails() {
+    for src in [
+        "pub(super) use tokio::process::Command;\n",
+        "pub(in crate::run) use tokio::process::Command as Launch;\n",
+        "pub(self) use tokio::{process::Command};\n",
+        "pub type Launch = tokio::process::Command;\n",
+        "pub(crate) type Launch = tokio :: process :: Command ;\n",
+        "use tokio::process::Command;\npub type Launch = Command;\n",
+        "use tokio::process;\npub(super) type Launch = process::Command;\n",
+        "use tokio::process::Command;\npub use Command as Launch;\n",
+    ] {
+        let problems = run(&[("a.rs", src)], &[]);
+        assert!(
+            problems.iter().any(|p| p.contains("re-exports")),
+            "{src:?}: {problems:?}"
+        );
+    }
+    // A private alias is followed inside its own file, and std's Command is not tokio's.
+    for src in [
+        "type Launch = tokio::process::Command;\n",
+        "pub type Launch = std::process::Command;\n",
+        "use std::process::Command;\npub type Launch = Command;\n",
+        "pub fn republish() {}\npub(crate) fn typed() {}\n",
+    ] {
+        assert!(run(&[("a.rs", src)], &[]).is_empty(), "{src:?}");
+    }
+}
+
+#[test]
+fn a_constructor_passed_as_a_function_is_a_construction() {
+    let src = "fn all(names: &[&str]) -> Vec<tokio::process::Command> {\n    names.iter().map(tokio::process::Command::new).collect()\n}\n";
+    let problems = run(&[("a.rs", src)], &[]);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("a.rs:2: `all`"), "{problems:?}");
+    let imported = "use tokio::process::Command;\nfn all(p: Vec<String>) -> Vec<Command> {\n    p.into_iter().map(Command::from).collect()\n}\n";
+    assert_eq!(run(&[("a.rs", imported)], &[]).len(), 1);
+    let flagged = "use tokio::process::Command;\nfn all(p: &[&str]) -> Vec<Command> {\n    p.iter().map(Command::new).map(|mut c| { c.kill_on_drop(true); c }).collect()\n}\n";
+    assert!(run(&[("a.rs", flagged)], &[]).is_empty());
+}
+
+#[test]
+fn only_an_inner_cfg_test_at_the_top_makes_a_file_test_only() {
+    let unflagged = "fn prod() { tokio::process::Command::new(\"x\").spawn(); }\n";
+    let top = format!("//! Tests only.\n#![allow(dead_code)]\n#![cfg(test)]\n{unflagged}");
+    assert!(run(&[("a.rs", &top)], &[]).is_empty());
+    // Later in the file it belongs to an inline module, not to the file.
+    let later = format!("{unflagged}mod inner {{\n    #![cfg(test)]\n}}\n");
+    assert_eq!(run(&[("a.rs", &later)], &[]).len(), 1);
+    let after_item = format!("use std::fs;\n#![cfg(test)]\n{unflagged}");
+    assert_eq!(run(&[("a.rs", &after_item)], &[]).len(), 1);
+}
+
+/// A scratch workspace on disk, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "camerata-spawn-guard-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.0.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn only_crate_level_tests_benches_and_templates_folders_are_out_of_scope() {
+    let ws = Scratch::new("scope");
+    let spawn = "pub fn go() { tokio::process::Command::new(\"x\").spawn(); }\n";
+    ws.write("crates/x/Cargo.toml", "[package]\nname = \"x\"\n");
+    ws.write("crates/x/src/lib.rs", "pub mod tests;\npub mod benches;\n");
+    // Production modules that happen to be named `tests` and `benches`, and a folder named
+    // `templates` inside `src/`.
+    ws.write("crates/x/src/tests/mod.rs", spawn);
+    ws.write("crates/x/src/benches.rs", "mod inner;\n");
+    ws.write("crates/x/src/benches/inner.rs", spawn);
+    ws.write("crates/x/src/templates/gen.rs", spawn);
+    // The crate's own test and bench targets, its fixtures and its template tree.
+    ws.write("crates/x/tests/it.rs", spawn);
+    ws.write("crates/x/tests/fixtures/app/src/main.rs", spawn);
+    ws.write("crates/x/benches/b.rs", spawn);
+    ws.write("crates/x/templates/scaffold/main.rs", spawn);
+
+    let sources = workspace_sources(&ws.0);
+    let test_only = |path: &str| {
+        sources
+            .iter()
+            .find(|(p, _, _)| p == path)
+            .map(|(_, _, t)| *t)
+    };
+    assert_eq!(test_only("crates/x/src/tests/mod.rs"), Some(false));
+    assert_eq!(test_only("crates/x/src/benches/inner.rs"), Some(false));
+    assert_eq!(test_only("crates/x/src/templates/gen.rs"), Some(false));
+    assert_eq!(test_only("crates/x/tests/it.rs"), Some(true));
+    assert_eq!(
+        test_only("crates/x/tests/fixtures/app/src/main.rs"),
+        Some(true)
+    );
+    assert_eq!(test_only("crates/x/benches/b.rs"), Some(true));
+    assert_eq!(
+        test_only("crates/x/templates/scaffold/main.rs"),
+        None,
+        "the crate's template tree is data, not read"
+    );
+
+    // A checkout inside some crate's `tests` folder is still production code.
+    let outer = Scratch::new("outer");
+    outer.write("Cargo.toml", "[package]\nname = \"outer\"\n");
+    outer.write("tests/ws/crates/x/Cargo.toml", "[package]\nname = \"x\"\n");
+    outer.write("tests/ws/crates/x/src/lib.rs", spawn);
+    let sources = workspace_sources(&outer.0.join("tests/ws"));
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].0, "crates/x/src/lib.rs");
+    assert!(!sources[0].2, "a checkout's own place is not test code");
 }
