@@ -432,6 +432,17 @@ pub(in crate::cockpit) struct RepoSizeView {
     pub not_inspected_paths: Vec<String>,
     #[serde(default)]
     pub not_inspected_versions_only_paths: Vec<String>,
+    /// Smart contract files (#855), as the server names them: not read, billed or searched for
+    /// secrets. The pre-start check lists them as one row that expands to the files.
+    #[serde(default)]
+    pub smart_contract_paths: Vec<String>,
+    /// The files of a type nothing reads or lists (#855), one entry per type with its line and
+    /// files, as the server words them.
+    #[serde(default)]
+    pub unrecognized_types: Vec<NotReadTypeView>,
+    /// One line per detected stack with no rule group of its own (#855), as the server words it.
+    #[serde(default)]
+    pub general_rules_only: Vec<String>,
     /// The read limit as a person reads it ("1 MB"), as the engine states it.
     #[serde(default)]
     pub read_limit: String,
@@ -454,6 +465,16 @@ pub(in crate::cockpit) struct RepoSizeView {
     pub warned_patterns: Vec<String>,
     #[serde(default)]
     pub warned_reasons: Vec<String>,
+}
+
+/// One type of file nothing reads or lists, as the preflight route sends it (#855).
+#[derive(Clone, PartialEq, serde::Deserialize)]
+pub(in crate::cockpit) struct NotReadTypeView {
+    /// "File type not recognized (.zzz, 2 files)".
+    #[serde(default)]
+    pub line: String,
+    #[serde(default)]
+    pub paths: Vec<String>,
 }
 
 /// One file over the read limit, as the preflight route sends it.
@@ -562,13 +583,51 @@ pub(in crate::cockpit) fn over_limit_block_of(
         .iter()
         .flat_map(|s| s.not_inspected_versions_only_paths.iter().cloned())
         .collect();
+    // #855: smart contract code as one row, then each type nothing reads or lists, every row
+    // expanding to its files; and the stacks read under the general rules only, named with their
+    // repo when several are read.
+    let smart_contract_paths: Vec<String> = sizes
+        .iter()
+        .flat_map(|s| s.smart_contract_paths.iter().cloned())
+        .collect();
+    let mut not_read_rows: Vec<camerata_ui_core::readiness::NotReadRow> =
+        camerata_ui_core::readiness::smart_contract_row(smart_contract_paths)
+            .into_iter()
+            .collect();
+    let several = sizes.len() > 1;
+    not_read_rows.extend(sizes.iter().flat_map(|s| {
+        s.unrecognized_types
+            .iter()
+            .map(move |t| camerata_ui_core::readiness::NotReadRow {
+                line: if several {
+                    format!("{}, {}", s.repo, t.line)
+                } else {
+                    t.line.clone()
+                },
+                paths: t.paths.clone(),
+            })
+    }));
+    let general_rules_only: Vec<String> = sizes
+        .iter()
+        .flat_map(|s| {
+            s.general_rules_only.iter().map(move |line| {
+                if several {
+                    format!("{}, {line}", s.repo)
+                } else {
+                    line.clone()
+                }
+            })
+        })
+        .collect();
     camerata_ui_core::readiness::over_limit_block(limit, files, unmatched, notes, unchecked, warned)
-        // Generated files, or files of a type not inspected yet, alone still make a block: it is
-        // a statement for the quote, not a hold.
+        // Generated files, files of a type not inspected yet or not recognized, or a stack read
+        // under the general rules only, alone still make a block: it is a statement, not a hold.
         .or_else(|| {
             (generated_files > 0
                 || !not_inspected_paths.is_empty()
-                || !versions_only_paths.is_empty())
+                || !versions_only_paths.is_empty()
+                || !not_read_rows.is_empty()
+                || !general_rules_only.is_empty())
             .then(camerata_ui_core::readiness::OverLimitBlock::default)
         })
         .map(|block| {
@@ -578,6 +637,8 @@ pub(in crate::cockpit) fn over_limit_block_of(
                 .with_generated_paths(generated_paths)
                 .with_not_inspected_paths(not_inspected_paths)
                 .with_not_inspected_versions_only_paths(versions_only_paths)
+                .with_not_read_rows(not_read_rows)
+                .with_general_rules_only(general_rules_only)
         })
 }
 

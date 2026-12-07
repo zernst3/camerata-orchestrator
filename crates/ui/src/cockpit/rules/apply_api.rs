@@ -31,6 +31,10 @@ pub(crate) struct StackView {
     /// server sent it.
     #[serde(default)]
     pub ai_signals: Vec<camerata_ui_core::scan::ai_app::AiSignalView>,
+    /// The blockchain client libraries behind a `Blockchain client` framework (#856 story 1),
+    /// shown with it: "Blockchain client (ethers)". Empty otherwise.
+    #[serde(default)]
+    pub chain_libraries: Vec<String>,
 }
 
 /// True when a rule id is a user-authored custom rule (so apply routes it through the project's

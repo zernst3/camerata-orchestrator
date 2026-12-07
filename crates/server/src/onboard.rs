@@ -774,7 +774,7 @@ pub struct ProposedRule {
 
 /// The detected tech stack for one repo (languages from extensions, frameworks
 /// from manifests). Drives the stack-specific rule proposals (Approach B).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RepoStack {
     /// `owner/repo`.
     pub repo: String,
@@ -789,6 +789,12 @@ pub struct RepoStack {
     /// before, and a report saved before this field existed reads back with none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ai_signals: Vec<AiSignal>,
+    /// The blockchain client libraries a manifest names (#856 story 1), sorted: why the
+    /// `Blockchain client` framework was set, shown with it ("Blockchain client (ethers)",
+    /// `camerata_ui_core::scan::chain_stack::framework_display`). Empty exactly when `frameworks`
+    /// has no `Blockchain client`; left out of the JSON then, so older stacks read the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chain_libraries: Vec<String>,
 }
 
 /// One piece of evidence that a repo builds on a model API, and its kind (#370, #723). Defined in
@@ -2771,7 +2777,9 @@ pub async fn audit_repos_with_llm_controlled(
                     ai_detection_only: _,
                     symlinks,
                     names_not_text,
-                    unclassified_types: _,
+                    // Named in Coverage by type (#855); the operator tally is unchanged.
+                    unclassified_types,
+                    unrecognized,
                     secret_only,
                     secret_only_unnamed,
                     git_read_failure,
@@ -2928,6 +2936,8 @@ pub async fn audit_repos_with_llm_controlled(
                     crate::scan_ledger::RepoSkips {
                         generated_unsearched,
                         not_inspected_type: not_inspected,
+                        unrecognized,
+                        unrecognized_types: unclassified_types,
                         excluded_never_read: never_read_patterns,
                         oversize: skipped_oversize,
                         beyond_cap: skipped_beyond_cap,
@@ -4308,6 +4318,7 @@ pub async fn audit_repos_with_llm_controlled(
     }
     let skipped_totals = skipped_files_total.totals();
     let file_cap_hits = skipped_files_total.file_cap_hits();
+    let unrecognized_types = skipped_files_total.unrecognized_types();
     let (skipped_files, skipped_beyond_cap_total) = skipped_files_total.finish();
     report
         .ledger
@@ -4324,6 +4335,7 @@ pub async fn audit_repos_with_llm_controlled(
             skipped_beyond_cap_total,
             skipped_totals,
             file_cap_hits,
+            unrecognized_types,
         });
     // W19: record the model that ACTUALLY ran, resolved, not the caller's raw pick — but
     // only when the AI tier ran at all. A floor-only or compliance-blocked run made zero
@@ -5611,6 +5623,7 @@ mod tests {
             languages: vec!["Rust".into()],
             frameworks: vec!["sqlx".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         let d = domains_for_stack(&sqlx);
         assert!(
@@ -5632,6 +5645,7 @@ mod tests {
             languages: vec!["Rust".into()],
             frameworks: vec!["SeaORM".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         assert!(domains_for_stack(&seaorm).contains(&"rust:seaorm".to_string()));
     }
@@ -5644,6 +5658,7 @@ mod tests {
             languages: vec!["JavaScript".into()],
             frameworks: vec!["Next.js".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         assert!(domains.contains(&"javascript:next".to_string()));
@@ -5663,6 +5678,7 @@ mod tests {
             languages: vec!["TypeScript".into()],
             frameworks: vec!["React".into(), "Express".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in [
@@ -5713,6 +5729,7 @@ mod tests {
             languages: vec!["Python".into()],
             frameworks: vec!["FastAPI".into(), "SQLAlchemy".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in ["python", "python:fastapi", "api-layer", "sql"] {

@@ -679,7 +679,57 @@ pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     "Vagrantfile",
     "Brewfile",
     "Pipfile",
+    // Smart contract source (#855, #856): Solidity, Vyper, Move and Cairo. Listed under their own
+    // reason, "Smart contract code (outside this inspection)" ([`SMART_CONTRACT_TYPES`]), never
+    // as a type not inspected yet: smart contract auditing is outside this inspection.
+    ".sol",
+    ".vy",
+    ".move",
+    ".cairo",
 ];
+
+/// The entries of [`NOT_INSPECTED_TYPES`] that are smart contract source (#855): listed with
+/// [`smart_contract_label`] instead of [`not_inspected_label`]. Every one is in
+/// [`NOT_INSPECTED_TYPES`] (`every_smart_contract_type_is_a_type_not_inspected`), so it is never
+/// read, billed or searched for secrets.
+pub(crate) const SMART_CONTRACT_TYPES: &[&str] = &[".sol", ".vy", ".move", ".cairo"];
+
+/// Whether `path` is smart contract source ([`SMART_CONTRACT_TYPES`]).
+pub(crate) fn is_smart_contract_type(path: &str) -> bool {
+    SMART_CONTRACT_TYPES.contains(&type_key(path).as_str())
+}
+
+/// The reason a smart contract file is not read, as Coverage, `camerata count` and the pre-start
+/// check state it.
+pub fn smart_contract_label() -> String {
+    camerata_api_types::audit::SMART_CONTRACT_LABEL.to_string()
+}
+
+/// [`smart_contract_label`] worded for a count in a list ("1 of smart contract code ...").
+pub fn smart_contract_in_a_list() -> String {
+    camerata_api_types::audit::SMART_CONTRACT_IN_A_LIST.to_string()
+}
+
+/// The reason a file of a type nothing reads or lists is not read (#855), as Coverage, `camerata
+/// count` and the pre-start check state it. Never only the operator tally.
+pub fn unrecognized_type_label() -> String {
+    camerata_api_types::audit::UNRECOGNIZED_TYPE_LABEL.to_string()
+}
+
+/// [`unrecognized_type_label`] worded for a count in a list.
+pub fn unrecognized_type_in_a_list() -> String {
+    camerata_api_types::audit::UNRECOGNIZED_TYPE_IN_A_LIST.to_string()
+}
+
+/// One type of file nothing reads or lists, as Coverage and the pre-start check name it:
+/// "File type not recognized (.zzz, 2 files)".
+pub fn unrecognized_type_line(extension: &str, files: usize) -> String {
+    format!(
+        "{} ({extension}, {files} {})",
+        unrecognized_type_label(),
+        if files == 1 { "file" } else { "files" }
+    )
+}
 
 /// Whether `path` is a hand-written file of a type the inspection does not read yet
 /// ([`NOT_INSPECTED_TYPES`]). Pure: it says nothing about noise or exclusions, which the walk
@@ -730,13 +780,16 @@ pub(crate) fn is_versions_only_type(path: &str) -> bool {
         || crate::dep_audit::reads_package_manifest(basename)
 }
 
-/// `paths` (all of a type not inspected yet) split into those with the plain label and those the
-/// engine still opens for declared versions, each in the order given.
-pub(crate) fn split_not_inspected(paths: &[String]) -> (Vec<String>, Vec<String>) {
-    paths
+/// `paths` (all of a type not inspected yet) split by the reason each is listed with: the plain
+/// label, the engine still opens it for declared versions, or smart contract code (#855). Each in
+/// the order given.
+pub(crate) fn split_not_inspected(paths: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let (smart, rest): (Vec<String>, Vec<String>) = paths
         .iter()
         .cloned()
-        .partition(|p| !is_versions_only_type(p))
+        .partition(|p| is_smart_contract_type(p));
+    let (plain, versions) = rest.into_iter().partition(|p| !is_versions_only_type(p));
+    (plain, versions, smart)
 }
 
 /// The type of a file as an operator reads it: its extension with a dot, lowercased (".cshtml"),
@@ -1023,8 +1076,14 @@ pub struct ExtractedRepo {
     pub names_not_text: Vec<String>,
     /// Files neither admitted, listed, noise nor excluded, counted by type ([`type_key`]), most
     /// files first: the operator-only tally in `camerata count --json` that makes a new silent
-    /// type visible on the first count. Never shown to a client.
+    /// type visible on the first count. The tally itself is never shown to a client; the files
+    /// are, by path in [`Self::unrecognized`] and by type in Coverage (#855).
     pub unclassified_types: Vec<(String, usize)>,
+    /// The files behind [`Self::unclassified_types`], by path (#855): not read, billed or
+    /// searched for secrets, and listed under "not read" with [`unrecognized_type_label`] in
+    /// `camerata count`, the pre-start check and Coverage, so no type is only an operator tally.
+    /// Their sizes are in `skipped_sizes`.
+    pub unrecognized: Vec<String>,
     /// The indexes (into the project's list) of every pattern that matched at least one walked
     /// file, of any kind. A pattern in no repo's list of these matches nothing.
     pub matched_patterns: Vec<usize>,
@@ -1094,6 +1153,7 @@ impl ExtractedRepo {
         self.excluded_by_agreement.sort();
         self.generated.sort();
         self.not_inspected.sort();
+        self.unrecognized.sort();
         self.ai_detection_only.sort();
         self.symlinks.sort();
         self.names_not_text.sort();
@@ -1278,6 +1338,7 @@ struct WalkSink {
     symlinks: Vec<String>,
     names_not_text: Vec<String>,
     unclassified: std::collections::BTreeMap<String, usize>,
+    unrecognized: Vec<String>,
     secret_only: Vec<super::secret_only::SecretOnlyFile>,
     secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
     git_read_failure: Option<String>,
@@ -1299,6 +1360,7 @@ impl WalkSink {
             symlinks: Vec::new(),
             names_not_text: Vec::new(),
             unclassified: std::collections::BTreeMap::new(),
+            unrecognized: Vec::new(),
             secret_only: Vec::new(),
             secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals::default(),
             git_read_failure: None,
@@ -1454,8 +1516,15 @@ impl WalkSink {
                     self.admitted.sizes.insert(rel.clone(), len);
                     self.not_inspected.push(rel);
                 }
-            } else if size.is_some() {
+            } else if name_only {
+                // A name that is not UTF-8 is never silent (#855 review round 2): named as not
+                // read for its name, like a listed type above.
+                self.names_not_text.push(rel);
+            } else if let Some(len) = size {
                 *self.unclassified.entry(type_key(&rel)).or_insert(0) += 1;
+                // Named as well as tallied (#855): Coverage lists it as a type not recognized.
+                self.admitted.sizes.insert(rel.clone(), len);
+                self.unrecognized.push(rel);
             }
             return;
         }
@@ -1501,6 +1570,7 @@ impl WalkSink {
                 tally.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                 tally
             },
+            unrecognized: self.unrecognized,
             skipped_sizes: self.admitted.sizes,
             file_cap: self.admitted.cap,
             excluded_noise: self.excluded_noise_paths.len(),
@@ -3510,6 +3580,95 @@ mod tests {
         assert_eq!(agreed.excluded_by_agreement, ["Views/Index.cshtml"]);
     }
 
+    /// #855: a Solidity contract is smart contract code and a `.zzz` file is a type nothing
+    /// recognizes. Neither is read; each is named under its own reason, and the operator tally of
+    /// unclassified types is kept as it was.
+    #[test]
+    fn a_contract_and_an_unknown_type_are_each_named_never_read() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "src/a.ts", "export const a = 1;\n");
+        write(
+            dir.path(),
+            "contracts/Token.sol",
+            "pragma solidity ^0.8.0;\ncontract Token {}\n",
+        );
+        write(dir.path(), "a.zzz", "made up\n");
+        let extracted = scan(dir.path());
+        assert_eq!(paths(&extracted), ["src/a.ts"]);
+        assert_eq!(extracted.not_inspected, ["contracts/Token.sol"]);
+        assert_eq!(extracted.unrecognized, ["a.zzz"]);
+        assert_eq!(extracted.unclassified_types, [(".zzz".to_string(), 1)]);
+        let (plain, versions, smart) = split_not_inspected(&extracted.not_inspected);
+        assert!(plain.is_empty() && versions.is_empty());
+        assert_eq!(smart, ["contracts/Token.sol"]);
+
+        let mut list = crate::scan_ledger::SkippedFileList::default();
+        list.record_repo(
+            "acme/app",
+            crate::scan_ledger::RepoSkips {
+                oversize: Vec::new(),
+                beyond_cap: Vec::new(),
+                not_text: Vec::new(),
+                excluded_by_agreement: Vec::new(),
+                long_line: Vec::new(),
+                generated: Vec::new(),
+                generated_unsearched: Vec::new(),
+                not_inspected_type: extracted.not_inspected.clone(),
+                excluded_never_read: Vec::new(),
+                symlink: Vec::new(),
+                name_not_text: Vec::new(),
+                sizes: &extracted.skipped_sizes,
+                file_cap: extracted.file_cap,
+                unrecognized: extracted.unrecognized.clone(),
+                unrecognized_types: extracted.unclassified_types.clone(),
+            },
+        );
+        let totals = list.totals();
+        let tally = list.unrecognized_types();
+        assert_eq!(tally.len(), 1);
+        assert_eq!(
+            (
+                tally[0].repo.as_str(),
+                tally[0].extension.as_str(),
+                tally[0].files
+            ),
+            ("acme/app", ".zzz", 1)
+        );
+        let rows: Vec<(String, crate::scan_ledger::SkipReason)> = list
+            .finish()
+            .0
+            .into_iter()
+            .map(|f| (f.path, f.reason))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "contracts/Token.sol".to_string(),
+                    crate::scan_ledger::SkipReason::SmartContract
+                ),
+                (
+                    "a.zzz".to_string(),
+                    crate::scan_ledger::SkipReason::UnrecognizedType
+                ),
+            ]
+        );
+        assert_eq!(
+            crate::scan_ledger::SkipReason::SmartContract.label(),
+            "Smart contract code (outside this inspection)"
+        );
+        assert_eq!(
+            crate::scan_ledger::SkipReason::UnrecognizedType.label(),
+            "File type not recognized"
+        );
+        assert_eq!(totals.smart_contract, 1);
+        assert_eq!(totals.unrecognized_type, 1);
+        assert_eq!(
+            unrecognized_type_line(".zzz", 1),
+            "File type not recognized (.zzz, 1 file)"
+        );
+    }
+
     /// Round 1: which listed names carry the second label is derived from the readers' own
     /// lists, so a name a reader opens cannot be called plainly not read, and none is missed.
     #[test]
@@ -3558,13 +3717,17 @@ mod tests {
             opened,
             [".csproj", ".vbproj", ".fsproj", "Gemfile", "Pipfile"]
         );
-        let (plain, versions) =
-            split_not_inspected(&["a/Index.cshtml".to_string(), "a/App.csproj".to_string()]);
+        let (plain, versions, smart) = split_not_inspected(&[
+            "a/Index.cshtml".to_string(),
+            "a/App.csproj".to_string(),
+            "contracts/Token.sol".to_string(),
+        ]);
         assert_eq!(
-            (plain, versions),
+            (plain, versions, smart),
             (
                 vec!["a/Index.cshtml".to_string()],
-                vec!["a/App.csproj".to_string()]
+                vec!["a/App.csproj".to_string()],
+                vec!["contracts/Token.sol".to_string()]
             )
         );
     }
@@ -3679,6 +3842,8 @@ mod tests {
                 name_not_text: extracted.names_not_text.clone(),
                 sizes: &extracted.skipped_sizes,
                 file_cap: extracted.file_cap,
+                unrecognized: Vec::new(),
+                unrecognized_types: Vec::new(),
             },
         );
         let totals = list.totals();
@@ -3737,6 +3902,22 @@ mod tests {
         }
     }
 
+    /// #855 review round 2: a tracked file whose name is not UTF-8 and whose type nothing
+    /// recognizes is named as not read for its name, never silent.
+    #[test]
+    fn a_bad_name_of_an_unrecognized_type_is_named_not_silent() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        repo_with_index_only_paths(root, &[b"notes_\xff.zzz"]);
+        let extracted = scan(root);
+        assert_eq!(extracted.names_not_text, ["notes_\\xFF.zzz"]);
+        assert!(
+            extracted.unrecognized.is_empty(),
+            "{:?}",
+            extracted.unrecognized
+        );
+    }
+
     #[test]
     fn two_bad_names_that_differ_in_one_byte_are_both_named_and_counted() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -3780,8 +3961,13 @@ mod tests {
         let extracted = read_local_repo_files(root, &scope).unwrap();
         assert_eq!(
             extracted.names_not_text,
-            ["Views/Index_\\xFF.cshtml", "src/legacy_\\xFF.py"],
-            "a bad name of a type not inspected yet is named too, as a good one is"
+            [
+                "Views/Index_\\xFF.cshtml",
+                "logo_\\xFF.png",
+                "src/legacy_\\xFF.py"
+            ],
+            "a bad name of a type not inspected yet is named too, as a good one is; so is one of \
+             a type nothing recognizes (#855), as a good one is"
         );
         assert_eq!(
             extracted.excluded_by_agreement,
@@ -3860,6 +4046,8 @@ mod tests {
                 name_not_text: extracted.names_not_text.clone(),
                 sizes: &extracted.skipped_sizes,
                 file_cap: extracted.file_cap,
+                unrecognized: Vec::new(),
+                unrecognized_types: Vec::new(),
             },
         );
         let totals = list.totals();

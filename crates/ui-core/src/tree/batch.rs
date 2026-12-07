@@ -437,9 +437,25 @@ pub struct TreeUndo {
     pub decision_id: String,
     pub message: String,
     pub armed_at_ms: u64,
+    /// Set once the undo was pressed: the dock stays in place, spent (#779).
+    pub used: bool,
+    /// Set once the undo's write succeeded: only then do the words say "Undone.".
+    pub done: bool,
 }
 
 impl TreeUndo {
+    /// The bar after its undo was pressed: no live window, nothing left to press. The words stay
+    /// as they were until the write succeeds (`mark_undone`): a failed undo must not claim one.
+    pub fn spend(&mut self) {
+        self.used = true;
+    }
+
+    /// The undo's write succeeded: the words become "Undone.".
+    pub fn mark_undone(&mut self) {
+        self.done = true;
+        self.message = crate::edits::UNDONE_MESSAGE.to_string();
+    }
+
     /// The bar after a batch decision: `12 rows confirmed. Undo`.
     pub fn for_batch(decision_id: &str, count: usize, state: TriageState, now_ms: u64) -> Self {
         Self {
@@ -451,6 +467,8 @@ impl TreeUndo {
                 past_tense(state)
             ),
             armed_at_ms: now_ms,
+            used: false,
+            done: false,
         }
     }
 
@@ -460,11 +478,16 @@ impl TreeUndo {
             decision_id: decision_id.to_string(),
             message: format!("1 row {}.", past_tense(state)),
             armed_at_ms: now_ms,
+            used: false,
+            done: false,
         }
     }
 
     /// Whole seconds left in the five second window at `now_ms`, or `None` once it has closed.
     pub fn seconds_left(&self, now_ms: u64) -> Option<u64> {
+        if self.used {
+            return None;
+        }
         let spent = now_ms.saturating_sub(self.armed_at_ms);
         (spent < UNDO_WINDOW_MS).then(|| (UNDO_WINDOW_MS - spent).div_ceil(1000))
     }
@@ -1154,6 +1177,21 @@ mod tests {
             .unwrap();
         assert!(batch_allowed(normal));
         assert_eq!(batch_blocked_reason(normal), None);
+    }
+
+    #[test]
+    fn spending_an_undo_keeps_its_words_until_the_write_succeeds() {
+        let mut undo = TreeUndo::for_batch("d", 3, TriageState::Confirmed, 1_000);
+        undo.spend();
+        assert!(undo.used && !undo.done);
+        assert_eq!(undo.seconds_left(2_000), None);
+        assert_eq!(
+            undo.message, "3 rows confirmed.",
+            "a failed undo claims nothing"
+        );
+        undo.mark_undone();
+        assert!(undo.done);
+        assert_eq!(undo.message, "Undone.");
     }
 
     #[test]

@@ -1941,13 +1941,59 @@ notebook, YAML or `.env` file.
 framework text, and under it the line "Found in:" with up to three signals and "and N more"
 (`camerata_ui_core::scan::ai_app`): "package.json (openai)", "package.json (openai, dev
 dependency)", "npm:openai in supabase/functions/chat/index.ts" or "calls api.openai.com in
-src/ai.ts". A repo with no signal shows neither. The `ai-app` group in the rule table follows when
-the corpus has its first `ai-app` rule (#371).
+src/ai.ts". A repo with no signal shows neither. The corpus's `ai-app` group holds its rules (the
+first landed with #371).
 
-Until the first `ai-app` rule lands, the corpus has no `ai-app` folder. The `DOMAIN_WITNESSES`
-row for `ai-app` is in place, and `DOMAINS_AWAITING_FIRST_RULE` in `propose.rs` exempts it from
-the "no witness names a missing domain" gate; a test fails when the folder appears, which is the
-reminder to delete the exemption.
+`DOMAINS_AWAITING_FIRST_RULE` in `propose.rs` lists the domains that have a `DOMAIN_WITNESSES`
+row but no corpus folder yet, because their first rule has not landed. A listed domain is exempt
+from the "no witness names a missing domain" gate; a test fails when its folder appears, which is
+the reminder to delete the exemption. It is empty now: `ai-app` left it with #371.
+
+### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
+
+Stack detection (`onboard/propose.rs`) adds two labels with no rules of their own. `CHAIN_CLIENT_LIBRARIES`
+is the one table of chain client libraries: each row pairs the dependency file names it is read
+from with the package and the name shown. `ethers`, `viem`, `web3`, `wagmi`, `@solana/web3.js`,
+`@solana/kit` and `@coral-xyz/anchor` count in `package.json` (a quoted key followed by a colon,
+so a package named only like one does not count), `web3` in a requirements file or
+`pyproject.toml` (a whole word, shown as `web3.py`) and `go-ethereum` in `go.mod`. A match adds
+the framework `Blockchain client` and the library to `RepoStack::chain_libraries`, from the
+admitted files and from the dependency files opened for detection only (`go.mod` is one). A
+`Cargo.toml` naming `anchor-lang` adds `Anchor program`. The labels live in
+`camerata_ui_core::scan::chain_stack`, whose `framework_display` gives the stack row its
+"Blockchain client (ethers)" form. No chain domain, rules or secret search exist yet.
+
+`general_rules_only_lines(stack)` derives the general rules line from the stack to domain map
+(`LANGUAGE_DOMAINS`, `FRAMEWORK_DOMAINS`), never from a list of stack names. A detected language or
+framework has rules of its own when its row names a domain outside the defaults
+(`DEFAULT_LANGUAGE_DOMAINS`), the API surface, the always on domains and the cross framework
+domains (`ui`, `fullstack`) that also has rules: a domain in `DOMAINS_AWAITING_FIRST_RULE` (empty
+now) does not count, so such a stack gets the line until its first rule lands. Shared groups such as `sql`, `iac` and `ci-cd` count; otherwise it gets "<Name>: read under the general rules only; no
+rules written for <Name> yet.". Build markers (`Go modules`, `.NET`) are not stacks and get no
+line. A label with no row at all gets the line too, and `GENERAL_RULES_ONLY_WORDING`, next to the
+detection, holds the wording overrides: "Blockchain client (<libraries>): read under the
+general rules only; no blockchain rules yet." and "Anchor program: read under the general Rust
+rules only; smart contract checks are outside this inspection.". A repo whose every stack has a
+group gets no line. The lines reach `camerata count` (`general_rules_only`, text `rules:` lines),
+the preflight wire (`RepoSizeWire::general_rules_only`) and the desktop's pre-start check
+(`OverLimitBlock::general_rules_only`, under "Read under the general rules only"), and Coverage
+(`report_export::coverage_gaps::general_rules_only`, the PDF card and the Not checked sheet).
+
+Coverage's "Rules applied" line per repo (`coverage_gaps::rules_applied`, filled at both export
+sites because it needs the corpus) names the corpus domains of the rules that ran on the repo,
+through `category_display_label`. A repo where none ran says "Rules applied: none ran on this
+repository."; an export without the rule library says the line is not stated rather than guess.
+It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as
+plain lines under "Checked against:" above the "Coverage, not reviewed this scan" card (which it
+never opens), and the workbook writes it as a row of Rules checked (Area "Rules applied", the repo,
+the areas), never on Not checked, so a clean run keeps "Everything in scope was checked.". A run
+with no rule rows says "No rules were recorded as checked for this inspection." above its Rules
+applied rows, and Start here's Rows count for the sheet includes both. The three new
+`CoverageGapsJson` fields are skipped when empty, so an export with nothing to state keeps its
+shape. `SkippedFileList::finish` moves every `UnrecognizedType` row after every other repo's rows,
+so one repo's images never push another repo's skipped files out of the PDF's capped list. A
+tracked name that is not UTF-8 and of no recognized type is named under the name-not-text
+reason, never silent.
 
 ### `ai_audit.rs` — LLM architectural audit
 
@@ -6043,6 +6089,59 @@ node.
 
 ---
 
+### The detail's undo bar and Reapply (#779)
+
+`crates/ui/src/cockpit/site_detail.rs`. **Reapply** on a stale decision posts a new decision with the
+stale record's state and reason (`reapply_decision_request` in `crates/ui-core/src/edits.rs`). The
+stale record reaches the row whole from the server (`stale_decision`, built by `decision_by_id` in
+`crates/server/src/review_view/rows.rs`), and the button is drawn only when the row carries it, so
+the reason the request carries is always the record's own. The undo bar after an edit, a merge or a
+Reapply is the first thing in the pane, above the head: the head's chips come and go with an edit or
+a decision (the "edited" chip leaves when an edit is undone, and the head can wrap onto one line
+less), and anything below it moves with them, but the bar must stay where a second click lands.
+When its five second window closes it is drawn spent (`undo_banner`: its words stay, its button is
+disabled and hidden) instead of being removed, and it is dropped only when the cursor moves to
+another site (`keeps_undo_on_site_change`, called from `DetailCtl::reset`). Removing it moved
+everything under it up by its height: a press aimed at a stale decision's Reapply could land on
+**Confirmed** and record the row as Confirmed with no reason. The click-through
+`the_undo_window_closing_does_not_move_the_pane_under_the_pointer` pins the decision buttons'
+position across the close.
+
+The words of the bar (not its countdown, which is `aria-hidden`) are a `role="status"` region;
+spent by the window closing, the words stay and a visually hidden "Undo no longer available"
+follows. Pressing the undo (`undo_now`) calls `DetailUndo::spend`, which only marks the entry used
+(button disabled at once, so a double click is safe) and leaves the bar spent instead of removing
+it. The words become "Undone." (`mark_undone`, with no hidden text, since the words already say it)
+only in the `Ok` arm of the write, and only if the bar is still that entry (`armed_at_ms`); on
+failure the words stay and the notice carries the error, so the bar never claims a success that did
+not happen.
+
+The same rule covers the undo docks above the columns: `tree-undo-dock` in the Tree
+(`crates/ui/src/cockpit/tree.rs`) and in the Escalations lane (`queue.rs`; both draw `TreeUndoBar`
+from `dock_banner`). The dock sits above the detail column, and the detail's Confirmed and Tech debt
+buttons arm it through `decide_site`, so a dock that vanished with its window moved the whole pane
+up about 50 px. The dock now stays, drawn spent (`.pane-undo.spent`, button disabled and hidden),
+until the next decision replaces it or the lane is left. It is not dropped on a cursor move: that
+would move the pane under the pointer again. `TreeUndo::spend` and `TreeUndo::mark_undone` work as
+for the detail, and the undo clock ticks only while a window is open. Click-throughs:
+`the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer` and
+`the_escalations_undo_dock_closing_does_not_move_the_lane` for a closing window,
+`pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere` for the detail's
+Undo edit and `pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move` for the
+dock's own Undo.
+
+The review lanes' three undo bars (the detail's, the Tree dock and the Escalations dock) read their
+time through one seam, `crates/ui/src/cockpit/undo_clock.rs` (`now_ms`). In the product it is the
+real time since the pane started: the window is the real five seconds. The manual clock is compiled
+in only with the `liveview-review` feature, the click-through build; there, when
+`CAMERATA_UNDO_CLOCK_FILE` names a file, the clock reads its milliseconds from that file instead,
+and a missing, unreadable or garbled file falls back to the real clock. Without the feature the
+variable is never read, so it has no effect on the shipped binary. The click-through harness gives
+every stack such a file holding 0, so no window closes by itself; a test closes the open windows
+with an explicit step, `Stack::close_undo_windows` (the clock jumps 10 s), and waits on the state
+change a click causes, never on time. A test that races a five second clock is a test that depends
+on the machine. The scan findings table's undo keeps its own clock.
+
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
 > Added 2026-11-18. Source: `crates/cli/src/main.rs` (the clap definitions and their help text) and
@@ -6108,7 +6207,7 @@ What a run reads is what it bills, from one list. A project's Excluded by agreem
 
 **Secret search over files the inspection prunes (#619, `onboard/secret_only.rs`).** Files `is_noise_path` prunes (build output, dependencies, lockfiles, minified bundles, source maps, codegen) are still opened by the secret-shaped floor rules (`audit::SECRET_SHAPED_RULES`: `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`), with no model call. `WalkSink::classify` names each one after the exclusion check (an agreed exclusion wins, so none is named) and before the noise return: `secret_only::class_of` gives its class (`SecretOnlyClass`: `Lockfile` by `NOISE_FILES`, `Vendored` by `VENDORED_DIRS` such as `node_modules`, `vendor`, `Pods`, `.venv`, else `Generated` by name or folder) or `None` for version control's data (`.git`, `.svn`, `.hg`), the engine's own output, a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS` and a binary extension (`BINARY_EXTS`). The list is `ExtractedRepo::secret_only` (path, class, size; never content) and is not part of `files`, the counted lines, the billed count or `excluded_noise_paths`. Limits: a file over `MAX_SECRET_SCAN_BYTES` (20 MB) is counted and never opened (not searched, and its name is not checked either: it never reaches `audit_unread_paths`); one run opens at most `MAX_SECRET_ONLY_TOTAL_BYTES` (256 MB, a budget of its own so a vendored tree cannot use up the over-limit files' 200 MB) in path order, every read is charged, whether or not the file decodes (a file that does not fit is not searched); a repository names at most `MAX_SECRET_ONLY_FILES` (100,000), the rest are counted in `ExtractedRepo::secret_only_unnamed` (tests set a small limit with `files::with_secret_only_limit`). Untracked files that are not ignored are walked and searched as well as tracked ones; ignored and never committed ones are not walked. Binary extensions, `.git`/`.svn`/`.hg`, the engine's own output and folders in `CAMERATA_SCAN_EXCLUDE_DIRS` are in no count. A search task that panics keeps the run's byte budget, is not recorded as having run, and records a failed pass (`secret_only::settle_join`, `FAILED_PASS_NAME`). `enrich_secret_context` builds the `.gitignore` matcher once per call and `attach_secret_history_capture` asks git once per distinct path. **Measured (not a gate):** on a synthetic vendored tree built in a temp dir (20,000 package folders of about 10 KB each, 195 MB, ignored harness `secret_only_perf_on_a_large_synthetic_vendored_tree`), a debug build on a loaded laptop took 1.8 s to walk and name the files and 37.9 s to search them, which is the worst case the 256 MB budget allows; a release build is faster. `secret_only::search` opens one file at a time (blocking IO, one `spawn_blocking` per repo) and returns the rows (the same `secret_findings_in` and `enrich_secret_context` steps as the over-limit files) and the counts per class. The counts are `SkippedTotals::secret_only` (`SecretOnlyTotals`: `files` met and `searched` per class), outside `SkippedTotals::total` because these files are in the excluded-noise figure, not in the files-not-read list; `coverage_gaps::skipped_summary_sentence` states them with `secret_only::coverage_sentence`, which names the limits and, when a file the architectural check may be given as reference text was met (`SecretOnlyTotals::reference_files`, counted in the walk from `is_generated_only_noise`; not for `dist/`, minified bundles or source maps), that generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still reach the architectural check as reference text (`ReferenceFiles`, unchanged). The method text (`inspected_types_sentence(pruned_searched)`) claims the search only when `skipped_totals.secret_only.ran` is true and says "were not searched for secrets in this run" otherwise, and "the secret search met none of them in this run" when it ran and met none (`inspected_types_sentence(Option<bool>)`). A link or a path that is no longer a regular file is never opened and is not charged to the budget. The list-limit test hook (`with_secret_only_limit`) is `cfg(test)` and resets itself when the test panics. The non-git walk (`read_local_repo_files_noise_denylist`) still does not descend into noise folders (it cannot tell committed from installed), so there only lockfiles and files named as generated are searched; the git walk sees exactly the tracked files (`git ls-files` union) plus untracked, non-ignored ones. The label of a file that declares itself generated is `GENERATED_FILES_LABEL` ("generated: searched for secrets and by the linters, not billed"): the linters run over the folder as they do over any file, so "secrets only" was wrong.
 
-Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
+Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. Smart contract code (`SMART_CONTRACT_TYPES`: `.sol`, `.vy`, `.move`, `.cairo`) is in `NOT_INSPECTED_TYPES` and is split off by `files::is_smart_contract_type` into its own reason (`SkipReason::SmartContract`, "Smart contract code (outside this inspection)", preflight `smart_contract_paths`). Every other file nothing claims is no longer only tallied: the walk lists its path in `ExtractedRepo::unrecognized` (never opened), and it reaches every surface as `SkipReason::UnrecognizedType` ("File type not recognized"), with one line per type, "File type not recognized (.zzz, 2 files)" (`files::unrecognized_type_line`), from `ScanInputFacts::unrecognized_types` in Coverage and the Not checked sheet, from `scope::not_read_rows` in the start warning, and from `RepoSizeWire::unrecognized_types` in the pre-start check, where each group is a row that expands to its paths (`source_ui::NotReadRowView`, ids `not-read-row-N`, 100 paths shown then "and N more"). The pre-start rows are information only and never hold Start. The operator tally `unclassified_types` is unchanged. The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
 
 * `CAMERATA_DISABLE_DEP_AUDIT` (turns the dependency audit off; a test seam, never for production), `dep_audit.rs`;
 * `CAMERATA_NO_KEYCHAIN` (do not read the OS keychain; a test seam that adds no credential source), `crates/llm/src/credentials.rs`;

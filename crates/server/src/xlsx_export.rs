@@ -2548,7 +2548,10 @@ pub fn build_workbook_with_counts(
         .filter(|n| n.tool == "osv-scanner")
         .map(|n| crate::dep_audit::client_note_message(&n.message))
         .collect();
-    let gaps = crate::report_export::coverage_gaps::coverage_gaps(report);
+    let gaps = crate::report_export::coverage_gaps::CoverageGapsJson {
+        rules_applied: crate::report_export::coverage_gaps::rules_applied(report, corpus),
+        ..crate::report_export::coverage_gaps::coverage_gaps(report)
+    };
     let patterns_json = crate::report_export::patterns_across_services_json(
         report,
         corpus,
@@ -2599,7 +2602,13 @@ pub fn build_workbook_with_counts(
                 report.repos.len() > 1,
             ),
         ),
-        sheets::rules_checked_table(&coverage_rows, &rules_applied_rows, &lay, corpus),
+        sheets::rules_checked_table(
+            &coverage_rows,
+            &rules_applied_rows,
+            &gaps.rules_applied,
+            &lay,
+            corpus,
+        ),
     ];
     if let Some(patterns) = &patterns_json {
         tables.push(sheets::patterns_table(patterns));
@@ -3211,6 +3220,11 @@ pub mod triage_log;
 
 #[cfg(test)]
 mod triage_log_tests;
+
+/// #855: the Not checked sheet carries smart contract code, each type not recognized, the rule
+/// groups applied and the stacks read under the general rules only.
+#[cfg(test)]
+mod coverage_not_read_tests;
 
 #[cfg(test)]
 mod tests {

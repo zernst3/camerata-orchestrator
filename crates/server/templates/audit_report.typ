@@ -926,11 +926,24 @@ Not performed in this engagement:
 // many files it did not review; a skipped file is listed by path, the first few only. The rest
 // are counted and the Not checked sheet lists them all.
 #let gaps = d.coverage_gaps
-#if gaps.failed_ai_passes.len() > 0 or gaps.dependency_gaps.len() > 0 or gaps.skipped_files.len() > 0 or gaps.skipped_beyond_cap_total > 0 or gaps.file_limit_notes.len() > 0 or "skipped_summary" in gaps or "evidence_note" in gaps or "scope_limited_note" in gaps [
+// #855: what each repo was checked against. A positive statement, not a gap, so it is a plain
+// Coverage line above the card and never opens the card on its own.
+#if gaps.at("rules_applied", default: ()).len() > 0 [
+  #v(0.2cm)
+  Checked against: \
+  #for note in gaps.at("rules_applied", default: ()) [
+    #note.repo, #note.text \
+  ]
+]
+#if gaps.failed_ai_passes.len() > 0 or gaps.dependency_gaps.len() > 0 or gaps.skipped_files.len() > 0 or gaps.skipped_beyond_cap_total > 0 or gaps.file_limit_notes.len() > 0 or "skipped_summary" in gaps or "evidence_note" in gaps or "scope_limited_note" in gaps or gaps.at("general_rules_only", default: ()).len() > 0 or gaps.at("unrecognized_types", default: ()).len() > 0 [
   #v(0.2cm)
   #card[
     #subheading[Coverage, not reviewed this scan]
     #v(0.1cm)
+    // #855: each stack read under the general rules only (no rules written for it yet).
+    #for note in gaps.at("general_rules_only", default: ()) [
+      - #note.repo, #note.text
+    ]
     #for line in gaps.failed_ai_passes [
       - #line
     ]
@@ -944,6 +957,10 @@ Not performed in this engagement:
     ]
     #if "skipped_summary" in gaps [
       - #gaps.skipped_summary
+    ]
+    // #855: each type nothing reads or lists, with how many files.
+    #for note in gaps.at("unrecognized_types", default: ()) [
+      - #note.repo, #note.text
     ]
     #if "evidence_note" in gaps [
       - #gaps.evidence_note

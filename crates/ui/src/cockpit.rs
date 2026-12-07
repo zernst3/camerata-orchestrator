@@ -75,6 +75,7 @@ pub mod table;
 #[cfg(test)]
 mod tour_targets;
 pub(crate) mod tree;
+mod undo_clock;
 pub mod uow;
 pub mod viewer;
 
