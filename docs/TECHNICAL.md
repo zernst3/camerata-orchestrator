@@ -4844,7 +4844,14 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   every other call's wait. The wait sits on the run's model seam
   (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
   check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
-  (`agent_finder/api_agent.rs`).
+  (`agent_finder/api_agent.rs`). Three surfaces build that seam, each with its own
+  `operator_stop::RunControl` in scope (`with_run_control`) for the audit and for the stages after
+  it (rule fit, group reviewer, possible-duplicate check): `camerata inspect`, the app's scan job
+  (`start_audit_job`) and the synchronous `POST /api/onboard/audit` (`onboard_audit`, #699). The
+  synchronous route saves no run, so its seam has no journal, and it never runs a batch
+  (`synchronous_scan_mode`), so there is no batch to cancel. It has no job, so no cockpit Stop: the
+  caller ending the request is its stop, and the request's work, a call waiting out the network
+  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`).
 * An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
   call of the run got through (a reply replayed from the run's journal never counts as one), three
   transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`

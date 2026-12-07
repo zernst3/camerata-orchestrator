@@ -184,7 +184,7 @@ fn stage_calls(log: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-fn audit_request() -> AuditReq {
+pub(crate) fn audit_request() -> AuditReq {
     serde_json::from_value(serde_json::json!({
         "repos": ["acme/one"],
         "rules": [{
@@ -1367,13 +1367,23 @@ async fn scan_rig(mode: &str, agent_finder: bool) -> InterruptedScan {
 /// Called with the app state and the job's id as soon as a rig's job is started.
 type StartedHook<'a> = &'a (dyn Fn(&AppState, &str) + Sync);
 
-/// [`scan_rig`], calling `started` with the job's id as soon as the job is started (before it
-/// finishes). A hooked rig makes no assumption about how the scan ends.
-async fn scan_rig_hooked(
-    mode: &str,
-    agent_finder: bool,
-    started: Option<StartedHook<'_>>,
-) -> InterruptedScan {
+/// The app of a rig before any scan: the fake `claude` on PATH, the fixture repository, one
+/// internal project on the command line backend, and the outage `mode` names (see
+/// [`interrupted_scan_with`] and [`scan_rig_hooked`]). The synchronous route's tests drive it
+/// (`audit_endpoint_seam_tests`).
+pub(crate) struct AppRig {
+    pub(crate) root: tempfile::TempDir,
+    pub(crate) guards: Vec<camerata_test_env::EnvGuard>,
+    pub(crate) state: AppState,
+    pub(crate) project_id: String,
+    /// One line per model call the fake answered (its stage), or `dropped <stage>`.
+    pub(crate) log: std::path::PathBuf,
+    pub(crate) model_log: std::path::PathBuf,
+    pub(crate) group_review_down: std::path::PathBuf,
+    pub(crate) outage_flag: std::path::PathBuf,
+}
+
+pub(crate) fn app_rig(mode: &str, agent_finder: bool) -> AppRig {
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
     let state_dir = root.path().join("state");
@@ -1467,6 +1477,35 @@ async fn scan_rig_hooked(
             .unwrap()
             .unwrap();
     }
+    AppRig {
+        root,
+        guards,
+        state,
+        project_id: project.id,
+        log,
+        model_log,
+        group_review_down,
+        outage_flag,
+    }
+}
+
+/// [`scan_rig`], calling `started` with the job's id as soon as the job is started (before it
+/// finishes). A hooked rig makes no assumption about how the scan ends.
+async fn scan_rig_hooked(
+    mode: &str,
+    agent_finder: bool,
+    started: Option<StartedHook<'_>>,
+) -> InterruptedScan {
+    let AppRig {
+        root,
+        guards,
+        state,
+        project_id,
+        log,
+        model_log,
+        group_review_down,
+        outage_flag,
+    } = app_rig(mode, agent_finder);
     let job_id = start_audit_job(&state, audit_request(), AuditJobOptions::default()).await;
     if let Some(started) = started {
         started(&state, &job_id);
@@ -1484,7 +1523,7 @@ async fn scan_rig_hooked(
             _root: root,
             _guards: guards,
             state,
-            project_id: project.id,
+            project_id,
             run_id,
             log,
             model_log,
@@ -1494,7 +1533,7 @@ async fn scan_rig_hooked(
         };
     }
     assert_eq!(job.status, "done", "{:?}", job.message);
-    let first = state.get_last_scan(&project.id).unwrap();
+    let first = state.get_last_scan(&project_id).unwrap();
     let run_id = first.run_id.clone().expect("the scan was saved as a run");
     assert_eq!(
         crate::run_store::read_record(&run_id).unwrap().status,
@@ -1504,7 +1543,7 @@ async fn scan_rig_hooked(
         _root: root,
         _guards: guards,
         state,
-        project_id: project.id,
+        project_id,
         run_id,
         log,
         model_log,
