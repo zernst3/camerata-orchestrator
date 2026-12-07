@@ -346,6 +346,26 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
    inspected, billed or counted. What Coverage says about them is unchanged.
 
+   **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
+   client library shows **Blockchain client** in the detected stack list with the library, for
+   example "Blockchain client (ethers)". The libraries are `ethers`, `viem`, `web3`, `wagmi`,
+   `@solana/web3.js`, `@solana/kit` and `@coral-xyz/anchor` in `package.json`, `web3` in a
+   requirements file or `pyproject.toml` (shown as web3.py) and `go-ethereum` in `go.mod`. A
+   `Cargo.toml` naming `anchor-lang` shows **Anchor program**. Neither has rules of its own yet,
+   and Coverage says so on its general rules line (below).
+
+   **Read under the general rules only.** Each language or framework the scan detects that has no
+   rules of its own gets one line, in the pre-start check, in `camerata count` and in the
+   package's Coverage section: "Kotlin: read under the general rules only; no rules written for
+   Kotlin yet." The files are read and billed like any other; the line says which rules they were
+   held to. A Blockchain client reads "Blockchain client (ethers): read under the general rules
+   only; no blockchain rules yet." and an Anchor program reads "Anchor program: read under the
+   general Rust rules only; smart contract checks are outside this inspection." Coverage also
+   names, per repo, the areas whose rules ran on it ("Rules applied: Javascript, Universal."): a
+   line under "Checked against:" in the PDF's Coverage and a row of the workbook's Rules checked
+   sheet. It is not a gap, so a
+   run with nothing left out still says "Everything in scope was checked."
+
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
    not check out or select a branch for the operator. Switch branches first if the operator wants a different branch
    scanned.
@@ -530,7 +550,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    beside the first 10 paths. A project file or `Gemfile` is still opened for its declared runtime and package
    versions, so it is listed as "this file type is not inspected yet; only its declared runtime and package versions
    are checked", never plainly not read. The report's method text says the same in one sentence. `camerata count
-   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Smart
+   contract code (`.sol`, `.vy`, `.move` and `.cairo`) is not read, billed or searched for secrets and is listed as
+   "Smart contract code (outside this inspection)": checking contracts is not part of this inspection. Every other
+   file of a type nothing reads or lists (an image, a `.zzz` file) is listed too, never dropped: as "File type not
+   recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. In the
+   desktop's pre-start check both groups are rows that expand to their file paths when you click them; they are
+   information only and Start stays on. Coverage says what each class of file gets. A file that declares itself generated in a header is
    "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
    as they do over any file); a generated file the secret checks could not open is "generated: not
    billed, not searched for secrets, run through the linters". Build output, vendored code and

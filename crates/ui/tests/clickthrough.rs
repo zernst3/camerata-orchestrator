@@ -41,6 +41,9 @@ mod full_app;
 #[path = "clickthrough/story_extension.rs"]
 mod story_extension;
 
+#[path = "clickthrough/not_read_groups.rs"]
+mod not_read_groups;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

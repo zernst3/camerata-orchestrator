@@ -991,6 +991,42 @@ pub fn ScanBlockNotice(block: ScanBlock) -> Element {
     }
 }
 
+/// The id prefix of each not-read row's toggle in [`OverLimitNotice`] (`not-read-row-0`, ...), so a
+/// test drives the real control.
+pub const NOT_READ_ROW_ID_PREFIX: &str = "not-read-row-";
+
+/// One not-read row of the pre-start check (#855): its line as a toggle that expands to the
+/// files. Information only: it never holds Start.
+#[component]
+fn NotReadRowView(index: usize, row: camerata_ui_core::readiness::NotReadRow) -> Element {
+    let mut open = use_signal(|| false);
+    let paths = camerata_ui_core::readiness::not_read_row_paths(&row);
+    let expanded = open();
+    rsx! {
+        div { class: "not-read-row",
+            button {
+                id: "{NOT_READ_ROW_ID_PREFIX}{index}",
+                class: "btn-edit-sm not-read-row-toggle",
+                r#type: "button",
+                "aria-expanded": "{expanded}",
+                onclick: move |_| open.toggle(),
+                if expanded {
+                    "\u{25BE} {row.line}"
+                } else {
+                    "\u{25B8} {row.line}"
+                }
+            }
+            if expanded {
+                ul { class: "over-limit-list not-read-paths",
+                    for path in paths.iter() {
+                        li { key: "{path}", class: "over-limit-row not-read-path", "{path}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The id prefix of each "Remove pattern" button in [`OverLimitNotice`] (`unmatched-remove-0`, ...).
 pub const UNMATCHED_REMOVE_ID_PREFIX: &str = "unmatched-remove-";
 
@@ -1051,6 +1087,28 @@ pub fn OverLimitNotice(
             }
             if !versions_paths.is_empty() {
                 p { class: "not-inspected-versions-paths", "{versions_paths}" }
+            }
+            if !block.not_read_rows.is_empty() {
+                div { class: "not-read-groups",
+                    p { class: "not-read-note", "{camerata_ui_core::readiness::NOT_READ_ROWS_NOTE}" }
+                    for (i , row) in block.not_read_rows.iter().enumerate() {
+                        NotReadRowView { key: "{row.line}", index: i, row: row.clone() }
+                    }
+                }
+            }
+            if !block.general_rules_only.is_empty() {
+                div { class: "general-rules-only",
+                    p { class: "general-rules-only-heading",
+                        "{camerata_ui_core::readiness::GENERAL_RULES_ONLY_HEADING}"
+                    }
+                    ul { class: "over-limit-list",
+                        for line in block.general_rules_only.iter() {
+                            li { key: "{line}", class: "over-limit-row general-rules-only-row",
+                                "{line}"
+                            }
+                        }
+                    }
+                }
             }
             if !text.is_empty() {
                 p { "{text}" }
