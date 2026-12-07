@@ -464,8 +464,10 @@ enum Command {
         #[arg(long)]
         data_dir: PathBuf,
         /// `base` (one inspection), `moved` (a second inspection after the code moved, so a
-        /// decision and an edit are stale and one site is new since a group decision) or `clean`
-        /// (the base project with every held row released, so the export has nothing refused).
+        /// decision and an edit are stale and one site is new since a group decision), `clean`
+        /// (the base project with every held row released, so the export has nothing refused) or
+        /// `pack` (the Agent Pack's client project: the clean inspection of a sample repository
+        /// whose clone holds the files a coding tool reads).
         #[arg(long, value_enum, default_value = "base")]
         variant: camerata::seed_review_cmd::VariantArg,
         /// Seed a data directory that is not empty, adding the project beside what is there.

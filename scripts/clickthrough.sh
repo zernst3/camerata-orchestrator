@@ -21,4 +21,6 @@ if [ ! -x "$CHROME" ]; then
     exit 1
 fi
 
-exec cargo test -p camerata-ui --features liveview-review --test clickthrough "$@"
+# Every click-through binary: the review lanes and the whole app (`clickthrough`) and each lane
+# that has its own (`clickthrough_pack`, the Agent Pack's).
+exec cargo test -p camerata-ui --features liveview-review --test 'clickthrough*' "$@"
