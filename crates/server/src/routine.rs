@@ -242,16 +242,16 @@ impl RoutineStore {
     pub fn update(&self, id: &str, req: &CreateRoutineReq) -> Option<Routine> {
         let mut guard = self.items.lock().ok()?;
         let r = guard.iter_mut().find(|r| r.id == id)?;
-        r.name.clone_from(&req.name);
-        r.schedule.clone_from(&req.schedule);
-        r.intent.clone_from(&req.intent);
+        r.name = req.name.clone();
+        r.schedule = req.schedule.clone();
+        r.intent = req.intent.clone();
         r.scope = RoutineScope::from_legacy_string(&req.scope);
         r.prompt = if req.prompt.trim().is_empty() {
             scaffold_prompt(&req.intent, &r.scope)
         } else {
             req.prompt.clone()
         };
-        r.project_id.clone_from(&req.project_id);
+        r.project_id = req.project_id.clone();
         r.model = resolve_model(&req.model);
         let updated = r.clone();
         drop(guard);

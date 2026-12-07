@@ -673,7 +673,7 @@ pub fn RoutineDashboard() -> Element {
     }
     // Seed the escalation review agent's model from the same default.
     if esc_model().is_empty() && !model_default.is_empty() {
-        esc_model.set(model_default);
+        esc_model.set(model_default.clone());
     }
 
     // Load routine templates (preset configurations).
@@ -830,7 +830,7 @@ pub fn RoutineDashboard() -> Element {
                                     if is_blocked {
                                         {
                                             let esc_id = open_esc.as_ref().map(|e| e.id.clone()).unwrap_or_default();
-                                            let esc_id_click = esc_id;
+                                            let esc_id_click = esc_id.clone();
                                             rsx! {
                                                 button {
                                                     class: "routine-blocked",
@@ -938,7 +938,7 @@ pub fn RoutineDashboard() -> Element {
                                             // effect refills the default on next render.
                                             routine_model.set(rt.model.clone());
                                             authored_by.set(String::new());
-                                            editing.set(Some(rt.id));
+                                            editing.set(Some(rt.id.clone()));
                                             pending_delete.set(None);
                                         },
                                         "Edit"
@@ -967,7 +967,7 @@ pub fn RoutineDashboard() -> Element {
                             // Inline review panel: expands below the row when the
                             // architect clicks "blocked - needs review". Sits outside the
                             // grid row so it can span the full table width.
-                            if let Some(esc) = open_esc.filter(|_| is_reviewing_row) {
+                            if let Some(esc) = open_esc.clone().filter(|_| is_reviewing_row) {
                                 {
                                     let esc_id_submit = esc.id.clone();
                                     let esc_id_close = esc.id.clone();

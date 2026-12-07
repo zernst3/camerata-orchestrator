@@ -1198,8 +1198,6 @@ impl StoredRow {
 }
 
 /// The files of a batch and of every batch sent after it for its failed rows, oldest first.
-// The loop's `while let` moves `next`, so `clone_from` has no buffer to reuse.
-#[allow(clippy::assigning_clones)]
 fn batch_chain(dir: &Path, key: &str, n: usize) -> Vec<(String, usize, BatchFile)> {
     let mut chain = Vec::new();
     let mut next = Some((key.to_string(), n));
@@ -1211,7 +1209,11 @@ fn batch_chain(dir: &Path, key: &str, n: usize) -> Vec<(String, usize, BatchFile
         if chain.len() >= 1_000 {
             break;
         }
-        next = file.follow.clone();
+        // The loop's `while let` moves `next`, so `clone_from` has no buffer to reuse.
+        #[allow(clippy::assigning_clones)]
+        {
+            next = file.follow.clone();
+        }
         chain.push((k, i, file));
     }
     chain

@@ -371,11 +371,11 @@ mod tests {
         assert_eq!(uow_esc.checkpoint_id.as_deref(), Some("ckpt-1"));
         // open_for_* is subject-scoped.
         assert_eq!(
-            store.open_for_routine("x").map(|e| e.id),
+            store.open_for_routine("x").map(|e| e.id.clone()),
             Some(routine_esc.id)
         );
         assert_eq!(
-            store.open_for_uow("x").map(|e| e.id),
+            store.open_for_uow("x").map(|e| e.id.clone()),
             Some(uow_esc.id.clone())
         );
         assert_eq!(store.list_open_for_uow("x").len(), 1);
