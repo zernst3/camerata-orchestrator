@@ -6059,8 +6059,24 @@ the end is named too. Then the pipeline is dropped where it stood (the journal a
 reply), and the command exits 130 or 143. Any stop wakes a call asleep in a network-wait step at
 once, the agent finder's included. A part refused after the run's own stop names its reason (the
 provider not reached, a rate limit that would not clear, billing). The process is gone within
-`STOP_EXIT_WINDOW` (10 seconds) of the first signal: past it, the listener's thread exits with the
-same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143). A run that
+`STOP_EXIT_WINDOW` (10 seconds) of the first signal. The listener's thread ends it itself on a second
+signal (130 for Ctrl+C, 143 for SIGTERM), or when the stop is still at work at the start of the
+window's last `FORCED_EXIT_SHARE` (2 seconds) with the first signal's code. That forced exit
+(`operator_stop/listener.rs`, #697) does not leave batches behind: `run_stoppable` hands its
+`RunControl` to the listener (`StopSource`, held weakly), and before exiting the listener calls
+`RunControl::cancel_reachable` from its own thread and runtime, so it works while the pipeline's
+thread is blocked and `RunControl::stop` never ran. It refuses further dispatch and cancels every
+live batch and every batch whose cancel `stop` asked and never heard back on (the control keeps
+those in a canceling list), each within the time left before the window's last `NOTE_SHARE` (half a
+second) and never longer than `CANCEL_TIMEOUT`. It then writes a stop note into the failure report
+(`StopReport::forced_exit`: the signal and why the exit was forced, beside the canceled and the
+not-canceled batches by id; a cancel that failed or did not answer in time is listed, never
+skipped), prints the same stop summary as a normal stop and exits. The note is written off the
+listener's thread and given up at the window's end, so a hung disk cannot hold the process. It does
+not touch the run folder, which the blocked pipeline may hold. When the run's own stop has already
+done its cancels and is recording itself, the forced exit leaves it alone and waits out the full
+window, as before; a stop that settled (`RunReach::settle`) is never rewritten. The window itself
+is never widened. A run that
 finishes inside the drain window exports nothing: the pipeline reads `RunControl::is_stopped`
 before the export phase and saves the run as incomplete ("the operator stopped the run, so nothing
 was exported"), internal and client runs alike. The control keeps the id of the run it last held

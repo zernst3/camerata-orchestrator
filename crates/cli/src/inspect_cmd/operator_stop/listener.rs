@@ -1,0 +1,402 @@
+//! The stop listener (#583) and its forced exit (#697).
+//!
+//! The listener hears SIGINT and SIGTERM on a thread of its own, with its own runtime, so it works
+//! even while the pipeline's thread is blocked. The first signal starts the stop
+//! ([`super::run_stoppable`] calls [`RunControl::stop`]). From then on the listener's thread ends
+//! the process itself: at once on a second signal, else when the stop has not finished near the end
+//! of [`STOP_EXIT_WINDOW`].
+//!
+//! Before that forced exit the listener cancels, from its own thread, every live batch it can
+//! reach through the run's control ([`RunControl::cancel_reachable`]), each within the time left
+//! in the window, and writes a stop note to the failure report: the signal, why the exit was
+//! forced, every batch canceled and every batch NOT canceled, by id. A blocked pipeline thread so
+//! never leaves a batch running and billing unrecorded after the process is gone. The window is
+//! never widened: the forced exit's own work fits inside it.
+
+use std::future::{Future, IntoFuture};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use camerata_server::operator_stop::{ForcedExit, RunControl, StopReport, CANCEL_TIMEOUT};
+use tokio::time::Instant;
+
+use super::{OperatorStopped, StopSignal, STOP_EXIT_WINDOW};
+
+/// The last part of [`STOP_EXIT_WINDOW`] the forced exit keeps for itself when the stop has not
+/// finished: its cancels and its note run in these two seconds, so the process is still gone
+/// within the window. The normal stop's own cancels end well before it
+/// ([`camerata_server::operator_stop::CANCEL_TIMEOUT`], 7 seconds).
+pub const FORCED_EXIT_SHARE: Duration = Duration::from_secs(2);
+
+/// The end of the window kept for writing the stop note after the forced exit's cancels.
+pub const NOTE_SHARE: Duration = Duration::from_millis(500);
+
+/// The window a listener works in: how long the process lives after the first signal, the last
+/// part of it the forced exit keeps for its cancels, and the end of that kept for the note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExitWindow {
+    pub total: Duration,
+    pub forced_share: Duration,
+    pub note_share: Duration,
+}
+
+impl ExitWindow {
+    /// The command line's window: [`STOP_EXIT_WINDOW`], [`FORCED_EXIT_SHARE`], [`NOTE_SHARE`].
+    pub const PRODUCTION: ExitWindow = ExitWindow {
+        total: STOP_EXIT_WINDOW,
+        forced_share: FORCED_EXIT_SHARE,
+        note_share: NOTE_SHARE,
+    };
+}
+
+/// The run a listener's forced exit reaches: [`super::run_stoppable`] attaches its run control
+/// here, and marks the stop settled once the normal stop ended (it records the stop itself then).
+/// Held weakly: once the run is gone there is nothing left to cancel.
+#[derive(Clone, Default)]
+pub struct RunReach(Arc<Mutex<Reach>>);
+
+#[derive(Default)]
+struct Reach {
+    control: Option<Weak<RunControl>>,
+    settled: bool,
+}
+
+impl RunReach {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Reach> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The run `control` runs is the one a forced exit cancels for.
+    pub(crate) fn attach(&self, control: &Arc<RunControl>) {
+        let mut reach = self.lock();
+        reach.control = Some(Arc::downgrade(control));
+        reach.settled = false;
+    }
+
+    /// The run ended on its own or its normal stop ended: that path records the stop, and a
+    /// forced exit leaves it alone.
+    pub(crate) fn settle(&self) {
+        self.lock().settled = true;
+    }
+
+    /// The run's control, while the run lives and its stop has not settled.
+    fn reachable(&self) -> Option<Arc<RunControl>> {
+        let reach = self.lock();
+        if reach.settled {
+            return None;
+        }
+        reach.control.as_ref().and_then(Weak::upgrade)
+    }
+}
+
+/// What [`spawn_stop_listener`] returns: the future of the first signal (await it, or hand the
+/// whole listener to [`super::run_stoppable`] so a forced exit can reach the run's batches).
+pub struct StopListener {
+    signal: Pin<Box<dyn Future<Output = StopSignal> + Send>>,
+    reach: RunReach,
+}
+
+impl IntoFuture for StopListener {
+    type Output = StopSignal;
+    type IntoFuture = Pin<Box<dyn Future<Output = StopSignal> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        self.signal
+    }
+}
+
+/// What [`super::run_stoppable`] takes as its stop: any future of the stopping signal (a test's
+/// own), or the real [`StopListener`], whose forced exit then reaches the run's control.
+pub trait StopSource {
+    type Signal: Future<Output = StopSignal>;
+
+    /// The signal's future, and where to attach the run's control for a forced exit, if anywhere.
+    fn into_parts(self) -> (Self::Signal, Option<RunReach>);
+}
+
+impl<F: Future<Output = StopSignal>> StopSource for F {
+    type Signal = F;
+
+    fn into_parts(self) -> (Self::Signal, Option<RunReach>) {
+        (self, None)
+    }
+}
+
+impl StopSource for StopListener {
+    type Signal = Pin<Box<dyn Future<Output = StopSignal> + Send>>;
+
+    fn into_parts(self) -> (Self::Signal, Option<RunReach>) {
+        (self.signal, Some(self.reach))
+    }
+}
+
+/// The signals a listener hears: the operating system's in production, a test's own in tests.
+pub(crate) trait SignalSource {
+    /// The next signal, and which it was.
+    async fn next(&mut self) -> StopSignal;
+}
+
+/// Start listening for SIGINT and SIGTERM now, on a thread of its own with its own runtime, and
+/// return the listener, whose future resolves on the first one, with which it was. The listener is
+/// installed before this returns, so a Ctrl+C at any moment from here on is the operator's stop,
+/// never the default kill. From the first signal on, the listener's thread itself ends the
+/// process: on a second signal (130 for Ctrl+C, 143 for SIGTERM), else near the end of
+/// [`STOP_EXIT_WINDOW`] with the first one's code when the stop has not finished. Before either
+/// exit it cancels the live batches it can reach and writes a stop note (see the module docs).
+/// Both work even while the pipeline's own thread is blocked or the stop is slow to finish.
+///
+/// If the listener cannot be set up (no thread, no signal handler), the returned future never
+/// resolves: a run must not stop because a handler could not be installed.
+pub fn spawn_stop_listener() -> StopListener {
+    spawn_listener(Signals::install, ExitWindow::PRODUCTION, |code| {
+        std::process::exit(code)
+    })
+}
+
+/// [`spawn_stop_listener`] with its seams given: `install` sets the signals up on the listener's
+/// thread (`None` when it cannot), `window` is the exit window, and `exit` ends the process with a
+/// code (a test's own records it instead; the listener's thread ends after it returns).
+pub(crate) fn spawn_listener<S, I, E>(install: I, window: ExitWindow, exit: E) -> StopListener
+where
+    S: SignalSource,
+    I: FnOnce() -> Option<S> + Send + 'static,
+    E: Fn(i32) + Send + 'static,
+{
+    let (first_tx, first_rx) = tokio::sync::oneshot::channel::<StopSignal>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
+    let reach = RunReach::default();
+    let thread_reach = reach.clone();
+    let spawned = std::thread::Builder::new()
+        .name("camerata-stop-signal".to_string())
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                let _ = ready_tx.send(false);
+                return;
+            };
+            rt.block_on(async move {
+                let Some(signals) = install() else {
+                    let _ = ready_tx.send(false);
+                    return;
+                };
+                let _ = ready_tx.send(true);
+                let code = listen(signals, first_tx, &thread_reach, window).await;
+                exit(code);
+            });
+        });
+    // Wait until the handlers are in place (milliseconds), so nothing after this line can be
+    // killed by a Ctrl+C the listener does not see yet.
+    let ready = spawned.is_ok()
+        && ready_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap_or(false);
+    if !ready {
+        eprintln!(
+            "camerata inspect: Ctrl+C could not be set up to stop this run cleanly; it runs on"
+        );
+    }
+    StopListener {
+        signal: Box::pin(async move {
+            match first_rx.await {
+                Ok(signal) => signal,
+                Err(_) => std::future::pending::<StopSignal>().await,
+            }
+        }),
+        reach,
+    }
+}
+
+/// Why the listener ends the process itself.
+#[derive(Debug, Clone, Copy)]
+enum Forced {
+    /// A second signal came while the stop was at work.
+    Again(StopSignal),
+    /// The stop had not finished near the end of the window.
+    Window,
+}
+
+/// The listener's whole life: wait for the first signal and pass it on, then wait for a second
+/// one or the forced exit's share of the window, cancel what it can reach and note the stop, and
+/// return the code to exit with.
+async fn listen<S: SignalSource>(
+    mut signals: S,
+    first_tx: tokio::sync::oneshot::Sender<StopSignal>,
+    reach: &RunReach,
+    window: ExitWindow,
+) -> i32 {
+    let first = signals.next().await;
+    let first_at = Instant::now();
+    let deadline = first_at + window.total;
+    eprintln!(
+        "camerata inspect: stopping. No further part is sent and the live batches are being \
+         canceled. Press Ctrl+C again to exit sooner; the live batches are canceled first."
+    );
+    let _ = first_tx.send(first);
+    let forced = tokio::select! {
+        second = signals.next() => Forced::Again(second),
+        () = tokio::time::sleep_until(deadline - window.forced_share.min(window.total)) => {
+            Forced::Window
+        }
+    };
+    let code = match forced {
+        Forced::Again(second) => second.exit_code(),
+        Forced::Window => first.exit_code(),
+    };
+    forced_exit(first, forced, reach, deadline, window).await;
+    code
+}
+
+/// The forced exit's own work, all of it done by `deadline`: cancel every batch the run's control
+/// still holds, each within the time left, and write the stop note. A cancel that fails or does
+/// not answer in time is listed by id, never skipped.
+async fn forced_exit(
+    first: StopSignal,
+    forced: Forced,
+    reach: &RunReach,
+    deadline: Instant,
+    window: ExitWindow,
+) {
+    let control = reach.reachable();
+    // Work for the forced exit: the run's own stop never began (its thread is blocked), or a
+    // batch is live or still waits on its cancel. Otherwise the run's own stop did its cancels
+    // and is recording itself; it keeps the whole window, as before #697.
+    let needed = control
+        .as_ref()
+        .is_some_and(|c| !c.is_stopped() || c.has_uncanceled_batches());
+    let Some(control) = control.filter(|_| needed) else {
+        match forced {
+            Forced::Again(_) => eprintln!(
+                "camerata inspect: exiting at once; check the provider console for batches"
+            ),
+            Forced::Window => {
+                tokio::time::sleep_until(deadline).await;
+                eprintln!(
+                    "camerata inspect: the stop did not finish within {} seconds; exiting. What \
+                     finished is saved; check the provider console for batches",
+                    window.total.as_secs()
+                );
+            }
+        }
+        return;
+    };
+    let reason = match forced {
+        Forced::Again(second) => format!("a second {} while the stop was at work", second.name()),
+        Forced::Window => format!(
+            "still at work {} seconds after the signal",
+            window
+                .total
+                .saturating_sub(window.forced_share)
+                .as_secs_f64()
+        ),
+    };
+    eprintln!(
+        "camerata inspect: the stop did not finish ({reason}); canceling the live batches before \
+         exiting."
+    );
+    let cancel_by = deadline
+        .checked_sub(window.note_share)
+        .unwrap_or_else(Instant::now);
+    let within = cancel_by
+        .saturating_duration_since(Instant::now())
+        .min(CANCEL_TIMEOUT);
+    let mut report = control.cancel_reachable(within).await;
+    report.forced_exit = Some(ForcedExit {
+        signal: first.name().to_string(),
+        reason,
+    });
+    let failure_report = match control.ledger_file() {
+        Some(ledger) => write_note(ledger, report.clone(), deadline).await,
+        None => None,
+    };
+    let stopped = OperatorStopped {
+        signal: first,
+        report,
+        run_id: control.last_run_id(),
+        failure_report,
+    };
+    eprintln!("{stopped}");
+}
+
+/// Write the stop note into the failure report beside `ledger`, giving up at `deadline` (a disk
+/// that hangs must not keep the process past its window). The JSON file's path when written.
+async fn write_note(
+    ledger: std::path::PathBuf,
+    report: StopReport,
+    deadline: Instant,
+) -> Option<std::path::PathBuf> {
+    let write = tokio::task::spawn_blocking(move || {
+        camerata_server::failure_report::write_operator_stop(&ledger, &report)
+    });
+    match tokio::time::timeout_at(deadline, write).await {
+        Ok(Ok(Ok(paths))) => paths.map(|(json, _md)| json),
+        Ok(Ok(Err(e))) => {
+            eprintln!("camerata inspect: could not record the stop: {e}");
+            None
+        }
+        Ok(Err(e)) => {
+            eprintln!("camerata inspect: could not record the stop: {e}");
+            None
+        }
+        Err(_elapsed) => {
+            eprintln!(
+                "camerata inspect: the stop note was not written before the exit window ended"
+            );
+            None
+        }
+    }
+}
+
+/// The signals the stop listens for: SIGINT and SIGTERM, every delivery.
+struct Signals {
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+}
+
+impl Signals {
+    /// Install the handlers; `None` when one cannot be.
+    fn install() -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            Some(Self {
+                interrupt: signal(SignalKind::interrupt()).ok()?,
+                terminate: signal(SignalKind::terminate()).ok()?,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Self {})
+        }
+    }
+}
+
+impl SignalSource for Signals {
+    async fn next(&mut self) -> StopSignal {
+        #[cfg(unix)]
+        {
+            tokio::select! {
+                Some(()) = self.interrupt.recv() => StopSignal::Interrupt,
+                Some(()) = self.terminate.recv() => StopSignal::Terminate,
+                else => std::future::pending::<StopSignal>().await,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            if tokio::signal::ctrl_c().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+            StopSignal::Interrupt
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "listener_tests.rs"]
+mod tests;

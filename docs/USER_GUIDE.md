@@ -3501,7 +3501,7 @@ command and has no button for it.
 | 3 | The release gate refused the export. Nothing was written. |
 | 4 | The spend limit stopped the run. Raise the limit and resume. |
 | 6 | The run is incomplete and `--resume` finishes it: a part failed after its retries, or the AI service could not be reached (a call waited about 15 minutes for the network with no answer, three failed calls in a row or a login or billing failure). Why it stopped is written in the run's `run.json` (`incomplete_reasons`). A client export was refused. Resume when the service is back. A finding whose tailored fix never passed the checks does not cause this: it ships a Standard fix and the run is complete. |
-| 130 | The operator stopped the run with Ctrl+C, or pressed Ctrl+C a second time to exit at once. What finished is saved. Resume it to run what remains. |
+| 130 | The operator stopped the run with Ctrl+C, or pressed Ctrl+C a second time to exit sooner (the batches still running are canceled first). What finished is saved. Resume it to run what remains. |
 | 143 | The operator stopped the run with SIGTERM. What finished is saved. Resume it to run what remains. |
 
 **Stopping a run from the command line.** Press **Ctrl+C** (or send SIGTERM) to stop `camerata
@@ -3512,9 +3512,14 @@ SIGTERM (the codes a shell gives a process those signals end); `camerata inspect
 what remains and gives the same result as an uninterrupted inspection. A batch the service would not
 cancel is printed with its id and listed in the failure report beside the ledger ("could NOT be
 canceled"): cancel it by hand in the Anthropic console, since it may still run and be billed. If
-the stop is slow (the service is slow to answer a cancel), press Ctrl+C again to exit at once with
+the stop is slow (the service is slow to answer a cancel), press Ctrl+C again to exit sooner with
 code 130. A cancel the service has not answered within 7 seconds is listed as not canceled, and the
-command never waits past 10 seconds after the first Ctrl+C or SIGTERM. After a stop nothing is
+command never waits past 10 seconds after the first Ctrl+C or SIGTERM. When it exits before the stop
+finished (a second Ctrl+C, or the stop still at work 8 seconds after the first signal because the
+run is stuck), it first asks the service to cancel every batch still running, in the time left of
+those 10 seconds, and writes a stop note to the failure report: the signal, why it exited early and
+each batch by id, canceled or "could NOT be canceled". So no batch is left running unrecorded, even
+when the run itself is stuck. After a stop nothing is
 exported, internal or for a client, even when the last stage finished during those seconds. A
 stopped `--recheck-saved` names its run for `--resume` and writes its failure report like any run. The
 app's Stop does the same for a scan the app started: nothing is sent after it and a call that is

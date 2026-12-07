@@ -261,6 +261,14 @@ impl FailureReport {
                 stop.at,
                 stop.canceled.len()
             ));
+            if let Some(forced) = &stop.forced_exit {
+                out.push_str(&format!(
+                    "\nThe {} stop did not finish ({}), so the command line exited by itself. \
+                     Before it did, it canceled every live batch it could reach in the time left \
+                     and wrote this note.\n",
+                    forced.signal, forced.reason
+                ));
+            }
             if !stop.not_canceled.is_empty() {
                 out.push_str(
                     "\nThese batches could NOT be canceled and may still run and be billed. \
@@ -558,6 +566,7 @@ mod tests {
                 batch_id: "msgbatch_acme_0".to_string(),
                 error: "Message Batches API HTTP 500".to_string(),
             }],
+            forced_exit: None,
         });
         fr
     }
