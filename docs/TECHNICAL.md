@@ -3757,10 +3757,15 @@ not. Findings are matched by `finding_match_key`: repo, path and the content
 fingerprint baselines use (rule id plus whitespace-collapsed snippet), so a
 finding quoted at a neighbouring line still matches; repeats are matched one
 for one. Findings the fingerprint pass leaves unmatched get a second pass by
-site: the same repo, path and rule id with lines within the semantic merge
-window (5 lines). These are counted as "matched by site", separately from the
-fingerprint count, because the model quoted the same defect on a nearby line
-with a different snippet. The `convention` tier holds the convention-observed,
+site: the same repo, path and rule id with lines within
+`repeatability::RUN_MATCH_WINDOW` (5 lines, the same number as the in-run
+semantic merge window). These are counted as "matched by site", separately
+from the fingerprint count, because the model quoted the same defect on a
+nearby line with a different snippet. This pairing (`repeatability::pair_runs`)
+is the one rule for "the same problem in two runs": the review tree's moved
+sites (`review_tree::match_runs`) and the agent finder's `--compare-with` note
+are built on it, so no two comparisons of the same pair of runs disagree.
+The `convention` tier holds the convention-observed,
 no-convention and not-assessed rows: they carry no calibration confidence but
 cite model-chosen evidence, so they are not part of the control. The
 `deterministic` tier is the control: the content-rule floor plus the native
@@ -4736,6 +4741,14 @@ on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
 ### The engine finder (`ai_audit::audit_repo`, `audit_run.rs`)
 
+The Engine finder is being removed (#283). What happens to each of its files, tests and callers
+(keep, move or delete, and why) is in
+[`docs/design/engine-finder-removal-ledger.md`](design/engine-finder-removal-ledger.md);
+`crates/server/tests/engine_finder_removal_ledger.rs` fails when a file under `ai_audit/` has no
+row there, when a file the caller sweep finds (the search terms are in the ledger and in the
+test's `SWEEP_TERMS`) has no caller row, when a row gives no reason or when a file marked move or
+delete defines a `pub` item other code uses and its row does not say where that item goes.
+
 | Step | What it does | Model |
 |---|---|---|
 | Alternatives | For each rule with several options, one call decides which option the repo follows, that no convention exists or that the rule does not apply. Rules marked `violates` in the chosen option become defect rows. Skipped for a rule the operator forced. | the scan model |
@@ -5343,6 +5356,19 @@ Operator side only. None of these is in any export.
 the findings of every `*.cache.json` (the other finder's scan cache), and matches the two runs'
 problems. A folder that does not exist or holds nothing is an error: a comparison with nothing is
 never silent (`crates/cli/src/inspect_cmd/finder.rs`, `agent_finder/run_diff.rs`).
+
+The note does not match problems itself: `run_diff::diff_runs` takes its pairs from the shared
+pairing, `review_tree::match_runs` (the same fingerprint of rule and quoted code at any distance,
+else the same rule within `repeatability::RUN_MATCH_WINDOW` lines; see "Repeatability: measuring
+run-to-run drift"), and only words them. Because the fingerprint pairs at any distance, two
+different problems under one rule in one file that quote the same short code (a bare brace) are
+one problem to the note, as they are to the review tree and to `camerata repeatability`. Each
+pair counts as in both runs and is listed as rated differently when its severities differ; every
+row in no pair is listed under the run that has it. Before #534 the note had its own matcher (3
+lines, or the same quote of 8 or more characters), so it could disagree with the review tree about
+the same two runs. Two results changed with the shared pairing: an empty quote under one rule in
+one file now pairs at any distance, and quotes that differ only in whitespace now count as the same
+quote (the fingerprint collapses whitespace; the old matcher compared trimmed text exactly).
 
 ### Refusals before any spend
 
@@ -6138,7 +6164,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
-| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean] [--force]` | Write a demo review project into a data directory through the server's own stores. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
+| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A cut-off last line or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
@@ -7670,6 +7696,18 @@ Partial means the run store's state is incomplete or the check refuses the repor
 
 **Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the closed key set, no environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. None touches the file system or launchd.
 
+## 6z. AI pattern rules and the browser rule (#371)
+
+**What it is.** The `ai-app` rules the code settles on its own, today, without the AI surface map: a named switch in an SDK's options, a call shape, a keyword argument. They live in `crates/checks/src/ai_app/patterns/`, beside the map, and each is an ordinary `ArchChecker`. `patterns::checkers()` lists them, one line per rule, and `all_checkers()` takes that list whole, so a new pattern rule (#372, #373, #379, #383 next) adds its file and one line there and never edits `arch_checker.rs`. Like every checker, a pattern checker's findings count only where the repo selected its rule, and `ai-app` rules are listed for every repo and recommended where stack detection found an AI library (#370).
+
+**The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. `patterns::runtime` decides where a JavaScript or TypeScript file runs and answers with the map's own `Fact<Runtime>`: the `"use client"` and `"use server"` directives first; then server paths (Supabase and Netlify function folders are edge functions; `pages/api/`, `app/api/`, `route.*` under `app/`, any `server/` folder, a top-level `api/` folder and `*.server.*` files are server code); then browser paths (`pages/` outside `pages/api/`, and `src/components/` in a repo with no app router; in a repo with an app router, any `app/**/page.*` or `app/**/layout.*`, a `src/components/` file without `"use client"` is a server component unless a client component imports it, so its path decides nothing there); then imports, followed until nothing changes: a file left open that is imported only by browser files is browser code, and one imported only by server code is server code (imports from test files do not count). Anything else is not determined, with the reason. App router detection is repo-wide today: in a monorepo, one package's app router makes a sibling package's `src/components/` not determined (the safe direction, a `NotAssessed` row instead of a finding); scoping it per package is on #786. The call-site extractor (#458) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
+
+**`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` option, so a provider URL in the body of a call to the app's own endpoint is not a host. An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
+
+**On the map later.** The map slot `ai_app/checks/browser_provider.rs` (#371 in `CHECK_SLOTS`) stays empty: the map has no call sites until #458, and its `runtime` fact has no extractor yet, so a check over the map would report nothing today. When the wire-up story feeds the map, the browser rule can move onto it with the same runtime decision; until then the pattern checker answers the rule.
+
+**Planted cases.** The sample app's `web/` folder is a made-up Next.js client: a client component with the switch (`ChatBox.tsx`), the switch with a `NEXT_PUBLIC_` key (`DemoChat.tsx`, one finding that points to the other rule), a client fetch to a model host with an `x-api-key` header (`QuickAsk.tsx`) and the twins: the switch only in a comment and a string, the same constructor in an app router route handler and in a `pages/api` route, a model host fetch with no auth header and a client call to the app's own `/api/chat`. `patterns/planted_tests.rs` runs every pattern checker over the sample app and holds each rule case in the key to it. It fails when a pattern rule has no planted finding or no twin and on any finding the key does not plant.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.
@@ -8508,6 +8546,16 @@ and task/story state. The in-memory and JSON stores handle live session state
 reads the most recent events across all runs. This is a READ-BACK log, distinct from the
 write-only `enforcement_catch` provenance ledger above it.
 
+**Where it opens, and the first launch (#858).** `AppState::from_env` opens the log, the feedback
+store (`feedback.db`) and the orchestrator decision log (`orchestrator_decisions.db`) in the data
+folder (`<data dir>/camerata`) through `AppState::open_data_folder`, which first makes that folder,
+readable by its user only, when it does not exist yet. On a brand new data folder (a first launch,
+or `CAMERATA_DATA_DIR` pointing at an empty folder) all three open, so governance events are
+recorded from the first session. When the folder cannot be made, that is logged as an error and each
+store that then fails to open still warns that it could not open and that its events will not be
+recorded this session: they are never lost without a word. `data_folder_first_launch_tests.rs` pins
+both.
+
 The governed-dev lifecycle is instrumented end to end, every row correlated by run id
 (`crates/server/src/api_agent_driver/tools.rs`, `dev_implement_run.rs`, `stall_sweep.rs`, `lib.rs`):
 `gate_deny` (carrying the human-readable denial reason, never a hash), `gate_allow`, `agent_step`
@@ -9295,7 +9343,107 @@ actions: `workspace::ship` (the Git settings ship step: push, then open a PR) an
 governance branch force push in `workspace::apply_local` (`apply_local_and_push`, only
 `camerata/onboard-governance`). The approval record and the client restriction on the operator's
 push and pull request actions, including the guarded push to a client repository (only the exact
-commit the operator approved), are built in #408.
+commit the operator approved), are built in #408. Until then the operator's own routes refuse on a
+client engagement (#785), see "Client delivery guard" below.
+
+### Client delivery guard (#785)
+
+Every route that can send code (or a comment, or an issue write) to a repository refuses on a client
+engagement, before any call to the code host, until #408's approval step replaces the refusal.
+There are two checks in `crates/server/src/client_delivery.rs`, and #408 replaces the body of both
+with its approval check (`client_push_allowed`) while every caller stays as it is:
+
+- `refuse_client_repo(projects, repo)` decides by the REPOSITORY and sits inside the primitives, the
+  real stop. It fails closed: a write passes only when the repository, normalized, is a plain
+  `owner/repo`, an internal project lists it and no client engagement lists it. A name that is not
+  `owner/repo` after normalizing, a repository no project lists, a client engagement entry that does
+  not parse (it might name any repository) and a store whose lock is poisoned all refuse.
+- `refuse_client_delivery(projects, project_id)` decides by the project and sits in the route gate,
+  which shows the notice early. It reads the same engagement check the governed runs read,
+  `governed_push::engagement_hold`: a client engagement is held, and so is a project that cannot be
+  read (no active project, an unknown id, a store whose lock is poisoned).
+
+A repository is compared normalized by `normalize_repo`: trimmed and lower-cased, then a URL scheme
+(`https://`, `http://`, `ssh://`, `git+ssh://`, `git://`), user info (`git@`, `user:token@`), the host
+(`github.com`, `www.github.com`, as a prefix or after `:`), a trailing `/` and `.git` are removed. What
+is left must pass `validate_repo_name`. A repository that is renamed or transferred on the code host
+is a different name here: #408 must re-read the repository's identity at approval time, not trust
+this list.
+
+The lowest point the routes share is the middleware `client_delivery::delivery_gate`, layered in
+the router on each route of `client_delivery::GUARDED_ROUTES` (inside the source gate, so a deleted
+source is still reported first). It reads the project from a `/api/projects/:id/...` path, else the
+active project, and answers `409` with `{ ok: false, refused: "client_delivery", message, error }`
+before the handler runs, so no handler can reach the network first.
+
+Guarded routes (all `POST`):
+
+| Route | Handler | What it would send |
+| --- | --- | --- |
+| `/api/projects/:id/ship` | `ship_repo` (`routes/settings_git.rs`) | push, then open a PR |
+| `/api/projects/:id/git/push` | `git_push` (`routes/settings_git.rs`) | push a branch |
+| `/api/uow/:story_id/pr/open` | `uow_pr_open` (`routes/investigation_pr.rs`) | push the unit branch, open a PR |
+| `/api/uow/:story_id/intake/ship` | `uow_intake_ship` (`routes/uow_state.rs`) | per-repo push and PR |
+| `/api/onboard/apply` | `onboard_apply` (`routes/onboarding.rs`) | force push of the governance branch |
+| `/api/onboard/open-pr` | `onboard_open_pr` (`routes/onboarding.rs`) | open the governance PR |
+| `/api/onboard/arm` | `onboard_arm` (`routes/onboarding.rs`) | write governance files through the contents API |
+| `/api/onboard/ignore` | `onboard_ignore` (`routes/onboarding.rs`) | write the baseline file through the contents API |
+| `/api/onboard/ticket` | `onboard_ticket` (`routes/onboarding.rs`) | a Tech debt issue |
+| `/api/onboard/ci-rules` | `onboard_ci_rules` (`routes/onboarding.rs`) | a CI story issue |
+| `/api/projects/:id/emit` | `emit_project` (`routes/onboarding.rs`) | write governance files through the contents API |
+| `/api/projects/:id/emit-local` | `emit_project_local` (`routes/onboarding.rs`) | push or PR only when the request asks for it: the handler calls the guard by name, before the token is read; like its other errors it answers `200` with the refusal body (`ok: false`, `refused`, `message`), where the gated routes answer `409` |
+| `/api/uow/:story_id/pr/comment` | `uow_pr_comment` (`routes/investigation_pr.rs`) | a comment on the unit's pull request |
+| `/api/runs/:id/sign-off` | `sign_off_run` (`routes/runs.rs`) | the evidence comment on a pull request; guarded in the handler: the sign-off is still recorded, the comment is skipped and the unit's history carries the notice |
+| `/api/workitems/comment` | `workitems_comment` (`routes/uow_routes.rs`) | an issue comment |
+| `/api/workitems/assign` | `workitems_assign` (`routes/uow_routes.rs`) | an issue assignee |
+| `/api/workitems/set-parent` | `workitems_set_parent` (`routes/uow_routes.rs`) | a sub-issue link |
+| `/api/uow/:story_id/publish` | `uow_publish` (`routes/uow_routes.rs`) | creates issues, links a parent |
+| `/api/designs/:id/publish` | `design_publish` (`routes/design_routes.rs`) | creates issues, labels, links |
+
+The primitives that refuse a repository themselves: `workspace::push_branch`, `ship`,
+`open_pr_with_base` (and `open_branch_pr` through it), `apply_local` (its guard sits inside
+`if do_push`, before any local work, because a local-only apply sends nothing), `arm::arm_repo`,
+`arm::post_pr_comment`, `pr::post_pr_comment`, `onboard::create_issue` and
+`create_tech_debt_ticket` and in `github_issues`: `comment_on_issue`, `add_assignee_to_issue`,
+`create_issue_returning_id`, `link_sub_issue`, `add_labels_to_issue`. Each takes the `ProjectStore`,
+calls `refuse_client_repo` first, and raises the typed `Refusal`, which `AppError` and the handlers
+answer as the same `409` body. A route missed by the gate is therefore still stopped at the
+primitive.
+
+The work tracker's writes go through `ProviderHandle::post_clarifying_questions` and `push_status`
+(`provider.rs`), which refuse before they call the provider when the handle is live and the item's
+container repository is refused (an item with no container is refused too). The clarification
+write-back in `routes/runs.rs` uses the first; a refusal there is logged with the notice and the
+question stays in the local record. `camerata worktracker-live` loads the project store and stops
+with the notice before it builds a provider when the repository is refused.
+
+`create_app` makes a brand new repository the operator owns. It refuses early (before any request, scaffold or project) on a client engagement and when the project store cannot be read. It then creates the app's own project (`create_own_project`), internal, listing the new repository, before the repository is created or pushed, so the push passes the repository check. It never adds the repository to the project that was active, and the new project becomes the active one. If creating or pushing fails the project is removed again and the operator is put back in the project that was active, so none lists a repository that may not be there and no project change goes unnoticed. The repository was created by that same call, so it cannot be a client's.
+
+An issue id that goes into a tracker URL is digits only: the GitHub provider's URL builders (`GithubProvider::issue_url`, `labels_url`, `comments_url`) and `ProviderHandle` refuse any other id (a `/`, a `..`, a `?`) before a request is built, and `camerata worktracker-live` reads `CAMERATA_GITHUB_ISSUE` as a number before its guard.
+
+Not guarded, on purpose: the governed runs (held by `governed_push`, #415). The command line has no
+push, ship or pull request command (`camerata_client` and the `http_cmd` verbs have no such call), so
+the only command line path that writes to a repository is `worktracker-live`, guarded as above;
+`crates/cli/tests/no_delivery_command.rs` keeps the list of delivery paths in step.
+
+Tests (`crates/server/src/client_delivery/tests.rs`): a recording code host
+(`workspace::outbound`: every delivery primitive reports itself, and a repository whose owner
+starts with `recorded-` stops there with no network) shows zero calls for every guarded route on a
+client engagement and a recorded call for an internal project; a poisoned project store (the
+lookup errors) refuses every route; a client repository named under an internal project id is
+refused with zero calls for `git/push`, `ship`, the onboarding routes (including `ticket` and
+`ci-rules`), a unit with no repository list, the issue writes and the sign-off comment; every
+primitive is called directly and refuses a client repository and an unlisted one and reaches the host
+for an internal one, with the exact list of calls asserted; every spelling of a client repository
+(URL forms, credentials, case, `.git`) and every name that is not `owner/repo` is refused through
+`ship` and the sign-off comment; the tracker writes and `create_app` have their own tests. Source
+scans keep `GUARDED_ROUTES`, the router, the primitives' first line and the list of files that call
+a delivery primitive in step (a scan is a tripwire, not a proof; the primitives' own check is the
+stop). The Ship and Open PR controls show the notice under the control
+(`crates/ui/src/delivery_notice.rs`) and send nothing further; Apply, Emit, Open governance PR,
+triage Ignore and Tech debt and the two comment controls show the notice sentence in a message
+(`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
+token permission).
 
 ### Structured clarifications (auto-saved + resumable)
 
@@ -10250,7 +10398,17 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   rehearsal's recorded judgments (the shared kit above) and makes no model call. Its provider
   clients find the harness's own refusing proxy and no provider key, so a call that went around the
   seams fails `assert_no_model_calls` instead of being refused unseen. A story adds its
-  own seed and screen from its own test file; `docs/UI_TESTING.md` (Tier 4) says how. A watchdog
+  own seed and screen from its own test file; `docs/UI_TESTING.md` (Tier 4) says how. The Agent Pack's
+  lane (#773) has its own test binary (`crates/ui/tests/clickthrough_pack.rs`) on the same harness
+  and the same whole-app mount (no second mount: the pack's route is its nav tab). Its seed,
+  `Seed::Pack`, is `camerata seed-review --variant pack` (`crates/server/src/seed/pack.rs`): the
+  made-up client project Acme on a client engagement, its one repository `acme/agent-pack-sample`
+  as a real git clone holding the files a coding tool reads beside the inspected code and one
+  sealed, released inspection of it, the same bytes every time apart from the moments the server
+  stamps its own writes. Its hook (`stack.pack_sample()`) commits a client's edit to the clone and
+  re-runs the token-free check at the new commit: a deterministic-only re-inspection through the
+  server's own start route, which is where the pack's check runs (#554). A client inspection
+  refuses to start on a build with uncommitted changes, so the hook needs a committed build. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
@@ -10375,9 +10533,22 @@ without a model call (and at no cost to this attempt), anything else goes to the
 the same retries, outage stop and spend limit. Merging, ranking, ordering and the report are
 therefore always recomputed from stored plus new results, and a run resumed after a failure
 gives the export an uninterrupted run gives (a test compares them, for a failed scan pass, a
-failed sub pass, a malformed answer and two repos). Prompt delimiter tokens are drawn from the
-run's own random seed and the framed text (`prompt_frame::with_seed`), so a prompt is the same
-text on a resume and a stored answer matches it; the seed never leaves the run folder.
+failed sub pass, a malformed answer and two repos). Coverage notes and failed passes are never
+carried over from an earlier attempt: the attempt that writes the report makes every one again,
+the scan tools' notes (`merge_scan_preview`) included. So a pass that did not run is disclosed
+again, once, whatever stage the earlier attempt stopped in: before the scan tools (the fix stage)
+or after them (the group review), and however many times the run was resumed (#637,
+`inspect_resume_e2e/coverage_notes.rs`). A tool that did not run on an earlier attempt and runs
+on the resume replaces the gap with its results, because the report states what the attempt that
+wrote it ran. The tests that compare a resumed export with an uninterrupted one therefore hold
+the tool set fixed: `inspect_resume_e2e` turns semgrep off in every run
+(`scan_tools::DISABLE_SEMGREP_ENV_VAR`), because the shared per-user tooling folder can be
+provisioned by another process while a test runs. That is how the two exports came to differ in
+CI: a spawned binary of a build before #587 installed semgrep there mid-suite.
+
+Prompt delimiter tokens are drawn from the run's own random seed and the framed text
+(`prompt_frame::with_seed`), so a prompt is the same text on a resume and a stored answer matches
+it; the seed never leaves the run folder.
 
 **Interrupted runs.** The lock on a run is the operating system's lock on `lock.json`
 (`File::try_lock`), held for as long as the process keeps the file open: the kernel releases it
@@ -10694,5 +10865,6 @@ A run whose every part is done and whose only unfinished step is the client rele
 - **Recheck accepts it.** `recheck::prepare` stops with `AlreadyComplete` only when the report has nothing unfinished, the record carries no reason and the run is neither held nor in the pre-flag shape (`export_part_failed_alone`); a held run, a pre-flag run or one with a recorded reason, runs the final checks, the seal, the gate and the export again on the newer build with no model call. If the gate still refuses for decisions the run is saved held again with one more entry in `reruns`.
 - **Cleanup.** `prune_runs_in` counts only `RunStatus::Complete` as a complete run, so a held run never stands in for one; a client engagement's run is never pruned anyway.
 - **Import (`run_import`).** The import accepts `Complete` or held, refuses a run a live process works on (`RunBusy`), and still requires the report's `incomplete_reasons()` to be empty (`HeldReportUnfinished`). The project must hold exactly the run's repositories, and its client engagement setting must equal the run's (`args.client_engagement`, default on), because the app export sets `internal = !project.client_engagement`.
+- **The rule selection is compared like with like (#858).** The record keeps one fingerprint of the run's rule selection, `RunRecord::rules_fingerprint`, which is the scan key's `directives_fingerprint` (`scan_cache::directives_fingerprint`: FNV-1a over the sorted `id` and directive pairs) of the STARTED selection: every rule `camerata inspect` curated (`inspect_cmd.rs`, `AiScanKey::new` over `curated_rule_selection`). The report keeps another kind, `provenance.rules_fingerprint` (`scan_cache::rules_fingerprint_with_content`: FNV-1a over the sorted `id@repos#content_hash`, made for the scan cache), and `provenance.audited_rule_ids`, both over the SCANNED selection: `audit_repos` first drops every rule marked `inspectable = false` (`inspectable_rules_for_scan`, the process rules a scan cannot assess). The import never reads the report's fingerprint. `onboard::selection::started_selection_matches` rebuilds the started selection from the report: the audited ids exactly, plus the never-scanned rules `curated_rule_selection` picks for `report.stacks` (each through `domains_for_stack` and `propose_rules_from_library`, as the scan did), each under its default directive. If the stacks do not reproduce them, every combination of the stack-dependent never-scanned rules (at most 8; the bundled library has 2) is tried beside the universal and agentic ones, which every stack selects; over that limit the import refuses and says so (it never passes). Only never-scanned rules are ever added, so a scanned rule more or less, a run started with a directive that is not the default, a scanned id the rules do not hold or one they mark never scanned is refused (`EnginePinMismatch`). The rules are the run's own snapshot (`rule_snapshot::read_run_dir`, verified against the pinned digest), not the live library, so a library that has changed since does not refuse the import, and the app reviews and exports with the same snapshot. A missing or damaged snapshot is refused (`RulesNotKept`, which names `camerata run snapshot-rules` for a run saved before snapshots). A record saved before the fix holds exactly what this needs, so it imports with no rerun and no new field. A cockpit run started with an option the reviewer chose instead of the default is refused by this check (it fails closed); the cockpit already stores its own inspection in the app when the scan ends.
 - **Re-import of a rechecked run.** A report whose ledger names a later rerun than the stored entry's replaces that entry in place (`InspectionStore::replace_report`, same entry id), after the same project, exact-repos and engagement checks. Reviewer work lives in the decision and edit stores keyed by site key, so it carries over by key, but site key ordinals are always unique, so `reviewer_losses` compares the (repo, path, fingerprint) group of each key (size and, for repeats, the lines and advisory ids the ordinal follows) between the stored and the new report. It covers decisions (and merge targets), site edits (a split, a Subgroup edit keyed by the site, survives while its site does: its rule group is built by the overlay from the reviewer's label and never exists as a sealed node), text edits of a tree node (Summary, WhyBusiness, WhyTechnical, keyed by node id: refused when the stored tree had the node and the rechecked tree does not) and standards rulings (the rule and option must exist), for sites the stored inspection holds only. A site gone or a group changed refuses with counts per kind (`DecisionsWouldBeLost`, no client text), leaving the store byte-identical. An entry amended by an alternatives rescan (`InspectionEntry.amended`, `AmendedInApp`) is not replaced. An entry with a package stays frozen as released (#417, #646): the rechecked report is added as a new entry beside it in the same project, after the same loss check, so the decisions carry over by site key and only the new rows need one. `InspectionStore::find_run` returns the newest entry of the run, and `set_package` never overwrites a recorded package (the earlier one moves to `InspectionEntry::earlier_packages`). The app's recorded model sessions are kept (union), except that sessions forgotten with a deleted checkout (`model_sessions_cleared`) are not added back. The liveness probe runs before the record is read and again after the report.
 - **Not carried.** The run's pin and reruns have no field in `InspectionEntry` (the ledger keeps the last rerun), and an app export does not update `run.json`.

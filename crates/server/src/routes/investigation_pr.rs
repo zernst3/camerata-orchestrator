@@ -774,6 +774,11 @@ pub(crate) async fn uow_pr_open(
     let Some(repo) = uow.repo().map(str::to_string) else {
         return bad(NO_UNIT_REPO.to_string());
     };
+    // #785: decide by the unit's repository, not by the project that lists it (an internal
+    // project with no repository list admits any repository to a run, but not a client's).
+    if let Err(refusal) = crate::client_delivery::refuse_client_repo(&state.projects, &repo) {
+        return refusal.into_response();
+    }
     let override_path = state.settings.repo_path(&repo);
     let workspace_root = state.settings.workspace_root();
     let Some(dir) = crate::workspace::resolve_uow_worktree(
@@ -793,7 +798,12 @@ pub(crate) async fn uow_pr_open(
     };
 
     // Push the UoW branch from its worktree.
-    if let Err(e) = crate::workspace::push_branch(&dir, &repo, &branch, &token).await {
+    if let Err(e) =
+        crate::workspace::push_branch(&state.projects, &dir, &repo, &branch, &token).await
+    {
+        if let Some(refusal) = crate::client_delivery::refusal_in(&e) {
+            return refusal.into_response();
+        }
         return bad(format!("could not push `{branch}`: {e}"));
     }
     // Open (or discover) the PR into the chosen base.
@@ -821,7 +831,17 @@ pub(crate) async fn uow_pr_open(
         return bad(format!("VCS-action gate blocked the machine PR: {e}"));
     }
     let base = req.base_branch.as_deref();
-    match crate::workspace::open_pr_with_base(&repo, &branch, base, &title, &body, &token).await {
+    match crate::workspace::open_pr_with_base(
+        &state.projects,
+        &repo,
+        &branch,
+        base,
+        &title,
+        &body,
+        &token,
+    )
+    .await
+    {
         Ok(opened) => {
             state
                 .uow
@@ -841,7 +861,10 @@ pub(crate) async fn uow_pr_open(
             }))
             .into_response()
         }
-        Err(e) => bad(format!("could not open the PR: {e}")),
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => bad(format!("could not open the PR: {e}")),
+        },
     }
 }
 
@@ -923,9 +946,12 @@ pub(crate) async fn uow_pr_comment(
     else {
         return bad("no PR for this UoW yet — open one first".to_string());
     };
-    match crate::pr::post_pr_comment(&repo, info.number, &req.body, &token).await {
+    match crate::pr::post_pr_comment(&state.projects, &repo, info.number, &req.body, &token).await {
         Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
-        Err(e) => bad(format!("could not post the comment: {e}")),
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => bad(format!("could not post the comment: {e}")),
+        },
     }
 }
 
