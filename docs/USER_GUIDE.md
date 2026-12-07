@@ -2708,7 +2708,7 @@ code to the client's repository from any control.
 - **Issue writes on the client's repository:** commenting on an issue, assigning it, setting its
   parent and publishing a unit or a design as issues. A clarifying question you post stays in
   Camerata and is not written back to the tracker.
-- **Create App** when the open project is a client engagement. With no project open, Create App makes an internal project named after the new app.
+- **Create App** when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have.
 
 **It is decided by the repository.** Camerata sends to a repository only when one of your own
 projects lists it and no client engagement lists it. A repository that any client engagement lists
@@ -4734,7 +4734,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Each tier requires at least one model id." | A fleet band was saved empty. | Give each band a model. |
 | "Choose an alternative first for: <rules>" | A rule needs an option before arming. | Pick the option (§3). |
 | "Apply failed" (a dash on screen) "set a workspace folder + connect GitHub (Contents write)." | Apply needs a workspace folder and a token. | Set both (§0, §3). |
-| "Open PR failed" (a dash on screen) "needs PR write on the connected token." | The token cannot open PRs. | Use a token with PR write. |
+| "Open PR failed: needs PR write on the connected token." | The token cannot open PRs. | Use a token with PR write. |
 | "TESTING MODE" (a dash on screen) "data safety OFF. Prompts may be retained or trained on. Do not use with client repositories." | Provider safety testing mode is on. | Turn it off before any client work. |
 | "Corpus freshness: ..." banner | A rule pack is overdue for its sweep (§9). | See §9. |
 | "Camerata X is available (you are running Y)." | An app update exists. | **View release**. |

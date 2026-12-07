@@ -16,7 +16,9 @@ use camerata_worktracker::{
 /// The selected provider plus metadata for the `/api/provider` endpoint.
 #[derive(Clone)]
 pub struct ProviderHandle {
-    pub provider: Arc<dyn WorkItemProvider>,
+    // Private (#785): tracker writes go through the guarded methods below, so a caller cannot
+    // reach `post_clarifying_questions` or `push_status` on the raw provider by field access.
+    provider: Arc<dyn WorkItemProvider>,
     /// Human-readable label, e.g. "native (in-process)" or "github (owner/repo)".
     pub label: String,
     /// True when a real external tracker is wired (vs the in-process native one).
@@ -55,6 +57,21 @@ impl ProviderCell {
 }
 
 impl ProviderHandle {
+    pub fn new(provider: Arc<dyn WorkItemProvider>, label: String, live: bool) -> Self {
+        Self {
+            provider,
+            label,
+            live,
+        }
+    }
+
+    /// The provider for reads (ingest, poll). Writes to the tracker go through
+    /// [`Self::post_clarifying_questions`] and [`Self::push_status`], which check the delivery
+    /// guard; a source scan keeps the raw provider's write methods out of the rest of the crate.
+    pub fn reader(&self) -> Arc<dyn WorkItemProvider> {
+        self.provider.clone()
+    }
+
     /// The in-process native provider (no credentials).
     pub fn native() -> Self {
         Self {
@@ -85,6 +102,11 @@ fn refuse_item_write(
 ) -> anyhow::Result<()> {
     let repo = reference.container.as_deref().unwrap_or("");
     crate::client_delivery::refuse_client_repo(projects, repo)?;
+    // The id goes into a URL path on the live provider: digits only (#785).
+    let id = &reference.external_id;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        anyhow::bail!("work item id must be digits only: {id:?}");
+    }
     Ok(())
 }
 

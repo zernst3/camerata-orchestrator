@@ -2674,7 +2674,7 @@ pub(crate) async fn adopt_story(
     Json(req): Json<AdoptReq>,
 ) -> Result<Json<CanonicalStory>, AppError> {
     let reference = ExternalRef {
-        provider: state.provider.current().provider.kind(),
+        provider: state.provider.current().reader().kind(),
         external_id: req.external_id.clone(),
         container: req.container.clone(),
         url: String::new(),
@@ -2683,7 +2683,7 @@ pub(crate) async fn adopt_story(
     let story = state
         .provider
         .current()
-        .provider
+        .reader()
         .ingest_story(&reference)
         .await
         .map_err(AppError)?;

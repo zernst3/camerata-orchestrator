@@ -740,7 +740,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                                     }
                                 }
                             }
-                            crate::delivery_notice::Delivery::Failed => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Open PR failed — needs PR write on the connected token."),
+                            crate::delivery_notice::Delivery::Failed => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Open PR failed: needs PR write on the connected token."),
                         }
                         opening_pr.set(false);
                     });

@@ -9030,7 +9030,7 @@ with its approval check (`client_push_allowed`) while every caller stays as it i
 
 - `refuse_client_repo(projects, repo)` decides by the REPOSITORY and sits inside the primitives, the
   real stop. It fails closed: a write passes only when the repository, normalized, is a plain
-  `owner/repo`, an internal project lists it, and no client engagement lists it. A name that is not
+  `owner/repo`, an internal project lists it and no client engagement lists it. A name that is not
   `owner/repo` after normalizing, a repository no project lists, a client engagement entry that does
   not parse (it might name any repository) and a store whose lock is poisoned all refuse.
 - `refuse_client_delivery(projects, project_id)` decides by the project and sits in the route gate,
@@ -9079,7 +9079,7 @@ The primitives that refuse a repository themselves: `workspace::push_branch`, `s
 `open_pr_with_base` (and `open_branch_pr` through it), `apply_local` (its guard sits inside
 `if do_push`, before any local work, because a local-only apply sends nothing), `arm::arm_repo`,
 `arm::post_pr_comment`, `pr::post_pr_comment`, `onboard::create_issue` and
-`create_tech_debt_ticket`, and in `github_issues`: `comment_on_issue`, `add_assignee_to_issue`,
+`create_tech_debt_ticket` and in `github_issues`: `comment_on_issue`, `add_assignee_to_issue`,
 `create_issue_returning_id`, `link_sub_issue`, `add_labels_to_issue`. Each takes the `ProjectStore`,
 calls `refuse_client_repo` first, and raises the typed `Refusal`, which `AppError` and the handlers
 answer as the same `409` body. A route missed by the gate is therefore still stopped at the
@@ -9092,10 +9092,9 @@ write-back in `routes/runs.rs` uses the first; a refusal there is logged with th
 question stays in the local record. `camerata worktracker-live` loads the project store and stops
 with the notice before it builds a provider when the repository is refused.
 
-`create_app` makes a brand new repository the operator owns. It refuses early on a client engagement,
-and its pusher lists the new repository on the active project (`register_with_active_project`)
-before the first push, so the push passes the repository check; it then creates the new project
-listing the repository as before. With no active project (a first run) it creates an internal project named after the app, lists the repository on it and makes it active before the push: the repository was created by that same call, so it cannot be a client's. A client engagement still refuses, with nothing created or pushed.
+`create_app` makes a brand new repository the operator owns. It refuses early (before any request, scaffold or project) on a client engagement and when the project store cannot be read. It then creates the app's own project (`create_own_project`), internal, listing the new repository, before the repository is created or pushed, so the push passes the repository check. It never adds the repository to the project that was active, and the new project becomes the active one. If creating or pushing fails the project is removed again, so none lists a repository that is not there. The repository was created by that same call, so it cannot be a client's.
+
+An issue id that goes into a tracker URL is digits only: the GitHub provider's URL builders (`GithubProvider::issue_url`, `labels_url`, `comments_url`) and `ProviderHandle` refuse any other id (a `/`, a `..`, a `?`) before a request is built, and `camerata worktracker-live` reads `CAMERATA_GITHUB_ISSUE` as a number before its guard.
 
 Not guarded, on purpose: the governed runs (held by `governed_push`, #415). The command line has no
 push, ship or pull request command (`camerata_client` and the `http_cmd` verbs have no such call), so
@@ -9117,7 +9116,7 @@ scans keep `GUARDED_ROUTES`, the router, the primitives' first line and the list
 a delivery primitive in step (a scan is a tripwire, not a proof; the primitives' own check is the
 stop). The Ship and Open PR controls show the notice under the control
 (`crates/ui/src/delivery_notice.rs`) and send nothing further; Apply, Emit, Open governance PR,
-triage Ignore and Tech debt, and the two comment controls show the notice sentence in a message
+triage Ignore and Tech debt and the two comment controls show the notice sentence in a message
 (`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
 token permission).
 

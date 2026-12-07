@@ -981,6 +981,8 @@ fn no_file_outside_the_guarded_routes_calls_a_delivery_primitive() {
         "create_tech_debt_ticket",
         ".provider.post_clarifying_questions",
         ".provider.push_status",
+        ".reader().post_clarifying_questions",
+        ".reader().push_status",
     ];
     for file in files {
         let rel = file
@@ -1407,11 +1409,8 @@ async fn the_tracker_writes_refuse_a_client_repo_and_pass_an_internal_one() {
     let rig = rig_with_client_repo("acme/client-api");
     list_on_internal(&rig, "acme/own");
     let tracker = std::sync::Arc::new(RecordingTracker::default());
-    let handle = crate::provider::ProviderHandle {
-        provider: tracker.clone(),
-        label: "recording".to_string(),
-        live: true,
-    };
+    let handle =
+        crate::provider::ProviderHandle::new(tracker.clone(), "recording".to_string(), true);
     let p = &rig.state.projects;
     let report = camerata_worktracker::FeatureStatusReport {
         status: camerata_worktracker::FeatureStatus::Intake,
@@ -1498,82 +1497,161 @@ fn the_tracker_writes_are_called_only_through_the_guarded_handle() {
 
 // ── Create App ───────────────────────────────────────────────────────────────────────────────
 
+fn create_app_requirements() -> camerata_scaffold::AppRequirements {
+    camerata_scaffold::AppRequirements {
+        name: "New App".to_string(),
+        description: "A test app.".to_string(),
+        summary: "an app".to_string(),
+        ..Default::default()
+    }
+}
+
+/// A scripted code host for Create App: the login is a `recorded-` name, so the pushed repository is
+/// `<login>/new_app`, which the recording code host stops with an error and no network.
+fn create_app_transport(login: &str) -> camerata_worktracker::FakeTransport {
+    camerata_worktracker::FakeTransport::new()
+        .on(
+            "GET",
+            "api.github.com/user",
+            200,
+            format!(r#"{{"login":"{login}"}}"#),
+        )
+        .on(
+            "POST",
+            "api.github.com/user/repos",
+            201,
+            format!(
+                r#"{{"full_name":"{login}/new_app","html_url":"https://github.com/{login}/new_app"}}"#
+            ),
+        )
+}
+
+fn work_dir_is_empty(rig: &Rig) -> bool {
+    let work = rig._tmp.path().canonicalize().unwrap().join("work");
+    !work.exists()
+        || std::fs::read_dir(work)
+            .map(|mut d| d.next().is_none())
+            .unwrap_or(true)
+}
+
 #[tokio::test]
-async fn create_app_registers_the_new_repo_with_the_active_project_and_pushes_it() {
-    use crate::create_app::{LiveRepoPusher, RepoPusher};
-    let repo = "recorded-own/new-app";
+async fn create_app_on_an_internal_project_makes_its_own_project_and_leaves_the_active_one_alone() {
+    let repo = "recorded-own1/new_app";
     let rig = rig();
     rig.state.projects.set_active(&rig.internal);
-    assert!(
-        super::refuse_client_repo(&rig.state.projects, repo).is_err(),
-        "unlisted first"
-    );
-    let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("README.md"), "x").unwrap();
-    let pusher = LiveRepoPusher(rig.state.projects.clone());
-    let err = pusher
-        .init_commit_and_push(dir.path(), repo, "tok")
-        .await
-        .unwrap_err();
-    // The push reached the (recording) code host: not a refusal.
-    assert!(super::refusal_in(&err).is_none(), "{err}");
+    let before = rig.state.projects.get(&rig.internal).unwrap().repos;
+    let transport = create_app_transport("recorded-own1");
+    let pusher = crate::create_app::LiveRepoPusher(rig.state.projects.clone());
+    let result = crate::create_app::run_create_app(
+        &rig.state,
+        create_app_requirements(),
+        &transport,
+        &pusher,
+    )
+    .await;
+    // The push reached the (recording) code host and stopped there: not a refusal.
+    let err = result.unwrap_err();
+    assert!(!err.contains("Not sent."), "{err}");
     assert_eq!(outbound::calls_for(repo), vec!["push_branch".to_string()]);
+    // The unrelated active project was not touched.
+    assert_eq!(rig.state.projects.get(&rig.internal).unwrap().repos, before);
+}
+
+#[tokio::test]
+async fn create_app_lists_the_repo_on_the_apps_own_internal_project_before_the_push() {
+    let rig = rig();
+    rig.state.projects.set_active(&rig.internal);
+    let transport = create_app_transport("recorded-own3");
+    let pusher = crate::create_app::NoopRepoPusher::new();
+    let result = crate::create_app::run_create_app(
+        &rig.state,
+        create_app_requirements(),
+        &transport,
+        &pusher,
+    )
+    .await
+    .expect("create app");
+    let own = rig
+        .state
+        .projects
+        .get(result["project_id"].as_str().unwrap())
+        .unwrap();
+    assert_ne!(own.id, rig.internal);
+    assert!(!own.client_engagement);
+    assert_eq!(own.repos, vec!["recorded-own3/new_app".to_string()]);
     assert!(rig
         .state
         .projects
         .get(&rig.internal)
         .unwrap()
         .repos
-        .contains(&repo.to_string()));
-}
-
-#[tokio::test]
-async fn create_app_on_a_client_engagement_refuses_and_registers_and_sends_nothing() {
-    use crate::create_app::{LiveRepoPusher, RepoPusher};
-    let repo = "recorded-own/new-app-client";
-    let rig = rig();
-    rig.state.projects.set_active(&rig.client);
-    let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("README.md"), "x").unwrap();
-    let pusher = LiveRepoPusher(rig.state.projects.clone());
-    let err = pusher
-        .init_commit_and_push(dir.path(), repo, "tok")
-        .await
-        .unwrap_err();
-    assert!(super::refusal_in(&err).is_some(), "{err}");
-    assert!(outbound::calls_for(repo).is_empty());
-    assert_eq!(rig.state.projects.list().len(), 2, "no project was created");
-    assert!(!rig
-        .state
-        .projects
-        .get(&rig.client)
-        .unwrap()
-        .repos
-        .contains(&repo.to_string()));
+        .is_empty());
 }
 
 #[tokio::test]
 async fn create_app_with_no_project_creates_an_internal_one_lists_the_repo_and_pushes() {
-    use crate::create_app::{LiveRepoPusher, RepoPusher};
-    let repo = "recorded-own/first-run-app";
-    let store = crate::project::ProjectStore::new();
-    assert!(store.active().is_none());
-    let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("README.md"), "x").unwrap();
-    let pusher = LiveRepoPusher(store.clone());
-    let err = pusher
-        .init_commit_and_push(dir.path(), repo, "tok")
-        .await
-        .unwrap_err();
+    let repo = "recorded-own2/new_app";
+    let rig = rig();
+    for p in rig.state.projects.list() {
+        rig.state.projects.delete(&p.id);
+    }
+    assert!(rig.state.projects.active().is_none());
+    let transport = create_app_transport("recorded-own2");
+    let pusher = crate::create_app::LiveRepoPusher(rig.state.projects.clone());
+    let err = crate::create_app::run_create_app(
+        &rig.state,
+        create_app_requirements(),
+        &transport,
+        &pusher,
+    )
+    .await
+    .unwrap_err();
     assert!(
-        super::refusal_in(&err).is_none(),
+        !err.contains("Not sent."),
         "the push passed the guard: {err}"
     );
     assert_eq!(outbound::calls_for(repo), vec!["push_branch".to_string()]);
-    let projects = store.list();
-    assert_eq!(projects.len(), 1);
-    assert!(!projects[0].client_engagement);
-    assert_eq!(projects[0].repos, vec![repo.to_string()]);
-    assert_eq!(projects[0].name, "first-run-app");
-    assert_eq!(store.active().unwrap().id, projects[0].id);
+    // The push stopped at the recording host, so the half-made project is gone again.
+    assert!(rig.state.projects.list().is_empty());
+}
+
+#[tokio::test]
+async fn run_create_app_on_a_client_engagement_sends_nothing_creates_nothing() {
+    let rig = rig();
+    rig.state.projects.set_active(&rig.client);
+    let transport = create_app_transport("recorded-own4");
+    let pusher = crate::create_app::NoopRepoPusher::new();
+    let err = crate::create_app::run_create_app(
+        &rig.state,
+        create_app_requirements(),
+        &transport,
+        &pusher,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("Not sent."), "{err}");
+    assert!(transport.recorded_calls().is_empty(), "no request was made");
+    assert!(pusher.calls.lock().unwrap().is_empty());
+    assert_eq!(rig.state.projects.list().len(), 2, "no project was created");
+    assert!(work_dir_is_empty(&rig), "no folder was scaffolded");
+}
+
+#[tokio::test]
+async fn run_create_app_on_an_unreadable_project_store_refuses_before_any_request() {
+    let rig = rig();
+    rig.state.projects.poison_for_test();
+    let transport = create_app_transport("recorded-own5");
+    let pusher = crate::create_app::NoopRepoPusher::new();
+    let err = crate::create_app::run_create_app(
+        &rig.state,
+        create_app_requirements(),
+        &transport,
+        &pusher,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("Not sent."), "{err}");
+    assert!(transport.recorded_calls().is_empty(), "no request was made");
+    assert!(pusher.calls.lock().unwrap().is_empty());
+    assert!(work_dir_is_empty(&rig), "no folder was scaffolded");
 }

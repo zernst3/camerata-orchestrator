@@ -33,6 +33,9 @@ pub(crate) const CTRL_PR_COMMENT_TEXT: &str = "pr-comment-text";
 pub(crate) const CTRL_POST_PR_COMMENT: &str = "post-pr-comment";
 pub(crate) const CTRL_INVEST_COMMENT_TEXT: &str = "invest-comment-text";
 pub(crate) const CTRL_INVEST_POST_COMMENT: &str = "invest-post-comment";
+pub(crate) const CTRL_CI_STORY_MECHANICAL: &str = "ci-story-mechanical";
+pub(crate) const CTRL_CI_STORY_ARCHITECTURAL: &str = "ci-story-architectural";
+pub(crate) const CTRL_CI_STORY_VCS_METADATA: &str = "ci-story-vcs-metadata";
 
 /// The label of the link button.
 pub(crate) const DOCS_LINK_LABEL: &str = "What the approval step will do";

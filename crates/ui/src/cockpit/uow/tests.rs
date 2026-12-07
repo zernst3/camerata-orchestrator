@@ -4,6 +4,7 @@ use super::*;
 
 mod bff_tests;
 mod bff_work_item_tests;
+mod ci_story_click_tests;
 mod ci_story_tier_tests;
 mod context_empty_tests;
 mod delivery_click_tests;
