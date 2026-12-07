@@ -1087,7 +1087,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repo's local clone is resolved from its recorded path (or, as a fallback, a workspace folder). The
    branch is Camerata-managed and regenerated each run (force-pushed), so re-applying is safe. Edit
    the working copy freely, then click **Open governance PR** (a separate, optional button) when ready.
-   **Camerata never opens a PR automatically.** **Applying marks the repo onboarded.**
+   **Camerata never opens a PR automatically.** **Applying marks the repo onboarded.** On a client
+   engagement this step pushes to the client's repository, so it is refused with nothing sent and
+   nothing written until the approval step is built (see "Delivery to a client's repository").
 
    The files written on apply:
 
@@ -2038,9 +2040,19 @@ camerata run import --run <RUN-ID>
 - **What it checks.** The run must be complete (finish it with `camerata inspect --resume <ID>`)
   or held (see "A held inspection" below).
   Its engine pin must name its build. The saved report must be the one that build made for this
-  run. The rule library this copy of Camerata loads must be the one the run was pinned to (the
-  review screens and every export read rules from the library loaded now). The report must
-  be there and readable. Each refusal says which of these failed, writes nothing and exits 1.
+  run: the same run, the same Camerata version and the same rule selection the run was started
+  with. That selection is the rules the report says the scan assessed plus the rules the run
+  started with that a scan never assesses (rules about how the team works, such as writing a
+  regression test with each fix, which the report does not list), each with its default
+  directive. The rules come from the copy the run kept in its own folder, the ones it ran with,
+  so a rule library that has gained or changed rules since does not stop the import (the review
+  screens and every export read that same copy). A run whose kept rules are missing or damaged
+  is refused; for a run saved before runs kept their rules, the refusal names the
+  `camerata run snapshot-rules` command that saves them, then you import again. The report must
+  be there and readable. Each refusal says which of these failed, writes
+  nothing and exits 1. A run saved by an earlier build imports the same way; it needs no rerun.
+  A run started from the app with an option other than a rule's default is refused here; the app
+  already holds that inspection.
 - **What it does.** The report goes through the same steps an app inspection goes through before
   it is stored (the reviewer's restores, the patterns across services and the secret sweep), then
   opens on the review screens like an inspection run in the app.
@@ -2117,9 +2129,9 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**455 rules across 22 domains** as of 2026-11-15: Rust,
+- **All rules**: the full corpus (**456 rules across 23 domains** as of 2026-12-06: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
-  always-on security floor and the agentic governance rules), viewable even when unassigned. Each row
+  always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
   on, directly here) and a jump to the project-rules table for editing.
 
@@ -2150,7 +2162,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-455 corpus rules are emit-only.** For the operator, that means:
+456 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.
@@ -2183,7 +2195,8 @@ previous to be checked:
 3. **Open a PR**: open a pull request for it.
 
 Unchecking a level clears the deeper ones, so a request can never push without a branch or PR
-without a push. **Push and Open-a-PR require a connected GitHub token**; local-only and branch-only
+without a push. On a client engagement, ticking **Push to GitHub** or **Open a PR** is refused with
+nothing sent (see "Delivery to a client's repository"); the local levels still work. **Push and Open-a-PR require a connected GitHub token**; local-only and branch-only
 emits do not. Custom rules are always carried through. (There is no longer a separate
 "Emit ruleset to repos (re-emit)" PR button; this single button covers local writes through PRs.)
 
@@ -2565,8 +2578,9 @@ local worktree. What happens next depends on the project:
 - **Client engagement:** the run never pushes on its own, whatever GitHub token is set. It stops at
   the local commit, and the run's trail says the push waits for you. The same holds when the
   project cannot be read (for example, no project is active): the run treats it as a client
-  engagement. A guarded push of exactly the commit you approved is planned (#408); until then you
-  push the branch yourself.
+  engagement. A guarded push of exactly the commit you approved is planned (#408). Until then
+  delivery to a client's repository is closed (see "Delivery to a client's repository" below) and
+  you push the branch yourself.
 - **Your own project** (Client engagement turned off): the run pushes the branch when a GitHub token
   is set, so it is ready for CI and a pull request. With no token, the commit stays local for you
   to push.
@@ -2605,7 +2619,9 @@ gate still apply.** It is deliberate and visible, never silent or sticky.
 **Per-repo Ship panel.** Below the run controls, a Ship panel shows one row per in-scope repo (set
 in Intake). Each row has its own push, PR and comment controls. A **"Ship all repos →"** chain
 button runs push → open PR → comment across all in-scope repos in sequence. The per-repo breakdown
-reflects the repos that will be touched by the story's fan-out work.
+reflects the repos that will be touched by the story's fan-out work. On a client engagement every
+Ship control (**Push branch**, **Open PR**, **Ship all repos**) stays enabled and refuses when
+clicked: see "Delivery to a client's repository" below.
 
 **Done / archive.** A **"Mark Done (archive)"** button transitions the UoW to an archived state
 (read-only in the cockpit). The UoW is never deleted; reopening Development from the archived
@@ -2637,6 +2653,9 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
     same rule as the dev run: on your own project with a GitHub token it pushes so the PR re-runs
     its checks, and on a client engagement it never pushes on its own.
   - **Comment**: posts a comment on the PR/issue from the console.
+
+  On a client engagement **Push & open PR** refuses when clicked and sends nothing (see "Delivery
+  to a client's repository" below).
 
 - **Source issue and comments**: the UoW keeps an **Open issue ↗** link to the source issue and shows a
   **Comments** thread inline, in the Intake and Investigation phases. The thread fetches and renders every
@@ -2676,6 +2695,57 @@ and as `camerata gate-probe` on the CLI.
 > which file, during which run) is planned but not yet built.
 
 ---
+
+## Delivery to a client's repository
+
+Nothing reaches a client's repository without your explicit approval, and the approval step is not
+built yet (#408). Until it is, **delivery is closed on a client engagement**: Camerata sends no
+code to the client's repository from any control.
+
+**What is closed.** On a project with **Client engagement** on, these controls refuse:
+
+- **Repository Workspace:** **Push** (in the Sync row) and **Ship (push + PR)**.
+- **Governed Development:** **Push & open PR** (the PR panel of each unit), and in the Ship panel
+  **Push branch**, **Open PR** and **Ship all repos**.
+- **Onboarding and Rules:** applying the ruleset (it pushes the governance branch), **Open
+  governance PR**, arming, Process in Inspection triage for the findings marked Ignore (it writes
+  the baseline file) or Tech debt (it files a ticket), the CI story buttons and **Emit rules
+  locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
+  ticked only writes into your working copy and still works.
+- **Pull request comments:** the Ship panel's **Comment link on story**. Signing off a run still
+  records your sign-off, but the evidence comment it would post on the pull request is skipped, and
+  the unit's history carries the notice.
+- **Issue writes on the client's repository:** commenting on an issue, assigning it, setting its
+  parent and publishing a unit or a design as issues. A clarifying question you post stays in
+  Camerata and is not written back to the tracker.
+- **Create App** when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have.
+
+**It is decided by the repository.** Camerata sends to a repository only when one of your own
+projects lists it and no client engagement lists it. A repository that any client engagement lists
+is closed whichever project is open, and so is a repository that no project lists, a name that is
+not written as `owner/repo` and any spelling of a client repository (a URL, a `.git` suffix, other
+capital letters). If a client engagement lists an entry Camerata cannot read, every repository is
+closed until you correct that entry.
+
+**What you see.** Every one of these controls stays visible and enabled, so it can explain itself.
+Click it and nothing is sent. A notice appears directly under the control: "Not sent. On a client
+engagement, delivery to the client's repository waits for the approval step, which is not built
+yet. Nothing left this machine." The link button **What the approval step will do** opens this
+section. Your local commit, branch and worktree stay exactly as they were, so you can still push
+the branch yourself from your own terminal when the engagement allows it.
+
+**It fails closed.** A project that cannot be read (for example, none is active) is treated as a
+client engagement, so the same refusal applies. The check runs before Camerata contacts the code
+host. To deliver to a repository of your own, list it on one of your own projects.
+
+**Your own projects** (Client engagement turned off) work as before: the controls push and open
+pull requests when a GitHub token is set.
+
+**What the approval step will do (#408).** When it is built, a push to a client's repository will
+go through one guarded function that allows only the exact commit you approved, on a branch of
+this engagement, never the repository's default branch and never forced. You will confirm the
+repository, branch and commit before it is sent, and each push will be written to the governance
+log. The refusal above is then replaced by that check.
 
 ## 6a. L3 AI code review (opt-in per project)
 
@@ -3116,6 +3186,18 @@ layout changes apply, the rule content stays the inspection's. An inspection who
 snapshot (one saved before snapshots existed), or whose snapshot does not verify, is refused for
 export, and the refusal names the command that saves one: `camerata run snapshot-rules --run <RUN-ID>
 --from <RULE LIBRARY FOLDER>`. A review screen with no verified snapshot shows no rule data.
+
+**An inspection whose rule corpus did not load in full cannot be exported or decided in groups.**
+That is an inspection started with a rule file that did not parse, with no corpus folder at the
+corpus path or with a corpus folder that holds no rule files. The rules that did not load never ran,
+so a problem one of them raises to critical at export would ship as an ordinary row. The export
+(PDF, package and triage log), the export panel, a group decision and `camerata inspect --export`
+refuse with "The rule corpus did not load in full when this inspection started: ..." and name each
+file, or the folder, by its path. An internal export is refused too: the missing rules never ran, so
+an internal report of that inspection could never be finished. Nothing is recorded and no file is
+written. Fix the rule corpus and run the inspection again. An inspection with the agent finder stops
+at its start instead ("N rule file(s) did not load, so the agent finder would run without those
+rules ..."), before anything is spent.
 
 `camerata run snapshot-rules --run <RUN-ID> --from <RULE LIBRARY FOLDER>` saves the snapshot for such
 a run from a rule library folder (for example the `rules/` folder of the Camerata commit the run was
@@ -4668,13 +4750,14 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Enter the client name in the inspection setup before exporting..." | The Client name is empty. | Fill the **Client name** field. |
 | "The client name is longer than N characters" / "contains a line break..." / "too long for the workbook footer" | The name does not fit the footer. | Shorten it. |
 | "This package records an inspection that did not run to completion, so it is not for a client" | The release gate refused an incomplete package. | Finish the run, then export again. |
+| "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | The inspection started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |
 | "Each tier requires at least one model id." | A fleet band was saved empty. | Give each band a model. |
 | "Choose an alternative first for: <rules>" | A rule needs an option before arming. | Pick the option (§3). |
 | "Apply failed" (a dash on screen) "set a workspace folder + connect GitHub (Contents write)." | Apply needs a workspace folder and a token. | Set both (§0, §3). |
-| "Open PR failed" (a dash on screen) "needs PR write on the connected token." | The token cannot open PRs. | Use a token with PR write. |
+| "Open PR failed: needs PR write on the connected token." | The token cannot open PRs. | Use a token with PR write. |
 | "TESTING MODE" (a dash on screen) "data safety OFF. Prompts may be retained or trained on. Do not use with client repositories." | Provider safety testing mode is on. | Turn it off before any client work. |
 | "Corpus freshness: ..." banner | A rule pack is overdue for its sweep (§9). | See §9. |
 | "Camerata X is available (you are running Y)." | An app update exists. | **View release**. |

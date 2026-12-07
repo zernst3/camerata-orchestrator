@@ -244,20 +244,24 @@ pub(crate) struct TicketReq {
 pub(crate) async fn onboard_ticket(
     State(state): State<AppState>,
     Json(req): Json<TicketReq>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let Some((owner, repo)) = req.repo.split_once('/') else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Target repo must be `owner/repo`." }),
-        );
+        )
+        .into_response();
     };
     if req.findings.is_empty() {
-        return Json(serde_json::json!({ "ok": false, "message": "No findings selected." }));
+        return Json(serde_json::json!({ "ok": false, "message": "No findings selected." }))
+            .into_response();
     }
     let token = state.github_token();
     let Some(token) = token else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Connect GitHub to file a ticket." }),
-        );
+        )
+        .into_response();
     };
     let title = req.title.unwrap_or_else(|| {
         format!(
@@ -265,10 +269,24 @@ pub(crate) async fn onboard_ticket(
             req.findings.len()
         )
     });
-    match crate::onboard::create_tech_debt_ticket(owner, repo, &token, &title, &req.findings).await
+    match crate::onboard::create_tech_debt_ticket(
+        &state.projects,
+        owner,
+        repo,
+        &token,
+        &title,
+        &req.findings,
+    )
+    .await
     {
-        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })),
-        Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
+        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
+        // #785: a repository that is not an internal project's is refused whichever project is open.
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => {
+                Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
+            }
+        },
     }
 }
 
@@ -487,7 +505,15 @@ pub(crate) async fn onboard_arm(
     // the team is unblocked at onboarding and the gate enforces only on new code.
     let baselines = baselines_from_findings(&req.findings, "architect");
 
-    let results = emit_to_repos(&repos, &repo_local, &custom, &baselines, &token).await;
+    let results = emit_to_repos(
+        &state.projects,
+        &repos,
+        &repo_local,
+        &custom,
+        &baselines,
+        &token,
+    )
+    .await;
     Json(serde_json::json!({ "ok": true, "results": results }))
 }
 
@@ -605,6 +631,7 @@ pub(crate) async fn onboard_apply(
         };
         let msg = format!("chore(governance): apply Camerata ruleset to {repo}");
         match crate::workspace::apply_local_and_push(
+            &state.projects,
             &dir,
             repo,
             clone_root,
@@ -960,8 +987,15 @@ pub(crate) async fn onboard_open_pr(
     }
     let mut results = Vec::new();
     for repo in &repos {
-        match crate::workspace::open_branch_pr(repo, crate::arm::ARM_BRANCH, title, body, &token)
-            .await
+        match crate::workspace::open_branch_pr(
+            &state.projects,
+            repo,
+            crate::arm::ARM_BRANCH,
+            title,
+            body,
+            &token,
+        )
+        .await
         {
             Ok(url) => results.push(serde_json::json!({ "repo": repo, "ok": true, "url": url })),
             Err(e) => results
@@ -1065,6 +1099,7 @@ pub(crate) async fn onboard_ignore(
     let json = serde_json::to_string_pretty(&baseline)
         .map_err(|e| AppError(anyhow::anyhow!("serialize baseline: {e}")))?;
     let url = crate::arm::arm_repo(
+        &state.projects,
         owner,
         name,
         &token,
@@ -1813,27 +1848,32 @@ pub(crate) fn ci_story_body_vcs_metadata(repo: &str, rules: &[CiStoryRule]) -> S
 pub(crate) async fn onboard_ci_rules(
     State(state): State<AppState>,
     Json(req): Json<CiRulesReq>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let Some((owner, repo)) = req.repo.split_once('/') else {
-        return Json(serde_json::json!({ "ok": false, "message": "repo must be owner/repo" }));
+        return Json(serde_json::json!({ "ok": false, "message": "repo must be owner/repo" }))
+            .into_response();
     };
     if req.tier != "mechanical" && req.tier != "architectural" && req.tier != "vcs-metadata" {
         return Json(serde_json::json!({
             "ok": false,
             "message": format!("unknown tier '{}': must be 'mechanical', 'architectural', or 'vcs-metadata'", req.tier)
-        }));
+        }))
+        .into_response();
     }
     if req.rules.is_empty() {
         return Json(serde_json::json!({
             "ok": false,
             "message": format!("no {} rules to wire", req.tier)
-        }));
+        }))
+        .into_response();
     }
     let token = state.github_token();
     let Some(token) = token else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Connect GitHub to create the story issue." }),
-        );
+        )
+        .into_response();
     };
 
     let (title, body) = match req.tier.as_str() {
@@ -1864,9 +1904,14 @@ pub(crate) async fn onboard_ci_rules(
         }
     };
 
-    match crate::onboard::create_issue(owner, repo, &token, &title, &body).await {
-        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })),
-        Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
+    match crate::onboard::create_issue(&state.projects, owner, repo, &token, &title, &body).await {
+        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => {
+                Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
+            }
+        },
     }
 }
 
@@ -2179,6 +2224,7 @@ pub(crate) fn save_armed_to_project(
 /// governance PR per repo. Shared by initial arm and re-emit. Each repo receives the
 /// rules bound to it plus the domain-matching custom rules.
 pub(crate) async fn emit_to_repos(
+    projects: &crate::project::ProjectStore,
     repos: &[String],
     rules: &[crate::arm::ArmRule],
     custom: &[crate::project::CustomRule],
@@ -2208,7 +2254,7 @@ pub(crate) async fn emit_to_repos(
         if let Some(baseline_json) = baselines.get(repo) {
             files.push((".camerata/baseline.json".to_string(), baseline_json.clone()));
         }
-        match crate::arm::arm_repo(owner, name, token, &files).await {
+        match crate::arm::arm_repo(projects, owner, name, token, &files).await {
             Ok(url) => results.push(serde_json::json!({ "repo": repo, "ok": true, "url": url })),
             Err(e) => results
                 .push(serde_json::json!({ "repo": repo, "ok": false, "message": format!("{e}") })),
@@ -2372,6 +2418,7 @@ pub(crate) async fn emit_project(
     // Re-emit carries no new baseline (it's a ruleset refresh, not onboarding).
     let no_baselines = std::collections::HashMap::new();
     let results = emit_to_repos(
+        &state.projects,
         &repos,
         &rules,
         &project.ruleset.custom,
@@ -2406,6 +2453,15 @@ pub(crate) async fn emit_project_local(
     let (want_branch, want_push, want_pr) =
         normalize_emit_cascade(req.branch, req.push, req.open_pr);
 
+    // A push or a pull request sends code to the repository: refused on a client engagement
+    // (#785), before the token or anything else is read. A local-only emit sends nothing.
+    if want_push {
+        if let Err(refusal) =
+            crate::client_delivery::refuse_client_delivery(&state.projects, Some(&id))
+        {
+            return Json(refusal.body());
+        }
+    }
     let Some(project) = state.projects.get(&id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
     };
@@ -2491,6 +2547,7 @@ pub(crate) async fn emit_project_local(
         };
         let msg = format!("chore(governance): re-emit Camerata ruleset to {repo}");
         match crate::workspace::apply_local(
+            &state.projects,
             &dir,
             repo,
             clone_root,
@@ -2524,6 +2581,7 @@ pub(crate) async fn emit_project_local(
                         entry["vcs_gate"] = record.into();
                     }
                     match crate::workspace::open_branch_pr(
+                        &state.projects,
                         repo,
                         crate::arm::ARM_BRANCH,
                         &title,
@@ -2616,7 +2674,7 @@ pub(crate) async fn adopt_story(
     Json(req): Json<AdoptReq>,
 ) -> Result<Json<CanonicalStory>, AppError> {
     let reference = ExternalRef {
-        provider: state.provider.current().provider.kind(),
+        provider: state.provider.current().reader().kind(),
         external_id: req.external_id.clone(),
         container: req.container.clone(),
         url: String::new(),
@@ -2625,7 +2683,7 @@ pub(crate) async fn adopt_story(
     let story = state
         .provider
         .current()
-        .provider
+        .reader()
         .ingest_story(&reference)
         .await
         .map_err(AppError)?;

@@ -13,8 +13,11 @@
 //! every read ([`crate::run_store::rule_snapshot::decode`]).
 //!
 //! An export refuses (fail closed, [`refusal_response`]) when the rules are not there or do not
-//! verify. A review screen shows no rule data instead ([`rules_for_review`]): it never shows the
-//! live library's, and the export it leads to refuses with the reason.
+//! verify, or when the corpus the inspection loaded at its start did not load in full (a rule
+//! file that did not parse, or no corpus folder: #628), since the snapshot of that corpus
+//! verifies but lacks the rules that did not load. A review screen shows no rule data instead
+//! ([`rules_for_review`]): it never shows the live library's, and the export it leads to refuses
+//! with the reason.
 
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -37,6 +40,11 @@ pub(crate) fn rules_for_run(
     run_id: Option<&str>,
 ) -> Result<camerata_rules::RuleSet, SnapshotRefusal> {
     let refuse = |kind| SnapshotRefusal::new(run_id, kind);
+    // First, so the refusal names the file that did not load rather than a symptom of it (a
+    // missing corpus keeps no snapshot at all).
+    state
+        .inspections
+        .refuse_unloaded_rules_for_run(project_id, run_id)?;
     if let Some(digest) = state.inspections.rule_digest_for_run(project_id, run_id) {
         match state.inspections.rule_snapshot_bytes(&digest) {
             Ok(Some(bytes)) => return rule_snapshot::decode(&bytes, &digest).map_err(refuse),

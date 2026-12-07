@@ -991,9 +991,9 @@ pub fn is_retryable_for_chain_error(e: &anyhow::Error, text: &str) -> bool {
 /// should be surfaced immediately (auth, generic bad-request, etc.).
 pub fn is_retryable_for_chain(err_msg: &str) -> bool {
     let lower = err_msg.to_ascii_lowercase();
-    // A status counts only as a whole number outside a URL: a random port or a request id that
-    // contains "403" is not an auth error (#732).
-    let status = |code: &str| crate::failure::mentions_code(&lower, code);
+    // A status counts only as a whole number outside a URL, in the status position: a random
+    // port, a request id or a byte count that holds "403" is not an auth error (#732, #684).
+    let status = |code: &str| crate::failure::mentions_status(&lower, &[code]);
     // Never retry auth errors.
     if status("401")
         || status("403")
