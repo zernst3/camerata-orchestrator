@@ -37,6 +37,13 @@ const AGENT_HELPER: Verdict = Verdict::Helper {
     func: "stream_subprocess_with_stdin",
 };
 
+/// The deadline-bounded `--version` probe (#801): `run_version_probe` sets the flag and gives up
+/// at the deadline by dropping the wait.
+const VERSION_PROBE: Verdict = Verdict::Helper {
+    file: "crates/checks/src/version_probe.rs",
+    func: "run_version_probe",
+};
+
 const CHECKS_HELPER: Verdict = Verdict::Helper {
     file: "crates/checks/src/subprocess.rs",
     func: "run_with_heartbeat",
@@ -83,6 +90,25 @@ pub const REVIEWED: &[Reviewed] = &[
         func: "run_test",
         verdict: CHECKS_HELPER,
         why: "cargo test, run through run_with_heartbeat",
+    },
+    // Version probes, each run through the deadline-bounded probe.
+    Reviewed {
+        file: "crates/checks/src/manifest_runner.rs",
+        func: "version_probe_command",
+        verdict: VERSION_PROBE,
+        why: "a manifest tool's --version probe",
+    },
+    Reviewed {
+        file: "crates/server/src/pinned_tools.rs",
+        func: "first_start_within",
+        verdict: VERSION_PROBE,
+        why: "a fresh install's first start",
+    },
+    Reviewed {
+        file: "crates/server/src/tool_provisioning.rs",
+        func: "eslint_probe",
+        verdict: VERSION_PROBE,
+        why: "the provisioned eslint's --version probe",
     },
     Reviewed {
         file: "crates/llm/src/llm/cli_run.rs",

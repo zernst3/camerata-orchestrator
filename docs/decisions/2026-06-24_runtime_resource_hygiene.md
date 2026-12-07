@@ -109,7 +109,7 @@ by the helper's row. The agent starts (rows 1 and 2) are left as they are for #6
 | 1 | `agent/src/generic.rs` `build_command` | the generic agent CLI | helper: `stream_subprocess` forwards to `stream_subprocess_with_stdin` (`agent/src/lib.rs`), which sets the flag |
 | 2 | `agent/src/lib.rs` `build_command` | `claude` agent | helper: `stream_subprocess_with_stdin` |
 | 3 | `checks/src/manifest_runner.rs` `manifest_check_command` | `sh -c <check>` | `kill_on_drop(true)` |
-| 4 | `checks/src/manifest_runner.rs` `version_probe_command` | `<tool> --version` | `kill_on_drop(true)` |
+| 4 | `checks/src/manifest_runner.rs` `version_probe_command` | `<tool> --version` | helper: `run_version_probe` (`checks/src/version_probe.rs`, #801), which sets the flag and gives up at its deadline |
 | 5 to 8 | `checks/src/subprocess.rs` `run_command`, `run_fmt_check`, `run_clippy`, `run_test` | manifest command, cargo fmt, clippy, test | helper: `run_with_heartbeat` |
 | 9 | `fleet/src/lib.rs` `run_cargo` | `cargo <sub>` | `kill_on_drop(true)` |
 | 10 | `intake/src/engine.rs` `build_command` | `claude -p` planning call | `kill_on_drop(true)` |
@@ -120,11 +120,11 @@ by the helper's row. The agent starts (rows 1 and 2) are left as they are for #6
 | 15 | `preview/src/verify.rs` `cargo_check_command` | `cargo check` | was a GAP (added 2026-07-09, after the June sweep, never flagged); `kill_on_drop(true)` now, with a failing-first test |
 | 16 | `server/src/client_source/delete.rs` `machine_name` | `hostname` | `kill_on_drop(true)` |
 | 17 | `server/src/dep_audit.rs` `run_dep_audit_core` | `osv-scanner` | `kill_on_drop(true)`; `kill_on_drop_reaps_child_on_timeout` proves the reap |
-| 18 | `server/src/pinned_tools.rs` `first_start` | a fresh install's `--version` | `kill_on_drop(true)` |
+| 18 | `server/src/pinned_tools.rs` `first_start_within` | a fresh install's `--version` | helper: `run_version_probe` |
 | 19 | `server/src/pinned_tools/semgrep.rs` `python_child` | venv, pip, semgrep probe | `kill_on_drop(true)` (helper for its three callers) |
 | 20 | `server/src/report_export.rs` `run_typst_within` | `typst compile` | `kill_on_drop(true)` |
 | 21 | `server/src/scan_tools/invoke.rs` `tool_process_env` | every scan tool | `kill_on_drop(true)` (helper) |
-| 22 | `server/src/tool_provisioning.rs` `eslint_is_provisioned_with` | `eslint --version` | `kill_on_drop(true)` |
+| 22 | `server/src/tool_provisioning.rs` `eslint_probe` | `eslint --version` | helper: `run_version_probe` |
 | 23 | `server/src/tool_provisioning.rs` `NpmCommand::command` | `npm` | `kill_on_drop(true)` (helper) |
 | 24 | `server/src/workspace.rs` `git_command` | `git` | `kill_on_drop(true)` (the crate's one way to start git) |
 
