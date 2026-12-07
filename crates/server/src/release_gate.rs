@@ -120,6 +120,33 @@ pub struct ProductPackage {
     pub internal: bool,
 }
 
+/// Proof that the caller is the release module, and the only way to compile the client's PDF:
+/// [`crate::report_export::compile_pdf_from_data`] takes one. Its one field is private, so only
+/// code inside `release_gate` can build it, and the compiler (not a list of files) refuses a PDF
+/// compiled anywhere else (#281). It is neither `Clone` nor `Default`, nothing hands one out, and
+/// the assembly builds it on its own stack, after the gate's checks.
+///
+/// Inside the release module the compiler cannot tell the assembly from its submodules; the
+/// test `inside_the_release_module_only_the_assembly_compiles_the_pdf` holds that remainder.
+///
+/// An exporter outside the release module cannot call the compile:
+///
+/// ```compile_fail,E0603
+/// # async fn an_exporter_outside_the_release_module(data_json: &str) {
+/// let _pdf = camerata_server::report_export::compile_pdf_from_data(data_json).await;
+/// # }
+/// ```
+///
+/// Nor can it make the proof the compile asks for (field privacy is the same rule for a sibling
+/// module of the crate as for another crate):
+///
+/// ```compile_fail,E0451
+/// let _proof = camerata_server::release_gate::ReleaseAssembly { _sealed: () };
+/// ```
+pub struct ReleaseAssembly {
+    _sealed: (),
+}
+
 /// THE assembly: `build_report_json`, `render_data_json`, `compile_pdf_from_data`,
 /// `build_workbook`, `build_findings_export`, the CSV and JSON datasets, `export_provenance`
 /// and `product_export_readme`, in that order, over one [`ReviewedReport`]: the sealed report
