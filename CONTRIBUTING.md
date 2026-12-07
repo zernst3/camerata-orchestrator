@@ -47,7 +47,7 @@ crates/x/tests/big.rs::measures_throughput  # perf: what the harness measures or
 ```
 
 The ignore attribute's own reason is read as well. One that reads as a known failure (bug,
-flaky, broken, fails or failing, known red, wrong, regression, FIXME, TODO or an issue number
+flaky, broken, fail, failed, fails or failing, known red (also `known-red` and `known_red`), wrong, regression, FIXME, TODO or an issue number
 such as `#631`) is refused whatever its row says: that text is where an author admits the real
 cause, and no row can bless it.
 

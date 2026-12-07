@@ -93,7 +93,7 @@ cargo test -p camerata-server --test w16_emit_only_rules_e2e
 
 if [ "$INCLUDE_KNOWN_RED" -eq 1 ]; then
   echo
-  echo "── KNOWN RED: ignored parity tests (a red measurement is never ignored, #361) ──"
+  echo "── KNOWN RED: parity tests run with --ignored (none exist today; #361 forbids adding one) ──"
   echo "   (none exist today: C5 was fixed by W7 and its assertion runs by default)"
   cargo test -p camerata-server --test self_measurement_parity_e2e -- --ignored || true
 fi

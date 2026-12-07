@@ -259,17 +259,19 @@ fn is_plain_step_char(c: char) -> bool {
 }
 
 /// The words of an ignore attribute's own reason that admit a known failure: bug, flaky,
-/// broken, fails or failing, known red, wrong, regression, FIXME, TODO (whole words in any
+/// broken, fail, failed, fails or failing, known red (also `known-red` and `known_red`), wrong, regression, FIXME, TODO (whole words in any
 /// case, with their plurals) or an issue reference `#<digits>`. The first one is returned as
 /// written. A test that exposes a bug is never ignored, so such a reason is refused whatever
 /// its row says. A failure word inside another word (`debug`, `wrongful`) does not count.
 pub fn known_failure(reason: &str) -> Option<String> {
-    const WORDS: [&str; 13] = [
+    const WORDS: [&str; 15] = [
         "bug",
         "bugs",
         "flaky",
         "flakey",
         "broken",
+        "fail",
+        "failed",
         "fails",
         "failing",
         "wrong",
@@ -299,7 +301,11 @@ pub fn known_failure(reason: &str) -> Option<String> {
         }
         if word == "known" {
             if let Some(&(s2, e2)) = words.get(k + 1) {
-                if reason[s2..e2].eq_ignore_ascii_case("red") && reason[e..s2].trim().is_empty() {
+                if reason[s2..e2].eq_ignore_ascii_case("red")
+                    && reason[e..s2]
+                        .chars()
+                        .all(|c| c.is_whitespace() || c == '-' || c == '_')
+                {
                     return Some(reason[s..e2].to_string());
                 }
             }

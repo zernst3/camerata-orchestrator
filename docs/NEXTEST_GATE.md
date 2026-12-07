@@ -44,10 +44,10 @@ Every wall time ignore is run by a named step of the local gate, and the step's 
 `gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
 `full-size-rehearsal` (the two rehearsals), `30000-row-export` (the 30,000-row workbook and PDF
 export, which stays local for its several GB of memory) and `compiled-pdf-key-check` (a key
-printed only in a compiled PDF is refused). The compiled-PDF test is not slow, it needs the PDF
-compiler on the path, and it moves to CI by being un-ignored under #832; until then it is a
-local step. The gate runs each command as a plain word list with no shell, with
-`RUSTFLAGS="-D warnings"` as it runs its other cargo steps, and requires `1 passed` in its
+printed only in a compiled PDF is refused). The compiled-PDF test is not slow: it needs the PDF
+compiler on the path and moves to CI by being un-ignored under #832; until then it is a
+local step. The gate runs each command as a plain word list with no shell and with
+`RUSTFLAGS="-D warnings"` as it runs its other cargo steps; it requires `1 passed` in its
 result line (a test compiled out by a `cfg` would make cargo report 0 tests and pass). The
 allowlist check (`cargo test -p camerata-test-env --test ignore_allowlist`, also the CI job
 `ignores`) refuses a wall time row whose step is missing or does not run the test with
