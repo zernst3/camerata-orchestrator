@@ -383,3 +383,31 @@ fn diff_runs_counts_are_the_pairing_counts() {
     assert_eq!(d.only_in_first.len(), p.only_first.len());
     assert_eq!(d.only_in_second.len(), p.only_second.len());
 }
+
+// ── The one line window (#534) ──────────────────────────────────────────────────────────
+
+#[test]
+fn the_run_match_window_default_is_five_lines() {
+    assert_eq!(RUN_MATCH_WINDOW, 5);
+}
+
+#[test]
+fn pair_runs_pairs_a_changed_quote_up_to_the_run_match_window_and_not_one_line_further() {
+    let first = vec![finding("SEC-X-1", "src/a.rs", 10, "high", "old()")];
+    for apart in 0..=RUN_MATCH_WINDOW {
+        let second = vec![finding("SEC-X-1", "src/a.rs", 10 + apart, "high", "new()")];
+        let p = pair(&first, &second);
+        assert_eq!(p.by_site, vec![(0, 0)], "{apart} lines apart");
+        assert!(p.only_first.is_empty() && p.only_second.is_empty());
+    }
+    let beyond = vec![finding(
+        "SEC-X-1",
+        "src/a.rs",
+        10 + RUN_MATCH_WINDOW + 1,
+        "high",
+        "new()",
+    )];
+    let p = pair(&first, &beyond);
+    assert!(p.by_site.is_empty(), "{p:?}");
+    assert_eq!((p.only_first, p.only_second), (vec![0], vec![0]));
+}

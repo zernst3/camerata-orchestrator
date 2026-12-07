@@ -376,6 +376,9 @@ pub enum Variant {
     Moved,
     /// The base project with every held row released, so the release gate refuses nothing.
     Clean,
+    /// The Agent Pack's project: the clean inspection of a made-up client's sample repository,
+    /// whose clone also holds the files a coding tool reads (see [`pack`]).
+    Pack,
 }
 
 /// What the caller asked for besides the two paths.
@@ -461,7 +464,10 @@ pub async fn seed_review(
     data_dir: &Path,
     options: &SeedOptions,
 ) -> Result<Seeded, SeedError> {
-    let fixture = load_fixture(fixture)?;
+    let mut fixture = load_fixture(fixture)?;
+    if options.variant == Variant::Pack {
+        pack::adopt(&mut fixture);
+    }
     check_destination(data_dir, options.force)?;
     let dir = store_dir(data_dir);
     std::fs::create_dir_all(&dir)
@@ -507,6 +513,8 @@ struct Seeding {
     /// decision routes and the release gate read them from the inspection, never from the live
     /// library.
     rules: camerata_rules::RuleSet,
+    /// Whether the clone also holds the pack's sample files ([`pack::SAMPLE_FILES`]).
+    sample: bool,
 }
 
 impl Seeding {
@@ -519,6 +527,7 @@ impl Seeding {
             fixture,
             project_id: String::new(),
             rules: camerata_rules::RuleSet::default(),
+            sample: false,
         }
     }
 
@@ -532,6 +541,7 @@ impl Seeding {
             )));
         }
         self.rules = rules;
+        self.sample = variant == Variant::Pack;
         let project = self
             .state
             .projects()
@@ -577,6 +587,11 @@ impl Seeding {
             Variant::Base => first.keys,
             Variant::Clean => {
                 self.apply_clean(&first.keys).await?;
+                first.keys
+            }
+            Variant::Pack => {
+                self.apply_clean(&first.keys).await?;
+                self.make_client_engagement().await?;
                 first.keys
             }
             Variant::Moved => {
@@ -706,7 +721,13 @@ impl Seeding {
             git(&["init", "-q", "-b", "main"])?;
             git(&["remote", "add", "origin", &origin])?;
         }
-        for (path, text) in clone_files(sites) {
+        let mut files = clone_files(sites);
+        if self.sample {
+            for (path, text) in pack::SAMPLE_FILES {
+                files.insert((*path).to_string(), (*text).to_string());
+            }
+        }
+        for (path, text) in files {
             let full = dir.join(&path);
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| {
@@ -934,6 +955,26 @@ impl Seeding {
         Ok(())
     }
 
+    /// The pack's project is a client's: a client engagement, on the API backend that a client
+    /// engagement requires, set through the project's own routes.
+    async fn make_client_engagement(&self) -> Result<(), SeedError> {
+        self.send(
+            "set the API backend",
+            "POST",
+            "backend",
+            Some(json!({ "backend": "api" })),
+        )
+        .await?;
+        self.send(
+            "make the project a client engagement",
+            "POST",
+            "client-engagement",
+            Some(json!({ "client_engagement": true })),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// What the reviewer does after the base overlays to release every held row: the decisions on
     /// them, and the Engine Check verdicts posted again with their corrections.
     async fn apply_clean(&self, keys: &Keys) -> Result<(), SeedError> {
@@ -1082,7 +1123,7 @@ impl Seeding {
         let expected = match variant {
             Variant::Base => &self.fixture.overlays.expected_held.base,
             Variant::Moved => &self.fixture.overlays.expected_held.moved,
-            Variant::Clean => &self.fixture.overlays.expected_held.clean,
+            Variant::Clean | Variant::Pack => &self.fixture.overlays.expected_held.clean,
         };
         let mut want: Vec<(String, String)> = Vec::new();
         for h in expected {
@@ -1349,5 +1390,10 @@ fn link_rows(
     Ok(())
 }
 
+pub mod pack;
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pack_tests;

@@ -85,6 +85,20 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .and_then(|d| d.remove("key_terms_diagram"))
             .expect("the Key terms diagram");
         assert_eq!(diagram["heading"], KEY_TERMS_DIAGRAM, "{name}: the diagram");
+        // #855: Coverage states the areas applied to each repo. This export has no rule library,
+        // so the line says it is not stated; it is the only Coverage key a run with no gap gains.
+        let not_stated = serde_json::to_value(crate::report_export::coverage_gaps::rules_applied(
+            &report, None,
+        ))
+        .expect("serializes");
+        let applied = after["pdf"]["coverage_gaps"]
+            .as_object_mut()
+            .and_then(|g| g.remove("rules_applied"));
+        assert_eq!(
+            applied.as_ref(),
+            Some(&not_stated),
+            "{name}: the PDF's Rules applied"
+        );
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -106,6 +120,15 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             provenance.remove("version_dated"),
             Some(serde_json::json!("<time>")),
             "{name}: json/inspection.json's version date"
+        );
+        // #855: json/inspection.json's coverage is the PDF's, with the same Rules applied line.
+        let applied = after["inspection"]["coverage"]
+            .as_object_mut()
+            .and_then(|g| g.remove("rules_applied"));
+        assert_eq!(
+            applied.as_ref(),
+            Some(&not_stated),
+            "{name}: json/inspection.json's Rules applied"
         );
         assert_eq!(
             after["inspection"], was["inspection"],
@@ -175,6 +198,50 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         let want = section_rows(&stages);
         let removed: Vec<Value> = rows.drain(at..at + want.len()).collect();
         assert_eq!(removed, want, "{name}: the section's rows");
+        // #855: Rules checked gains one Rules applied row per repo, after the rules, naming the
+        // repo and its areas, and Start here's Rows count for the sheet rises by as many.
+        let sheet = sheets
+            .iter_mut()
+            .find(|s| s["name"] == crate::xlsx_export::vocabulary::RULES_CHECKED)
+            .expect("a Rules checked sheet");
+        let rows = sheet["rows"].as_array_mut().expect("rows");
+        let applied_area =
+            serde_json::json!(["A", crate::xlsx_export::vocabulary::RULES_APPLIED_AREA]);
+        let applied: Vec<Value> = rows
+            .iter()
+            .filter(|r| r[0] == applied_area)
+            .cloned()
+            .collect();
+        rows.retain(|r| r[0] != applied_area);
+        let want: Vec<Value> = not_stated
+            .as_array()
+            .expect("rules_applied is a list")
+            .iter()
+            .map(|n| {
+                let areas = n["text"]
+                    .as_str()
+                    .and_then(|t| t.strip_prefix("Rules applied: "))
+                    .expect("a Rules applied line");
+                serde_json::json!([applied_area, ["B", n["repo"]], ["C", areas]])
+            })
+            .collect();
+        assert_eq!(applied, want, "{name}: one Rules applied row per repo");
+        let count = sheets
+            .iter_mut()
+            .find(|s| s["name"] == START_HERE)
+            .and_then(|s| s["rows"].as_array_mut())
+            .and_then(|rows| {
+                rows.iter_mut().find(|r| {
+                    r[0] == serde_json::json!(["A", crate::xlsx_export::vocabulary::RULES_CHECKED])
+                })
+            })
+            .expect("the Rules checked row on Start here");
+        let n: usize = count[2][1]
+            .as_str()
+            .expect("a count")
+            .parse()
+            .expect("a number");
+        count[2][1] = Value::String((n - applied.len()).to_string());
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

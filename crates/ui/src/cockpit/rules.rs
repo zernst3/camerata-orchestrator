@@ -36,6 +36,8 @@ mod ruleset_json;
 
 pub use applied_rules::*;
 pub(in crate::cockpit) use apply_api::*;
+// The detected stack row is also drawn by the review gallery (`gallery/stack_states.rs`).
+pub(crate) use apply_api::StackView;
 pub use custom_rules::*;
 pub use detail_and_custom::*;
 pub use detail_modal::*;
@@ -61,6 +63,11 @@ mod tests;
 #[cfg(test)]
 #[path = "rules/tests/bff.rs"]
 mod bff_tests;
+
+// The Open governance PR control on a client engagement, clicked for real (#785).
+#[cfg(test)]
+#[path = "rules/tests/delivery_click.rs"]
+mod delivery_click_tests;
 
 // ── Tier-1: component render tests (dioxus-ssr) ────────────────────────────────
 // Render a component headlessly (VirtualDom + dioxus_ssr) and assert its static STRUCTURE

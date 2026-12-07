@@ -269,7 +269,10 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
         "version https://git-lfs.github.com/spec/v1\noid sha256:\
          4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n",
     );
-    #[cfg(unix)]
+    // Linux only: macOS (APFS) refuses a file name that is not valid UTF-8 with "Illegal byte
+    // sequence", so the Mac cannot make this file at all. Every other case here still runs on
+    // the Mac, and Linux CI keeps the non-UTF-8 name covered.
+    #[cfg(target_os = "linux")]
     {
         use std::os::unix::ffi::OsStrExt;
         std::fs::write(
@@ -342,7 +345,7 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
     run(&dir, &["switch", "-q", "main"]);
 
     // The tracked file list, from the root and from a folder inside the repository, names that
-    // are not UTF-8 included.
+    // are not UTF-8 included (on Linux, where the fixture can make one).
     assert_tracked_matches_git(&dir);
     assert_tracked_matches_git(&dir.join("config"));
     assert_eq!(tracked(&unborn), Some(Vec::new()));

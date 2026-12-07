@@ -1,8 +1,20 @@
 //! What every click-through test stands on: a fresh seeded server on a free port, a request-logging
 //! proxy between it and the liveview build, the liveview build itself, and a Chrome tab.
 //!
+//! Two mounts share it. [`Stack::open`] serves the review lanes of the seeded project (the
+//! default liveview mount, against `camerata-server` as a process). [`Stack::open_app`] serves the
+//! whole app from the Projects home (`camerata-ui liveview --app`), against the server in this
+//! process with the zero-token judgments in scope (see `app_server.rs`), so a test can click
+//! through a whole flow, **Start inspection** included.
+//!
+//! A story extends the harness from its own file, with no change here: a [`Seed`] (a
+//! `camerata seed-review` variant and what the story sets up on top of it) and a [`Screen`] (the
+//! nav tab that opens its screen, what the screen shows once it is there and the reads it makes
+//! when it opens). See `docs/UI_TESTING.md`.
+//!
 //! Nothing here is left running: every process is killed by [`Stack`]'s drop, which runs when a
-//! test panics too. A missing Chrome fails the test (it never skips).
+//! test panics too, and a watchdog kills them if the test process itself is killed before its drop
+//! can run (#775). A missing Chrome fails the test (it never skips).
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -18,6 +30,8 @@ use headless_chrome::browser::tab::ModifierKey;
 use headless_chrome::{Browser, LaunchOptionsBuilder, Tab};
 use serde_json::{json, Value};
 
+use crate::app_server::AppServer;
+
 /// The fixture the seed command loads.
 pub fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/fixtures/review-demo")
@@ -30,8 +44,17 @@ fn workspace_root() -> PathBuf {
 /// How long a test waits for the page or a server before it gives up and says what it saw.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// How many times a click is tried again when the app re-drew its target under it.
+/// What a screen shows while a read it is waiting on has not landed. [`Stack::settle`] waits
+/// until none is on the page.
+const LOADING_MARKERS: &str = ".review-loading, .sites-loading";
+
+/// How many times a click is tried again when the app re-drew its target under it, or the press
+/// landed on something else.
 const CLICK_RETRIES: usize = 3;
+
+/// How long a press has to reach its target once Chrome has sent it. Chrome dispatches the press
+/// before it answers, so the target has it at once; this only covers a busy machine.
+const PRESS_LANDS: Duration = Duration::from_millis(500);
 
 // ── The binaries ──────────────────────────────────────────────────────────────────────────
 
@@ -191,6 +214,21 @@ struct Proxy {
 /// and how long to hold it. A test uses it to make a boot read land late on purpose.
 type Hold = Option<(String, Duration)>;
 
+/// The reads the app repeats on a timer while it is open (the usage meter, the connection and
+/// notification watchers). They are logged like any other, but the proxy does not count them in
+/// flight and [`Stack::settle`] does not wait for them to stop: they never do.
+pub const BACKGROUND_POLLS: &[&str] = &[
+    "/api/usage",
+    "/api/health",
+    "/api/integrations/health",
+    "/api/notifications",
+];
+
+/// Whether `req` is one of the [`BACKGROUND_POLLS`].
+pub fn is_background_poll(req: &Req) -> bool {
+    BACKGROUND_POLLS.contains(&req.path())
+}
+
 impl Proxy {
     fn start(upstream_port: u16, log: Log, hold: Hold) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("the proxy binds");
@@ -308,7 +346,9 @@ fn pump_requests(
                 .unwrap_or(0);
             heads.push(Req { method, target });
         }
-        if !heads.is_empty() && !waiting.swap(true, Ordering::SeqCst) {
+        // A background poll is not waited on: its response clears nothing it did not set.
+        let waited_on = heads.iter().any(|r| !is_background_poll(r));
+        if waited_on && !waiting.swap(true, Ordering::SeqCst) {
             inflight.fetch_add(1, Ordering::SeqCst);
         }
         if let Some((ends_with, delay)) = hold {
@@ -327,27 +367,179 @@ fn pump_requests(
     let _ = upstream.shutdown(std::net::Shutdown::Both);
 }
 
-// ── The stack ─────────────────────────────────────────────────────────────────────────────
+// ── Seeds ─────────────────────────────────────────────────────────────────────────────────
 
-/// Which seeded project to open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Seed {
-    /// One inspection and the reviewer's work on it: seven held rows.
-    Base,
-    /// The base project with every held row released: the export button shows.
-    Clean,
-    /// A second inspection after the code moved: stale records, a moved row, a new site.
-    Moved,
+/// A seeded project: the `camerata seed-review` variant it starts from, and what it sets up on top
+/// once the server is up, through the server's own routes as the app would. Every name in a seed is
+/// made up, and a value shaped like a secret is built when the test runs ([`made_up_secret`]).
+///
+/// A story adds its own seed in its own file, and nothing here changes:
+///
+/// ```ignore
+/// #[allow(non_upper_case_globals)]
+/// impl Seed {
+///     /// The base project with the agent pack's sample linked beside its repository.
+///     pub const Pack: Seed = Seed::variant("base").then(link_the_pack_sample);
+/// }
+///
+/// fn link_the_pack_sample(project: &SeededProject) {
+///     project.link_repo("acme/agent-pack-sample", &[("README.md", "# A sample\n")]);
+/// }
+/// ```
+///
+/// A story that needs a new kind of seeded data adds a `--variant` to `camerata seed-review` and
+/// names it in [`Seed::variant`]: the harness passes the name through.
+#[derive(Clone, Copy)]
+pub struct Seed {
+    variant: &'static str,
+    setup: Option<fn(&SeededProject)>,
 }
 
+// The seeds are named like the variants they were before a story could add its own.
+#[allow(non_upper_case_globals)]
 impl Seed {
-    fn arg(self) -> &'static str {
-        match self {
-            Self::Base => "base",
-            Self::Clean => "clean",
-            Self::Moved => "moved",
+    /// One inspection and the reviewer's work on it: seven held rows.
+    pub const Base: Self = Self::variant("base");
+    /// The base project with every held row released: the export button shows.
+    pub const Clean: Self = Self::variant("clean");
+    /// A second inspection after the code moved: stale records, a moved row, a new site.
+    pub const Moved: Self = Self::variant("moved");
+    /// The base project, ready for an inspection started by a click ([`ready_to_inspect`]).
+    pub const Inspect: Self = Self::variant("base").then(ready_to_inspect);
+
+    /// The project `camerata seed-review --variant <name>` writes, as it is.
+    pub const fn variant(name: &'static str) -> Self {
+        Self {
+            variant: name,
+            setup: None,
         }
     }
+
+    /// The same, with `setup` run once the server is up and before the page opens.
+    pub const fn then(self, setup: fn(&SeededProject)) -> Self {
+        Self {
+            variant: self.variant,
+            setup: Some(setup),
+        }
+    }
+}
+
+/// The seeded project, as a seed's setup sees it.
+// The API a story's seed is written against: not every field and helper has a story using it yet.
+#[allow(dead_code)]
+pub struct SeededProject<'a> {
+    /// The server's address (`http://127.0.0.1:PORT`).
+    pub server: &'a str,
+    /// `http://127.0.0.1:PORT/api/projects/ID`.
+    pub api: &'a str,
+    pub project: &'a str,
+    /// The test's data folder: the seed's stores are under `seed/camerata`, and a clone made by
+    /// [`SeededProject::link_repo`] goes under `clone`.
+    pub data: &'a Path,
+    /// The git clone of the project's repository the seed wrote and linked.
+    pub clone: &'a Path,
+}
+
+#[allow(dead_code)]
+impl SeededProject<'_> {
+    /// POST `body` to `path` (`/api/...`) on the server, which must answer 200. Its JSON body.
+    pub fn post(&self, path: &str, body: &Value) -> Value {
+        let (status, text) = post_json(&format!("{}{path}", self.server), body);
+        assert_eq!(status, 200, "the seed's POST {path} failed: {text}");
+        serde_json::from_str(&text).unwrap_or(Value::Null)
+    }
+
+    /// Make a real git clone of `repo` with `files` and link the project's repo to it (see
+    /// [`Stack::link_repo`]).
+    pub fn link_repo(&self, repo: &str, files: &[(&str, &str)]) -> PathBuf {
+        link_repo(self.api, self.data, repo, files)
+    }
+}
+
+/// Set the seeded project up the way an inspection started in the app needs it: the API backend,
+/// a made-up Anthropic key saved in the app, and the maintainer's own engagement (so Start asks
+/// for no spend limit). Its repository is already linked: the base seed writes a real git clone of
+/// `acme/portal` under the data folder and records it as the checkout. In a whole-app stack the
+/// recorded judgments answer every model pass, so the key is never sent anywhere.
+pub fn ready_to_inspect(project: &SeededProject) {
+    let id = project.project;
+    let saved = project.post(
+        "/api/credentials/anthropic_api_key",
+        &json!({ "value": made_up_secret(&["sk", "ant", "test"]) }),
+    );
+    assert_eq!(saved["ok"], true, "{saved}");
+    project.post(
+        &format!("/api/projects/{id}/backend"),
+        &json!({ "backend": "api" }),
+    );
+    project.post(
+        &format!("/api/projects/{id}/client-engagement"),
+        &json!({ "client_engagement": false }),
+    );
+}
+
+/// A value shaped like a secret, `<prefix parts joined by '-'>-<32 hex digits>`, made up when the
+/// test runs, so the source never holds a literal that looks like a real key.
+pub fn made_up_secret(prefix: &[&str]) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mixed = nanos ^ (u128::from(std::process::id()) << 64);
+    format!("{}-{mixed:032x}", prefix.join("-"))
+}
+
+// ── Screens ───────────────────────────────────────────────────────────────────────────────
+
+/// A screen of the whole app, as a test reaches it: the nav tab that opens it, what it shows once it
+/// is there, and the reads it makes when it opens. [`Stack::open_screen`] clicks the tab, waits for
+/// what it shows and then for every boot read to land (see [`Stack::settle`]), so the test's next
+/// click or request mark never races the screen's first reads (#747).
+///
+/// A story adds the screen it builds in its own file, once the screen has its `CockpitView` and
+/// nav tab (the whole-app mount serves every tab the cockpit has):
+///
+/// ```ignore
+/// pub const AGENT_PACK: Screen = Screen {
+///     tab: "Agent Pack",
+///     shows: (".agent-pack-head", "Agent Pack"),
+///     boot_reads: &["/agent-pack"],
+/// };
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct Screen {
+    /// The text of its `.cockpit-nav-tab`, exactly.
+    pub tab: &'static str,
+    /// A selector, and a text an element it matches contains, that the screen shows once it is
+    /// there.
+    pub shows: (&'static str, &'static str),
+    /// The reads the screen makes when it opens, as the end of each one's path (`/review/tree`).
+    pub boot_reads: &'static [&'static str],
+}
+
+/// The Projects home, where the whole app opens (and its `Projects` tab).
+pub const PROJECTS_HOME: Screen = Screen {
+    tab: "Projects",
+    shows: (".project-gate .h1", "Your projects"),
+    boot_reads: &["/api/projects"],
+};
+
+// ── The stack ─────────────────────────────────────────────────────────────────────────────
+
+/// What the page serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mount {
+    /// The review lanes of the seeded project (`--project`).
+    Review,
+    /// The whole app, from the Projects home (`--app`).
+    App,
+}
+
+/// The server a stack's liveview build reads through the proxy.
+enum Server {
+    /// `camerata-server`, as a process (the review lanes).
+    Process(Killed),
+    /// The router in this process, with the recorded judgments in scope (the whole app).
+    InProcess(Box<AppServer>),
 }
 
 /// Tests share one machine and one Chrome install: run them one at a time.
@@ -366,6 +558,34 @@ impl Drop for Killed {
     }
 }
 
+/// A shell that outlives this process only to kill what it started (#775): it waits while this
+/// process is alive, then kills `pids` and every process started with `profile` (Chrome's helpers
+/// carry its profile folder on their command line). It runs in its own process group, so a Ctrl-C
+/// or a test runner's kill of this process's group does not take it down first. In the normal case
+/// the stack's drop stops every process itself and then kills this shell, which has done nothing.
+fn watchdog(pids: &[u32], profile: &Path) -> Killed {
+    use std::os::unix::process::CommandExt;
+    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+    let script = format!(
+        "while kill -0 {parent} 2>/dev/null; do sleep 1; done; kill -9 {pids} 2>/dev/null; \
+         pkill -9 -f -- \"$1\"",
+        parent = std::process::id(),
+        pids = pids.join(" ")
+    );
+    let child = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .arg("click-through-watchdog")
+        .arg(profile)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .expect("the watchdog starts");
+    Killed(child)
+}
+
 /// A fresh seeded server, the liveview build in front of it and a Chrome tab on the page.
 pub struct Stack {
     /// The seeded data folder (kept until the stack drops).
@@ -375,16 +595,21 @@ pub struct Stack {
     /// `http://127.0.0.1:PORT/api/projects/ID`.
     pub api: String,
     pub project: String,
+    /// The git clone of the project's repository the seed wrote and linked (`acme/portal`).
+    pub clone: PathBuf,
     /// The liveview build's own address.
     pub page: String,
+    mount: Mount,
     /// What the liveview build asked of the server, oldest first.
     log: Log,
     pub tab: Arc<Tab>,
-    // Drop order matters: the tab and browser first, then the processes, then the proxy.
+    // Drop order matters: the tab and browser first, then the processes and the proxy. The
+    // watchdog goes last, once everything it watches is gone.
     _browser: Browser,
     _liveview: Killed,
     _proxy: Proxy,
-    _server: Killed,
+    _server: Server,
+    _watchdog: Killed,
     _logs: tempfile::TempDir,
     /// The folder the processes start in: it lives as long as they do.
     _work: tempfile::TempDir,
@@ -392,54 +617,83 @@ pub struct Stack {
 }
 
 impl Stack {
-    /// Seed `seed` into a fresh folder, start the server and the liveview build, and open the
-    /// page in a new Chrome. Waits until the review shell has drawn its lane tabs.
-    pub fn open(seed: Seed) -> Self {
-        Self::open_with(seed, None, |_| {})
+    /// Close every open undo window: the undo clock jumps past the five seconds. Until a test calls
+    /// this, no window closes, however slow the machine is.
+    pub fn close_undo_windows(&self) {
+        let file = self._logs.path().join("undo-clock");
+        let now: u64 = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0);
+        std::fs::write(&file, (now + 10_000).to_string()).expect("the undo clock file");
     }
 
-    /// The same, with the proxy holding every read whose path ends with `ends_with` for `delay`
-    /// before it reaches the server. It makes a boot read land late on purpose, so a test can show
-    /// that [`Self::open`] still waits for it.
+    /// Seed `seed` into a fresh folder, start the server and the liveview build of the review
+    /// lanes, and open the page in a new Chrome. Waits until the review shell has drawn its lane
+    /// tabs and its first reads have landed.
+    pub fn open(seed: Seed) -> Self {
+        Self::open_with(seed, None, |_| {}, Mount::Review)
+    }
+
+    /// Seed `seed` into a fresh folder, start the server in this process with the zero-token
+    /// judgments in scope and the liveview build of the whole app, and open the page in a new
+    /// Chrome. Waits until the Projects home has drawn and its first reads have landed.
+    pub fn open_app(seed: Seed) -> Self {
+        Self::open_with(seed, None, |_| {}, Mount::App)
+    }
+
+    /// The same as [`Self::open`], with the proxy holding every read whose path ends with
+    /// `ends_with` for `delay` before it reaches the server. It makes a boot read land late on
+    /// purpose, so a test can show that [`Self::open`] still waits for it.
     pub fn open_holding(seed: Seed, ends_with: &str, delay: Duration) -> Self {
-        Self::open_with(seed, Some((ends_with.to_string(), delay)), |_| {})
+        Self::open_with(
+            seed,
+            Some((ends_with.to_string(), delay)),
+            |_| {},
+            Mount::Review,
+        )
     }
 
     /// The same, with the seeded project's inspections recording no commit: the inspection read
     /// a folder with no git history, so the app reads the working tree of whatever clone is
     /// linked. (With a commit recorded it reads that commit, and a changed file shows nothing.)
     pub fn open_without_commit(seed: Seed) -> Self {
-        Self::open_with(seed, None, |data_dir| {
-            fn clear(v: &mut Value) {
-                match v {
-                    Value::Object(o) => {
-                        if o.contains_key("repo") && o.contains_key("sha") {
-                            o.insert("sha".to_string(), Value::Null);
+        Self::open_with(
+            seed,
+            None,
+            |data_dir| {
+                fn clear(v: &mut Value) {
+                    match v {
+                        Value::Object(o) => {
+                            if o.contains_key("repo") && o.contains_key("sha") {
+                                o.insert("sha".to_string(), Value::Null);
+                            }
+                            o.values_mut().for_each(clear);
                         }
-                        o.values_mut().for_each(clear);
+                        Value::Array(a) => a.iter_mut().for_each(clear),
+                        _ => {}
                     }
-                    Value::Array(a) => a.iter_mut().for_each(clear),
-                    _ => {}
                 }
-            }
-            let dir = data_dir.join("camerata/inspections");
-            for entry in std::fs::read_dir(&dir).expect("the inspections folder") {
-                let path = entry.expect("an entry").path();
-                // The store also keeps folders here (rule-snapshots/, #560); only the saved
-                // inspection files carry a commit to clear.
-                if path.is_dir() {
-                    continue;
+                let dir = data_dir.join("camerata/inspections");
+                for entry in std::fs::read_dir(&dir).expect("the inspections folder") {
+                    let path = entry.expect("an entry").path();
+                    // The store also keeps folders here (rule-snapshots/, #560); only the saved
+                    // inspection files carry a commit to clear.
+                    if path.is_dir() {
+                        continue;
+                    }
+                    let mut json: Value =
+                        serde_json::from_str(&std::fs::read_to_string(&path).expect("readable"))
+                            .expect("json");
+                    clear(&mut json);
+                    std::fs::write(&path, json.to_string()).expect("writable");
                 }
-                let mut json: Value =
-                    serde_json::from_str(&std::fs::read_to_string(&path).expect("readable"))
-                        .expect("json");
-                clear(&mut json);
-                std::fs::write(&path, json.to_string()).expect("writable");
-            }
-        })
+            },
+            Mount::Review,
+        )
     }
 
-    fn open_with(seed: Seed, hold: Hold, prepare: impl FnOnce(&Path)) -> Self {
+    fn open_with(seed: Seed, hold: Hold, prepare: impl FnOnce(&Path), mount: Mount) -> Self {
         let serial = serial();
         let (camerata, server_bin) = binaries();
         let work = tempfile::tempdir().expect("a work folder");
@@ -455,7 +709,7 @@ impl Stack {
             .arg(fixture_dir())
             .arg("--data-dir")
             .arg(&data_dir)
-            .args(["--variant", seed.arg()])
+            .args(["--variant", seed.variant])
             .current_dir(work.path())
             .env("CAMERATA_NO_KEYCHAIN", "1")
             // Every spawned binary gets a temp state folder: it never resolves (or moves) the
@@ -475,43 +729,28 @@ impl Stack {
             .and_then(|s| s.split_whitespace().next())
             .expect("the seed names the project")
             .to_string();
+        let clone = PathBuf::from(
+            stdout
+                .split("code: a git repo at ")
+                .nth(1)
+                .and_then(|s| s.split(" (the commit").next())
+                .expect("the seed names its clone"),
+        );
 
         prepare(&data_dir);
 
-        // The server: no model credentials, no keychain, the seeded folder, a free port. Offline
-        // over a tooling folder seeded with the pinned tools (#587): its PDF export runs the
-        // pinned Typst there, never one on PATH, and nothing is downloaded.
-        let tooling = data.path().join("tooling");
-        {
-            let tooling = tooling.clone();
-            std::thread::spawn(move || {
-                tokio::runtime::Runtime::new().expect("a runtime").block_on(
-                    camerata_server::pinned_tools::fixtures::seed_fakes_under_the_real_pins(
-                        &tooling,
-                    ),
-                );
-            })
-            .join()
-            .expect("the tooling folder is seeded");
-        }
-        let server_port = free_port();
-        let server_log = File::create(logs.path().join("server.log")).expect("a log file");
-        let server_child = Command::new(server_bin)
-            .env("CAMERATA_OFFLINE", "1")
-            .env("CAMERATA_TOOLING_DIR", &tooling)
-            .env("CAMERATA_NO_KEYCHAIN", "1")
-            .env("CAMERATA_DATA_DIR", &data_dir)
-            .env("CAMERATA_STATE_DIR", &state_dir)
-            .env("CAMERATA_SERVER_ADDR", format!("127.0.0.1:{server_port}"))
-            .env_remove("ANTHROPIC_API_KEY")
-            .env_remove("OPENROUTER_API_KEY")
-            .env_remove("OPENAI_API_KEY")
-            .current_dir(work.path())
-            .stdout(Stdio::from(server_log.try_clone().expect("a log handle")))
-            .stderr(Stdio::from(server_log))
-            .spawn()
-            .expect("the server starts");
-        let server_guard = Killed(server_child);
+        let (server_guard, server_port) = match mount {
+            Mount::Review => {
+                let (child, port) =
+                    start_server_process(server_bin, &data, &state_dir, &work, &logs);
+                (Server::Process(child), port)
+            }
+            Mount::App => {
+                let server = AppServer::start(&data_dir, &state_dir);
+                let port = server.port;
+                (Server::InProcess(Box::new(server)), port)
+            }
+        };
         let server = format!("http://127.0.0.1:{server_port}");
         wait_until(PATIENCE, || {
             std::net::TcpStream::connect(("127.0.0.1", server_port)).is_ok()
@@ -523,15 +762,40 @@ impl Stack {
                 read_log(logs.path(), "server.log")
             )
         });
+        let api = format!("{server}/api/projects/{project}");
+        if let Some(setup) = seed.setup {
+            setup(&SeededProject {
+                server: &server,
+                api: &api,
+                project: &project,
+                data: data.path(),
+                clone: &clone,
+            });
+        }
 
         // The proxy, and the liveview build pointed at it.
         let log: Log = Arc::default();
         let proxy = Proxy::start(server_port, log.clone(), hold);
         let lv_log = File::create(logs.path().join("liveview.log")).expect("a log file");
         let lv_err = File::create(logs.path().join("liveview.err")).expect("a log file");
-        let lv_child = Command::new(liveview_binary())
-            .env("CAMERATA_OFFLINE", "1")
-            .args(["liveview", "--project", &project, "--port", "0"])
+        let mut liveview = camerata_test_env::offline_command(liveview_binary());
+        match mount {
+            Mount::Review => {
+                liveview.args(["liveview", "--project", &project, "--port", "0"]);
+            }
+            Mount::App => {
+                // The app's build guard compares the server's data folder with its own.
+                liveview
+                    .args(["liveview", "--app", "--port", "0"])
+                    .env("CAMERATA_DATA_DIR", &data_dir);
+            }
+        }
+        // The undo windows read this manual clock, not the wall clock (#779): they stay open until
+        // a test closes them with `close_undo_windows`.
+        let undo_clock = logs.path().join("undo-clock");
+        std::fs::write(&undo_clock, "0").expect("the undo clock file");
+        let lv_child = liveview
+            .env("CAMERATA_UNDO_CLOCK_FILE", &undo_clock)
             .env(
                 "CAMERATA_BFF_URL",
                 format!("http://127.0.0.1:{}", proxy.port),
@@ -541,6 +805,7 @@ impl Stack {
             .env("CAMERATA_STATE_DIR", &state_dir)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENROUTER_API_KEY")
+            .env_remove("OPENAI_API_KEY")
             .current_dir(work.path())
             .stdout(Stdio::from(lv_log))
             .stderr(Stdio::from(lv_err))
@@ -579,19 +844,31 @@ impl Stack {
             .path(Some(chrome))
             .headless(true)
             .window_size(Some((1440, 1000)))
-            .user_data_dir(Some(profile))
+            .user_data_dir(Some(profile.clone()))
             .idle_browser_timeout(Duration::from_secs(300))
             .build()
             .expect("launch options");
+        // The watchdog is up before Chrome is: if this process dies between the two, the
+        // profile folder still names every Chrome process to kill.
+        let mut pids = vec![lv_guard.0.id()];
+        if let Server::Process(child) = &server_guard {
+            pids.push(child.0.id());
+        }
+        let early_watch = watchdog(&pids, &profile);
         let browser = Browser::new(options).expect("Chrome starts");
+        pids.extend(browser.get_process_id());
+        let watch = watchdog(&pids, &profile);
+        drop(early_watch);
         let tab = browser.new_tab().expect("a tab");
         tab.set_default_timeout(PATIENCE);
 
         let stack = Self {
-            api: format!("{server}/api/projects/{project}"),
+            api,
             server,
             project,
+            clone,
             page: page.clone(),
+            mount,
             log,
             tab,
             data,
@@ -599,30 +876,42 @@ impl Stack {
             _liveview: lv_guard,
             _proxy: proxy,
             _server: server_guard,
+            _watchdog: watch,
             _logs: logs,
             _work: work,
             _serial: serial,
         };
         stack.load_page();
+        if let Server::InProcess(server) = &stack._server {
+            server.opened();
+        }
         stack
     }
 
-    /// Navigate to the page, then wait until it has drawn its lane tabs and has settled (see
-    /// [`Self::settle`]).
+    /// Navigate to the page, then wait until it has drawn its first screen (the review shell's
+    /// lane tabs, or the Projects home) and has settled (see [`Self::settle`]).
     fn load_page(&self) {
         let before = self.mark();
         self.tab.navigate_to(&self.page).expect("the page loads");
         self.tab.wait_until_navigated().expect("the page loaded");
         self.install_helpers();
-        self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
-        self.settle(before);
+        match self.mount {
+            Mount::Review => {
+                self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
+                self.settle(before, &["/review/tree"]);
+            }
+            Mount::App => {
+                self.wait_for_screen(&PROJECTS_HOME);
+                self.settle(before, PROJECTS_HOME.boot_reads);
+            }
+        }
     }
 
     /// Wait until the page's first reads have returned and it has drawn them. The lane tabs draw
     /// before the tree read comes back, and a test that marks the request log (or clicks) right
     /// after open would otherwise count the boot read as its own, or have the tab it is clicking
     /// re-drawn under it. Settled means all of these held on three polls running:
-    ///  - the tree read made since `before` is in the log;
+    ///  - every one of `boot_reads` (the end of a path) made since `before` is in the log;
     ///  - no request is waiting on the server (the proxy counts them);
     ///  - the page shows none of its loading markers;
     ///  - the log did not grow between polls.
@@ -631,20 +920,23 @@ impl Stack {
     /// after the tree) are separated by a render with nothing in flight, so one quiet reading is
     /// not proof. No single signal says the page is done: the reads are made by the liveview build,
     /// not by the browser, so the proxy and the page's own markers are the two views we have.
-    fn settle(&self, before: usize) {
+    /// The app's [`BACKGROUND_POLLS`] are neither counted in flight nor waited out: they repeat
+    /// for as long as the app is open.
+    pub fn settle(&self, before: usize, boot_reads: &[&str]) {
         let start = Instant::now();
         let mut quiet = 0;
         let mut seen = usize::MAX;
         loop {
             let log = self.requests();
-            let tree_read = log
+            let since = log.get(before..).unwrap_or_default();
+            let landed = boot_reads
                 .iter()
-                .skip(before)
-                .any(|r| r.method == "GET" && r.path().ends_with("/review/tree"));
+                .all(|end| since.iter().any(|r| r.path().ends_with(end)));
+            let waited_on = log.iter().filter(|r| !is_background_poll(r)).count();
             let idle = self._proxy.inflight.load(Ordering::SeqCst) == 0
-                && tree_read
-                && !self.js_bool("T.has('.review-loading, .sites-loading', '')");
-            if idle && log.len() == seen {
+                && landed
+                && !self.js_bool(&format!("T.has({}, '')", js_str(LOADING_MARKERS)));
+            if idle && waited_on == seen {
                 quiet += 1;
                 if quiet >= 3 {
                     return;
@@ -652,16 +944,59 @@ impl Stack {
             } else {
                 quiet = 0;
             }
-            seen = log.len();
+            seen = waited_on;
             if start.elapsed() > PATIENCE {
+                let missing: Vec<&&str> = boot_reads
+                    .iter()
+                    .filter(|end| !since.iter().any(|r| r.path().ends_with(**end)))
+                    .collect();
                 panic!(
-                    "timed out waiting for the page's first reads to settle ({} requests so far). The page said:\n{}\n--- liveview log ---\n{}",
+                    "timed out waiting for the page's first reads to settle ({} requests so far; \
+                     boot reads not seen: {missing:?}). The page said:\n{}\n--- liveview log ---\n{}",
                     log.len(),
                     self.page_text().chars().take(2500).collect::<String>(),
                     read_log(self._logs.path(), "liveview.err")
                 );
             }
             std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+
+    // ── The whole app ──
+
+    /// Wait until `screen` shows what it shows once it is there.
+    pub fn wait_for_screen(&self, screen: &Screen) {
+        self.wait_text(screen.shows.0, screen.shows.1);
+    }
+
+    /// Open the project named `name` from the Projects home with its **Open** button, and wait
+    /// for the screen it lands on (`landing`) to show and settle.
+    pub fn open_project(&self, name: &str, landing: &Screen) {
+        let before = self.mark();
+        self.click_in(".pg-card", name, "[data-test='open-project']");
+        self.wait_for_screen(landing);
+        self.settle(before, landing.boot_reads);
+    }
+
+    /// Click `screen`'s nav tab, then wait for the screen to show and settle. The screen must not
+    /// be the one showing: a tab that is already open reads nothing again, so its boot reads never
+    /// come.
+    pub fn open_screen(&self, screen: &Screen) {
+        let before = self.mark();
+        self.click_marked(
+            &format!("the {:?} tab", screen.tab),
+            &format!("T.markExact('.cockpit-nav-tab', {})", js_str(screen.tab)),
+            |_| {},
+        );
+        self.wait_for_screen(screen);
+        self.settle(before, screen.boot_reads);
+    }
+
+    /// The in-process server of a whole-app stack: what the recorded judgments were asked.
+    pub fn app_server(&self) -> &AppServer {
+        match &self._server {
+            Server::InProcess(server) => server,
+            Server::Process(_) => panic!("only a whole-app stack (Stack::open_app) has one"),
         }
     }
 
@@ -774,8 +1109,11 @@ impl Stack {
 
     /// Mark the target with `mark_expr` (waiting for it to exist), find the marked node and press
     /// it. The app can re-draw the target between the find and the press, and Chrome then says
-    /// the node is detached: mark again and retry, at most [`CLICK_RETRIES`] times, then panic
-    /// with the first message and the last. Any other failure panics at once.
+    /// the node is detached; or the page can move under the pointer between Chrome's reading of
+    /// where the target is and the press, and the press lands on something inert (the target's own
+    /// click listener, set by the mark, says whether it had it). Either way: mark again and retry,
+    /// at most [`CLICK_RETRIES`] times, then panic with the first message and the last. A press
+    /// on something else that acts, and any other failure, panics at once.
     fn click_marked(&self, what: &str, mark_expr: &str, between: impl FnOnce(&Self)) {
         let mut between = Some(between);
         let mut first_failure: Option<String> = None;
@@ -794,11 +1132,35 @@ impl Stack {
                     if let Some(hook) = between.take() {
                         hook(self);
                     }
-                    match el.click() {
-                        Ok(_) => {
+                    match el.click().map(|_| self.press_verdict()) {
+                        // The press is real mouse input at the target's middle: whatever is under
+                        // the pointer then gets it. The target had it (or the copy the app re-drew
+                        // in its place, the same control in the same row, or a control holding
+                        // the target): done, and never pressed again (a second press would export
+                        // or start twice).
+                        Ok(verdict) if verdict == "landed" => {
                             self.js("T.unmark()");
                             return;
                         }
+                        // Something else that acts had it (another control, a twin in another
+                        // row, a row or overlay with a click handler): the app may have acted on
+                        // it, so the test is no longer where it thinks it is.
+                        Ok(verdict) if verdict.starts_with("stray:") => panic!(
+                            "the press on {what} landed on {}: the app may have acted on it, so \
+                             the test cannot go on",
+                            &verdict["stray:".len()..]
+                        ),
+                        // The page moved between the find and the press and something inert had
+                        // it (or nothing did): the target never had it, so press again.
+                        Ok(verdict) => (
+                            format!(
+                                "the press on {what} landed on {} instead",
+                                verdict
+                                    .strip_prefix("inert:")
+                                    .unwrap_or("nothing (no click reached the page)")
+                            ),
+                            true,
+                        ),
                         Err(e) => {
                             let text = e.to_string();
                             let retry = text.contains("detached") || text.contains("No node");
@@ -814,6 +1176,20 @@ impl Stack {
                 }
                 panic!("{first}\n(last attempt, number {}: {failure})", attempt + 1);
             }
+        }
+    }
+
+    /// Where the last press went ([`HELPERS_JS`]'s `T.verdict`): the press is dispatched by the
+    /// time Chrome answers, but the page's listeners are read in a later call, so this waits up
+    /// to [`PRESS_LANDS`] for a press to be recorded at all.
+    fn press_verdict(&self) -> String {
+        let start = Instant::now();
+        loop {
+            let verdict = self.js_string("T.verdict()");
+            if verdict != "none" || start.elapsed() > PRESS_LANDS {
+                return verdict;
+            }
+            std::thread::sleep(Duration::from_millis(40));
         }
     }
 
@@ -937,52 +1313,7 @@ impl Stack {
     /// and link the project's repo to it, so the app can read code at a line. Returns the clone's
     /// folder.
     pub fn link_repo(&self, repo: &str, files: &[(&str, &str)]) -> PathBuf {
-        let dir = self.data.path().join("clone").join(repo.replace('/', "-"));
-        std::fs::create_dir_all(&dir).expect("a clone folder");
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(args)
-                .current_dir(&dir)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .output()
-                .expect("git runs");
-            assert!(
-                out.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        };
-        git(&["init", "-q"]);
-        git(&[
-            "remote",
-            "add",
-            "origin",
-            &format!("https://github.com/{repo}.git"),
-        ]);
-        for (path, text) in files {
-            let full = dir.join(path);
-            std::fs::create_dir_all(full.parent().expect("a parent")).expect("a folder");
-            std::fs::write(&full, text).expect("a file");
-        }
-        git(&["add", "-A"]);
-        git(&[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "the clone the click-through test reads",
-        ]);
-        let enc = repo.replace('/', "%2F");
-        let (status, body) = post_json(
-            &format!("{}/repos/{enc}/link", self.api),
-            &json!({ "path": dir }),
-        );
-        assert_eq!(status, 200, "linking {repo} failed: {body}");
-        dir
+        link_repo(&self.api, self.data.path(), repo, files)
     }
 
     /// The rows the release gate refuses, as the server lists them (held and merged without a
@@ -995,7 +1326,10 @@ impl Stack {
             .collect()
     }
 
-    /// The seeded server made no model call: its usage meter is still at zero.
+    /// The seeded server made no model call: its usage meter is still at zero. In a whole-app
+    /// stack, also no model provider was asked anything once the stack had opened: a call that went
+    /// around the recorded judgments is refused at the harness's proxy, so it never reaches the
+    /// meter, and the proxy is where it shows.
     pub fn assert_no_model_calls(&self) {
         let usage = get_json(&format!("{}/api/usage", self.server));
         assert_eq!(usage["calls"], json!(0), "a model was called: {usage}");
@@ -1004,6 +1338,14 @@ impl Stack {
             json!(0),
             "tokens were spent: {usage}"
         );
+        if let Server::InProcess(server) = &self._server {
+            let (after_open, during_seed) = server.provider_connections();
+            assert!(
+                after_open.is_empty(),
+                "a model provider was asked for something after the stack opened: {after_open:?} \
+                 (during the seed: {during_seed:?})"
+            );
+        }
     }
 
     /// The platform's record of what the app asked of the OS, oldest first.
@@ -1014,11 +1356,123 @@ impl Stack {
         }
     }
 
+    /// Wait for the first platform call named `call` after the first `after` calls, and return
+    /// it. The call log keeps what the app asked; a toast saying the same leaves after a few
+    /// seconds, so a loaded machine can look for it too late.
+    pub fn wait_for_platform_call(&self, what: &str, after: usize, call: &str) -> Value {
+        let start = Instant::now();
+        loop {
+            let calls = self.platform_calls();
+            if let Some(found) = calls.iter().skip(after).find(|c| c["call"] == call) {
+                return found.clone();
+            }
+            if start.elapsed() > PATIENCE {
+                panic!(
+                    "timed out waiting for {what} (a {call} call after the first {after}). \
+                     The calls: {calls:?}. The page said:\n{}\n--- liveview log ---\n{}",
+                    self.page_text().chars().take(2500).collect::<String>(),
+                    read_log(self._logs.path(), "liveview.err")
+                );
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// Script the answers to the next dialogs and copies.
     pub fn script_platform(&self, script: &Value) {
         let (status, body) = post_json(&format!("{}/__platform/script", self.page), script);
         assert_eq!(status, 204, "scripting the platform failed: {body}");
     }
+}
+
+/// Make a real git clone of `repo` (`owner/name`) with `files` under `data/clone`, and link the
+/// project at `api` to it. Returns the clone's folder.
+fn link_repo(api: &str, data: &Path, repo: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = data.join("clone").join(repo.replace('/', "-"));
+    std::fs::create_dir_all(&dir).expect("a clone folder");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        &format!("https://github.com/{repo}.git"),
+    ]);
+    for (path, text) in files {
+        let full = dir.join(path);
+        std::fs::create_dir_all(full.parent().expect("a parent")).expect("a folder");
+        std::fs::write(&full, text).expect("a file");
+    }
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "-m",
+        "the clone the click-through test reads",
+    ]);
+    let enc = repo.replace('/', "%2F");
+    let (status, body) = post_json(&format!("{api}/repos/{enc}/link"), &json!({ "path": dir }));
+    assert_eq!(status, 200, "linking {repo} failed: {body}");
+    dir
+}
+
+/// Start `camerata-server` as a process on a free port, over the seeded data folder: no model
+/// credentials, no keychain. Offline over a tooling folder seeded with the pinned tools (#587): its
+/// PDF export runs the pinned Typst there, never one on PATH, and nothing is downloaded.
+fn start_server_process(
+    server_bin: &Path,
+    data: &tempfile::TempDir,
+    state_dir: &Path,
+    work: &tempfile::TempDir,
+    logs: &tempfile::TempDir,
+) -> (Killed, u16) {
+    let data_dir = data.path().join("seed");
+    let tooling = data.path().join("tooling");
+    {
+        let tooling = tooling.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().expect("a runtime").block_on(
+                camerata_server::pinned_tools::fixtures::seed_fakes_under_the_real_pins(&tooling),
+            );
+        })
+        .join()
+        .expect("the tooling folder is seeded");
+    }
+    let server_port = free_port();
+    let server_log = File::create(logs.path().join("server.log")).expect("a log file");
+    let server_child = Command::new(server_bin)
+        .env("CAMERATA_OFFLINE", "1")
+        .env("CAMERATA_TOOLING_DIR", &tooling)
+        .env("CAMERATA_NO_KEYCHAIN", "1")
+        .env("CAMERATA_DATA_DIR", &data_dir)
+        .env("CAMERATA_STATE_DIR", state_dir)
+        .env("CAMERATA_SERVER_ADDR", format!("127.0.0.1:{server_port}"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .current_dir(work.path())
+        .stdout(Stdio::from(server_log.try_clone().expect("a log handle")))
+        .stderr(Stdio::from(server_log))
+        .spawn()
+        .expect("the server starts");
+    (Killed(server_child), server_port)
 }
 
 fn reqwest_ok(url: &str) -> bool {
@@ -1144,12 +1598,109 @@ window.T = {
     (e) => !text || (e.textContent || '').includes(text)),
   has: (sel, text) => !!window.T.find(sel, text),
   text: (sel) => { const e = document.querySelector(sel); return e ? e.innerText : ''; },
+  // A control: a press on one acts. A press that lands on one other than the target (or a
+  // control holding it) may have made the app do something.
+  CONTROL: 'button, a[href], input, select, textarea, label, summary, [role=button], ' +
+    '[role=tab], [role=link], [role=menuitem], [role=checkbox], [role=option]',
+  // A focusable region. A press in the target's own region is inert; in another, it acts.
+  REGION: '[tabindex]:not([tabindex="-1"])',
+  // What a control is: its kind, role, label (or text), route and class.
+  sig: (e) => !e || !e.tagName ? '' : [e.tagName, e.getAttribute('role') || '',
+    e.getAttribute('aria-label') || (e.textContent || '').trim(), e.getAttribute('href') || '',
+    typeof e.className === 'string' ? e.className.trim() : ''].join('|'),
+  // Where an element sits: the ids of it and of every element holding it, innermost first. The
+  // app gives each row, card and tree node an id built from what it shows, so twin controls in
+  // two rows differ here and the copy the app re-draws in the same row does not.
+  place: (e) => {
+    const ids = [];
+    for (let a = e; a; a = a.parentElement) if (a.id) ids.push(a.id);
+    return ids.join('<');
+  },
+  // The same control to a reviewer: what it is and where it sits.
+  ident: (e) => window.T.sig(e) + '@' + window.T.place(e),
+  // A row's kind and text (its file and line, say): what sets apart twins whose rows have no id.
+  row: (e) => e.tagName + '|' + (e.textContent || '').trim(),
+  describe: (t) => !t || !t.tagName ? 'nothing' : t.tagName.toLowerCase() + (t.id ? '#' + t.id : '') +
+    (typeof t.className === 'string' && t.className.trim()
+      ? '.' + t.className.trim().split(/\s+/).join('.') : ''),
+  // Tag `e` as the target of the next press and listen for the press. The target's own listener
+  // says whether it had the press; the page's judges where any press landed (`judge`), so a press
+  // on the copy the app re-drew in its place counts, and a press on anything else that acts is
+  // named.
+  arm: (e) => {
+    const T = window.T;
+    T.pressed = false;
+    T.lastVerdict = null;
+    T.target = e;
+    T.targetIdent = T.ident(e);
+    // Twins with the same identity (rows with no id): the child of the lowest element that also
+    // holds a twin is the target's row, and a re-drawn copy must sit in a row with its text.
+    const twins = [...document.getElementsByTagName(e.tagName)]
+      .filter((x) => x !== e && T.ident(x) === T.targetIdent);
+    let row = e;
+    if (twins.length) {
+      for (let a = e.parentElement; a && !twins.some((t) => a.contains(t)); a = a.parentElement) {
+        row = a;
+      }
+    }
+    T.targetRow = row === e ? '' : T.row(row);
+    T.targetAncestors = [];
+    T.targetAncestorIds = [];
+    for (let a = e.parentElement; a; a = a.parentElement) {
+      T.targetAncestors.push(a);
+      if (a.id) T.targetAncestorIds.push(a.id);
+    }
+    T.armed = new AbortController();
+    e.setAttribute('data-t-click', '1');
+    e.addEventListener('click', () => { T.pressed = true; },
+      { capture: true, signal: T.armed.signal });
+    if (!T.watching) {
+      T.watching = true;
+      document.addEventListener('click', (ev) => { T.lastVerdict = T.judge(ev); },
+        { capture: true });
+    }
+  },
+  // Where a press landed, judged as it lands (the app may re-draw the page right after):
+  // - `landed`: the target, the copy the app re-drew in its place (the same control in the same
+  //   place) or a control holding the target;
+  // - `stray:<what>`: another control or focusable region, or a node the app listens on (a row,
+  //   card, tree node or overlay with a click handler that does not hold the target; the
+  //   liveview marks each with `data-dioxus-id`);
+  // - `inert:<what>`: nothing that acts.
+  judge: (ev) => {
+    const T = window.T;
+    const path = ev.composedPath().filter((n) => n && n.tagName);
+    if (T.target && path.includes(T.target)) return 'landed';
+    if (T.target && !T.target.isConnected) {
+      const at = path.findIndex((n) => T.ident(n) === T.targetIdent);
+      if (at >= 0 && (!T.targetRow || path.slice(at + 1).some((n) => T.row(n) === T.targetRow))) {
+        return 'landed';
+      }
+    }
+    for (const n of path) {
+      // An element holding the target (or the copy the app re-drew of one, by its id).
+      if (T.targetAncestors.includes(n) || (n.id && T.targetAncestorIds.includes(n.id))) {
+        if (n.matches(T.CONTROL)) return 'landed';
+        continue;
+      }
+      if (n.matches(T.CONTROL) || n.matches(T.REGION)) {
+        return 'stray:' + T.describe(n) + ', a control that acts';
+      }
+      if (n.hasAttribute('data-dioxus-id')) {
+        return 'stray:' + T.describe(n) + ', a node the app listens on';
+      }
+    }
+    return 'inert:' + T.describe(path[0]);
+  },
+  // Where the last press went: `landed`, `stray:<what>`, `inert:<what>` (see `judge`) or `none`
+  // (no press reached the page yet).
+  verdict: () => window.T.pressed ? 'landed' : (window.T.lastVerdict || 'none'),
   mark: (sel, text) => {
     window.T.unmark();
     const e = window.T.find(sel, text);
     if (!e) return false;
     e.scrollIntoView({ block: 'center' });
-    e.setAttribute('data-t-click', '1');
+    window.T.arm(e);
     // A reviewer's press lands in a region that already has focus (they tabbed in or clicked
     // before). Give the region focus first, so the page does not re-draw between the press and
     // the release of this click and send the release to a different element.
@@ -1159,6 +1710,16 @@ window.T = {
     }
     return true;
   },
+  // Mark the first element matching `sel` whose own text is exactly `text` (a nav tab).
+  markExact: (sel, text) => {
+    window.T.unmark();
+    const e = [...document.querySelectorAll(sel)].find(
+      (x) => (x.textContent || '').trim() === text);
+    if (!e) return false;
+    e.scrollIntoView({ block: 'center' });
+    window.T.arm(e);
+    return true;
+  },
   // Mark `inner` inside the first `row` whose text contains `text`.
   markIn: (row, text, inner) => {
     window.T.unmark();
@@ -1166,12 +1727,15 @@ window.T = {
     const e = r && r.querySelector(inner);
     if (!e) return false;
     e.scrollIntoView({ block: 'center' });
-    e.setAttribute('data-t-click', '1');
+    window.T.arm(e);
     const region = e.closest('[tabindex]');
     if (region && document.activeElement !== region) region.focus();
     return true;
   },
-  unmark: () => { document.querySelectorAll('[data-t-click]').forEach((e) => e.removeAttribute('data-t-click')); },
+  unmark: () => {
+    if (window.T.armed) { window.T.armed.abort(); window.T.armed = null; }
+    document.querySelectorAll('[data-t-click]').forEach((e) => e.removeAttribute('data-t-click'));
+  },
   focus: (sel, text) => {
     const e = window.T.find(sel, text);
     if (!e) return false;

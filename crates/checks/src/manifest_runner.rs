@@ -48,6 +48,7 @@ use std::path::Path;
 use tokio::process::Command;
 
 use crate::manifest::{load_manifest, CheckManifest};
+use crate::version_probe::{run_version_probe, VersionProbeError, VERSION_PROBE_DEADLINE};
 
 // ─── runner ───────────────────────────────────────────────────────────────────
 
@@ -60,6 +61,9 @@ pub struct ManifestCheckRunner {
     /// The loaded manifest. `None` means the manifest was absent or failed to parse;
     /// the runner will produce zero violations in that case (best-effort).
     pub manifest: Option<CheckManifest>,
+    /// How long each pinned tool's `--version` probe may take
+    /// ([`VERSION_PROBE_DEADLINE`] unless a test sets a shorter one).
+    version_probe_deadline: std::time::Duration,
 }
 
 impl ManifestCheckRunner {
@@ -78,7 +82,7 @@ impl ManifestCheckRunner {
                         worktree.display()
                     );
                 }
-                Self { manifest: Some(m) }
+                Self::from_manifest(Some(m))
             }
             Ok(None) => {
                 eprintln!(
@@ -86,28 +90,40 @@ impl ManifestCheckRunner {
                      skipping manifest checks",
                     worktree.display()
                 );
-                Self { manifest: None }
+                Self::from_manifest(None)
             }
             Err(e) => {
                 eprintln!(
                     "[camerata-checks] manifest: WARNING — {} — treating as zero manifest checks",
                     e
                 );
-                Self { manifest: None }
+                Self::from_manifest(None)
             }
         }
     }
 
     /// Build a runner with an explicit (pre-loaded) manifest. Used in tests.
     pub fn with_manifest(manifest: CheckManifest) -> Self {
+        Self::from_manifest(Some(manifest))
+    }
+
+    fn from_manifest(manifest: Option<CheckManifest>) -> Self {
         Self {
-            manifest: Some(manifest),
+            manifest,
+            version_probe_deadline: VERSION_PROBE_DEADLINE,
         }
+    }
+
+    /// The same runner with a different deadline for the tool `--version` probes (a test's
+    /// short one, so no test waits the real [`VERSION_PROBE_DEADLINE`]).
+    pub fn with_version_probe_deadline(mut self, deadline: std::time::Duration) -> Self {
+        self.version_probe_deadline = deadline;
+        self
     }
 
     /// Build a runner with no manifest (zero custom checks). Used in tests.
     pub fn empty() -> Self {
-        Self { manifest: None }
+        Self::from_manifest(None)
     }
 }
 
@@ -131,7 +147,9 @@ impl CheckRunner for ManifestCheckRunner {
             // on mismatch: running it on the wrong tool version would produce a
             // result that cannot be compared with CI's pinned-version run.
             if let (Some(tool), Some(pinned_version)) = (&check.tool, &check.version) {
-                let version_outcome = check_tool_version(tool, pinned_version).await;
+                let version_outcome =
+                    check_tool_version_within(tool, pinned_version, self.version_probe_deadline)
+                        .await;
                 match version_outcome {
                     VersionCheckOutcome::Matches => {
                         // Local tool is the pinned version — proceed to run the check.
@@ -169,6 +187,19 @@ impl CheckRunner for ManifestCheckRunner {
                         outcome.violated.push(RuleId(check.id.clone()));
                         outcome.push_diagnostics(&msg);
                         // Do NOT run the check command — tool is absent/broken.
+                        continue;
+                    }
+                    VersionCheckOutcome::NoAnswer { ref reason } => {
+                        // Fail closed: a tool that hangs on `--version` is not run against
+                        // the worktree, and the check is a violation, never a pass (#801).
+                        let msg = format!(
+                            "[camerata-checks] VERSION CHECK STOPPED: {} ({}): {}. Skipping \
+                             check; it was not run.",
+                            check.id, check.name, reason
+                        );
+                        eprintln!("{msg}");
+                        outcome.violated.push(RuleId(check.id.clone()));
+                        outcome.push_diagnostics(&msg);
                         continue;
                     }
                 }
@@ -270,13 +301,16 @@ pub enum VersionCheckOutcome {
     },
     /// The tool could not be found or `--version` could not be run at all.
     ToolAbsent { reason: String },
+    /// The tool started but did not answer `--version` within the deadline
+    /// ([`crate::version_probe::VERSION_PROBE_DEADLINE`]); the probe was killed. Never a match.
+    NoAnswer { reason: String },
 }
 
-/// The `<tool> --version` probe process. The tool name comes from the manifest and may be
-/// semgrep, so the probe carries the fixed semgrep child environment.
+/// The `<tool>` command the version probe runs (`--version` is appended by
+/// [`run_version_probe`]). The tool name comes from the manifest and may be semgrep, so the probe
+/// carries the fixed semgrep child environment.
 fn version_probe_command(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
-    cmd.arg("--version").kill_on_drop(true);
     camerata_core::apply_semgrep_env(cmd.as_std_mut());
     cmd
 }
@@ -288,15 +322,30 @@ fn version_probe_command(tool: &str) -> Command {
 /// so the caller can produce a clear diagnostic for any non-matching case.
 ///
 /// Best-effort and non-fatal: any I/O error (tool not on PATH, etc.) is returned
-/// as [`VersionCheckOutcome::ToolAbsent`], not propagated as `Err`.
+/// as [`VersionCheckOutcome::ToolAbsent`], not propagated as `Err`. A tool that does not answer
+/// within [`VERSION_PROBE_DEADLINE`] is [`VersionCheckOutcome::NoAnswer`].
 pub async fn check_tool_version(tool: &str, pinned: &str) -> VersionCheckOutcome {
+    check_tool_version_within(tool, pinned, VERSION_PROBE_DEADLINE).await
+}
+
+/// [`check_tool_version`] with the probe's deadline given, so a test need not wait the full one.
+pub async fn check_tool_version_within(
+    tool: &str,
+    pinned: &str,
+    deadline: std::time::Duration,
+) -> VersionCheckOutcome {
     // Spawn `<tool> --version` directly (no sh -c) so we query the tool that
-    // would be found on PATH — the same one the check command would invoke.
-    let output = match version_probe_command(tool).output().await {
+    // would be found on PATH: the same one the check command would invoke.
+    let output = match run_version_probe(version_probe_command(tool), tool, deadline).await {
         Ok(o) => o,
-        Err(e) => {
+        Err(e @ VersionProbeError::NoAnswer { .. }) => {
+            return VersionCheckOutcome::NoAnswer {
+                reason: e.to_string(),
+            };
+        }
+        Err(VersionProbeError::CouldNotStart { error, .. }) => {
             return VersionCheckOutcome::ToolAbsent {
-                reason: format!("could not run `{tool} --version`: {e}"),
+                reason: format!("could not run `{tool} --version`: {error}"),
             };
         }
     };
@@ -406,6 +455,10 @@ fn extract_version_token(output: &str) -> Option<String> {
 }
 
 // ─── tests (ORCH-NEW-PATH-TESTS-1) ───────────────────────────────────────────
+
+#[cfg(test)]
+#[cfg(unix)]
+mod probe_deadline_tests;
 
 #[cfg(test)]
 mod tests {

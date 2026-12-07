@@ -284,6 +284,20 @@ pub(crate) async fn uow_intake_ship(
             let scope_branch =
                 crate::run_target::unit_branch_for_repo(&uow, &story_id, &scope.repo)
                     .unwrap_or_else(|| derive_scope_branch(&scope.branch, &story_id));
+            // #785: decide by this repository, before any worktree work.
+            if let Err(refusal) =
+                crate::client_delivery::refuse_client_repo(&state.projects, &scope.repo)
+            {
+                results.push(RepoShipResult {
+                    repo: scope.repo.clone(),
+                    branch: scope_branch.clone(),
+                    ok: false,
+                    pr_url: None,
+                    pr_number: None,
+                    error: Some(refusal.to_string()),
+                });
+                continue;
+            }
             let override_path = state.settings.repo_path(&scope.repo);
 
             // Resolve the worktree for this repo + branch.
@@ -315,8 +329,14 @@ pub(crate) async fn uow_intake_ship(
             };
 
             // Push the branch from its worktree.
-            if let Err(e) =
-                crate::workspace::push_branch(&dir, &scope.repo, &scope_branch, &token).await
+            if let Err(e) = crate::workspace::push_branch(
+                &state.projects,
+                &dir,
+                &scope.repo,
+                &scope_branch,
+                &token,
+            )
+            .await
             {
                 results.push(RepoShipResult {
                     repo: scope.repo.clone(),
@@ -351,6 +371,7 @@ pub(crate) async fn uow_intake_ship(
                 continue;
             }
             match crate::workspace::open_pr_with_base(
+                &state.projects,
                 &scope.repo,
                 &scope_branch,
                 base_branch.as_deref(),
@@ -411,6 +432,9 @@ pub(crate) async fn uow_intake_ship(
     let Some(repo) = uow.repo().map(str::to_string) else {
         return bad(NO_UNIT_REPO.to_string());
     };
+    if let Err(refusal) = crate::client_delivery::refuse_client_repo(&state.projects, &repo) {
+        return refusal.into_response();
+    }
     let override_path = state.settings.repo_path(&repo);
     let Some(dir) = crate::workspace::resolve_uow_worktree(
         override_path.as_deref(),
@@ -427,7 +451,12 @@ pub(crate) async fn uow_intake_ship(
                 .to_string(),
         );
     };
-    if let Err(e) = crate::workspace::push_branch(&dir, &repo, &branch, &token).await {
+    if let Err(e) =
+        crate::workspace::push_branch(&state.projects, &dir, &repo, &branch, &token).await
+    {
+        if let Some(refusal) = crate::client_delivery::refusal_in(&e) {
+            return refusal.into_response();
+        }
         return bad(format!("could not push `{branch}`: {e}"));
     }
     // Compliant machine title/body + HARD-BLOCK gate (GAP-2).
@@ -441,6 +470,7 @@ pub(crate) async fn uow_intake_ship(
         return bad(format!("VCS-action gate blocked the machine PR: {e}"));
     }
     match crate::workspace::open_pr_with_base(
+        &state.projects,
         &repo,
         &branch,
         base_branch.as_deref(),
@@ -476,7 +506,10 @@ pub(crate) async fn uow_intake_ship(
             })
             .into_response()
         }
-        Err(e) => bad(format!("could not open the PR: {e}")),
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => bad(format!("could not open the PR: {e}")),
+        },
     }
 }
 

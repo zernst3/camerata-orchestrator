@@ -1772,6 +1772,14 @@ async fn intake_ship_returns_bad_request_when_no_github_token() {
     let _env = camerata_test_env::EnvGuard::remove("CAMERATA_GITHUB_TOKEN");
 
     let state = AppState::seeded();
+    // The delivery guard (#785) fails closed with no readable project, so the route is reached
+    // through an active internal project, as in real use.
+    let internal = state.projects.create("Own project", Vec::new()).unwrap();
+    state
+        .projects
+        .update(&internal.id, |p| p.client_engagement = false)
+        .unwrap();
+    state.projects.set_active(&internal.id);
     let app = router(state);
     let req = Request::builder()
         .method("POST")

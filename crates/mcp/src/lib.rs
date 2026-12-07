@@ -468,6 +468,30 @@ mod tests {
         assert_eq!(json["mode"], "scripted");
     }
 
+    /// On a client engagement the BFF refuses the assignment (#785); the tool returns an error
+    /// result that carries the refusal sentence.
+    #[tokio::test]
+    async fn assign_work_item_tool_carries_the_refusal_sentence() {
+        let sentence = "Not sent. On a client engagement, delivery to the client's repository waits for the approval step, which is not built yet. Nothing left this machine.";
+        let bff = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/workitems/assign"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "ok": false, "refused": "client_delivery", "message": sentence, "error": sentence,
+            })))
+            .mount(&bff)
+            .await;
+        let server = Camerata::with_client(Client::with_base(bff.uri()));
+        let result = server
+            .assign_work_item(Parameters(AssignWorkItemArgs {
+                work_item_id: "github:acme/api#1".to_string(),
+                assignee: "x".to_string(),
+            }))
+            .await;
+        assert_eq!(result.is_error, Some(true));
+        assert!(text_of(&result).contains(sentence), "{}", text_of(&result));
+    }
+
     /// READ delegation: the `run_events` tool method drives a real HTTP GET against
     /// the (mock) BFF's id-scoped route and returns the DTO array as JSON content.
     #[tokio::test]
