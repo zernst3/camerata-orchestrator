@@ -46,11 +46,19 @@ has one row on [`.config/test-ignore-allowlist.txt`](.config/test-ignore-allowli
 crates/x/tests/big.rs::measures_throughput  # perf: what the harness measures or needs
 ```
 
+The ignore attribute's own reason is read as well. One that reads as a known failure (bug,
+flaky, broken, fails or failing, known red, wrong, regression, FIXME, TODO or an issue number
+such as `#631`) is refused whatever its row says: that text is where an author admits the real
+cause, and no row can bless it.
+
 Wall time is for a correctness test that is ignored only because it is slow. Its row names the
 step of the full gate that runs it, and a `gate step` line on the same list gives that step's
-command: one `cargo test` with no shell operator and no `--no-run`, `--list` or `--skip`, naming the package, the test target,
-`--ignored` and `--exact` with the test's full path inside its target (cargo passes a filter that
-matches nothing, so a near miss would run no test and pass):
+command: one `cargo test` with no `--no-run`, `--list` or `--skip`, naming the package, the test
+target, `--ignored` and `--exact` with the test's full path inside its target (cargo passes a
+filter that matches nothing, so a near miss would run no test and pass). The gate runs the
+command as a plain word list with no shell and requires `1 passed`, so the command holds only
+letters, digits, spaces and `- _ : . / =`: no shell operator, variable, wildcard, quote or
+escape.
 
 ```
 crates/x/tests/big.rs::a_slow_test  # wall time (gate step big-run): why it is slow
@@ -65,10 +73,24 @@ environment variable name such as `CAMERATA_FIXTURES_DIR`.
 file of the workspace, and CI runs it as the Test-ignore allowlist gate. It refuses, with a
 sentence naming the test and its file, an ignored test with no row, a row whose test is gone or
 no longer ignored, a reason that is not permitted, a wall time row whose gate step is missing or
-does not run it and a vendor or client name in a reason. Comments and string literals that
-mention `#[ignore]` are not read as ignores. It reads every `.rs` file in the checkout, tracked
-or not (build output, `node_modules` and hidden folders aside), so remove a scratch file with an
-ignore before you run it.
+does not run it, a vendor or client name in a reason and an ignore whose own reason reads as a
+known failure. Comments and string literals that mention `#[ignore]` are not read as ignores. It
+reads every `.rs` file in the checkout, tracked or not (cargo's build output, `node_modules` and
+hidden folders aside), so remove a scratch file with an ignore before you run it. Build output
+is the root `target` folder and any `target` folder holding cargo's `CACHEDIR.TAG`; a source
+module folder named `target` is read.
+
+The check covers `#[ignore]` (and `cfg_attr` ignores) only. An `ignore` fence on a doc example
+is a code sample, not a test that exposes a bug, and is not checked.
+
+Known limits, each a false refusal you can see and not a missed ignore:
+
+- A module made by a macro (`mod $m { ... }`) or a `#[path]` inside an inline module gets a
+  wrong computed path, so a wall time step for such a test is refused until the layout is plain.
+- A shared test module (`tests/common/mod.rs`) is taken for its own test target, and
+  `--test=x` and `--package` are not read as `--test x` and `-p`; write the step the plain way.
+- A test fn a macro makes with an ignore passed in (`#[$m] fn $n()`) cannot be named, so it is
+  refused; write the test as a plain fn.
 
 ## Running the benchmark tests locally
 
@@ -82,7 +104,9 @@ cargo test -p camerata-server --test benchmark_supabase_fixture
 ```
 
 - Variable unset: the tests print `skipping: ...` and pass. That is the normal state on CI and
-  on a fresh clone.
+  on a fresh clone. The one exception is the ignored `dx serve` harness in `camerata-preview`:
+  it runs only when asked for with `--ignored`, so an unset variable fails it with a sentence
+  naming the variable rather than passing with nothing run.
 - Variable set but wrong (the folder is missing or does not hold the expected fixture): the
   tests panic with a message that says what is missing. A mistyped path never passes silently.
   Fix the variable or unset it.

@@ -14,8 +14,9 @@
 //! An outer attribute belongs to the `fn` that follows it directly, after other attributes and
 //! qualifiers (`pub`, `async`, `unsafe`, `const`, `extern`). An ignore with anything else
 //! between it and a `fn` (a macro argument, a `mod`, a `struct`) has no name, and neither has a
-//! test fn whose attribute is a macro meta-variable (`#[$m] fn $n()`, also repeated as
-//! `$(#[$m])* #[test] fn $n()`), which may be an ignore passed in by the caller. The check refuses both: a test it cannot name cannot have a row.
+//! test fn whose attribute is a macro meta-variable (`#[$m] fn $n()`, the repeated
+//! `$(#[$m])* #[test] $vis fn $n()` and `#[cfg_attr($c, $m)]`), which may be an ignore passed
+//! in by the caller. The check refuses both: a test it cannot name cannot have a row.
 //!
 //! The scan also records each inline `mod name { ... }` around an ignore and each `mod name;`
 //! declaration, with or without `#[path = "..."]`, so the check can work out a test's full path.
@@ -139,8 +140,10 @@ fn attribute(
             out.path_mods.push(path_mod);
             return;
         }
-        // `#[$m]` on a test fn made by a macro: the caller may pass `ignore` in.
-        if matches!(body, [dollar, Token { kind: Kind::Ident(_), .. }] if dollar.kind == Kind::Punct('$'))
+        // `#[$m]` or `#[cfg_attr($c, $m)]` on a test fn made by a macro: the caller may pass
+        // `ignore` in.
+        let meta_variable = matches!(body, [dollar, Token { kind: Kind::Ident(_), .. }] if dollar.kind == Kind::Punct('$'));
+        if (meta_variable || cfg_attr_passes_a_meta_variable(body))
             && macro_fn_follows(&tokens[close + 1..])
         {
             out.ignores.push(Ignore {
@@ -268,11 +271,37 @@ fn macro_fn_follows(rest: &[Token]) -> bool {
     loop {
         j += skip_qualifiers(&rest[j.min(rest.len())..]);
         match rest.get(j).map(|t| &t.kind) {
+            // `$vis`, `$async`: a meta-variable the caller fills, read as a qualifier.
+            Some(Kind::Punct('$'))
+                if matches!(rest.get(j + 1).map(|t| &t.kind), Some(Kind::Ident(_))) =>
+            {
+                j += 2
+            }
             Some(Kind::Punct('$' | '(' | ')' | '*' | '+' | '?' | ',')) => j += 1,
             Some(Kind::Ident(word)) => return word == "fn",
             _ => return false,
         }
     }
+}
+
+/// True for `cfg_attr(<condition>, <attributes>)` when one of the attributes (not the
+/// condition) holds a `$` meta-variable: `#[cfg_attr($c, $m)]` may expand to an ignore.
+fn cfg_attr_passes_a_meta_variable(body: &[Token]) -> bool {
+    if !ident(body.first(), "cfg_attr") || !is(body.get(1), &Kind::Punct('(')) {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut past_condition = false;
+    for token in &body[1..] {
+        match token.kind {
+            Kind::Punct('(' | '[' | '{') => depth += 1,
+            Kind::Punct(')' | ']' | '}') => depth = depth.saturating_sub(1),
+            Kind::Punct(',') if depth == 1 => past_condition = true,
+            Kind::Punct('$') if past_condition => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The fn whose body an inner attribute at `hash` opens: the attribute must come right after

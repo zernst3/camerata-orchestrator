@@ -10,15 +10,17 @@
 //! 2. a row whose test no longer exists or is no longer ignored;
 //! 3. a row whose reason is not one of the permitted ones;
 //! 4. a wall time row that names no gate step, or a step that is not defined on the list or
-//!    whose command does not run that test with `--ignored`;
-//! 5. a reason that names a vendor or a client.
+//!    whose command does not run that test with `--ignored` as a plain word list;
+//! 5. a reason that names a vendor or a client;
+//! 6. an ignore whose own reason reads as a known failure (bug, flaky, an issue number and the
+//!    like), whatever its row says.
 //!
 //! `scan` finds the ignore attributes over the tokens of `tokenize` (comments and string
 //! literals are skipped, so a mention of `#[ignore]` in prose or in a fixture string is not an
-//! ignore), `list` reads the allowlist, `paths` works out each test's package, target and full
-//! path, and `check` compares the two. `criteria` proves each
-//! refusal on made-up source files in a temporary folder (`fixture`), and `scanner_cases` what
-//! the scanner does and does not count.
+//! ignore). `list` reads the allowlist and `paths` works out each test's package, target and
+//! full path; `check` compares the two. `criteria` proves each refusal on made-up source files
+//! in a temporary folder (`fixture`), `scanner_cases` what the scanner does and does not count
+//! and `rule_text` that the docs and these sources agree with the rule.
 #![allow(clippy::unwrap_used)]
 
 mod check;
@@ -26,6 +28,7 @@ mod criteria;
 mod fixture;
 mod list;
 mod paths;
+mod rule_text;
 mod scan;
 mod scanner_cases;
 mod tokenize;

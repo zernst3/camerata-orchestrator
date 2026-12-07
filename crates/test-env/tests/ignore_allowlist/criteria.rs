@@ -1,7 +1,7 @@
 //! One group of cases per acceptance criterion of #361, on made-up source files in a temporary
 //! folder.
 
-use crate::fixture::{all, assert_passes, assert_refuses, Fixture, ONE_IGNORE};
+use crate::fixture::{all, assert_passes, assert_refuses, Fixture, BUG_IGNORE, ONE_IGNORE};
 
 // ---- Criterion 1: an ignored test with no row fails and names the test. ----
 
@@ -17,7 +17,7 @@ fn an_ignored_test_with_no_row_is_refused_by_name_and_file() {
             "totals_add_up",
             "line 5",
             "never ignored",
-            "bug: returns the wrong total",
+            "perf harness: times the totals over a large ledger",
         ],
     );
     assert_eq!(outcome.ignored, 1);
@@ -30,6 +30,102 @@ fn an_ignored_test_with_a_permitted_row_passes() {
     let outcome = fx.check("crates/a/src/lib.rs::totals_add_up  # perf: a timing harness\n");
     assert_passes(&outcome);
     assert_eq!((outcome.ignored, outcome.listed), (1, 1));
+}
+
+// ---- Round 2, must-fix 1: an ignore whose own reason admits a known failure. ----
+
+#[test]
+fn an_ignore_whose_own_reason_reads_as_a_known_failure_is_refused_whatever_its_row_says() {
+    let fx = Fixture::new("bugreason");
+    fx.file("crates/a/src/lib.rs", BUG_IGNORE);
+    // A permitted row does not bless it: the attribute's own text is where an author admits the
+    // real cause.
+    let listed = fx.check("crates/a/src/lib.rs::totals_add_up  # perf: a timing harness\n");
+    assert_refuses(
+        &listed,
+        &[
+            "crates/a/src/lib.rs",
+            "totals_add_up",
+            "line 5",
+            "known failure",
+            "\"bug\"",
+            "A test that exposes a bug is never ignored",
+            "bug: returns the wrong total",
+        ],
+    );
+    // With no row it is refused for the same reason, once: a row would not help.
+    let unlisted = fx.check("# no rows\n");
+    assert_refuses(&unlisted, &["totals_add_up", "known failure"]);
+    assert_eq!(unlisted.refusals.len(), 1, "{}", all(&unlisted));
+}
+
+#[test]
+fn every_known_failure_word_in_an_ignore_reason_is_refused() {
+    for (reason, word) in [
+        ("bugs in the totals", "bugs"),
+        ("Flaky on a busy runner", "Flaky"),
+        ("broken since the move", "broken"),
+        ("fails on Linux", "fails"),
+        ("failing after the upgrade", "failing"),
+        ("known red until the merge is fixed", "known red"),
+        ("Known Red", "Known Red"),
+        ("gives the wrong answer", "wrong"),
+        ("a regression in the export", "regression"),
+        ("FIXME: slow path", "FIXME"),
+        ("todo: re-enable", "todo"),
+        ("waits on #631", "#631"),
+        ("perf (#42)", "#42"),
+    ] {
+        let fx = Fixture::new("failwords");
+        fx.file(
+            "crates/a/src/lib.rs",
+            &format!("#[test]\n#[ignore = \"{reason}\"]\nfn t() {{}}\n"),
+        );
+        assert_refuses(
+            &fx.check("crates/a/src/lib.rs::t  # perf: a harness\n"),
+            &["the test t", "known failure", &format!("\"{word}\"")],
+        );
+    }
+    // Every ignore attribute on a test is read, not only the first.
+    let fx = Fixture::new("failsecond");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "#[test]\n#[cfg_attr(miri, ignore)]\n#[ignore = \"regression in totals\"]\nfn t() {}\n",
+    );
+    assert_refuses(
+        &fx.check("crates/a/src/lib.rs::t  # perf: a harness\n"),
+        &["the test t (line 3)", "known failure", "\"regression\""],
+    );
+    // A conditional ignore's reason is read too.
+    let fx = Fixture::new("failcond");
+    fx.file(
+        "crates/a/src/lib.rs",
+        "#[test]\n#[cfg_attr(windows, ignore = \"flaky on windows\")]\nfn t() {}\n",
+    );
+    assert_refuses(
+        &fx.check("crates/a/src/lib.rs::t  # perf: a harness\n"),
+        &["the test t", "known failure", "\"flaky\""],
+    );
+}
+
+#[test]
+fn a_harness_reason_that_only_contains_a_failure_word_inside_another_word_passes() {
+    for reason in [
+        "debug builds only",
+        "times the wrongful-path fixture",
+        "reads the todolist sample and a debugger-style trace",
+        "a #fragment in the URL",
+        "builds a 200 MB tree of 30000 rows",
+        "(no reason given)",
+    ] {
+        let fx = Fixture::new("notfailwords");
+        fx.file(
+            "crates/a/src/lib.rs",
+            &format!("#[test]\n#[ignore = \"{reason}\"]\nfn t() {{}}\n"),
+        );
+        let outcome = fx.check("crates/a/src/lib.rs::t  # perf: a harness\n");
+        assert!(outcome.refusals.is_empty(), "{reason}: {}", all(&outcome));
+    }
 }
 
 #[test]
@@ -398,5 +494,45 @@ fn a_child_module_of_a_path_loaded_file_gets_its_real_path() {
     let row = "crates/a/src/x/sub.rs::in_sub  # wall time (gate step s): slow\n";
     assert_passes(&fx.check(&format!(
         "{row}gate step s: cargo test -p pkg-a --lib -- --ignored --exact x::tests::sub::in_sub\n"
+    )));
+}
+
+// ---- Round 2, nit 4: the gate runs each step as a plain word list. ----
+
+#[test]
+fn a_gate_step_with_a_variable_wildcard_quote_or_escape_is_refused() {
+    let fx = Fixture::new("plainstep");
+    fx.file("crates/a/tests/slow.rs", SLOW);
+    for (tail, shown) in [
+        (" $EXTRA", "$"),
+        (" --test-threads=${N}", "$"),
+        (" a_slow*", "*"),
+        (" a_slow_correct_tes?", "?"),
+        (" a_slow_[a-z]", "["),
+        (" 'a_slow_correct_test'", "'"),
+        (" \"a_slow_correct_test\"", "\""),
+        (" a\\_slow", "\\"),
+        (" ~/x", "~"),
+        (" {a,b}", "{"),
+        (" # a note", "#"),
+        (" !x", "!"),
+    ] {
+        let step = format!(
+            "gate step big-run: cargo test -p pkg-a --test slow -- --ignored --exact a_slow_correct_test{tail}\n"
+        );
+        assert_refuses(
+            &fx.check(&format!("{SLOW_ROW}{step}")),
+            &[
+                "allow.txt line 2",
+                "big-run",
+                "plain word list",
+                &format!("`{shown}`"),
+            ],
+        );
+    }
+    // Every character a real step needs is still allowed.
+    assert_passes(&fx.check(&format!(
+        "{SLOW_ROW}gate step big-run: cargo test -p pkg-a --locked --test slow -- --ignored \
+         --exact a_slow_correct_test --test-threads=1 --nocapture\n"
     )));
 }

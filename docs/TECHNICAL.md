@@ -4240,7 +4240,7 @@ never be the flaky thing that blocks a run.
 
 ```
 ./scripts/self-measurement.sh                      # the gate: ~2 seconds
-./scripts/self-measurement.sh --include-known-red  # also run deliberately-red measurements
+./scripts/self-measurement.sh --include-known-red  # also run the known-red parity tests (none today)
 ./scripts/self-measurement.sh --help
 ```
 
@@ -4277,9 +4277,11 @@ an exporter should be able to ask the one question that matters in two seconds. 
 runs in CI as its own named job, in parallel with the test gate
 (`.github/workflows/ci.yml`).
 
-`--include-known-red` exists for the next deliberately-`#[ignore]`d measurement.
-There are none today: the one it was created for (an absorbed merge site
-observable in no artifact) was fixed, and its assertion now runs green by default.
+`--include-known-red` is not a home for an ignored measurement: a deliberately red
+measurement is never ignored (#361, see CONTRIBUTING "Ignored tests"). It stays red,
+and so does the branch, until the fix lands. The one the flag was created for (an
+absorbed merge site observable in no artifact) was fixed, and its assertion now runs
+green by default, so the flag adds nothing today; retiring it is a follow-up.
 
 ### The requirement-traceability gate
 

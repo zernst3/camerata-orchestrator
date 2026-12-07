@@ -34,6 +34,12 @@ mod tests {
             "crates/a/src/keys.rs",
             "production_store_round_trips",
             "may wait on a permission dialog; run with --ignored in an attended session",
+        ],
+    );
+    assert_refuses(
+        &outcome,
+        &[
+            "crates/a/src/keys.rs",
             "async_reason_spans_three_lines",
             "a \"quoted\" middle line",
         ],
@@ -121,18 +127,15 @@ fn r#raw_named() {}
     );
     let outcome = fx.check("");
     assert_eq!(outcome.ignored, 5, "{}", all(&outcome));
-    assert_refuses(
-        &outcome,
-        &[
-            "spawns_a_real_server",
-            "(no reason given)",
-            "same_line_ignore",
-            "trailing_comment_ignore",
-            "one_line_conditional",
-            "wrapped_conditional",
-            "rustfmt wrapped onto its own line",
-        ],
-    );
+    for needles in [
+        &["spawns_a_real_server", "(no reason given)"][..],
+        &["same_line_ignore"],
+        &["trailing_comment_ignore", "(no reason given)"],
+        &["one_line_conditional", "conditional ignore"],
+        &["wrapped_conditional", "rustfmt wrapped onto its own line"],
+    ] {
+        assert_refuses(&outcome, needles);
+    }
     assert!(!all(&outcome).contains("wrapped_without_ignore"));
     assert!(!all(&outcome).contains("raw_named"));
 }
@@ -229,15 +232,14 @@ fn raw_conditional() {}
     );
     let outcome = fx.check("");
     assert_eq!(outcome.ignored, 4, "{}", all(&outcome));
-    assert_refuses(
-        &outcome,
-        &[
-            "inner_ignore",
-            "inner_conditional",
-            "raw_ignore",
-            "raw_conditional",
-        ],
-    );
+    for name in [
+        "inner_ignore",
+        "inner_conditional",
+        "raw_ignore",
+        "raw_conditional",
+    ] {
+        assert_refuses(&outcome, &[&format!("the test {name} ")]);
+    }
 }
 
 #[test]
@@ -312,4 +314,93 @@ fn an_inner_ignore_on_a_module_is_not_pinned_on_a_fn() {
     let outcome = fx.check("");
     assert_refuses(&outcome, &["line 4", "cannot be tied"]);
     assert!(!all(&outcome).contains("before"), "{}", all(&outcome));
+}
+
+// ---- Round 2 of review, nit 1: macro-made test fns the scanner must still see. ----
+
+#[test]
+fn a_macro_attribute_before_a_vis_meta_variable_fn_is_refused() {
+    for body in [
+        "        #[$m]\n        $vis fn $n() {}\n",
+        "        $(#[$m])*\n        $vis fn $n() {}\n",
+        "        #[$m]\n        #[test]\n        $vis async fn $n() {}\n",
+    ] {
+        let fx = Fixture::new("metavis");
+        fx.file(
+            "crates/a/src/lib.rs",
+            &format!(
+                "macro_rules! t {{\n    ($m:meta, $vis:vis, $n:ident) => {{\n{body}    }};\n}}\n"
+            ),
+        );
+        assert_refuses(
+            &fx.check(""),
+            &["crates/a/src/lib.rs", "line 3", "cannot be tied", "macro"],
+        );
+    }
+}
+
+#[test]
+fn a_conditional_attribute_whose_attribute_is_a_meta_variable_is_refused() {
+    for attr in [
+        "#[cfg_attr($c, $m)]",
+        "#[cfg_attr(miri, $m)]",
+        "#[cfg_attr($c, test, $m)]",
+    ] {
+        let fx = Fixture::new("metacfg");
+        fx.file(
+            "crates/a/src/lib.rs",
+            &format!(
+                "macro_rules! t {{\n    ($c:meta, $m:meta, $n:ident) => {{\n        #[test]\n        {attr}\n        fn $n() {{}}\n    }};\n}}\n"
+            ),
+        );
+        assert_refuses(
+            &fx.check(""),
+            &["crates/a/src/lib.rs", "line 4", "cannot be tied", "macro"],
+        );
+    }
+    // A meta-variable in the condition only cannot make an ignore, also after a comma nested
+    // inside the condition.
+    for condition in ["$c", "all(unix, $c)"] {
+        let fx = Fixture::new("metacond");
+        fx.file(
+            "crates/a/src/lib.rs",
+            &format!(
+                "macro_rules! t {{\n    ($c:meta, $n:ident) => {{\n        #[test]\n        #[cfg_attr({condition}, allow(dead_code))]\n        fn $n() {{}}\n    }};\n}}\n"
+            ),
+        );
+        assert_passes(&fx.check(""));
+    }
+}
+
+// ---- Round 2 of review, nit 2: only build output named `target` is skipped. ----
+
+#[test]
+fn a_source_folder_named_target_is_read() {
+    let fx = Fixture::new("targetmod");
+    fx.file(
+        "crates/a/src/target/mod.rs",
+        "#[test]\n#[ignore]\nfn in_a_target_module() {}\n",
+    );
+    assert_refuses(
+        &fx.check(""),
+        &["crates/a/src/target/mod.rs", "in_a_target_module", "no row"],
+    );
+}
+
+#[test]
+fn a_nested_build_folder_is_skipped_by_its_cache_tag() {
+    let fx = Fixture::new("targettag");
+    fx.file("crates/a/src/lib.rs", "#[test]\nfn fine() {}\n");
+    // Cargo marks its build folders with CACHEDIR.TAG wherever they are.
+    fx.file(
+        "crates/a/target/CACHEDIR.TAG",
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    );
+    fx.file(
+        "crates/a/target/debug/build/gen.rs",
+        "#[test]\n#[ignore]\nfn generated() {}\n",
+    );
+    let outcome = fx.check("");
+    assert_passes(&outcome);
+    assert_eq!(outcome.files, 1);
 }

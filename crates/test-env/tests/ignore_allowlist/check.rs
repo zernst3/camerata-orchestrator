@@ -29,6 +29,9 @@ struct Found {
     full_path: String,
     line: usize,
     reason: String,
+    /// The first of its ignore attributes whose own reason admits a known failure: (line,
+    /// the failure word as written, the reason).
+    failure: Option<(usize, String, String)>,
 }
 
 /// Checks every `.rs` file under `root` against the allowlist text. `label` names the list.
@@ -81,13 +84,20 @@ pub fn check_tree(root: &Path, list_text: &str, label: &str) -> Outcome {
             full.extend(ignore.inline_mods);
             full.push(name.clone());
             let full_path = full.join("::");
-            match found.get(&(rel.clone(), name.clone())) {
+            let failure = list::known_failure(&ignore.reason)
+                .map(|word| (ignore.line, word, ignore.reason.clone()));
+            match found.get_mut(&(rel.clone(), name.clone())) {
                 Some(first) if first.full_path != full_path => refusals.push(format!(
                     "{rel}: two ignored tests are named {name} ({} at line {} and {full_path} at \
                      line {}), and a row names a test by file and name; rename one.",
                     first.full_path, first.line, ignore.line
                 )),
-                Some(_) => {}
+                // A second ignore attribute on the same test: its reason is read too.
+                Some(first) => {
+                    if first.failure.is_none() {
+                        first.failure = failure;
+                    }
+                }
                 None => {
                     found.insert(
                         (rel.clone(), name),
@@ -95,6 +105,7 @@ pub fn check_tree(root: &Path, list_text: &str, label: &str) -> Outcome {
                             full_path,
                             line: ignore.line,
                             reason: ignore.reason,
+                            failure,
                         },
                     );
                 }
@@ -108,8 +119,22 @@ pub fn check_tree(root: &Path, list_text: &str, label: &str) -> Outcome {
 
     let mut listed = 0;
     for ((file, name), f) in &found {
-        if rows.contains_key(&(file.clone(), name.clone())) {
+        let has_row = rows.contains_key(&(file.clone(), name.clone()));
+        if has_row {
             listed += 1;
+        }
+        // The attribute's own reason is where an author admits the real cause, and no row
+        // can bless that: a row would not help, so this is the one refusal for the test.
+        if let Some((line, word, reason)) = &f.failure {
+            refusals.push(format!(
+                "{file}: the test {name} (line {line}) is #[ignore]d with a reason that reads as \
+                 a known failure (\"{word}\"), whatever its row says. A test that exposes a bug \
+                 is never ignored: remove the ignore, leave the test red until the fix lands and \
+                 file an issue for the bug. Its ignore reason: {reason}"
+            ));
+            continue;
+        }
+        if has_row {
             continue;
         }
         refusals.push(format!(
@@ -220,7 +245,7 @@ fn check_steps(
 
 /// The words a command must hold to run the test at `full_path` from `file`: `-p <package>`,
 /// the target (`--test <stem>` for a file under `tests/`, `--lib` for one under `src/`),
-/// `--ignored`, and `--exact` with the full test path. A filter that matches nothing makes
+/// `--ignored` and `--exact` with the full test path. A filter that matches nothing makes
 /// `cargo test` pass with no test run, so a step that names the wrong package, target or path
 /// would pass without running the test.
 fn command_needs(root: &Path, file: &str, full_path: &str) -> Vec<String> {
@@ -252,7 +277,7 @@ fn runs(command: &str, needs: &[String]) -> bool {
     })
 }
 
-/// Every `.rs` file under `dir`, tracked or not, skipping build output (`target`),
+/// Every `.rs` file under `dir`, tracked or not, skipping build output ([`is_build_output`]),
 /// `node_modules`, hidden folders (other worktrees, editor state) and the embedded template
 /// trees. An untracked scratch file with an ignore fails the check locally; CI reads a clean
 /// checkout.
@@ -307,7 +332,7 @@ fn collect_rust_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, refusals:
             }
         };
         if kind.is_dir() {
-            if name == "target"
+            if is_build_output(root, &path, &name)
                 || name == "node_modules"
                 || name.starts_with('.')
                 || TEMPLATE_TREES.contains(&relative(root, &path).as_str())
@@ -319,6 +344,13 @@ fn collect_rust_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, refusals:
             out.push(path);
         }
     }
+}
+
+/// Cargo's build output: the `target` folder at the root, or any folder named `target` that
+/// holds the `CACHEDIR.TAG` cargo writes into every build folder. A source module folder named
+/// `target` (`src/target/mod.rs`) has no tag, so it is read.
+fn is_build_output(root: &Path, path: &Path, name: &str) -> bool {
+    name == "target" && (path.parent() == Some(root) || path.join("CACHEDIR.TAG").is_file())
 }
 
 fn relative(root: &Path, path: &Path) -> String {

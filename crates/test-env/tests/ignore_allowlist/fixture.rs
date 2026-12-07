@@ -59,19 +59,35 @@ pub fn assert_passes(outcome: &Outcome) {
     );
 }
 
+/// Asserts that one refusal holds every needle. Needles split across two refusals do not
+/// count: each case proves the sentence a reader of that one refusal sees.
 #[track_caller]
 pub fn assert_refuses(outcome: &Outcome, needles: &[&str]) {
-    let text = all(outcome);
     assert!(!outcome.refusals.is_empty(), "expected a refusal, got none");
-    for needle in needles {
-        assert!(
-            text.contains(needle),
-            "the refusal lacks {needle:?}:\n{text}"
-        );
-    }
+    assert!(
+        outcome
+            .refusals
+            .iter()
+            .any(|refusal| needles.iter().all(|needle| refusal.contains(needle))),
+        "no one refusal holds all of {needles:?}:\n{}",
+        all(outcome)
+    );
 }
 
+/// One ignored test whose own reason is a harness reason.
 pub const ONE_IGNORE: &str = r#"
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "perf harness: times the totals over a large ledger"]
+    fn totals_add_up() {
+        assert_eq!(1 + 1, 2);
+    }
+}
+"#;
+
+/// The same test, ignored with a reason that admits a known failure.
+pub const BUG_IGNORE: &str = r#"
 #[cfg(test)]
 mod tests {
     #[test]

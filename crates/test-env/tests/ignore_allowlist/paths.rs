@@ -3,7 +3,7 @@
 //!
 //! The module path comes from the file's place in its crate (`src/a/b.rs` is `a::b`,
 //! `src/a/mod.rs` is `a`, `tests/x/y.rs` is `y` in the `x` target), from a
-//! `#[path = "..."] mod name;` declaration that loads the file from elsewhere, and from the
+//! `#[path = "..."] mod name;` declaration that loads the file from elsewhere and from the
 //! inline `mod name { ... }` blocks around the test.
 
 use crate::scan::PathMod;
@@ -68,7 +68,7 @@ impl ModuleIndex {
 /// The package and target a file belongs to.
 pub struct Target {
     pub package: String,
-    /// `--test <stem>`, `--lib`, or `None` for a binary or another target.
+    /// `--test <stem>`, `--lib` or `None` for a binary or another target.
     pub selector: Option<String>,
 }
 

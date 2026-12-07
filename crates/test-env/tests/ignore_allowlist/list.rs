@@ -117,6 +117,16 @@ pub fn parse(text: &str, label: &str) -> Allowlist {
                         ));
                         continue;
                     }
+                    if let Some(bad) = command.chars().find(|c| !is_plain_step_char(*c)) {
+                        list.refusals.push(format!(
+                            "{label} line {line}: the gate step {} must be a plain word list. The \
+                             gate runs it as words with no shell, so a variable, wildcard, quote \
+                             or escape would not mean what it says; it holds `{bad}`. Use only \
+                             letters, digits, spaces and - _ : . / =: {command}",
+                            name.trim()
+                        ));
+                        continue;
+                    }
                     if command.split_whitespace().any(|w| {
                         ["--no-run", "--list", "--skip"]
                             .iter()
@@ -236,6 +246,70 @@ pub fn named_words(text: &str) -> Vec<String> {
         })
         .map(str::to_string)
         .collect()
+}
+
+/// The mark before an issue number (`#631`) in an ignore reason.
+const ISSUE_MARK: char = '#';
+
+/// A character a gate step command may hold. The gate splits the command on spaces and runs
+/// the words with no shell, so anything a shell would expand or strip (`$`, `*`, `?`, `[`,
+/// `{`, `~`, `!`, quotes, a backslash, `#`) is refused rather than passed on as a literal.
+fn is_plain_step_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | ':' | '.' | '/' | '=')
+}
+
+/// The words of an ignore attribute's own reason that admit a known failure: bug, flaky,
+/// broken, fails or failing, known red, wrong, regression, FIXME, TODO (whole words in any
+/// case, with their plurals) or an issue reference `#<digits>`. The first one is returned as
+/// written. A test that exposes a bug is never ignored, so such a reason is refused whatever
+/// its row says. A failure word inside another word (`debug`, `wrongful`) does not count.
+pub fn known_failure(reason: &str) -> Option<String> {
+    const WORDS: [&str; 13] = [
+        "bug",
+        "bugs",
+        "flaky",
+        "flakey",
+        "broken",
+        "fails",
+        "failing",
+        "wrong",
+        "regression",
+        "regressions",
+        "fixme",
+        "todo",
+        "todos",
+    ];
+    // (start, end) byte ranges of the alphanumeric words, in order.
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, c) in reason.char_indices().chain([(reason.len(), ' ')]) {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(at),
+            (false, Some(s)) => {
+                words.push((s, at));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    for (k, &(s, e)) in words.iter().enumerate() {
+        let word = reason[s..e].to_lowercase();
+        if WORDS.contains(&word.as_str()) {
+            return Some(reason[s..e].to_string());
+        }
+        if word == "known" {
+            if let Some(&(s2, e2)) = words.get(k + 1) {
+                if reason[s2..e2].eq_ignore_ascii_case("red") && reason[e..s2].trim().is_empty() {
+                    return Some(reason[s..e2].to_string());
+                }
+            }
+        }
+        // `#631`: the word is all digits and a `#` comes right before it.
+        if word.chars().all(|c| c.is_ascii_digit()) && reason[..s].ends_with(ISSUE_MARK) {
+            return Some(reason[s - 1..e].to_string());
+        }
+    }
+    None
 }
 
 fn is_ident(s: &str) -> bool {

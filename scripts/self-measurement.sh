@@ -37,8 +37,8 @@
 #      is the one most likely to break silently, and breaking it deletes client value rather
 #      than noise.
 #
-# `--include-known-red` is kept for the next deliberately-red measurement; today there are no
-# #[ignore]d tests in the harness, so it adds nothing.
+# `--include-known-red` adds nothing today. A deliberately red measurement is never ignored
+# (#361, see CONTRIBUTING "Ignored tests"): it stays red until the fix lands.
 #
 # No network, no model calls, no scan of a real repo. Nothing here can cost money.
 
@@ -93,8 +93,8 @@ cargo test -p camerata-server --test w16_emit_only_rules_e2e
 
 if [ "$INCLUDE_KNOWN_RED" -eq 1 ]; then
   echo
-  echo "── KNOWN RED: deliberately-#[ignore]d measurements (failures ARE the data) ───"
-  echo "   (none exist today — C5 was fixed by W7 and its assertion runs by default)"
+  echo "── KNOWN RED: ignored parity tests (a red measurement is never ignored, #361) ──"
+  echo "   (none exist today: C5 was fixed by W7 and its assertion runs by default)"
   cargo test -p camerata-server --test self_measurement_parity_e2e -- --ignored || true
 fi
 
