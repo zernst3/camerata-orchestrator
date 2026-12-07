@@ -32,7 +32,7 @@ fn rate_style_lint_low(f: &mut Finding) {
     f.severity = "low".to_string();
     crate::severity_bounds::record_adjustment(
         f,
-        format!(
+        &format!(
             "severity lowered from {from} to low: a style linter's label is a strictness \
              preference, not a judgement about harm"
         ),

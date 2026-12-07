@@ -53,7 +53,7 @@ pub struct AppliedRule {
 fn applied_from_gate(
     set: Option<&camerata_rules::RuleSet>,
     spec: &str,
-    g: GateRule,
+    g: &GateRule,
 ) -> AppliedRule {
     let is_custom = g.id.starts_with("CUSTOM-");
     let corpus_rule = set.and_then(|s| s.get_by_id(&g.id));
@@ -157,7 +157,7 @@ pub async fn reconcile_repos(repos: &[String], token: &str) -> Vec<AppliedRule> 
             Err(_) => continue, // a repo we can't read is skipped, not fatal
         };
         for g in gate {
-            applied.push(applied_from_gate(set.as_ref(), spec, g));
+            applied.push(applied_from_gate(set.as_ref(), spec, &g));
         }
     }
     applied
@@ -208,7 +208,7 @@ pub async fn reconcile_repos_local(
             }
         }
         for g in gate {
-            applied.push(applied_from_gate(set.as_ref(), spec, g));
+            applied.push(applied_from_gate(set.as_ref(), spec, &g));
         }
     }
     applied

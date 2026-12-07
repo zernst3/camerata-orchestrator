@@ -1690,7 +1690,7 @@ impl ScanReport {
         self.tree = Some(crate::review_tree::build_tree(
             &mut self.findings,
             &mut self.discarded,
-            prev,
+            prev.as_ref(),
             &crate::review_tree::ToolMap::builtin(),
             &run_id,
         ));

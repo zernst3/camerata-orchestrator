@@ -610,7 +610,7 @@ fn bug7_head_row_earliest_appearance_wins_on_tie() {
         make("AI-SECOND", "medium", "second snippet"),
         make("AI-THIRD", "medium", "third snippet"),
     ];
-    let head = head_row(group);
+    let head = head_row(&group);
     assert_eq!(
         head.rule_id, "AI-FIRST",
         "earliest finding must head the group when adopted-flag and severity are equal"

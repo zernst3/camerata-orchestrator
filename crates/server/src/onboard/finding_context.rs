@@ -239,7 +239,7 @@ pub(crate) fn is_plain_relative_path(rel_path: &str) -> bool {
 }
 
 /// Why a git object read did not return a file.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GitReadError {
     /// The commit is not in this clone.
     CommitUnavailable,
