@@ -15,7 +15,7 @@ tests would not catch a real bug.
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
-| camerata-checks `model_calls` (model call sites, #458) | 2026-12-06 | 526 mutants: 286 caught, 111 missed, 0 timeouts, 129 unviable in the first run. After `model_calls/tests/mutation_kills.rs`, two `--iterate` reruns of the misses caught 102 of the 111. Final: 388 caught, 9 missed, 129 unviable; catch rate 97.7% (caught over caught and missed). The 9 are ledgered as equivalent below | cargo-mutants 27.1.0 on the call recognition and model id files (`ecma.rs`, `ecma_values.rs`, `python.rs`, `python_values.rs`, `resolve.rs`, `scoped.rs`), about 46 minutes, then 11 and 2 for the reruns. The SDK table is data and is not mutated; a test pins the one property of it a ledgered survivor relies on |
+| camerata-checks `model_calls` (model call sites, #458) | 2026-12-07 | Round 2 run over every file of the module: 774 mutants: 527 caught, 55 missed, 0 timeouts, 192 unviable in the first run. After `model_calls/tests/mutation_kills_round2.rs` and the new review tests, reruns of the misses caught 41 of the 55. Final: 568 caught, 14 missed, 192 unviable; catch rate 97.6% (caught over caught and missed). The 14 are ledgered as equivalent below. Round 1 (2026-12-06, six files): 526 mutants, final 388 caught, 9 missed, 129 unviable | cargo-mutants 27.1.0 on all eleven files, `mod.rs` and `table.rs` included, in two shards of about 41 and 34 minutes, then reruns of the misses of 8 and 9 minutes. In `table.rs` the rows are mutated too: each row fills its fields over `sdk(...)` defaults, so a mutant can delete a field, and a test reads every row by a call |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -82,8 +82,9 @@ CARGO_INCREMENTAL=1 cargo mutants -p camerata-checks --in-place \
 
 Since round 2 of its review the run covers every file of the module: `mod.rs` (which files are read,
 and what a stopped reader reports) and the functions in `table.rs` (`hints`, a prefilter, and
-`methods_named`) can drop a call too. cargo-mutants mutates function bodies only, so the table's
-rows, which are data, are not mutated.
+`methods_named`) can drop a call too. The table's rows are mutated as well: each row sets its
+fields over the defaults of `sdk(...)`, and cargo-mutants deletes one field at a time, so a row
+no call reads shows up as a survivor. `mutation_kills_round2.rs` reads each such row by a call.
 
 The new branch in the server that sets the `AI app` label (`detect_frameworks` and
 `detect_stack_with_ai_manifests` in `onboard/propose.rs`) is not mutated, since each mutant would
@@ -132,7 +133,8 @@ aliases, dict entries, class attributes and `os.environ`. They also pin the exac
 Writing them settled one behaviour: a chain of constants is named by the constant that holds the
 value in the code (`C0` in `const C1 = C0`), which is where a reader would change it.
 
-Nine survivors are equivalent and are ledgered here:
+Nine survivors of the first run are equivalent and are ledgered here; all nine survive the round 2
+run too:
 
 - `worth_parsing` returning `true`. It is a speed filter only: a file with none of the table's
   names has no import, client or call the extractor could match, so parsing it gives nothing.
@@ -152,3 +154,23 @@ Nine survivors are equivalent and are ledgered here:
   more, and every such path in the table has one known operation, so the shapes never disagree and
   never lack one. `every_method_path_the_shape_rule_can_match_has_one_known_operation` fails if a
   table change ever breaks that.
+
+Round 2 (2026-12-07) ran every file of the module, and new tests kill 41 of its 55 misses. In
+`review_values.rs`: the JavaScript write tracking (`++`, `delete`, a write to another key and a loop
+with no declaration). In `mutation_kills_round2.rs`: each Python member write on its own, an aliased
+import, a walrus in a lambda, a `global` in a nested function, the table rows no other test read
+(the Vercel factories and provider functions, the LangChain and LlamaIndex wrappers and Google's
+`GenerativeModel`), which rows cite a second page and the shape rule across the three Anthropic
+packages. Nine of the 14 left are the ledger above; five more are equivalent:
+
+- `at + 1` becoming `at * 1` in `option`, the start of the spread check after the matched key.
+  `members[at]` is the matched pair or shorthand, never a spread, so starting one member earlier
+  finds the same spreads.
+- Deleting the arm `"identifier" => Vec::new()` in Python `member_targets`. The default arm returns
+  the targets among an identifier's named children, and it has none.
+- Deleting `provider` from the `@anthropic-ai/bedrock-sdk` and `@anthropic-ai/vertex-sdk` rows.
+  Every client in those rows is hosted, so a call through one always takes the hosted reason, and a
+  call the shape rule finds takes the "made in another file" reason. The row's provider is never
+  read; it states the model maker for a reader.
+- `hints` returning `vec![""]`. Every file contains the empty string, so every file is parsed: the
+  same as `worth_parsing` returning `true` above, a speed filter only.
