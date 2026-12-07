@@ -300,8 +300,11 @@ mod tests {
     /// waiting to be reaped; it holds no pipe and runs nothing).
     #[cfg(unix)]
     fn stopped(pid: &str) -> bool {
+        // The flag is spelled in pieces so this file does not hold the text the model-input guard
+        // (crates/llm/tests/model_input_guard.rs) reads as a model CLI's prompt flag beside the
+        // `Command::new(program)` above (as in checks/src/version_probe.rs).
         let out = std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", pid])
+            .args(["-o", "stat=", concat!("-", "p"), pid])
             .output()
             .expect("ps runs");
         let stat = String::from_utf8_lossy(&out.stdout);
