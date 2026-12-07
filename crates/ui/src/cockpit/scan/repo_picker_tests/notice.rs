@@ -168,3 +168,39 @@ async fn cancel_on_resolve_changes_nothing() {
         "Cancel sent a save"
     );
 }
+
+const SWITCH: &str = "switch-project";
+
+/// The picker with a switchable open project: `switch-project` opens `proj-8`.
+#[component]
+fn SwitchHarness() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    let repo = use_signal(String::new);
+    let mut open = use_signal(|| "proj-7".to_string());
+    rsx! {
+        RepoPicker { repo, project: open() }
+        button { "data-control": SWITCH, onclick: move |_| open.set("proj-8".to_string()), "Switch" }
+        p { id: "rows", "rows=[{repo}]" }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_confirm_shown_before_a_project_switch_is_dropped() {
+    let server = confirm_server().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+    let mut ui = Mounted::mount_app(SwitchHarness);
+    pick_next(ROOT);
+    ui.click("browse-repo-folder");
+    ui.until("the confirm", |h| h.contains("Change for all"))
+        .await;
+
+    ui.click(SWITCH);
+    let html = ui
+        .until("the confirm dropped", |h| !h.contains("Change for all"))
+        .await;
+    assert!(html.contains("rows=[]"), "{html}");
+    // Nothing was sent for the new project: only the first, unconfirmed save exists.
+    assert_eq!(repo_path_posts(&server).await.len(), 1);
+}

@@ -48,9 +48,15 @@ fn known_repository() -> Fixture {
         .projects
         .create("Acme Portal", vec!["acme/widgets".to_string()])
         .unwrap();
-    state
-        .settings
-        .set_repo_path("acme/widgets", Some(clone.to_string_lossy().into_owned()));
+    state.settings.set_repo_path(
+        "acme/widgets",
+        Some(
+            std::fs::canonicalize(&clone)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    );
     Fixture {
         state,
         clone: std::fs::canonicalize(&clone).unwrap(),

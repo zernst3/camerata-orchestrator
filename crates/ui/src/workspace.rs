@@ -1091,6 +1091,7 @@ fn RepoCard(
                 div { class: "ws-repo-actions",
                     button {
                         class: "btn-edit-sm",
+                        "data-control": crate::cockpit::scan::repo_picker::mark::LINK_FOLDER,
                         disabled: linking(),
                         title: "Point this repo at an existing local clone (validates the clone's origin)",
                         onclick: {
@@ -1169,6 +1170,9 @@ fn RepoCard(
         }
     }
 }
+
+#[cfg(test)]
+mod link_confirm_tests;
 
 // ── GitPanel ──────────────────────────────────────────────────────────────────
 

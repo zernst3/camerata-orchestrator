@@ -706,6 +706,17 @@ pub(crate) async fn set_repo_path(
     State(state): State<AppState>,
     Json(req): Json<RepoPathReq>,
 ) -> Json<serde_json::Value> {
+    // #788: the pick is for the open project; an id naming any other project would hide that
+    // project from the confirm, so it is refused before anything is read or written.
+    if let Some(id) = req.project.as_deref() {
+        if state.projects.active().map(|p| p.id).as_deref() != Some(id) {
+            return Json(serde_json::json!({
+                "ok": false,
+                "code": "project_not_active",
+                "message": "That project is not the open one. Open it, then pick the folder again.",
+            }));
+        }
+    }
     // #788: never a folder inside a repository, never a silent change another project sees.
     if let Some(refusal) = crate::repo_path_rule::check_save(
         &state,
@@ -2097,6 +2108,13 @@ pub(crate) async fn onboard_greenfield(
         );
     }
     let dest = std::path::PathBuf::from(&path_str);
+
+    // #788: a saved folder never changes silently. The name is free text; one that already has a
+    // saved folder, or that another project lists, would re-point that repository for every
+    // project. Refuse before anything is written (fail closed).
+    if let Some(message) = crate::repo_path_rule::greenfield_name_in_use(&state, &name) {
+        return Json(serde_json::json!({ "ok": false, "message": message }));
+    }
 
     // Resolve the repo-local rules (drop cross-repo / process: they're project-level,
     // not written into any single repo's files). Clone the vecs so they are 'static

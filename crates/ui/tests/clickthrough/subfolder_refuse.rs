@@ -89,8 +89,10 @@ fn a_subfolder_is_refused_with_a_notice_and_use_instead_picks_the_repository_roo
         "document.querySelector('.repo-path-notice') === null",
     );
     assert_eq!(
-        Path::new(&saved_folder(&stack)).canonicalize().ok(),
-        Some(root),
+        Path::new(&saved_folder(&stack))
+            .canonicalize()
+            .expect("the saved folder is on disk"),
+        root,
         "the root, not the subfolder, is the saved folder"
     );
     stack.assert_no_model_calls();
@@ -208,8 +210,10 @@ fn the_readiness_gate_asks_before_it_links_a_clone_another_project_uses() {
         "document.querySelector('.readiness-modal') === null",
     );
     assert_eq!(
-        Path::new(&saved_setting(&stack)).canonicalize().ok(),
-        moved.canonicalize().ok(),
+        Path::new(&saved_setting(&stack))
+            .canonicalize()
+            .expect("the saved folder is on disk"),
+        moved.canonicalize().expect("the moved clone is on disk"),
         "Change for all saved the clone picked"
     );
     stack.assert_no_model_calls();

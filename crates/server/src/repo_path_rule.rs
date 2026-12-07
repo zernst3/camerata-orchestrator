@@ -196,6 +196,27 @@ pub async fn projects_affected(
         .collect()
 }
 
+/// Whether a new (greenfield) repository named `name` would take over a name already in use: one
+/// with a saved local folder, or one another project than the active one lists. `Some(message)`
+/// is the plain refusal; nothing may be written. The scaffold never re-points a saved folder.
+pub fn greenfield_name_in_use(state: &AppState, name: &str) -> Option<String> {
+    let name = name.trim();
+    let active = state.projects.active().map(|p| p.id);
+    let listed = state.projects.list().into_iter().any(|p| {
+        Some(&p.id) != active.as_ref()
+            && p.repos
+                .iter()
+                .chain(p.onboarded.iter())
+                .any(|r| r.trim().eq_ignore_ascii_case(name))
+    });
+    if state.settings.repo_path(name).is_some() || listed {
+        return Some(format!(
+            "A repository named {name} is already in use. Choose another name for the new repo."
+        ));
+    }
+    None
+}
+
 /// The confirm text, in the PO's words.
 pub fn change_notice(repo: &str, projects: &[String]) -> String {
     format!(

@@ -131,3 +131,86 @@ async fn a_folder_whose_git_is_a_file_is_its_own_root() {
     assert_eq!(body["repo"], "acme/gauges", "{body}");
     assert_eq!(enclosing_root_blocking(&module), Ok(None));
 }
+
+// ── Round 3: the greenfield name, and the project the pick names ───────────────────────────────
+
+/// A greenfield scaffold of `name` at `dest`.
+async fn greenfield(fx: &Fixture, name: &str, dest: &Path) -> Value {
+    let (status, body) = post(
+        &fx.state,
+        "/api/onboard/greenfield",
+        json!({ "name": name, "path": dest.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_greenfield_name_with_a_saved_folder_is_refused_before_anything_is_written() {
+    let fx = known_repository();
+    let before = saved(&fx);
+    let dest = fx.root.path().join("new-widgets");
+    let body = greenfield(&fx, "acme/widgets", &dest).await;
+    assert_eq!(body["ok"], false, "{body}");
+    assert_eq!(
+        body["message"],
+        "A repository named acme/widgets is already in use. Choose another name for the new repo.",
+        "{body}"
+    );
+    assert!(!dest.exists(), "the scaffold wrote to disk");
+    assert_eq!(saved(&fx), before, "the saved folder changed");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_greenfield_name_another_project_lists_is_refused_and_a_fresh_name_is_not() {
+    let fx = known_repository();
+    // A project lists `acme/gauges` (nothing saved for it); the open project is another one.
+    fx.state
+        .projects
+        .create("Acme Gauges", vec!["acme/gauges".to_string()])
+        .unwrap();
+    fx.state
+        .projects
+        .create("Third Project", vec!["acme/third".to_string()])
+        .unwrap();
+    let dest = fx.root.path().join("new-gauges");
+    let body = greenfield(&fx, "Acme/Gauges", &dest).await;
+    assert_eq!(body["ok"], false, "{body}");
+    assert!(!dest.exists(), "the scaffold wrote to disk");
+    assert_eq!(fx.state.settings.repo_path("Acme/Gauges"), None);
+
+    // A name nobody uses scaffolds as before.
+    let fresh = fx.root.path().join("brand-new");
+    let body = greenfield(&fx, "brand-new", &fresh).await;
+    assert_eq!(body["ok"], true, "{body}");
+    assert!(fresh.join(".git").exists());
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_save_naming_a_project_that_is_not_the_open_one_is_refused() {
+    let fx = known_repository();
+    // The open project is the newest one; the request names the other, which would hide it.
+    fx.state
+        .projects
+        .create(
+            "Example Client Ltd Portal",
+            vec!["acme/widgets".to_string()],
+        )
+        .unwrap();
+    let before = saved(&fx);
+    let other = fx.root.path().join("elsewhere/acme-widgets");
+    repo_at(&other, "https://github.com/acme/widgets");
+    let (_, body) = post(
+        &fx.state,
+        "/api/repo-path",
+        json!({ "repo": "acme/widgets", "path": other.to_string_lossy(), "project": fx.project }),
+    )
+    .await;
+    assert_eq!(body["ok"], false, "{body}");
+    assert_eq!(body["code"], "project_not_active", "{body}");
+    assert_eq!(saved(&fx), before, "a refused save changed the folder");
+}

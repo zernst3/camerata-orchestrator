@@ -342,6 +342,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
    picker with the reason. While a pick is being checked and saved its buttons are off, so a double
    click saves once.
+   Starting a new repository from scratch never takes over a name already in use: if the name
+   already has a saved folder, or another project has a repository with that name, Camerata refuses
+   it before anything is created and asks for another name.
 
    **Already-onboarded guard:** if the operator points at a repo this project has already onboarded, Camerata
    **refuses with an error** rather than silently re-running. Onboarding is a one-time act per repo;

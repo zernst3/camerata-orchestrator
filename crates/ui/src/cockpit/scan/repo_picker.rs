@@ -25,6 +25,8 @@ pub(crate) mod mark {
     pub const RESOLVE: &str = "resolve-repo-folder";
     /// **Select existing clone…** in the readiness gate's modal.
     pub const SELECT_EXISTING: &str = "select-existing-clone";
+    /// **Link to this folder…** on a Workspace repo card.
+    pub const LINK_FOLDER: &str = "link-repo-folder";
 }
 
 /// What the server said about a picked folder it would not take as it is.
@@ -264,6 +266,12 @@ pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>, project: Option<Strin
     let mut busy = use_signal(|| false);
     // The open project as a copyable handle, so every button's handler can read it.
     let project = use_memo(use_reactive((&project,), |(project,)| project));
+    // A confirm shown for one project is never sent for another: switching the open project
+    // drops any notice (it would otherwise be re-sent with the new project's id).
+    use_effect(move || {
+        let _open = project();
+        notice.set(None);
+    });
     let mut adopt = move |folder: String, confirm: bool| {
         if *busy.peek() {
             return;
