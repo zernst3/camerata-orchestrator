@@ -2475,7 +2475,8 @@ pub async fn audit_repos_with_llm_controlled(
     }
     // Provenance (P1): stamp the start time now, before any I/O, so `finished_at -
     // started_at` reflects the whole run including the git-ref capture below.
-    let started_at = chrono::Utc::now().to_rfc3339();
+    // Read through the run clock (#780), so a test can fix it.
+    let started_at = crate::run_clock::now().to_rfc3339();
     // Fingerprint the rule selection so a change to it invalidates the incremental cache
     // (carried findings must always reflect the CURRENT rules). A prior manifest is only usable
     // if its rule fingerprint matches. Also stamped onto the report's provenance below (P1) so
@@ -4355,7 +4356,7 @@ pub async fn audit_repos_with_llm_controlled(
             .then(|| crate::pinned_tools::pins::OSV_SCANNER_VERSION.to_string()),
         vulnerability_data: None,
         started_at,
-        finished_at: chrono::Utc::now().to_rfc3339(),
+        finished_at: crate::run_clock::now().to_rfc3339(),
         // Filled by [`audit_repos`], the one place that builds a real CLI `Llm`; an injected
         // [`crate::llm::LlmPort`] has no Claude Code sessions to report.
         model_sessions: Vec::new(),

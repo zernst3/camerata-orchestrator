@@ -130,6 +130,7 @@ pub mod review_tree;
 pub mod review_view;
 pub mod routine;
 pub mod run;
+pub mod run_clock;
 pub mod run_health;
 pub mod run_import;
 pub mod run_plan;
