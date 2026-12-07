@@ -80,7 +80,9 @@ fn title_of(f: &Finding) -> String {
 /// either run that is in no pair is listed, in the order the run gives it.
 pub fn diff_runs(a: &[Finding], b: &[Finding]) -> RunDiff {
     let matched = crate::review_tree::match_runs(a, b);
-    // The same keys `match_runs` gives each row: they depend only on the rows, not their order.
+    // The same keys `match_runs` gives each row: it computes them with this function on the rows
+    // in the order given, before it sorts them. Rows that tie on everything a key reads get
+    // their ordinals by that order, so both calls must see the rows in the same order.
     let keys_a = crate::inspections::site_keys_of(a);
     let keys_b = crate::inspections::site_keys_of(b);
     let row_of_b: HashMap<&str, usize> = keys_b

@@ -3757,7 +3757,8 @@ from the fingerprint count, because the model quoted the same defect on a
 nearby line with a different snippet. This pairing (`repeatability::pair_runs`)
 is the one rule for "the same problem in two runs": the review tree's moved
 sites (`review_tree::match_runs`) and the agent finder's `--compare-with` note
-are built on it, so no two comparisons of the same pair of runs disagree. The `convention` tier holds the convention-observed,
+are built on it, so no two comparisons of the same pair of runs disagree.
+The `convention` tier holds the convention-observed,
 no-convention and not-assessed rows: they carry no calibration confidence but
 cite model-chosen evidence, so they are not part of the control. The
 `deterministic` tier is the control: the content-rule floor plus the native
@@ -5296,8 +5297,10 @@ never silent (`crates/cli/src/inspect_cmd/finder.rs`, `agent_finder/run_diff.rs`
 
 The note does not match problems itself: `run_diff::diff_runs` takes its pairs from the shared
 pairing, `review_tree::match_runs` (the same fingerprint of rule and quoted code at any distance,
-else the same rule within `repeatability::RUN_MATCH_WINDOW` lines; see "Repeatability: measuring run-to-run drift"), and
-only words them. Each pair counts as in both runs and is listed as rated differently when its
+else the same rule within `repeatability::RUN_MATCH_WINDOW` lines; see "Repeatability: measuring
+run-to-run drift"), and only words them. Because the fingerprint pairs at any distance, two
+different problems under one rule in one file that quote the same short code (a bare brace) are
+one problem to the note, as they are to the review tree and to `camerata repeatability`. Each pair counts as in both runs and is listed as rated differently when its
 severities differ; every row in no pair is listed under the run that has it. Before #534 the note
 had its own matcher (3 lines, or the same quote of 8 or more characters), so it could disagree
 with the review tree about the same two runs.
