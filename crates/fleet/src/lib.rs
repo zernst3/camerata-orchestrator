@@ -1325,14 +1325,14 @@ mod tests {
             role: "Implementer".to_string(),
             kind: "Backend".to_string(),
         };
-        let cloned = e.clone();
+        let cloned = e;
         let _ = format!("{cloned:?}");
 
         let e2 = BuildEvent::Done {
             compiled: true,
             tests_passed: false,
         };
-        let _ = format!("{:?}", e2.clone());
+        let _ = format!("{:?}", e2);
 
         let e3 = BuildEvent::StageFinished {
             index: 1,
@@ -1341,13 +1341,13 @@ mod tests {
             bounced: false,
             session_id: "abc-123".to_string(),
         };
-        let _ = format!("{:?}", e3.clone());
+        let _ = format!("{:?}", e3);
 
         let e4 = BuildEvent::Scaffolding;
-        let _ = format!("{:?}", e4.clone());
+        let _ = format!("{:?}", e4);
 
         let e5 = BuildEvent::Verifying;
-        let _ = format!("{:?}", e5.clone());
+        let _ = format!("{:?}", e5);
 
         let e6 = BuildEvent::AgentTier {
             index: 0,
@@ -1355,7 +1355,7 @@ mod tests {
             model: "claude-opus-5".to_string(),
             is_lead: true,
         };
-        let _ = format!("{:?}", e6.clone());
+        let _ = format!("{:?}", e6);
 
         let e7 = BuildEvent::Layer2Result {
             index: 1,
@@ -1363,13 +1363,13 @@ mod tests {
             passed: false,
             violated_rules: vec!["RUST-FMT".to_string()],
         };
-        let _ = format!("{:?}", e7.clone());
+        let _ = format!("{:?}", e7);
 
         let e8 = BuildEvent::ReviseIteration {
             index: 1,
             violated_rules: vec!["RUST-FMT".to_string()],
         };
-        let _ = format!("{:?}", e8.clone());
+        let _ = format!("{:?}", e8);
     }
 
     #[test]
@@ -1384,7 +1384,7 @@ mod tests {
             produced_path: PathBuf::from("/tmp/foo/src/lib.rs"),
             produced_bytes: 42,
         };
-        let cloned = o.clone();
+        let cloned = o;
         assert_eq!(cloned.produced_bytes, 42);
         assert!(cloned.compiled);
         let _ = format!("{cloned:?}");
