@@ -34,7 +34,10 @@ fn workspace_sources() -> Vec<(PathBuf, String)> {
     }
     let root = workspace_root();
     let mut files = Vec::new();
-    for krate in std::fs::read_dir(root.join("crates")).expect("crates").flatten() {
+    for krate in std::fs::read_dir(root.join("crates"))
+        .expect("crates")
+        .flatten()
+    {
         walk(&krate.path().join("src"), &mut files);
         walk(&krate.path().join("tests"), &mut files);
     }
@@ -65,11 +68,10 @@ fn forbidden_names(key: LimitKey) -> Vec<String> {
 /// Whether `text` declares a constant or static called `name`.
 fn declares(text: &str, name: &str) -> bool {
     ["const ", "static "].iter().any(|kw| {
-        text.match_indices(&format!("{kw}{name}"))
-            .any(|(at, m)| {
-                let after = &text[at + m.len()..];
-                after.starts_with(':') || after.starts_with(' ')
-            })
+        text.match_indices(&format!("{kw}{name}")).any(|(at, m)| {
+            let after = &text[at + m.len()..];
+            after.starts_with(':') || after.starts_with(' ')
+        })
     })
 }
 
@@ -102,9 +104,15 @@ fn no_crate_declares_a_constant_for_a_registered_limit() {
 #[test]
 fn the_scan_sees_a_constant_declared_for_a_limit() {
     // The guard's own check, on text it must catch and text it must not.
-    assert!(declares("pub const MAX_ITERATIONS: usize = 40;", "MAX_ITERATIONS"));
+    assert!(declares(
+        "pub const MAX_ITERATIONS: usize = 40;",
+        "MAX_ITERATIONS"
+    ));
     assert!(declares("static AGENTS_AT_ONCE: u8 = 3;", "AGENTS_AT_ONCE"));
-    assert!(!declares("pub const MAX_ITERATIONS_SEEN: usize = 1;", "MAX_ITERATIONS"));
+    assert!(!declares(
+        "pub const MAX_ITERATIONS_SEEN: usize = 1;",
+        "MAX_ITERATIONS"
+    ));
     assert!(!declares("let n = MAX_ITERATIONS;", "MAX_ITERATIONS"));
 }
 

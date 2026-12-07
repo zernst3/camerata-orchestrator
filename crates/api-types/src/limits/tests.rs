@@ -11,7 +11,11 @@ fn every_limit_has_a_name_help_a_unit_and_bounds_that_hold_its_default() {
         let s = key.spec();
         assert_eq!(s.key, key);
         assert!(!s.label.trim().is_empty(), "{key:?} has no name");
-        assert!(s.help.ends_with('.'), "{key:?} help is not one sentence: {}", s.help);
+        assert!(
+            s.help.ends_with('.'),
+            "{key:?} help is not one sentence: {}",
+            s.help
+        );
         assert!(!s.unit.trim().is_empty(), "{key:?} has no unit");
         assert!(s.min >= 1, "{key:?} allows zero");
         assert!(s.min <= s.max, "{key:?} bounds are reversed");
@@ -167,7 +171,8 @@ fn an_unreadable_saved_value_is_refused_by_name() {
         let err = saved.resolve().unwrap_err();
         assert_eq!(err.setting, "Review rounds");
         assert!(
-            err.sentence.contains(&format!("is {shows}, which is not a whole number")),
+            err.sentence
+                .contains(&format!("is {shows}, which is not a whole number")),
             "{}",
             err.sentence
         );
@@ -192,13 +197,19 @@ fn an_unknown_key_or_effort_is_refused_by_name() {
         .starts_with("The saved \"agent_count\" setting is not a limit"));
 
     let mut saved = SavedLimits::default();
-    saved.stage_effort.insert("scan_pass".into(), json!("extreme"));
+    saved
+        .stage_effort
+        .insert("scan_pass".into(), json!("extreme"));
     let err = saved.resolve().unwrap_err();
     assert_eq!(err.setting, "Scan passes effort");
-    assert!(err.sentence.contains("not one of low, medium, high, xhigh, max"));
+    assert!(err
+        .sentence
+        .contains("not one of low, medium, high, xhigh, max"));
 
-    let mut saved = SavedLimits::default();
-    saved.automatic_effort = Some(json!("yes"));
+    let saved = SavedLimits {
+        automatic_effort: Some(json!("yes")),
+        ..SavedLimits::default()
+    };
     assert_eq!(saved.resolve().unwrap_err().setting, "Automatic effort");
 }
 

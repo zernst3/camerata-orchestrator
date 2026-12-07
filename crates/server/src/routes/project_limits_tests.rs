@@ -142,10 +142,7 @@ async fn an_out_of_range_save_is_refused_by_name_and_nothing_is_saved() {
             .starts_with("The saved Agents at once setting is 0"),
         "{body}"
     );
-    assert_eq!(
-        state.projects.get(&id).unwrap().limits,
-        Default::default()
-    );
+    assert_eq!(state.projects.get(&id).unwrap().limits, Default::default());
 }
 
 #[tokio::test]
@@ -167,7 +164,10 @@ async fn an_unreadable_saved_value_shows_its_sentence_and_refuses_a_run_start() 
     let (status, view) = call(&app, "GET", &format!("/api/projects/{id}/limits"), None).await;
     assert_eq!(status, StatusCode::OK);
     let refused = view["refused"].as_str().unwrap();
-    assert!(refused.starts_with("The saved Agents at once setting is \"three\""), "{refused}");
+    assert!(
+        refused.starts_with("The saved Agents at once setting is \"three\""),
+        "{refused}"
+    );
     // The run start refuses with the same sentence, and never falls back to the default.
     let (status, body) = call(&app, "POST", "/api/stories/S-1/run", None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -198,7 +198,11 @@ async fn a_run_started_after_the_change_sees_two_slots_used() {
          project. Wait for one to finish, or raise Agents at once in Settings, This project, \
          Limits."
     );
-    assert_eq!(state.runs.snapshot_active().len(), 2, "no third run started");
+    assert_eq!(
+        state.runs.snapshot_active().len(),
+        2,
+        "no third run started"
+    );
 
     // At the default (3) the same start is past the limits check: whatever stops it next is
     // not the limit.
@@ -240,9 +244,17 @@ fn a_change_saved_mid_run_applies_from_the_next_run_start() {
     state.projects.update(&id, |p| {
         p.limits = save_limits_req(LimitKey::AgentTurns, 5).to_saved();
     });
-    assert_eq!(at_start.agent_turns(), 40, "the running run keeps its turns");
+    assert_eq!(
+        at_start.agent_turns(),
+        40,
+        "the running run keeps its turns"
+    );
     let next_start = state.projects.get(&id).unwrap().limits().unwrap();
-    assert_eq!(next_start.agent_turns(), 5, "the next run start reads the change");
+    assert_eq!(
+        next_start.agent_turns(),
+        5,
+        "the next run start reads the change"
+    );
 }
 
 fn save_limits_req(key: LimitKey, value: u64) -> SaveLimitsReq {

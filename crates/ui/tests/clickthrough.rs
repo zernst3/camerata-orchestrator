@@ -37,6 +37,10 @@ mod full_app;
 #[path = "clickthrough/story_extension.rs"]
 mod story_extension;
 
+/// #673: Settings, This project, Limits: change a limit, save, reload, see it kept.
+#[path = "clickthrough/limits_settings.rs"]
+mod limits_settings;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

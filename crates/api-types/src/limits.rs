@@ -504,10 +504,7 @@ fn effort_value(setting: &str, raw: &Value) -> Result<&'static str, LimitError> 
         .ok_or_else(|| {
             LimitError::new(
                 setting,
-                format_args!(
-                    "is {raw}, which is not one of {}",
-                    EFFORT_LEVELS.join(", ")
-                ),
+                format_args!("is {raw}, which is not one of {}", EFFORT_LEVELS.join(", ")),
             )
         })
 }
@@ -548,10 +545,7 @@ impl SavedLimits {
                 None => LimitError::new(spec.label, "is blank, and it needs a number"),
                 Some(n) => LimitError::new(
                     spec.label,
-                    format_args!(
-                        "is {n}, which is outside {} to {}",
-                        spec.min, spec.max
-                    ),
+                    format_args!("is {n}, which is outside {} to {}", spec.min, spec.max),
                 ),
             })?;
             limits.run.insert(key, checked);
@@ -579,7 +573,9 @@ impl SavedLimits {
                 )
             })?;
             let label = format!("{} effort", stage.label());
-            limits.stage_effort.insert(stage, effort_value(&label, raw)?);
+            limits
+                .stage_effort
+                .insert(stage, effort_value(&label, raw)?);
         }
         Ok(limits)
     }

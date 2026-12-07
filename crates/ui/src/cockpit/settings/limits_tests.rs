@@ -57,7 +57,8 @@ fn a_number_past_the_bounds_names_them() {
 #[test]
 fn a_blank_budget_is_no_budget() {
     let mut d = draft();
-    d.typed.insert(LimitKey::EngagementBudgetDollars, "  ".into());
+    d.typed
+        .insert(LimitKey::EngagementBudgetDollars, "  ".into());
     assert_eq!(d.row_error(LimitKey::EngagementBudgetDollars), None);
     assert_eq!(
         d.request().unwrap().run[&LimitKey::EngagementBudgetDollars],

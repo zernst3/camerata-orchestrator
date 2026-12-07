@@ -102,8 +102,7 @@ impl Mounted {
     }
 
     fn fire(&self, event: &str, id: ElementId, data: Box<dyn std::any::Any>) {
-        let data: Rc<dyn std::any::Any> =
-            Rc::new(dioxus::html::PlatformEventData::new(data));
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
         self.vdom
             .runtime()
             .handle_event(event, dioxus::dioxus_core::Event::new(data, true), id);
@@ -264,7 +263,11 @@ async fn the_run_limits_panel_lists_every_limit_with_its_default_and_help() {
     for key in LimitKey::ALL {
         let spec = key.spec();
         assert!(html.contains(spec.label), "row {}", spec.label);
-        assert!(html.contains(&spec.default_text()), "{}", spec.default_text());
+        assert!(
+            html.contains(&spec.default_text()),
+            "{}",
+            spec.default_text()
+        );
     }
     assert!(html.contains("Default: 3"));
     assert!(html.contains(LimitKey::AgentsAtOnce.spec().help));
@@ -287,7 +290,10 @@ async fn changing_agents_at_once_to_two_and_saving_sends_it_and_says_when_it_app
     let sent = posts(&held);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["run"]["agents_at_once"], 2);
-    assert_eq!(sent[0]["run"]["review_rounds"], 3, "the other limits are sent as they are");
+    assert_eq!(
+        sent[0]["run"]["review_rounds"], 3,
+        "the other limits are sent as they are"
+    );
     assert_eq!(m.toasts().last().map(String::as_str), Some(SAVED_MESSAGE));
     assert!(m.html().contains("value=\"2\""), "the field keeps 2");
 }
@@ -341,7 +347,10 @@ async fn reset_asks_first_then_requests_every_default() {
         sent[0],
         serde_json::to_value(SaveLimitsReq::defaults()).unwrap()
     );
-    assert!(m.html().contains("value=\"3\""), "the fields show the defaults again");
+    assert!(
+        m.html().contains("value=\"3\""),
+        "the fields show the defaults again"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -352,13 +361,19 @@ async fn turning_automatic_effort_off_shows_a_picker_per_tier() {
     let html = m.html();
     assert!(html.contains("Automatic effort"));
     assert!(html.contains("Inspection stage effort"));
-    assert!(!html.contains("limits-tier-opus"), "no per-tier picker while automatic");
+    assert!(
+        !html.contains("limits-tier-opus"),
+        "no per-tier picker while automatic"
+    );
     assert!(!html.contains("Agents at once"), "one panel at a time");
 
     m.change("limits-automatic-effort", "false").await;
     let html = m.html();
     for tier in ["haiku", "sonnet", "opus", "fable"] {
-        assert!(html.contains(&format!("limits-tier-{tier}")), "{tier} picker");
+        assert!(
+            html.contains(&format!("limits-tier-{tier}")),
+            "{tier} picker"
+        );
     }
     m.change("limits-tier-opus", "max").await;
     m.change("limits-stage-scan_pass", "medium").await;
@@ -369,7 +384,10 @@ async fn turning_automatic_effort_off_shows_a_picker_per_tier() {
     assert_eq!(sent["automatic_effort"], false);
     assert_eq!(sent["tier_effort"]["opus"], "max");
     assert_eq!(sent["stage_effort"]["scan_pass"], "medium");
-    assert_eq!(sent["stage_effort"]["fix_generation"], "low", "today's stage effort");
+    assert_eq!(
+        sent["stage_effort"]["fix_generation"], "low",
+        "today's stage effort"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

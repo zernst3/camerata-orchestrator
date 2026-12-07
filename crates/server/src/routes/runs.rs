@@ -898,29 +898,29 @@ pub(crate) async fn start_governed_run(
                         ) {
                             Err(why) => state.runs.fail_with_reason(&rid, why.sentence),
                             Ok(live_controls) => {
-                            let handle = tokio::spawn(async move {
-                                live_fleet::execute_live_run_tiered(
-                                    store,
-                                    rid,
-                                    title,
-                                    desc,
-                                    map,
-                                    max_iterations,
-                                    skip_layer2,
-                                    vision_enabled,
-                                    live_registry,
-                                    live_policy,
-                                    live_creds,
-                                    live_limiter,
-                                    live_backend,
-                                    live_controls,
-                                )
-                                .await;
-                                runs_for_clear.clear_abort(&rid_for_clear);
-                            });
-                            state
-                                .runs
-                                .register_abort(&rid_register, handle.abort_handle());
+                                let handle = tokio::spawn(async move {
+                                    live_fleet::execute_live_run_tiered(
+                                        store,
+                                        rid,
+                                        title,
+                                        desc,
+                                        map,
+                                        max_iterations,
+                                        skip_layer2,
+                                        vision_enabled,
+                                        live_registry,
+                                        live_policy,
+                                        live_creds,
+                                        live_limiter,
+                                        live_backend,
+                                        live_controls,
+                                    )
+                                    .await;
+                                    runs_for_clear.clear_abort(&rid_for_clear);
+                                });
+                                state
+                                    .runs
+                                    .register_abort(&rid_register, handle.abort_handle());
                             }
                         }
                     }

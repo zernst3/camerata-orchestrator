@@ -4203,8 +4203,64 @@ models are refused before anything is read."; off reads "Not a client engagement
 development. Any backend and model may run, and so may the repository's own tooling."; with it on, a
 second checkbox **Run client tooling** opts in to steps that build or run the repository's own code),
 **Loop guard** (§6), **Suggested model levels**, **Fleet model bands**, **Helper-agent models**,
-**L3 AI code review**, **Stall thresholds**, **Commit / PR gate** (next), **Soft context** (product
-brief, operating principles, work hierarchy, project memory).
+**L3 AI code review**, **Stall thresholds**, **Limits** (next), **Commit / PR gate**, **Soft context**
+(product brief, operating principles, work hierarchy, project memory).
+
+#### Limits
+
+Every number the console uses as a limit has a default and is set here, per project. Four buttons
+sit under the **Limits** heading: **Run limits** (selected first), **Effort**, **Context per role**
+and **Review table**. One panel shows at a time; the selected button has the accent underline.
+
+**Run limits** lists one row per limit: its name, a number field, what the number counts, "Default:
+N" and one sentence of help. A zero or anything that is not a whole number shows "Type a whole
+number above 0." under the row and **Save limits** stays off until it is fixed; a number past the
+limit's bounds shows "Type a whole number from 1 to N." The two budgets may be left blank, which
+means no budget.
+
+| Limit | Default | What it bounds |
+|---|---|---|
+| Agents at once | 3 | The most agents that run at the same time. A run start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."). A run waiting on you does not count. |
+| Compiling agents | 3 | The most agents that build or run tests at the same time. |
+| Review rounds | 3 | The review rounds a piece of work gets before it comes to you. |
+| Messages per agent | 10 | The most messages one agent may send to other agents in a run. |
+| Open questions | 1 | The most questions one agent may have waiting on you at once. |
+| Agent turns | 40 | The most model turns one agent on the API takes before it stops and reports what it has. |
+| CLI turns | 40 | The most turns one agent on the Claude CLI takes. |
+| CLI time | 60 minutes | The longest one agent on the Claude CLI may run. |
+| CLI daily tokens | 5,000,000 | The most tokens the Claude CLI may use on this project in one day. |
+| Escalation steps | 2 | How many times work may move to a stronger model before it comes to you. |
+| Engagement budget | not set | The most the whole engagement may spend on model calls. |
+| Per-unit budget | not set | The most one development run may spend on model calls, in whole US dollars. A client engagement needs it set. It is the same setting as the development run spend limit. |
+| Container timeout | 120 minutes | The longest a cloud container may run one piece of work. |
+| Work in progress | 5 | The most pieces of work started and not yet finished at once. |
+| Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
+
+Agents at once, Agent turns and Per-unit budget are read by the runs Camerata starts today. The
+others are saved now and read by the console stories that use them as each one lands.
+
+**Save limits** saves the whole set and shows "Limits saved. They apply from the next run start." A
+run that is going keeps the limits it started with; the next run start reads the change. If the
+save fails the toast reads "Could not save limits." and what you typed stays. **Reset to defaults**
+asks "Reset all limits on this project to their defaults?" with **Cancel** and **Reset**.
+
+**Effort** holds the check box **Automatic effort** (on by default: Camerata picks each agent's
+effort). Turn it off and one select per model tier appears (Haiku, Sonnet, Opus, Fable; each
+defaults to high). Below, **Inspection stage effort** lists each inspection stage with the effort it
+asks for: scan passes high, fix writing low, and alternatives, detail writing, calibration, group
+review and rule fit medium. It never changes on its own.
+
+**Context per role** and **Review table** are filled by their own stories; for now each says it is
+not set here yet.
+
+If the limits cannot be loaded the section reads "Could not load limits." with **Try again**. With
+no project open it reads "Create or select a project to set limits." If a saved limit cannot be
+read (edited by hand, or out of its bounds), the section shows the sentence naming it, for example
+"The saved Agents at once setting is 0, which is outside 1 to 32. Nothing was started. Set it again
+in Settings, This project, Limits.", and no run starts until the limits are saved again. Camerata
+never falls back to a default on its own.
+
+Limits are not part of a project export: an imported project starts at the defaults.
 
 #### Commit / PR gate (the VCS gate)
 
