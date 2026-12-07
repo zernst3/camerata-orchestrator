@@ -284,7 +284,7 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                         "This scan was not saved, so there is no run to make a bundle from."
                     },
                     onclick: {
-                        let run_id = run_id.clone();
+                        let run_id = run_id;
                         move |_| {
                             if let Some(id) = run_id.clone() {
                                 spawn(async move {
@@ -312,7 +312,7 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                     },
                     None => rsx! {},
                 }
-                if let Some(plan) = plan.clone() {
+                if let Some(plan) = plan {
                     div { class: "scan-resume-plan",
                         pre { class: "scan-resume-plan-text", "{plan.text}" }
                         if let Some(why) = plan.refusal.clone() {
@@ -990,7 +990,7 @@ pub(in crate::cockpit) fn NoConventionPanel(
                                                     select {
                                                         class: "adopt-pick",
                                                         "data-control": super::queue_table::CTRL_ACCEPT,
-                                                        value: chosen.clone().unwrap_or_default(),
+                                                        value: chosen.unwrap_or_default(),
                                                         onchange: {
                                                             let (repo, rule) = (repo_for_ruling.clone(), rule_for_ruling.clone());
                                                             move |e| {
@@ -1016,7 +1016,7 @@ pub(in crate::cockpit) fn NoConventionPanel(
                                                         class: "btn-ghost rule-hub-leave",
                                                         "data-control": super::queue_table::CTRL_LEAVE,
                                                         onclick: {
-                                                            let (repo, rule) = (repo_for_ruling.clone(), rule_for_ruling.clone());
+                                                            let (repo, rule) = (repo_for_ruling, rule_for_ruling);
                                                             move |_| on_ruling.call((repo.clone(), rule.clone(), super::queue_table::RulingAction::Leave))
                                                         },
                                                         "{camerata_ui_core::convention_view::LEAVE_LABEL}"

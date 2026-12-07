@@ -362,7 +362,7 @@ mod tests {
     #[component]
     fn GuardedCockpit(props: Harness) -> Element {
         rsx! {
-            BuildGuard { ui_build: props.ui_build.clone(),
+            BuildGuard { ui_build: props.ui_build,
                 div { class: "the-cockpit", "COCKPIT-RENDERED" }
             }
         }
@@ -475,7 +475,7 @@ mod tests {
     fn LateGuardedCockpit(props: LateHarness) -> Element {
         rsx! {
             BuildGuard {
-                ui_build: props.ui_build.clone(),
+                ui_build: props.ui_build,
                 wait: Duration::from_millis(200),
                 div { class: "the-cockpit", "COCKPIT-RENDERED" }
             }
@@ -579,7 +579,7 @@ mod tests {
     #[component]
     fn FolderGuardedCockpit(props: FolderHarness) -> Element {
         rsx! {
-            BuildGuard { ui_build: Some(UI_COMMIT.to_string()), folders: props.folders.clone(),
+            BuildGuard { ui_build: Some(UI_COMMIT.to_string()), folders: props.folders,
                 div { class: "the-cockpit", "COCKPIT-RENDERED" }
             }
         }

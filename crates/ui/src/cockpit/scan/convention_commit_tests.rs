@@ -134,7 +134,7 @@ fn req_pass2_14_the_dialog_commit_button_is_shut_for_every_wrong_destination() {
         );
     }
 
-    let html = render_dialog(plan.clone(), "acme/payments-api", false);
+    let html = render_dialog(plan, "acme/payments-api", false);
     let button = commit_button(&html);
     assert!(
         !button.contains("disabled"),

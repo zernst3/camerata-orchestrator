@@ -161,7 +161,7 @@ pub(crate) fn ReviewShellHost(
     });
 
     let load = use_callback({
-        let api = api.clone();
+        let api = api;
         move |()| {
             let api = api.clone();
             spawn(async move {

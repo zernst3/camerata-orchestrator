@@ -1099,7 +1099,7 @@ pub(in crate::cockpit) fn RuleHubStrip(
             // It also adds NO control, which is load-bearing: §8's "the hub offers exactly one
             // navigation and no link graph" is pinned by a test that counts the rendered
             // buttons, and this line is read-only precisely so that invariant survives it.
-            if let Some(alt) = alternatives.clone() {
+            if let Some(alt) = alternatives {
                 div { class: "rule-hub-alt",
                     p { class: "rule-hub-alt-line",
                         "Evaluated against: "
@@ -1145,7 +1145,7 @@ pub(in crate::cockpit) fn RuleHubStrip(
             // conforming set.
             // The convention model: what the engine found, where the standard came from, the places
             // by status (each opens the viewer) and the controls that rule on it.
-            if let Some(m) = model.clone() {
+            if let Some(m) = model {
                 div { class: "rule-hub-model",
                     p { class: "rule-hub-model-found", "{m.engine_line}" }
                     p { class: "rule-hub-model-origin", "Standard: {m.origin}" }
@@ -1238,7 +1238,7 @@ pub(in crate::cockpit) fn RuleHubStrip(
                                 "{m.leave.label}"
                             }
                             p { class: "rule-hub-effect", "{m.leave.effect}" }
-                            if let Some(id) = m.withdraw.clone() {
+                            if let Some(id) = m.withdraw {
                                 button {
                                     class: "btn-ghost rule-hub-withdraw",
                                     "data-control": CTRL_WITHDRAW,

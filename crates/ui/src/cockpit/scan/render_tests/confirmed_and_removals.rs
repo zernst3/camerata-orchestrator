@@ -426,7 +426,7 @@ fn req_pass2_13_the_hub_carries_the_evaluated_against_line_and_the_why_answer() 
         true,
     );
     let alt = alternative_controls_row(&rule, &rec, 2, Some("versioned"), None, false);
-    let html = render(hub.clone(), Some(alt));
+    let html = render(hub, Some(alt));
     assert!(html.contains("Evaluated against:"), "html=\n{html}");
     assert!(
         html.contains("URI-versioned endpoints"),

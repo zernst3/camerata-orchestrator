@@ -184,7 +184,7 @@ pub(in crate::cockpit) fn CustomRulesTable(
     // re-ids every render and desyncs selection. The call site keys this component on the
     // ruleset's refresh tick + count, so any add/edit/delete remounts it with fresh rows.
     let rows: Vec<(RowId, CustomRuleView)> = use_hook({
-        let custom = custom.clone();
+        let custom = custom;
         move || custom.iter().map(|c| (RowId::new(), c.clone())).collect()
     });
     let id_map: std::collections::HashMap<RowId, CustomRuleView> =

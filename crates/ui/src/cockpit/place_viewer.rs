@@ -42,7 +42,7 @@ pub(super) fn PlaceViewer(
     let mut viewport = use_signal(|| VIEWPORT_PX);
 
     let file_res = use_resource({
-        let (place, sha, project_id) = (place.clone(), sha.clone(), project_id.clone());
+        let (place, sha, project_id) = (place.clone(), sha.clone(), project_id);
         move || {
             let (place, sha, project_id) = (place.clone(), sha.clone(), project_id.clone());
             let wanted = around().unwrap_or(place.line);
