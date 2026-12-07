@@ -275,14 +275,7 @@ fn the_acme_shop_engagement_counts_every_fix_and_every_finding() {
             at_fix_time: 1,
         }
     );
-    assert_eq!(
-        c.ruled_out,
-        DecisionTally {
-            total: 2,
-            in_sealed_inspection: 0,
-            at_fix_time: 2,
-        }
-    );
+    assert_eq!(c.ruled_out, 2);
     assert_eq!(
         c.not_attempted,
         NotAttemptedTally {
@@ -394,7 +387,7 @@ fn a_not_requested_fix_is_counted_on_its_own() {
     assert_eq!(c.fixes.to_do, 1);
     assert_eq!(c.findings.to_do, 1);
     assert_eq!(c.not_attempted, NotAttemptedTally::default());
-    assert_eq!(c.ruled_out, DecisionTally::default());
+    assert_eq!(c.ruled_out, 0);
     assert_eq!(c.fixes.strip()[6], ("Not requested", 1));
     assert!(c.adds_up());
 }
@@ -428,10 +421,7 @@ fn the_identity_holds_for_every_mix_of_states() {
                     assert_eq!(c.fixes.total(), 3);
                     assert_eq!(c.findings.total(), 4);
                     assert_eq!(
-                        c.findings.total()
-                            + c.accepted.total
-                            + c.ruled_out.total
-                            + c.not_attempted.total,
+                        c.findings.total() + c.accepted.total + c.ruled_out + c.not_attempted.total,
                         findings.len()
                     );
                     let verified = [(w1, 2), (w2, 1), (w3, 1)]
@@ -554,14 +544,7 @@ fn findings_outside_the_fixes_are_accepted_ruled_out_or_not_attempted() {
             at_fix_time: 2,
         }
     );
-    assert_eq!(
-        c.ruled_out,
-        DecisionTally {
-            total: 2,
-            in_sealed_inspection: 0,
-            at_fix_time: 2,
-        }
-    );
+    assert_eq!(c.ruled_out, 2);
     assert_eq!(
         c.not_attempted,
         NotAttemptedTally {
@@ -961,7 +944,7 @@ fn adds_up_is_false_when_any_part_is_off() {
     let cases: [(Tamper, &str); 8] = [
         (|c| c.findings.to_do += 1, "a finding state"),
         (|c| c.accepted.total += 1, "accepted"),
-        (|c| c.ruled_out.total += 1, "ruled out"),
+        (|c| c.ruled_out += 1, "ruled out"),
         (|c| c.not_attempted.total += 1, "not attempted"),
         (|c| c.before.problems.total += 1, "the sealed total"),
         (|c| c.fixes.still_open += 1, "a Fix state"),

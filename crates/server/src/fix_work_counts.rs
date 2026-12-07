@@ -31,7 +31,7 @@
 //! Every finding is counted exactly once, in the first of these that applies:
 //!
 //! 1. Held by a Fix: under the Fix's state ([`WorkState`], mapping below).
-//! 2. A Fix-time decision: accepted, or ruled out, decided at Fix time with the client person.
+//! 2. A Fix-time decision: accepted or ruled out, decided at Fix time with the client person.
 //! 3. Its sealed class:
 //!
 //! | Sealed class        | In a Fix          | Fix-time decision  | Neither                                  |
@@ -41,11 +41,17 @@
 //! | Information only    | the Fix's state   | accepted/ruled out | not attempted: information only          |
 //! | Needs a decision    | the Fix's state   | accepted/ruled out | not attempted: awaiting a decision       |
 //!
-//! A finding held by a Fix AND decided, held by two Fixes, or listed twice in one Fix would be
-//! counted twice, so it is an error naming the finding; so is a finding the sealed package does
+//! A finding held by a Fix and also decided would be counted twice, and so would one held by two
+//! Fixes or listed twice in one Fix: each is an error naming the finding. So is a finding the
+//! sealed package does
 //! not have. A finding for action in no Fix and with no decision would be counted nowhere, so it
 //! is an error naming the finding. A finding for action is in the package's Fix plan, so the
 //! engagement must hold it (an excluded Fix still holds it, as Not requested).
+//!
+//! So the caller passes each Fix with the findings it holds NOW: a finding the owner accepted or
+//! ruled out at Fix time (#403) leaves its Fix's list, and a finding the owner chose to fix joins
+//! one. Passing the package's own Fix membership with a Fix-time decision on one of its findings
+//! is refused as counted twice, never resolved silently in favour of either.
 //!
 //! # The state mapping
 //!
@@ -312,7 +318,7 @@ impl StateCounts {
     }
 }
 
-/// Accepted or ruled out findings, by when they were decided.
+/// Accepted findings, by when they were decided.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct DecisionTally {
     pub total: usize,
@@ -391,7 +397,9 @@ pub struct FixWorkCounts {
     /// Findings whose Fix counts as fixed (verified, or delivered or merged after verification).
     pub findings_fixed: usize,
     pub accepted: DecisionTally,
-    pub ruled_out: DecisionTally,
+    /// Findings the owner ruled out at Fix time (a ruled-out row is never a problem of the
+    /// sealed package, so none is ruled out before). Who decided is in [`Self::per_finding`].
+    pub ruled_out: usize,
     pub not_attempted: NotAttemptedTally,
     /// One entry per sealed finding, in the package's order.
     pub per_finding: Vec<FindingWork>,
@@ -403,10 +411,7 @@ impl FixWorkCounts {
     /// Whether the findings add up to the sealed total and the Fixes to their number.
     #[must_use]
     pub fn adds_up(&self) -> bool {
-        self.findings.total()
-            + self.accepted.total
-            + self.ruled_out.total
-            + self.not_attempted.total
+        self.findings.total() + self.accepted.total + self.ruled_out + self.not_attempted.total
             == self.before.problems.total
             && self.fixes.total() == self.per_fix.len()
     }
@@ -504,8 +509,9 @@ impl std::error::Error for CountsError {}
 ///
 /// # Errors
 ///
-/// A [`CountsError`] naming the finding (or the Fix, or the count) when the input would count a
-/// finding twice, count none for it, or describe another package than the sealed counts.
+/// A [`CountsError`] naming the finding (or the Fix or the count) when the input would count a
+/// finding twice or not at all, or when the sealed findings describe another package than the
+/// sealed counts.
 pub fn fix_work_counts(input: &FixWorkInput<'_>) -> Result<FixWorkCounts, CountsError> {
     let sealed = sealed_by_key(input)?;
     let holders = holders_of(input, &sealed)?;
@@ -516,7 +522,7 @@ pub fn fix_work_counts(input: &FixWorkInput<'_>) -> Result<FixWorkCounts, Counts
         fixes: StateCounts::default(),
         findings_fixed: 0,
         accepted: DecisionTally::default(),
-        ruled_out: DecisionTally::default(),
+        ruled_out: 0,
         not_attempted: NotAttemptedTally::default(),
         per_finding: Vec::with_capacity(input.sealed_findings.len()),
         per_fix: Vec::with_capacity(input.fixes.len()),
@@ -558,8 +564,7 @@ pub fn fix_work_counts(input: &FixWorkInput<'_>) -> Result<FixWorkCounts, Counts
                         FindingOutcome::Accepted { decided_by }
                     }
                     DecisionOutcome::RuledOut => {
-                        out.ruled_out.total += 1;
-                        out.ruled_out.at_fix_time += 1;
+                        out.ruled_out += 1;
                         FindingOutcome::RuledOut { decided_by }
                     }
                 }
@@ -691,7 +696,7 @@ impl Held<'_> {
 }
 
 /// Each finding's one holder, Fixes first, then decisions. A finding held twice, a holder naming
-/// a finding the sealed package does not have, and a Fix listed twice are refused.
+/// a finding the sealed package does not have and a Fix listed twice are all refused.
 fn holders_of<'a>(
     input: &FixWorkInput<'a>,
     sealed: &BTreeMap<&'a FindingKey, &'a SealedFinding>,
