@@ -146,7 +146,7 @@ async fn a_driver_with_no_limit_is_not_stopped_by_spend() {
     let outcome = driver.run(&role(), "go").await.unwrap();
     assert_eq!(
         completer.calls(),
-        MAX_ITERATIONS,
+        camerata_api_types::limits::Limits::defaults().agent_turns(),
         "only the turn cap bounds it"
     );
     assert!(

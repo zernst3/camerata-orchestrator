@@ -145,6 +145,16 @@ pub(crate) async fn start_run(
             .into_response();
     }
 
+    // The project's limits (#673), read now, at the run start: a change saved while a run is
+    // going applies from the next start. A saved limit that cannot be read refuses the start.
+    if let Some(why) = super::run_start_limits_refusal(&state) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": why, "reason": why, "story_id": story_id })),
+        )
+            .into_response();
+    }
+
     // Repository pre-flight (live runs only; the scripted run writes no code): a unit that
     // should work in a repository but cannot (no branch selected, no local clone, ...) is
     // refused here with the reason, never silently handed to the greenfield scaffolder.
@@ -879,34 +889,40 @@ pub(crate) async fn start_governed_run(
                         let rid_register = rid.clone();
                         // The lead and its children act as one run: one spend meter (the
                         // project's dev run limit), one read log, one governance trail.
-                        let live_controls = live_fleet::greenfield_run_controls(
+                        // The project's limits are read here, at the run start (#673); a saved
+                        // limit that cannot be read stops the run with the sentence naming it.
+                        match live_fleet::greenfield_run_controls(
                             greenfield_project.as_ref(),
                             state.governance_log.clone(),
                             &rid,
-                        );
-                        let handle = tokio::spawn(async move {
-                            live_fleet::execute_live_run_tiered(
-                                store,
-                                rid,
-                                title,
-                                desc,
-                                map,
-                                max_iterations,
-                                skip_layer2,
-                                vision_enabled,
-                                live_registry,
-                                live_policy,
-                                live_creds,
-                                live_limiter,
-                                live_backend,
-                                live_controls,
-                            )
-                            .await;
-                            runs_for_clear.clear_abort(&rid_for_clear);
-                        });
-                        state
-                            .runs
-                            .register_abort(&rid_register, handle.abort_handle());
+                        ) {
+                            Err(why) => state.runs.fail_with_reason(&rid, why.sentence),
+                            Ok(live_controls) => {
+                            let handle = tokio::spawn(async move {
+                                live_fleet::execute_live_run_tiered(
+                                    store,
+                                    rid,
+                                    title,
+                                    desc,
+                                    map,
+                                    max_iterations,
+                                    skip_layer2,
+                                    vision_enabled,
+                                    live_registry,
+                                    live_policy,
+                                    live_creds,
+                                    live_limiter,
+                                    live_backend,
+                                    live_controls,
+                                )
+                                .await;
+                                runs_for_clear.clear_abort(&rid_for_clear);
+                            });
+                            state
+                                .runs
+                                .register_abort(&rid_register, handle.abort_handle());
+                            }
+                        }
                     }
                     // Single-model path (back-compat): one operator-wide model for every agent.
                     None => {

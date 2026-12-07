@@ -67,7 +67,10 @@
 //!
 //! # Iteration cap
 //!
-//! The loop is capped at [`MAX_ITERATIONS`] turns to bound runaway agents. A malformed
+//! The loop is capped at the Agent turns limit (#673,
+//! `camerata_api_types::limits::LimitKey::AgentTurns`) to bound runaway agents: the project's
+//! setting, read at the run start and handed over in [`DriverControls::max_turns`], or the
+//! registry's default for a driver with no project. A malformed
 //! tool-call or a repeating loop that never emits a final text response will be
 //! terminated and the partial result (or an `INCOMPLETE` marker) returned.
 
@@ -100,10 +103,6 @@ pub(crate) use tool_feedback::*;
 use tools::*;
 
 // ─── constants ────────────────────────────────────────────────────────────────
-
-/// Maximum agentic loop turns before we declare INCOMPLETE and surface the partial
-/// result. Prevents runaway models from looping indefinitely.
-pub const MAX_ITERATIONS: usize = 40;
 
 /// Maximum bytes a single `gated_write` content field may carry. A safety guard
 /// against accidentally large writes; 2 MiB covers any realistic source file.
@@ -219,6 +218,8 @@ pub struct DriverControls {
     pub agent_label: Option<String>,
     /// The run's spend meter. `None` = the driver has a meter of its own with no limit.
     pub spend: Option<SpendMeter>,
+    /// The Agent turns limit the run read at its start (#673). `None` = the registry default.
+    pub max_turns: Option<usize>,
 }
 
 /// Apply a run's controls to a driver.
@@ -237,6 +238,9 @@ fn apply_controls(mut driver: ApiAgentDriver, controls: &DriverControls) -> ApiA
     }
     if let Some(meter) = &controls.spend {
         driver = driver.with_spend_meter(meter.clone());
+    }
+    if let Some(turns) = controls.max_turns {
+        driver = driver.with_max_turns(turns);
     }
     #[cfg(test)]
     built_spy::record(&driver);
@@ -339,6 +343,9 @@ pub struct ApiAgentDriver {
     agent_label: String,
     /// What this driver has spent on model calls, and the limit it stops at.
     spend: SpendMeter,
+    /// The most agentic loop turns before the driver declares INCOMPLETE and surfaces the
+    /// partial result: the Agent turns limit (#673).
+    max_turns: usize,
 }
 
 impl ApiAgentDriver {
@@ -386,7 +393,19 @@ impl ApiAgentDriver {
             read_log: ReadLog::new(),
             agent_label: "agent".to_string(),
             spend: SpendMeter::unlimited(),
+            max_turns: camerata_api_types::limits::Limits::defaults().agent_turns(),
         }
+    }
+
+    /// Stop after `turns` agentic loop turns: the Agent turns limit the run read at its start.
+    pub fn with_max_turns(mut self, turns: usize) -> Self {
+        self.max_turns = turns.max(1);
+        self
+    }
+
+    /// The most agentic loop turns this driver takes.
+    pub fn max_turns(&self) -> usize {
+        self.max_turns
     }
 
     /// Stop the run once it has spent `usd` dollars (builder form). A figure that is not a

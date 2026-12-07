@@ -226,6 +226,7 @@ impl ProjectStore {
                 process_rule_config: ProcessRuleConfig::default(),
                 step_models: StepModels::default(),
                 stall_thresholds: StallThresholds::default(),
+                limits: Default::default(),
                 l3_review: L3ReviewConfig::default(),
                 model_profile: ModelProfile::default(),
                 vision_enabled: false,
@@ -340,6 +341,9 @@ impl ProjectStore {
                     process_rule_config: import.process_rule_config,
                     step_models: import.step_models,
                     stall_thresholds: import.stall_thresholds,
+                    // Limits are not part of the export: an imported project starts at the
+                    // defaults, like its development run spend limit.
+                    limits: Default::default(),
                     l3_review: import.l3_review,
                     model_profile: import.model_profile,
                     vision_enabled: import.vision_enabled,

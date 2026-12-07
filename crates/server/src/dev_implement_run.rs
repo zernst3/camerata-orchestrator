@@ -1521,6 +1521,16 @@ pub async fn execute_dev_implement_run(
         fail(&runs, &uow, why);
         return;
     }
+    // The project's limits (#673), read once, here at the run start: a change saved while this
+    // run goes applies from the next start. A saved limit that cannot be read stops the run
+    // with the sentence naming it; it never falls back to a default.
+    let run_limits = match run_project.as_ref().map(|p| p.limits()).transpose() {
+        Ok(limits) => limits.unwrap_or_else(camerata_api_types::limits::Limits::defaults),
+        Err(why) => {
+            fail(&runs, &uow, why.sentence);
+            return;
+        }
+    };
     let driver: Arc<dyn AgentDriver> = match build_agent_driver_with(
         &model,
         &registry,
@@ -1548,11 +1558,13 @@ pub async fn execute_dev_implement_run(
         // (beside the worktree) and nothing else; every read is logged under this run.
         &crate::api_agent_driver::DriverControls {
             read_roots: sibling_read_dirs.clone(),
-            // The project's dev run spend limit: the loop stops at it (children share it).
-            spend: run_project
-                .as_ref()
-                .and_then(|p| p.dev_run_spend_limit())
-                .and_then(|usd| crate::api_agent_driver::SpendMeter::with_limit(usd).ok()),
+            // The project's per-unit budget (its dev run spend limit): the loop stops at it
+            // (children share it).
+            spend: run_limits
+                .per_unit_budget_dollars()
+                .and_then(|usd| crate::api_agent_driver::SpendMeter::with_limit(usd as f64).ok()),
+            // The Agent turns limit: each agent's loop stops after this many turns.
+            max_turns: Some(run_limits.agent_turns()),
             ..Default::default()
         },
     ) {

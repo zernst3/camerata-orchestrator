@@ -1651,6 +1651,11 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/:id/scan-exclusions/remove",
             post(remove_scan_exclusion_handler),
         )
+        // Every limit the console uses (#673): read and saved per project.
+        .route(
+            "/api/projects/:id/limits",
+            get(get_project_limits).post(save_project_limits),
+        )
         // Stall-detection thresholds: per-project idle timeout config.
         .route(
             "/api/projects/:id/stall-thresholds",

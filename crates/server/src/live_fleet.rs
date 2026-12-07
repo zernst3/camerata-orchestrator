@@ -311,17 +311,24 @@ pub(crate) fn greenfield_run_controls(
     project: Option<&crate::project::Project>,
     governance: Option<Arc<camerata_persistence::GovernanceLog>>,
     run_id: &str,
-) -> crate::api_agent_driver::DriverControls {
+) -> Result<crate::api_agent_driver::DriverControls, camerata_api_types::limits::LimitError> {
     let meter = project
         .and_then(|p| p.dev_run_spend_limit())
         .and_then(|usd| crate::api_agent_driver::SpendMeter::with_limit(usd).ok())
         .unwrap_or_else(crate::api_agent_driver::SpendMeter::unlimited);
-    crate::api_agent_driver::DriverControls {
+    // The Agent turns limit (#673), read at the run start. A saved limit that cannot be read is
+    // refused by name; the registry default is only for work with no project.
+    let max_turns = match project {
+        Some(p) => p.limits()?.agent_turns(),
+        None => camerata_api_types::limits::Limits::defaults().agent_turns(),
+    };
+    Ok(crate::api_agent_driver::DriverControls {
         spend: Some(meter),
+        max_turns: Some(max_turns),
         read_log: Some(crate::api_agent_driver::ReadLog::new()),
         governance: governance.map(|log| (log, run_id.to_string())),
         ..Default::default()
-    }
+    })
 }
 
 /// The TIERED live run path: identical to [`execute_live_run`] except every plan task
