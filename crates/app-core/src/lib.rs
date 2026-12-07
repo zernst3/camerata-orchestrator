@@ -24,6 +24,7 @@ pub mod readiness;
 pub mod routine;
 pub mod run;
 pub mod schedule;
+pub mod schedule_history;
 pub mod uow;
 
 // The shared governance prompt kernel, re-exported at the crate root so prompt builders can
