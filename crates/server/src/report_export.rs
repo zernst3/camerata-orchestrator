@@ -2269,7 +2269,10 @@ pub fn build_report_json_with_counts(
         rules_not_run,
         dependency_snapshot,
         methodology,
-        coverage_gaps: coverage_gaps::coverage_gaps(report),
+        coverage_gaps: coverage_gaps::CoverageGapsJson {
+            rules_applied: coverage_gaps::rules_applied(report, corpus),
+            ..coverage_gaps::coverage_gaps(report)
+        },
         disclaimer: audit_report_disclaimer(report.repos.len()).to_string(),
     }
 }

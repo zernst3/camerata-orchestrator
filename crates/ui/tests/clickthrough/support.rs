@@ -617,6 +617,17 @@ pub struct Stack {
 }
 
 impl Stack {
+    /// Close every open undo window: the undo clock jumps past the five seconds. Until a test calls
+    /// this, no window closes, however slow the machine is.
+    pub fn close_undo_windows(&self) {
+        let file = self._logs.path().join("undo-clock");
+        let now: u64 = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0);
+        std::fs::write(&file, (now + 10_000).to_string()).expect("the undo clock file");
+    }
+
     /// Seed `seed` into a fresh folder, start the server and the liveview build of the review
     /// lanes, and open the page in a new Chrome. Waits until the review shell has drawn its lane
     /// tabs and its first reads have landed.
@@ -779,7 +790,12 @@ impl Stack {
                     .env("CAMERATA_DATA_DIR", &data_dir);
             }
         }
+        // The undo windows read this manual clock, not the wall clock (#779): they stay open until
+        // a test closes them with `close_undo_windows`.
+        let undo_clock = logs.path().join("undo-clock");
+        std::fs::write(&undo_clock, "0").expect("the undo clock file");
         let lv_child = liveview
+            .env("CAMERATA_UNDO_CLOCK_FILE", &undo_clock)
             .env(
                 "CAMERATA_BFF_URL",
                 format!("http://127.0.0.1:{}", proxy.port),
