@@ -1,12 +1,15 @@
-//! The rule selection a headless inspection audits, and the directive each selected rule is
+//! The rule selection a headless inspection starts with, and the directive each selected rule is
 //! audited under when nobody chose one of its options.
 //!
-//! `camerata inspect` audits the curated selection ([`curated_rule_selection`]) of the rules it
-//! proposes, each under its default directive ([`default_directive`]). The run's record keeps the
-//! fingerprint of that selection ([`crate::scan_cache::directives_fingerprint`]); the run import
-//! (#858) recomputes it from the saved report's audited rule ids and the run's rule library
-//! ([`library_selection_fingerprint`]). Both sides go through the functions here, so the two
-//! fingerprints are made the same way and compare like with like.
+//! `camerata inspect` starts with the curated selection ([`curated_rule_selection`]) of the rules
+//! it proposes, each under its default directive ([`default_directive`]). The run's record keeps
+//! the fingerprint of that whole STARTED selection ([`crate::scan_cache::directives_fingerprint`]).
+//! The scan then drops every rule the library marks as one a scan cannot assess
+//! (`inspectable = false`, [`super::inspectable_rules_for_scan`]), and the report's
+//! `audited_rule_ids` lists only the SCANNED part. So the run import (#858) rebuilds the started
+//! selection from the report ([`started_selection_matches`]): the scanned ids exactly, plus the
+//! never-scanned rules the curated selection held for the report's stacks, all under their default
+//! directives in the rules the run ran with. Both sides go through the functions here.
 
 use super::{ProposedRule, SelectedRule};
 
@@ -69,22 +72,102 @@ pub fn curated_rule_selection(proposed: &[ProposedRule]) -> Vec<SelectedRule> {
         .collect()
 }
 
-/// The selection fingerprint of `rule_ids` audited each under its default directive in `rules`:
-/// what [`crate::scan_cache::directives_fingerprint`] gave for the selection those ids came from
-/// when it was [`curated_rule_selection`]. `Err` names the first id the library does not hold, for
-/// which no directive can be known.
-pub fn library_selection_fingerprint(
-    rule_ids: &[String],
+/// The most rules a scan never assesses that [`started_selection_matches`] tries in every
+/// combination when the report's stacks do not reproduce them (2 in the bundled library).
+const MAX_STACK_DEPENDENT_TRIED: usize = 8;
+
+/// Whether `recorded`, a run record's rule selection fingerprint, is the fingerprint of the
+/// selection a command line run started with, rebuilt from its report: `audited_rule_ids` (the
+/// scanned part, exactly) plus the rules a scan never assesses that [`curated_rule_selection`]
+/// picks for `stacks` (each repo's detected stack, through the same `domains_for_stack` and
+/// proposal the scan used), every rule under its default directive in `rules`, the rules the run
+/// ran with.
+///
+/// When the stacks do not reproduce the never-scanned part (a stack read differently on the
+/// scan's second pass), each combination of the never-scanned rules that depend on a stack is
+/// tried beside the ones every stack selects (universal and agentic), up to
+/// [`MAX_STACK_DEPENDENT_TRIED`] of them. Only never-scanned rules are ever added: the scanned
+/// part is the report's own, so a rule more or less that the scan assessed, or another directive,
+/// is never accepted.
+///
+/// `Err` (a refusal) names a scanned id the rules do not hold, or one they mark as never scanned.
+pub fn started_selection_matches(
+    audited_rule_ids: &[String],
+    stacks: &[super::RepoStack],
     rules: &camerata_rules::RuleSet,
-) -> Result<String, String> {
-    let mut pairs: Vec<(&str, String)> = Vec::with_capacity(rule_ids.len());
-    for id in rule_ids {
-        let rule = rules.get_by_id(id).ok_or_else(|| id.clone())?;
-        pairs.push((id.as_str(), library_default_directive(rule)));
+    recorded: &str,
+) -> Result<bool, String> {
+    let mut scanned: Vec<(String, String)> = Vec::with_capacity(audited_rule_ids.len());
+    for id in audited_rule_ids {
+        let rule = rules.get_by_id(id).ok_or_else(|| {
+            format!("the report names rule {id}, which the rules the run ran with do not hold")
+        })?;
+        if !rule.is_inspectable() {
+            return Err(format!(
+                "the report says it scanned rule {id}, which the rules the run ran with mark as \
+                 one a scan cannot assess"
+            ));
+        }
+        scanned.push((id.clone(), library_default_directive(rule)));
     }
-    Ok(crate::scan_cache::directives_fingerprint(
-        pairs.iter().map(|(id, d)| (*id, d.as_str())),
-    ))
+    let never_scanned = |r: &camerata_rules::Rule| !r.is_inspectable();
+    let fingerprint = |extra: &[(String, String)]| {
+        crate::scan_cache::directives_fingerprint(
+            scanned
+                .iter()
+                .chain(extra)
+                .map(|(id, d)| (id.as_str(), d.as_str())),
+        )
+    };
+    // The never-scanned part as the scan's own proposal picks it for these stacks.
+    let repo_domains: Vec<(String, Vec<String>)> = stacks
+        .iter()
+        .map(|s| (s.repo.clone(), super::propose::domains_for_stack(s)))
+        .collect();
+    let from_stacks: Vec<(String, String)> =
+        curated_rule_selection(&super::propose_rules_from_library(rules, &repo_domains))
+            .into_iter()
+            .filter(|r| rules.get_by_id(&r.id).is_some_and(never_scanned))
+            .map(|r| (r.id, r.directive))
+            .collect();
+    if fingerprint(&from_stacks) == recorded {
+        return Ok(true);
+    }
+    // Every combination of the stack-dependent never-scanned rules beside the ones every stack
+    // selects.
+    let selectable = |r: &&camerata_rules::Rule| {
+        never_scanned(r) && r.is_auto_recommended() && !r.is_opt_in_only()
+    };
+    let every_stack = |r: &camerata_rules::Rule| r.domain == "universal" || r.domain == "agentic";
+    let always: Vec<(String, String)> = rules
+        .iter()
+        .filter(selectable)
+        .filter(|r| every_stack(r))
+        .map(|r| (r.id.0.clone(), library_default_directive(r)))
+        .collect();
+    let optional: Vec<(String, String)> = rules
+        .iter()
+        .filter(selectable)
+        .filter(|r| !every_stack(r))
+        .map(|r| (r.id.0.clone(), library_default_directive(r)))
+        .collect();
+    if optional.len() > MAX_STACK_DEPENDENT_TRIED {
+        return Ok(false);
+    }
+    for mask in 0u32..(1u32 << optional.len()) {
+        let mut extra = always.clone();
+        extra.extend(
+            optional
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, r)| r.clone()),
+        );
+        if fingerprint(&extra) == recorded {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -134,28 +217,121 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_library_fingerprint_of_a_curated_selection_is_its_scan_key_fingerprint() {
+    fn never_scanned(id: &str, domain: &str) -> camerata_rules::Rule {
+        let mut rule = camerata_rules::bare_rule(id, domain);
+        rule.verification = camerata_rules::Verification::Grounded;
+        rule.inspectable = Some(false);
+        rule
+    }
+
+    fn scanned(id: &str) -> camerata_rules::Rule {
+        let mut rule = rule_with_options(id, Some("a"));
+        rule.verification = camerata_rules::Verification::Grounded;
+        rule
+    }
+
+    fn stack(repo: &str) -> super::super::RepoStack {
+        super::super::RepoStack {
+            repo: repo.to_string(),
+            languages: vec!["Rust".to_string()],
+            frameworks: Vec::new(),
+            ai_signals: Vec::new(),
+        }
+    }
+
+    /// A library with a scanned rule, two never-scanned rules every stack selects and one a Rust
+    /// stack selects; the record fingerprints the whole curated selection, the scan drops the
+    /// never-scanned ones.
+    fn library() -> camerata_rules::RuleSet {
         let mut set = camerata_rules::RuleSet::default();
-        set.push(rule_with_options("ACME-SEL-1", Some("a")));
-        set.push(camerata_rules::bare_rule("ACME-SEL-2", "universal"));
-        let selected: Vec<SelectedRule> = ["ACME-SEL-2", "ACME-SEL-1"]
-            .into_iter()
-            .map(|id| SelectedRule {
-                id: id.to_string(),
-                directive: library_default_directive(set.get_by_id(id).unwrap()),
-                repos: vec!["acme/app".to_string()],
-            })
+        set.push(scanned("ACME-SEL-1"));
+        set.push(never_scanned("ACME-SEL-AGENTIC-1", "agentic"));
+        set.push(never_scanned("ACME-SEL-UNIVERSAL-1", "universal"));
+        set.push(never_scanned("ACME-SEL-RUST-1", "rust"));
+        set
+    }
+
+    fn started(set: &camerata_rules::RuleSet, stacks: &[super::super::RepoStack]) -> String {
+        let domains: Vec<(String, Vec<String>)> = stacks
+            .iter()
+            .map(|s| (s.repo.clone(), super::super::propose::domains_for_stack(s)))
             .collect();
-        let key = crate::scan_cache::AiScanKey::new("m", None, &selected);
-        let ids: Vec<String> = selected.iter().map(|r| r.id.clone()).collect();
+        let selected =
+            curated_rule_selection(&super::super::propose_rules_from_library(set, &domains));
+        crate::scan_cache::AiScanKey::new("m", None, &selected).directives_fingerprint
+    }
+
+    fn audited(set: &camerata_rules::RuleSet, stacks: &[super::super::RepoStack]) -> Vec<String> {
+        let domains: Vec<(String, Vec<String>)> = stacks
+            .iter()
+            .map(|s| (s.repo.clone(), super::super::propose::domains_for_stack(s)))
+            .collect();
+        let selected =
+            curated_rule_selection(&super::super::propose_rules_from_library(set, &domains));
+        super::super::inspectable_rules_for_scan(&selected, Some(set))
+            .into_iter()
+            .map(|r| r.id)
+            .collect()
+    }
+
+    #[test]
+    fn the_started_selection_is_rebuilt_from_the_scanned_ids_and_the_stacks() {
+        let set = library();
+        let stacks = [stack("acme/app")];
+        let ids = audited(&set, &stacks);
         assert_eq!(
-            library_selection_fingerprint(&ids, &set),
-            Ok(key.directives_fingerprint)
+            ids,
+            vec!["ACME-SEL-1".to_string()],
+            "the scan drops the never-scanned"
         );
         assert_eq!(
-            library_selection_fingerprint(&["ACME-SEL-9".to_string()], &set),
-            Err("ACME-SEL-9".to_string())
+            started_selection_matches(&ids, &stacks, &set, &started(&set, &stacks)),
+            Ok(true)
         );
+    }
+
+    #[test]
+    fn a_stack_read_differently_is_still_matched_by_the_never_scanned_combinations() {
+        let set = library();
+        let stacks = [stack("acme/app")];
+        let ids = audited(&set, &stacks);
+        // The report lost its stacks: the stack-dependent rule is found among the combinations.
+        assert_eq!(
+            started_selection_matches(&ids, &[], &set, &started(&set, &stacks)),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn a_scanned_rule_more_or_less_is_never_matched() {
+        let mut set = library();
+        set.push(scanned("ACME-SEL-2"));
+        let stacks = [stack("acme/app")];
+        let recorded = started(&set, &stacks);
+        let ids = audited(&set, &stacks);
+        assert_eq!(ids.len(), 2);
+        assert_eq!(
+            started_selection_matches(&ids[..1], &stacks, &set, &recorded),
+            Ok(false)
+        );
+        let mut more = ids.clone();
+        more.push("ACME-SEL-1".to_string());
+        more.dedup();
+        let mut set_plus = set.clone();
+        set_plus.push(scanned("ACME-SEL-3"));
+        more.push("ACME-SEL-3".to_string());
+        assert_eq!(
+            started_selection_matches(&more, &stacks, &set_plus, &recorded),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn a_scanned_id_the_rules_lack_or_mark_never_scanned_is_refused() {
+        let set = library();
+        let err = started_selection_matches(&["ACME-SEL-9".to_string()], &[], &set, "x");
+        assert!(err.unwrap_err().contains("ACME-SEL-9"));
+        let err = started_selection_matches(&["ACME-SEL-AGENTIC-1".to_string()], &[], &set, "x");
+        assert!(err.unwrap_err().contains("cannot assess"));
     }
 }

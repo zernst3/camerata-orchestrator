@@ -1438,7 +1438,7 @@ impl AppState {
             // Opened best-effort, same fail-soft pattern as the enforcement ledger
             // above: on open failure, log a warning and leave `governance_log` as
             // `None` so startup and every run/scan path is unaffected. No lifecycle
-            // site calls `record_governance` yet in this phase — that instrumentation
+            // site calls `record_governance` yet in this phase; that instrumentation
             // is a later phase; this just wires the plumbing.
             let governance_path = dir.join("governance_events.db");
             self.governance_log = match tokio::task::block_in_place(|| {
@@ -1494,7 +1494,7 @@ impl AppState {
             // best-effort, same fail-soft pattern as the stores above: on open
             // failure, log a warning and leave `orchestrator_decisions` as `None`
             // so startup is unaffected (no lifecycle site calls
-            // `record_orchestrator_decision` yet — that instrumentation is the
+            // `record_orchestrator_decision` yet; that instrumentation is the
             // orchestrator-loop phase; this just wires the plumbing).
             let orchestrator_decisions_path = dir.join("orchestrator_decisions.db");
             self.orchestrator_decisions = match tokio::task::block_in_place(|| {

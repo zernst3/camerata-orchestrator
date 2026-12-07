@@ -18,8 +18,27 @@ pub(super) const RUN: &str = "run-acme-20261126-0001";
 pub(super) const REPO: &str = "acme/app";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
-/// The two rules of the fixture's library, the ones its rows are of.
+/// The two rules of the fixture's library a scan assesses, the ones its rows are of.
 const RULE_IDS: [&str; 2] = ["SEC-NO-RAW-SQL-CONCAT-1", "SEC-NO-VENDOR-TOKEN-1"];
+
+/// The fixture library's rules a scan never assesses (`inspectable = false`), each one the
+/// curated selection picks for the fixture's Rust repo: one every stack selects (universal), one
+/// every stack selects (agentic) and one only a Rust stack selects. `camerata inspect` starts with
+/// them and the scan drops them, as the bundled library's process rules are.
+pub(super) const NEVER_SCANNED_IDS: [&str; 3] = [
+    "ACME-PROCESS-UNIVERSAL-1",
+    "ACME-PROCESS-AGENTIC-1",
+    "ACME-PROCESS-RUST-1",
+];
+
+/// A rule of the fixture's library a scan never assesses, grounded so the curated selection picks
+/// it when its domain fits.
+pub(super) fn never_scanned_rule(id: &str, domain: &str) -> camerata_rules::Rule {
+    let mut rule = camerata_rules::bare_rule(id, domain);
+    rule.verification = camerata_rules::Verification::Grounded;
+    rule.inspectable = Some(false);
+    rule
+}
 
 /// A rule of the fixture's library: grounded and universal, so `camerata inspect` selects it,
 /// with two options when `options` (the second is the default).
@@ -53,6 +72,9 @@ pub(super) fn fixture_rules() -> &'static camerata_rules::RuleSet {
         let mut set = camerata_rules::RuleSet::default();
         set.push(library_rule(RULE_IDS[0], true));
         set.push(library_rule(RULE_IDS[1], false));
+        set.push(never_scanned_rule(NEVER_SCANNED_IDS[0], "universal"));
+        set.push(never_scanned_rule(NEVER_SCANNED_IDS[1], "agentic"));
+        set.push(never_scanned_rule(NEVER_SCANNED_IDS[2], "rust"));
         set
     });
     &RULES
@@ -63,14 +85,33 @@ pub(super) fn digest() -> String {
     camerata_rules::corpus_version(fixture_rules())
 }
 
-/// The rule selection `camerata inspect` makes from [`fixture_rules`] for the fixture's repo:
-/// proposed from the library and curated, through the functions the command line uses.
-pub(super) fn fixture_selection() -> Vec<crate::onboard::SelectedRule> {
+/// The stack the scan detects for the fixture's repo: Rust.
+pub(super) fn fixture_stack() -> crate::onboard::RepoStack {
+    crate::onboard::RepoStack {
+        repo: REPO.to_string(),
+        languages: vec!["Rust".to_string()],
+        frameworks: Vec::new(),
+        ai_signals: Vec::new(),
+    }
+}
+
+/// The rule selection `camerata inspect` starts with from `rules` for the fixture's repo:
+/// proposed from the library for the repo's stack and curated, through the functions the command
+/// line uses. It holds the rules a scan never assesses as well.
+pub(super) fn selection_from(rules: &camerata_rules::RuleSet) -> Vec<crate::onboard::SelectedRule> {
     let proposed = crate::onboard::propose_rules_from_library(
-        fixture_rules(),
-        &[(REPO.to_string(), vec!["rust".to_string()])],
+        rules,
+        &[(
+            REPO.to_string(),
+            crate::onboard::propose::domains_for_stack(&fixture_stack()),
+        )],
     );
     crate::onboard::curated_rule_selection(&proposed)
+}
+
+/// [`selection_from`] the fixture's library.
+pub(super) fn fixture_selection() -> Vec<crate::onboard::SelectedRule> {
+    selection_from(fixture_rules())
 }
 
 /// The rule selection fingerprint the run's record keeps: its scan key's
@@ -79,12 +120,16 @@ pub(super) fn record_fingerprint(selected: &[crate::onboard::SelectedRule]) -> S
     crate::scan_cache::AiScanKey::new("claude-sonnet-5-5", None, selected).directives_fingerprint
 }
 
-/// Stamp `report` with the rule selection `selected` the way `audit_repos` does: the ids it
-/// audited and the scan cache's fingerprint of them with each rule's content.
+/// Stamp `report` with the run started with the rule selection `selected` the way `audit_repos`
+/// does: the scan drops the rules it cannot assess ([`crate::onboard::inspectable_rules_for_scan`])
+/// and stamps the ids it audited and the scan cache's fingerprint of them with each rule's
+/// content. The stacks are the fixture repo's.
 pub(super) fn stamp_selection(report: &mut ScanReport, selected: &[crate::onboard::SelectedRule]) {
-    report.provenance.audited_rule_ids = selected.iter().map(|r| r.id.clone()).collect();
+    let scanned = crate::onboard::inspectable_rules_for_scan(selected, Some(fixture_rules()));
+    report.stacks = vec![fixture_stack()];
+    report.provenance.audited_rule_ids = scanned.iter().map(|r| r.id.clone()).collect();
     report.provenance.rules_fingerprint =
-        crate::scan_cache::rules_fingerprint_with_content(selected.iter().map(|r| {
+        crate::scan_cache::rules_fingerprint_with_content(scanned.iter().map(|r| {
             (
                 r.id.as_str(),
                 r.repos.as_slice(),
@@ -217,7 +262,8 @@ pub(super) fn run_record_json(run_id: &str) -> serde_json::Value {
 }
 
 /// A run folder as `camerata inspect` leaves it, holding `report` as its saved report: the
-/// record, the saved report, a stored reply and a file of the run's export. Returns the runs root
+/// record, the rules the run ran with, the saved report, a stored reply and a file of the run's
+/// export. Returns the runs root
 /// and the run folder.
 pub(super) struct RunFolder {
     pub _root: tempfile::TempDir,
@@ -238,6 +284,8 @@ pub(super) fn run_folder_with(
     .unwrap();
     std::fs::write(dir.join("calls").join("k1.json"), br#"{"replies":[]}"#).unwrap();
     std::fs::write(dir.join("ledger.json"), br#"{"stages":[]}"#).unwrap();
+    // The rules the run ran with, kept the way `RunStore::create` keeps them.
+    crate::run_store::rule_snapshot::write_in(&dir, fixture_rules()).unwrap();
     if let Some(bytes) = report_bytes {
         std::fs::write(dir.join(REPORT_FILE), bytes).unwrap();
     }
@@ -540,57 +588,74 @@ fn a_report_of_another_run_is_refused() {
 }
 
 #[test]
-fn a_run_pinned_to_another_rule_library_is_refused() {
+fn a_run_whose_live_library_has_since_changed_imports_with_the_rules_it_ran_with() {
+    // The library gained a rule and lost none since the run started: the run is checked against
+    // the rules it kept, so it imports without a rerun, and so it does with no library loaded.
+    let mut grown = fixture_rules().clone();
+    grown.push(library_rule("ACME-IMPORT-OTHER-1", false));
+    assert_ne!(camerata_rules::corpus_version(&grown), digest());
+    for live in [Some(&grown), None] {
+        let folder = saved_run(fixture_report());
+        let app = app();
+        let done = import_cli_run(
+            &app.state,
+            &ImportRequest {
+                rules: live,
+                ..request(&folder.dir)
+            },
+        );
+        assert!(done.is_ok(), "the run imports with its own rules: {done:?}");
+    }
+}
+
+#[test]
+fn a_run_whose_rules_were_not_kept_is_refused_with_the_command_that_saves_them() {
     let folder = saved_run(fixture_report());
+    std::fs::remove_dir_all(
+        folder
+            .dir
+            .join(crate::run_store::rule_snapshot::SNAPSHOT_DIR),
+    )
+    .unwrap();
     let app = app();
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "rules_not_kept");
+    let text = r.to_string();
+    assert!(
+        text.contains("cannot be read back from its folder"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&crate::run_store::rule_snapshot::backfill_command(RUN)),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_run_whose_kept_rules_are_not_the_ones_it_pinned_is_refused() {
+    let folder = saved_run(fixture_report());
     let mut other = fixture_rules().clone();
     other.push(library_rule("ACME-IMPORT-OTHER-1", false));
-    let other_digest = camerata_rules::corpus_version(&other);
-    let r = refused(
-        &app,
-        &ImportRequest {
-            rules: Some(&other),
-            ..request(&folder.dir)
-        },
-    );
-    assert_eq!(r.code(), "rule_digest_mismatch");
-    let text = r.to_string();
-    assert!(text.contains(&digest()), "{text}");
-    assert!(text.contains(&other_digest), "{text}");
-}
-
-#[test]
-fn a_run_is_refused_when_no_rule_library_is_loaded() {
-    let folder = saved_run(fixture_report());
+    let (_, bytes) = crate::run_store::rule_snapshot::encode(&other);
+    let pinned = crate::run_store::rule_snapshot::path_in(&folder.dir, &digest()).unwrap();
+    std::fs::write(&pinned, bytes).unwrap();
     let app = app();
-    let r = refused(
-        &app,
-        &ImportRequest {
-            rules: None,
-            ..request(&folder.dir)
-        },
-    );
-    assert_eq!(r.code(), "rule_digest_mismatch");
-    assert!(r.to_string().contains("no rule library is loaded"), "{r}");
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "rules_not_kept");
+    assert!(r.to_string().contains("not the rules it ran with"), "{r}");
 }
 
 #[test]
-fn a_run_that_recorded_no_rule_library_is_refused_even_when_none_is_loaded() {
+fn a_run_that_recorded_no_rule_library_is_refused() {
     let mut record = run_record_json(RUN);
     record["pin"]["corpus_version"] = "".into();
     let folder = run_folder_with(&record, None);
     crate::run_store::write_report(&folder.dir.join(REPORT_FILE), &fixture_report().seal())
         .unwrap();
     let app = app();
-    let r = refused(
-        &app,
-        &ImportRequest {
-            rules: None,
-            ..request(&folder.dir)
-        },
-    );
-    assert_eq!(r.code(), "rule_digest_mismatch");
-    assert!(r.to_string().contains("(none recorded)"), "{r}");
+    let r = refused(&app, &request(&folder.dir));
+    assert_eq!(r.code(), "rules_not_kept");
+    assert!(r.to_string().contains("loaded no rule library"), "{r}");
 }
 
 #[test]
@@ -760,6 +825,10 @@ fn every_refusal_text_avoids_dashes_and_serial_commas() {
             projects: repos.clone(),
         },
         ImportRefusal::NoDataDir,
+        ImportRefusal::RulesNotKept {
+            run_id: RUN.into(),
+            why: "The rules were not saved.".into(),
+        },
     ];
     for r in all {
         let text = r.to_string();

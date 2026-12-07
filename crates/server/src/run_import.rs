@@ -13,9 +13,8 @@
 //! 2. Refuses, naming the reason ([`ImportRefusal`]), when the run is neither complete nor held
 //!    (every part done, only the client release gate refused the export; see
 //!    [`crate::run_store::RunRecord::export_held`]), when a process is working on it, when its
-//!    engine pin is missing or does not match the report it holds, when the rule library loaded
-//!    now is not the one the run was pinned to, or when the report file is missing or cannot be
-//!    read.
+//!    engine pin is missing or does not match the report it holds, when the rules it ran with
+//!    cannot be read back from its folder, or when the report file is missing or cannot be read.
 //! 3. Finds the app project whose repos are the run's repos (or the one named with `--project`).
 //! 4. Hands the report to the app's own store path: [`AppState::prepare_full_inspection`] and
 //!    [`AppState::try_record_inspection`], the same steps (restores, patterns, secret sweep,
@@ -27,30 +26,38 @@
 //! # The pin check
 //!
 //! The run's engine pin ([`crate::run_store::engine_pin::EnginePin`]) must be present and name
-//! its build, the report must be the one that build made for this run (its run id and Camerata
-//! version match the run's record, and so does its rule selection, see below), and the digest of
-//! the rule library loaded now must be the run's. The rule library is checked against what is
-//! loaded now
-//! because the review screens and every export the app makes from the entry read rules from the
-//! library loaded now, and the export states that library's digest. The build commit is NOT
-//! required to be the importing build's: the command line build that ran the inspection may not
-//! have the import at all, and the app reads and exports a stored entry with its own build
-//! anyway (as it does for its own scans after an update).
+//! its build, and the report must be the one that build made for this run: its run id and
+//! Camerata version match the run's record, and so does its rule selection (below). The build
+//! commit is NOT required to be the importing build's: the command line build that ran the
+//! inspection may not have the import at all, and the app reads and exports a stored entry with
+//! its own build anyway (as it does for its own scans after an update).
+//!
+//! # The rules the run ran with
+//!
+//! The import reads the rules from the run's own rule snapshot
+//! ([`crate::run_store::rule_snapshot::read_run_dir`], verified against the run's pinned rule
+//! digest), never from the library loaded now (#858). The app's review screens and every export
+//! read the same snapshot ([`crate::export_rules`]), so a run made days ago imports after the
+//! library has gained or changed rules. A run whose snapshot is missing or does not verify is
+//! refused with the reason ([`ImportRefusal::RulesNotKept`]); a run saved before snapshots were
+//! kept is saved one with `camerata run snapshot-rules` first.
 //!
 //! # The rule selection
 //!
-//! The run's record keeps one fingerprint of its rule selection: the ids and directives the run
-//! was started with ([`crate::scan_cache::directives_fingerprint`], the same digest the run's
-//! scan key holds). The report keeps the ids it audited (`provenance.audited_rule_ids`) and a
-//! fingerprint of another kind, over ids, repos and each rule's content, made for the scan cache
-//! ([`crate::scan_cache::rules_fingerprint_with_content`]). The two fingerprints never match, so
-//! the import compares like with like (#858): it recomputes the record's kind from the report's
-//! ids, each under its default directive in the rule library loaded now (whose digest has just
-//! been proved to be the run's), exactly as `camerata inspect` chose them
-//! ([`crate::onboard::curated_rule_selection`]). A report with a rule more or less, a run started
-//! with a directive that is not the library's default or a report naming a rule the library
-//! does not hold is refused. A record saved before this check is read the same way, so a run
-//! already saved imports without a rerun.
+//! The run's record keeps one fingerprint of its rule selection: the ids and directives of the
+//! whole selection the run STARTED with ([`crate::scan_cache::directives_fingerprint`], the
+//! digest its scan key holds). The scan then drops every rule the rules mark as one a scan cannot
+//! assess (`inspectable = false`), so the report's `provenance.audited_rule_ids` lists only the
+//! SCANNED part, and its `provenance.rules_fingerprint` is of another kind (ids, repos and each
+//! rule's content, for the scan cache; it is not read here, since it cannot be recomputed without
+//! each rule's repos). The import rebuilds the started selection
+//! ([`crate::onboard::selection::started_selection_matches`]): the scanned ids exactly, plus the
+//! never-scanned rules the curated selection ([`crate::onboard::curated_rule_selection`]) held
+//! for the report's stacks, all under their default directives in the run's snapshot, and
+//! compares its fingerprint with the record's. A scanned rule more or less, a run started with a
+//! directive that is not the default, a scanned id the snapshot does not hold or marks as never
+//! scanned is refused. A record saved before this check is read the same way, so a run already
+//! saved imports without a rerun.
 
 use std::path::{Path, PathBuf};
 
@@ -65,9 +72,9 @@ pub struct ImportRequest<'a> {
     pub run_dir: &'a Path,
     /// The app project to import into; `None` finds the one project whose repos are the run's.
     pub project_id: Option<&'a str>,
-    /// The rule library loaded now; `None` when none loaded. Its digest
-    /// ([`camerata_rules::corpus_version`]) must be the run's, and the run's rule selection is
-    /// read back through it (see "The pin check").
+    /// The rule library loaded now; `None` when none loaded. Read only to say whether a recheck
+    /// of an unfinished run could run on this build: the import itself reads the rules the run
+    /// ran with from its own snapshot (see "The rules the run ran with").
     pub rules: Option<&'a camerata_rules::RuleSet>,
 }
 
@@ -134,12 +141,9 @@ pub enum ImportRefusal {
     PinMissing { run_id: String, why: String },
     /// The saved report is not the one the run's pinned engine made for this run.
     EnginePinMismatch { run_id: String, why: String },
-    /// The rule library loaded now is not the one the run was pinned to.
-    RuleDigestMismatch {
-        run_id: String,
-        pinned: String,
-        loaded: String,
-    },
+    /// The rules the run ran with cannot be read back from its snapshot (missing, unreadable or
+    /// not the run's pinned digest).
+    RulesNotKept { run_id: String, why: String },
     /// The run folder has no saved report.
     ReportMissing { run_id: String, path: String },
     /// The saved report cannot be read, or does not read back as a report.
@@ -218,7 +222,7 @@ impl ImportRefusal {
             Self::Incomplete { .. } => "incomplete",
             Self::PinMissing { .. } => "pin_missing",
             Self::EnginePinMismatch { .. } => "engine_pin_mismatch",
-            Self::RuleDigestMismatch { .. } => "rule_digest_mismatch",
+            Self::RulesNotKept { .. } => "rules_not_kept",
             Self::ReportMissing { .. } => "report_missing",
             Self::ReportUnreadable { .. } => "report_unreadable",
             Self::NotAnInspection { .. } => "not_an_inspection",
@@ -313,23 +317,12 @@ impl std::fmt::Display for ImportRefusal {
                 "Run {run_id} cannot be imported: its saved report does not match the build the \
                  run was pinned to ({why})."
             ),
-            Self::RuleDigestMismatch {
-                run_id,
-                pinned,
-                loaded,
-            } => {
-                let loaded = if loaded.is_empty() {
-                    "no rule library is loaded".to_string()
-                } else {
-                    format!("the rule library loaded now is {loaded}")
-                };
-                write!(
-                    f,
-                    "Run {run_id} cannot be imported: it was made with rule library {pinned} and \
-                     {loaded}. The app reviews and exports with the rule library it loads, so put \
-                     the rule library back as it was for the run and import it again."
-                )
-            }
+            Self::RulesNotKept { run_id, why } => write!(
+                f,
+                "Run {run_id} cannot be imported: the rules it ran with cannot be read back from \
+                 its folder, so the app could not review or export it with exactly those rules. \
+                 {why}"
+            ),
             Self::ReportMissing { run_id, path } => write!(
                 f,
                 "Run {run_id} has no saved report ({path} is missing), so there is nothing to \
@@ -531,14 +524,18 @@ pub fn import_cli_run(
             run_id,
         });
     }
-    let pin = check_pin(&record, &rule_digest)?;
-    // `check_pin` refused a run whose library is not the one loaded now, so one is loaded here.
-    let rules = request.rules.unwrap_or(&NO_RULES);
+    let pin = check_pin(&record)?;
+    let snapshot = crate::run_store::rule_snapshot::read_run_dir(request.run_dir).map_err(|r| {
+        ImportRefusal::RulesNotKept {
+            run_id: run_id.clone(),
+            why: r.to_string(),
+        }
+    })?;
     let mut report = read_report(&run_id, request.run_dir)?;
     if busy() {
         return Err(ImportRefusal::RunBusy { run_id });
     }
-    check_report_is_the_runs(&record, pin, rules, &report)?;
+    check_report_is_the_runs(&record, pin, &snapshot.rules, &report)?;
     // #616: a run saved before rule fit existed has finder-named ids nobody judged. That is
     // recorded on the report as it comes in, so the run reads as unfinished (below, and at every
     // export from the app) until a recheck with `--judge-rule-fits` has had them judged.
@@ -981,10 +978,9 @@ fn read_record_at(run_dir: &Path) -> Result<RunRecord, ImportRefusal> {
     Ok(record)
 }
 
-/// The run's pin, when it names its build and its rule library is the one loaded now.
+/// The run's pin, when it names its build.
 fn check_pin<'r>(
     record: &'r RunRecord,
-    rule_digest: &str,
 ) -> Result<&'r crate::run_store::engine_pin::EnginePin, ImportRefusal> {
     let run_id = || record.run_id.clone();
     let Some(pin) = record.pin.as_ref() else {
@@ -1004,17 +1000,6 @@ fn check_pin<'r>(
         return Err(ImportRefusal::PinMissing {
             run_id: run_id(),
             why: "its engine pin did not record its commit".to_string(),
-        });
-    }
-    if pin.corpus_version.trim().is_empty() || pin.corpus_version != rule_digest {
-        return Err(ImportRefusal::RuleDigestMismatch {
-            run_id: run_id(),
-            pinned: if pin.corpus_version.trim().is_empty() {
-                "(none recorded)".to_string()
-            } else {
-                pin.corpus_version.clone()
-            },
-            loaded: rule_digest.to_string(),
         });
     }
     Ok(pin)
@@ -1047,21 +1032,9 @@ fn read_report(run_id: &str, run_dir: &Path) -> Result<ScanReport, ImportRefusal
     })
 }
 
-/// An empty rule library, read only when none is loaded (which [`check_pin`] has refused by then).
-static NO_RULES: std::sync::LazyLock<camerata_rules::RuleSet> =
-    std::sync::LazyLock::new(camerata_rules::RuleSet::default);
-
-/// The report must be the one the run's pinned engine made for this run.
-///
-/// The rule selection is compared like with like (#858). The run's record keeps the fingerprint
-/// of the ids and directives it was started with ([`crate::scan_cache::directives_fingerprint`]);
-/// the report states the ids it audited (`provenance.audited_rule_ids`) and a fingerprint of
-/// another kind (ids, repos and rule content, for the scan cache). So the record's kind is
-/// recomputed from the report's ids, each under its default directive in `rules`, the run's own
-/// library ([`check_pin`] has proved its digest is the run's), the way `camerata inspect` chose
-/// them ([`crate::onboard::curated_rule_selection`]). A rule more or less, or a directive the run
-/// was started with that is not the library's default, gives another fingerprint and is refused.
-/// Records saved before this check read the same way: nothing new is needed from them.
+/// The report must be the one the run's pinned engine made for this run: the same run, the same
+/// Camerata version and the selection the run started with, rebuilt from the report's scanned
+/// ids and stacks in `rules`, the rules the run ran with (see "The rule selection").
 fn check_report_is_the_runs(
     record: &RunRecord,
     pin: &crate::run_store::engine_pin::EnginePin,
@@ -1086,19 +1059,20 @@ fn check_report_is_the_runs(
             report.provenance.camerata_version, pin.build.version
         ));
     }
-    let selection = crate::onboard::selection::library_selection_fingerprint(
+    match crate::onboard::selection::started_selection_matches(
         &report.provenance.audited_rule_ids,
+        &report.stacks,
         rules,
-    );
-    match selection {
-        Err(id) => mismatch(format!(
-            "the report names rule {id}, which the run's rule library does not hold, so its rule \
-             selection cannot be checked against the one the run was started with"
+        &record.rules_fingerprint,
+    ) {
+        Err(why) => mismatch(format!(
+            "{why}, so its rule selection cannot be checked against the one the run was started \
+             with"
         )),
-        Ok(fp) if fp != record.rules_fingerprint => mismatch(
+        Ok(false) => mismatch(
             "the report's rule selection is not the one the run was started with".to_string(),
         ),
-        Ok(_) => Ok(()),
+        Ok(true) => Ok(()),
     }
 }
 
