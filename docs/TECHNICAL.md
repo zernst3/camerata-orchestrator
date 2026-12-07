@@ -7092,6 +7092,41 @@ one line is six rows under six rule nodes. `merge_places` makes the place the ke
   carried. No row is removed, hidden or re-rated, and no `merged_into` decision is written: the
   reviewer's place decision is `place:<id>`.
 
+### One grouping, one class, open and to do (#285)
+
+Each of these is computed in one place on the producer side; the release gate keeps its own copy
+on purpose, because a check that calls the code it checks proves nothing.
+
+- **The grouping.** `review_tree/places.rs::group_by_place` is the one function that groups rows
+  into places, by `place_key` (repo, path and line; for a whole-file row its rule as well and, for a
+  dependency advisory, its package), in the order places first appear, each with its rows in the
+  order they arrive. `places_of` (the counts, the PDF's grid, All problems and the place classes of
+  every Fix), `merge_places_where` (the stored places and the export's carriers: the groups of two
+  or more rows, in key order), `PlaceMergeBlock::of` (the places out of the ledger block) and the
+  "three things" box (the class of each place of the matrix) all go through it. The gate's recount
+  (`release_gate/counts_check.rs`) keys and tallies the package's JSON rows itself.
+- **The class.** `FixClass` is the one class of a place and of a Fix: `Order(First | Next | Later)`,
+  `NeedsDecision`, `InformationOnly`, `AcceptedRisk`. A place takes it from its rows by the fail
+  closed precedence of `class_of_place` (a held row first, then the earliest order, then
+  information only, then accepted risk; an unknown bucket or no row needs a decision). A Fix takes
+  it from its places by `class_of_fix` (the earliest order among its places for action, else needs
+  a decision, information only, accepted risk, in that order). A place's class is the class of a
+  Fix of that one place. The PDF data's pattern carries the class typed as `fix_order` and writes it
+  as the Fix plan's word (empty for accepted risk); no producer compares a class word, and
+  `order_rule_tests.rs` scans the source for one.
+- **Open and to do.** A row is open while no closing ruling (False positive or Ignored) stands on
+  it; open decides which row heads a place (`PlaceNode::head`). A row is to do while its change is
+  still to make: a problem that no reviewer's acceptance, baseline record or waiver covers
+  (`xlsx_export/sheets.rs::row_is_to_do`, which the Fix facts also read); to do decides what the Fix
+  plan, the tickets and the Fix counts list. The places of a Fix that are still to do are its
+  `to_do` sites and `to_do_places` (the PDF data's `to_do_places`). The Fix plan's decision word
+  Open (a rule with a place nobody has decided) is a client word and is unchanged.
+- **Drift.** `report_export/count_surfaces_drift_tests.rs` exports the sample inspection, the
+  full-size rehearsal's saved report and the two model stages saved runs, takes every number, every
+  text holding a digit and every Fix order or class word from the PDF data, `json/inspection.json`
+  and the workbook, and holds them to `tests/fixtures/count_surfaces/before.json`, written on the
+  commit before #285.
+
 ### Rulings at a place (#333)
 
 A closing ruling (False positive or Ignored) closes only the rule it names. The record says what it is

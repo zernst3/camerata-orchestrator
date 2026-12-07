@@ -30,7 +30,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ReportOptions;
-use crate::review_tree::{place_key, places_of, PlaceClass};
+use crate::review_tree::{place_key, places_of, FixClass};
 use crate::xlsx_export::{CountKind, CountingView};
 
 /// Every count of the package. Serialised whole as `counts` in the PDF data and `json/inspection.json`.
@@ -344,11 +344,11 @@ pub(crate) fn counts_of(
     for place in &places {
         p.by_severity.add(&place.head.severity);
         match place.class {
-            PlaceClass::NeedsDecision => {
+            FixClass::NeedsDecision => {
                 p.needs_decision += 1;
                 p.needs_decision_by_severity.add(&place.head.severity);
             }
-            PlaceClass::ForAction(order) => {
+            FixClass::Order(order) => {
                 p.for_action += 1;
                 match order {
                     crate::review_tree::FixOrder::First => p.first += 1,
@@ -356,11 +356,11 @@ pub(crate) fn counts_of(
                     crate::review_tree::FixOrder::Later => p.later += 1,
                 }
             }
-            PlaceClass::InformationOnly => {
+            FixClass::InformationOnly => {
                 p.information_only += 1;
                 p.information_only_by_severity.add(&place.head.severity);
             }
-            PlaceClass::AcceptedRisk => p.accepted += 1,
+            FixClass::AcceptedRisk => p.accepted += 1,
         }
         if place.members.iter().any(|m| m.escalated) {
             p.escalated += 1;
