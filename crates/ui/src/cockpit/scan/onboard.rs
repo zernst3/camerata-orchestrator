@@ -39,6 +39,9 @@ pub(in crate::cockpit) enum RepoDetect {
         root: String,
         message: String,
     },
+    /// The server could not check the folder against the repo path rule (#788, fail closed):
+    /// refused under the picker, in the server's own sentence.
+    Refused(String),
     /// Couldn't derive one — carries a human reason for a toast.
     Failed(String),
 }
@@ -95,6 +98,13 @@ pub(in crate::cockpit) async fn detect_repo_at(path: &str) -> RepoDetect {
             root: text("root"),
             message: text("message"),
         }
+    } else if v.get("code").and_then(|c| c.as_str()) == Some("repo_path_unchecked") {
+        RepoDetect::Refused(
+            v.get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("This folder can't be used: the repository check could not run.")
+                .to_string(),
+        )
     } else {
         RepoDetect::Failed(
             v.get("message")
@@ -476,7 +486,10 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     }
                     // #788: a folder inside a repository is refused with a notice under the
                     // picker, and a change to a folder another project uses asks first.
-                    super::repo_picker::RepoPicker { repo }
+                    super::repo_picker::RepoPicker {
+                        repo,
+                        project: active_project.as_ref().map(|p| p.id.clone()),
+                    }
                     p { class: "scan-section-sub", "Only the currently checked-out branch of each repo is read. Switch branches first if you want a different branch." }
                     ScanReposButton {
                         repos: scan_scope.clone(),

@@ -35,8 +35,8 @@ struct Fixture {
     _env: EnvGuard,
 }
 
-/// `acme/widgets` cloned at `<tmp>/acme-widgets`, saved as its local folder, and used by the
-/// project "Acme Portal".
+/// `acme/widgets` cloned at `<tmp>/acme-widgets` and saved as its local folder; the project
+/// "Acme Portal" has it.
 fn known_repository() -> Fixture {
     let root = tempfile::tempdir().unwrap();
     let env = EnvGuard::set("CAMERATA_STATE_DIR", root.path().join("state"));
@@ -367,3 +367,6 @@ fn a_folder_in_no_repository_is_left_to_the_normal_identification() {
     std::fs::create_dir_all(&plain).unwrap();
     assert_eq!(enclosing_root_blocking(&plain), Ok(None));
 }
+
+mod confirm;
+mod edges;

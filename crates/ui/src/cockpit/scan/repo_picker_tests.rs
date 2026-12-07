@@ -6,49 +6,22 @@
 //! - A pick that changes a folder another project uses asks first: **Cancel** changes nothing,
 //!   **Change for all** saves.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
-
-use camerata_ui::platform::{RecordingPlatform, Script};
-use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations};
 use serde_json::json;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::repo_picker::RepoPicker;
 use super::*;
+use crate::click_harness::{pick_next, Mounted};
 
 const ROOT: &str = "/work/acme-widgets";
 const SUB: &str = "/work/acme-widgets/src/api";
 const NOTICE: &str =
     "This folder is inside the repository acme/widgets (/work/acme-widgets). Pick the repository's own folder.";
 
-/// The folder dialog every test in this binary answers through, installed once.
-fn dialog() -> &'static Arc<RecordingPlatform> {
-    static PLATFORM: OnceLock<Arc<RecordingPlatform>> = OnceLock::new();
-    PLATFORM.get_or_init(|| {
-        let platform = Arc::new(RecordingPlatform::new());
-        assert!(
-            camerata_ui::platform::install(platform.clone()).is_ok(),
-            "another platform was installed before the scripted dialog"
-        );
-        platform
-    })
-}
-
 /// The notice as the rendered page holds it (the apostrophe escaped).
 fn notice_html() -> String {
     NOTICE.replace('\'', "&#39;")
-}
-
-fn pick_next(folder: &str) {
-    dialog().script(Script {
-        folders: [Some(std::path::PathBuf::from(folder))].into(),
-        ..Script::default()
-    });
 }
 
 // ── The mounted picker ─────────────────────────────────────────────────────────────────────
@@ -60,7 +33,7 @@ fn Harness() -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let said: Vec<String> = toasts.read().iter().map(|t| t.message.clone()).collect();
     rsx! {
-        RepoPicker { repo }
+        RepoPicker { repo, project: "proj-7".to_string() }
         p { id: "rows", "rows=[{repo}]" }
         for t in said {
             p { class: "toast", "{t}" }
@@ -68,90 +41,8 @@ fn Harness() -> Element {
     }
 }
 
-struct Mounted {
-    vdom: VirtualDom,
-    listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
-    marks: Rc<RefCell<HashMap<ElementId, String>>>,
-}
-
-impl Mounted {
-    fn mount() -> Self {
-        Self::mount_app(Harness)
-    }
-
-    fn mount_app(app: fn() -> Element) -> Self {
-        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-        let mut vdom = VirtualDom::new(app);
-        let edits = vdom.rebuild_to_vec();
-        let this = Self {
-            vdom,
-            listeners: Rc::default(),
-            marks: Rc::default(),
-        };
-        this.take(&edits);
-        this
-    }
-
-    fn take(&self, m: &Mutations) {
-        for edit in &m.edits {
-            match edit {
-                Mutation::SetAttribute {
-                    name: "data-control",
-                    value: AttributeValue::Text(text),
-                    id,
-                    ..
-                } => {
-                    self.marks.borrow_mut().insert(*id, text.clone());
-                }
-                Mutation::NewEventListener { name, id } => {
-                    self.listeners.borrow_mut().push((name.clone(), *id));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    async fn pump(&mut self, ms: u64) {
-        let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-        while tokio::time::Instant::now() < until {
-            let _ =
-                tokio::time::timeout(Duration::from_millis(10), self.vdom.wait_for_work()).await;
-            let edits = self.vdom.render_immediate_to_vec();
-            self.take(&edits);
-        }
-    }
-
-    /// Pump until the page satisfies `ready`, or fail with the page.
-    async fn until(&mut self, what: &str, ready: impl Fn(&str) -> bool) -> String {
-        let mut html = String::new();
-        for _ in 0..80 {
-            self.pump(50).await;
-            html = dioxus_ssr::render(&self.vdom);
-            if ready(&html) {
-                return html;
-            }
-        }
-        panic!("never reached: {what}\n{html}");
-    }
-
-    /// Click the most recently drawn element marked `data-control=<mark>`.
-    fn click(&self, mark: &str) {
-        let marks = self.marks.borrow();
-        let id = self
-            .listeners
-            .borrow()
-            .iter()
-            .rev()
-            .find(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| m == mark))
-            .map(|(_, id)| *id)
-            .unwrap_or_else(|| panic!("no clickable {mark}: {marks:?}"));
-        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
-            dioxus::html::SerializedMouseData::default(),
-        )));
-        self.vdom
-            .runtime()
-            .handle_event("click", dioxus::dioxus_core::Event::new(data, true), id);
-    }
+fn mount() -> Mounted {
+    Mounted::mount_app(Harness)
 }
 
 // ── The stub server ────────────────────────────────────────────────────────────────────────
@@ -205,7 +96,7 @@ async fn a_subfolder_shows_the_notice_and_use_instead_picks_the_repository_root(
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
 
-    let mut ui = Mounted::mount();
+    let mut ui = mount();
     pick_next(SUB);
     ui.click("browse-repo-folder");
     let html = ui
@@ -230,8 +121,8 @@ async fn a_subfolder_shows_the_notice_and_use_instead_picks_the_repository_root(
     assert!(!html.contains(&notice_html()), "the notice stayed: {html}");
     assert_eq!(
         repo_path_posts(&server).await,
-        vec![json!({ "repo": "acme/widgets", "path": ROOT })],
-        "the root, not the subfolder, is saved"
+        vec![json!({ "repo": "acme/widgets", "path": ROOT, "project": "proj-7" })],
+        "the root, not the subfolder, is saved, for the open project"
     );
 }
 
@@ -243,7 +134,7 @@ async fn use_instead_goes_through_the_already_onboarded_rule() {
     detect(&server, ROOT, found(Some("Acme Portal"))).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
 
-    let mut ui = Mounted::mount();
+    let mut ui = mount();
     pick_next(SUB);
     ui.click("browse-repo-folder");
     ui.until("the notice", |h| h.contains(&notice_html())).await;
@@ -264,18 +155,20 @@ async fn confirm_server() -> MockServer {
     detect(&server, ROOT, found(None)).await;
     Mock::given(method("POST"))
         .and(path("/api/repo-path"))
-        .and(body_json(json!({ "repo": "acme/widgets", "path": ROOT })))
+        .and(body_json(
+            json!({ "repo": "acme/widgets", "path": ROOT, "project": "proj-7" }),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "ok": false, "code": "confirm_change", "repo": "acme/widgets",
-            "projects": ["Acme Portal"],
-            "message": "This changes the local folder of acme/widgets for: Acme Portal.",
+            "projects": ["Example Client Ltd Portal"],
+            "message": "This changes the local folder of acme/widgets for: Example Client Ltd Portal.",
         })))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/api/repo-path"))
         .and(body_json(
-            json!({ "repo": "acme/widgets", "path": ROOT, "confirm": true }),
+            json!({ "repo": "acme/widgets", "path": ROOT, "project": "proj-7", "confirm": true }),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
         .mount(&server)
@@ -289,12 +182,14 @@ async fn cancel_on_the_confirm_changes_nothing() {
     let server = confirm_server().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
 
-    let mut ui = Mounted::mount();
+    let mut ui = mount();
     pick_next(ROOT);
     ui.click("browse-repo-folder");
     let html = ui
         .until("the confirm", |h| {
-            h.contains("This changes the local folder of acme/widgets for: Acme Portal.")
+            h.contains(
+                "This changes the local folder of acme/widgets for: Example Client Ltd Portal.",
+            )
         })
         .await;
     assert!(html.contains("Change for all"), "{html}");
@@ -316,7 +211,7 @@ async fn change_for_all_saves_with_the_operators_confirm() {
     let server = confirm_server().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
 
-    let mut ui = Mounted::mount();
+    let mut ui = mount();
     pick_next(ROOT);
     ui.click("browse-repo-folder");
     ui.until("the confirm", |h| h.contains("Change for all"))
@@ -326,7 +221,9 @@ async fn change_for_all_saves_with_the_operators_confirm() {
         .await;
     assert_eq!(
         repo_path_posts(&server).await.last(),
-        Some(&json!({ "repo": "acme/widgets", "path": ROOT, "confirm": true }))
+        Some(
+            &json!({ "repo": "acme/widgets", "path": ROOT, "project": "proj-7", "confirm": true })
+        )
     );
 }
 
@@ -418,3 +315,5 @@ async fn resolve_never_offers_another_repositorys_root() {
     );
     assert_eq!(repo_path_posts(&server).await.len(), 1);
 }
+
+mod notice;

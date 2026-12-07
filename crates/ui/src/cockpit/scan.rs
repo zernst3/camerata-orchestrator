@@ -110,7 +110,7 @@ mod onboard;
 mod preflight_panel;
 mod queue_table;
 mod repo_health;
-mod repo_picker;
+pub(crate) mod repo_picker;
 mod rescan;
 mod run_figures_panel;
 mod scan_results;

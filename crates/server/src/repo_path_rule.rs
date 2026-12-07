@@ -7,16 +7,19 @@
 //!    root, and the row would show a name the operator did not pick. The refusal names the
 //!    enclosing repository and its root, so the app can offer **Use <name> instead**.
 //! 2. **Changing a repository's saved local folder is never silent.** The saved folder is one per
-//!    repository on this machine, shared by every project that has the repository. A change to it
-//!    that another project would see is refused until the operator confirms it, naming those
-//!    projects. Nothing is saved on a refusal.
+//!    repository on this machine, shared by every project that has the repository. A change to the
+//!    folder another project reads (the saved one, or with nothing saved the workspace's own
+//!    checkout) is refused until the operator confirms it, naming those projects. Nothing is saved
+//!    on a refusal.
 //!
-//! The rule is enforced where a path is saved (`POST /api/repo-path`) and where a picked folder
-//! is identified (`POST /api/git/detect-repo`), so every caller gets it, not only the onboarding
-//! picker. When the check itself cannot run, the pick is refused with a sentence that says why.
+//! The rule is enforced where a path is saved (`POST /api/repo-path` and the readiness gate's
+//! `POST /api/projects/:id/repos/:repo/link`) and where a picked folder is identified
+//! (`POST /api/git/detect-repo`), so every caller gets it, not only the onboarding picker. When
+//! the check itself cannot run, the pick is refused with a sentence that says why.
 
 use std::path::{Path, PathBuf};
 
+use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::AppState;
@@ -141,19 +144,41 @@ pub async fn refuse_inside_repository(picked: &str) -> Option<serde_json::Value>
     }
 }
 
-/// The projects, other than `for_project`, that would see a change of `repo`'s saved local
-/// folder to `new_path` (empty clears it), by name. Empty when nothing saved would change: no
-/// folder is saved yet, the same folder is picked again, or no other project has the repository.
-pub fn projects_affected(
+/// The folder `repo` resolves to with nothing saved for it: the workspace's own checkout
+/// `<workspace_root>/<owner>/<repo>`, when it is a checkout of `repo`. `None` when nothing
+/// resolves (no workspace root, no folder there or a folder that is not this repository).
+async fn default_checkout(state: &AppState, repo: &str) -> Option<String> {
+    let root = state.settings.workspace_root();
+    let found = crate::workspace::repo_resolution(None, root.as_deref(), repo).await;
+    if found.resolved {
+        found.path
+    } else {
+        None
+    }
+}
+
+/// The projects, other than `for_project`, that would see a change of `repo`'s local folder to
+/// `new_path` (empty clears the saved one), by name. The folder they read now is the saved one,
+/// or, with nothing saved, the workspace's own checkout when it is a checkout of `repo` (a first
+/// save then still changes what they read). Empty when nothing resolves, when the same folder is
+/// picked again, when nothing saved is cleared or when no other project has the repository.
+pub async fn projects_affected(
     state: &AppState,
     repo: &str,
     new_path: &str,
     for_project: Option<&str>,
 ) -> Vec<String> {
-    let Some(saved) = state.settings.repo_path(repo) else {
-        return Vec::new();
+    let clearing = new_path.trim().is_empty();
+    let current = match state.settings.repo_path(repo) {
+        Some(saved) => saved,
+        // Clearing when nothing is saved changes nothing.
+        None if clearing => return Vec::new(),
+        None => match default_checkout(state, repo).await {
+            Some(default) => default,
+            None => return Vec::new(),
+        },
     };
-    if !new_path.trim().is_empty() && same_folder(&saved, new_path) {
+    if !clearing && same_folder(&current, new_path) {
         return Vec::new();
     }
     state
@@ -196,8 +221,11 @@ pub async fn check_save(
             return Some(refusal);
         }
     }
-    let projects = projects_affected(state, repo, path, for_project);
-    if projects.is_empty() || confirmed {
+    if confirmed {
+        return None;
+    }
+    let projects = projects_affected(state, repo, path, for_project).await;
+    if projects.is_empty() {
         return None;
     }
     Some(json!({
@@ -207,6 +235,27 @@ pub async fn check_save(
         "projects": projects,
         "message": change_notice(repo, &projects),
     }))
+}
+
+/// [`check_save`] for the link route (`POST /api/projects/:id/repos/:repo/link`, the readiness
+/// gate's **Select existing clone…**): the refusal with the route's own `error` field beside the
+/// `message`, and its status: 409 for a change that needs the operator's confirm, 400 otherwise.
+/// `project` is the project the link is for; it is not "another project".
+pub async fn check_link(
+    state: &AppState,
+    repo: &str,
+    path: &str,
+    project: &str,
+    confirmed: bool,
+) -> Option<(StatusCode, serde_json::Value)> {
+    let mut refusal = check_save(state, repo, path, Some(project), confirmed).await?;
+    refusal["error"] = refusal["message"].clone();
+    let status = if refusal["code"] == CONFIRM_CHANGE {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    Some((status, refusal))
 }
 
 #[cfg(test)]

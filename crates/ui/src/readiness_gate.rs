@@ -7,11 +7,15 @@
 //!
 //! See `docs/decisions/2026-07-01_project-readiness-gate.md`. Server contracts:
 //! - `GET  /api/projects/:id/readiness` → `{ ok, readiness, repos: [{resolved, path, reason, ...}] }`
-//! - `POST /api/projects/:id/repos/:repo/link` (`:repo` percent-encoded) body `{ path }` →
-//!   success `{ ok:true, readiness }`; failure (400) `{ ok:false, error }`.
+//! - `POST /api/projects/:id/repos/:repo/link` (`:repo` percent-encoded) body `{ path, confirm? }`
+//!   → success `{ ok:true, readiness }`; failure (400) `{ ok:false, error }`; a change to a folder
+//!   another project uses (409) `{ ok:false, code:"confirm_change", projects, error }`, until the
+//!   operator's **Change for all** re-sends it with `confirm: true` (#788).
 //! - Clone reuses the EXISTING `POST /api/projects/:id/checkout` (see `workspace::clone_project`).
 
 use dioxus::prelude::*;
+
+use crate::cockpit::scan::repo_picker::{PathNotice, PathNoticeView};
 
 pub use camerata_ui_core::readiness::{
     action_gated, paused_banner_text, resolve_prompt_text, scan_block, unresolved_repos,
@@ -110,13 +114,22 @@ pub enum LinkOutcome {
     /// The path was rejected (400 `{ ok:false, error }`); nothing was recorded. Carries the
     /// server's reason for inline display.
     Rejected(String),
+    /// The path would change the local folder other projects use (#788): nothing was recorded
+    /// until the operator confirms. Carries the confirm text, which names those projects.
+    Confirm(String),
 }
 
 /// POST a local `path` to link an unresolved repo. On success (`ok:true`) returns the recomputed
 /// readiness; on the 400 rejection path (`ok:false`) returns the server's `error` verbatim so the
-/// modal can show it inline WITHOUT closing (nothing was recorded on the server). A transport
-/// failure collapses to a generic rejection so the caller never silently swallows it.
-pub async fn link_repo(project_id: &str, repo: &str, path: &str) -> LinkOutcome {
+/// modal can show it inline WITHOUT closing (nothing was recorded on the server). A change to a
+/// folder another project uses comes back as [`LinkOutcome::Confirm`]; `confirm` is the
+/// operator's **Change for all**. A transport failure collapses to a generic rejection so the
+/// caller never silently swallows it.
+pub async fn link_repo(project_id: &str, repo: &str, path: &str, confirm: bool) -> LinkOutcome {
+    let mut body = serde_json::json!({ "path": path });
+    if confirm {
+        body["confirm"] = serde_json::json!(true);
+    }
     let resp = reqwest::Client::new()
         .post(format!(
             "{}/api/projects/{}/repos/{}/link",
@@ -124,7 +137,7 @@ pub async fn link_repo(project_id: &str, repo: &str, path: &str) -> LinkOutcome 
             project_id,
             enc_repo(repo),
         ))
-        .json(&serde_json::json!({ "path": path }))
+        .json(&body)
         .send()
         .await;
     let Ok(resp) = resp else {
@@ -135,6 +148,14 @@ pub async fn link_repo(project_id: &str, repo: &str, path: &str) -> LinkOutcome 
     };
     if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         LinkOutcome::Linked(parse_readiness(&v))
+    } else if v.get("code").and_then(|c| c.as_str()) == Some("confirm_change") {
+        let text = v
+            .get("message")
+            .or_else(|| v.get("error"))
+            .and_then(|m| m.as_str())
+            .unwrap_or("This changes the local folder other projects use.")
+            .to_string();
+        LinkOutcome::Confirm(text)
     } else {
         let err = v
             .get("error")
@@ -142,6 +163,66 @@ pub async fn link_repo(project_id: &str, repo: &str, path: &str) -> LinkOutcome 
             .unwrap_or("that folder could not be linked")
             .to_string();
         LinkOutcome::Rejected(err)
+    }
+}
+
+/// The `data-control` mark of **Select existing clone…** (a click test finds it by this).
+const SELECT_EXISTING: &str = crate::cockpit::scan::repo_picker::mark::SELECT_EXISTING;
+
+/// A link the server holds for the operator's confirm: the clone picked for `repo`, and the
+/// confirm text naming the other projects that use the repository.
+#[derive(Clone, PartialEq)]
+struct PendingLink {
+    repo: String,
+    folder: String,
+    message: String,
+}
+
+/// What a link sends: the project, the repository and the folder picked.
+#[derive(Clone)]
+struct LinkTarget {
+    project: String,
+    repo: String,
+    folder: String,
+}
+
+/// The modal's state a link writes to.
+#[derive(Clone, Copy)]
+struct LinkState {
+    busy_repo: Signal<Option<String>>,
+    link_error: Signal<Option<(String, String)>>,
+    pending: Signal<Option<PendingLink>>,
+}
+
+/// Link `target.folder` to `target.repo` (`confirm` is the operator's **Change for all**), and
+/// show what came of it: a link re-fetches readiness, a refusal shows inline, a change to a folder
+/// other projects use waits for the confirm. Nothing is recorded on a refusal or a confirm.
+async fn link_folder(
+    target: LinkTarget,
+    confirm: bool,
+    state: LinkState,
+    on_resolved: EventHandler<()>,
+) {
+    let LinkState {
+        mut busy_repo,
+        mut link_error,
+        mut pending,
+    } = state;
+    busy_repo.set(Some(target.repo.clone()));
+    link_error.set(None);
+    pending.set(None);
+    let outcome = link_repo(&target.project, &target.repo, &target.folder, confirm).await;
+    busy_repo.set(None);
+    match outcome {
+        // Success: re-fetch readiness + close (parent decides).
+        LinkOutcome::Linked(_) => on_resolved.call(()),
+        // Nothing recorded: show inline, keep the modal open.
+        LinkOutcome::Rejected(msg) => link_error.set(Some((target.repo, msg))),
+        LinkOutcome::Confirm(message) => pending.set(Some(PendingLink {
+            repo: target.repo,
+            folder: target.folder,
+            message,
+        })),
     }
 }
 
@@ -193,6 +274,8 @@ pub fn ResolveModal(
     let mut link_error = use_signal(|| None::<(String, String)>);
     // The repo currently mid clone-or-link (disables its buttons + shows a spinner label).
     let mut busy_repo = use_signal(|| None::<String>);
+    // A link that waits for the operator's confirm (#788): nothing is recorded until then.
+    let mut pending = use_signal(|| None::<PendingLink>);
 
     rsx! {
         div { class: "rule-modal-overlay", onclick: move |_| on_close.call(()),
@@ -215,6 +298,7 @@ pub fn ResolveModal(
                         let err = link_error()
                             .filter(|(r, _)| r == &repo_id)
                             .map(|(_, m)| m);
+                        let confirm = pending().filter(|p| p.repo == repo_id);
                         // Clones of the ids for the two onclick closures.
                         let pid_clone = project_id.clone();
                         let repo_clone = repo_id.clone();
@@ -259,12 +343,14 @@ pub fn ResolveModal(
                                     // ── Select existing → pick a folder, POST /link, validate ──
                                     button {
                                         class: "btn-edit-sm",
+                                        "data-control": SELECT_EXISTING,
                                         disabled: is_busy,
                                         onclick: move |_| {
                                             let pid = pid_link.clone();
                                             let rp = repo_link.clone();
                                             busy_repo.set(Some(rp.clone()));
                                             link_error.set(None);
+                                            pending.set(None);
                                             spawn(async move {
                                                 let picked = camerata_ui::platform::current()
                                                     .pick_folder("Select the local clone folder")
@@ -274,18 +360,13 @@ pub fn ResolveModal(
                                                     return;
                                                 };
                                                 let path = folder.to_string_lossy().to_string();
-                                                match link_repo(&pid, &rp, &path).await {
-                                                    LinkOutcome::Linked(_) => {
-                                                        busy_repo.set(None);
-                                                        // Success: re-fetch readiness + close (parent decides).
-                                                        on_resolved.call(());
-                                                    }
-                                                    LinkOutcome::Rejected(msg) => {
-                                                        // Nothing recorded — show inline, keep the modal open.
-                                                        busy_repo.set(None);
-                                                        link_error.set(Some((rp.clone(), msg)));
-                                                    }
-                                                }
+                                                link_folder(
+                                                    LinkTarget { project: pid, repo: rp, folder: path },
+                                                    false,
+                                                    LinkState { busy_repo, link_error, pending },
+                                                    on_resolved,
+                                                )
+                                                .await;
                                             });
                                         },
                                         "Select existing clone\u{2026}"
@@ -293,6 +374,43 @@ pub fn ResolveModal(
                                 }
                                 if let Some(msg) = err {
                                     p { class: "readiness-repo-error", "{msg}" }
+                                }
+                                // #788: the clone picked would change the folder other projects
+                                // use. **Change for all** links it; **Cancel** changes nothing.
+                                if let Some(target) = confirm {
+                                    {
+                                        let message = target.message.clone();
+                                        let link = LinkTarget {
+                                            project: project_id.clone(),
+                                            repo: target.repo.clone(),
+                                            folder: target.folder.clone(),
+                                        };
+                                        rsx! {
+                                            PathNoticeView {
+                                                notice: PathNotice::Confirm {
+                                                    repo: target.repo,
+                                                    folder: target.folder,
+                                                    message,
+                                                },
+                                                busy: is_busy,
+                                                on_use: move |_| {},
+                                                on_change_all: move |_| {
+                                                    // One link at a time: a double click sends one.
+                                                    if busy_repo.peek().is_some() {
+                                                        return;
+                                                    }
+                                                    busy_repo.set(Some(link.repo.clone()));
+                                                    spawn(link_folder(
+                                                        link.clone(),
+                                                        true,
+                                                        LinkState { busy_repo, link_error, pending },
+                                                        on_resolved,
+                                                    ));
+                                                },
+                                                on_cancel: move |_| pending.set(None),
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -306,6 +424,10 @@ pub fn ResolveModal(
         }
     }
 }
+
+/// #788: the modal's confirm, clicked on the real component.
+#[cfg(test)]
+mod confirm_tests;
 
 #[cfg(test)]
 mod tests {
@@ -424,11 +546,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::link_repo("proj-7", "acme/beta", "/local/acme/beta").await;
+        let out = super::link_repo("proj-7", "acme/beta", "/local/acme/beta", false).await;
 
         match out {
             LinkOutcome::Linked(r) => assert_eq!(r.state, ProjectReadiness::Ready),
-            LinkOutcome::Rejected(m) => panic!("expected Linked, got Rejected({m})"),
+            LinkOutcome::Rejected(m) | LinkOutcome::Confirm(m) => {
+                panic!("expected Linked, got {m}")
+            }
         }
     }
 
@@ -451,13 +575,15 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::link_repo("proj-7", "acme/beta", "/wrong/folder").await;
+        let out = super::link_repo("proj-7", "acme/beta", "/wrong/folder", false).await;
 
         match out {
             LinkOutcome::Rejected(msg) => {
                 assert!(msg.contains("origin doesn't match"), "got: {msg}");
             }
-            LinkOutcome::Linked(_) => panic!("expected Rejected on a 400"),
+            LinkOutcome::Linked(_) | LinkOutcome::Confirm(_) => {
+                panic!("expected Rejected on a 400")
+            }
         }
     }
 

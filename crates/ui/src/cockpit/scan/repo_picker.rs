@@ -13,7 +13,7 @@
 use super::*;
 
 /// The `data-control` marks of the picker's controls (dynamic, so a click test sees them).
-pub(in crate::cockpit) mod mark {
+pub(crate) mod mark {
     pub const BROWSE: &str = "browse-repo-folder";
     pub const NOTICE: &str = "repo-path-notice";
     pub const USE_ENCLOSING: &str = "use-enclosing-repository";
@@ -23,11 +23,13 @@ pub(in crate::cockpit) mod mark {
     pub const REFUSED: &str = "repo-path-refused";
     /// **Resolve…** on the repo health panel.
     pub const RESOLVE: &str = "resolve-repo-folder";
+    /// **Select existing clone…** in the readiness gate's modal.
+    pub const SELECT_EXISTING: &str = "select-existing-clone";
 }
 
 /// What the server said about a picked folder it would not take as it is.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::cockpit) enum PathNotice {
+pub(crate) enum PathNotice {
     /// The folder is inside the repository `name`, whose own folder is `root`.
     Inside {
         name: String,
@@ -118,12 +120,15 @@ pub(in crate::cockpit) async fn save_repo_path(
 }
 
 /// The notice under a picker, with its buttons. Each button carries a `data-control` mark.
+/// `busy` while a pick's round trip runs: the buttons are off, so a double click sends one save.
+/// The readiness gate's modal shows its confirm through this too.
 #[component]
-pub(in crate::cockpit) fn PathNoticeView(
+pub(crate) fn PathNoticeView(
     notice: PathNotice,
     on_use: EventHandler<String>,
     on_change_all: EventHandler<()>,
     on_cancel: EventHandler<()>,
+    #[props(default)] busy: bool,
 ) -> Element {
     match notice {
         PathNotice::Inside {
@@ -136,6 +141,7 @@ pub(in crate::cockpit) fn PathNoticeView(
                 button {
                     class: "btn-edit-sm",
                     "data-control": mark::USE_ENCLOSING,
+                    disabled: busy,
                     onclick: move |_| on_use.call(root.clone()),
                     "Use {name} instead"
                 }
@@ -147,12 +153,14 @@ pub(in crate::cockpit) fn PathNoticeView(
                 button {
                     class: "btn-delete-sm",
                     "data-control": mark::CHANGE_FOR_ALL,
+                    disabled: busy,
                     onclick: move |_| on_change_all.call(()),
                     "Change for all"
                 }
                 button {
                     class: "btn-edit-sm",
                     "data-control": mark::CANCEL,
+                    disabled: busy,
                     onclick: move |_| on_cancel.call(()),
                     "Cancel"
                 }
@@ -167,10 +175,12 @@ pub(in crate::cockpit) fn PathNoticeView(
 }
 
 /// Add the repository at `folder` to the onboarding list `repo`, under the repo path rule.
-/// `Some(notice)` when the server would not take the folder as it is; nothing is added then.
+/// `project` is the open project (it is not "another project" for the confirm). `Some(notice)`
+/// when the server would not take the folder as it is; nothing is added then.
 async fn add_folder(
     folder: String,
     confirm: bool,
+    project: Option<String>,
     mut repo: Signal<String>,
     toasts: Signal<Vec<crate::toast::Toast>>,
 ) -> Option<PathNotice> {
@@ -184,6 +194,9 @@ async fn add_folder(
             root,
             message,
         }),
+        // The rule could not be checked on the folder: refused under the picker, in the server's
+        // own sentence.
+        RepoDetect::Refused(message) => Some(PathNotice::Refused(message)),
         // #50: block re-onboarding a repo that's already onboarded.
         RepoDetect::Found {
             repo: found,
@@ -200,7 +213,7 @@ async fn add_folder(
             ..
         } => {
             if let SaveOutcome::Notice(notice) =
-                save_repo_path(&found, &folder, None, confirm).await
+                save_repo_path(&found, &folder, project.as_deref(), confirm).await
             {
                 return Some(notice);
             }
@@ -230,7 +243,10 @@ async fn add_folder(
             crate::toast::push_toast(
                 toasts,
                 crate::toast::ToastKind::Error,
-                format!("Couldn't read that folder: {msg}. It must be a local git repository."),
+                format!(
+                    "Couldn't read that folder: {}. It must be a local git repository.",
+                    msg.trim_end_matches('.')
+                ),
             );
             None
         }
@@ -238,16 +254,27 @@ async fn add_folder(
 }
 
 /// The onboarding picker: **Browse for a local repo folder…** and, under it, the notice for a
-/// folder the server would not take as it is.
+/// folder the server would not take as it is. `project` is the open project the repositories are
+/// onboarded into: the confirm names only the other projects that use a repository.
 #[component]
-pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>) -> Element {
+pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>, project: Option<String>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut notice = use_signal(|| Option::<PathNotice>::None);
+    // A pick's detect and save round trip is running: one at a time (a double click sends one).
+    let mut busy = use_signal(|| false);
+    // The open project as a copyable handle, so every button's handler can read it.
+    let project = use_memo(use_reactive((&project,), |(project,)| project));
     let mut adopt = move |folder: String, confirm: bool| {
+        if *busy.peek() {
+            return;
+        }
+        busy.set(true);
         notice.set(None);
+        let project = project.peek().clone();
         spawn(async move {
-            let next = add_folder(folder, confirm, repo, toasts).await;
+            let next = add_folder(folder, confirm, project, repo, toasts).await;
             notice.set(next);
+            busy.set(false);
         });
     };
     rsx! {
@@ -255,6 +282,7 @@ pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>) -> Element {
             class: "btn-edit-sm onboard-browse",
             "data-tour": camerata_ui_core::walkthrough::target::REPO_ADD,
             "data-control": mark::BROWSE,
+            disabled: busy(),
             onclick: move |_| {
                 spawn(async move {
                     if let Some(folder) = pick_local_folder().await {
@@ -273,6 +301,7 @@ pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>) -> Element {
                 rsx! {
                     PathNoticeView {
                         notice: current,
+                        busy: busy(),
                         on_use: move |root: String| adopt(root, false),
                         on_change_all: move |_| adopt(folder.clone(), true),
                         on_cancel: move |_| notice.set(None),

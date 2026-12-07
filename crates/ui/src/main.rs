@@ -22,6 +22,9 @@ mod build_guard;
 mod chat;
 #[cfg(test)]
 mod chat_ui_tests;
+/// #788: real-component click tests, shared (mount, scripted folder dialog, click by mark).
+#[cfg(test)]
+mod click_harness;
 mod cockpit;
 mod credentials;
 mod delete_project_ui;

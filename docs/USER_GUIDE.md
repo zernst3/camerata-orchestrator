@@ -330,10 +330,18 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    shows the repository the operator picked.
 
    **A saved folder never changes silently.** Camerata keeps one local folder per repository on this
-   machine, shared by every project that has it. If a pick would change the folder saved for a
-   repository another project uses (another clone of it, say), Camerata asks first: "This changes the
-   local folder of acme/widgets for: Acme Portal." **Change for all** saves the new folder for every
-   project; **Cancel** changes nothing. The same applies to **Resolve…** on the repo health panel.
+   machine, shared by every project that has it. If a pick would change the folder another project
+   reads for a repository (another clone of it, say), Camerata asks first, naming the other projects
+   but not the open one: "This changes the local folder of acme/widgets for: Example Client Ltd
+   Portal." **Change for all** saves the new folder for every project; **Cancel** changes nothing.
+   This holds for a first save too: when nothing is saved yet but another project reads the
+   repository from the workspace's own checkout (`<workspace root>/acme/widgets`), picking a
+   different clone asks the same way. When no project reads the repository from anywhere, nothing is
+   asked. The same confirm appears on **Resolve…** on the repo health panel, on **Select existing
+   clone...** in the **Link this project's repo** dialog and on **Link to this folder...** in the
+   Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
+   picker with the reason. While a pick is being checked and saved its buttons are off, so a double
+   click saves once.
 
    **Already-onboarded guard:** if the operator points at a repo this project has already onboarded, Camerata
    **refuses with an error** rather than silently re-running. Onboarding is a one-time act per repo;
@@ -2279,7 +2287,8 @@ button, or opening the project, opens the **Link this project's repo** dialog. F
 repo it says "This project is coupled with `owner/repo`, but no local match exists. Clone it now, or
 select a local clone you already have?" and offers **Clone it now** (pick a destination folder; it
 clones there) or **Select existing clone...** (pick the folder; a folder whose origin does not match
-is rejected with the reason). **Dismiss (stay paused)** closes the dialog and leaves the project
+is rejected with the reason; a clone that would change the folder another project reads for the
+repo asks first, naming those projects, with **Change for all** and **Cancel**, as in onboarding). **Dismiss (stay paused)** closes the dialog and leaves the project
 paused. A repo whose source was deleted (§5a) says so instead: "Source for owner/repo was deleted on
 <date>. Re-fetch source from the Workspace tab to rescan."
 

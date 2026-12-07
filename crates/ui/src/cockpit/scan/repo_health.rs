@@ -37,6 +37,7 @@ pub(in crate::cockpit) async fn fetch_repo_health(
 
 /// Save `folder` as `repo`'s local folder for the project `project` under the repo path rule
 /// (#788). A refusal or a confirm lands in `notice`, under that repo's row; a save refreshes.
+/// `busy` holds while the save runs: one save at a time, so a double click sends one.
 async fn resolve_repo_path(
     repo: String,
     folder: String,
@@ -44,10 +45,17 @@ async fn resolve_repo_path(
     confirm: bool,
     mut notice: Signal<Option<(String, super::repo_picker::PathNotice)>>,
     mut refresh: Signal<u32>,
+    mut busy: Signal<bool>,
 ) {
     use super::repo_picker::{save_repo_path, PathNotice, SaveOutcome};
+    if *busy.peek() {
+        return;
+    }
+    busy.set(true);
     notice.set(None);
-    match save_repo_path(&repo, &folder, Some(&project), confirm).await {
+    let saved = save_repo_path(&repo, &folder, Some(&project), confirm).await;
+    busy.set(false);
+    match saved {
         SaveOutcome::Saved => refresh += 1,
         // **Use <name> instead** is offered only when the enclosing repository is the one being
         // resolved: another repository's root is never saved as this one's folder.
@@ -69,6 +77,7 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
     let refresh = use_signal(|| 0u32);
     // The notice under one repo's row: (repo, what the server said about the folder picked).
     let mut notice = use_signal(|| Option::<(String, super::repo_picker::PathNotice)>::None);
+    let busy = use_signal(|| false);
     let pid = project_id.clone();
     let health = use_resource(move || {
         let pid = pid.clone();
@@ -121,6 +130,7 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                                 button {
                                     class: "btn-edit-sm",
                                     "data-control": super::repo_picker::mark::RESOLVE,
+                                    disabled: busy(),
                                     onclick: {
                                         let repo = repo.clone();
                                         let project = project_id.clone();
@@ -133,7 +143,7 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                                                     .await
                                                 {
                                                     let p = folder.to_string_lossy().to_string();
-                                                    resolve_repo_path(repo, p, project, false, notice, refresh).await;
+                                                    resolve_repo_path(repo, p, project, false, notice, refresh, busy).await;
                                                 }
                                             });
                                         }
@@ -154,11 +164,12 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                                     rsx! {
                                         super::repo_picker::PathNoticeView {
                                             notice: current,
+                                            busy: busy(),
                                             on_use: move |root: String| {
-                                                spawn(resolve_repo_path(use_repo.clone(), root, use_project.clone(), false, notice, refresh));
+                                                spawn(resolve_repo_path(use_repo.clone(), root, use_project.clone(), false, notice, refresh, busy));
                                             },
                                             on_change_all: move |_| {
-                                                spawn(resolve_repo_path(all_repo.clone(), folder.clone(), all_project.clone(), true, notice, refresh));
+                                                spawn(resolve_repo_path(all_repo.clone(), folder.clone(), all_project.clone(), true, notice, refresh, busy));
                                             },
                                             on_cancel: move |_| notice.set(None),
                                         }

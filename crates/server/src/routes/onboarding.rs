@@ -774,6 +774,9 @@ pub(crate) async fn derive_project_readiness(
 pub(crate) struct LinkRepoReq {
     /// Absolute path to an existing local clone the architect selected.
     pub(crate) path: String,
+    /// The operator's **Change for all** (#788).
+    #[serde(default)]
+    pub(crate) confirm: bool,
 }
 
 /// `POST /api/projects/:id/repos/:repo/link` — LINK an existing local clone to a repo (ADR
@@ -781,7 +784,7 @@ pub(crate) struct LinkRepoReq {
 /// percent-encoded into one path segment (axum's `Path` extractor decodes it), matching the
 /// repo-rule-override route convention.
 ///
-/// Body: `{ "path": "/abs/path/to/clone" }`.
+/// Body: `{ "path": "/abs/path/to/clone", "confirm"?: bool }`.
 ///
 /// Validates the folder is a git clone whose `origin` matches the project's identity for `:repo`
 /// (accepts both `https://github.com/owner/repo(.git)` and `git@github.com:owner/repo(.git)`,
@@ -791,7 +794,9 @@ pub(crate) struct LinkRepoReq {
 ///
 /// Success (200): `{ "ok": true, "readiness": "ready"|"unlinked"|"partial" }`
 /// Failure (400): `{ "ok": false, "error": "<reason>" }` — bad path / not a git repo / origin
-/// mismatch. The Clone path is a SEPARATE action (reuses `POST .../checkout`); this endpoint never
+/// mismatch. #788: a clone that would change the folder another project reads answers 409
+/// `{ "ok": false, "code": "confirm_change", "projects", "error" }` and records nothing until
+/// the request carries `confirm: true` (see `repo_path_rule`). The Clone path is a SEPARATE action (reuses `POST .../checkout`); this endpoint never
 /// clones.
 pub(crate) async fn link_repo(
     State(state): State<AppState>,
@@ -819,6 +824,12 @@ pub(crate) async fn link_repo(
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "ok": false, "error": reason })),
         );
+    }
+    // #788: never a silent change to the folder another project reads.
+    if let Some((status, refusal)) =
+        crate::repo_path_rule::check_link(&state, &repo, path, &id, req.confirm).await
+    {
+        return (status, Json(refusal));
     }
     // Match: record the machine-local per-repo override and persist.
     state.settings.set_repo_path(&repo, Some(path.to_string()));
