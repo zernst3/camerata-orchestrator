@@ -229,8 +229,19 @@ impl App {
             Some(0),
             "no run may be listed: {listed}"
         );
-        let folders =
-            std::fs::read_dir(self.state_dir.path().join("runs")).map_or(0, |d| d.count());
+        // The runs folder the state folder override resolves to (`<override>/camerata/runs`).
+        let runs = camerata_server::scan_cache::state_dir::dir_from(
+            Some(self.state_dir.path().as_os_str()),
+            None,
+            None,
+        )
+        .join("runs");
+        assert_eq!(
+            runs,
+            camerata_server::run_store::runs_dir(),
+            "the runs folder in use"
+        );
+        let folders = std::fs::read_dir(&runs).map_or(0, |d| d.count());
         assert_eq!(folders, 0, "no run record may be created");
     }
 }

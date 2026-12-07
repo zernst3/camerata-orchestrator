@@ -46,7 +46,7 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(
                                 button {
                                     id: "{RULE_FILE_SHOW_ID}",
                                     class: "btn-secondary",
-                                    "data-control": "show-rule-file",
+                                    "data-control": CTRL_SHOW_RULE_FILE,
                                     onclick: move |_| {
                                         if let Some(RuleFileFocus(mut focus)) = focus {
                                             focus.set(Some(file.clone()));
@@ -68,6 +68,10 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(
 
 /// The html id of the failure banner's **Show** (#816).
 pub(in crate::cockpit) const RULE_FILE_SHOW_ID: &str = "job-failed-show-rule-file";
+
+/// The `data-control` mark of the failure banner's **Show** (#816). A const, not a literal, so
+/// the mark is a dynamic attribute the click tests can find the button by.
+pub(in crate::cockpit) const CTRL_SHOW_RULE_FILE: &str = "show-rule-file";
 
 /// What kind of stop a job failure message is, which decides the heading and the hint under it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

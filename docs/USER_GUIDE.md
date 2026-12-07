@@ -3189,12 +3189,11 @@ export, and the refusal names the command that saves one: `camerata run snapshot
 
 **An inspection does not start when the rule library did not load in full.** That is a rule file
 that is not valid TOML, lacks a required field or cannot be read, or a library folder that does not
-exist, holds no rule files or cannot be read. Start inspection (and `camerata inspect`, `camerata
-inspect --recheck-saved`, `camerata repeatability`, Run what remains, Restart and the rescan after a
-source update) refuses before anything is sent to a model and before a run is saved:
+exist, holds no rule files or cannot be read. Start inspection (and `camerata inspect`,
+`camerata inspect --recheck-saved`, `camerata repeatability`, Run what remains, Restart and the
+rescan after a source update) refuses before anything is sent to a model and before a run is saved:
 
-> Not started: the rule library could not be fully loaded. <file or folder>: <problem>. Fix it and
-> start again.
+> Not started: the rule library could not be fully loaded. <file or folder>: <problem>. Fix it and start again.
 
 Every file that did not load is named, each with its problem. In the app the sentence shows in the
 Start inspection error band under "Inspection not started". When the problem is a rule file, **Show**
@@ -3208,10 +3207,10 @@ file (or the folder) and start again; the runs list stays as it was.
 or decided in groups.** Such an inspection started with a rule file that did not parse, with no
 library folder or with an empty one. The rules that did not load never ran, so a problem one of them
 raises to critical at export would ship as an ordinary row. The export (PDF, package and triage
-log), the export panel, a group decision and `camerata inspect --export` refuse with "The rule
-corpus did not load in full when this inspection started: ..." and name each file, or the folder, by
-its path. An internal export is refused too. Nothing is recorded and no file is written. Fix the
-rule corpus and run the inspection again. (The rule corpus is the rule library.)
+log), the export panel, a group decision and `camerata inspect --export` refuse with
+"The rule corpus did not load in full when this inspection started: ..." and name each file, or the
+folder, by its path. An internal export is refused too. Nothing is recorded and no file is written.
+Fix the rule corpus and run the inspection again. (The rule corpus is the rule library.)
 
 `camerata run snapshot-rules --run <RUN-ID> --from <RULE LIBRARY FOLDER>` saves the snapshot for such
 a run from a rule library folder (for example the `rules/` folder of the Camerata commit the run was

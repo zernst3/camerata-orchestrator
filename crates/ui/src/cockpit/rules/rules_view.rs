@@ -638,6 +638,9 @@ pub(in crate::cockpit) fn RuleCount(label: String, n: usize) -> Element {
 /// The html id of the rule file band on the Rules screen (#816).
 pub(in crate::cockpit) const RULE_FILE_BAND_ID: &str = "rules-file-problem";
 
+/// The `data-control` mark of the band's **Close** (a const, so the click tests can find it).
+pub(in crate::cockpit) const CTRL_CLOSE_RULE_FILE: &str = "close-rule-file";
+
 /// The Rules screen at one rule file that did not load (#816): where the Start inspection error
 /// band's **Show** lands. The file did not load, so it is not in the rule tables below; the band
 /// names it, says what is wrong and what to do, and stays until it is closed.
@@ -668,7 +671,7 @@ pub(in crate::cockpit) fn RuleFileProblemBand(
                 }
                 button {
                     class: "btn-secondary",
-                    "data-control": "close-rule-file",
+                    "data-control": CTRL_CLOSE_RULE_FILE,
                     onclick: move |_| on_close.call(()),
                     "Close"
                 }

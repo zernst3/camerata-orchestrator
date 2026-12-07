@@ -13,10 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use camerata::inspect_cmd::{
-    run_inspect_pipeline_with, run_inspect_with_key_presence, InspectArgs, Seams,
-};
+use camerata::inspect_cmd::{run_inspect_pipeline_with, InspectArgs, Seams};
 use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
+use camerata_server::pinned_tools::fixtures::FakeTools;
 
 const PREFIX: &str = "Not started: the rule library could not be fully loaded.";
 const SUFFIX: &str = " Fix it and start again.";
@@ -162,17 +161,24 @@ fn library_with_a_broken_file() -> (tempfile::TempDir, PathBuf, PathBuf) {
 /// What one start over a library left behind.
 struct Started {
     result: Result<(), String>,
+    /// Whether the run wrote its export zip.
+    zip_written: bool,
     model_calls: usize,
     /// Run folders under the state folder's `runs` afterwards.
     runs: usize,
 }
 
-/// Every run folder under `state`'s `runs` folder.
+/// Every run folder in the runs folder the state folder override `state` resolves to
+/// (`<state>/camerata/runs`).
 fn run_folders(state: &Path) -> usize {
-    std::fs::read_dir(state.join("runs")).map_or(0, |d| d.count())
+    let runs =
+        camerata_server::scan_cache::state_dir::dir_from(Some(state.as_os_str()), None, None)
+            .join("runs");
+    std::fs::read_dir(runs).map_or(0, |d| d.count())
 }
 
-/// `camerata inspect` over the library at `corpus`, with a recording model and a key present.
+/// `camerata inspect` over the library at `corpus`, with a recording model, a key present and
+/// fake scan tools in a temp tooling folder (nothing is downloaded or installed).
 async fn inspect_over(corpus: &Path) -> Started {
     let state = tempfile::tempdir().unwrap();
     let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
@@ -182,6 +188,7 @@ async fn inspect_over(corpus: &Path) -> Started {
     let out = tempfile::tempdir().unwrap();
     let export = out.path().join("inspect.zip");
     let llm = Recording::default();
+    let fakes = FakeTools::quiet();
     let result = run_inspect_pipeline_with(
         args(repo.path(), &export),
         true,
@@ -190,14 +197,14 @@ async fn inspect_over(corpus: &Path) -> Started {
             resume: None,
             llm: Some(&llm),
             preflight_sink: &|_| {},
-            tools: None,
+            tools: Some(&fakes.env),
         },
     )
     .await
     .map(|_| ())
     .map_err(|e| e.to_string());
-    assert!(!export.exists(), "no zip is written");
     Started {
+        zip_written: export.exists(),
         result,
         model_calls: llm.calls.load(Ordering::SeqCst),
         runs: run_folders(state.path()),
@@ -210,6 +217,7 @@ fn refused_with(started: &Started, expected: &str) {
     assert_eq!(err, expected);
     assert_eq!(started.model_calls, 0, "no model may be called");
     assert_eq!(started.runs, 0, "no run record may be created");
+    assert!(!started.zip_written, "no zip is written");
 }
 
 fn sentence(named: &str) -> String {
@@ -228,6 +236,7 @@ async fn inspect_refuses_to_start_on_a_rule_file_that_does_not_parse() {
     assert!(!err.contains('\n'), "one line: {err}");
     assert_eq!(started.model_calls, 0, "no model may be called");
     assert_eq!(started.runs, 0, "no run record may be created");
+    assert!(!started.zip_written, "no zip is written");
 }
 
 #[tokio::test]
@@ -280,30 +289,25 @@ async fn inspect_refuses_to_start_on_a_rule_file_that_cannot_be_read() {
     assert!(err.ends_with(SUFFIX), "{err}");
     assert_eq!(started.model_calls, 0, "no model may be called");
     assert_eq!(started.runs, 0, "no run record may be created");
+    assert!(!started.zip_written, "no zip is written");
 }
 
-/// A full library still starts: the run gets past the library check and keeps a run folder. It
-/// is floor only (no key, so no model call).
+/// A full library still starts: the run gets past the library check, asks the (scripted) model
+/// and keeps a run folder.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn inspect_still_starts_on_a_full_library() {
     let (_root, corpus) = library_copy();
-    let state = tempfile::tempdir().unwrap();
-    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
-    let _audit = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
-    let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &corpus);
-    let repo = repo();
-    let out = tempfile::tempdir().unwrap();
-    let mut floor_only = args(repo.path(), &out.path().join("inspect.zip"));
-    floor_only.realtime = false;
-    floor_only.model = None;
-    floor_only.calibration_model = None;
-    let result = run_inspect_with_key_presence(floor_only, false).await;
-    if let Err(e) = &result {
-        assert!(!e.to_string().starts_with(PREFIX), "{e}");
+    let started = inspect_over(&corpus).await;
+    if let Err(e) = &started.result {
+        assert!(!e.starts_with(PREFIX), "{e}");
     }
     assert!(
-        run_folders(state.path()) > 0,
+        started.model_calls > 0,
+        "a full library starts the model work"
+    );
+    assert!(
+        started.runs > 0,
         "a full library starts a run, which keeps a run folder"
     );
 }
@@ -322,6 +326,7 @@ async fn repeatability_refuses_to_start_on_a_rule_file_that_does_not_parse() {
     let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &corpus);
     let repo = repo();
     let llm = Recording::default();
+    let fakes = FakeTools::quiet();
     let estimated = AtomicUsize::new(0);
     let err = run_repeatability_with(
         RepeatabilityArgs {
@@ -342,7 +347,7 @@ async fn repeatability_refuses_to_start_on_a_rule_file_that_does_not_parse() {
                 estimated.fetch_add(1, Ordering::SeqCst);
             },
             on_run_start: &|_| {},
-            tools: None,
+            tools: Some(&fakes.env),
         },
     )
     .await
@@ -372,6 +377,8 @@ fn the_inspect_command_prints_the_refusal_and_exits_non_zero() {
         .args([
             "inspect",
             "--internal",
+            "--backend",
+            "cli",
             "--client",
             "Example Client Ltd",
             "--repo",
