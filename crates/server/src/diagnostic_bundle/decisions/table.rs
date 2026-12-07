@@ -74,6 +74,8 @@ pub(super) fn build_standard() -> DecisionTable {
             // (open) Not named by the design: a bool and an enum of two engine words.
             ("resolved", Bool),
             ("finder", Enum(e::FINDER)),
+            // #787: whether the agent finder ran with the rule index.
+            ("finder_rule_index", Bool),
         ],
     );
     // (open) `models.*` is ModelId in the design, but the exclusion list holds the client's
