@@ -71,6 +71,7 @@ fn record(status: RunStatus) -> RunRecord {
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        inspection_started_at: None,
     }
 }
 

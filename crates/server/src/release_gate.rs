@@ -163,6 +163,9 @@ pub async fn build_product_package_with_stem(
     crate::report_export::require_all_repos(report, options)?;
     // And no client package for a run that did not run to completion.
     crate::report_export::require_complete_run(report, options)?;
+    // And no package that cannot be dated (#780): the inspection date is read from the report,
+    // never from the clock at export time.
+    require_inspection_date(report)?;
     // The counts are worked out ONCE here and handed to the report builder by reference.
     let counts = crate::report_export::report_counts(reviewed, corpus, options);
     let report_json =
@@ -186,6 +189,27 @@ pub async fn build_product_package_with_stem(
     }
     package.pdf = crate::report_export::compile_pdf_from_data(&package.data_json).await?;
     Ok(package)
+}
+
+/// The export-time check of the inspection date (#780): every surface of the package dates the
+/// inspection by [`crate::report_export::scan_instant`], the start saved with the run (or, for a
+/// report saved before that, the time the report always stated). A report it cannot date is
+/// refused with a plain sentence that names the problem, so no package is ever dated by the clock
+/// at export time.
+pub fn require_inspection_date(report: &crate::onboard::ScanReport) -> anyhow::Result<()> {
+    if crate::report_export::scan_instant(&report.provenance).is_some() {
+        return Ok(());
+    }
+    match &report.provenance.inspection_started_at {
+        Some(saved) => anyhow::bail!(
+            "The inspection date saved with this run ({saved:?}) is not a date and time this \
+             build can read, so the package cannot be dated. No package was written."
+        ),
+        None => anyhow::bail!(
+            "This inspection recorded no start or finish time, so the package cannot be dated. \
+             Run the inspection again. No package was written."
+        ),
+    }
 }
 
 /// A stand-in for the PDF while the real one is not compiled yet: it starts the way a PDF does,

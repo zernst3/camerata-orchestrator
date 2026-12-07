@@ -6,14 +6,16 @@
 //! and a run that crosses midnight UTC is tested by construction, never by luck.
 //!
 //! The clock is the system clock unless a test fixes it with [`TEST_CLOCK_ENV`]. The fixed clock
-//! is honoured only together with [`crate::pinned_tools::OFFLINE_ENV`], which every test that
-//! starts the `camerata` binary sets (`camerata_test_env::offline_command`); a value that is set
-//! but cannot be read refuses the run ([`check`]) rather than falling back to the system clock.
+//! is honoured only in this crate's own unit tests and in a process that also has
+//! [`crate::pinned_tools::OFFLINE_ENV`] set, which every test that starts the `camerata` binary
+//! sets (`camerata_test_env::offline_command`). A value that is set but cannot be read refuses the
+//! run ([`check`]) rather than falling back to the system clock.
 
 use chrono::{DateTime, Utc};
 
 /// The environment variable a test sets to fix the run clock: an RFC 3339 instant, for example
-/// `2026-12-04T23:59:30Z`. Read only when [`crate::pinned_tools::OFFLINE_ENV`] is set as well.
+/// `2026-12-04T23:59:30Z`. Read only in this crate's unit tests or when
+/// [`crate::pinned_tools::OFFLINE_ENV`] is set as well.
 pub const TEST_CLOCK_ENV: &str = "CAMERATA_TEST_CLOCK";
 
 /// Why the fixed test clock could not be read. Its `Display` is the plain sentence the operator
@@ -34,13 +36,27 @@ impl std::fmt::Display for UnreadableTestClock {
 
 impl std::error::Error for UnreadableTestClock {}
 
-/// The fixed test clock: `None` when no test fixed it (or the process is not offline), the
+/// Whether this process honours a fixed test clock: this crate's own unit tests, and a process
+/// that is offline (the `camerata` binary as the tests start it).
+fn honoured() -> bool {
+    cfg!(test) || crate::pinned_tools::offline_requested()
+}
+
+/// The fixed test clock: `None` when no test fixed it (or the process does not honour it), the
 /// instant when it did, the refusal when it is set but unreadable.
 fn fixed() -> Result<Option<DateTime<Utc>>, UnreadableTestClock> {
-    if !crate::pinned_tools::offline_requested() {
+    read_fixed(honoured(), std::env::var_os(TEST_CLOCK_ENV))
+}
+
+/// [`fixed`] over its inputs, so the rule is tested without the process it runs in.
+fn read_fixed(
+    honoured: bool,
+    raw: Option<std::ffi::OsString>,
+) -> Result<Option<DateTime<Utc>>, UnreadableTestClock> {
+    if !honoured {
         return Ok(None);
     }
-    let Some(raw) = std::env::var_os(TEST_CLOCK_ENV) else {
+    let Some(raw) = raw else {
         return Ok(None);
     };
     let raw = raw.to_string_lossy().into_owned();

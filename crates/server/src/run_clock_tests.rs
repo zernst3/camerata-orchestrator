@@ -1,4 +1,5 @@
-//! The run clock (#780): a test can fix it, only offline, and an unreadable value is refused.
+//! The run clock (#780): a test can fix it (the binary only offline), and an unreadable value is
+//! refused.
 
 #![allow(clippy::unwrap_used)]
 
@@ -9,26 +10,31 @@ const BEFORE_MIDNIGHT: &str = "2026-12-04T23:59:30Z";
 
 #[test]
 #[serial_test::serial(process_env)]
-fn an_offline_process_reads_the_fixed_test_clock() {
-    let _offline = EnvGuard::set(crate::pinned_tools::OFFLINE_ENV, "1");
+fn a_unit_test_reads_the_fixed_test_clock() {
     let _clock = EnvGuard::set(TEST_CLOCK_ENV, BEFORE_MIDNIGHT);
     assert_eq!(now_rfc3339(), BEFORE_MIDNIGHT);
     assert_eq!(check(), Ok(()));
 }
 
+/// The `camerata` binary honours the fixed clock only offline: a process that is not offline
+/// reads the system clock whatever the variable says.
 #[test]
-#[serial_test::serial(process_env)]
-fn the_fixed_test_clock_is_ignored_unless_the_process_is_offline() {
-    let _offline = EnvGuard::remove(crate::pinned_tools::OFFLINE_ENV);
-    let _clock = EnvGuard::set(TEST_CLOCK_ENV, BEFORE_MIDNIGHT);
-    assert_ne!(now_rfc3339(), BEFORE_MIDNIGHT);
-    assert_eq!(check(), Ok(()));
+fn the_fixed_test_clock_is_ignored_where_it_is_not_honoured() {
+    let raw = Some(std::ffi::OsString::from(BEFORE_MIDNIGHT));
+    assert_eq!(read_fixed(false, raw.clone()), Ok(None));
+    assert_eq!(
+        read_fixed(true, raw).unwrap().map(|t| t.to_rfc3339()),
+        Some("2026-12-04T23:59:30+00:00".to_string())
+    );
+    assert_eq!(read_fixed(true, None), Ok(None));
+    assert_eq!(read_fixed(true, Some("  ".into())), Ok(None));
+    assert!(read_fixed(false, Some("yesterday".into())).is_ok());
+    assert!(read_fixed(true, Some("yesterday".into())).is_err());
 }
 
 #[test]
 #[serial_test::serial(process_env)]
 fn an_unreadable_test_clock_is_refused_with_a_plain_sentence() {
-    let _offline = EnvGuard::set(crate::pinned_tools::OFFLINE_ENV, "1");
     let _clock = EnvGuard::set(TEST_CLOCK_ENV, "yesterday");
     let refused = check().unwrap_err().to_string();
     assert!(refused.contains("CAMERATA_TEST_CLOCK"), "{refused}");
@@ -39,7 +45,6 @@ fn an_unreadable_test_clock_is_refused_with_a_plain_sentence() {
 #[test]
 #[serial_test::serial(process_env)]
 fn with_no_test_clock_the_run_reads_the_system_clock() {
-    let _offline = EnvGuard::set(crate::pinned_tools::OFFLINE_ENV, "1");
     let _clock = EnvGuard::remove(TEST_CLOCK_ENV);
     let before = Utc::now().timestamp();
     let read = now().timestamp();

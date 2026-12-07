@@ -874,6 +874,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        inspection_started_at: None,
     };
     std::fs::write(dir.join("run.json"), serde_json::to_vec(&record).unwrap()).unwrap();
 }

@@ -1177,8 +1177,11 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
     assert!(baseline_audit_calls > 0);
 
     // ── The job that is killed: its calibration call hangs, then its runtime goes away ────
+    // It starts just before midnight UTC on a fixed run clock (#780); the resume runs after it.
     std::fs::write(&hang_flag, "hang").unwrap();
     let _log = camerata_test_env::EnvGuard::set("FAKE_LOG", &log);
+    let mut clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-04T23:59:30Z");
     let job_runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1269,6 +1272,9 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
 
     // ── Run what remains ──────────────────────────────────────────────────────────────────
     std::fs::remove_file(&hang_flag).unwrap();
+    drop(clock);
+    clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-05T00:00:30Z");
     let resume = run_resume_start(
         State(state.clone()),
         Path(run_id.clone()),
@@ -1311,6 +1317,21 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
     );
     let record = crate::run_store::read_record(&run_id).unwrap();
     assert_eq!(record.status, crate::run_store::RunStatus::Complete);
+    // The inspection date (#780): the run's start, saved with it and kept by the resume after
+    // midnight, is the one the report states.
+    assert_eq!(
+        record.inspection_started_at.as_deref(),
+        Some("2026-12-04T23:59:30Z")
+    );
+    assert_eq!(
+        resumed.provenance.inspection_started_at,
+        record.inspection_started_at
+    );
+    assert_eq!(
+        crate::report_export::generated_at_label(&resumed.provenance),
+        "2026-12-04 23:59 UTC"
+    );
+    drop(clock);
     let (_, listed) = get_json(app, "/api/inspections").await;
     let row = listed["inspections"]
         .as_array()

@@ -1031,6 +1031,14 @@ pub struct ScanProvenance {
     /// recorded; the package then says "Scanned with: not recorded".
     #[serde(default)]
     pub scanned_with: Option<ScanBuild>,
+    /// When the inspection started, RFC 3339 in UTC (#780): the one instant every surface of the
+    /// package dates the inspection by ([`crate::report_export::scan_instant`]). Filled by the
+    /// caller from the saved run ([`crate::run_store::stamp_inspection_date`]), so a resume on a
+    /// later day states the day the run started, not the day it finished. `None` for a report
+    /// saved before it was recorded, which keeps the date it always stated (its finish time, else
+    /// its start time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_started_at: Option<String>,
 }
 
 pub use crate::run_store::engine_pin::ScanBuild;
@@ -4363,6 +4371,8 @@ pub async fn audit_repos_with_llm_controlled(
         // Filled by the caller from the run's pin (the cockpit job, the synchronous route and
         // `camerata inspect`), which knows the build and the rule library the run started on.
         scanned_with: None,
+        // Filled by the same callers from the saved run (#780), which knows when it started.
+        inspection_started_at: None,
     };
     // Stamp `ai_covered` exactly here, not earlier: `run_ai_review` may have been forced false
     // above (the `Blocked` gate), and `report.ai_error` (from `first_ai_error`) only reaches its
@@ -8904,6 +8914,7 @@ mod tests {
                 created_at: "2026-07-23T00:01:00Z".to_string(),
             }],
             scanned_with: None,
+            inspection_started_at: None,
         };
         let json = serde_json::to_string(&prov).unwrap();
         let back: ScanProvenance = serde_json::from_str(&json).unwrap();

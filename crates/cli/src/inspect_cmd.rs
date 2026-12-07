@@ -1995,6 +1995,12 @@ async fn run_inspect_pipeline_as(
         || camerata_server::run_store::engine_pin::ScanBuild::from_pin(&engine_pin),
         |pin| camerata_server::run_store::engine_pin::ScanBuild::from_pin(&pin),
     ));
+    // The inspection date (#780): the saved run's start, which a resume keeps, so a run resumed
+    // after midnight still prints the day it started.
+    camerata_server::run_store::stamp_inspection_date(
+        &mut report,
+        store.as_ref().map(|s| s.record()).as_ref(),
+    );
     let report = report.seal();
 
     // The sealed report, saved in the run's own folder (never in the export) so the app can

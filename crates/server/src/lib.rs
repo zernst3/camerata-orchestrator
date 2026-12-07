@@ -2865,6 +2865,8 @@ async fn onboard_audit(
             corpus.as_ref(),
         );
         report.provenance.scanned_with = Some(scanned_with);
+        // This route saves no run, so the inspection date is this scan's own start (#780).
+        crate::run_store::stamp_inspection_date(&mut report, None);
         // Persist the fresh manifest (even after a forced full scan) so the NEXT scan can be
         // incremental. Only when there's an active project to key it to.
         if let Some(id) = &project_id {
@@ -4006,6 +4008,11 @@ pub(crate) async fn start_audit_job(
                     .map_or(pin_scanned_with, |pin| {
                         rs::engine_pin::ScanBuild::from_pin(&pin)
                     }),
+            );
+            // The inspection date (#780): the saved run's start, which "Run what remains" keeps.
+            crate::run_store::stamp_inspection_date(
+                &mut report,
+                run_store.as_ref().map(|store| store.record()).as_ref(),
             );
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
