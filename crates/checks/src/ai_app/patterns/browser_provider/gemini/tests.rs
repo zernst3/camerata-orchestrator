@@ -120,6 +120,14 @@ fn every_common_import_form_of_both_packages_is_read() {
          const g = new legacy.GoogleGenerativeAI(k);\n",
         "import Default, { GoogleGenerativeAI as G } from \"@google/generative-ai\";\n\n\
          const g = new G(k);\n",
+        "import * as $genai from \"@google/genai\";\n\n\
+         const ai = new $genai.GoogleGenAI({ apiKey: k });\n",
+        "const _genai = require(\"@google/genai\");\n\n\
+         const ai = new _genai.GoogleGenAI({ apiKey: k });\n",
+        "const $genai = require(\"@google/genai\");\n\n\
+         const ai = new $genai.GoogleGenAI({ apiKey: k });\n",
+        "const { GoogleGenAI: Gemini } = await import(\"@google/genai\");\n\n\
+         const ai = new Gemini({ apiKey: k });\n",
     ];
     for src in forms {
         let src = format!("\"use client\";\n{src}");
@@ -373,4 +381,122 @@ fn a_file_the_highlighter_cannot_read_that_names_a_gemini_sdk_is_one_not_assesse
     assert_eq!(v[0].line, 1);
     assert!(v[0].message.contains("Gemini"), "{}", v[0].message);
     assert!(one("web/app/api/help/route.ts", &src).is_empty());
+}
+
+// ── Kill tests from the mutation run (#810) ─────────────────────────────────────────────────
+
+/// A constructor cut off before its closing parenthesis still reads the options binding it
+/// names.
+#[test]
+fn a_constructor_left_open_still_reads_its_options_binding() {
+    let src = "\"use client\";\n\
+import { GoogleGenAI } from \"@google/genai\";\n\
+const opts = { apiKey: acmeKey };\n\
+const ai = new GoogleGenAI(opts";
+    assert_one_defect(&one(COMPONENT, src), 4, "left open");
+}
+
+/// A same-file binding with no key settles the options, whatever characters its name uses.
+#[test]
+fn a_keyless_binding_named_with_dollar_or_underscore_is_settled() {
+    for name in ["$opts", "_opts", "opts_2"] {
+        let src = format!(
+            "\"use client\";\n\
+             import {{ GoogleGenAI }} from \"@google/genai\";\n\
+             const {name} = {{ httpOptions: {{ baseUrl: \"/api/assist\" }} }};\n\
+             export const ai = new GoogleGenAI({name});\n"
+        );
+        let v = one(COMPONENT, &src);
+        assert!(v.is_empty(), "{name}: {v:?}");
+    }
+}
+
+/// A namespace of another package is not a Gemini namespace, even when the class name matches.
+#[test]
+fn a_namespace_of_another_package_is_not_read() {
+    for src in [
+        "\"use client\";\nimport * as acme from \"acme-sdk\";\n\
+         const ai = new acme.GoogleGenAI({ apiKey: k });\n",
+        "\"use client\";\nconst acme = require(\"@google/genai-acme\");\n\
+         const ai = new acme.GoogleGenAI({ apiKey: k });\n",
+        "\"use client\";\nconst acme = require(\"acme/@google/genai\");\n\
+         const ai = new acme.GoogleGenAI({ apiKey: k });\n",
+    ] {
+        let v = one(COMPONENT, src);
+        assert!(v.is_empty(), "{src}: {v:?}");
+    }
+}
+
+#[test]
+fn a_specifier_is_a_gemini_package_or_one_of_its_subpaths() {
+    use super::is_gemini_specifier;
+    assert!(is_gemini_specifier("@google/genai"));
+    assert!(is_gemini_specifier("@google/generative-ai"));
+    assert!(is_gemini_specifier("@google/genai/web"));
+    assert!(!is_gemini_specifier("@google/genai-acme"));
+    assert!(!is_gemini_specifier("acme/@google/genai"));
+    assert!(!is_gemini_specifier("openai"));
+}
+
+#[test]
+fn an_identifier_is_a_javascript_name() {
+    use super::is_identifier;
+    for name in ["genai", "$genai", "_genai", "g2", "$", "_"] {
+        assert!(is_identifier(name), "{name}");
+    }
+    for text in ["", "2g", "a.b", "a b", "{ a }", "a-b", "a$-"] {
+        assert!(!is_identifier(text), "{text}");
+    }
+}
+
+#[test]
+fn a_word_ends_the_text_only_as_a_whole_word() {
+    use super::ends_with_word;
+    assert!(ends_with_word("x } from", "from"));
+    assert!(ends_with_word("from", "from"));
+    assert!(!ends_with_word("x } afrom", "from"));
+    // Shorter than the word, or not ending with it: never a panic, never a match.
+    assert!(!ends_with_word("ab", "from"));
+    assert!(!ends_with_word("const g = loader", "require"));
+}
+
+/// The clause of an import is read; a re-export after it binds nothing.
+#[test]
+fn a_re_export_has_no_import_clause() {
+    use super::import_clause;
+    let code = "import { a } from x;\nexport { GoogleGenAI as Gemini } from ";
+    let from = code.rfind("from").unwrap();
+    assert_eq!(import_clause(code, from), None);
+    let code = "export const a = 1;\nimport { GoogleGenAI as Gemini } from ";
+    let from = code.rfind("from").unwrap();
+    assert_eq!(
+        import_clause(code, from).map(str::trim),
+        Some("{ GoogleGenAI as Gemini }")
+    );
+    assert_eq!(import_clause("x from ", 2), None);
+}
+
+#[test]
+fn an_import_clause_binds_its_names() {
+    use super::{read_import_clause, Bindings, GENAI_CLIENT, LEGACY_CLIENT};
+    let read = |clause: &str| {
+        let mut b = Bindings::default();
+        read_import_clause(clause, &mut b);
+        b
+    };
+    let b = read("{ GoogleGenAI }");
+    assert_eq!(b.classes, vec![("GoogleGenAI".to_string(), GENAI_CLIENT)]);
+    let b = read("Legacy, { GoogleGenerativeAI as G, type Part, Other }");
+    assert_eq!(b.classes, vec![("G".to_string(), LEGACY_CLIENT)]);
+    assert_eq!(b.namespaces, vec!["Legacy".to_string()]);
+    let b = read("* as genai");
+    assert_eq!(b.namespaces, vec!["genai".to_string()]);
+    // A type-only import binds nothing a constructor can use.
+    for clause in ["type { GoogleGenAI as G }", "type{ GoogleGenAI as G }"] {
+        let b = read(clause);
+        assert!(b.classes.is_empty() && b.namespaces.is_empty(), "{clause}");
+    }
+    // Brackets out of order (code the highlighter cut oddly): no panic, nothing bound.
+    let b = read("} G {");
+    assert!(b.classes.is_empty(), "{b:?}");
 }

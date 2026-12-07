@@ -23,6 +23,7 @@ tests would not catch a real bug.
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
 | schedule history (#493) | 2026-12-06, round 2 2026-12-07 | Round 1: app-core `schedule_history.rs`: 84 mutants, 65 caught, 0 missed, 19 unviable. Server `schedule_history.rs` (the run mapping and the store): 38 mutants, 31 caught, 0 missed, 7 unviable. Round 2 (the #271 transitions, the folder sync): app-core `schedule_history.rs` again: 82 mutants, 63 caught, 0 missed, 19 unviable. Server, the changed store functions (`append_text`, `open_to_append`, `missing_folders`, `folders_to_sync`): 25 mutants, 19 caught, 4 missed, 2 unviable; the 4 were in the untested branch for a file created by another writer between two opens, so `open_to_append` now tries `create_new` first and opens the existing file only on AlreadyExists. Its rerun: 5 mutants, 2 caught, 1 missed, 2 unviable. The one left is ledgered as equivalent below | cargo-mutants 27.1.0, `--in-place`, nextest; the app-core runs used the crate's own tests, the server runs the server library tests named `schedule_history` (round 1 about 68 minutes; round 2 55 and 9 minutes). The run mapping did not change in round 2 (docs only), so its round 1 result stands. The first app-core run missed 6 (Display forms and two accessors); `the_plain_forms_are_the_values_themselves` kills them |
 | AI pattern rules (#371: `crates/checks/src/ai_app/patterns/`) | 2026-12-06 | 230 mutants: 141 caught, 53 missed, 36 unviable, 0 timeouts. Rerun of the 53 after the kill tests: 49 caught, 4 missed, all four ledgered as equivalent below (190 caught over 194 caught and missed, 97.9%) 2026-12-06 rerun after the round 2 and 3 changes (server data bodies, the call destination, the `apiKey` value, the runtime fact): 386 mutants in `browser_provider.rs`, `code.rs` and `runtime.rs`, each tested. 11 missed, all ledgered as equivalent below; 5 timeouts, each a mutant that makes a scan loop forever; the rest caught or unviable | cargo-mutants 27.1.0, about 22 minutes, `--in-place` on `runtime.rs`, `browser_provider.rs`, `code.rs` and `mod.rs`, the `ai_app::patterns` tests only. Every `runtime.rs` mutant was caught in the first run. The rerun took about three hours on a loaded machine in three passes (a first run stopped before its deadline, then two `--iterate` runs that test only what is missed or untested). Every `runtime.rs` mutant was caught again |
+| Browser rule, Gemini case (#810: `crates/checks/src/ai_app/patterns/browser_provider/gemini.rs`) | 2026-12-07 | 125 mutants: 90 caught, 24 missed, 11 unviable, 0 timeouts. Rerun of the 24 after the kill tests: 22 caught, 2 missed, both ledgered as equivalent below (112 caught over 114 caught and missed, 98.2%) | cargo-mutants 27.1.0, `--in-place` on `gemini.rs`, the `ai_app::patterns` tests only, about 16 minutes, then `--iterate` for the rerun, about 3 minutes |
 | cross-run pairing (#534) | 2026-12-07 | `repeatability::pair_runs` and the agent finder note's `run_diff::diff_runs`: 18 mutants, 18 caught, 0 missed, 0 timeouts, 0 unviable | cargo-mutants 27.1.0 with `--file` on `repeatability.rs` and `run_diff.rs`, `-F 'pair_runs|run_diff.rs.*diff_runs'` and the server lib tests filtered to `run_diff`, `repeatability` and `match_runs`. Finding identity is the risk class: every operator of the site pass (same repo, path and rule, the window bound) and the note's pair bookkeeping is killed by a named test |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
@@ -147,6 +148,23 @@ One survivor is equivalent and is ledgered here:
   any other error from that create (a missing folder, no permission to create) means the file is
   not there, so the mutant's open of an existing file fails too and the append still returns an
   error. Only the error's wording can differ, and no caller reads it beyond showing it.
+
+## Browser rule, Gemini case (#810)
+
+The first run missed 24 mutants, most in the import reading: a client class is matched by its own
+name even with no import in view, so a named import that binds nothing, or a namespace bound from
+any package, still read as the class. `browser_provider/gemini/tests.rs` adds kill tests: a
+namespace of another package (and of `@google/genai-acme` and `acme/@google/genai`), namespaces
+and option bindings named with `$` and `_`, an aliased `await import()`, a constructor cut off
+before its closing parenthesis that names its options binding, and exact tests for
+`is_gemini_specifier`, `is_identifier`, `ends_with_word`, `import_clause` and
+`read_import_clause` (a type-only import, a re-export, brackets out of order). Two survivors are
+equivalent:
+
+- `export > import` becoming `>=` in `import_clause`. The two offsets are where two different
+  keywords start, so they are never equal.
+- `open < close` becoming `<=` in `read_import_clause`. The two offsets are a `{` and a `}`, so
+  they are never equal.
 
 ## AI pattern rules (#371)
 
