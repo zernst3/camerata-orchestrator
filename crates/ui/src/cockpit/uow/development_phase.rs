@@ -1,6 +1,7 @@
 //! The Development phase view.
 
 use super::*;
+use crate::delivery_notice::Delivery;
 
 /// Development phase view.
 ///
@@ -216,10 +217,17 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
     // Ship row rendering uses the in-scope repos from Intake scoping state.
     // TODO(#105): bind to the UoW's in-scope repos from Intake state (R6 / §3);
     // for now we derive the repo list from the UoW's work item repo field.
+    // Whether the active project is a client engagement: every Ship control then refuses (#785),
+    // so Open PR stays enabled to explain itself instead of waiting for a push that cannot happen.
+    let project_res = use_resource(fetch_active_project);
+    let client_engagement = project_res
+        .read()
+        .clone()
+        .flatten()
+        .is_some_and(|p| p.client_engagement);
     let in_scope_repos: Vec<String> = {
         // TODO(#105): replace with actual in-scope repos from UoW intake state (R6)
         // For now, derive from the active project or the work item's repo.
-        let project_res = use_resource(fetch_active_project);
         let repos = project_res
             .read()
             .clone()
@@ -243,6 +251,11 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
     let mut ship_commented = use_signal(|| false);
     let mut ship_running = use_signal(|| false);
     let mut ship_all_running = use_signal(|| false);
+    // The notice under each Ship control when the server refuses it on a client engagement
+    // (#785). A refused Push branch also lets Open PR be clicked, so it explains itself too.
+    let mut push_notice = use_signal(|| Option::<String>::None);
+    let mut open_notice = use_signal(|| Option::<String>::None);
+    let mut ship_all_notice = use_signal(|| Option::<String>::None);
 
     // Fetch branches for the base-branch picker (reused from UowPrControl).
     let branches_res = {
@@ -711,8 +724,10 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                     span { class: "uow-ship-repo", "{repo}" }
                                     div { class: "run-control-row",
                                         // Push branch (always enabled when has_branch)
+                                        div { class: "delivery-control",
                                         button {
                                             class: "btn-run",
+                                            "data-control": crate::delivery_notice::CTRL_PUSH_BRANCH,
                                             disabled: ship_running(),
                                             onclick: {
                                                 let sid = sid_push.clone();
@@ -722,6 +737,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                     let base = base.clone();
                                                     let toasts = toasts;
                                                     ship_running.set(true);
+                                                    push_notice.set(None);
                                                     spawn(async move {
                                                         // Push is implicit in open_uow_pr (server pushes before opening).
                                                         // TODO(#105): expose a separate push-only endpoint per repo.
@@ -739,6 +755,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                             OpenPrOutcome::Blocked(reason) => crate::toast::push_toast(
                                                                 toasts, crate::toast::ToastKind::Warning, reason,
                                                             ),
+                                                            OpenPrOutcome::Refused(notice) => push_notice.set(Some(notice)),
                                                             OpenPrOutcome::Failed => crate::toast::push_toast(
                                                                 toasts,
                                                                 crate::toast::ToastKind::Warning,
@@ -751,11 +768,18 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             },
                                             if ship_running() { "Pushing…" } else { "Push branch" }
                                         }
+                                        if let Some(notice) = push_notice() {
+                                            crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_PUSH_BRANCH.to_string() }
+                                        }
+                                        }
 
-                                        // Open PR — gated on Push having completed
+                                        // Open PR: gated on Push having completed. On a client engagement a push never
+                                        // completes (#785), so the control stays enabled and explains itself.
+                                        div { class: "delivery-control",
                                         button {
                                             class: "btn-run",
-                                            disabled: !ship_pushed() || ship_running(),
+                                            "data-control": crate::delivery_notice::CTRL_OPEN_PR_STEP,
+                                            disabled: !(ship_pushed() || client_engagement || push_notice().is_some()) || ship_running(),
                                             onclick: {
                                                 let sid = sid_pr.clone();
                                                 let base = ship_base_branch();
@@ -764,6 +788,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                     let base = base.clone();
                                                     let toasts = toasts;
                                                     ship_running.set(true);
+                                                    open_notice.set(None);
                                                     spawn(async move {
                                                         match open_uow_pr(&sid, &base).await {
                                                             OpenPrOutcome::Opened(n, url) => {
@@ -778,6 +803,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                             OpenPrOutcome::Blocked(reason) => crate::toast::push_toast(
                                                                 toasts, crate::toast::ToastKind::Warning, reason,
                                                             ),
+                                                            OpenPrOutcome::Refused(notice) => open_notice.set(Some(notice)),
                                                             OpenPrOutcome::Failed => crate::toast::push_toast(
                                                                 toasts,
                                                                 crate::toast::ToastKind::Warning,
@@ -789,6 +815,10 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                 }
                                             },
                                             "Open PR"
+                                        }
+                                        if let Some(notice) = open_notice() {
+                                            crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_OPEN_PR_STEP.to_string() }
+                                        }
                                         }
 
                                         // Comment link on story — gated on PR having been opened
@@ -809,7 +839,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                         // We post the comment on the PR itself (the work item comment
                                                         // path is analogous; both go through the tracker adapter).
                                                         match comment_on_uow_pr(&sid, &body).await {
-                                                            Some(_url) => {
+                                                            Delivery::Done(_url) => {
                                                                 crate::toast::push_toast(
                                                                     toasts,
                                                                     crate::toast::ToastKind::Info,
@@ -817,7 +847,12 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                                 );
                                                                 ship_commented.set(true);
                                                             }
-                                                            None => crate::toast::push_toast(
+                                                            Delivery::Refused(notice) => crate::toast::push_toast(
+                                                                toasts,
+                                                                crate::toast::ToastKind::Warning,
+                                                                notice,
+                                                            ),
+                                                            Delivery::Failed => crate::toast::push_toast(
                                                                 toasts,
                                                                 crate::toast::ToastKind::Warning,
                                                                 "Could not post the link comment.".to_string(),
@@ -852,9 +887,10 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                     // for all in-scope repos, halting on first failure.
                     // TODO(#105): true multi-repo Ship all via fan_out(); today this is a
                     // sequential single-repo chain (the per-repo rows share one backend path).
-                    div { class: "uow-ship-all-row",
+                    div { class: "uow-ship-all-row delivery-control",
                         button {
                             class: "btn-run",
+                            "data-control": crate::delivery_notice::CTRL_SHIP_ALL,
                             disabled: ship_all_running() || !has_branch,
                             onclick: {
                                 let sid = story_id.clone();
@@ -863,6 +899,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                     let base = ship_base_branch();
                                     let toasts = toasts;
                                     ship_all_running.set(true);
+                                    ship_all_notice.set(None);
                                     spawn(async move {
                                         // TODO(#105): true multi-repo fan_out(); today we run the
                                         // single-repo path sequentially as a placeholder.
@@ -875,7 +912,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                 // Post the link comment.
                                                 let body = format!("Development complete — PR #{n}: {url}");
                                                 match comment_on_uow_pr(&sid, &body).await {
-                                                    Some(_) => {
+                                                    Delivery::Done(_) => {
                                                         ship_commented.set(true);
                                                         crate::toast::push_toast(
                                                             toasts,
@@ -883,7 +920,12 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                             format!("Ship complete — pushed, PR #{n}, commented."),
                                                         );
                                                     }
-                                                    None => crate::toast::push_toast(
+                                                    Delivery::Refused(notice) => crate::toast::push_toast(
+                                                        toasts,
+                                                        crate::toast::ToastKind::Warning,
+                                                        notice,
+                                                    ),
+                                                    Delivery::Failed => crate::toast::push_toast(
                                                         toasts,
                                                         crate::toast::ToastKind::Warning,
                                                         "Push + PR opened, but comment failed.".to_string(),
@@ -893,6 +935,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             OpenPrOutcome::Blocked(reason) => crate::toast::push_toast(
                                                 toasts, crate::toast::ToastKind::Warning, reason,
                                             ),
+                                            OpenPrOutcome::Refused(notice) => ship_all_notice.set(Some(notice)),
                                             OpenPrOutcome::Failed => crate::toast::push_toast(
                                                 toasts,
                                                 crate::toast::ToastKind::Warning,
@@ -908,6 +951,9 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                             } else {
                                 "Ship all repos \u{2192}"
                             }
+                        }
+                        if let Some(notice) = ship_all_notice() {
+                            crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_SHIP_ALL.to_string() }
                         }
                         p { class: "section-hint",
                             "Chains push \u{2192} open PR \u{2192} comment for all in-scope repos. Halts on first failure. TODO(#105): true multi-repo fan-out."

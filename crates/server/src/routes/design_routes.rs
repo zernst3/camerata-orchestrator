@@ -261,6 +261,7 @@ pub(crate) async fn design_publish(
         let node_issue_body = embed_attachments(&authoring.draft_body, &node.attachments);
         let node_issue_body = embed_diagram(&node_issue_body, node.diagram.as_deref());
         let (html_url, child_db_id) = match crate::github_issues::create_issue_returning_id(
+            &state.projects,
             &coord.owner,
             &coord.repo,
             &token,
@@ -295,6 +296,7 @@ pub(crate) async fn design_publish(
         if let Some(ref node_type) = node.node_type {
             let label = format!("type:{}", node_type.to_lowercase());
             if let Err(e) = crate::github_issues::add_labels_to_issue(
+                &state.projects,
                 &coord.owner,
                 &coord.repo,
                 number,
@@ -317,6 +319,7 @@ pub(crate) async fn design_publish(
                 match published.get(&(action.repo.clone(), parent_draft_id.to_string())) {
                     Some(&parent_number) => {
                         if let Err(e) = crate::github_issues::link_sub_issue(
+                            &state.projects,
                             &coord.owner,
                             &coord.repo,
                             parent_number,

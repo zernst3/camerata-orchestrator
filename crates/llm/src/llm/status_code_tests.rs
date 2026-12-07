@@ -148,3 +148,115 @@ fn the_cli_retry_reason_reads_words_and_whole_number_statuses_only() {
     assert_eq!(retry_reason_of("request 15031 reset"), Network);
     assert_eq!(retry_reason_of("connection reset"), Network);
 }
+
+/// #684: the retry decision for each error text. A status counts only in the status position
+/// (after "HTTP", "status" or "error", as a whole colon-separated part or before its reason
+/// phrase); a port, a request id or a byte count holding the same digits changes nothing.
+const RETRY_TABLE: &[(&str, bool)] = &[
+    // Ports, from the CI failures.
+    (
+        "error sending request for url (http://127.0.0.1:40379/): operation timed out",
+        true,
+    ),
+    (
+        "OpenRouter API request failed: error sending request for url (http://127.0.0.1:40379/chat): operation timed out",
+        true,
+    ),
+    (
+        "error sending request for url (http://127.0.0.1:14290/): operation timed out",
+        true,
+    ),
+    (
+        "error sending request for url (http://localhost:14290/v1/chat): connection refused",
+        true,
+    ),
+    // Request ids holding 500 (and other status digits).
+    ("request id 500 failed: operation timed out", true),
+    ("request id req_5001 failed: connection reset", true),
+    ("request id abc-500-def failed: operation timed out", true),
+    ("request id 403 failed: operation timed out", true),
+    ("request id 401 failed: connection reset", true),
+    ("bad request: request id 500 rejected", false),
+    ("bad request: request id 429 rejected", false),
+    // Byte counts and other numbers.
+    ("read 403 bytes then timed out", true),
+    ("read 40379 bytes then timed out", true),
+    ("job 503 of 900: bad request", false),
+    ("body was 401 bytes; bad request", false),
+    // Real statuses.
+    ("HTTP 401: invalid key", false),
+    ("OpenRouter API HTTP 401 Unauthorized: {}", false),
+    ("HTTP 403: forbidden", false),
+    ("OpenRouter API error 403: nope", false),
+    ("API Error: 403 {\"type\":\"permission_error\"}", false),
+    ("HTTP 429: slow down", true),
+    ("Anthropic API HTTP 429: x", true),
+    ("status 429", true),
+    ("HTTP 503: x", true),
+    ("OpenRouter API HTTP 503 Service Unavailable: {}", true),
+    ("API Error: 503 upstream", true),
+    ("503: x", true),
+    // Accepted false positive: a key-value id as the last colon-separated part reads as a bare
+    // status, the shape an error chain ends in ("...: 403", #732). Kept on purpose; a change
+    // here must be deliberate.
+    ("operation timed out: request id: 403", false),
+    // A real status next to a URL with a status-shaped port.
+    ("HTTP 401 for http://127.0.0.1:40379/ then timed out", false),
+    ("HTTP 503 for http://127.0.0.1:14290/", true),
+];
+
+#[test]
+fn the_retry_decision_reads_a_status_only_in_the_status_position() {
+    let wrong: Vec<String> = RETRY_TABLE
+        .iter()
+        .filter(|(text, want)| is_retryable_for_chain(text) != *want)
+        .map(|(text, want)| format!("want {want}: {text}"))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "wrong retry decisions:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn a_typed_status_decides_whatever_numbers_the_text_holds() {
+    let typed = |status: u16| {
+        let mut f = crate::failure::LlmCallFailure::new(
+            FailureClass::Content,
+            "request id 500 on http://127.0.0.1:40379/ read 403 bytes",
+        );
+        f.http = Some((status, String::new()));
+        anyhow::Error::new(f)
+    };
+    for (status, want) in [(401, false), (403, false), (429, true), (503, true)] {
+        let e = typed(status);
+        assert_eq!(
+            is_retryable_for_chain_error(&e, &format!("{e:#}")),
+            want,
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn the_other_classifiers_read_a_status_only_in_the_status_position() {
+    use crate::llm::cli_run::retry_reason_of;
+    use crate::retry::RetryReason::{Network, Overloaded};
+    use crate::usage_ledger::is_rate_limit_signal;
+    // An id or a count equal to a status is not one.
+    assert!(!is_rate_limit_signal(
+        "request 429 failed with a parse error"
+    ));
+    assert!(!is_rate_limit_signal("read 429 bytes, then a parse error"));
+    assert!(is_rate_limit_signal("Anthropic API HTTP 429: x"));
+    assert!(is_rate_limit_signal("API Error: 429 {}"));
+    assert_eq!(retry_reason_of("request id 503 reset"), Network);
+    assert_eq!(retry_reason_of("read 529 bytes then reset"), Network);
+    assert_eq!(retry_reason_of("API Error: 529 {}"), Overloaded);
+    assert_eq!(retry_reason_of("HTTP 503: x"), Overloaded);
+    let e = anyhow::anyhow!("job 529 failed with a parse error");
+    assert!(!crate::failure::is_overloaded(&e));
+    let e = anyhow::anyhow!("API Error: 529 {{}}");
+    assert!(crate::failure::is_overloaded(&e));
+}

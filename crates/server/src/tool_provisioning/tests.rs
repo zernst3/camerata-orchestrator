@@ -821,9 +821,13 @@ async fn a_caller_that_waited_on_the_lock_reprobes_instead_of_installing() {
 
     // The holder's install lands (a separate provisioner, e.g. another process).
     let other = FakeNpm::new("0", false);
-    install_eslint_generation(tooling.path(), &NpmCommand::program(other.program.clone()))
-        .await
-        .unwrap();
+    install_eslint_generation(
+        tooling.path(),
+        &NpmCommand::program(other.program.clone()),
+        VERSION_PROBE_DEADLINE,
+    )
+    .await
+    .unwrap();
     drop(held);
 
     let bin = waiter

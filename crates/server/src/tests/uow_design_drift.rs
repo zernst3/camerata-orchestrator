@@ -671,6 +671,10 @@ async fn design_draft_tree_http_round_trip() {
         .projects
         .create("Acme", vec![])
         .expect("project created");
+    // An internal project: the delivery guard (#785) refuses the publish of a client engagement.
+    state
+        .projects
+        .update(&p.id, |p| p.client_engagement = false);
     let app = router(state.clone());
     let id = p.id.clone();
 
@@ -1894,6 +1898,7 @@ async fn clone_or_pull_rejects_nul_byte_repo() {
 async fn apply_local_rejects_nul_byte_repo() {
     let tmp = std::env::temp_dir();
     let err = crate::workspace::apply_local(
+        &crate::project::ProjectStore::new(),
         &tmp,
         "\u{0}__single_repo__",
         None,

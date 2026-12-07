@@ -121,7 +121,7 @@ fn expected_held(variant: Variant) -> Vec<Held> {
     let key = match variant {
         Variant::Base => "base",
         Variant::Moved => "moved",
-        Variant::Clean => "clean",
+        Variant::Clean | Variant::Pack => "clean",
     };
     let rows: Vec<Held> = overlays["expected_held"][key]
         .as_array()

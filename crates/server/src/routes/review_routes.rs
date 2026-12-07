@@ -193,37 +193,72 @@ pub(crate) async fn load_review_corpus(
     })
 }
 
+/// What is wrong with the rules an inspection ran with, in plain words for the reviewer.
+enum CorpusProblem {
+    /// The rules could not be read (not kept, not verifying against the run's pin) or hold no
+    /// rules. The words name the problem only; restoring the rules is the way on.
+    Unreadable(String),
+    /// The rule corpus did not load in full when the inspection started (#628). The rules are
+    /// intact but short, so there is nothing to restore, and the inspection can never be exported
+    /// or decided in groups. The words are the refusal's own, remedy included: fix the corpus
+    /// and run the inspection again.
+    NotLoaded(String),
+}
+
+impl CorpusProblem {
+    fn into_message(self) -> String {
+        match self {
+            Self::Unreadable(message) | Self::NotLoaded(message) => message,
+        }
+    }
+}
+
+/// [`load_review_corpus_checked`] with the kind of problem kept, so each caller words the way on.
+fn review_corpus_with_problem(
+    state: &AppState,
+    id: &str,
+    run_id: Option<&str>,
+) -> (Option<camerata_rules::RuleSet>, Option<CorpusProblem>) {
+    match crate::export_rules::rules_for_run(state, id, run_id) {
+        Ok(set) if set.is_empty() => (
+            Some(set),
+            Some(CorpusProblem::Unreadable(
+                "The rules this inspection ran with hold no rules, so the rules that raise a \
+                 problem to critical at export cannot be checked."
+                    .to_string(),
+            )),
+        ),
+        Ok(set) => (Some(set), None),
+        Err(refusal) => {
+            tracing::warn!(project = id, code = refusal.code(), "{refusal}");
+            let problem = match refusal.kind {
+                // Unwrapped: "could not be read" is not true of rules that are intact and short.
+                crate::run_store::rule_snapshot::RefusalKind::NotLoaded { .. } => {
+                    CorpusProblem::NotLoaded(refusal.to_string())
+                }
+                _ => CorpusProblem::Unreadable(format!(
+                    "The rules this inspection ran with could not be read ({refusal}), so the \
+                     rules that raise a problem to critical at export cannot be checked."
+                )),
+            };
+            (None, Some(problem))
+        }
+    }
+}
+
 /// The rules the inspection of project `id` made from the run `run_id` ran with (as
 /// [`load_review_corpus`] reads them for the current one), and what is wrong with them when they
-/// could not be read: not kept, not verifying against the run's pin, or holding no rules. Plain
-/// words for the reviewer. A caller whose answer feeds a write must not trust the result when a
-/// problem comes back.
+/// could not be used: not kept, not verifying against the run's pin, holding no rules or short
+/// of rules that did not load when the inspection started (#628, in the refusal's own words).
+/// Plain words for the reviewer. A caller whose answer feeds a write must not trust the result
+/// when a problem comes back.
 pub(crate) async fn load_review_corpus_checked(
     state: &AppState,
     id: &str,
     run_id: Option<&str>,
 ) -> (Option<camerata_rules::RuleSet>, Option<String>) {
-    match crate::export_rules::rules_for_run(state, id, run_id) {
-        Ok(set) if set.is_empty() => (
-            Some(set),
-            Some(
-                "The rules this inspection ran with hold no rules, so the rules that raise a \
-                 problem to critical at export cannot be checked."
-                    .to_string(),
-            ),
-        ),
-        Ok(set) => (Some(set), None),
-        Err(refusal) => {
-            tracing::warn!(project = id, code = refusal.code(), "{refusal}");
-            (
-                None,
-                Some(format!(
-                    "The rules this inspection ran with could not be read ({refusal}), so the \
-                     rules that raise a problem to critical at export cannot be checked."
-                )),
-            )
-        }
-    }
+    let (set, problem) = review_corpus_with_problem(state, id, run_id);
+    (set, problem.map(CorpusProblem::into_message))
 }
 
 /// The rules for a decision that must not misjudge which rows the release gate holds: the same
@@ -235,9 +270,14 @@ pub(crate) async fn load_review_corpus_strict(
     id: &str,
     run_id: Option<&str>,
 ) -> Result<camerata_rules::RuleSet, String> {
-    match load_review_corpus_checked(state, id, run_id).await {
+    match review_corpus_with_problem(state, id, run_id) {
         (Some(set), None) => Ok(set),
-        (_, Some(problem)) => Err(format!(
+        // The refusal already says what to do (fix the corpus, inspect again); restoring the
+        // rules or deciding rows one at a time would not make this inspection exportable.
+        (_, Some(CorpusProblem::NotLoaded(problem))) => {
+            Err(format!("{problem} Nothing was recorded."))
+        }
+        (_, Some(CorpusProblem::Unreadable(problem))) => Err(format!(
             "{problem} Nothing was recorded. Restore the rules the inspection ran with, or decide \
              the rows one at a time."
         )),

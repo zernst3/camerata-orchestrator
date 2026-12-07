@@ -272,6 +272,7 @@ async fn workitems_comment_validates_input() {
         .unwrap();
     let mut state = AppState::new(std::sync::Arc::new(InMemoryStoryStore::new()));
     state.credential_store = std::sync::Arc::new(creds);
+    activate_internal_project(&state);
     let app = router(state);
 
     // ROUTES-7: an empty body is invalid REQUEST INPUT → 400 Bad Request (was 500).
@@ -493,6 +494,7 @@ async fn publish_without_token_is_rejected_with_reason() {
     let _env = camerata_test_env::EnvGuard::remove("CAMERATA_GITHUB_TOKEN");
     let state = AppState::new(std::sync::Arc::new(InMemoryStoryStore::new()));
     let uow_store = state.uow.clone();
+    activate_internal_project(&state);
     let app = router(state);
 
     let draft = uow_store.create_blank();
