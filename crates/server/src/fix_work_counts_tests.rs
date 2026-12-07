@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use camerata_app_core::fix_state::{CouldNotVerify, FixState, Hold};
+use camerata_app_core::fix_state::{family_state, CouldNotVerify, FixState, Hold};
 
 use super::*;
 use crate::report_export::counts::ProblemCounts;
@@ -97,7 +97,7 @@ fn every_state() -> Vec<(FixState, WorkState)> {
             FixState::ClaimedFixed {
                 holds: vec![Hold::ReviewSentBack],
             },
-            WorkState::Building,
+            WorkState::StillOpen,
         ),
         (FixState::StillOpen, WorkState::StillOpen),
         (
@@ -315,6 +315,7 @@ fn every_fix_state_maps_to_its_work_state() {
             FindingOutcome::InFix {
                 fix: FixId::new("fx01"),
                 state: want,
+                fixed: state.counts_as_fixed(),
             },
             "{state:?}"
         );
@@ -400,48 +401,78 @@ fn the_identity_holds_for_every_mix_of_states() {
         sealed("b", "high", FOR_ACTION),
         sealed("c", "medium", FOR_ACTION),
         sealed("d", "low", FOR_ACTION),
+        // Held by Fix 2 and Fix 3, as a `FixShare` of the package's Fix plan.
+        sealed("shared", "high", FOR_ACTION),
         sealed("accepted", "low", PlaceClass::AcceptedRisk),
         sealed("info", "low", PlaceClass::InformationOnly),
         sealed("undecided", "high", PlaceClass::NeedsDecision),
+        // Held by Fix 1 with no "Fix it" recorded: still awaiting a decision.
+        sealed("held-undecided", "medium", PlaceClass::NeedsDecision),
         sealed("decided", "high", PlaceClass::NeedsDecision),
+    ];
+    let outcomes = [
+        DecisionOutcome::AcceptedByClient,
+        DecisionOutcome::RuledOut,
+        DecisionOutcome::FixIt,
     ];
     let mut runs = 0;
     for (s1, w1) in &states {
         for (s2, w2) in &states {
             for (s3, w3) in &states {
-                for outcome in [DecisionOutcome::AcceptedByClient, DecisionOutcome::RuledOut] {
+                for outcome in outcomes {
+                    let fix_it = outcome == DecisionOutcome::FixIt;
+                    let fx3: &[&str] = if fix_it {
+                        &["d", "shared", "decided"]
+                    } else {
+                        &["d", "shared"]
+                    };
                     let fixes = [
-                        fix("fx1", &["a", "b"], s1.clone()),
-                        fix("fx2", &["c"], s2.clone()),
-                        fix("fx3", &["d"], s3.clone()),
+                        fix("fx1", &["a", "b", "held-undecided"], s1.clone()),
+                        fix("fx2", &["c", "shared"], s2.clone()),
+                        fix("fx3", fx3, s3.clone()),
                     ];
                     let decisions = [decide("decided", outcome, None)];
                     let c = run(&findings, &fixes, &decisions).unwrap();
-                    assert!(c.adds_up(), "{s1:?} {s2:?} {s3:?} {outcome:?}");
-                    assert_eq!(c.fixes.total(), 3);
-                    assert_eq!(c.findings.total(), 4);
+                    let why = format!("{s1:?} {s2:?} {s3:?} {outcome:?}");
+                    assert!(c.adds_up(), "{why}");
+                    assert_eq!(c.fixes.total(), 3, "{why}");
+                    let in_fixes = 5 + usize::from(fix_it);
+                    assert_eq!(c.findings.total(), in_fixes, "{why}");
+                    assert_eq!(c.not_attempted.awaiting_decision, 2, "{why}");
                     assert_eq!(
                         c.findings.total() + c.accepted.total + c.ruled_out + c.not_attempted.total,
-                        findings.len()
+                        findings.len(),
+                        "{why}"
                     );
-                    let verified = [(w1, 2), (w2, 1), (w3, 1)]
+                    // The shared place: the least advanced of Fix 2 and Fix 3, fixed only when
+                    // both are.
+                    let least = family_state(&[s2.clone(), s3.clone()]).unwrap();
+                    let shared_state = WorkState::of(&least);
+                    let shared_fixed = s2.counts_as_fixed() && s3.counts_as_fixed();
+                    let counted = [
+                        (*w1, s1.counts_as_fixed(), 2),
+                        (*w2, s2.counts_as_fixed(), 1),
+                        (*w3, s3.counts_as_fixed(), 1 + usize::from(fix_it)),
+                        (shared_state, shared_fixed, 1),
+                    ];
+                    let verified = counted
                         .iter()
-                        .filter(|(w, _)| **w == WorkState::Verified)
-                        .map(|(_, n)| n)
+                        .filter(|(w, _, _)| *w == WorkState::Verified)
+                        .map(|(_, _, n)| n)
                         .sum::<usize>();
-                    assert_eq!(c.findings.verified, verified);
-                    let fixed = [(s1, 2), (s2, 1), (s3, 1)]
+                    assert_eq!(c.findings.verified, verified, "{why}");
+                    let fixed = counted
                         .iter()
-                        .filter(|(s, _)| s.counts_as_fixed())
-                        .map(|(_, n)| n)
+                        .filter(|(_, f, _)| *f)
+                        .map(|(_, _, n)| n)
                         .sum::<usize>();
-                    assert_eq!(c.findings_fixed, fixed);
+                    assert_eq!(c.findings_fixed, fixed, "{why}");
                     runs += 1;
                 }
             }
         }
     }
-    assert_eq!(runs, states.len().pow(3) * 2);
+    assert_eq!(runs, states.len().pow(3) * 3);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -560,8 +591,8 @@ fn findings_outside_the_fixes_are_accepted_ruled_out_or_not_attempted() {
 
 #[test]
 fn a_finding_of_any_sealed_class_in_a_fix_is_counted_under_the_fix() {
-    // "Fix it" on a finding that needed a decision places it in a Fix; so can the owner with an
-    // accepted or information only finding.
+    // "Fix it" on a finding that needed a decision places it in a Fix and is recorded; the owner
+    // can also place an accepted or information only finding in a Fix.
     let findings = [
         sealed("raw-sql", "critical", PlaceClass::NeedsDecision),
         sealed("legacy-md5", "low", PlaceClass::AcceptedRisk),
@@ -574,7 +605,7 @@ fn a_finding_of_any_sealed_class_in_a_fix_is_counted_under_the_fix() {
             &["raw-sql", "legacy-md5", "todo-note"],
             FixState::Building,
         )],
-        &[],
+        &[decide("raw-sql", DecisionOutcome::FixIt, None)],
     )
     .unwrap();
     assert_eq!(c.findings.building, 3);
@@ -613,6 +644,7 @@ fn per_fix_rows_carry_the_findings_and_their_severities() {
                 state: WorkState::Merged,
                 counts_as_fixed: true,
                 findings: 3,
+                held: 3,
                 by_severity: SeverityCounts {
                     critical: 1,
                     high: 1,
@@ -625,6 +657,7 @@ fn per_fix_rows_carry_the_findings_and_their_severities() {
                 state: WorkState::ToDo,
                 counts_as_fixed: false,
                 findings: 1,
+                held: 1,
                 by_severity: SeverityCounts {
                     critical: 0,
                     high: 0,
@@ -637,6 +670,7 @@ fn per_fix_rows_carry_the_findings_and_their_severities() {
                 state: WorkState::ToDo,
                 counts_as_fixed: false,
                 findings: 0,
+                held: 0,
                 by_severity: SeverityCounts::default(),
             },
         ]
@@ -670,35 +704,6 @@ fn a_finding_for_action_in_no_fix_and_undecided_is_missing() {
             "Finding {} is in no Fix and has no decision, and the sealed inspection lists it \
                  for action.",
             key("search").printed_id()
-        ))
-    );
-}
-
-#[test]
-fn a_finding_in_two_fixes_is_counted_twice() {
-    let findings = [sealed("cart", "high", FOR_ACTION)];
-    let err = run(
-        &findings,
-        &[
-            fix("fx01", &["cart"], FixState::ToDo),
-            fix("fx02", &["cart"], FixState::Building),
-        ],
-        &[],
-    )
-    .unwrap_err();
-    assert_eq!(
-        err,
-        CountsError::CountedTwice {
-            finding: key("cart"),
-            first: Holder::Fix(FixId::new("fx01")),
-            second: Holder::Fix(FixId::new("fx02")),
-        }
-    );
-    assert_eq!(
-        err.to_string(),
-        blocked(&format!(
-            "Finding {} is counted twice: in Fix fx01 and in Fix fx02.",
-            key("cart").printed_id()
         ))
     );
 }
@@ -941,7 +946,7 @@ fn adds_up_is_false_when_any_part_is_off() {
     let good = run(&findings, &fixes, &decisions).unwrap();
     assert!(good.adds_up());
     type Tamper = fn(&mut FixWorkCounts);
-    let cases: [(Tamper, &str); 8] = [
+    let cases: [(Tamper, &str); 25] = [
         (|c| c.findings.to_do += 1, "a finding state"),
         (|c| c.accepted.total += 1, "accepted"),
         (|c| c.ruled_out += 1, "ruled out"),
@@ -950,6 +955,76 @@ fn adds_up_is_false_when_any_part_is_off() {
         (|c| c.fixes.still_open += 1, "a Fix state"),
         (|c| c.findings.to_do -= 1, "a finding state, down"),
         (|c| c.fixes.to_do -= 1, "a Fix state, down"),
+        // The sub-counts (review round 1, nit b).
+        (
+            |c| {
+                c.accepted.in_sealed_inspection += 1;
+                c.accepted.at_fix_time -= 1;
+            },
+            "accepted: in the sealed inspection against at Fix time",
+        ),
+        (|c| c.accepted.at_fix_time += 1, "accepted: at Fix time"),
+        (
+            |c| c.accepted.in_sealed_inspection -= 1,
+            "accepted: in the sealed inspection, down",
+        ),
+        (
+            |c| c.not_attempted.information_only += 1,
+            "not attempted: information only",
+        ),
+        (
+            |c| c.not_attempted.awaiting_decision -= 1,
+            "not attempted: awaiting a decision, down",
+        ),
+        (
+            |c| {
+                c.per_finding.pop();
+            },
+            "one finding fewer listed one by one",
+        ),
+        (
+            |c| {
+                let first = c.per_finding[0].clone();
+                c.per_finding.push(first);
+            },
+            "one finding more listed one by one",
+        ),
+        (
+            |c| c.findings.approved_not_verified += 2,
+            "findings approved not verified above could not verify",
+        ),
+        (
+            |c| c.findings.delivered_not_verified += 3,
+            "findings delivered not verified above delivered",
+        ),
+        (
+            |c| c.findings.merged_not_verified += 2,
+            "findings merged not verified above merged",
+        ),
+        (
+            |c| c.fixes.approved_not_verified += 2,
+            "Fixes approved not verified above could not verify",
+        ),
+        (
+            |c| c.fixes.delivered_not_verified += 3,
+            "Fixes delivered not verified above delivered",
+        ),
+        (
+            |c| c.fixes.merged_not_verified += 2,
+            "Fixes merged not verified above merged",
+        ),
+        (|c| c.findings_fixed += 1, "findings fixed, up"),
+        (|c| c.findings_fixed -= 1, "findings fixed, down"),
+        (
+            |c| {
+                c.findings_fixed += 1;
+                if let FindingOutcome::InFix { fixed, .. } = &mut c.per_finding[0].outcome {
+                    *fixed = true;
+                }
+            },
+            "a To do finding marked fixed",
+        ),
+        (|c| c.per_fix[0].findings += 1, "a Fix row, up"),
     ];
     for (tamper, what) in cases {
         let mut bad = good.clone();
@@ -1130,7 +1205,12 @@ fn the_counts_serialize_with_plain_names() {
     assert_eq!(json["fixes"]["awaiting_approval"], 1);
     assert_eq!(
         json["per_finding"][0]["outcome"],
-        serde_json::json!({"outcome": "in_fix", "fix": "fx01", "state": "awaiting_approval"})
+        serde_json::json!({
+            "outcome": "in_fix",
+            "fix": "fx01",
+            "state": "awaiting_approval",
+            "fixed": false
+        })
     );
     assert_eq!(
         json["per_finding"][1]["outcome"],
@@ -1140,4 +1220,338 @@ fn the_counts_serialize_with_plain_names() {
         })
     );
     assert_eq!(json["before"]["problems"]["total"], 2);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review round 1 (PR 843): a shared place, "Fix it", a known failure, the identity as an error,
+// places beside a ruled-out row and the printed Row id.
+
+#[test]
+fn a_place_shared_by_a_verified_and_a_to_do_fix_counts_as_to_do() {
+    let findings = [
+        sealed("cart", "high", FOR_ACTION),
+        sealed("pay", "high", FOR_ACTION),
+        sealed("shared", "critical", FOR_ACTION),
+    ];
+    // Both orders: the least advanced Fix holds the place, whichever is listed first.
+    let orders = [
+        [
+            fix("fx01", &["cart", "shared"], FixState::VerifiedFixed),
+            fix("fx02", &["pay", "shared"], FixState::ToDo),
+        ],
+        [
+            fix("fx02", &["pay", "shared"], FixState::ToDo),
+            fix("fx01", &["cart", "shared"], FixState::VerifiedFixed),
+        ],
+    ];
+    for fixes in orders {
+        let c = run(&findings, &fixes, &[]).expect("a shared place is counted once");
+        assert_eq!(
+            c.per_finding[2].outcome,
+            FindingOutcome::InFix {
+                fix: FixId::new("fx02"),
+                state: WorkState::ToDo,
+                fixed: false,
+            }
+        );
+        assert_eq!(c.findings.to_do, 2);
+        assert_eq!(c.findings.verified, 1);
+        assert_eq!(c.findings.total(), 3);
+        assert_eq!(c.findings_fixed, 1, "the shared place is not fixed");
+        assert_eq!(c.fixes.verified, 1);
+        assert_eq!(c.fixes.to_do, 1);
+        let row = |id: &str| c.per_fix.iter().find(|r| r.fix.as_str() == id).unwrap();
+        assert_eq!((row("fx01").findings, row("fx01").held), (1, 2));
+        assert_eq!((row("fx02").findings, row("fx02").held), (2, 2));
+        assert_eq!(row("fx02").by_severity.critical, 1);
+        assert_eq!(row("fx01").by_severity.critical, 0);
+        assert!(c.adds_up());
+    }
+}
+
+#[test]
+fn a_place_shared_by_fixes_is_fixed_only_when_every_fix_is() {
+    let findings = [sealed("shared", "high", FOR_ACTION)];
+    let both = |a: FixState, b: FixState| {
+        run(
+            &findings,
+            &[fix("fx01", &["shared"], a), fix("fx02", &["shared"], b)],
+            &[],
+        )
+        .unwrap()
+    };
+    // A Not requested Fix never decides the state (the #404 order), but its part of the place is
+    // not fixed, so neither is the place.
+    let c = both(FixState::VerifiedFixed, FixState::NotRequested);
+    assert_eq!(
+        c.per_finding[0].outcome,
+        FindingOutcome::InFix {
+            fix: FixId::new("fx01"),
+            state: WorkState::Verified,
+            fixed: false,
+        }
+    );
+    assert_eq!(c.findings_fixed, 0);
+    assert!(c.adds_up());
+    // Verified and delivered after verification: fixed, under the less advanced Verified Fix.
+    let c = both(
+        FixState::Delivered { verified: true },
+        FixState::VerifiedFixed,
+    );
+    assert_eq!(
+        c.per_finding[0].outcome,
+        FindingOutcome::InFix {
+            fix: FixId::new("fx02"),
+            state: WorkState::Verified,
+            fixed: true,
+        }
+    );
+    assert_eq!(c.findings_fixed, 1);
+    // Approved not verified is never fixed, whatever the other Fix.
+    let c = both(
+        FixState::Merged { verified: true },
+        FixState::ApprovedNotVerified,
+    );
+    assert_eq!(c.findings.could_not_verify, 1);
+    assert_eq!(c.findings.approved_not_verified, 1);
+    assert_eq!(c.findings_fixed, 0);
+    // Two Fixes of the same rank: the first listed holds the place.
+    let c = both(FixState::ToDo, FixState::ToDo);
+    assert_eq!(
+        c.per_finding[0].outcome,
+        FindingOutcome::InFix {
+            fix: FixId::new("fx01"),
+            state: WorkState::ToDo,
+            fixed: false,
+        }
+    );
+}
+
+#[test]
+fn a_finding_that_needs_a_decision_counts_under_its_fix_only_with_fix_it() {
+    let findings = [
+        sealed("cart", "high", FOR_ACTION),
+        sealed("raw-sql", "critical", PlaceClass::NeedsDecision),
+    ];
+    let fixes = [fix("fx01", &["cart", "raw-sql"], FixState::VerifiedFixed)];
+    let c = run(&findings, &fixes, &[]).unwrap();
+    assert_eq!(
+        c.per_finding[1].outcome,
+        FindingOutcome::NotAttempted {
+            reason: NotAttemptedReason::AwaitingDecision,
+        }
+    );
+    assert_eq!(c.findings.verified, 1);
+    assert_eq!(c.findings_fixed, 1, "the undecided place is not fixed");
+    assert_eq!(c.not_attempted.awaiting_decision, 1);
+    assert_eq!((c.per_fix[0].findings, c.per_fix[0].held), (1, 2));
+    assert!(c.adds_up());
+
+    let c = run(
+        &findings,
+        &fixes,
+        &[decide("raw-sql", DecisionOutcome::FixIt, Some("Dana"))],
+    )
+    .unwrap();
+    assert_eq!(
+        c.per_finding[1].outcome,
+        FindingOutcome::InFix {
+            fix: FixId::new("fx01"),
+            state: WorkState::Verified,
+            fixed: true,
+        }
+    );
+    assert_eq!(c.findings.verified, 2);
+    assert_eq!(c.findings_fixed, 2);
+    assert_eq!(c.not_attempted, NotAttemptedTally::default());
+    assert_eq!((c.per_fix[0].findings, c.per_fix[0].held), (2, 2));
+    assert!(c.adds_up());
+}
+
+#[test]
+fn fix_it_on_a_finding_in_no_fix_is_refused() {
+    let findings = [sealed("raw-sql", "critical", PlaceClass::NeedsDecision)];
+    let err = run(
+        &findings,
+        &[],
+        &[decide("raw-sql", DecisionOutcome::FixIt, None)],
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        CountsError::ChosenToFixInNoFix {
+            finding: key("raw-sql"),
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        blocked(&format!(
+            "Finding {} was chosen to fix but is in no Fix.",
+            key("raw-sql").printed_id()
+        ))
+    );
+}
+
+#[test]
+fn fix_it_and_another_decision_on_one_finding_is_counted_twice() {
+    let findings = [sealed("raw-sql", "critical", PlaceClass::NeedsDecision)];
+    let err = run(
+        &findings,
+        &[fix("fx01", &["raw-sql"], FixState::ToDo)],
+        &[
+            decide("raw-sql", DecisionOutcome::FixIt, None),
+            decide("raw-sql", DecisionOutcome::RuledOut, None),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        CountsError::CountedTwice {
+            finding: key("raw-sql"),
+            first: Holder::Decision(DecisionOutcome::FixIt),
+            second: Holder::Decision(DecisionOutcome::RuledOut),
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        blocked(&format!(
+            "Finding {} is counted twice: chosen to fix and ruled out.",
+            key("raw-sql").printed_id()
+        ))
+    );
+}
+
+#[test]
+fn a_claimed_fixed_fix_with_a_known_failure_is_still_open() {
+    let failures = [
+        Hold::NewlyFailingTests {
+            tests: vec!["cart total".to_string()],
+        },
+        Hold::ReviewSentBack,
+        Hold::NewProblems {
+            fingerprints: vec!["abc".to_string()],
+        },
+    ];
+    let missing = [
+        Hold::NoReCheck,
+        Hold::NoFindings,
+        Hold::NoTestRun,
+        Hold::NoReview,
+        Hold::NoNewProblemCheck,
+        Hold::ApprovalVoid {
+            approved_commit: camerata_app_core::fix_state::CommitSha::new("abc123"),
+        },
+    ];
+    for failure in &failures {
+        let alone = FixState::ClaimedFixed {
+            holds: vec![failure.clone()],
+        };
+        assert_eq!(WorkState::of(&alone), WorkState::StillOpen, "{failure:?}");
+        let with_missing = FixState::ClaimedFixed {
+            holds: vec![Hold::NoReview, failure.clone()],
+        };
+        assert_eq!(
+            WorkState::of(&with_missing),
+            WorkState::StillOpen,
+            "{failure:?}"
+        );
+    }
+    for hold in &missing {
+        let s = FixState::ClaimedFixed {
+            holds: vec![hold.clone()],
+        };
+        assert_eq!(WorkState::of(&s), WorkState::Building, "{hold:?}");
+    }
+    assert_eq!(
+        WorkState::of(&FixState::ClaimedFixed { holds: vec![] }),
+        WorkState::Building
+    );
+}
+
+#[test]
+fn the_identity_is_a_returned_error_in_every_build() {
+    let (findings, fixes, decisions) = acme_shop();
+    let good = run(&findings, &fixes, &decisions).unwrap();
+    assert_eq!(finish(good.clone()), Ok(good.clone()), "anti-vacuity");
+
+    let mut bad = good.clone();
+    bad.findings.to_do += 1;
+    let err = finish(bad).unwrap_err();
+    assert_eq!(
+        err,
+        CountsError::DoesNotAddUp {
+            what: "findings",
+            counted: 31,
+            expected: 30,
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        blocked("The counted findings come to 31, not 30.")
+    );
+
+    let mut bad = good.clone();
+    bad.fixes.merged_not_verified += 2;
+    let err = finish(bad).unwrap_err();
+    assert_eq!(
+        err,
+        CountsError::MoreThanItsWhole {
+            part: "Fixes merged without being verified",
+            part_count: 3,
+            whole: "Fixes merged",
+            whole_count: 2,
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        blocked("3 Fixes merged without being verified but only 2 Fixes merged.")
+    );
+}
+
+#[test]
+fn a_package_with_a_place_beside_a_ruled_out_row_is_refused() {
+    let findings = [sealed("cart", "high", FOR_ACTION)];
+    let fixes = [fix("fx01", &["cart"], FixState::ToDo)];
+    let mut counts = counts_for(&findings);
+    counts.problems.beside_ruled_out = 1;
+    let err = fix_work_counts(&FixWorkInput {
+        sealed_counts: &counts,
+        sealed_findings: &findings,
+        fixes: &fixes,
+        decisions: &[],
+    })
+    .unwrap_err();
+    assert_eq!(err, CountsError::BesideRuledOut { places: 1 });
+    assert_eq!(
+        err.to_string(),
+        blocked(
+            "The sealed inspection has 1 place beside a ruled-out row, and such a place has no \
+             Row id to count it by."
+        )
+    );
+}
+
+#[test]
+fn each_finding_carries_its_printed_row_id_and_never_the_raw_key() {
+    let findings = [
+        sealed("cart", "high", FOR_ACTION),
+        sealed("raw-sql", "critical", PlaceClass::NeedsDecision),
+    ];
+    let c = run(
+        &findings,
+        &[fix("fx01", &["cart"], FixState::AwaitingApproval)],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(c.per_finding[0].row_id, key("cart").printed_id());
+    assert_eq!(c.per_finding[1].row_id, key("raw-sql").printed_id());
+    let json = serde_json::to_value(&c).unwrap();
+    assert_eq!(
+        json["per_finding"][0]["row_id"],
+        serde_json::json!(key("cart").printed_id())
+    );
+    assert!(json["per_finding"][0].get("finding").is_none());
+    let text = serde_json::to_string(&c).unwrap();
+    assert!(!text.contains("src/cart.ts"), "{text}");
+    assert!(!text.contains("SYN-cart"), "{text}");
 }
