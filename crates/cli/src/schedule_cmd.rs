@@ -8,8 +8,8 @@
 //! changes nothing. It makes no model call and needs no network. The history is for the operator
 //! only; nothing here goes into a client file.
 //!
-//! A cut-off last line or a line that cannot be read is skipped and named on stderr; the rows
-//! that read are still printed. #491, #499 and #505 add their subcommands beside this one.
+//! A line cut off part way (a write that never finished, wherever it sits) or a line that
+//! cannot be read is skipped and named on stderr; the rows that read are still printed. #491, #499 and #505 add their subcommands beside this one.
 
 use std::path::Path;
 
@@ -96,10 +96,10 @@ pub fn render_history<Tz: TimeZone>(
             bad.line_number, bad.error
         ));
     }
-    if let Some(torn) = &read.torn_last_line {
+    for torn in &read.torn {
         out.stderr.push_str(&format!(
-            "Note: the last line of {file} (line {}) was cut off part way and was skipped. Every \
-             line before it is shown.\n",
+            "Note: line {} of {file} was cut off part way by a write that never finished and \
+             was skipped. Every other line is shown.\n",
             torn.line_number
         ));
     }
@@ -265,7 +265,7 @@ mod tests {
         );
         assert_eq!(
             notes[1],
-            "Note: the last line of /d/p.jsonl (line 4) was cut off part way and was skipped. Every line before it is shown."
+            "Note: line 4 of /d/p.jsonl was cut off part way by a write that never finished and was skipped. Every other line is shown."
         );
         assert_eq!(
             notes[2],

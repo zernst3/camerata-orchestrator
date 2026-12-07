@@ -18,15 +18,19 @@
 //!
 //! # The order of the checks
 //!
-//! 1. The history has an unreadable line before its last one: refuse ([`DueRefused`]). The line
-//!    may have been a claim, so deciding past it could start a second paid run. A torn last line
-//!    is not one: the crash came before any run started, so it is no claim.
+//! 1. The history has an unreadable line: refuse ([`DueRefused`]). The line may have been a
+//!    claim, so deciding past it could start a second paid run. A torn line is not one, wherever
+//!    it sits: a write cut off part way never returned, so no run started from it and it is no
+//!    claim.
 //! 2. The record is not well formed: refuse, as the schedule store does.
 //! 3. Paused: not due, and nothing is missed.
 //! 4. No monthly part (a release schedule, #498): not due.
 //! 5. The pending slots: every month whose slot time has passed (at or before `now`), is after
 //!    [`DueFacts::counting_from`] and is after the newest month in the history. None pending:
-//!    the newest passed slot is already claimed, or it is not yet time.
+//!    the newest passed slot is already claimed, or it is not yet time. When the claimed
+//!    month's own run stopped without finishing, that run is reported for resume instead of
+//!    "already claimed" (round 1 ruling). A bare claim is not: its run may be starting in
+//!    another process right now.
 //! 6. Waiting: any re-inspection of the project is running or is a draft waiting for review,
 //!    scheduled or started by hand. The slot comes due once that one is released, dismissed or
 //!    skipped.
@@ -59,7 +63,7 @@ pub const CATCH_UP_CLAIM_REASON: &str = "Claimed as the one catch-up after misse
 
 // ── Inputs ───────────────────────────────────────────────────────────────────────────────────
 
-/// A line of the history file that did not read and is not its last line.
+/// A line of the history file that did not read and is not torn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadableHistory {
     /// The project's history file, as the operator finds it.
@@ -73,8 +77,8 @@ pub struct UnreadableHistory {
 pub struct DueHistory<'a> {
     /// Every line that read, in file order.
     pub lines: &'a [HistoryLine],
-    /// The first line before the last that did not read (#493's `ReadHistory::unreadable`). A
-    /// torn last line does not go here: it is no claim.
+    /// The first line that did not read and is not torn (#493's `ReadHistory::unreadable`). A
+    /// torn line does not go here, wherever it sits: it is no claim.
     pub unreadable: Option<UnreadableHistory>,
 }
 
@@ -111,13 +115,15 @@ pub enum Decision {
     NotDue(NotDue),
 }
 
-/// A slot that is due. Write [`Due::lines`] in their order through `ScheduleHistoryStore::claim`
-/// before any money is spent: the Missed lines first, the claim last. The order matters. Once the
-/// claim is written its month is the newest in the history, and no older month is ever due
-/// again; a crash after the claim and before the Missed lines would leave those months with no
-/// line at all. Written first, the Missed lines survive such a crash, and the next check finds
-/// the claimed slot due again (as Monthly). The claim refuses a month older than the newest
-/// month in the history, so the wrong order cannot write them late either.
+/// A slot that is due. Pass every line of [`Due::lines`] to one `ScheduleHistoryStore::claim`
+/// before any money is spent. The claim writes them all or none: if any slot among them already
+/// has a line, the whole decision is refused, so a decision made beside another one (December
+/// due, then the January catch-up with December missed) cannot start a second run. The order is
+/// the Missed lines first, the claim last, and it matters even in one write: a crash can cut the
+/// write, and what reaches the disk is its start. Cut after the Missed lines, the claim is torn
+/// and no claim, and the next check finds the slot due again (as Monthly). With the claim first,
+/// a cut could keep the claim and lose the missed months for good, because no month before the
+/// newest in the history is ever due again. The claim refuses any other order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Due {
     /// The slot to claim.
@@ -180,7 +186,8 @@ pub enum NotDue {
     Paused,
     /// The schedule has no monthly part (after each release only, #498).
     NoMonthlySlot,
-    /// The newest slot that has passed is already in the history. `next` is the next slot time.
+    /// The newest slot that has passed is already in the history, and its run is not stopped
+    /// (or it has no run yet). `next` is the next slot time.
     AlreadyClaimed {
         slot: MonthSlot,
         next: Option<NaiveDateTime>,
@@ -225,7 +232,7 @@ impl NotDue {
 /// Why nothing was decided. Nothing may be claimed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DueRefused {
-    /// The history has an unreadable line before its last one; it may have been a claim.
+    /// The history has an unreadable line (not a torn one); it may have been a claim.
     UnreadableHistory(UnreadableHistory),
     /// The schedule record breaks a rule a save enforces (#491). Treated as no schedule.
     ScheduleNotWellFormed,
@@ -289,7 +296,8 @@ pub fn due(
             .filter(|(recorded, passed)| recorded >= passed)
             .map(|(recorded, _)| recorded);
         let reason = match claimed {
-            Some(slot) => NotDue::AlreadyClaimed { slot, next },
+            Some(slot) => stopped_run(history.lines, slot, facts.run_liveness)
+                .unwrap_or(NotDue::AlreadyClaimed { slot, next }),
             None => NotDue::NotYetTime { next },
         };
         return Ok(Decision::NotDue(reason));
@@ -428,40 +436,81 @@ fn slot_states(
     }
     slots
         .into_iter()
-        .filter_map(|slot| {
-            let latest = latest_line(lines, slot)?;
-            let run_id = lines
-                .iter()
-                .rev()
-                .filter(|l| l.slot == *slot)
-                .find_map(|l| l.run_id.clone());
-            let live = run_id
-                .as_ref()
-                .is_some_and(|id| run_liveness(id) == RunLiveness::Live);
-            let (waiting, unfinished) = match latest.event {
-                Event::Claimed | Event::Outcome(Outcome::Running) => (live, !live),
-                Event::Outcome(o) => (
-                    matches!(o, Outcome::WaitingForReview | Outcome::SignedOff),
-                    matches!(
-                        o,
-                        Outcome::Interrupted
-                            | Outcome::Failed
-                            | Outcome::StoppedAtSpendLimit
-                            | Outcome::Stalled
-                            | Outcome::Paused
-                    ),
-                ),
-            };
-            Some(SlotStanding {
-                slot: slot.clone(),
-                run_id,
-                waiting,
-                unfinished,
-            })
-        })
+        .filter_map(|slot| standing(lines, slot, run_liveness))
         .collect()
+}
+
+/// Where `slot` stands, from its lines; `None` when it has none.
+fn standing(
+    lines: &[HistoryLine],
+    slot: &Slot,
+    run_liveness: &dyn Fn(&RunId) -> RunLiveness,
+) -> Option<SlotStanding> {
+    let latest = latest_line(lines, slot)?;
+    let run_id = lines
+        .iter()
+        .rev()
+        .filter(|l| l.slot == *slot)
+        .find_map(|l| l.run_id.clone());
+    let live = run_id
+        .as_ref()
+        .is_some_and(|id| run_liveness(id) == RunLiveness::Live);
+    let (waiting, unfinished) = match latest.event {
+        Event::Claimed | Event::Outcome(Outcome::Running) => (live, !live),
+        Event::Outcome(o) => (
+            matches!(o, Outcome::WaitingForReview | Outcome::SignedOff),
+            matches!(
+                o,
+                Outcome::Interrupted
+                    | Outcome::Failed
+                    | Outcome::StoppedAtSpendLimit
+                    | Outcome::Stalled
+                    | Outcome::Paused
+            ),
+        ),
+    };
+    Some(SlotStanding {
+        slot: slot.clone(),
+        run_id,
+        waiting,
+        unfinished,
+    })
+}
+
+/// The claimed month's run, when it stopped without finishing: offered for resume rather than
+/// "already claimed" (the round 1 ruling on the PR's second question). A bare claim, whose latest
+/// line is the claim itself, is left as claimed: its run may be starting in another process
+/// right now, and nothing here can tell (the #499 note: resume re-checks under the lock).
+fn stopped_run(
+    lines: &[HistoryLine],
+    month: MonthSlot,
+    run_liveness: &dyn Fn(&RunId) -> RunLiveness,
+) -> Option<NotDue> {
+    let slot = Slot::Month(month);
+    let standing = standing(lines, &slot, run_liveness)?;
+    let bare_claim = latest_line(lines, &slot).is_some_and(|l| l.event == Event::Claimed);
+    (standing.unfinished && !bare_claim).then(|| NotDue::Unfinished {
+        slot,
+        run_id: standing.run_id,
+    })
 }
 
 #[cfg(test)]
 #[path = "schedule_due_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "schedule_due_clock_tests.rs"]
+mod clock_tests;
+
+#[cfg(test)]
+#[path = "schedule_due_held_tests.rs"]
+mod held_tests;
+
+#[cfg(test)]
+#[path = "schedule_due_refusal_tests.rs"]
+mod refusal_tests;
+
+#[cfg(test)]
+#[path = "schedule_due_sweep_tests.rs"]
+mod sweep_tests;

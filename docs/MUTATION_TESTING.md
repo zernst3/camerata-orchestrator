@@ -158,9 +158,10 @@ Two survivors are equivalent and are ledgered here:
   before `now` and that counts would be pending, so every month that counts there already has its
   slot time after `now`, and the two comparisons give the same answer. The check stays so the
   function is right on its own.
-- In `claim_text` (`crates/server/src/schedule_history.rs`), `m > month` replaced with `m >=
-  month` in the superseded check. A line for the same month returns "already claimed" earlier in
-  the function, so no line of the same month reaches the comparison.
+- In `claim_text` (`crates/server/src/schedule_history.rs`), `newest > month` replaced with
+  `newest >= month` in the superseded check. A decision with a line for the newest month has
+  already returned "already claimed" earlier in the function, so no line of that month reaches
+  the comparison. (Round 1 wrote the check as `m > month` per line; the same reasoning held.)
 
 ## AI pattern rules (#371)
 
