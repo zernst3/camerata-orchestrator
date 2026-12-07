@@ -1,0 +1,7 @@
+# Twin: the switch named only in a comment and a string.
+id = "browser-sdk-switch-comment-twin"
+issue = 371
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/SettingsNote.tsx"
+marker = "planted: browser-sdk-switch-comment-twin"
+expect = "no finding"

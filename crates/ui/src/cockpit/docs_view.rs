@@ -20,6 +20,20 @@ enum DocsTab {
 pub(super) fn DocsView() -> Element {
     let mut tab = use_signal(|| DocsTab::UserGuide);
 
+    // A link button elsewhere (the delivery notice, #785) asks for a section: show the User Guide
+    // and scroll to the heading, once.
+    use_effect(move || {
+        if let Some(heading) = *crate::delivery_notice::DOCS_SECTION.read() {
+            tab.set(DocsTab::UserGuide);
+            let js = format!(
+                "setTimeout(function() {{ var hs = document.querySelectorAll('.docs-body h1, .docs-body h2, .docs-body h3'); \
+                 for (var i = 0; i < hs.length; i++) {{ if (hs[i].textContent.trim().indexOf({heading:?}) === 0) {{ hs[i].scrollIntoView(); break; }} }} }}, 50);"
+            );
+            let _ = dioxus::document::eval(&js);
+            *crate::delivery_notice::DOCS_SECTION.write() = None;
+        }
+    });
+
     let content = match tab() {
         DocsTab::UserGuide => crate::md::md_to_html(DOCS_USER_GUIDE),
         DocsTab::Technical => crate::md::md_to_html(DOCS_TECHNICAL),

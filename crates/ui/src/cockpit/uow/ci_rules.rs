@@ -187,6 +187,7 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
                                     rsx! {
                                         button {
                                             class: "btn-run",
+                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_MECHANICAL,
                                             disabled: busy(),
                                             onclick: move |_| {
                                                 let r = repo_m.clone();
@@ -217,6 +218,7 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
                                     rsx! {
                                         button {
                                             class: "btn-run",
+                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_ARCHITECTURAL,
                                             disabled: busy(),
                                             onclick: move |_| {
                                                 let r = repo_a.clone();
@@ -247,6 +249,7 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
                                     rsx! {
                                         button {
                                             class: "btn-run",
+                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_VCS_METADATA,
                                             disabled: busy(),
                                             onclick: move |_| {
                                                 let r = repo_v.clone();

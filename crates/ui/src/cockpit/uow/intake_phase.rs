@@ -1,6 +1,7 @@
 //! `OversightMode` and the Intake phase view.
 
 use super::*;
+use crate::delivery_notice::Delivery;
 
 /// Oversight mode for phase components — controls where clarification dialogs
 /// and escalations are routed (per §8).
@@ -495,7 +496,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                         commenting.set(true);
                         spawn(async move {
                             match comment_on_work_item(&wid, &body).await {
-                                Some(_url) => {
+                                Delivery::Done(_url) => {
                                     comment_body.set(String::new());
                                     crate::toast::push_toast(
                                         toasts,
@@ -505,7 +506,14 @@ pub(in crate::cockpit) fn IntakePhaseView(
                                     // BUG A: re-fetch so the new comment shows immediately.
                                     comments_refresh += 1;
                                 }
-                                None => {
+                                Delivery::Refused(notice) => {
+                                    crate::toast::push_toast(
+                                        toasts,
+                                        crate::toast::ToastKind::Warning,
+                                        notice,
+                                    );
+                                }
+                                Delivery::Failed => {
                                     crate::toast::push_toast(
                                         toasts,
                                         crate::toast::ToastKind::Warning,

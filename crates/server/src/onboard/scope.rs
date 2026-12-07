@@ -392,9 +392,37 @@ struct WalkChecks {
     not_inspected: Vec<String>,
     /// The same kind of file the engine still opens for declared runtime and package versions.
     not_inspected_versions_only: Vec<String>,
+    /// Smart contract files (#855), as `repo/path` in pattern form.
+    smart_contract: Vec<String>,
+    /// Files of a type nothing reads or lists (#855), as `repo/path` in pattern form.
+    unrecognized: Vec<String>,
     unmatched: Vec<String>,
     warned: Vec<(String, String)>,
     unchecked: Vec<(String, String)>,
+}
+
+/// The pre-start rows of #855 for smart contract files and files of a type nothing reads or lists
+/// (both as given, in pattern form): the smart contract row, then one row per type, most files
+/// first. The command line's warning and the app's pre-start check word them the same.
+pub(crate) fn not_read_rows(
+    smart_contract: &[String],
+    unrecognized: &[String],
+) -> Vec<camerata_ui_core::readiness::NotReadRow> {
+    let mut rows: Vec<camerata_ui_core::readiness::NotReadRow> =
+        camerata_ui_core::readiness::smart_contract_row(smart_contract.to_vec())
+            .into_iter()
+            .collect();
+    for (extension, files) in super::files::type_tally(unrecognized) {
+        rows.push(camerata_ui_core::readiness::NotReadRow {
+            line: super::files::unrecognized_type_line(&extension, files),
+            paths: unrecognized
+                .iter()
+                .filter(|p| super::files::type_key(p) == extension)
+                .cloned()
+                .collect(),
+        });
+    }
+    rows
 }
 
 /// One walk of every source: the files over the read limit not excluded by agreement (as
@@ -410,6 +438,8 @@ async fn walk_checks(sources: &[(String, std::path::PathBuf)], scope: &ScanScope
     let mut generated_lines = 0usize;
     let mut not_inspected: Vec<String> = Vec::new();
     let mut not_inspected_versions_only: Vec<String> = Vec::new();
+    let mut smart_contract: Vec<String> = Vec::new();
+    let mut unrecognized: Vec<String> = Vec::new();
     let mut read_ok: Vec<String> = Vec::new();
     let mut matched = vec![false; scope.patterns().len()];
     for (spec, dir) in sources {
@@ -437,8 +467,16 @@ async fn walk_checks(sources: &[(String, std::path::PathBuf)], scope: &ScanScope
                 .map(|path| pattern_form(&repos, spec, path)),
         );
         generated_lines += lines;
-        let (plain, versions_only) = super::files::split_not_inspected(&extracted.not_inspected);
+        let (plain, versions_only, smart) =
+            super::files::split_not_inspected(&extracted.not_inspected);
         not_inspected.extend(plain.iter().map(|path| pattern_form(&repos, spec, path)));
+        smart_contract.extend(smart.iter().map(|path| pattern_form(&repos, spec, path)));
+        unrecognized.extend(
+            extracted
+                .unrecognized
+                .iter()
+                .map(|path| pattern_form(&repos, spec, path)),
+        );
         not_inspected_versions_only.extend(
             versions_only
                 .iter()
@@ -479,6 +517,8 @@ async fn walk_checks(sources: &[(String, std::path::PathBuf)], scope: &ScanScope
         generated_lines,
         not_inspected,
         not_inspected_versions_only,
+        smart_contract,
+        unrecognized,
         unmatched: checks.unmatched,
         warned: checks.warned,
         unchecked: checks.unchecked,
@@ -584,6 +624,13 @@ fn file_warnings(w: &WalkChecks, floor_on: bool) -> Vec<String> {
             camerata_ui_core::readiness::not_inspected_paths_line(&w.not_inspected_versions_only)
         ));
     }
+    // #855: smart contract code, then each type nothing reads or lists, in the words of the app's
+    // pre-start rows. Never opened, so neither read, billed nor searched.
+    out.extend(
+        not_read_rows(&w.smart_contract, &w.unrecognized)
+            .iter()
+            .map(camerata_ui_core::readiness::not_read_row_warning),
+    );
     let mut part = |list: &[String], qualifier: &str, tail_one: &str, tail_each: &str| {
         if list.is_empty() {
             return;

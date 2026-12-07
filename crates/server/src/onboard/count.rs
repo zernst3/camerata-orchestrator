@@ -104,8 +104,9 @@ pub struct RepoCount {
     /// Every file the inspection does NOT read, grouped by why, so a quote is set from the
     /// billable total above and the reader sees what was left out. Reasons, in this order:
     /// excluded by agreement (the project's exclusion list), over the read limit, beyond the
-    /// file limit, not UTF-8 text, a long line, generated, a file type not inspected yet. Files
-    /// of a type not inspected yet are never in the billed total. A file over the read limit
+    /// file limit, not UTF-8 text, a long line, generated, a file type not inspected yet, smart
+    /// contract code (outside this inspection) and, last, a file type not recognized (#855).
+    /// Files of these last three are never in the billed total. A file over the read limit
     /// appears here only when the count runs before the file is excluded; the inspection itself starts with a warning. Empty when every admitted file is read.
     pub not_read: Vec<NotReadGroup>,
     /// Patterns of Excluded by agreement that matched no file in this repo. `camerata count`
@@ -119,8 +120,13 @@ pub struct RepoCount {
     pub never_read_patterns: Vec<String>,
     /// Operator only: the files that are neither read, listed as not read, noise nor excluded,
     /// counted by type (".png", "Gemfile"), most files first. A type nothing claims shows here on
-    /// the first count of a repo instead of staying silent. Never part of client text.
+    /// the first count of a repo instead of staying silent. The tally is never part of client
+    /// text; the same files are in `not_read` as "File type not recognized" (#855).
     pub unclassified_types: Vec<UnclassifiedType>,
+    /// One line per detected language or framework with no rule group of its own (#855), as
+    /// Coverage states it ("Kotlin: read under the general rules only; no rules written for
+    /// Kotlin yet."). Empty when every detected stack has a rule group.
+    pub general_rules_only: Vec<String>,
 }
 
 /// One type of file nothing claims, with how many files of it the walk met.
@@ -188,6 +194,15 @@ pub fn count_repo(root: &Path, scope: &RepoScope) -> anyhow::Result<RepoCount> {
 
     let excluded_noise_lines = excluded_noise_lines(root, &extracted.excluded_noise_paths);
     let not_read = not_read_groups(&extracted);
+    // The stack as the inspection detects it, with the dependency files opened for detection
+    // alone (#370), so a `go.mod` naming go-ethereum is seen here as in a run.
+    let ai_manifests = super::files::read_for_ai_detection(root, &extracted.ai_detection_only);
+    let stack = super::propose::detect_stack_with_ai_manifests(
+        scope.spec(),
+        &extracted.files,
+        &ai_manifests,
+    );
+    let general_rules_only = super::propose::general_rules_only_lines(&stack);
 
     Ok(RepoCount {
         languages,
@@ -210,6 +225,7 @@ pub fn count_repo(root: &Path, scope: &RepoScope) -> anyhow::Result<RepoCount> {
                 files: *files,
             })
             .collect(),
+        general_rules_only,
         unmatched_patterns: scope
             .patterns()
             .iter()
@@ -252,7 +268,8 @@ pub fn count_repo(root: &Path, scope: &RepoScope) -> anyhow::Result<RepoCount> {
 /// The files the walk named but did not read, grouped by reason in the order Coverage uses.
 fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup> {
     use crate::scan_ledger::SkipReason;
-    let (plain, versions) = super::files::split_not_inspected(&extracted.not_inspected);
+    let (plain, versions, smart_contract) =
+        super::files::split_not_inspected(&extracted.not_inspected);
     [
         (
             SkipReason::ExcludedByAgreement,
@@ -265,8 +282,10 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
         (SkipReason::Generated, &extracted.generated),
         (SkipReason::NotInspectedType, &plain),
         (SkipReason::NotInspectedVersionsOnly, &versions),
+        (SkipReason::SmartContract, &smart_contract),
         (SkipReason::Symlink, &extracted.symlinks),
         (SkipReason::NameNotText, &extracted.names_not_text),
+        (SkipReason::UnrecognizedType, &extracted.unrecognized),
     ]
     .into_iter()
     .filter(|(_, paths)| !paths.is_empty())
@@ -347,9 +366,12 @@ impl RepoCount {
         for p in &self.not_for_this_repo {
             out.push_str(&format!("not for this repo: {p}\n"));
         }
+        // The listed types (#338), smart contract code and the types nothing reads (#855).
         let not_inspected = [
             crate::onboard::files::not_inspected_label(),
             crate::onboard::files::not_inspected_versions_label(),
+            crate::onboard::files::smart_contract_label(),
+            crate::onboard::files::unrecognized_type_label(),
         ];
         for group in &self.not_read {
             let noun = if group.files.len() == 1 {
@@ -389,6 +411,9 @@ impl RepoCount {
                     None => out.push_str(&format!("  {}\n", f.path)),
                 }
             }
+        }
+        for line in &self.general_rules_only {
+            out.push_str(&format!("rules: {line}\n"));
         }
         out
     }

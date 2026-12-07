@@ -102,7 +102,14 @@ fn the_pdf_data_carries_the_coverage_gaps() {
         None,
         &empty_opts(),
     );
-    assert_eq!(json.coverage_gaps, coverage_gaps(&report));
+    // The export adds the Rules applied line (#855), which needs the corpus: none here.
+    assert_eq!(
+        json.coverage_gaps,
+        CoverageGapsJson {
+            rules_applied: crate::report_export::coverage_gaps::rules_applied(&report, None),
+            ..coverage_gaps(&report)
+        }
+    );
     let data = render_data_json(&json).expect("renders");
     assert!(data.contains("data/huge.json"), "{data}");
     assert!(data.contains("12 files not reviewed by the AI pass"));
@@ -365,6 +372,8 @@ fn report_from_walk_with(
             name_not_text: extracted.names_not_text,
             sizes: &extracted.skipped_sizes,
             file_cap: extracted.file_cap,
+            unrecognized: Vec::new(),
+            unrecognized_types: Vec::new(),
         },
     );
     let totals = list.totals();
@@ -432,6 +441,8 @@ fn a_generated_file_is_named_in_coverage_as_scanned_for_secrets_only_and_not_bil
             name_not_text: extracted.names_not_text,
             sizes: &extracted.skipped_sizes,
             file_cap: extracted.file_cap,
+            unrecognized: Vec::new(),
+            unrecognized_types: Vec::new(),
         },
     );
     // The floor searched the one generated file, as the scan records it.
@@ -484,6 +495,8 @@ fn a_generated_file_that_was_not_searched_is_worded_as_not_searched() {
             name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: 20_000,
+            unrecognized: Vec::new(),
+            unrecognized_types: Vec::new(),
         },
     );
     let totals = list.totals();
@@ -1008,6 +1021,8 @@ fn a_never_read_pattern_is_counted_once_and_is_not_a_file() {
                 name_not_text: Vec::new(),
                 sizes: &sizes,
                 file_cap: 20_000,
+                unrecognized: Vec::new(),
+                unrecognized_types: Vec::new(),
             },
         );
     }
@@ -1090,6 +1105,8 @@ fn a_type_not_inspected_yet_mixes_with_another_reason_and_is_stated_as_not_bille
             name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: 20_000,
+            unrecognized: Vec::new(),
+            unrecognized_types: Vec::new(),
         },
     );
     let totals = list.totals();
