@@ -4361,7 +4361,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin or hold no rule are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
+| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
@@ -4383,6 +4383,19 @@ tool claim part of finding content, decision records behind merged rows (8), con
 the rest of the manifest check, provenance (with the rule that an internal README carries the
 provenance lines), unsynced reviewer changes (16), one fix per row, internal notes kept out and
 operator paths kept out.
+
+**A rule corpus that did not load in full (#628).** Before anything is built,
+`build_product_package` refuses an inspection whose rule corpus did not load in full when it started:
+a rule file that did not parse, or a corpus folder that is missing, empty or cannot be walked
+(`rule_snapshot::refuse_unloaded_rules`,
+read from the failures the scan recorded on its report). The rules such an inspection ran with are
+short of the rules that did not load, so a row one of them would raise to critical at export would
+ship as an ordinary row and could be covered by a group decision. The refusal is a
+`SnapshotRefusal` with the reason `rules_not_loaded`; the app returns it as the 422 `{ ok: false,
+gate: "rule_snapshot", reason, message }` every rule snapshot refusal uses and `camerata inspect`
+fails with the same message. The message names each file (or the corpus folder) by its path,
+never client data. The fix is the corpus and a new inspection: the rules that did not load never
+ran. An internal export is refused the same way. Section 14 has the read side.
 
 **The headless export.** `camerata inspect` has no reviewer, so its package carries no decisions
 (`json/decisions.json` holds none). A client export with any critical, unsure, unverified, restored,
@@ -10224,7 +10237,31 @@ default, is fine) and recompute to the run's pinned digest. The export fails clo
 snapshot, a digest mismatch or a parse error refuses it with `{ ok: false, gate: "rule_snapshot",
 reason, message }`, and a missing one names the backfill command (`camerata run snapshot-rules
 --run <id> --from <rule library folder>`). There is no fallback to "AI-advisory, model-inferred"
-citations any more. A review screen without a verified snapshot shows no rule data. An internal
+citations any more.
+
+*A corpus that did not load in full (#628).* An inspection loads its corpus leniently
+(`load_corpus_for_scan`): a rule file that does not parse is left out and recorded on the report
+(`record_corpus_load_failures`: the ledger, the integrity gate, one coverage note per file), and a
+missing corpus folder is recorded the same way, as one failure naming the folder under the
+`RULE-CORPUS` sentinel. So is a folder that exists but holds no `.toml` file (a corpus path set to
+the wrong folder) and a folder whose walk fails (the path names a file, even one whose name ends
+in `.toml`). The snapshot is the corpus that loaded, so it verifies, yet it lacks the
+rules that did not load. `rules_for_run` therefore asks the inspection's report first
+(`InspectionStore::refuse_unloaded_rules_for_run`, which reads `unloaded_rule_files`) and refuses
+with the reason `rules_not_loaded`, naming each file by its path: the export routes refuse with
+the 422 above (the PDF, the package and the triage log alike), the export-gate panel shows it as
+`corpus_problem` and the decision routes refuse with the 503 `corpus_unavailable`, recording
+nothing. The panel and the decision routes carry the refusal's own words (the decision routes add
+"Nothing was recorded."), never the "could not be read" wrapper or the "Restore the rules ... or
+decide the rows one at a time" tail the other snapshot problems get: the rules are intact but
+short, so there is nothing to restore, and deciding rows one at a time cannot make the inspection
+exportable (`CorpusProblem` in `routes/review_routes.rs`). The release gate's assembly makes the same
+check (section 6c), so `camerata inspect` and a recheck refuse too; `camerata inspect` asks the
+report before it reads the snapshot, so a run with no corpus folder names the folder rather than
+saying it loaded no rule library. The inspection itself still runs on the rules that loaded: an
+engine run is not stopped at its start (the agent finder is, `refuse_unloadable_rules`), so its
+ledger and integrity gate say what did not run, and its export waits for a new inspection on a
+fixed corpus. Whether an engine run should stop at its start too is #816. A review screen without a verified snapshot shows no rule data. An internal
 `camerata inspect` whose run folder could not be created goes on and keeps its sealed report beside
 its ledger (#561); it keeps its snapshot there too (`<state>/rules/sha256-<hex>.json`, written from
 the rules it loaded, `snapshot_beside_ledger`) and its export reads that back with the same verified

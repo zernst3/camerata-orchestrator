@@ -4540,6 +4540,11 @@ async fn gated_release(
             if let Some(incomplete) = e.downcast_ref::<crate::report_export::RunIncomplete>() {
                 return Err(run_incomplete_response(incomplete));
             }
+            if let Some(refusal) =
+                e.downcast_ref::<crate::run_store::rule_snapshot::SnapshotRefusal>()
+            {
+                return Err(crate::export_rules::refusal_response(refusal));
+            }
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "ok": false, "message": e.to_string() })),
