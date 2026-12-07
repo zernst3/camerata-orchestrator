@@ -663,8 +663,9 @@ pub(crate) fn mapped_framework_labels() -> Vec<&'static str> {
 }
 
 /// The corpus domains ONE repo's stack maps to. Used to bind each rule to only the
-/// repos whose domain it applies to (minimum domains per repo).
-pub(crate) fn domains_for_stack(s: &RepoStack) -> Vec<String> {
+/// repos whose domain it applies to (minimum domains per repo). Public so a test outside the
+/// crate selects rules for a stack the way the scan does (#858).
+pub fn domains_for_stack(s: &RepoStack) -> Vec<String> {
     let mut domains: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
     for lang in &s.languages {
         match LANGUAGE_DOMAINS.iter().find(|(l, _)| *l == lang.as_str()) {
@@ -798,6 +799,15 @@ pub async fn propose_corpus_rules(repo_domains: &[(String, Vec<String>)]) -> Vec
     }
     let (set, errs) = camerata_rules::load_corpus_lenient(&path).await;
     crate::log_corpus_load_errors("rule proposal", &errs);
+    propose_rules_from_library(&set, repo_domains)
+}
+
+/// [`propose_corpus_rules`] over a rule library already loaded: every rule of `set`, each with
+/// its own title, options and default option, bound and recommended as described there.
+pub fn propose_rules_from_library(
+    set: &camerata_rules::RuleSet,
+    repo_domains: &[(String, Vec<String>)],
+) -> Vec<ProposedRule> {
     // The union of all repos' domains selects the candidate rules from the corpus.
     let mut all_domains = std::collections::BTreeSet::new();
     for (_, ds) in repo_domains {
