@@ -393,3 +393,82 @@ fn a_redacted_form_names_no_credential_or_wallet_word_so_nothing_after_it_rematc
         }
     }
 }
+
+// ── mutation kills (docs/MUTATION_TESTING.md, camerata-secrets key material) ──────────────────
+
+#[test]
+fn floor_boundary_steps_back_to_the_start_of_a_multibyte_char() {
+    let text = "ab\u{e9}cd"; // `é` is bytes 2 and 3
+    assert_eq!(crate::key_material::floor_boundary(text, 3), 2);
+    assert_eq!(crate::key_material::floor_boundary(text, 4), 4);
+    assert_eq!(crate::key_material::floor_boundary(text, 99), text.len());
+}
+
+#[test]
+fn a_public_name_split_by_underscore_or_case_vetoes_even_beside_wallet_vocabulary() {
+    for name in [
+        "tx_hash",
+        "TXHash",
+        "blockHash",
+        "SIGNER_PUBLIC",
+        "v2Hash",
+        "tx$hash",
+    ] {
+        let text = format!(
+            "const signer = makeSigner();\nconst {name} = \"0x{}\";",
+            hex64(70)
+        );
+        assert!(kinds(&text).is_empty(), "{name} names a public value");
+    }
+}
+
+#[test]
+fn a_key_on_the_second_line_of_a_text_that_opens_with_a_newline_is_found() {
+    let key = wallet_hex_key(71);
+    found_once(
+        &format!("\nconst wallet = \"{key}\";"),
+        SecretShape::WalletPrivateKeyHex,
+        &key,
+    );
+}
+
+#[test]
+fn the_after_window_stops_at_the_line_end_and_at_80_bytes() {
+    let next_line = format!("const x = \"0x{}\";\n// wallet\n", hex64(72));
+    assert!(kinds(&next_line).is_empty(), "vocabulary on the next line");
+    let far = format!(
+        "const x = \"0x{}\"; // {} wallet",
+        hex64(73),
+        "y".repeat(90)
+    );
+    assert!(kinds(&far).is_empty(), "vocabulary past 80 bytes");
+    let near = format!("const x = \"0x{}\"; // wallet", hex64(74));
+    assert_eq!(kinds(&near), vec![SecretShape::WalletPrivateKeyHex]);
+}
+
+#[test]
+fn a_keystore_is_bounded_by_its_crypto_object() {
+    let ct = hex64(75);
+    // `kdf` outside the closed `crypto` object: not this keystore's.
+    let outside = format!("{{\"crypto\":{{\"ciphertext\":\"{ct}\"}},\"kdf\":\"scrypt\"}}");
+    assert!(kinds(&outside).is_empty(), "kdf after the object closed");
+    // Compact, `kdf` the last member right before the closing brace.
+    let compact = format!("{{\"crypto\":{{\"ciphertext\":\"{ct}\",\"kdf\":\"scrypt\"}}}}");
+    found_once(&compact, SecretShape::EncryptedKeystore, &ct);
+    let m = detect_secrets(&compact).remove(0);
+    assert_eq!(m.start, compact.find("\"crypto\"").unwrap());
+    assert_eq!(
+        m.end,
+        compact.find("\"scrypt\"").unwrap() + "\"scrypt\"".len(),
+        "the span ends after the kdf"
+    );
+    // An object that never closes is read for 4096 bytes and no further.
+    let filler = " ".repeat(5000);
+    let unclosed = format!("{{\"crypto\":{{\"ciphertext\":\"{ct}\",{filler}\"kdf\":\"scrypt\"");
+    assert!(kinds(&unclosed).is_empty(), "kdf past the window");
+    let within = format!(
+        "{{\"crypto\":{{\"ciphertext\":\"{ct}\",{}\"kdf\":\"scrypt\"",
+        " ".repeat(3000)
+    );
+    assert_eq!(kinds(&within), vec![SecretShape::EncryptedKeystore]);
+}

@@ -120,7 +120,7 @@ cached!(
 );
 
 /// The largest index `<= index` that is a char boundary of `text`.
-fn floor_boundary(text: &str, index: usize) -> usize {
+pub(crate) fn floor_boundary(text: &str, index: usize) -> usize {
     let mut index = index.min(text.len());
     while !text.is_char_boundary(index) {
         index -= 1;
