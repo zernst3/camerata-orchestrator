@@ -1509,6 +1509,7 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     };
     let before = lane_top(&stack);
 
+    let reads = stack.requests().len();
     stack.click(".tree-undo-dock .pane-undo-btn", "Undo");
     stack.wait_for(
         "the dock to read Undone.",
@@ -1527,6 +1528,9 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    // The revoke's reload of the queue has landed and nothing is in flight: only now is the lane
+    // measured, so a slow reload cannot hide a late move.
+    stack.settle(reads, &["/review/queue"]);
     assert!(
         stack.text(".tree-undo-dock").contains("Undone."),
         "{}",

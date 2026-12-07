@@ -1287,7 +1287,8 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   are left as they are").
 
 If nothing is left to write, the prompt says "Nothing to write: every site here is held, an outlier
-you did not tick, already recorded or kept its own decision." After a batch the Undo bar works for five seconds, then stays, greyed.
+you did not tick, already recorded or kept its own decision." After a batch the Undo bar works for five
+seconds, then stays, greyed.
 
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.

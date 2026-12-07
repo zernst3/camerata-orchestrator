@@ -1,23 +1,32 @@
-//! The one clock the undo windows read (#779).
+//! The clock the review lanes' three undo bars read (#779).
 //!
-//! Every undo bar (the detail's, the Tree dock, the Escalations dock) arms and counts down on
-//! milliseconds from [`now_ms`]. In production that is the real time since the pane started, so
-//! the window is the real five seconds. The click-through harness sets `CAMERATA_UNDO_CLOCK_FILE`
-//! to a file it owns; then the clock reads its milliseconds from that file instead (a missing or
-//! unreadable file falls back to the real clock), so a test holds a window open by leaving the file alone and closes
-//! it by writing a value past the window, and nothing depends on how fast the machine is.
+//! The detail's bar, the Tree dock and the Escalations dock arm and count down on milliseconds
+//! from [`now_ms`]. In the product that is the real time since the pane started: the window is the
+//! real five seconds. The click-through build (feature `liveview-review`) can read a manual clock
+//! instead: when `CAMERATA_UNDO_CLOCK_FILE` names a file, `now_ms` reads its milliseconds from
+//! it (a missing or unreadable file falls back to the real clock), so a test holds a window open
+//! by leaving the file alone and closes it by writing a value past the window, and nothing
+//! depends on how fast the machine is. Without that feature the manual clock is not compiled in:
+//! the shipped binary never reads the variable. (The scan findings table's undo keeps its own
+//! clock.)
 
 use std::{
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::Instant,
 };
 
 /// Where the manual clock lives, when a harness asked for one.
+#[cfg(feature = "liveview-review")]
 fn manual_clock() -> Option<&'static PathBuf> {
-    static FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    static FILE: std::sync::OnceLock<Option<PathBuf>> = OnceLock::new();
     FILE.get_or_init(|| std::env::var_os("CAMERATA_UNDO_CLOCK_FILE").map(PathBuf::from))
         .as_ref()
+}
+
+/// The shipped build has no manual clock: the variable is never read.
+#[cfg(not(feature = "liveview-review"))]
+fn manual_clock() -> Option<&'static PathBuf> {
+    None
 }
 
 /// The undo clock's reading in milliseconds; `epoch` is when the pane started.
@@ -34,6 +43,7 @@ fn real_ms(epoch: Instant) -> u64 {
 
 /// What the manual clock's file says; `None` for a missing, unreadable or garbled file, so the
 /// real clock runs instead and the env variable can never freeze a window by accident.
+#[cfg_attr(not(feature = "liveview-review"), allow(dead_code))]
 fn read_manual(file: &Path) -> Option<u64> {
     std::fs::read_to_string(file).ok()?.trim().parse().ok()
 }
