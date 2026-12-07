@@ -10304,7 +10304,25 @@ longer held is Interrupted, at once, not after a timeout. A resume takes such a 
 lock refuses a second worker, in another process or in the same one, and two takers cannot both
 win because the lock is one system call. The file's content (process id, heartbeat every 5
 seconds) is for the operator, and the fallback when the lock cannot be probed: then a process
-that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted. Batches: an
+that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted.
+
+*Lock order (#644).* Every place that changes a saved run (`RunStore::open`, `open_for_resume`,
+`open_for_rerun`, the recheck, `record_release_from_app` and the cleanup) takes the lock first
+and only then reads `run.json`, and its checks are made on that record: a record read before the
+lock could be one another worker was about to replace, and the first save would put it back over
+that worker's write. The recheck, whose checks run before it opens the run, is refused when the
+record it opens is not the one it checked. Letting a lock go empties `lock.json` while the lock
+is still held and then releases it; letting go never removes the file. An empty file that nobody
+holds reads as nothing working on the run, and a file with content that nobody holds is a holder
+that died (stale, taken over as before). Removing the file in either order would let a second taker lock a new file at
+the same path while the first still held the old one. The file goes only with the deletes of a
+whole run: the cleanup, under the lock; a project delete or a checkout purge, which delete the run
+folders they cover without taking the lock (#815). The cleanup deletes a run under its lock,
+`run.json` first, so nothing can open the run between the decision and the delete. It rules a run
+out on the listed record without its lock and locks only a run the listing allows, deciding again on
+the record read under the lock; a resume of that run in the instant the lock is held is refused as
+busy and goes ahead when asked again. A run whose folder is deleted between the look for its record
+and the lock is no saved run, the same answer as a run that was never there. Batches: an
 already submitted batch is polled and fetched, never submitted again. A batch whose results
 expired, or that the provider no longer has, before they were fetched is recorded as gone on its
 batch file (`BatchFile::gone`; also a batch whose last poll ended with nothing succeeded or errored
