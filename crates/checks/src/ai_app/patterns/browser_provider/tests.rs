@@ -216,6 +216,87 @@ fn every_public_prefix_that_rule_lists_is_pointed_to() {
     }
 }
 
+/// Only the key is read for the pointer: a public variable in another option (a proxy URL) is
+/// not the key, so it gets no pointer. The shorthand `{ apiKey }` is the key.
+#[test]
+fn only_the_api_key_option_decides_the_pointer() {
+    let other_option = "\"use client\";\n\
+const acmeKey = \"acme-demo-key\";\n\
+export const client = new OpenAI({ apiKey: acmeKey, baseURL: process.env.NEXT_PUBLIC_ACME_PROXY_URL, dangerouslyAllowBrowser: true });\n";
+    let v = one("web/src/components/ChatBox.tsx", other_option);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(
+        !v[0].message.contains(RULE_PUBLIC_ENV_PREFIX),
+        "{}",
+        v[0].message
+    );
+    let bound_url = "\"use client\";\n\
+const proxy = process.env.VITE_ACME_PROXY_URL;\n\
+export const client = new OpenAI({ apiKey: acmeKey, baseURL: proxy, dangerouslyAllowBrowser: true });\n";
+    let v = one("web/src/components/ChatBox.tsx", bound_url);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(
+        !v[0].message.contains(RULE_PUBLIC_ENV_PREFIX),
+        "{}",
+        v[0].message
+    );
+    for key in [
+        "const apiKey = process.env.NEXT_PUBLIC_ACME_KEY;\nexport const client = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });\n",
+        "export const client = new OpenAI({ \"apiKey\": import.meta.env.VITE_ACME_KEY, dangerouslyAllowBrowser: true });\n",
+        "export const client = new OpenAI({\n  apiKey:\n    process.env.REACT_APP_ACME_KEY,\n  dangerouslyAllowBrowser: true,\n});\n",
+    ] {
+        let v = one("web/src/components/ChatBox.tsx", key);
+        assert_eq!(v.len(), 1, "{key}: {v:?}");
+        assert!(v[0].message.contains(RULE_PUBLIC_ENV_PREFIX), "{key}: {}", v[0].message);
+    }
+}
+
+/// The key's value is read whole and no further: brackets and commas inside it belong to it,
+/// and it ends where its object does.
+#[test]
+fn the_key_value_is_read_to_its_own_end() {
+    for key in [
+        "pick(other, process.env.NEXT_PUBLIC_ACME_KEY)",
+        "keys(cfg).find(Boolean) ?? process.env.NEXT_PUBLIC_ACME_KEY",
+    ] {
+        let src = format!(
+            "export const c = new OpenAI({{ dangerouslyAllowBrowser: true, apiKey: {key} }});\n"
+        );
+        let v = one("web/src/components/ChatBox.tsx", &src);
+        assert_eq!(v.len(), 1, "{key}: {v:?}");
+        assert!(
+            v[0].message.contains(RULE_PUBLIC_ENV_PREFIX),
+            "{key}: {}",
+            v[0].message
+        );
+    }
+    let after =
+        "export const c = new OpenAI({ dangerouslyAllowBrowser: true, apiKey: load(acmeKey) });\n\
+const proxy = process.env.NEXT_PUBLIC_ACME_PROXY_URL;\n";
+    let v = one("web/src/components/ChatBox.tsx", after);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(
+        !v[0].message.contains(RULE_PUBLIC_ENV_PREFIX),
+        "{}",
+        v[0].message
+    );
+}
+
+/// A constructor cut off before its closing parenthesis still follows the binding it names.
+#[test]
+fn a_constructor_left_open_still_follows_its_key_binding() {
+    let src = "\"use client\";\n\
+const keyConfig = { apiKey: process.env.VITE_ACME_OPENAI_KEY };\n\
+export const client = new OpenAI(Object.assign({ dangerouslyAllowBrowser: true }, keyConfig\n";
+    let v = one("web/src/components/ChatBox.tsx", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(
+        v[0].message.contains(RULE_PUBLIC_ENV_PREFIX),
+        "{}",
+        v[0].message
+    );
+}
+
 #[test]
 fn a_plain_key_gets_no_pointer() {
     let v = one("web/src/components/ChatBox.tsx", CLIENT_FLAG);
@@ -348,6 +429,52 @@ export const ask = (t: string) => fetch(\"/api/chat\", {\n\
     assert!(v.is_empty(), "{v:?}");
 }
 
+/// The host is read from where the request goes: the first argument, or a `url` or `baseURL`
+/// option. A provider URL in the body of a call to the app's own endpoint is data, not the
+/// destination.
+#[test]
+fn a_provider_url_in_the_body_of_a_call_to_the_apps_own_endpoint_is_not_caught() {
+    let src = "\"use client\";\n\
+export const ask = (t: string) => fetch(\"/api/chat\", {\n\
+  method: \"POST\",\n\
+  headers: { Authorization: `Bearer ${sessionToken}` },\n\
+  body: JSON.stringify({ upstream: \"https://api.openai.com/v1/chat/completions\", t }),\n\
+});\n";
+    assert!(one("web/src/components/ChatPanel.tsx", src).is_empty());
+    let bound = "\"use client\";\n\
+const payload = { upstream: \"https://api.openai.com/v1/chat/completions\" };\n\
+export const ask = () => axios.post(\"/api/chat\", payload, { headers: { Authorization: k } });\n";
+    assert!(one("web/src/components/ChatPanel.tsx", bound).is_empty());
+    let config = "\"use client\";\n\
+const request = { url: \"/api/chat\", data: { upstream: \"https://api.openai.com/v1\" }, headers: { Authorization: k } };\n\
+export const ask = () => axios(request);\n";
+    assert!(one("web/src/components/ChatPanel.tsx", config).is_empty());
+    let inline = "\"use client\";\n\
+export const ask = () => axios({ url: \"/api/chat\", data: { upstream: \"https://api.openai.com/v1\" }, headers: { Authorization: k } });\n";
+    assert!(one("web/src/components/ChatPanel.tsx", inline).is_empty());
+}
+
+/// The twin: the same destination named by a `url` option, or by a bound config object's
+/// `url`, is still the host.
+#[test]
+fn a_model_host_in_a_url_option_is_caught() {
+    let src = "\"use client\";\n\
+const request = {\n\
+  url: \"https://api.openai.com/v1/chat/completions\",\n\
+  headers: { Authorization: k },\n\
+};\n\
+export const ask = () => axios(request);\n";
+    let v = one("web/src/components/A.tsx", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].line, 3);
+    let bound_host = "\"use client\";\n\
+const ACME_BASE = \"https://api.groq.com/openai/v1\";\n\
+export const api = axios.create({ baseURL: ACME_BASE, headers: { Authorization: k } });\n";
+    let v = one("web/src/components/A.tsx", bound_host);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].line, 2);
+}
+
 #[test]
 fn a_host_that_only_appears_in_a_comment_inside_the_call_is_not_caught() {
     let src = "\"use client\";\n\
@@ -423,11 +550,10 @@ fn a_file_the_highlighter_cannot_read_is_one_not_assessed_row() {
         assert_eq!(v.len(), 1, "{path}: {v:?}");
         assert_eq!(v[0].grade, ViolationGrade::NotAssessed, "{path}");
         assert_eq!(v[0].line, 1, "{path}");
-        assert!(
-            v[0].message.contains("could not be read"),
-            "{}",
-            v[0].message
-        );
+        // Every refusal the highlighter has is named, not only the one that applied here.
+        for named in ["could not be read", "time", "line length", "nesting"] {
+            assert!(v[0].message.contains(named), "{named}: {}", v[0].message);
+        }
     }
     // Server code is not this rule's to read, readable or not.
     assert!(one("web/app/api/chat/route.ts", &src).is_empty());
@@ -439,11 +565,45 @@ fn a_file_the_highlighter_cannot_read_is_one_not_assessed_row() {
 #[test]
 fn a_fetch_inside_a_pages_server_data_function_is_server_code() {
     // getServerSideProps, getStaticProps and getStaticPaths run only on the server and are
-    // removed from the client bundle.
-    for head in [
-        "export async function getServerSideProps(ctx) {\n",
-        "export const getStaticProps = async ({ params }) => {\n",
-        "export const getStaticPaths: GetStaticPaths = async () => {\n",
+    // removed from the client bundle. The typed shapes the Next.js docs show put a type's `{`
+    // before the body (a generic, `satisfies`, a return type); a session wrapper puts the body
+    // inside a call.
+    for (head, tail) in [
+        ("export async function getServerSideProps(ctx) {\n", "}\n"),
+        ("export const getStaticProps = async ({ params }) => {\n", "}\n"),
+        ("export const getStaticPaths: GetStaticPaths = async () => {\n", "}\n"),
+        (
+            "export const getServerSideProps: GetServerSideProps<{ repo: Repo }> = async () => {\n",
+            "}\n",
+        ),
+        (
+            "export const getServerSideProps: GetServerSideProps<{\n  repo: Repo;\n}> = async () => {\n",
+            "}\n",
+        ),
+        (
+            "export const getServerSideProps = (async () => {\n",
+            "}) satisfies GetServerSideProps<{ repo: Repo }>;\n",
+        ),
+        (
+            "export async function getStaticProps(): Promise<{ props: Props }> {\n",
+            "}\n",
+        ),
+        (
+            "export async function getStaticProps({ params }: { params: P }): Promise<{\n  props: Props;\n}> {\n",
+            "}\n",
+        ),
+        (
+            "export const getServerSideProps = withIronSessionSsr(async (ctx) => {\n",
+            "});\n",
+        ),
+        (
+            "export async function getStaticProps (ctx): Promise<{ props: Props } | { notFound: true }> {\n",
+            "}\n",
+        ),
+        (
+            "export async function getStaticProps <P extends Params> (ctx: Ctx<P>): Promise<\n  Result<P> & { revalidate: number }\n> {\n",
+            "}\n",
+        ),
     ] {
         let src = format!(
             "export default function Page() {{ return null; }}\n\
@@ -452,11 +612,64 @@ fn a_fetch_inside_a_pages_server_data_function_is_server_code() {
     headers: {{ Authorization: `Bearer ${{process.env.ACME_OPENAI_KEY}}` }},\n\
   }});\n\
   return {{ props: {{}} }};\n\
-}}\n"
+{tail}"
         );
         let v = one("web/pages/chat.tsx", &src);
         assert!(v.is_empty(), "{head}: {v:?}");
     }
+}
+
+/// The server range of a typed `const` ends with its statement: the page component after it is
+/// still browser code, and so is a page after a bare `let` that never gets a body.
+#[test]
+fn the_page_component_after_a_typed_server_data_function_is_still_caught() {
+    for head in [
+        "export const getServerSideProps: GetServerSideProps<{ repo: Repo }> = async () => {\n  return { props: {} };\n}\n",
+        "export async function getStaticProps(): Promise<{ props: Props }> {\n  return { props: {} };\n}\n",
+        "let getStaticProps\n",
+        // An overload signature has no body: the next function is not its body.
+        "export function getStaticProps(): Promise<Result>;\n",
+    ] {
+        let src = format!(
+            "{head}\
+export default function Page() {{\n\
+  const ask = () => fetch(\"https://api.openai.com/v1/chat/completions\", {{\n\
+    headers: {{ Authorization: acmeKey }},\n\
+  }});\n\
+  return null;\n\
+}}\n"
+        );
+        let v = one("web/pages/chat.tsx", &src);
+        assert_eq!(v.len(), 1, "{head}: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::Defect, "{head}");
+    }
+}
+
+/// A declaration the file ends in before any body is no server range, and reading it stops at
+/// the end of the file.
+#[test]
+fn a_server_data_function_cut_off_at_the_end_of_the_file_has_no_body() {
+    let src = "export default function Page() {\n\
+  const ask = () => fetch(\"https://api.openai.com/v1/chat/completions\", { headers: { Authorization: k } });\n\
+  return null;\n\
+}\n\
+export async function getStaticProps(): Promise<Props>";
+    let v = one("web/pages/chat.tsx", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].line, 2);
+}
+
+/// Only a file under `pages/` has server data functions: the same name elsewhere is an ordinary
+/// function, and a call in it is read by the file's runtime.
+#[test]
+fn a_server_data_function_name_outside_pages_is_not_server_code() {
+    let src = "\"use client\";\n\
+export async function getServerSideProps() {\n\
+  return fetch(\"https://api.openai.com/v1/chat/completions\", { headers: { Authorization: k } });\n\
+}\n";
+    let v = one("web/src/components/Ask.tsx", src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::Defect);
 }
 
 #[test]
@@ -617,5 +830,6 @@ fn the_finding_text_follows_the_client_text_rules() {
         assert!(!text.to_lowercase().contains("scan"), "{text}");
         assert!(text.contains("server endpoint"), "names the fix: {text}");
         assert!(text.contains("rotate"), "{text}");
+        assert!(text.contains("re-run the inspection"), "{text}");
     }
 }

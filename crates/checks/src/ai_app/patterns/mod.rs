@@ -7,8 +7,8 @@
 //! fill it (wave 3 on #369). A pattern checker answers a rule that the code settles on its own,
 //! today: a named switch in an SDK's options, a call shape, a keyword argument. It is an ordinary
 //! [`ArchChecker`], so the inspection runs it now, gated like every other checker by the rules
-//! the repo has selected (`ai-app` rules are offered only where stack detection found an AI
-//! library, #370).
+//! the repo has selected (`ai-app` rules are listed for every repo and recommended where stack
+//! detection found an AI library, #370).
 //!
 //! The building blocks here are also what the map's extractors need: which runtime a file runs
 //! in ([`runtime`], which answers with the map's own [`Runtime`](super::inventory::Runtime) and
@@ -27,8 +27,9 @@
 //! - **Code tokens only.** Read a file through [`code::CodeView`]: comments and string
 //!   literals are masked out of `code`, so a comment or a string that only mentions a switch is
 //!   never matched, and string literals are listed separately for the rules whose match target
-//!   is a literal (a provider host). A file the highlighter cannot read within its budget yields
-//!   no view and is not read (a false negative, stated in each rule's `qualifies`).
+//!   is a literal (a provider host). A file the highlighter cannot read within its limits
+//!   (time, line length and nesting depth) yields no view; the rule then says so with a
+//!   `NotAssessed` row instead of reading as clean, as the browser rule does.
 //! - **Test code is not read** ([`crate::extract::paths::is_test_path`]), and neither is
 //!   vendored or built code ([`skipped_path`]).
 //! - **A planted case per finding, and its twin,** in the keyed sample app
@@ -37,6 +38,14 @@
 //!   rule case to its key, so a new rule only adds its files.
 //! - **Literal values only.** A switch set from a variable the file does not settle is not
 //!   reported (the deterministic layer never guesses).
+//!
+//! # Before the Python rules (#372)
+//!
+//! Two helpers here are JavaScript-only today. `set_to_true` (the literal `true` after `:` or
+//! `=`) is private to [`browser_provider`], and [`skipped_path`] lists only JavaScript's
+//! vendored and built folders: it lacks `.venv/`, `venv/`, `site-packages/` and
+//! `__pycache__/`. #372 moves `set_to_true` into [`code`] with Python's `True` and adds those
+//! folders to [`skipped_path`], so each rule shares one helper instead of a copy.
 
 pub mod browser_provider;
 pub mod code;

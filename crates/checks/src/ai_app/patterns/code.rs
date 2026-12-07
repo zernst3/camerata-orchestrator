@@ -33,8 +33,8 @@ pub struct CodeView<'a> {
 
 impl<'a> CodeView<'a> {
     /// Read `content` as code tokens. `None` when the highlighter has no grammar for the path,
-    /// or could not read the file within its time budget: the caller then reads nothing (a
-    /// false negative, never a guess).
+    /// or could not read the file within its limits (time, line length and nesting depth): the
+    /// caller then reads nothing from it and never guesses.
     pub fn new(path: &'a str, content: &'a str) -> Option<Self> {
         let lang = highlight_lang_for_path(path)?;
         let highlighted = highlight(Some(lang), content);
@@ -173,27 +173,44 @@ impl<'a> CodeView<'a> {
             if !declared {
                 continue;
             }
-            let after = &self.code[at + name.len()..];
-            let Some(eq) = after.find(|c: char| !c.is_whitespace() && c != ':') else {
+            let Some(eq) = binding_equals(bytes, at + name.len()) else {
                 continue;
             };
-            // `const x: Type = ...`: skip a type annotation up to the `=`.
-            let eq = if after[eq..].starts_with('=') {
-                eq
-            } else {
-                match after.find('=') {
-                    Some(e) if !after[..e].contains(['\n', ';']) => e,
-                    _ => continue,
-                }
-            };
-            let start = at + name.len() + eq + 1;
-            if bytes.get(start) == Some(&b'=') {
-                continue; // `==` is a comparison, not a binding
-            }
+            let start = eq + 1;
             return Some(start..statement_end(bytes, start));
         }
         None
     }
+}
+
+/// The `=` of a binding whose name ends at `from`: right after the name, or after a type
+/// annotation (`: Type`). The annotation may hold brackets and span lines inside them
+/// (`GetServerSideProps<{\n  repo: Repo;\n}>`) and arrows (`() => void`); the `=` may open the
+/// next line. `None` when the name is not followed by `=` or `:`, when a `;` comes first, or a
+/// line end outside every bracket ends an annotation (no initializer), or for `==`.
+fn binding_equals(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut annotated = false;
+    let mut i = from;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'=' if bytes.get(i + 1) == Some(&b'>') => i += 1, // an arrow in a type
+            b'=' if depth == 0 => {
+                return (bytes.get(i + 1) != Some(&b'=')).then_some(i);
+            }
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b')' | b']' | b'}' | b'>' => depth = depth.checked_sub(1)?,
+            b':' => annotated = true,
+            b';' if depth == 0 => return None,
+            b'\n' if annotated && depth == 0 => return None,
+            b if b.is_ascii_whitespace() => {}
+            _ if !annotated => return None,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The end of the statement that starts at `start`: the first `;`, or the first line end with
@@ -335,6 +352,36 @@ mod tests {
         let src = "let token;\ntoken = \"a\";\n";
         let v = view("a.ts", src);
         assert_eq!(v.initializer_of("token"), None);
+        // No `;`: the next statement's `=` is not this binding's.
+        for src in [
+            "let token\nexport const a = 1;\n",
+            "let token: string\nother = 1;\n",
+            "let token: string; token = \"a\";\n",
+            "const token == other;\n",
+            "let token: string",
+        ] {
+            assert_eq!(view("a.ts", src).initializer_of("token"), None, "{src}");
+        }
+    }
+
+    /// A type annotation with brackets, lines inside them and arrows is skipped to its `=`.
+    #[test]
+    fn a_type_annotation_is_skipped_whole() {
+        for (src, value) in [
+            ("const p: P<{ a: B }> = load();\n", "load()"),
+            ("const p: P<{\n  a: B;\n}> = load();\n", "load()"),
+            ("const f: (x: number) => void = run;\n", "run"),
+            ("const m: Map<string, () => X> = new Map();\n", "new Map()"),
+            ("const g: <T = string>() => T = make;\n", "make"),
+        ] {
+            let v = view("a.ts", src);
+            let name = &src[6..7];
+            assert_eq!(
+                &src[v.initializer_of(name).unwrap()].trim(),
+                &value,
+                "{src}"
+            );
+        }
     }
 
     /// Where a statement ends, from just after its `=`: the index returned, on each shape.
