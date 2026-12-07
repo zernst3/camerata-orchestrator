@@ -260,6 +260,24 @@ fn a_run_deleted_before_its_lock_is_taken_is_no_saved_run() {
     assert!(!dir.exists(), "nothing is made in its place");
 }
 
+/// A lock file that is there but cannot be opened is a problem of the disk, named as one, not "no
+/// saved run": only a folder that is gone is a run that is gone (the mutation run of round 2).
+#[test]
+#[serial_test::serial(process_env)]
+fn a_lock_file_that_cannot_be_opened_is_a_disk_error_not_a_missing_run() {
+    let (_s, _g, _repo, id) = a_saved_run();
+    let path = runs_dir().join(&id).join("lock.json");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let result = RunStore::open(&id);
+    assert!(
+        matches!(&result, Err(RunStoreError::Io(_))),
+        "a lock file that cannot be opened is refused as a disk error: {:?}",
+        result.as_ref().err()
+    );
+    assert!(read_record(&id).is_ok(), "the run is left as it was");
+}
+
 /// Asking a run this process created to put back its record as opened leaves the run as it is
 /// (review round 1, nit 4): there was no record before this process, so there is nothing to put
 /// back, and an empty `run.json` is never written.
@@ -411,6 +429,26 @@ fn the_cleanup_takes_no_lock_on_a_run_the_listing_rules_out() {
         "only the run the listing allows is locked"
     );
     assert!(r.join("20261002").join("run.json").is_file());
+}
+
+/// What rules a run in for the cleanup is the record read under its lock (the mutation run of
+/// round 2): a run its listing allows, that another worker resumed and left incomplete before the
+/// cleanup's lock, is kept.
+#[test]
+fn the_cleanup_keeps_a_run_whose_record_changed_before_its_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    make_run(r, "20261002", "p", "c0", RunStatus::Complete);
+    make_run(r, "20261001", "p", "c1", RunStatus::Complete);
+    let _hook = once_before_take(|dir| {
+        another_worker_writes(dir, |run| run.status = RunStatus::Incomplete);
+    });
+    let deleted = prune_runs_in(r, "p", 1);
+    assert!(
+        deleted.is_empty(),
+        "the run is not deletable as it is now: {deleted:?}"
+    );
+    assert!(r.join("20261001").join("run.json").is_file());
 }
 
 /// The name of the helper below, as the test harness filters it.
